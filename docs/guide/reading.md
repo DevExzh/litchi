@@ -303,14 +303,50 @@ They report their own error types.
 With the `markdown` feature, Excel and ODS workbooks, documents and presentations convert to Markdown.
 
 ```rust
-use litchi::markdown::ToMarkdown;
+use litchi::markdown::{LineBreakStyle, MarkdownOptions, ToMarkdown};
 
 fn main() -> litchi::Result<()> {
     let file = litchi::open("../../test-data/ooxml/docx/table-alignment.docx")?;
-    println!("{}", file.to_markdown()?);
+    let options = MarkdownOptions {
+        line_break_style: LineBreakStyle::Soft,
+        ..Default::default()
+    };
+    println!("{}", file.to_markdown_with_options(&options)?);
+    let hard = options.with_line_break_style(LineBreakStyle::Hard);
+    println!("{}", file.to_markdown_with_options(&hard)?);
     Ok(())
 }
 ```
+
+The default, `LineBreakStyle::Soft`, emits a single line feed for a manual
+line break in a word-processing paragraph. A Markdown reader may display it
+as a space. `LineBreakStyle::Hard` emits a backslash immediately followed by
+a line feed. Both styles separate paragraphs with a blank line and use
+`<br>` for line breaks inside table cells, including multiline spreadsheet
+values. Separate DOC and RTF cell paragraphs use a space in a pipe table
+and `<br>` in an HTML table. Fenced code blocks keep literal newlines. ATX
+headings keep one source line. Inside a heading, Soft uses a space and Hard uses `<br>`.
+Only breaks between a block’s contents produce line-break markup.
+
+In binary Word text extraction, a manual line break becomes LF. A page,
+section or column break becomes CR in whole-file and streaming text. Paragraphs,
+runs, nodes and document views use LF for all three break characters.
+In Markdown those page and column boundaries start new paragraphs. Within
+a table cell all three break characters start a new line.
+
+In an RTF hyperlink label, `\line` follows the selected style. Other cached
+field results retain their paragraph separation in Soft. Hard distinguishes
+`\line` from `\par`. In PowerPoint XML slide bodies, Soft places a line feed
+between text runs and emits no extra characters for `a:br`. In slide headings,
+the same break becomes a space. Hard marks explicit DrawingML breaks,
+including repeated breaks between the same two runs. Binary PowerPoint manual
+breaks become LF in body text and a space in slide headings. Hard writes a
+backslash followed by LF in the body and `<br>` in headings. A binary PowerPoint
+paragraph mark (CR) becomes a blank line in the body and a space in the title
+in either style. For ODP, a whole-file
+export reads each stored paragraph. A detached ODP slide supplies flattened
+title, body and shape text, so hard mode treats embedded line feeds within
+each of those strings as line breaks.
 
 DOC, DOCX, RTF and ODT Markdown exports omit review comments, including their
 authors and reference marks. Text selected by a comment stays in the output.
@@ -331,7 +367,7 @@ without a result, which Word draws from its instruction, returns
 `unsupported_element`. A DOCX tracked
 insertion shows and a tracked deletion does not; a page or column break
 starts a new paragraph. What Markdown cannot place, such as a DOCX text box,
-an RTF note in a table cell or an RTF hyperlink whose text spans lines,
+an RTF note in a table cell or an RTF hyperlink whose text spans paragraphs,
 returns `unsupported_element`; ODT
 hyperlinks, notes and images still do.
 

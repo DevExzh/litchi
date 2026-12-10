@@ -105,10 +105,12 @@ fn keynote_slides(package: &litchi_keynote::Package) -> Result<&[litchi_keynote:
 
 #[cfg(feature = "pptx")]
 fn pptx_slide(slide: crate::format::pptx::Slide) -> Slide {
-    let (text, name) = slide.into_parts();
+    let parts = slide.into_parts();
     Slide::Pptx(PptxSlide {
-        text,
-        name: Some(name),
+        text: parts.text,
+        name: Some(parts.name),
+        #[cfg(feature = "markdown")]
+        line_breaks: parts.line_breaks,
     })
 }
 
@@ -118,6 +120,8 @@ fn ppt_slide(slide: &litchi_ppt::Slide<'_>) -> Result<Slide> {
         text: slide.text()?.to_string(),
         slide_number: slide.slide_number(),
         shape_count: slide.shape_count().unwrap_or(0),
+        #[cfg(feature = "markdown")]
+        line_breaks: Vec::new(),
     }))
 }
 
@@ -128,6 +132,24 @@ fn powerpoint95_slide(slide: &litchi_ppt::powerpoint95::Slide) -> Slide {
         text: slide.text(),
         slide_number: slide.number(),
         shape_count: slide.shape_count(),
+        #[cfg(feature = "markdown")]
+        line_breaks: {
+            let mut start = 0;
+            let mut ranges = Vec::new();
+            for text in slide
+                .texts()
+                .iter()
+                .map(|shape| shape.text())
+                .filter(|text| !text.trim().is_empty())
+            {
+                ranges.extend(
+                    text.match_indices('\x0b')
+                        .map(|(i, _)| start + i..start + i + 1),
+                );
+                start += text.len() + 1;
+            }
+            ranges
+        },
     })
 }
 
@@ -328,7 +350,10 @@ impl<'a> PresentationView<'a> {
         ),
         all(test, any(feature = "ppt", feature = "pptx"))
     ))]
-    pub(crate) fn extract_text_for_markdown(&self) -> Result<Vec<(usize, String)>> {
+    pub(crate) fn extract_text_for_markdown(
+        &self,
+        text: impl Fn(&Slide) -> Result<String>,
+    ) -> Result<Vec<(usize, String)>> {
         match self.0 {
             #[cfg(feature = "ppt")]
             Inner::Ppt(ppt) if ppt.powerpoint95().is_none() => {
@@ -340,7 +365,7 @@ impl<'a> PresentationView<'a> {
                 .slides()?
                 .iter()
                 .enumerate()
-                .map(|(index, slide)| slide.text().map(|text| (index + 1, text)))
+                .map(|(index, slide)| text(slide).map(|text| (index + 1, text)))
                 .collect(),
         }
     }

@@ -147,6 +147,11 @@ class ErrorAssertions(unittest.TestCase):
 
 
 class OpenTests(ErrorAssertions):
+    def test_markdown_break_style(self) -> None:
+        file = L.open_bytes(br"{\rtf1 A\line B\par C}")
+        self.assertEqual(file.to_markdown(), "A\nB\n\nC\n\n")
+        self.assertEqual(file.to_markdown(hard_breaks=True), "A\\\nB\n\nC\n\n")
+
     def test_open_accepts_str_pathlib_and_keyword(self) -> None:
         path = fixture(HYPERLINK)
         for file in (L.open(path), L.open(Path(path)), L.open(path=path)):

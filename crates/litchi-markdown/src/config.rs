@@ -31,6 +31,8 @@ pub struct MarkdownOptions {
     pub include_styles: bool,
     /// Whether to include document metadata at the beginning
     pub include_metadata: bool,
+    /// How to render manual line breaks within a paragraph.
+    pub line_break_style: LineBreakStyle,
     /// How to render tables
     pub table_style: TableStyle,
     /// Indentation for HTML tables (spaces)
@@ -51,11 +53,25 @@ pub struct MarkdownOptions {
     pub use_parallel: bool,
 }
 
+/// The Markdown spelling of a manual line break inside a paragraph.
+///
+/// In an ATX heading, `Soft` writes a space and `Hard` writes `<br>`.
+/// Table cells use `<br>` with either style.
+#[derive(Debug, Default, Copy, Clone, PartialEq, Eq)]
+pub enum LineBreakStyle {
+    /// A single line feed. CommonMark readers may display it as a space.
+    #[default]
+    Soft,
+    /// A backslash followed by a line feed, requesting a visible line break.
+    Hard,
+}
+
 impl Default for MarkdownOptions {
     fn default() -> Self {
         Self {
             include_styles: true,
             include_metadata: false,
+            line_break_style: LineBreakStyle::Soft,
             table_style: TableStyle::Markdown,
             html_table_indent: 2,
             equation_style: EquationStyle::LaTeX,
@@ -118,6 +134,14 @@ impl MarkdownOptions {
     #[inline]
     pub fn with_metadata(mut self, include: bool) -> Self {
         self.include_metadata = include;
+        self
+    }
+
+    /// Choose how manual line breaks are written within a Markdown paragraph.
+    #[must_use]
+    #[inline]
+    pub fn with_line_break_style(mut self, style: LineBreakStyle) -> Self {
+        self.line_break_style = style;
         self
     }
 
@@ -360,6 +384,23 @@ pub enum StrikethroughStyle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn line_break_style_works_in_struct_updates_and_builders() {
+        let soft = MarkdownOptions {
+            line_break_style: LineBreakStyle::Soft,
+            ..Default::default()
+        };
+        assert_eq!(
+            soft.line_break_style,
+            MarkdownOptions::new().line_break_style
+        );
+        assert_eq!(
+            soft.with_line_break_style(LineBreakStyle::Hard)
+                .line_break_style,
+            LineBreakStyle::Hard
+        );
+    }
 
     #[test]
     fn test_markdown_options_builder() {

@@ -910,13 +910,14 @@ impl Parser {
         xml_content: &str,
         styles_xml: Option<&str>,
     ) -> Result<(Vec<Slide>, ToleranceReport)> {
-        Self::parse_slides_with_report_from_reader(xml_content.as_bytes(), styles_xml)
+        Self::parse_slides_with_report_from_reader(xml_content.as_bytes(), styles_xml, '\n')
     }
 
     /// [`Self::parse_slides_with_report`] over a bounded caller-owned reader.
     pub(crate) fn parse_slides_with_report_from_reader<R: BufRead>(
         reader: R,
         styles_xml: Option<&str>,
+        manual_break: char,
     ) -> Result<(Vec<Slide>, ToleranceReport)> {
         let mut tolerance = ToleranceReport::default();
         let slides = Self::parse_pages_with_styles::<false, R>(
@@ -925,9 +926,19 @@ impl Parser {
             0,
             false,
             ShapeContainerScope::DrawPages,
+            manual_break,
             &mut tolerance,
         )?;
         Ok((slides, tolerance))
+    }
+
+    pub(crate) fn slide_texts_with_line_breaks(
+        content: &str,
+        styles: Option<&str>,
+    ) -> Result<Vec<String>> {
+        let (slides, _) =
+            Self::parse_slides_with_report_from_reader(content.as_bytes(), styles, '\x0b')?;
+        Ok(slides.iter().map(Slide::all_text).collect())
     }
 
     /// Parse one slide while retaining full-document validation semantics.
@@ -978,6 +989,7 @@ impl Parser {
             index,
             false,
             ShapeContainerScope::DrawPages,
+            '\n',
             tolerance,
         )?;
         Ok(slides.pop())
@@ -995,6 +1007,7 @@ impl Parser {
             0,
             true,
             ShapeContainerScope::DrawPages,
+            '\n',
             &mut ToleranceReport::default(),
         )
     }
@@ -1012,6 +1025,7 @@ impl Parser {
             0,
             true,
             ShapeContainerScope::SpreadsheetTables,
+            '\n',
             &mut ToleranceReport::default(),
         )?;
         Ok(tables.into_iter().map(|table| table.shapes).collect())
@@ -1035,6 +1049,7 @@ impl Parser {
         selected_index: usize,
         retain_text_shapes: bool,
         container_scope: ShapeContainerScope,
+        manual_break: char,
         tolerance: &mut ToleranceReport,
     ) -> Result<Vec<Slide>> {
         let sheet_scope = container_scope == ShapeContainerScope::SpreadsheetTables;
@@ -1322,6 +1337,7 @@ impl Parser {
                                         element,
                                         element_type,
                                         paragraph,
+                                        manual_break,
                                     )?;
                                 } else {
                                     let mut ignored = ParagraphText::default();
@@ -1330,6 +1346,7 @@ impl Parser {
                                         element,
                                         element_type,
                                         &mut ignored,
+                                        manual_break,
                                     )?;
                                 }
                             }
@@ -1754,6 +1771,7 @@ impl Parser {
                                         element,
                                         element_type,
                                         paragraph,
+                                        manual_break,
                                     )?;
                                 } else {
                                     let mut ignored = ParagraphText::default();
@@ -1762,6 +1780,7 @@ impl Parser {
                                         element,
                                         element_type,
                                         &mut ignored,
+                                        manual_break,
                                     )?;
                                 }
                             }

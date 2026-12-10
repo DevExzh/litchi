@@ -14,6 +14,7 @@ use litchi_core::{FileFormat, Position};
 
 use super::Doc;
 use super::children::Children;
+use super::marks::visible;
 use super::spec::{self, Kind};
 use crate::error::Result;
 use crate::node::{
@@ -21,6 +22,7 @@ use crate::node::{
     ViewOptions,
 };
 use crate::value::{Color, Length};
+use litchi_doc::parts::text::display_text_breaks;
 
 /// The longest DOC path: `/body/tbl[N]/tr[N]/tc[N]/p[N]/r[N]`.
 const MAX_STEPS: usize = 6;
@@ -320,9 +322,9 @@ impl<'f> Node<'f> {
         match &self.item {
             Item::BodyParagraph { position, text, .. } => {
                 if let Some(text) = text {
-                    return Ok(Some(Cow::Borrowed(text)));
+                    return Ok(Some(display_text_breaks(text)));
                 }
-                Ok(Some(Cow::Borrowed(
+                Ok(Some(display_text_breaks(
                     self.doc.body_paragraph_at(*position)?.ok_or_else(|| {
                         crate::Error::new(
                             crate::Code::PathNotFound,
@@ -389,13 +391,19 @@ impl<'f> Node<'f> {
                 text.truncate(end);
                 Ok(Some(Cow::Owned(text)))
             },
-            Item::FormField(form) => Ok(form.cached_result().map(Cow::Borrowed)),
-            Item::Revision(rev) => Ok(Some(Cow::Borrowed(self.doc.reader()?.revision_text(rev)))),
+            Item::FormField(form) => Ok(form.cached_result().map(display_text_breaks)),
+            Item::Revision(rev) => Ok(Some(display_text_breaks(
+                self.doc.reader()?.revision_text(rev),
+            ))),
             Item::Hyperlink(link) => Ok(Some(link.text())),
             Item::Field(field) | Item::Toc(field) => {
                 Ok(field.result.as_deref().map(super::marks::result_text))
             },
-            Item::TextBox(text_box) => Ok(Some(visible(&text_box.text_box.text))),
+            Item::TextBox(text_box) => {
+                // The last stored paragraph mark closes the text-box story.
+                let text = &text_box.text_box.text;
+                Ok(Some(visible(text.strip_suffix('\r').unwrap_or(text))))
+            },
             _ => Ok(None),
         }
     }
@@ -618,23 +626,6 @@ const fn kind_step(kind: Kind) -> &'static str {
         Kind::FormField => "formfield",
         Kind::Revision => "revision",
         Kind::Picture => "picture",
-    }
-}
-
-/// Text without DOC control characters (marks, field delimiters, note and
-/// annotation references), tabs kept.
-fn visible(text: &str) -> Cow<'_, str> {
-    if text
-        .chars()
-        .any(|character| character.is_control() && character != '\t')
-    {
-        Cow::Owned(
-            text.chars()
-                .filter(|character| !character.is_control() || *character == '\t')
-                .collect(),
-        )
-    } else {
-        Cow::Borrowed(text)
     }
 }
 

@@ -137,6 +137,21 @@ fn real_doc_inline_images_become_data_uri_images() {
 }
 
 #[cfg(feature = "doc")]
+#[test]
+fn doc_atx_headings_keep_manual_breaks_on_one_line() {
+    for (path, heading) in [
+        (
+            "govdocs1/doc/532241.doc",
+            r"## **ADDENDUM to AO 96\-OSS\-03**",
+        ),
+        ("ole/doc/watermark.doc", "# ** 1.\tTERM**"),
+    ] {
+        let md = crate::open(test_data(path)).unwrap().to_markdown().unwrap();
+        assert!(md.lines().any(|line| line == heading), "{path}: {heading}");
+    }
+}
+
+#[cfg(feature = "doc")]
 mod doc_lists {
     use super::*;
     use crate::view::document::Paragraph;
@@ -159,6 +174,170 @@ mod doc_lists {
         let mut bytes = std::io::Cursor::new(Vec::new());
         builder.build().unwrap().write_to(&mut bytes).unwrap();
         bytes.into_inner()
+    }
+
+    #[test]
+    fn page_and_column_marks_split_only_between_visible_doc_contents() {
+        let mut builder = litchi_doc::Builder::new();
+        for text in ["\x0c\x0eTitle\x0e", "\x0eNext\x0cBody\x0c", "\x0e"] {
+            builder
+                .add_formatted_paragraph(
+                    text,
+                    litchi_doc::ParagraphFormatting {
+                        outline_level: Some(2),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        }
+        let mut output = std::io::Cursor::new(Vec::new());
+        builder.build().unwrap().write_to(&mut output).unwrap();
+        let file = crate::open_bytes(output.into_inner()).unwrap();
+        let real = crate::open(test_data("govdocs1/doc/161786.doc")).unwrap();
+        for style in [
+            litchi_markdown::LineBreakStyle::Soft,
+            litchi_markdown::LineBreakStyle::Hard,
+        ] {
+            for styles in [false, true] {
+                let options = MarkdownOptions::new()
+                    .with_styles(styles)
+                    .with_line_break_style(style);
+                assert_eq!(
+                    file.to_markdown_with_options(&options).unwrap(),
+                    "### Title\n\n### Next\n\nBody\n\n\n\n"
+                );
+                let detached = file.document().unwrap().paragraphs().unwrap();
+                assert_eq!(detached[2].to_markdown_with_options(&options).unwrap(), "");
+                assert_eq!(
+                    detached[0].to_markdown_with_options(&options).unwrap(),
+                    "### Title"
+                );
+                assert_eq!(
+                    detached[0].runs().unwrap()[0]
+                        .to_markdown_with_options(&options)
+                        .unwrap(),
+                    "Title"
+                );
+                let md = real.to_markdown_with_options(&options).unwrap();
+                let expected = if styles {
+                    "### **ABSTRACT Johns Hopkins**"
+                } else {
+                    "### ABSTRACT Johns Hopkins"
+                };
+                assert!(md.lines().any(|line| line == expected), "{expected}");
+            }
+        }
+        assert_eq!(
+            list_markdown(
+                vec![definition(7, &[(1, NumberFormat::Decimal, "%1.")])],
+                &[(7, &[])],
+                &[("\x0cFirst\x0e", 1, 0), ("\x0eSecond\x0c", 1, 0)],
+            )
+            .unwrap(),
+            "1. First\n\n2. Second\n\n"
+        );
+    }
+
+    #[test]
+    fn doc_breaks_keep_their_kind_across_text_markdown_and_conversion() {
+        let bytes = doc_with_overrides(&[("A\x0bB\x0cC\x0eD", None)]);
+        let file = crate::open_bytes(bytes).unwrap();
+        assert_eq!(file.text().unwrap(), "A\nB\rC\rD\r");
+        let node = file.get("/body/p[1]").unwrap();
+        assert_eq!(node.view().text().unwrap().as_deref(), Some("A\nB\nC\nD"));
+        for styles in [false, true] {
+            let soft = MarkdownOptions::new().with_styles(styles);
+            let hard = soft.with_line_break_style(litchi_markdown::LineBreakStyle::Hard);
+            assert_eq!(
+                file.to_markdown_with_options(&soft).unwrap(),
+                "A\nB\n\nC\n\nD\n\n"
+            );
+            assert_eq!(
+                file.to_markdown_with_options(&hard).unwrap(),
+                "A\\\nB\n\nC\n\nD\n\n"
+            );
+            #[cfg(feature = "conversion")]
+            {
+                let converted = file.convert_to(litchi_core::FileFormat::Docx).unwrap();
+                let reopened = crate::open_bytes(converted.output).unwrap();
+                assert_eq!(
+                    reopened.to_markdown_with_options(&hard).unwrap(),
+                    "A\\\nB\n\nC\n\nD\n\n"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn doc_displayed_paragraphs_runs_nodes_and_views_use_lf() {
+        let bytes = doc_with_overrides(&[
+            ("Postsecondary Education\x0cTHE PROGRAM", None),
+            ("\x0e", None),
+        ]);
+        let file = crate::open_bytes(bytes).unwrap();
+        let doc = file.document().unwrap();
+        let paragraphs = doc.paragraphs().unwrap();
+        let expected = "Postsecondary Education\nTHE PROGRAM";
+        assert_eq!(paragraphs[0].text().unwrap(), expected);
+        assert_eq!(paragraphs[0].runs().unwrap()[0].text().unwrap(), expected);
+        for path in ["/body/p[1]", "/body/p[1]/r[1]"] {
+            assert_eq!(
+                file.get(path).unwrap().view().text().unwrap().as_deref(),
+                Some(expected)
+            );
+        }
+        assert_eq!(
+            file.get("/body/p[2]")
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .as_deref(),
+            Some("\n")
+        );
+        assert_eq!(
+            file.view(crate::view::Mode::Text).unwrap(),
+            format!("{expected}\n\n\n")
+        );
+        assert_eq!(
+            file.text().unwrap(),
+            "Postsecondary Education\rTHE PROGRAM\r\r\r"
+        );
+        let mut bytes = Vec::new();
+        doc.write_text_to(&mut bytes, litchi_core::TextOutputOptions::default())
+            .unwrap();
+        assert_eq!(bytes, b"Postsecondary Education\rTHE PROGRAM\r\r");
+    }
+
+    #[test]
+    fn doc_cell_breaks_use_html_in_both_styles() {
+        let mut builder = litchi_doc::Builder::new();
+        let table = builder.add_table(1, 1).unwrap();
+        builder
+            .set_table_cell_text(table, 0, 0, "A\x0bB\x0cC\x0eD")
+            .unwrap();
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        builder.build().unwrap().write_to(&mut bytes).unwrap();
+        let package = litchi_doc::Package::from_bytes(bytes.get_ref()).unwrap();
+        let table = &package.document().tables().unwrap()[0];
+        assert_eq!(
+            table.rows().unwrap()[0].cells().unwrap()[0].text().unwrap(),
+            "A\nB\nC\nD"
+        );
+        let file = crate::open_bytes(bytes.into_inner()).unwrap();
+        let node = file.get("/body/tbl[1]/tr[1]/tc[1]").unwrap();
+        assert_eq!(node.view().text().unwrap().as_deref(), Some("A\nB\nC\nD"));
+        for style in [
+            litchi_markdown::LineBreakStyle::Soft,
+            litchi_markdown::LineBreakStyle::Hard,
+        ] {
+            let options = MarkdownOptions::new().with_line_break_style(style);
+            assert!(
+                file.to_markdown_with_options(&options)
+                    .unwrap()
+                    .contains("| A<br>B<br>C<br>D |")
+            );
+        }
     }
 
     fn doc_paragraphs(bytes: &[u8]) -> Vec<litchi_doc::Paragraph> {
@@ -470,6 +649,112 @@ mod docx {
         archive.finish().unwrap().into_inner()
     }
 
+    #[test]
+    fn emphasis_closes_before_a_break_and_resumes_only_for_styled_text() {
+        let xml = concat!(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>"#,
+            "<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>Bold</w:t><w:br/></w:r><w:r><w:t>plain</w:t></w:r></w:p>",
+            "<w:p><w:r><w:rPr><w:i/></w:rPr><w:t>One</w:t><w:br/><w:t>Two</w:t></w:r></w:p>",
+            "<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>Bold</w:t></w:r><w:r><w:br/></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>More</w:t></w:r></w:p></w:body></w:document>"
+        );
+        let file = crate::open_bytes(styled_docx(xml)).unwrap();
+        for (style, br) in [
+            (litchi_markdown::LineBreakStyle::Soft, "\n"),
+            (litchi_markdown::LineBreakStyle::Hard, "\\\n"),
+        ] {
+            let md = file
+                .to_markdown_with_options(&MarkdownOptions::new().with_line_break_style(style))
+                .unwrap();
+            assert_eq!(
+                md,
+                format!("**Bold**{br}plain\n\n*One*{br}*Two*\n\n**Bold**{br}**More**\n\n")
+            );
+        }
+    }
+
+    #[test]
+    fn heading_breaks_do_not_leave_emphasis_open_at_style_changes() {
+        let bytes = styled_docx(concat!(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>"#,
+            r#"<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>Bold</w:t><w:br/></w:r><w:r><w:t>plain</w:t></w:r></w:p>"#,
+            r#"<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>plain</w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:br/><w:t>Bold</w:t><w:br/></w:r></w:p></w:body></w:document>"#
+        ));
+        let file = crate::open_bytes(bytes).unwrap();
+        for (style, br) in [
+            (litchi_markdown::LineBreakStyle::Soft, " "),
+            (litchi_markdown::LineBreakStyle::Hard, "<br>"),
+        ] {
+            let md = file
+                .to_markdown_with_options(&MarkdownOptions::new().with_line_break_style(style))
+                .unwrap();
+            assert_eq!(
+                md,
+                format!("# **Bold**{br}plain\n\n# plain{br}**Bold**\n\n")
+            );
+        }
+    }
+
+    #[test]
+    fn docx_terminal_and_break_only_runs_emit_no_break_marker() {
+        let bytes = styled_docx(concat!(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>"#,
+            "<w:p><w:r><w:t>End</w:t><w:br/></w:r></w:p>",
+            "<w:p><w:r><w:br/></w:r></w:p>",
+            "<w:p><w:r><w:rPr><w:b/></w:rPr><w:br/></w:r><w:r><w:t>Next</w:t></w:r></w:p></w:body></w:document>"
+        ));
+        let file = crate::open_bytes(bytes).unwrap();
+        for style in [
+            litchi_markdown::LineBreakStyle::Soft,
+            litchi_markdown::LineBreakStyle::Hard,
+        ] {
+            for styled in [false, true] {
+                let options = MarkdownOptions::new()
+                    .with_line_break_style(style)
+                    .with_styles(styled);
+                assert_eq!(
+                    file.to_markdown_with_options(&options).unwrap(),
+                    "End\n\n\n\nNext\n\n"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn docx_heading_manual_break_uses_atx_inline_syntax() {
+        let bytes = styled_docx(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Title</w:t><w:br/><w:t>Subtitle</w:t></w:r></w:p></w:body></w:document>"#,
+        );
+        let file = crate::open_bytes(bytes).unwrap();
+        assert_eq!(file.to_markdown().unwrap(), "# Title Subtitle\n\n");
+        let hard =
+            MarkdownOptions::new().with_line_break_style(litchi_markdown::LineBreakStyle::Hard);
+        assert_eq!(
+            file.to_markdown_with_options(&hard).unwrap(),
+            "# Title<br>Subtitle\n\n"
+        );
+    }
+
+    #[test]
+    fn docx_manual_breaks_preserve_literal_backslashes_and_block_boundaries() {
+        let bytes = styled_docx(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>A\</w:t><w:br/><w:t>1. B</w:t><w:cr/><w:t>C</w:t><w:br w:type="page"/><w:t>D</w:t></w:r></w:p></w:body></w:document>"#,
+        );
+        for (_, file) in routes(bytes).0 {
+            for styles in [false, true] {
+                let options = MarkdownOptions::new().with_styles(styles);
+                assert_eq!(
+                    file.to_markdown_with_options(&options).unwrap(),
+                    "A\\\\\n1\\. B\nC\n\nD\n\n"
+                );
+                let hard = options.with_line_break_style(litchi_markdown::LineBreakStyle::Hard);
+                assert_eq!(
+                    file.to_markdown_with_options(&hard).unwrap(),
+                    "A\\\\\\\n1\\. B\\\nC\n\nD\n\n"
+                );
+            }
+        }
+    }
+
     const ALT_CHUNK: &[u8] = br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body><w:altChunk r:id="rIdChunk"/><w:p><w:r><w:t>after</w:t></w:r></w:p></w:body></w:document>"#;
     const UNKNOWN_BLOCK: &[u8] = br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:customBodyBlock/><w:p><w:r><w:t>after</w:t></w:r></w:p></w:body></w:document>"#;
 
@@ -716,6 +1001,222 @@ mod docx {
             .expect_err("front matter needs the `yaml` feature");
         assert_eq!(error.code(), Code::UnsupportedCapability, "{error:?}");
         assert_eq!(error.suggestion(), Some("enable the `yaml` cargo feature"));
+    }
+}
+
+#[cfg(feature = "rtf")]
+#[test]
+fn a_manual_note_break_before_a_link_is_internal_to_the_note() {
+    let file = crate::open_bytes(br#"{\rtf1 Body{\footnote One\line {\field{\*\fldinst HYPERLINK "http://x.y/"}{\fldrslt Two}}\line}\par}"#.to_vec()).unwrap();
+    let hard = MarkdownOptions::new().with_line_break_style(litchi_markdown::LineBreakStyle::Hard);
+    let md = file.to_markdown_with_options(&hard).unwrap();
+    assert!(md.contains("One\\\n    [Two](<http://x.y/>)\n"), "{md:?}");
+}
+
+#[cfg(feature = "rtf")]
+#[test]
+fn rtf_literal_cr_lf_and_crlf_use_one_manual_break_each() {
+    let file = crate::open(test_data("rtf/hex-crlf-text.rtf")).unwrap();
+    let split = crate::open_bytes(br"{\rtf1 {\b A\'0d}{\i \'0aB}\par}".to_vec()).unwrap();
+    let note = crate::open_bytes(br"{\rtf1 A\'0d{\footnote X}\'0aB\par}".to_vec()).unwrap();
+    for (style, br) in [
+        (litchi_markdown::LineBreakStyle::Soft, "\n"),
+        (litchi_markdown::LineBreakStyle::Hard, "\\\n"),
+    ] {
+        for styles in [false, true] {
+            let options = MarkdownOptions::new()
+                .with_styles(styles)
+                .with_line_break_style(style);
+            assert_eq!(
+                file.to_markdown_with_options(&options).unwrap(),
+                format!("foo{br}bar{br}baz{br}quux\n\n")
+            );
+            assert_eq!(
+                note.to_markdown_with_options(&options).unwrap(),
+                format!("A{br}[^fn-1]{br}B\n\n[^fn-1]: X\n")
+            );
+            let (left, right) = if styles { ("**A**", "*B*") } else { ("A", "B") };
+            assert_eq!(
+                split.to_markdown_with_options(&options).unwrap(),
+                format!("{left}{br}{right}\n\n")
+            );
+        }
+    }
+}
+
+#[cfg(feature = "rtf")]
+#[test]
+fn rtf_drops_a_manual_break_immediately_before_a_paragraph_mark() {
+    let file = crate::open_bytes(br"{\rtf1 End\line\par Next\par}".to_vec()).unwrap();
+    for style in [
+        litchi_markdown::LineBreakStyle::Soft,
+        litchi_markdown::LineBreakStyle::Hard,
+    ] {
+        let md = file
+            .to_markdown_with_options(&MarkdownOptions::new().with_line_break_style(style))
+            .unwrap();
+        assert_eq!(md, "End\n\nNext\n\n");
+    }
+}
+
+#[cfg(all(feature = "ppt", feature = "pptx"))]
+#[test]
+fn slide_block_edges_keep_the_title_and_drop_terminal_manual_breaks() {
+    let hard = MarkdownOptions::new().with_line_break_style(litchi_markdown::LineBreakStyle::Hard);
+    let ppt = crate::open(test_data("govdocs1/ppt/164517.ppt"))
+        .unwrap()
+        .to_markdown_with_options(&hard)
+        .unwrap();
+    assert!(ppt.starts_with("# Slide 1 What Does an End User Want?\n\n"));
+    assert!(!ppt.contains("\\\n\n"));
+    let pptx = crate::open(test_data("ooxml/pptx/smartart-simple.pptx"))
+        .unwrap()
+        .to_markdown_with_options(&hard)
+        .unwrap();
+    assert!(pptx.starts_with("# Slide 1 This file contains a SmartArt diagram\n\nTesting:"));
+}
+
+#[cfg(feature = "rtf")]
+#[test]
+fn rtf_hyperlink_manual_break_is_inside_the_label_in_both_styles() {
+    let file = crate::open_bytes(
+        br#"{\rtf1{\field{\*\fldinst HYPERLINK "http://x.y/"}{\fldrslt A\line B}}}"#.to_vec(),
+    )
+    .unwrap();
+    for styles in [false, true] {
+        let options = MarkdownOptions::new().with_styles(styles);
+        assert_eq!(
+            file.to_markdown_with_options(&options).unwrap(),
+            "[A\nB](<http://x.y/>)\n\n"
+        );
+        let hard = options.with_line_break_style(litchi_markdown::LineBreakStyle::Hard);
+        assert_eq!(
+            file.to_markdown_with_options(&hard).unwrap(),
+            "[A\\\nB](<http://x.y/>)\n\n"
+        );
+    }
+}
+
+#[cfg(feature = "rtf")]
+#[test]
+fn rtf_manual_breaks_in_field_results_and_notes_keep_their_positions() {
+    let file = crate::open_bytes(br"{\rtf1 A{\field{\*\fldinst REF example}{\fldrslt B\line C\par D}}E{\footnote X{\b \line Y}\par Z}\par F}".to_vec()).unwrap();
+    let hard = MarkdownOptions::new().with_line_break_style(litchi_markdown::LineBreakStyle::Hard);
+    let markdown = file.to_markdown_with_options(&hard).unwrap();
+    assert!(markdown.contains("AB\\\nC\n\nDE"), "{markdown:?}");
+    assert!(markdown.contains("X\\\n    Y\n    Z"), "{markdown:?}");
+}
+
+#[cfg(feature = "ppt")]
+#[test]
+fn binary_slide_carriage_returns_stay_in_titles_and_split_body_paragraphs() {
+    let file = crate::open(test_data("govdocs1/ppt/123307.ppt")).unwrap();
+    for style in [
+        litchi_markdown::LineBreakStyle::Soft,
+        litchi_markdown::LineBreakStyle::Hard,
+    ] {
+        let md = file
+            .to_markdown_with_options(&MarkdownOptions::new().with_line_break_style(style))
+            .unwrap();
+        let heading = md.lines().next().unwrap();
+        assert!(heading.starts_with("# Slide 1 Keshia Guinn"));
+        assert!(heading.contains("David McKay") && heading.contains("Bryan Parson"));
+        assert!(md.contains("Tom Baugh, Manager\n\nMary L. Kincaid"));
+        assert!(!md.contains('\r'));
+    }
+}
+
+#[cfg(feature = "ppt")]
+#[test]
+fn binary_slide_breaks_use_the_heading_or_body_spelling() {
+    for (path, soft, hard) in [
+        (
+            "govdocs1/ppt/213579.ppt",
+            "ramps to solve",
+            "ramps<br>to solve",
+        ),
+        (
+            "poi/test-data/slideshow/41246-1.ppt",
+            "stupidity. \n\\-\\- Prof.",
+            "stupidity. \\\n\\-\\- Prof.",
+        ),
+        (
+            "poi/test-data/slideshow/bug61881.ppt",
+            "Liver Injury  FDA",
+            "Liver Injury<br><br>FDA",
+        ),
+    ] {
+        let file = crate::open(test_data(path)).unwrap();
+        for (style, expected) in [
+            (litchi_markdown::LineBreakStyle::Soft, soft),
+            (litchi_markdown::LineBreakStyle::Hard, hard),
+        ] {
+            let markdown = file
+                .to_markdown_with_options(&MarkdownOptions::new().with_line_break_style(style))
+                .unwrap();
+            assert!(markdown.contains(expected), "{path}: {expected:?}");
+            assert!(!markdown.contains('\x0b'), "{path}");
+        }
+    }
+}
+
+#[cfg(feature = "odp")]
+#[test]
+fn odp_manual_breaks_preserve_the_order_of_linked_shapes() {
+    let file = crate::open(test_data("unified-ops/acceptance-fixtures/parts.odp")).unwrap();
+    let soft = file.to_markdown().unwrap();
+    let File::Odp(odp) = &file else {
+        panic!("expected an ODP presentation")
+    };
+    let soft_slides = odp.markdown_slide_texts().unwrap();
+    let options =
+        MarkdownOptions::new().with_line_break_style(litchi_markdown::LineBreakStyle::Hard);
+    let hard = file.to_markdown_with_options(&options).unwrap();
+    assert!(std::ptr::eq(
+        soft_slides,
+        odp.markdown_slide_texts().unwrap()
+    ));
+    assert!(soft.contains("Line one\nLine two\nLine three\nLinked box\nGo\nNext"));
+    assert!(hard.contains("Line one\\\nLine two\\\nLine three\nLinked box\nGo\nNext"));
+    assert_eq!(hard.replace("\\\n", "\n"), soft);
+}
+
+#[cfg(feature = "odp")]
+#[test]
+fn odp_hard_breaks_distinguish_lines_from_separate_paragraphs() {
+    let xml = concat!(
+        r#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" "#,
+        r#"xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" "#,
+        r#"xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" "#,
+        r#"office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.presentation">"#,
+        r#"<office:body><office:presentation><draw:page draw:name="Slide"><draw:frame><draw:text-box>"#,
+        "<text:p>Title</text:p><text:p>A<text:line-break/>B</text:p><text:p>C</text:p>",
+        "</draw:text-box></draw:frame></draw:page></office:presentation></office:body></office:document>",
+    );
+    let file = crate::open_bytes(xml.as_bytes().to_vec()).unwrap();
+    let hard = MarkdownOptions::new().with_line_break_style(litchi_markdown::LineBreakStyle::Hard);
+    assert_eq!(
+        file.to_markdown_with_options(&hard).unwrap(),
+        "# Slide 1 Title\n\nA\\\nB\nC\n\n"
+    );
+}
+
+#[cfg(feature = "odt")]
+#[test]
+fn odt_line_breaks_in_spans_and_direct_text() {
+    let bytes = br#"<?xml version="1.0"?><office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.text"><office:body><office:text><text:p>A<text:line-break/><text:span>B<text:line-break/>C</text:span></text:p><text:p>D</text:p></office:text></office:body></office:document>"#;
+    let file = crate::open_bytes(bytes.to_vec()).unwrap();
+    for styles in [false, true] {
+        let options = MarkdownOptions::new().with_styles(styles);
+        assert_eq!(
+            file.to_markdown_with_options(&options).unwrap(),
+            "A\nB\nC\n\nD\n\n"
+        );
+        let hard = options.with_line_break_style(litchi_markdown::LineBreakStyle::Hard);
+        assert_eq!(
+            file.to_markdown_with_options(&hard).unwrap(),
+            "A\\\nB\\\nC\n\nD\n\n"
+        );
     }
 }
 

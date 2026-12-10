@@ -257,9 +257,6 @@ impl Row {
     }
 }
 
-/// The page and section break character.
-const PAGE_BREAK: char = '\u{c}';
-
 /// A cell in a table.
 ///
 /// Represents a table cell in the binary DOC format.
@@ -282,11 +279,19 @@ pub struct Cell {
 }
 
 impl Cell {
+    fn cell_text(text: String) -> String {
+        if text.contains(['\x0b', '\x0c', '\x0e']) {
+            text.replace(['\x0b', '\x0c', '\x0e'], "\n")
+        } else {
+            text
+        }
+    }
+
     /// Create a new Cell.
     pub(crate) fn new(text: String) -> Self {
         let para = Paragraph::new(text.clone());
         Self {
-            text: Arc::new(text),
+            text: Arc::new(Self::cell_text(text)),
             paragraphs: Arc::new(vec![para]),
             depth: 0,
             properties: None,
@@ -300,18 +305,14 @@ impl Cell {
         properties: Option<CellProperties>,
         depth: u32,
     ) -> Self {
-        let mut text = paragraphs
+        let text = paragraphs
             .iter()
             .filter(|p| p.properties().table_depth() <= depth)
             .filter_map(|p| p.text().ok())
             .collect::<Vec<&str>>()
             .join("\n");
-        // Word ignores a page or section break character inside a table;
-        // one reaches a cell's text when a section mark that precedes the
-        // table is joined with the cell's first paragraph.
-        text.retain(|character| character != PAGE_BREAK);
         Self {
-            text: Arc::new(text),
+            text: Arc::new(Self::cell_text(text)),
             paragraphs: Arc::new(paragraphs),
             depth,
             properties,
@@ -321,8 +322,8 @@ impl Cell {
 
     /// Get the text content of this cell.
     ///
-    /// Concatenates the direct paragraphs of the cell, omitting page and
-    /// section break characters (0x0C), which Word ignores inside a table.
+    /// Joins direct paragraphs with a line feed. Manual line, page and column
+    /// breaks within the cell also appear as line feeds.
     pub fn text(&self) -> Result<&str> {
         Ok(&self.text)
     }
@@ -666,13 +667,13 @@ mod tests {
     }
 
     #[test]
-    fn a_cell_leaves_out_page_and_section_break_characters() {
+    fn cell_text_keeps_breaks_inside_paragraphs() {
         let paragraphs = vec![
-            Paragraph::new("\u{c}Item No".to_string()),
+            Paragraph::new("Item\x0bLine\x0cPage\x0eColumn".to_string()),
             Paragraph::new("Second".to_string()),
         ];
         let cell = Cell::with_properties(paragraphs, None, 1);
-        assert_eq!(cell.text().unwrap(), "Item No\nSecond");
+        assert_eq!(cell.text().unwrap(), "Item\nLine\nPage\nColumn\nSecond");
     }
 
     #[test]

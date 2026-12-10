@@ -75,6 +75,18 @@ fn arg(path: &Path) -> &str {
 }
 
 #[test]
+fn markdown_writes_the_selected_break_style_to_stdout() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("breaks.rtf");
+    std::fs::write(&path, br"{\rtf1 A\line B\par C}").unwrap();
+    assert_eq!(expect(0, ["markdown", arg(&path)]).stdout, "A\nB\n\nC\n\n");
+    assert_eq!(
+        expect(0, ["markdown", arg(&path), "--hard-breaks"]).stdout,
+        "A\\\nB\n\nC\n\n"
+    );
+}
+
+#[test]
 fn convert_publishes_a_reported_target() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let output = directory.path().join("converted.doc");

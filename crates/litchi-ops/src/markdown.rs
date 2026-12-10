@@ -1,14 +1,10 @@
-//! Markdown output: `ToMarkdown` for [`File`], its family views and the
-//! `view::document` elements. The crate documentation's
-//! "Markdown" section describes what converts and how each refusal is
-//! typed.
+//! Markdown export for [`File`], its family views and document elements.
 //!
-//! The adapter moved here from the `litchi` facade, where it served the
-//! facade's format-family types (since deleted). `ToMarkdown` and `File`
-//! are both foreign to the facade, so the implementation must live next to
-//! `File`. The rendering is unchanged: the facade's Markdown corpus
-//! goldens, recorded from the deleted types, pin it. What changed is the
-//! error, which is the typed [`Error`] of this crate.
+//! [`ToMarkdown::to_markdown`] uses the default options. With
+//! [`ToMarkdown::to_markdown_with_options`], callers can select
+//! [`LineBreakStyle::Hard`] for manual line breaks inside paragraphs.
+//! The [crate documentation](crate#markdown) describes the supported
+//! projections and their errors.
 
 #[cfg(feature = "doc")]
 mod doc;
@@ -44,7 +40,7 @@ mod writer;
 mod tests;
 
 use litchi_core::FileFormat;
-use litchi_markdown::{MarkdownOptions, ToMarkdown};
+pub use litchi_markdown::{LineBreakStyle, MarkdownOptions, ToMarkdown};
 
 #[cfg(document_view)]
 use crate::DocumentView;
@@ -207,7 +203,15 @@ impl ToMarkdown for crate::view::document::Paragraph {
     fn to_markdown_with_options(&self, options: &MarkdownOptions) -> Result<String> {
         let mut writer = writer::MarkdownWriter::new(*options);
         writer.write_paragraph(self)?;
-        Ok(writer.finish().trim_end().to_string())
+        let mut text = writer.finish();
+        if options.line_break_style == LineBreakStyle::Hard {
+            if text.ends_with("\n\n") {
+                text.truncate(text.len() - 2);
+            }
+        } else {
+            text.truncate(text.trim_end().len());
+        }
+        Ok(text)
     }
 }
 
@@ -241,8 +245,11 @@ impl ToMarkdown for crate::view::presentation::Slide {
     type Error = Error;
 
     /// The slide's text, escaped; presentations format whole slides.
-    fn to_markdown_with_options(&self, _options: &MarkdownOptions) -> Result<String> {
-        Ok(litchi_markdown::escape::text(&self.text()?).into_owned())
+    fn to_markdown_with_options(&self, options: &MarkdownOptions) -> Result<String> {
+        let text = presentation::slide_text(self, options)?;
+        let mut output = String::new();
+        presentation::write_slide_text(&mut output, &text, options);
+        Ok(output)
     }
 }
 

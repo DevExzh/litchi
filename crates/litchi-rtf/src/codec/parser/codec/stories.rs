@@ -650,6 +650,7 @@ impl<'a> Parser<'a> {
         self.current_note_drawing_order.clear();
         self.current_note_story_events.clear();
         let mut note_baseline = None;
+        let mut line_breaks = Vec::new();
         let mut reference = String::from(if is_footnote { "1" } else { "i" });
         let mut explicit_reference = false;
         self.current_note_text_tokens = None;
@@ -665,7 +666,7 @@ impl<'a> Parser<'a> {
                     break;
                 },
                 Token::OpenBrace => {
-                    self.parse_note_group(&mut note_baseline)?;
+                    self.parse_note_group(&mut note_baseline, &mut line_breaks)?;
                 },
                 Token::Control(ControlWord::FootnoteNumber(n)) => {
                     self.pos += 1;
@@ -682,7 +683,10 @@ impl<'a> Parser<'a> {
                     );
                     self.current_note_buffer.push(b'\t');
                 },
-                Token::Control(ControlWord::Par | ControlWord::Line) => {
+                Token::Control(control @ (ControlWord::Par | ControlWord::Line)) => {
+                    if matches!(control, ControlWord::Line) {
+                        line_breaks.push(self.current_note_buffer.len());
+                    }
                     self.pos += 1;
                     self.current_note_buffer.push(b'\n');
                 },
@@ -806,6 +810,9 @@ impl<'a> Parser<'a> {
         note.validate()?;
         let index = self.notes.len();
         self.record_note_source(index, close_token);
+        if !line_breaks.is_empty() {
+            self.text_provenance.note_lines.insert(index, line_breaks);
+        }
         self.notes.push(note);
         self.note_in_body_text.push(in_body_text);
         self.body_story_events
@@ -819,6 +826,7 @@ impl<'a> Parser<'a> {
     pub(super) fn parse_note_group(
         &mut self,
         note_baseline: &mut Option<StoryBaseline>,
+        line_breaks: &mut Vec<usize>,
     ) -> crate::Result<()> {
         self.reject_non_body_custom_xml_markup_group()?;
         if self.is_root_drawing_group() {
@@ -859,7 +867,7 @@ impl<'a> Parser<'a> {
                     self.states.pop();
                     return Ok(());
                 },
-                Some(Token::OpenBrace) => self.parse_note_group(note_baseline)?,
+                Some(Token::OpenBrace) => self.parse_note_group(note_baseline, line_breaks)?,
                 Some(Token::Control(ControlWord::Tab)) => {
                     self.pos += 1;
                     observe_story_baseline(
@@ -870,7 +878,10 @@ impl<'a> Parser<'a> {
                     );
                     self.current_note_buffer.push(b'\t');
                 },
-                Some(Token::Control(ControlWord::Par | ControlWord::Line)) => {
+                Some(Token::Control(control @ (ControlWord::Par | ControlWord::Line))) => {
+                    if matches!(control, ControlWord::Line) {
+                        line_breaks.push(self.current_note_buffer.len());
+                    }
                     self.pos += 1;
                     self.current_note_buffer.push(b'\n');
                 },

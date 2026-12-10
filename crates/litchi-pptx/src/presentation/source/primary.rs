@@ -1219,6 +1219,15 @@ impl Slide {
         self.with_part(|part| crate::parts::SlidePart::from_part(part)?.text_and_name())
     }
 
+    /// Read the effective slide's text, name and explicit line breaks.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same source, XML and resource errors as the text and name projections.
+    pub fn text_with_line_breaks(&self) -> Result<crate::parts::SlideText> {
+        self.with_part(|part| crate::parts::SlidePart::from_part(part)?.text_with_line_breaks())
+    }
+
     /// Return the authored `p:cSld@name`, without a physical part-name
     /// fallback.
     pub fn authored_name(&self) -> Result<Option<String>> {

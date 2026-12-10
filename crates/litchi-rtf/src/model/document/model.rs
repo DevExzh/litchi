@@ -2619,7 +2619,17 @@ impl<'a> Tree<'a> {
         Ok(index)
     }
 
+    /// UTF-8 byte offsets of source `\line` controls in the indexed field's cached result.
+    #[must_use]
+    pub fn field_line_breaks(&self, index: usize) -> &[usize] {
+        self.text_provenance
+            .field_lines
+            .get(&index)
+            .map_or(&[], Vec::as_slice)
+    }
+
     pub fn clear_fields(&mut self) {
+        self.text_provenance.field_lines.clear();
         self.fields.clear();
         self.field_safety.clear();
         self.body_story_events
@@ -5852,6 +5862,7 @@ impl<'a> Tree<'a> {
         *self.notes.get_mut(index).ok_or_else(|| {
             crate::Error::MalformedDocument("RTF note index is outside the store".to_string())
         })? = candidate;
+        self.text_provenance.note_lines.remove(&index);
         Ok(())
     }
 
@@ -5893,9 +5904,20 @@ impl<'a> Tree<'a> {
         Ok(())
     }
 
+    /// UTF-8 byte offsets of source `\line` controls in the indexed note's text.
+    /// The index follows the order of [`Self::notes_with_placement`].
+    #[must_use]
+    pub fn note_line_breaks(&self, index: usize) -> &[usize] {
+        self.text_provenance
+            .note_lines
+            .get(&index)
+            .map_or(&[], Vec::as_slice)
+    }
+
     /// Remove all footnotes and endnotes.
     pub fn clear_notes(&mut self) {
         self.notes.clear();
+        self.text_provenance.note_lines.clear();
         self.note_in_body_text.clear();
         self.body_story_events
             .retain(|event| !matches!(event, crate::BodyStoryEvent::Note(_)));

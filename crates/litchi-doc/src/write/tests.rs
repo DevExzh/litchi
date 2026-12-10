@@ -205,7 +205,7 @@ fn reads_paragraphs_from_carriage_return_line_feed_pairs() {
     let (document, lowered) = read(&file.build());
     let text = document.text().unwrap();
     assert!(
-        text.starts_with("First line\rSecond\tline\x0bwrapped\r"),
+        text.starts_with("First line\rSecond\tline\nwrapped\r"),
         "{text:?}"
     );
     assert_eq!(lowered.version, super::Version::WordForDos);

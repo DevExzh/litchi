@@ -276,9 +276,6 @@ fn source_bound_metadata_edits_are_atomic_reversible_and_library_generated()
     ));
 
     let bytes = commit.package().to_bytes()?;
-    std::fs::write("/var/tmp/litchi-spec-gap-smart-move.rtf", &bytes).map_err(|error| {
-        litchi_rtf::Error::MalformedDocument(format!("artifact write failed: {error}"))
-    })?;
     let reopened = Package::from_bytes(&bytes)?;
     assert_eq!(reopened.smart_tags()[0], smart_tag);
     assert_eq!(reopened.move_bookmarks()[0], move_bookmark);

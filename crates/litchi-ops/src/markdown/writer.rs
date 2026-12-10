@@ -27,6 +27,8 @@ use super::{invariant, unrepresentable};
 use crate::Result;
 use crate::view::document::{Paragraph, Run, Table};
 
+const MANUAL_LINE_BREAKS: [char; 3] = ['\n', '\x0b', '\u{2028}'];
+
 /// Information about a detected list item.
 #[derive(Debug, Clone)]
 pub(crate) struct ListItemInfo {
@@ -165,6 +167,16 @@ impl CellSpan {
     }
 }
 
+#[derive(Clone, Copy)]
+struct RunFormatting {
+    bold: bool,
+    italic: bool,
+    strikethrough: bool,
+    underline: bool,
+    #[cfg(any(feature = "doc", feature = "docx"))]
+    vertical_pos: Option<litchi_core::VerticalPosition>,
+}
+
 /// Low-level writer for efficient Markdown generation.
 ///
 /// This struct provides optimized methods for writing Markdown elements
@@ -174,6 +186,13 @@ pub(super) struct MarkdownWriter {
     buffer: String,
     /// Current options
     options: MarkdownOptions,
+    /// Whether the current physical block is an ATX heading.
+    in_heading: bool,
+    has_inline_content: bool,
+    // A CRLF pair may straddle two formatted text runs.
+    previous_text_ended_in_cr: bool,
+    /// Breaks and intervening horizontal whitespace awaiting the next inline.
+    pending_breaks: String,
     /// Current formatting state to avoid duplicate markers
     current_bold: bool,
     current_italic: bool,
@@ -315,6 +334,8 @@ fn analyze_table_spans(table: &Table) -> Result<Vec<Vec<CellSpan>>> {
 /// boundary, a note reference or an image.
 enum CellPart {
     Text(String),
+    #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
+    ParagraphBreak,
     #[cfg(any(feature = "doc", feature = "docx"))]
     Math(String),
     #[cfg(any(feature = "doc", feature = "rtf"))]
@@ -374,12 +395,11 @@ fn cell_parts(
     #[cfg(feature = "rtf")] rtf: Option<&RtfContext>,
 ) -> Result<Vec<CellPart>> {
     #[cfg(feature = "rtf")]
-    if let Some(context) = rtf
-        && let crate::view::document::Cell::Rtf(cell) = cell
-    {
+    if let crate::view::document::Cell::Rtf(cell) = cell {
         let mut parts = Vec::new();
-        for segment in context.cell_parts(cell) {
+        for segment in RtfContext::cell_parts(rtf, cell) {
             match segment {
+                super::rtf::CellSegment::ParagraphBreak => parts.push(CellPart::ParagraphBreak),
                 super::rtf::CellSegment::Text(text) => parts.push(CellPart::Text(text)),
                 super::rtf::CellSegment::Link {
                     text,
@@ -414,7 +434,7 @@ fn cell_parts(
             let mut parts = Vec::new();
             for (index, paragraph) in pieces.into_iter().enumerate() {
                 if index > 0 {
-                    parts.push(CellPart::Text("\n".to_owned()));
+                    parts.push(CellPart::ParagraphBreak);
                 }
                 for piece in paragraph {
                     parts.push(match piece {
@@ -442,7 +462,10 @@ fn cell_parts(
         let mut parts = Vec::new();
         for (index, paragraph) in doc_cell.paragraphs_including_nested().iter().enumerate() {
             if index > 0 {
-                text.push('\n');
+                if !text.is_empty() {
+                    parts.push(CellPart::Text(std::mem::take(&mut text)));
+                }
+                parts.push(CellPart::ParagraphBreak);
             }
             if paragraph.needs_list_label_context() {
                 return Err(unrepresentable(
@@ -468,7 +491,6 @@ fn cell_parts(
                 },
             }
         }
-        text.retain(|character| character != '\u{c}');
         if !text.is_empty() || parts.is_empty() {
             parts.push(CellPart::Text(text));
         }
@@ -487,7 +509,6 @@ fn doc_cell_parts(
     parts: &mut Vec<CellPart>,
 ) -> Result<()> {
     let flush = |text: &mut String, parts: &mut Vec<CellPart>| {
-        text.retain(|character| character != '\u{c}');
         if !text.is_empty() {
             parts.push(CellPart::Text(std::mem::take(text)));
         }
@@ -514,7 +535,6 @@ fn doc_cell_parts(
                     parts.push(CellPart::Math(latex.to_owned()));
                 }
             },
-            #[cfg(feature = "rtf")]
             Piece::Break => text.push('\n'),
             Piece::LinkStart => {
                 flush(text, parts);
@@ -567,6 +587,10 @@ impl MarkdownWriter {
         Self {
             buffer: String::with_capacity(4096), // Pre-allocate reasonable size
             options,
+            in_heading: false,
+            has_inline_content: false,
+            previous_text_ended_in_cr: false,
+            pending_breaks: String::new(),
             current_bold: false,
             current_italic: false,
             current_strikethrough: false,
@@ -654,6 +678,8 @@ impl MarkdownWriter {
     }
 
     fn write_code_block(&mut self, text: &str) {
+        let text = self.normalize_line_endings(text);
+        let text = text.as_ref();
         let mut longest_tilde_run = 0usize;
         let mut current_tilde_run = 0usize;
         for byte in text.bytes() {
@@ -672,7 +698,7 @@ impl MarkdownWriter {
             self.buffer.push('\n');
         }
         self.buffer.extend(std::iter::repeat_n('~', required));
-        self.buffer.push_str("\n\n");
+        self.end_block();
     }
 
     fn heading_level(&self, para: &Paragraph) -> Result<Option<u8>> {
@@ -738,8 +764,158 @@ impl MarkdownWriter {
         }
     }
 
-    fn write_literal(&mut self, text: &str) {
-        self.buffer.push_str(&escape::text(text));
+    fn end_block(&mut self) {
+        self.previous_text_ended_in_cr = false;
+        self.pending_breaks.clear();
+        self.has_inline_content = false;
+        self.in_heading = false;
+        self.buffer.push_str("\n\n");
+    }
+
+    #[cfg(feature = "doc")]
+    fn end_doc_paragraph(&mut self, paragraph: &litchi_doc::Paragraph, start: usize) -> Result<()> {
+        if self.in_heading
+            && !self.has_inline_content
+            && paragraph.text()?.contains(['\x0b', '\x0c', '\x0e'])
+        {
+            self.buffer.truncate(start);
+        }
+        self.end_block();
+        Ok(())
+    }
+
+    fn flush_breaks(&mut self) {
+        self.buffer.push_str(&self.pending_breaks);
+        self.pending_breaks.clear();
+    }
+
+    fn begin_inline(&mut self) {
+        self.flush_breaks();
+        self.has_inline_content = true;
+    }
+
+    fn begin_inline_object(&mut self) {
+        // A note, image or equation separates CR from a following LF.
+        self.previous_text_ended_in_cr = false;
+        self.begin_inline();
+    }
+
+    fn begin_text(&mut self, text: &str) -> bool {
+        if text.is_empty() {
+            return false;
+        }
+        if text
+            .chars()
+            .any(|c| !c.is_whitespace() && !c.is_ascii_control())
+        {
+            self.begin_inline();
+        } else if !self.pending_breaks.is_empty() {
+            self.pending_breaks.push_str(text);
+            return false;
+        }
+        true
+    }
+
+    fn defer_heading_space(&mut self, whitespace: &str) {
+        self.pending_breaks.extend(whitespace.chars().map(|c| {
+            if MANUAL_LINE_BREAKS.contains(&c) {
+                ' '
+            } else {
+                c
+            }
+        }));
+    }
+
+    fn manual_break(&mut self) {
+        if self.has_inline_content {
+            self.pending_breaks
+                .push_str(match (self.in_heading, self.options.line_break_style) {
+                    (true, litchi_markdown::LineBreakStyle::Soft) => " ",
+                    (true, litchi_markdown::LineBreakStyle::Hard) => "<br>",
+                    (false, litchi_markdown::LineBreakStyle::Soft) => "\n",
+                    (false, litchi_markdown::LineBreakStyle::Hard) => "\\\n",
+                });
+        }
+    }
+
+    /// A paragraph separator needs visible content on both sides. The list
+    /// or heading prefix already in the buffer belongs to the first content.
+    #[cfg(any(feature = "doc", feature = "rtf"))]
+    fn paragraph_break(&mut self) {
+        self.previous_text_ended_in_cr = false;
+        if self.has_inline_content {
+            self.close_formatting();
+            let kept = self.buffer.trim_end_matches([' ', '\t']).len();
+            self.buffer.truncate(kept);
+            self.pending_breaks.clear();
+            self.pending_breaks.push_str("\n\n");
+            self.has_inline_content = false;
+            self.in_heading = false;
+        }
+    }
+
+    fn normalize_line_endings<'a>(&mut self, text: &'a str) -> std::borrow::Cow<'a, str> {
+        if text.is_empty() {
+            return text.into();
+        }
+        let next = if self.previous_text_ended_in_cr {
+            text.strip_prefix('\n').unwrap_or(text)
+        } else {
+            text
+        };
+        self.previous_text_ended_in_cr = text.ends_with('\r');
+        if next.contains('\r') {
+            next.replace("\r\n", "\n").replace('\r', "\n").into()
+        } else {
+            next.into()
+        }
+    }
+
+    pub(super) fn write_literal(&mut self, text: &str) {
+        let text = self.normalize_line_endings(text);
+        self.write_normalized_literal(&text);
+    }
+
+    fn write_normalized_literal(&mut self, text: &str) {
+        if self.in_heading && self.options.line_break_style == litchi_markdown::LineBreakStyle::Soft
+        {
+            // Defer terminal breaks even in an inline style. A following run
+            // may close its emphasis before the space, or the block may end.
+            let content_end = text.trim_end().len();
+            let at = text[content_end..]
+                .find(MANUAL_LINE_BREAKS)
+                .map_or(text.len(), |n| content_end + n);
+            let (shown, trailing) = text.split_at(at);
+            if self.begin_text(shown) {
+                self.buffer
+                    .push_str(&escape::heading(shown, self.options.line_break_style));
+            }
+            if self.has_inline_content {
+                self.defer_heading_space(trailing);
+            }
+            return;
+        }
+        for part in text.split_inclusive(MANUAL_LINE_BREAKS) {
+            let line = part.strip_suffix(MANUAL_LINE_BREAKS);
+            let literal = match line {
+                Some(line) => line.strip_suffix('\r').unwrap_or(line),
+                None => part,
+            };
+            if self.begin_text(literal) {
+                self.buffer.push_str(&escape::text(literal));
+            }
+            if line.is_some() {
+                self.manual_break();
+            }
+        }
+    }
+
+    #[cfg(feature = "rtf")]
+    pub(super) fn write_plain_link(&mut self, text: &str, destination: &str, title: Option<&str>) {
+        self.flush_breaks();
+        self.buffer.push('[');
+        self.write_literal(text);
+        write_link_end(&mut self.buffer, destination, title);
     }
 
     fn write_html_literal(&mut self, text: &str) {
@@ -747,7 +923,7 @@ impl MarkdownWriter {
         for (index, character) in text.char_indices() {
             match character {
                 '&' | '<' | '>' => {
-                    self.write_literal(&text[start..index]);
+                    self.write_normalized_literal(&text[start..index]);
                     self.buffer.push_str(match character {
                         '&' => "&amp;",
                         '<' => "&lt;",
@@ -759,13 +935,13 @@ impl MarkdownWriter {
                 _ => {},
             }
         }
-        self.write_literal(&text[start..]);
+        self.write_normalized_literal(&text[start..]);
     }
 
     fn write_list_prefix(&mut self, list_info: &ListItemInfo) -> Result<()> {
         #[cfg(feature = "doc")]
         if list_info.list_type == ListType::Label {
-            self.write_literal(&list_info.marker);
+            self.buffer.push_str(&escape::text(&list_info.marker));
             return Ok(());
         }
         let spaces = match list_info.indent {
@@ -878,6 +1054,8 @@ impl MarkdownWriter {
         if resolved_list.is_none() {
             self.reject_unresolved_list(para)?;
         }
+        #[cfg(feature = "doc")]
+        let paragraph_start = self.buffer.len();
         let block = self.paragraph_block(para)?;
         if block == ParagraphBlock::Code {
             #[cfg(feature = "docx")]
@@ -899,13 +1077,21 @@ impl MarkdownWriter {
                 self.write_code_block(&text);
                 return Ok(());
             }
-            self.write_code_block(&displayed_paragraph_text(para)?);
+            let text = displayed_paragraph_text(para)?;
+            #[cfg(feature = "doc")]
+            let text = if matches!(para, Paragraph::Doc(_)) && text.contains('\r') {
+                text.replace('\r', "\n")
+            } else {
+                text
+            };
+            self.write_code_block(&text);
             return Ok(());
         }
         if block == ParagraphBlock::Quote {
             self.buffer.push_str("> ");
         }
         if let Some(level) = explicit_heading_level.or(self.heading_level(para)?) {
+            self.in_heading = true;
             self.buffer
                 .extend(std::iter::repeat_n('#', usize::from(level)));
             self.buffer.push(' ');
@@ -915,7 +1101,7 @@ impl MarkdownWriter {
         if let Paragraph::Odt(paragraph) = para
             && self.write_whole_odt_hyperlink(paragraph)?
         {
-            self.buffer.push_str("\n\n");
+            self.end_block();
             return Ok(());
         }
 
@@ -933,7 +1119,7 @@ impl MarkdownWriter {
                     // This paragraph contains display equations
                     // Process runs and equations together in order
                     self.write_paragraph_with_display_equations(para, display_equations)?;
-                    self.buffer.push_str("\n\n");
+                    self.end_block();
                     return Ok(());
                 }
             }
@@ -950,8 +1136,7 @@ impl MarkdownWriter {
             let runs: Vec<Run> = runs.into_iter().map(Run::Doc).collect();
             self.write_pieces(&runs, pieces)?;
             self.close_formatting();
-            self.buffer.push_str("\n\n");
-            return Ok(());
+            return self.end_doc_paragraph(paragraph, paragraph_start);
         }
 
         #[cfg(feature = "rtf")]
@@ -974,7 +1159,7 @@ impl MarkdownWriter {
                 }
                 self.write_pieces(&runs, pieces)?;
                 self.close_formatting();
-                self.buffer.push_str("\n\n");
+                self.end_block();
                 return Ok(());
             }
         }
@@ -989,7 +1174,7 @@ impl MarkdownWriter {
             }
             self.write_docx_projected_runs(&runs, projection)?;
             self.close_formatting();
-            self.buffer.push_str("\n\n");
+            self.end_block();
             return Ok(());
         }
 
@@ -1045,6 +1230,19 @@ impl MarkdownWriter {
         } else {
             // Plain text mode - just get text directly (single XML parse)
             let text = displayed_paragraph_text(para)?;
+            #[cfg(feature = "doc")]
+            if let Paragraph::Doc(paragraph) = para {
+                if let Some(list_info) = resolved_list {
+                    self.write_list_prefix(list_info)?;
+                }
+                for (index, part) in text.split('\r').enumerate() {
+                    if index > 0 {
+                        self.paragraph_break();
+                    }
+                    self.write_literal(part);
+                }
+                return self.end_doc_paragraph(paragraph, paragraph_start);
+            }
 
             let list_info = resolved_list.cloned().or_else(|| {
                 Self::permits_text_list_fallback(para)
@@ -1067,7 +1265,11 @@ impl MarkdownWriter {
         self.close_formatting();
 
         // Add paragraph break
-        self.buffer.push_str("\n\n");
+        #[cfg(feature = "doc")]
+        if let Paragraph::Doc(paragraph) = para {
+            return self.end_doc_paragraph(paragraph, paragraph_start);
+        }
+        self.end_block();
         Ok(())
     }
 
@@ -1107,6 +1309,7 @@ impl MarkdownWriter {
             crate::Error::new(crate::Code::CorruptFile, "an ODT hyperlink has no target")
         })?;
         self.close_formatting();
+        self.flush_breaks();
         self.buffer.push('[');
         self.write_literal(&link_text);
         self.buffer.push_str("](<");
@@ -1148,6 +1351,7 @@ impl MarkdownWriter {
                 && link.start_run == run_index
             {
                 self.close_formatting();
+                self.flush_breaks();
                 self.buffer.push('[');
             }
             while let Some(equation) =
@@ -1163,7 +1367,7 @@ impl MarkdownWriter {
             {
                 self.close_formatting();
                 if self.buffer.len() > content_start && !self.buffer.ends_with("\n\n") {
-                    self.buffer.push_str("\n\n");
+                    self.end_block();
                 }
                 paragraph_break = false;
             }
@@ -1180,7 +1384,7 @@ impl MarkdownWriter {
                                     if self.buffer.len() > content_start
                                         && !self.buffer.ends_with("\n\n")
                                     {
-                                        self.buffer.push_str("\n\n");
+                                        self.end_block();
                                     }
                                     paragraph_break = false;
                                 }
@@ -1200,11 +1404,13 @@ impl MarkdownWriter {
                     for image in images {
                         // An embedded object whose preview could not be
                         // resolved degrades to its alt-text placeholder.
+                        self.begin_inline_object();
                         image.write(&mut self.buffer);
                     }
                 },
                 RunProjection::Note(key) => {
                     self.close_formatting();
+                    self.begin_inline_object();
                     key.write_reference(&mut self.buffer);
                 },
             }
@@ -1279,17 +1485,10 @@ impl MarkdownWriter {
                 },
                 #[cfg(feature = "doc")]
                 Piece::Run => self.write_run(run_at(index)?)?,
-                #[cfg(feature = "rtf")]
-                Piece::Break => {
-                    self.close_formatting();
-                    let kept = self.buffer.trim_end_matches([' ', '\t']).len();
-                    self.buffer.truncate(kept);
-                    if !self.buffer.is_empty() && !self.buffer.ends_with("\n\n") {
-                        self.buffer.push_str("\n\n");
-                    }
-                },
+                Piece::Break => self.paragraph_break(),
                 Piece::LinkStart => {
                     self.close_formatting();
+                    self.flush_breaks();
                     self.buffer.push('[');
                 },
                 Piece::LinkEnd { destination, title } => {
@@ -1299,11 +1498,13 @@ impl MarkdownWriter {
                 Piece::Note(key) => {
                     self.close_formatting();
                     self.note_referenced(key);
+                    self.begin_inline_object();
                     key.write_reference(&mut self.buffer);
                 },
                 #[cfg(feature = "doc")]
                 Piece::Image(image) => {
                     self.close_formatting();
+                    self.begin_inline_object();
                     image.write(&mut self.buffer);
                 },
             }
@@ -1320,6 +1521,7 @@ impl MarkdownWriter {
         let latex = equation_latex(omml)?;
         self.close_formatting();
         let equation = self.format_equation(&latex, true);
+        self.begin_inline_object();
         self.buffer.push_str(&equation);
         Ok(())
     }
@@ -1407,6 +1609,19 @@ impl MarkdownWriter {
         if self.current_bold {
             self.buffer.push_str("**");
             self.current_bold = false;
+        }
+    }
+
+    fn close_before_break(&mut self) {
+        if (self.current_bold || self.current_italic || self.current_strikethrough)
+            && self.buffer.ends_with([' ', '\t'])
+        {
+            let end = self.buffer.trim_end_matches([' ', '\t']).len();
+            let whitespace = self.buffer.split_off(end);
+            self.close_formatting();
+            self.buffer.push_str(&whitespace);
+        } else {
+            self.close_formatting();
         }
     }
 
@@ -1509,8 +1724,23 @@ impl MarkdownWriter {
         // First check if this run contains an equation
         if let Some(equation_markdown) = self.extract_equation_from_run(run)? {
             self.close_formatting();
+            self.begin_inline_object();
             self.buffer.push_str(&equation_markdown);
             return Ok(());
+        }
+        #[cfg(feature = "doc")]
+        if let Run::Doc(native) = run {
+            let shown = doc_run_markdown_text(native)?;
+            if shown.contains('\r') {
+                for (index, part) in shown.split('\r').enumerate() {
+                    if index > 0 {
+                        self.paragraph_break();
+                    }
+                    self.write_run_text(run, Some(part.to_owned()))?;
+                }
+                return Ok(());
+            }
+            return self.write_run_text(run, Some(shown.into_owned()));
         }
         self.write_run_text(run, None)
     }
@@ -1588,8 +1818,85 @@ impl MarkdownWriter {
             )
         };
 
-        let underline = Self::run_has_direct_underline(run)?;
+        let text = self.normalize_line_endings(&text);
+        let formatting = RunFormatting {
+            bold,
+            italic,
+            strikethrough,
+            underline: Self::run_has_direct_underline(run)?,
+            #[cfg(any(feature = "doc", feature = "docx"))]
+            vertical_pos,
+        };
+        if !text.contains(MANUAL_LINE_BREAKS)
+            || (self.in_heading
+                && self.options.line_break_style == litchi_markdown::LineBreakStyle::Soft)
+        {
+            self.write_styled_text(&text, formatting);
+        } else {
+            for part in text.split_inclusive(MANUAL_LINE_BREAKS) {
+                if let Some(line) = part.strip_suffix(MANUAL_LINE_BREAKS) {
+                    let line = line.strip_suffix('\r').unwrap_or(line);
+                    let visible = line.trim_end_matches([' ', '\t']);
+                    if !visible.is_empty() {
+                        self.write_styled_text(visible, formatting);
+                    }
+                    self.close_before_break();
+                    self.buffer.push_str(&line[visible.len()..]);
+                    self.manual_break();
+                } else {
+                    self.write_styled_text(part, formatting);
+                }
+            }
+        }
+        Ok(())
+    }
 
+    fn write_styled_text(&mut self, text: &str, formatting: RunFormatting) {
+        let mut text = text;
+        if self.in_heading && self.options.line_break_style == litchi_markdown::LineBreakStyle::Soft
+        {
+            if text.trim().is_empty() && text.contains(MANUAL_LINE_BREAKS) {
+                self.write_normalized_literal(text);
+                return;
+            }
+            let changes_style = (
+                self.current_bold,
+                self.current_italic,
+                self.current_strikethrough,
+            ) != (formatting.bold, formatting.italic, formatting.strikethrough)
+                || formatting.underline;
+            if self.has_inline_content && changes_style {
+                let leading = &text[..text.len() - text.trim_start().len()];
+                let after_break = leading
+                    .rmatch_indices(MANUAL_LINE_BREAKS)
+                    .next()
+                    .map_or(0, |(i, c)| i + c.len());
+                if after_break > 0 || !self.pending_breaks.is_empty() {
+                    self.close_before_break();
+                    self.defer_heading_space(&text[..after_break]);
+                    text = &text[after_break..];
+                }
+            }
+        }
+        let text = if !self.pending_breaks.is_empty() {
+            let visible = text.trim_start_matches([' ', '\t']);
+            self.pending_breaks
+                .push_str(&text[..text.len() - visible.len()]);
+            visible
+        } else {
+            text
+        };
+        if !self.begin_text(text) {
+            return;
+        }
+        let RunFormatting {
+            bold,
+            italic,
+            strikethrough,
+            underline,
+            #[cfg(any(feature = "doc", feature = "docx"))]
+            vertical_pos,
+        } = formatting;
         // Handle vertical position (superscript/subscript)
         // Note: vertical_position() is available when doc or ooxml features are enabled
         #[cfg(any(feature = "doc", feature = "docx"))]
@@ -1623,16 +1930,16 @@ impl MarkdownWriter {
                     litchi_markdown::ScriptStyle::Html => match pos {
                         VerticalPosition::Superscript => {
                             self.buffer.push_str("<sup>");
-                            self.write_html_literal(&text);
+                            self.write_html_literal(text);
                             self.buffer.push_str("</sup>");
                         },
                         VerticalPosition::Subscript => {
                             self.buffer.push_str("<sub>");
-                            self.write_html_literal(&text);
+                            self.write_html_literal(text);
                             self.buffer.push_str("</sub>");
                         },
                         VerticalPosition::Normal => {
-                            self.write_literal(&text);
+                            self.write_normalized_literal(text);
                         },
                     },
                     litchi_markdown::ScriptStyle::Unicode => {
@@ -1640,33 +1947,33 @@ impl MarkdownWriter {
                         // Fall back to HTML tags for characters without Unicode equivalents
                         match pos {
                             VerticalPosition::Superscript => {
-                                if litchi_markdown::unicode::can_convert_to_superscript(&text) {
+                                if litchi_markdown::unicode::can_convert_to_superscript(text) {
                                     // All characters can be converted to superscript
                                     let converted =
-                                        litchi_markdown::unicode::convert_to_superscript(&text);
+                                        litchi_markdown::unicode::convert_to_superscript(text);
                                     self.buffer.push_str(&converted);
                                 } else {
                                     // Fall back to HTML for partial support
                                     self.buffer.push_str("<sup>");
-                                    self.write_html_literal(&text);
+                                    self.write_html_literal(text);
                                     self.buffer.push_str("</sup>");
                                 }
                             },
                             VerticalPosition::Subscript => {
-                                if litchi_markdown::unicode::can_convert_to_subscript(&text) {
+                                if litchi_markdown::unicode::can_convert_to_subscript(text) {
                                     // All characters can be converted to subscript
                                     let converted =
-                                        litchi_markdown::unicode::convert_to_subscript(&text);
+                                        litchi_markdown::unicode::convert_to_subscript(text);
                                     self.buffer.push_str(&converted);
                                 } else {
                                     // Fall back to HTML for partial support
                                     self.buffer.push_str("<sub>");
-                                    self.write_html_literal(&text);
+                                    self.write_html_literal(text);
                                     self.buffer.push_str("</sub>");
                                 }
                             },
                             VerticalPosition::Normal => {
-                                self.write_literal(&text);
+                                self.write_normalized_literal(text);
                             },
                         }
                     },
@@ -1674,7 +1981,7 @@ impl MarkdownWriter {
                 if underline {
                     self.buffer.push_str("</u>");
                 }
-                return Ok(());
+                return;
             }
         }
 
@@ -1694,8 +2001,8 @@ impl MarkdownWriter {
         }
 
         if underline {
-            self.write_underlined(&text, bold, italic, strikethrough);
-            return Ok(());
+            self.write_underlined(text, bold, italic, strikethrough);
+            return;
         }
 
         // Apply formatting changes (only add/remove markers when formatting changes)
@@ -1713,31 +2020,29 @@ impl MarkdownWriter {
             match (bold, italic) {
                 (true, true) => {
                     self.buffer.push_str("***");
-                    self.write_literal(&text);
+                    self.write_normalized_literal(text);
                     self.buffer.push_str("***");
                 },
                 (true, false) => {
                     self.buffer.push_str("**");
-                    self.write_literal(&text);
+                    self.write_normalized_literal(text);
                     self.buffer.push_str("**");
                 },
                 (false, true) => {
                     self.buffer.push('*');
-                    self.write_literal(&text);
+                    self.write_normalized_literal(text);
                     self.buffer.push('*');
                 },
                 (false, false) => {
-                    self.write_html_literal(&text);
+                    self.write_html_literal(text);
                 },
             }
             self.buffer.push_str("</del>");
         } else {
             // Markdown-style formatting: can span across runs
             self.apply_formatting(bold, italic, strikethrough);
-            self.write_literal(&text);
+            self.write_normalized_literal(text);
         }
-
-        Ok(())
     }
 
     /// Write a table to the buffer.
@@ -1784,7 +2089,7 @@ impl MarkdownWriter {
         }
 
         // Add spacing after table
-        self.buffer.push_str("\n\n");
+        self.end_block();
         Ok(())
     }
 
@@ -1875,6 +2180,8 @@ impl MarkdownWriter {
         for part in parts {
             match part {
                 CellPart::Text(text) => self.write_markdown_escaped(text),
+                #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
+                CellPart::ParagraphBreak => self.buffer.push(' '),
                 #[cfg(any(feature = "doc", feature = "docx"))]
                 CellPart::Math(latex) => {
                     let latex = latex.replace('|', "\\vert ");
@@ -1916,6 +2223,8 @@ impl MarkdownWriter {
         for part in parts {
             match part {
                 CellPart::Text(part) => Self::escape_html_to_buffer(&mut html, part),
+                #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
+                CellPart::ParagraphBreak => html.push_str("<br>"),
                 #[cfg(any(feature = "doc", feature = "docx"))]
                 CellPart::Math(latex) => {
                     Self::escape_html_to_buffer(&mut html, &self.format_equation(latex, true));
@@ -1960,7 +2269,7 @@ impl MarkdownWriter {
         &self.notes
     }
 
-    /// Write markdown-escaped text (escape | and convert \n to space) directly to buffer.
+    /// Write literal table text with escaped pipes and inline HTML line breaks.
     ///
     /// **Performance**: Single-pass escaping without intermediate allocations.
     fn write_markdown_escaped(&mut self, text: &str) {
@@ -1971,7 +2280,7 @@ impl MarkdownWriter {
     ///
     /// **Performance**: Single-pass escaping without intermediate allocations.
     fn escape_markdown_to_buffer(buffer: &mut String, text: &str) {
-        super::table::pipe_text(buffer, text).expect("writing to a string");
+        super::table::inline_text(buffer, text, "<br>").expect("writing to a string");
     }
 
     /// Write a table in HTML format with proper colspan and rowspan attributes.
@@ -2139,7 +2448,8 @@ impl MarkdownWriter {
     }
 
     /// Get the final markdown output.
-    pub(super) fn finish(self) -> String {
+    pub(super) fn finish(mut self) -> String {
+        self.close_formatting();
         self.buffer
     }
 
@@ -2529,7 +2839,7 @@ mod tests {
     fn markdown_table_text_escapes_ampersands_and_normalizes_crlf() {
         let mut output = String::new();
         MarkdownWriter::escape_markdown_to_buffer(&mut output, "&copy;\r\nnext");
-        assert_eq!(output, "\\&copy; next");
+        assert_eq!(output, "\\&copy;<br>next");
     }
 }
 
@@ -2592,12 +2902,28 @@ pub(super) fn write_link_end(output: &mut String, destination: &str, title: Opti
     output.push(')');
 }
 
+/// Preserve page and column boundaries until a detached DOC run is rendered.
+#[cfg(feature = "doc")]
+fn doc_run_markdown_text(run: &litchi_doc::Run) -> Result<std::borrow::Cow<'_, str>> {
+    let raw = run.text()?;
+    let props = run.properties();
+    if !raw.contains(['\x0c', '\x0e']) || (props.is_spec && props.symbol.is_some()) {
+        return Ok(run.displayed_text());
+    }
+    let text = litchi_doc::parts::text::plain_text_breaks(raw);
+    if props.is_spec && raw.contains('\0') {
+        Ok(std::borrow::Cow::Owned(text.replace('\0', "")))
+    } else {
+        Ok(text)
+    }
+}
+
 /// A run's text as the document displays it: a DOC run shows the characters
 /// its special characters stand for ([`litchi_doc::Run::displayed_text`]).
 fn displayed_run_text(run: &Run) -> Result<String> {
     match run {
         #[cfg(feature = "doc")]
-        Run::Doc(run) => Ok(run.displayed_text().into_owned()),
+        Run::Doc(run) => Ok(doc_run_markdown_text(run)?.into_owned()),
         #[allow(
             unreachable_patterns,
             reason = "the other variants depend on enabled formats"
@@ -2616,6 +2942,7 @@ fn doc_code_text(doc: &DocContext<'_>, paragraph: &litchi_doc::Paragraph) -> Res
     for (index, piece) in pieces {
         match piece {
             Piece::Text(piece) | Piece::Plain(piece) => text.push_str(&piece),
+            Piece::Break => text.push('\n'),
             Piece::Run => {
                 if let Some(run) = runs.get(index) {
                     text.push_str(&run.displayed_text());
@@ -2638,9 +2965,13 @@ fn displayed_paragraph_text(paragraph: &Paragraph) -> Result<String> {
         Paragraph::Doc(doc) => {
             let runs = doc.runs()?;
             if runs.iter().any(|run| run.properties().is_spec) {
-                Ok(runs.iter().map(litchi_doc::Run::displayed_text).collect())
+                let mut text = String::new();
+                for run in &runs {
+                    text.push_str(&doc_run_markdown_text(run)?);
+                }
+                Ok(text)
             } else {
-                Ok(doc.text()?.to_owned())
+                Ok(litchi_doc::parts::text::plain_text_breaks(doc.text()?).into_owned())
             }
         },
         #[allow(
@@ -2652,24 +2983,9 @@ fn displayed_paragraph_text(paragraph: &Paragraph) -> Result<String> {
 }
 
 /// `markdown` without C0 control characters other than tab and line feed.
-/// A source's line, page and column breaks become a space; every other
-/// control character, such as a DOC field mark, note reference or object
-/// anchor, has no text and is dropped.
+/// A remaining field mark, note reference or object anchor has no text.
 #[cfg(feature = "doc")]
-pub(super) fn without_controls(markdown: String) -> String {
-    if !markdown
-        .chars()
-        .any(|character| character.is_ascii_control() && !matches!(character, '\t' | '\n'))
-    {
-        return markdown;
-    }
+pub(super) fn without_controls(mut markdown: String) -> String {
+    markdown.retain(|c| !c.is_ascii_control() || matches!(c, '\t' | '\n'));
     markdown
-        .chars()
-        .filter_map(|character| match character {
-            '\t' | '\n' => Some(character),
-            '\u{b}' | '\u{c}' | '\u{e}' => Some(' '),
-            _ if character.is_ascii_control() => None,
-            _ => Some(character),
-        })
-        .collect()
 }

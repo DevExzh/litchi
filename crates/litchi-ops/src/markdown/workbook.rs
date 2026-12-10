@@ -130,7 +130,12 @@ pub(crate) struct Book<'a> {
 impl Book<'_> {
     pub(crate) fn heading(&mut self, name: &str, hidden: bool) -> Result<()> {
         self.out.write_str("# ").map_err(byte_limit)?;
-        super::table::pipe_text(&mut self.out, name).map_err(byte_limit)?;
+        self.out
+            .write_str(&litchi_markdown::escape::heading(
+                litchi_markdown::escape::trim_block_breaks(name),
+                self.options.line_break_style,
+            ))
+            .map_err(byte_limit)?;
         self.out
             .write_str(if hidden { " (hidden)\n\n" } else { "\n\n" })
             .map_err(byte_limit)
@@ -241,7 +246,7 @@ impl Book<'_> {
                     }
                 } else {
                     self.out.write_char(' ').map_err(byte_limit)?;
-                    super::table::pipe_text(&mut self.out, text).map_err(byte_limit)?;
+                    super::table::inline_text(&mut self.out, text, "<br>").map_err(byte_limit)?;
                     self.out.write_str(" |").map_err(byte_limit)?;
                 }
             }
@@ -453,6 +458,10 @@ mod tests {
                     );
                 }
                 let markdown = file.to_markdown()?;
+                assert!(markdown.contains(r"A\|B<br>C \& \<D\>"));
+                let hard = MarkdownOptions::new()
+                    .with_line_break_style(litchi_markdown::LineBreakStyle::Hard);
+                assert_eq!(file.to_markdown_with_options(&hard)?, markdown);
                 assert!(markdown.starts_with(
                     "# Summary\n\n| Date | Rate | Revenue | Cached | Notes | Error |"
                 ));
@@ -463,6 +472,27 @@ mod tests {
                 );
                 assert!(markdown.contains("<td rowspan=\"2\">North</td>"));
             }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn lf_and_crlf_each_make_one_html_break_in_all_table_styles() -> Result<()> {
+        for style in [
+            TableStyle::Markdown,
+            TableStyle::MinimalHtml,
+            TableStyle::StyledHtml,
+        ] {
+            let options = MarkdownOptions::default().with_table_style(style);
+            let mut book = Book {
+                options: &options,
+                out: Limited::new(1024),
+            };
+            let mut grid = book.grid();
+            grid.cell(0, 0, "A\nB\r\nC")?;
+            book.table(grid)?;
+            assert!(book.out.text.contains("A<br>B<br>C"));
+            assert!(!book.out.text.contains('\r'));
         }
         Ok(())
     }
@@ -481,8 +511,11 @@ mod tests {
         book.table(grid)?;
         assert_eq!(
             book.out.text,
-            "| a\\|b c | last |\n|----------|----------|\n\n"
+            "| a\\|b<br>c | last |\n|----------|----------|\n\n"
         );
+        let mut html = String::new();
+        super::super::table::html_text(&mut html, "a|b\r\nc").unwrap();
+        assert_eq!(html, "a|b<br>c");
         let mut grid = book.grid();
         grid.cell(0, 0, "a")?;
         let error = grid.cell(1_048_575, 16_383, "b").unwrap_err();

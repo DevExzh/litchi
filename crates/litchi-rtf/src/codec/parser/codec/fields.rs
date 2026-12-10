@@ -67,6 +67,7 @@ impl Parser<'_> {
 
         let mut instruction = SmallVec::<[u8; 128]>::new();
         let mut result = SmallVec::<[u8; 128]>::new();
+        let mut line_breaks = Vec::new();
         self.field_drawing_captures
             .push(DrawingStoryCapture::default());
         let mut form_field = None;
@@ -221,9 +222,12 @@ impl Parser<'_> {
                                     self.current_state_mut()?.unicode_skip = (*value).max(0);
                                     self.pos += 1;
                                 },
-                                Token::Control(ControlWord::Par | ControlWord::Line)
-                                    if in_result =>
-                                {
+                                Token::Control(
+                                    control @ (ControlWord::Par | ControlWord::Line),
+                                ) if in_result => {
+                                    if matches!(control, ControlWord::Line) {
+                                        line_breaks.push(result.len());
+                                    }
                                     result.push(b'\n');
                                     self.pos += 1;
                                 },
@@ -440,6 +444,11 @@ impl Parser<'_> {
                 ));
             }
             let field_index = self.fields.len();
+            if !line_breaks.is_empty() {
+                self.text_provenance
+                    .field_lines
+                    .insert(field_index, line_breaks);
+            }
             self.fields.push(field);
             self.field_safety.push(field_safety);
             let story_field = crate::StoryField {

@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- Markdown export supports CommonMark hard breaks with `LineBreakStyle::Hard`, `litchi markdown FILE --hard-breaks` and Python’s `File.to_markdown(hard_breaks=True)`. LF and CRLF in a cell each produce one `<br>` in both pipe and HTML tables. Break-aware APIs include `litchi_doc::parts::text::{plain_text_breaks, display_text_breaks}`, `litchi_markdown::escape::{paragraph, heading, trim_block_breaks}`, `litchi_pptx::parts::SlideText` and the slide readers’ `text_with_line_breaks`, `litchi_odp::codec::slide_texts_with_line_breaks`, and RTF `Tree::field_line_breaks` and `Tree::note_line_breaks`.
 - Excel 4.0 worksheets and Excel 5.0/95 workbooks can be upgraded to a new, editable BIFF8 XLS with a typed fidelity report in Rust, the CLI and Python.
 - Binary Word exposes pictures, tracked revisions, legacy form fields, comment anchors and additional formatting through the unified API. Embedded bitmaps can be replaced and tracked insertions and deletions accepted or rejected; embedded-object previews read their `progId` and refuse replacement.
 - DOC paragraph edits retain picture and field anchors, keep the runs of unchanged words, write every change to a paragraph in one update, continue the preceding run’s formatting for typed text and report adjusted proofing and smart-tag ranges with the edit (`Patch::advisory_adjustments`).
@@ -298,6 +299,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- DOC page and column breaks at a paragraph edge preserve its heading or list marker. Binary PowerPoint paragraph marks become spaces in slide titles and blank lines in body text. RTF bare CR and CRLF each render one line break. Packaged, source-backed and flat ODP presentations expose `slide_texts_with_line_breaks`, and Markdown shares the opened presentation’s tolerance report.
+- **Breaking** Add `line_break_style: LineBreakStyle::Soft` or `..Default::default()` to exhaustive Rust `MarkdownOptions` literals. DOC text and Markdown now preserve manual line, page and column breaks. DOC table-cell node text retains line feeds (LF), and `litchi_doc::Cell::text` maps a stored `0x0C` to LF.
 - DOC comment anchors resolve to the containing or preceding body paragraph. DOC-to-DOCX conversion keeps comment marks in the main story and reports relocated references.
 - DOC, DOCX, RTF and ODT Markdown exports omit review comments and retain the selected text.
 - DOC reads end a section-marked paragraph before a table on its own and recover table marks from malformed PAPX runs. Some files therefore get different `/body/p[N]` addresses, paragraph counts and table boundaries.

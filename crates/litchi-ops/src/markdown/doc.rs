@@ -378,6 +378,13 @@ impl<'d> DocContext<'d> {
                             );
                         }
                     },
+                    '\x0b' => text.push('\n'),
+                    // Link labels and button text taken from a field instruction are inline.
+                    '\x0c' | '\x0e' if link_open || hidden => text.push('\n'),
+                    '\x0c' | '\x0e' => {
+                        flush(&mut text, &mut stack, &mut output, index);
+                        output.push((index, Held::Piece(Piece::Break)));
+                    },
                     '\0' if properties.is_spec => {},
                     other => text.push(other),
                 }

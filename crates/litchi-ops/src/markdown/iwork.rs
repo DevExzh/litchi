@@ -16,8 +16,8 @@ pub(super) fn convert(file: &File, handle: &Iwork, options: &MarkdownOptions) ->
     let format = handle.format();
     let mut markdown = front_matter(handle, options)?;
     match format {
-        FileFormat::Pages => pages(file, &mut markdown)?,
-        _ => keynote(file, &mut markdown)?,
+        FileFormat::Pages => pages(file, &mut markdown, options)?,
+        _ => keynote(file, &mut markdown, options)?,
     }
     Ok(markdown)
 }
@@ -50,7 +50,7 @@ fn text(file: &File, path: &str) -> Result<Option<String>> {
 /// paragraph is a blank line in Markdown and is skipped. Body tables cannot
 /// be placed among the paragraphs yet, so a document holding one is refused
 /// rather than converted without it.
-fn pages(file: &File, markdown: &mut String) -> Result<()> {
+fn pages(file: &File, markdown: &mut String, options: &MarkdownOptions) -> Result<()> {
     if file.query("tbl")?.next().is_some() {
         return Err(Error::new(
             Code::UnsupportedElement,
@@ -65,7 +65,7 @@ fn pages(file: &File, markdown: &mut String) -> Result<()> {
         if paragraph.trim().is_empty() {
             continue;
         }
-        markdown.push_str(&escape::text(&paragraph));
+        markdown.push_str(&iwork_text(&paragraph, options));
         markdown.push_str("\n\n");
     }
     Ok(())
@@ -73,7 +73,7 @@ fn pages(file: &File, markdown: &mut String) -> Result<()> {
 
 /// One `# Slide N <title>` section per slide, its body text below, slides
 /// separated by a thematic break: the presentation family's layout.
-fn keynote(file: &File, markdown: &mut String) -> Result<()> {
+fn keynote(file: &File, markdown: &mut String, options: &MarkdownOptions) -> Result<()> {
     let count = file.query("slide")?.count();
     for index in 1..=count {
         if index > 1 {
@@ -87,16 +87,32 @@ fn keynote(file: &File, markdown: &mut String) -> Result<()> {
             .filter(|title| !title.is_empty())
         {
             Some(title) => {
-                markdown.push_str(&format!("# Slide {index} {}\n\n", escape::text(title)));
+                markdown.push_str(&format!(
+                    "# Slide {index} {}\n\n",
+                    escape::heading(escape::trim_block_breaks(title), options.line_break_style)
+                ));
             },
             None => markdown.push_str(&format!("# Slide {index}\n\n")),
         }
         if let Some(body) = body.as_deref().filter(|body| !body.trim().is_empty()) {
-            markdown.push_str(&escape::text(body));
+            markdown.push_str(&iwork_text(body, options));
             markdown.push_str("\n\n");
         }
     }
     Ok(())
+}
+
+/// Embedded line separators in text storage are distinct from paragraph marks.
+fn iwork_text<'a>(text: &'a str, options: &MarkdownOptions) -> Cow<'a, str> {
+    if !text.contains(['\x0b', '\u{2028}']) {
+        return escape::text(text);
+    }
+    Cow::Owned(
+        text.split('\n')
+            .map(|paragraph| escape::paragraph(paragraph, options.line_break_style))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
 }
 
 /// The text of a slide's title or body placeholder; a slide without one

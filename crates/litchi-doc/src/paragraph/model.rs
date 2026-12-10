@@ -16,10 +16,10 @@ use std::sync::Arc;
 /// A special character (`fSpec`) stores a placeholder: a symbol run
 /// (`sprmCSymbol`) shows its symbol's character for each placeholder
 /// character, and the current page number (0x00) shows nothing, since its
-/// number depends on the page. Other text is returned unchanged.
+/// number depends on the page. Word's break characters use their plain-text separators.
 pub(crate) fn displayed<'a>(text: &'a str, properties: &CharacterProperties) -> Cow<'a, str> {
     if !properties.is_spec {
-        return Cow::Borrowed(text);
+        return crate::parts::text::display_text_breaks(text);
     }
     if let Some(symbol) = properties.symbol
         && let Some(character) = char::from_u32(u32::from(symbol.character))
@@ -27,9 +27,14 @@ pub(crate) fn displayed<'a>(text: &'a str, properties: &CharacterProperties) -> 
         return Cow::Owned(std::iter::repeat_n(character, text.chars().count()).collect());
     }
     if text.contains('\0') {
-        return Cow::Owned(text.replace('\0', ""));
+        return Cow::Owned(
+            text.chars()
+                .filter(|&c| c != '\0')
+                .map(crate::parts::text::display_text_char)
+                .collect(),
+        );
     }
-    Cow::Borrowed(text)
+    crate::parts::text::display_text_breaks(text)
 }
 
 /// A paragraph in a Word document.
@@ -489,7 +494,7 @@ impl Run {
     /// The text this run displays: its stored text, except that a symbol
     /// (`sprmCSymbol`) shows its symbol's character, a private-use character
     /// of its symbol font, for each placeholder, and the current page number
-    /// special character (0x00) shows nothing.
+    /// special character (0x00) shows nothing. Manual, page and column breaks appear as LF.
     #[must_use]
     pub fn displayed_text(&self) -> Cow<'_, str> {
         displayed(&self.text, &self.properties)

@@ -16,7 +16,9 @@ fn parse_deferred_source<T>(
 impl Document {
     /// Get all text content from the document.
     ///
-    /// This extracts all text from the document, concatenated together.
+    /// The stories are concatenated in stored order. Manual line breaks are
+    /// line feeds. Page, section and column breaks use the same carriage
+    /// return as a stored paragraph mark.
     ///
     /// # Examples
     ///

@@ -25,7 +25,7 @@
 
 use std::path::{Path, PathBuf};
 
-use litchi::markdown::{MarkdownOptions, TableStyle, ToMarkdown};
+use litchi::markdown::{LineBreakStyle, MarkdownOptions, TableStyle, ToMarkdown};
 
 fn fixture(relative: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -66,6 +66,56 @@ fn file_markdown(path: &Path, bytes: bool, options: &MarkdownOptions) -> litchi:
         litchi::open(path)
     };
     file.and_then(|file| file.to_markdown_with_options(options))
+}
+
+#[test]
+fn doc_fixtures_do_not_gain_empty_atx_headings() {
+    let root = fixture("");
+    let mut directories = vec![root.clone()];
+    while let Some(directory) = directories.pop() {
+        for entry in std::fs::read_dir(directory).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            if entry.file_type().unwrap().is_dir() {
+                directories.push(path);
+                continue;
+            }
+            if !path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("doc"))
+            {
+                continue;
+            }
+            let Ok(file) = litchi::open(&path) else {
+                continue;
+            };
+            let relative = path.strip_prefix(&root).unwrap();
+            // These fixtures already contain one blank heading at the indicated level.
+            let allowed = if relative
+                == Path::new("libreoffice-core/sw/qa/core/doc/data/bookmark-delete-redline.doc")
+            {
+                Some(2)
+            } else if relative == Path::new("poi/test-data/document/saved-by-table.doc") {
+                Some(3)
+            } else {
+                None
+            };
+            for style in [LineBreakStyle::Soft, LineBreakStyle::Hard] {
+                let Ok(markdown) = file
+                    .to_markdown_with_options(&MarkdownOptions::new().with_line_break_style(style))
+                else {
+                    continue;
+                };
+                let mut empty = markdown.lines().map(str::trim_end).filter(|line| {
+                    (1..=6).contains(&line.len()) && line.bytes().all(|b| b == b'#')
+                });
+                if let Some(line) = empty.next() {
+                    assert_eq!(Some(line.len()), allowed, "{relative:?} {style:?}");
+                    assert!(empty.next().is_none(), "{relative:?} {style:?}");
+                }
+            }
+        }
+    }
 }
 
 #[test]

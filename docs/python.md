@@ -16,6 +16,20 @@ pip install litchi-py
 Until a release is published on PyPI, build the package from source; see
 [Building the Python bindings](python-build.md).
 
+## Markdown export
+
+`File.to_markdown()` returns Markdown as a string. Inside a paragraph, the
+default writes a line feed for a manual break. Pass `hard_breaks=True` to
+write a backslash followed by a line feed. Inside a heading, the default writes
+a space and `hard_breaks=True` writes `<br>`. Cell breaks use `<br>` in both modes.
+
+```python
+import litchi_py
+
+with litchi_py.open_bytes(br"{\rtf1 First\line Second}") as file:
+    assert file.to_markdown(hard_breaks=True) == "First\\\nSecond\n\n"
+```
+
 ## The unified API
 
 `litchi_py.open(path)` (or `open_bytes(data)`) detects the format from the

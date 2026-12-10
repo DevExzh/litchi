@@ -41,6 +41,84 @@ pub fn text(input: &str) -> Cow<'_, str> {
     Cow::Owned(output)
 }
 
+/// Remove manual breaks outside the visible content of a complete block.
+/// Horizontal whitespace on a content line is retained.
+#[must_use]
+pub fn trim_block_breaks(input: &str) -> &str {
+    let is_break = |c| matches!(c, '\r' | '\n' | '\x0b' | '\u{2028}');
+    let leading = input.len() - input.trim_start().len();
+    let trailing = input.trim_end().len();
+    if leading > trailing {
+        return if input.contains(is_break) { "" } else { input };
+    }
+    let start = input[..leading]
+        .rmatch_indices(is_break)
+        .next()
+        .map_or(0, |(at, c)| at + c.len());
+    let end = input[trailing..]
+        .find(is_break)
+        .map_or(input.len(), |at| trailing + at);
+    &input[start..end]
+}
+
+/// Escape a complete literal paragraph. Only manual breaks between its
+/// contents receive the selected Markdown spelling.
+#[must_use]
+pub fn paragraph(input: &str, style: crate::LineBreakStyle) -> Cow<'_, str> {
+    let input = trim_block_breaks(input);
+    let marks = ['\r', '\n', '\x0b', '\u{2028}'];
+    if !input.contains(marks) {
+        return text(input);
+    }
+    let separator = match style {
+        crate::LineBreakStyle::Soft => "\n",
+        crate::LineBreakStyle::Hard => "\\\n",
+    };
+    let mut output = String::with_capacity(input.len());
+    let mut start = 0;
+    for (at, c) in input.match_indices(marks) {
+        if at < start {
+            continue;
+        }
+        output.push_str(&text(&input[start..at]));
+        output.push_str(separator);
+        start = at + c.len();
+        if c == "\r" && input.as_bytes().get(start) == Some(&b'\n') {
+            start += 1;
+        }
+    }
+    output.push_str(&text(&input[start..]));
+    Cow::Owned(output)
+}
+
+/// Escape the literal text of an ATX heading. A manual break is a space in
+/// soft mode and an inline HTML break in hard mode.
+#[must_use]
+pub fn heading(input: &str, style: crate::LineBreakStyle) -> Cow<'_, str> {
+    let Some(first) = input.find(['\r', '\n', '\x0b', '\u{2028}']) else {
+        return text(input);
+    };
+    let mut output = text(&input[..first]).into_owned();
+    let mut chars = input[first..].chars().peekable();
+    while let Some(c) = chars.next() {
+        if matches!(c, '\r' | '\n' | '\x0b' | '\u{2028}') {
+            if c == '\r' {
+                chars.next_if_eq(&'\n');
+            }
+            output.push_str(match style {
+                crate::LineBreakStyle::Soft => " ",
+                crate::LineBreakStyle::Hard => "<br>",
+            });
+        } else {
+            if is_markup(c) {
+                output.push('\\');
+            }
+            output.push(c);
+        }
+    }
+    Cow::Owned(output)
+}
+
 /// Encode a URI for use in an angle-bracket Markdown link destination.
 ///
 /// `CommonMark` permits balanced parentheses in this form, but whitespace,
@@ -113,7 +191,12 @@ pub fn link_title(input: &str) -> Cow<'_, str> {
 }
 
 fn needs_backslash(input: &str, line_start: usize, index: usize, character: char) -> bool {
-    if matches!(
+    is_markup(character)
+        || (matches!(character, '.' | ')') && is_ordered_list_delimiter(input, line_start, index))
+}
+
+fn is_markup(character: char) -> bool {
+    matches!(
         character,
         '\\' | '`'
             | '*'
@@ -133,10 +216,7 @@ fn needs_backslash(input: &str, line_start: usize, index: usize, character: char
             | '~'
             | '='
             | '$'
-    ) {
-        return true;
-    }
-    matches!(character, '.' | ')') && is_ordered_list_delimiter(input, line_start, index)
+    )
 }
 
 fn is_ordered_list_delimiter(input: &str, line_start: usize, index: usize) -> bool {
@@ -158,6 +238,15 @@ fn is_ordered_list_delimiter(input: &str, line_start: usize, index: usize) -> bo
 mod tests {
     use super::{link_destination, link_title, text};
     use std::borrow::Cow;
+
+    #[test]
+    fn hard_breaks_have_text_on_both_sides() {
+        let hard = crate::LineBreakStyle::Hard;
+        assert_eq!(super::paragraph("End\n", hard), "End");
+        assert_eq!(super::paragraph("\n", hard), "");
+        assert_eq!(super::paragraph("\r\nA\nB\n \t", hard), "A\\\nB");
+        assert_eq!(super::paragraph("End\\\n", hard), r"End\\");
+    }
 
     #[test]
     fn borrows_plain_text() {

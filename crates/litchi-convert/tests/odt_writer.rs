@@ -200,6 +200,26 @@ fn all_office_word_sources_keep_their_structural_features() {
 }
 
 #[test]
+fn doc_manual_break_stays_inside_an_odt_paragraph_and_page_and_column_breaks_split_it() {
+    let mut builder = litchi_doc::Builder::new();
+    builder.add_paragraph("A\x0bB\x0cC\x0eD").unwrap();
+    let mut input = std::io::Cursor::new(Vec::new());
+    builder.build().unwrap().write_to(&mut input).unwrap();
+    let converted = convert(input.get_ref(), FileFormat::Odt, &Options::new()).unwrap();
+    let odt = litchi_odt::Package::from_bytes(&converted.output)
+        .unwrap()
+        .document()
+        .unwrap();
+    let body = odt.body().unwrap();
+    let paragraphs: Vec<_> = body
+        .nodes()
+        .filter(|n| n.kind() == Kind::Paragraph)
+        .map(|n| n.text().unwrap())
+        .collect();
+    assert_eq!(paragraphs, ["A\nB", "C", "D"]);
+}
+
+#[test]
 fn repeated_character_properties_share_a_style_and_preserve_whitespace() {
     let props = RunProps {
         bold: Some(true),

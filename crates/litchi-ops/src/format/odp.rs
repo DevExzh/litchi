@@ -51,6 +51,8 @@ struct OdpState {
     odf_options: litchi_odf_common::OpenOptions,
     /// The scene index of the owner's `content.xml`, built on first use.
     scene: OnceLock<Scene>,
+    #[cfg(feature = "markdown")]
+    markdown_slides: OnceLock<Vec<(usize, String)>>,
     /// The automatic styles of `content.xml`, indexed on first use.
     styles: OnceLock<litchi_odp::scene::AutomaticStyles>,
     /// The common styles of `styles.xml` (or the flat document), indexed
@@ -169,6 +171,8 @@ impl Odp {
             origin,
             odf_options,
             scene: OnceLock::new(),
+            #[cfg(feature = "markdown")]
+            markdown_slides: OnceLock::new(),
             styles: OnceLock::new(),
             common_styles: OnceLock::new(),
             masters: OnceLock::new(),
@@ -206,6 +210,8 @@ impl Odp {
                 origin,
                 odf_options: shared.odf_options,
                 scene: OnceLock::new(),
+                #[cfg(feature = "markdown")]
+                markdown_slides: OnceLock::new(),
                 styles: OnceLock::new(),
                 common_styles: OnceLock::new(),
                 masters: OnceLock::new(),
@@ -693,6 +699,33 @@ impl Odp {
             OdpOwner::Source(presentation) => presentation.slides().map_err(core_error),
             OdpOwner::Flat(flat) => Ok(flat.slides().to_vec()),
         }
+    }
+
+    /// Slide text in the regular presentation order, retaining manual break locations.
+    #[cfg(feature = "markdown")]
+    pub(crate) fn markdown_slide_texts(&self) -> Result<&[(usize, String)]> {
+        self.check_source()?;
+        if let Some(slides) = self.0.markdown_slides.get() {
+            return Ok(slides);
+        }
+        let texts = match &self.0.owner {
+            OdpOwner::Eager { presentation, .. } => presentation
+                .slide_texts_with_line_breaks()
+                .map_err(odf_error)?,
+            #[cfg(any(unix, windows))]
+            OdpOwner::Source(presentation) => presentation
+                .slide_texts_with_line_breaks()
+                .map_err(core_error)?,
+            OdpOwner::Flat(flat) => flat.slide_texts_with_line_breaks(),
+        };
+        self.check_source()?;
+        Ok(self.0.markdown_slides.get_or_init(|| {
+            texts
+                .into_iter()
+                .enumerate()
+                .map(|(i, text)| (i + 1, text))
+                .collect()
+        }))
     }
 
     /// One parsed slide, for the presentation family view.

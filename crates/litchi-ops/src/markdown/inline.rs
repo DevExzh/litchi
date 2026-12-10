@@ -393,9 +393,7 @@ pub(super) enum Piece {
     /// The whole run, through the ordinary run writer (an equation).
     #[cfg(feature = "doc")]
     Run,
-    /// A paragraph mark inside a field's result: what follows starts a
-    /// new paragraph.
-    #[cfg(feature = "rtf")]
+    /// A paragraph break in projected content.
     Break,
     /// The start of a link.
     LinkStart,

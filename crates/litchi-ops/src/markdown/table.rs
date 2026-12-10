@@ -11,13 +11,13 @@ pub(super) fn style(requested: TableStyle, merged: bool) -> TableStyle {
     }
 }
 
-pub(super) fn pipe_text(out: &mut impl Write, text: &str) -> fmt::Result {
+pub(super) fn inline_text(out: &mut impl Write, text: &str, line_break: &str) -> fmt::Result {
     let escaped = escape::text(text);
     let mut parts = escaped.split_inclusive(['\r', '\n']).peekable();
     while let Some(part) = parts.next() {
         if let Some(line) = part.strip_suffix(['\r', '\n']) {
             out.write_str(line)?;
-            out.write_char(' ')?;
+            out.write_str(line_break)?;
             if part.ends_with('\r') && parts.peek() == Some(&"\n") {
                 parts.next();
             }
@@ -47,7 +47,12 @@ pub(super) fn html_cell_start(
 pub(super) fn html_text(out: &mut impl Write, text: &str) -> fmt::Result {
     let mut from = 0;
     for (at, c) in text.match_indices(['&', '<', '>', '\n']) {
-        out.write_str(&text[from..at])?;
+        let literal = &text[from..at];
+        out.write_str(if c == "\n" {
+            literal.strip_suffix('\r').unwrap_or(literal)
+        } else {
+            literal
+        })?;
         out.write_str(match c {
             "&" => "&amp;",
             "<" => "&lt;",

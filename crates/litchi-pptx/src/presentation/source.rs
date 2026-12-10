@@ -4428,6 +4428,20 @@ impl SourceSlide {
         Ok((text, name))
     }
 
+    /// Read the selected slide's text, name and explicit line breaks in one part load.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same source, XML and resource errors as the text and name projections.
+    pub fn text_with_line_breaks(&self) -> Result<crate::parts::SlideText> {
+        self.owner.package.check_execution()?;
+        let part = self.part()?;
+        let text = SlidePart::from_part(&part)?.text_with_line_breaks()?;
+        self.owner.package.check_execution()?;
+        self.owner.package.source_version()?;
+        Ok(text)
+    }
+
     fn semantic_text(&self, paragraph_separator: &str) -> Result<String> {
         self.owner.package.check_execution()?;
         let view = self.owner.package.part(&self.data.part_uri)?;

@@ -83,7 +83,7 @@ mod pptx_basics {
         let slides = file
             .presentation()
             .unwrap()
-            .extract_text_for_markdown()
+            .extract_text_for_markdown(|slide| slide.text())
             .unwrap();
         assert!(!slides.is_empty());
         assert_eq!(slides[0].0, 1);
@@ -144,7 +144,7 @@ mod ppt_basics {
         let slides = file
             .presentation()
             .unwrap()
-            .extract_text_for_markdown()
+            .extract_text_for_markdown(|slide| slide.text())
             .unwrap();
         assert!(!slides.is_empty());
     }
@@ -335,6 +335,35 @@ mod source_pptx_path {
             )
             .unwrap();
         writer.finish().unwrap().into_inner()
+    }
+
+    #[cfg(feature = "markdown")]
+    #[test]
+    fn markdown_distinguishes_slide_breaks_from_adjacent_runs() {
+        use litchi_markdown::{LineBreakStyle, MarkdownOptions, ToMarkdown};
+
+        let xml = br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Title</a:t></a:r></a:p><a:p><a:r><a:t>A</a:t></a:r><a:br/><a:br><a:rPr/></a:br><a:r><a:t>B</a:t></a:r><a:r><a:t>C</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#;
+        let bytes = two_slide_package(xml, EMPTY_SLIDE);
+        for mode in [SourceMode::Auto, SourceMode::Eager] {
+            let file = crate::open_bytes_with(bytes.clone(), &OpenOptions::new().source_mode(mode))
+                .unwrap();
+            let hard = MarkdownOptions::new().with_line_break_style(LineBreakStyle::Hard);
+            assert!(
+                file.to_markdown()
+                    .unwrap()
+                    .starts_with("# Slide 1 Title\n\nA\nB\nC\n\n")
+            );
+            assert!(
+                file.to_markdown_with_options(&hard)
+                    .unwrap()
+                    .starts_with("# Slide 1 Title\n\nA\\\n\\\nB\nC\n\n")
+            );
+            let slide = file.presentation().unwrap().slide(0usize).unwrap().unwrap();
+            assert_eq!(
+                slide.to_markdown_with_options(&hard).unwrap(),
+                "Title\nA\\\n\\\nB\nC"
+            );
+        }
     }
 
     const EMPTY_SLIDE: &[u8] = br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:nvGrpSpPr/><p:grpSpPr/></p:spTree></p:cSld></p:sld>"#;

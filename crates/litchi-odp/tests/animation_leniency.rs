@@ -70,6 +70,30 @@ fn expected() -> Vec<Recorded> {
     vec![skipped(0, 2), skipped(1, 2), skipped(0, 4), skipped(0, 4)]
 }
 
+#[test]
+fn break_aware_slide_text_publishes_the_same_content_repairs() {
+    let bytes = odf_rezip::edit_member(&with_unknown_animations(), "content.xml", |xml| {
+        insert_before_page_end(
+            xml,
+            0,
+            "<draw:custom-shape><text:p>First<text:line-break/>Second</text:p></draw:custom-shape>",
+        )
+    });
+    let owned = Package::from_bytes(&bytes).unwrap().presentation().unwrap();
+    let source = SourceBackedPresentation::from_read_at(Arc::new(OwnedSource::new(bytes))).unwrap();
+    let texts = owned.slide_texts_with_line_breaks().unwrap();
+    assert!(texts[0].contains("First\x0bSecond"));
+    assert_eq!(texts, source.slide_texts_with_line_breaks().unwrap());
+    assert_eq!(recorded(owned.tolerance_report()), expected());
+    assert_eq!(recorded(source.tolerance_report()), expected());
+    assert!(
+        owned.slides().unwrap()[0]
+            .all_text()
+            .contains("First\nSecond")
+    );
+    assert_eq!(recorded(owned.tolerance_report()), expected());
+}
+
 fn assert_every_open_path(bytes: &[u8], defects: &[Recorded], label: &str) {
     let owned = Package::from_bytes(bytes).unwrap().presentation().unwrap();
     assert_eq!(owned.slides().unwrap().len(), 5, "{label}");

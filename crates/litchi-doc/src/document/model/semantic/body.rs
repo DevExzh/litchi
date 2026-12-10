@@ -145,7 +145,7 @@ impl Document {
     /// `text`, which starts at `start_cp`, as Word displays it.
     fn displayed(&self, text: &str, start_cp: u32) -> String {
         let Some(table) = self.0.chp_bin_table.as_ref() else {
-            return text.to_owned();
+            return crate::parts::text::display_text_breaks(text).into_owned();
         };
         let end_cp = text
             .encode_utf16()
@@ -158,7 +158,7 @@ impl Document {
             .filter(|run| run.properties.is_spec)
             .peekable();
         if special.peek().is_none() {
-            return text.to_owned();
+            return crate::parts::text::display_text_breaks(text).into_owned();
         }
         let mut output = String::with_capacity(text.len());
         let mut segment_start = 0usize;
@@ -173,14 +173,18 @@ impl Document {
             if from < segment_start {
                 continue;
             }
-            output.push_str(&text[segment_start..from]);
+            output.push_str(&crate::parts::text::display_text_breaks(
+                &text[segment_start..from],
+            ));
             output.push_str(&crate::paragraph::displayed(
                 &text[from..to],
                 &run.properties,
             ));
             segment_start = to;
         }
-        output.push_str(&text[segment_start..]);
+        output.push_str(&crate::parts::text::display_text_breaks(
+            &text[segment_start..],
+        ));
         output
     }
 

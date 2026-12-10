@@ -367,6 +367,7 @@ impl Parser {
                                         element,
                                         element_type,
                                         paragraph,
+                                        '\n',
                                     )?;
                                 } else {
                                     let mut ignored = ParagraphText::default();
@@ -375,6 +376,7 @@ impl Parser {
                                         element,
                                         element_type,
                                         &mut ignored,
+                                        '\n',
                                     )?;
                                 }
                             }
@@ -802,6 +804,7 @@ impl Parser {
                                         element,
                                         element_type,
                                         paragraph,
+                                        '\n',
                                     )?;
                                 } else {
                                     let mut ignored = ParagraphText::default();
@@ -810,6 +813,7 @@ impl Parser {
                                         element,
                                         element_type,
                                         &mut ignored,
+                                        '\n',
                                     )?;
                                 }
                             }
