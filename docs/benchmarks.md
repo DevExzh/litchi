@@ -1,11 +1,16 @@
 # Benchmarks
 
-The repository contains two benchmark targets.
+The repository contains benchmarks in two workspace packages.
 
 - `litchi` measures detection, opening, reading, editing, batching, saving,
   and round trips over generated documents. `LITCHI_BENCH_FORMATS` selects
   formats, `LITCHI_BENCH_SIZES` selects the generated element counts, and
   `LITCHI_BENCH_OPS` selects batch lengths.
+- The `large_ooxml` target in `litchi` measures open, a full query, an atomic
+  batch of 100 edits, and saving an edited file. It generates DOCX body
+  paragraphs, XLSX worksheet cells and PPTX text boxes at 1,000, 10,000 and
+  100,000 elements. Each slide holds up to 1,000 shapes. Input generation
+  happens outside the timed operations.
 - `litchi-bench` compares the facade and independent readers on the same
   fixture bytes and the same semantic output. It is a non-publishable
   workspace package. The DOCX comparison uses the `litchi-docx` leaf crate.
@@ -31,6 +36,13 @@ Run the generated workload suite for selected formats.
 LITCHI_BENCH_FORMATS=docx,xlsx LITCHI_BENCH_SIZES=100,1000 \
 LITCHI_BENCH_OPS=1000 cargo bench -p litchi --features docx,xlsx \
   --bench unified
+```
+
+Run the large-document suite, or append a Criterion filter such as
+`-- large/docx/append_100` to select one workload.
+
+```sh
+cargo bench -p litchi --features docx,xlsx,pptx --bench large_ooxml
 ```
 
 The tables and plots below are pinned local runs. The process was pinned to

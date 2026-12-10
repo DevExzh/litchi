@@ -307,6 +307,11 @@ tokio = { workspace = true }
 zip = { workspace = true }
 
 [[bench]]
+name = "large_ooxml"
+harness = false
+required-features = ["docx", "xlsx", "pptx"]
+
+[[bench]]
 name = "unified"
 harness = false
 
