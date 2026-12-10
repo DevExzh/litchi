@@ -482,6 +482,52 @@ fn native_excel_frozen_pane_matches_its_paired_xlsx_view() {
         sheet
             .tolerance_report()
             .count(litchi_xlsb::LayoutDefect::PaneFreezeFlags),
+        0
+    );
+}
+
+#[test]
+fn lone_freeze_bit_records_one_repair_across_repeated_views_and_materialization() {
+    use litchi_xlsb::{LayoutDefect, SourceBackedWorkbook, sheet::FeatureSet};
+    let source = include_bytes!(
+        "../../../test-data/microsoft-office/excel/excel-values-formulas-chart.xlsb"
+    );
+    let bytes = rewrite_sheet_of(source, |records| {
+        let (_, pane) = records
+            .iter_mut()
+            .find(|(kind, _)| *kind == litchi_xlsb::raw::kind::PANE)
+            .unwrap();
+        assert_eq!(pane[28], 3);
+        pane[28] = 2;
+    });
+    let book = SourceBackedWorkbook::from_reader(bytes.as_slice()).unwrap();
+    let sheet = book.worksheet_by_index(0).unwrap().unwrap();
+    for _ in 0..2 {
+        let read = sheet.features(FeatureSet::VIEW).unwrap();
+        assert_eq!(
+            read.view.unwrap().pane.unwrap().state,
+            litchi_sheet::view::State::Frozen
+        );
+        assert_eq!(read.tolerance.count(LayoutDefect::PaneFreezeFlags), 1);
+        assert_eq!(
+            book.read_tolerance_report()
+                .unwrap()
+                .count(LayoutDefect::PaneFreezeFlags),
+            1
+        );
+    }
+    assert_eq!(
+        sheet
+            .materialize()
+            .unwrap()
+            .tolerance_report()
+            .count(LayoutDefect::PaneFreezeFlags),
+        1
+    );
+    assert_eq!(
+        book.read_tolerance_report()
+            .unwrap()
+            .count(LayoutDefect::PaneFreezeFlags),
         1
     );
 }

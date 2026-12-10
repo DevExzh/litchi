@@ -1271,3 +1271,55 @@ fn binary_styles_project_font_effects_pattern_diagonals_and_xf_flags() {
         }
     }
 }
+
+#[cfg(all(feature = "xlsx", feature = "conversion"))]
+#[test]
+fn excel_freeze_panes_survive_facade_reads_and_xlsx_conversion() {
+    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/microsoft-office/excel");
+    let original = litchi_ops::open(base.join("excel-values-formulas-chart.xlsb")).unwrap();
+    for mode in [false, true] {
+        let book = reopen(&original, mode);
+        assert_eq!(prop(&book, "/Sheet1", "freeze").as_deref(), Some("B2"));
+        book.get("/sheet[2]")
+            .unwrap()
+            .view()
+            .format()
+            .unwrap()
+            .for_each(drop);
+        assert!(
+            book.query("sheet")
+                .unwrap()
+                .collect::<litchi_ops::Result<Vec<_>>>()
+                .unwrap()
+                .len()
+                >= 2
+        );
+        book.dump().unwrap();
+    }
+    let direct = original
+        .set("/Sheet1", props! {litchi_ops::Key::wire("freeze")=>"C2"})
+        .unwrap()
+        .to_bytes()
+        .unwrap();
+    let xml = litchi_ops::open(base.join("excel-values-formulas-chart.xlsx")).unwrap();
+    let converted = xml.convert_to(FileFormat::Xlsb).unwrap().output;
+    for (bytes, anchor, columns, rows) in [(direct, "C2", 2.0, 1.0), (converted, "B2", 1.0, 1.0)] {
+        let bin = litchi_ops::open_bytes(bytes.clone()).unwrap();
+        assert_eq!(prop(&bin, "/Sheet1", "freeze").as_deref(), Some(anchor));
+        let native = litchi_xlsb::SourceBackedWorkbook::from_reader(bytes.as_slice()).unwrap();
+        let read = native
+            .worksheet_by_name("Sheet1")
+            .unwrap()
+            .unwrap()
+            .features(litchi_xlsb::sheet::FeatureSet::VIEW)
+            .unwrap();
+        assert!(read.tolerance.is_clean());
+        let pane = read.view.unwrap().pane.unwrap();
+        assert_eq!(
+            (pane.horizontal.unwrap().get(), pane.vertical.unwrap().get()),
+            (columns, rows)
+        );
+        assert_eq!(pane.state, litchi_sheet::view::State::Frozen);
+    }
+}

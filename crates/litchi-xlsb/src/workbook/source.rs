@@ -73,6 +73,8 @@ struct SheetMetadata {
     /// Repairs from the scalar-only indexed projection. A later successful
     /// full worksheet read supersedes this report in the aggregate accessor.
     cached_value_tolerance: OnceCell<ToleranceReport>,
+    /// Freeze-pane repairs observed before full worksheet materialization.
+    pane_tolerance: OnceCell<Box<ToleranceReport>>,
     /// Serializes builders for this worksheet only; parsing never holds the
     /// owner-wide cache mutex.
     build: Mutex<()>,
@@ -666,6 +668,7 @@ impl SourceBackedWorkbook {
                     state,
                     tolerance: OnceCell::new(),
                     cached_value_tolerance: OnceCell::new(),
+                    pane_tolerance: OnceCell::new(),
                     build: Mutex::new(()),
                     first_batch: OnceCell::new(),
                 });
@@ -762,6 +765,7 @@ impl SourceBackedWorkbook {
                 state,
                 tolerance: OnceCell::new(),
                 cached_value_tolerance: OnceCell::new(),
+                pane_tolerance: OnceCell::new(),
                 build: Mutex::new(()),
                 first_batch: OnceCell::new(),
             });
@@ -863,12 +867,15 @@ impl SourceBackedWorkbook {
         let _ = preflight_package(&self.inner.package)?;
         let mut report = self.inner.lock_tolerance().clone();
         for sheet in &self.inner.sheets {
-            if let Some(tolerance) = sheet
-                .tolerance
-                .get()
-                .or_else(|| sheet.cached_value_tolerance.get())
-            {
-                report.append(tolerance);
+            if let Some(full) = sheet.tolerance.get() {
+                report.append(full);
+            } else {
+                if let Some(cached) = sheet.cached_value_tolerance.get() {
+                    report.append(cached);
+                }
+                if let Some(pane) = sheet.pane_tolerance.get() {
+                    report.append(pane);
+                }
             }
         }
         postflight_package(&self.inner.package)?;

@@ -98,7 +98,7 @@ impl SourceBackedWorksheet {
     /// Returns an error for a non-worksheet tab, a changed source, or a
     /// malformed stream.
     pub fn features(&self, select: FeatureSet) -> Result<Features> {
-        self.fenced(|| {
+        let features = self.fenced(|| {
             let partname = self.physical_partname()?.clone();
             let mut context = std::borrow::Cow::Borrowed(&self.inner.formula_context);
             if select.intersects(FeatureSet::VALIDATIONS | FeatureSet::FORMATS) {
@@ -117,7 +117,13 @@ impl SourceBackedWorksheet {
                 select,
                 self.inner.raw_limits,
             )
-        })
+        })?;
+        if !features.tolerance.is_clean() {
+            self.metadata()
+                .pane_tolerance
+                .get_or_init(|| Box::new(features.tolerance.clone()));
+        }
+        Ok(features)
     }
 
     /// The notes of this worksheet, in stream order.

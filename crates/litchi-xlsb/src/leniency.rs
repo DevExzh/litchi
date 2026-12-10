@@ -276,9 +276,7 @@ pub enum LayoutDefect {
     /// or a missing required contains-text value is never repaired. Observed
     /// is zero; location is the rule priority (zero for an extension rule).
     ConditionalNullText,
-    /// Native Excel set both pane freeze flags. The paired native XLSX view
-    /// identifies the pane as frozen without splitting; let fFrozenNoSplit
-    /// take precedence. Observed is the two set bits, location the view index.
+    /// A lone fFrozenNoSplit bit was interpreted as a frozen worksheet pane.
     PaneFreezeFlags,
     /// Native Excel stores LET parameter names with procedure flags and a
     /// zero shortcut byte. Retain the inert definition without a shortcut;
@@ -308,9 +306,7 @@ impl LayoutDefect {
             Self::ConditionalNullText => {
                 "read an omitted unused conditional-rule text suffix as NULL"
             },
-            Self::PaneFreezeFlags => {
-                "gave frozen-without-split precedence over conflicting freeze flags"
-            },
+            Self::PaneFreezeFlags => "read a lone fFrozenNoSplit bit as a frozen pane",
             Self::NameWithoutShortcut => "kept an inert procedure-shaped name without a shortcut",
         }
     }

@@ -47,6 +47,8 @@ bitflags::bitflags! {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct Features {
+    /// Repairs applied while reading the selected worksheet features.
+    pub tolerance: crate::ToleranceReport,
     /// The primary worksheet view.
     pub view: Option<litchi_sheet::view::View>,
     /// Tab colour stored in the worksheet properties.
@@ -98,6 +100,7 @@ pub(crate) fn read(
     } else {
         (Vec::new(), Vec::new())
     };
+    let mut tolerance = crate::ToleranceReport::default();
     let mut view = None;
     let mut tab_color = None;
     let mut protection = None;
@@ -120,9 +123,11 @@ pub(crate) fn read(
                 kind::END_WS_VIEW => primary = false,
                 kind::PANE if primary => {
                     if let Some(view) = &mut view {
-                        view.pane = Some(crate::package::sheet_view::parse_pane(
+                        view.pane = Some(crate::package::sheet_view::parse_pane_with_tolerance(
                             record.payload(),
                             raw_limits,
+                            &mut crate::leniency::Tolerance::recording(&mut tolerance),
+                            0,
                         )?);
                     }
                 },
@@ -144,6 +149,7 @@ pub(crate) fn read(
         }
     }
     Ok(Features {
+        tolerance,
         view,
         tab_color,
         protection,
