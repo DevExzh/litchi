@@ -876,9 +876,6 @@ fn read_names(
     recorder: &mut Recorder<'_>,
 ) -> Result<()> {
     for (index, name) in source.defined_names().iter().enumerate() {
-        if name.name.starts_with("_xlfn.") || name.name.starts_with("_xlpm.") {
-            continue;
-        }
         let builtin = name
             .name
             .strip_prefix("_xlnm.")

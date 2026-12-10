@@ -1159,8 +1159,18 @@ fn read_names(
             .names
             .get(index)
             .map_or_else(|| display_name(name), |(text, _)| text.clone());
-        // Future-function names are an encoding detail of BIFF8 formulas.
-        if display.starts_with("_xlfn.") || display.starts_with("_xlpm.") {
+        // A hidden procedure with a #NAME? body binds a formula token. A
+        // workbook definition with the same prefix still belongs in the model.
+        if name.hidden
+            && name.procedure
+            && !name.vba_procedure
+            && scope == NameScope::Workbook
+            && name.formula_tokens.as_slice()
+                == [0x1c, litchi_sheet::formula::ErrorValue::Name.code()]
+            && ((name.function && display.starts_with("_xlfn."))
+                || (name.calculated_expression
+                    && (display.starts_with("_xlpm.") || display.starts_with("_xlop."))))
+        {
             continue;
         }
         let formula = if name.formula_tokens.is_empty() {

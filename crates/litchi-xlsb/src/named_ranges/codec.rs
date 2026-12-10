@@ -52,7 +52,7 @@ pub(super) fn details(
     ordinal: u32,
     mut tolerance: Tolerance<'_>,
     limits: Limits,
-) -> Result<(Definition, Option<String>, bool)> {
+) -> Result<(Definition, Option<String>, u32)> {
     limits.validate()?;
     if data.len() > MAX_RECORD_BYTES {
         return Err(Error::InvalidLength {
@@ -187,7 +187,7 @@ pub(super) fn details(
             function,
         },
         comment,
-        flags & 0x20 != 0,
+        flags,
     ))
 }
 

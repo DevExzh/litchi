@@ -441,36 +441,40 @@ pub(crate) fn read(
         }
         workbook.sheets.push(sheet);
     }
-    if let Ok(entries) = source.defined_name_entries() {
-        for (index, entry) in entries.iter().enumerate() {
-            if entry.name.starts_with("_xlfn.") || entry.name.starts_with("_xlpm.") {
-                continue;
-            }
-            let formula = entry
-                .formula
-                .as_deref()
-                .and_then(|formula| text::parse(formula).ok())
-                .map(|expr| text::clean_rendered(expr).whole_lines());
-            if formula.is_none() {
-                recorder.dropped(
-                    Category::DefinedNames,
-                    Location::DefinedName { index },
-                    Reason::UnreadableSource,
-                )?;
-                continue;
-            }
-            let builtin = BuiltinName::from_name(&entry.name);
-            workbook.names.push(DefinedName {
-                name: builtin
-                    .map_or_else(|| entry.name.clone(), |builtin| builtin.name().to_owned()),
-                builtin,
-                scope: entry.scope.map_or(NameScope::Workbook, NameScope::Sheet),
-                hidden: entry.hidden,
-                function: false,
-                comment: None,
-                formula,
-            });
+    let entries = source
+        .defined_name_entries()
+        .map_err(|error| Error::read(FileFormat::Xlsb, error))?;
+    for (index, entry) in entries.into_iter().enumerate() {
+        if entry.formula_binding {
+            continue;
         }
+        let formula = entry
+            .formula
+            .as_deref()
+            .and_then(|formula| text::parse(formula).ok())
+            .map(|expr| text::clean_rendered(expr).whole_lines());
+        if formula.is_none() {
+            recorder.dropped(
+                Category::DefinedNames,
+                Location::DefinedName { index },
+                Reason::UnreadableSource,
+            )?;
+            continue;
+        }
+        let builtin = if entry.built_in || entry.name.starts_with("_xlnm.") {
+            BuiltinName::from_name(&entry.name)
+        } else {
+            None
+        };
+        workbook.names.push(DefinedName {
+            name: builtin.map_or(entry.name, |builtin| builtin.name().to_owned()),
+            builtin,
+            scope: entry.scope.map_or(NameScope::Workbook, NameScope::Sheet),
+            hidden: entry.hidden,
+            function: false,
+            comment: None,
+            formula,
+        });
     }
     Ok(workbook)
 }

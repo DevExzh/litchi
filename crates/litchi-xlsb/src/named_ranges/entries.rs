@@ -5,6 +5,12 @@ use crate::package::error::{Error, Result};
 use crate::package::formula::Context;
 use crate::raw::{Limits, Records, kind};
 
+// In [MS-XLSB] BrtName, Excel's two formula binding records share
+// fFutureFunction, fProc and fHidden.
+const HIDDEN_FUTURE_PROC: u32 = (1 << 17) | (1 << 3) | 1;
+const FUNCTION_BINDING: u32 = HIDDEN_FUTURE_PROC | (1 << 1); // fFunc
+const PARAMETER_BINDING: u32 = HIDDEN_FUTURE_PROC | (1 << 4); // fCalcExp
+
 /// One defined name of a workbook: its scope and its formula as text.
 ///
 /// ```
@@ -35,6 +41,9 @@ pub struct Entry {
     pub comment: Option<String>,
     /// Whether this is an Excel built-in name.
     pub built_in: bool,
+    /// Whether this record supplies a BIFF12 name index for a future function
+    /// or LET/LAMBDA parameter that SpreadsheetML spells inline in a formula.
+    pub formula_binding: bool,
     /// Whether the name is hidden.
     pub hidden: bool,
     /// The formula as text without a leading `=`, when the name has one that
@@ -53,7 +62,7 @@ pub(crate) fn read(stream: &[u8], context: &Context, limits: Limits) -> Result<V
         if record.kind() != kind::NAME {
             continue;
         }
-        let (definition, comment, built_in) = super::codec::details(
+        let (definition, comment, flags) = super::codec::details(
             record.payload(),
             u32::try_from(entries.len()).unwrap_or(u32::MAX),
             crate::leniency::Tolerance::recording(&mut report),
@@ -66,6 +75,23 @@ pub(crate) fn read(stream: &[u8], context: &Context, limits: Limits) -> Result<V
                     .map_err(|_error| Error::InvalidFormat("name scope exceeds this platform"))
             })
             .transpose()?;
+        // [MS-XLSB] BrtName and Ftab. Excel writes the parameter form with
+        // fCalcExp in place of fFunc. Explicit declarations can use the same
+        // prefixes, so identify the binding by its record and formula too.
+        let name_error = [
+            crate::formula::ptg_types::PTG_ERR,
+            litchi_sheet::formula::ErrorValue::Name.code(),
+        ];
+        let formula_binding = scope.is_none()
+            && comment.is_none()
+            && definition.formula.as_deref() == Some(name_error.as_slice())
+            && match flags {
+                FUNCTION_BINDING => definition.name.starts_with("_xlfn."),
+                PARAMETER_BINDING => {
+                    definition.name.starts_with("_xlpm.") || definition.name.starts_with("_xlop.")
+                },
+                _ => false,
+            };
         let formula = definition.formula.as_deref().and_then(|rgce| {
             let tokens = Parser::new(rgce, limits).parse().ok()?;
             let context = match scope {
@@ -80,7 +106,8 @@ pub(crate) fn read(stream: &[u8], context: &Context, limits: Limits) -> Result<V
         })?;
         entries.push(Entry {
             comment,
-            built_in,
+            built_in: flags & 0x20 != 0,
+            formula_binding,
             name: definition.name,
             scope,
             hidden: definition.hidden,

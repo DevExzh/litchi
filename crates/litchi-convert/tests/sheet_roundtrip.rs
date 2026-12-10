@@ -95,6 +95,63 @@ fn xls_to_xlsx_keeps_split_pane_axes() {
     }
 }
 
+#[test]
+fn explicit_reserved_workbook_names_survive_excel_round_trips() {
+    use litchi_xlsx::raw::DefinedName;
+
+    let path = common::corpus_root().join("excel/excel-date1904-breaks.xlsx");
+    let source = litchi_xlsx::Package::open(path).unwrap();
+    let mut names = source.workbook_ref().defined_names().to_vec();
+    let print_area = names
+        .iter()
+        .find(|n| n.name == "_xlnm.Print_Area")
+        .unwrap()
+        .clone();
+    let mut expected = vec![print_area];
+    for (name, reference, scope) in [
+        ("_xlpm.x", "#NAME?", None),
+        ("_xlfn.CustomRate", "42", Some(0)),
+        ("_xlnm.LocalRate", "7", Some(0)),
+        ("Print_Area", "3", None),
+    ] {
+        let declaration = DefinedName {
+            name: name.to_owned(),
+            reference: reference.to_owned(),
+            local_sheet_id: scope,
+            hidden: true,
+            ..Default::default()
+        };
+        names.push(declaration.clone());
+        expected.push(declaration);
+    }
+    let mut edit = source.edit_worksheet_settings(Default::default()).unwrap();
+    edit.replace_defined_names(&names).unwrap();
+    let bytes = edit.commit().unwrap().into_package().to_bytes().unwrap();
+
+    for via in [FileFormat::Xlsb, FileFormat::Xls] {
+        let there = convert(&bytes, via, &Options::new()).unwrap();
+        let back = convert(&there.output, FileFormat::Xlsx, &Options::new()).unwrap();
+        let reopened = litchi_xlsx::Package::from_bytes(&back.output).unwrap();
+        let declarations = reopened.workbook_ref().defined_names();
+        for original in &expected {
+            let retained = declarations
+                .iter()
+                .find(|n| n.name == original.name && n.local_sheet_id == original.local_sheet_id)
+                .unwrap_or_else(|| panic!("missing {} via {via:?}", original.name));
+            assert_eq!(
+                retained.hidden, original.hidden,
+                "{} via {via:?}",
+                original.name
+            );
+            assert_eq!(
+                retained.reference, original.reference,
+                "{} via {via:?}",
+                original.name
+            );
+        }
+    }
+}
+
 /// Native fixtures of `format` (one per stem).
 fn fixtures(format: FileFormat) -> Vec<common::Pair> {
     let twin = if format == FileFormat::Xlsx {
@@ -145,7 +202,6 @@ fn expected_via(via: FileFormat) -> &'static [&'static str] {
             "Sheet2!F4: formula",
             "Sheet1!J4: formula",
             "Sheet1!M4: formula",
-            "_xlpm",
             // Data bars, colour scales, icon sets and other Excel 2007
             // rule types are reported; BIFF8 CF12 expression formulas are
             // not rendered by the XLS reader.
