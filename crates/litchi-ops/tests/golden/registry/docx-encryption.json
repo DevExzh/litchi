@@ -6900,12 +6900,6 @@
           "set": true,
           "get": false
         },
-        "anchor": {
-          "type": "bool",
-          "add": false,
-          "set": false,
-          "get": true
-        },
         "floating": {
           "type": "bool",
           "add": false,
@@ -8388,7 +8382,7 @@
           "set": false,
           "get": true
         },
-        "anchor": {
+        "floating": {
           "type": "bool",
           "add": false,
           "set": false,

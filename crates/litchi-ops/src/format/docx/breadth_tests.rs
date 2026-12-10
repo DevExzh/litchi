@@ -108,9 +108,9 @@ fn floating_and_embedded_objects_read_without_payloads() {
         assert_eq!(shape["hRelative"], "page");
         assert_eq!(shape["behindText"], "true");
         assert_eq!(shape["behindDoc"], "true");
+        assert_eq!(shape["floating"], "true");
         let image = values(&file, "/body/p[1]/picture[1]");
         assert_eq!(image["crop"], "12.5,6,18,9");
-        assert_eq!(image["anchor"], "true");
         assert_eq!(image["floating"], "true");
         assert_eq!(image["wrap"], "topAndBottom");
         assert_eq!(image["vRelative"], "paragraph");

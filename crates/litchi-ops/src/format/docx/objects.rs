@@ -37,7 +37,7 @@ pub(super) const SHAPE_PROPS: &[PropSpec] = &[
     PropSpec::new("geometry", ValueType::Text),
     PropSpec::new("width", ValueType::Length(LengthSpec::EXTENT)),
     PropSpec::new("height", ValueType::Length(LengthSpec::EXTENT)),
-    PropSpec::new("anchor", ValueType::Bool),
+    PropSpec::new("floating", ValueType::Bool),
     PropSpec::new("wrap", ValueType::Text),
     PropSpec::new("hPosition", ValueType::Length(super::spec::SIGNED_POINTS)),
     PropSpec::new("vPosition", ValueType::Length(super::spec::SIGNED_POINTS)),
@@ -174,7 +174,7 @@ pub(super) fn placement_value(
     let text = |value: &str| NodeValue::Text(Cow::Owned(value.to_owned()));
     let length = |value| NodeValue::Length(Length::from_emu(value));
     match key {
-        "anchor" | "floating" => Some(NodeValue::Bool(position.is_some())),
+        "floating" => Some(NodeValue::Bool(position.is_some())),
         "wrap" => position?.wrap.map(text),
         "hPosition" | "anchor.x" => position?.horizontal.offset.map(length),
         "vPosition" | "anchor.y" => position?.vertical.offset.map(length),

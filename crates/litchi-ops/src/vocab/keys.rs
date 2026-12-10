@@ -474,7 +474,7 @@ pub const FLIP_H: PropKey<bool> = PropKey::new("flipH");
 /// `flipV` (bool): audio, chart, connector, group, media, ole, picture, placeholder, shape, video in ods, pptx, xls, xlsb, xlsx.
 pub const FLIP_V: PropKey<bool> = PropKey::new("flipV");
 
-/// `floating` (bool, read only): picture in doc, docx.
+/// `floating` (bool, read only): picture, shape in doc, docx.
 pub const FLOATING: PropKey<bool> = PropKey::new("floating");
 
 /// `followedhyperlink` (color): theme in ppt, pptx.
@@ -5120,9 +5120,9 @@ pub mod picture {
     /// Declared by doc, docx, odp, ods, ppt, pptx, xls, xlsb, xlsx.
     pub const ALT: PropKey<Text> = PropKey::new("alt");
 
-    /// `anchor` (bool | string), scoped to the `picture` element.
-    /// Declared by docx, ods, xls, xlsb, xlsx.
-    pub const ANCHOR: PropKey<bool> = PropKey::new("anchor");
+    /// `anchor` (string), scoped to the `picture` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const ANCHOR: PropKey<Text> = PropKey::new("anchor");
 
     /// `anchorMode` (string), scoped to the `picture` element.
     /// Declared by ods, xls, xlsb, xlsx.
@@ -6689,8 +6689,8 @@ pub mod shape {
     /// Declared by docx, odg, odp, ods, ppt, pptx, xls, xlsb, xlsx.
     pub const ALT: PropKey<Text> = PropKey::new("alt");
 
-    /// `anchor` (bool | enum | string), scoped to the `shape` element.
-    /// Declared by docx, odm, ods, odt, oth, xls, xlsb, xlsx.
+    /// `anchor` (enum | string), scoped to the `shape` element.
+    /// Declared by odm, ods, odt, oth, xls, xlsb, xlsx.
     pub const ANCHOR: PropKey<tokens::shape::Anchor> = PropKey::new("anchor");
 
     /// `behindDoc` (bool, read only), scoped to the `shape` element.
@@ -6740,6 +6740,10 @@ pub mod shape {
     /// `flipV` (bool), scoped to the `shape` element.
     /// Declared by ods, pptx, xls, xlsb, xlsx.
     pub const FLIP_V: PropKey<bool> = PropKey::new("flipV");
+
+    /// `floating` (bool, read only), scoped to the `shape` element.
+    /// Declared by docx.
+    pub const FLOATING: PropKey<bool> = PropKey::new("floating");
 
     /// `font` (string), scoped to the `shape` element.
     /// Declared by odp, ods, pptx, xls, xlsb, xlsx.
@@ -8287,9 +8291,6 @@ pub mod docx {
     }
     pub mod shape {
         use super::super::*;
-        /// `anchor` in `docx`'s `shape` element.
-        /// Declared by the format-qualified schema domain.
-        pub const ANCHOR: PropKey<bool> = PropKey::new("anchor");
         /// `hRelative` in `docx`'s `shape` element.
         /// Declared by the format-qualified schema domain.
         pub const H_RELATIVE: PropKey<Text> = PropKey::new("hRelative");
@@ -8464,12 +8465,6 @@ pub mod ods {
         /// `cachedValue` in `ods`'s `cell` element.
         /// Declared by the format-qualified schema domain.
         pub const CACHED_VALUE: PropKey<Text> = PropKey::new("cachedValue");
-    }
-    pub mod picture {
-        use super::super::*;
-        /// `anchor` in `ods`'s `picture` element.
-        /// Declared by the format-qualified schema domain.
-        pub const ANCHOR: PropKey<Text> = PropKey::new("anchor");
     }
     pub mod shape {
         use super::super::*;
@@ -8651,12 +8646,6 @@ pub mod xls {
         /// Declared by the format-qualified schema domain.
         pub const WIDTH: PropKey<f64> = PropKey::new("width");
     }
-    pub mod picture {
-        use super::super::*;
-        /// `anchor` in `xls`'s `picture` element.
-        /// Declared by the format-qualified schema domain.
-        pub const ANCHOR: PropKey<Text> = PropKey::new("anchor");
-    }
     pub mod shape {
         use super::super::*;
         /// `align` in `xls`'s `shape` element.
@@ -8708,12 +8697,6 @@ pub mod xlsb {
         /// Declared by the format-qualified schema domain.
         pub const WIDTH: PropKey<f64> = PropKey::new("width");
     }
-    pub mod picture {
-        use super::super::*;
-        /// `anchor` in `xlsb`'s `picture` element.
-        /// Declared by the format-qualified schema domain.
-        pub const ANCHOR: PropKey<Text> = PropKey::new("anchor");
-    }
     pub mod shape {
         use super::super::*;
         /// `align` in `xlsb`'s `shape` element.
@@ -8764,12 +8747,6 @@ pub mod xlsx {
         /// `width` in `xlsx`'s `column` element.
         /// Declared by the format-qualified schema domain.
         pub const WIDTH: PropKey<f64> = PropKey::new("width");
-    }
-    pub mod picture {
-        use super::super::*;
-        /// `anchor` in `xlsx`'s `picture` element.
-        /// Declared by the format-qualified schema domain.
-        pub const ANCHOR: PropKey<Text> = PropKey::new("anchor");
     }
     pub mod range {
         use super::super::*;
