@@ -470,9 +470,7 @@ impl FileInformationBlock {
     ///
     /// Returns a vector of (name, `start_cp`, `end_cp`) tuples for all non-empty subdocuments.
     ///
-    /// Every range is derived from one read of the eight `FibRgLw97` counts,
-    /// rather than resolving the FIB bytes once per count as the individual
-    /// range accessors do.
+    /// All ranges share one read of the eight `FibRgLw97` counts.
     #[must_use]
     pub fn get_all_subdoc_ranges(&self) -> Vec<(&'static str, u32, u32)> {
         let counts = self.character_counts();

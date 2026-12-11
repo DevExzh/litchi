@@ -11,6 +11,7 @@ fuzz_target!(|data: &[u8]| {
     let mut bytes = Vec::new();
     let mut writer = Writer::new(&mut bytes);
     writer.write_document_header().unwrap();
+    writer.write_str(" ").unwrap();
     writer.write_text(&String::from_utf8_lossy(data)).unwrap();
     writer.write_str("}").unwrap();
     writer.flush().unwrap();
