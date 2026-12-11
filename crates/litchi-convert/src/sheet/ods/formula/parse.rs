@@ -11,18 +11,22 @@ use litchi_sheet::formula::{
 type Translated<T> = Result<T, Reason>;
 
 pub(in crate::sheet::ods) fn parse(source: &str) -> Translated<Expr> {
+    parse_at(source, None)
+}
+
+pub(in crate::sheet::ods) fn parse_at(source: &str, base_sheet: Option<&str>) -> Translated<Expr> {
     let source = source.strip_prefix("oooc:").unwrap_or(source);
     let expr = od::Expression::parse(source, &od::Limits::default())
         .map_err(|_| Reason::FormulaNotTranslatable)?;
-    node(expr.root())
+    node(expr.root(), base_sheet)
 }
 
-fn node(n: od::Node<'_>) -> Translated<Expr> {
+fn node(n: od::Node<'_>, base_sheet: Option<&str>) -> Translated<Expr> {
     use od::{InfixOperator as Op, Kind};
     let arg = |i| {
         n.child(i)
             .ok_or(Reason::FormulaNotTranslatable)
-            .and_then(node)
+            .and_then(|n| node(n, base_sheet))
             .map(Box::new)
     };
     Ok(match n.kind() {
@@ -75,7 +79,10 @@ fn node(n: od::Node<'_>) -> Translated<Expr> {
             if matches!(upper.as_str(), "TRUE" | "FALSE") && n.child_count() == 0 {
                 return Ok(Expr::Bool(upper == "TRUE"));
             }
-            let mut args = n.children().map(node).collect::<Translated<Vec<_>>>()?;
+            let mut args = n
+                .children()
+                .map(|n| node(n, base_sheet))
+                .collect::<Translated<Vec<_>>>()?;
             if matches!(upper.as_str(), "CEILING" | "FLOOR") {
                 return rounding(&upper, args);
             }
@@ -88,7 +95,7 @@ fn node(n: od::Node<'_>) -> Translated<Expr> {
             }
             Expr::Call(Function::Named(name), args)
         },
-        Kind::Reference(reference) => Expr::Reference(reference_expr(reference)?),
+        Kind::Reference(reference) => Expr::Reference(reference_expr(reference, base_sheet)?),
         Kind::NamedExpression { name, scope } => Expr::Name(NameRef {
             scope: match scope {
                 od::NameScope::Simple { .. } => SheetScope::Local,
@@ -108,7 +115,7 @@ fn node(n: od::Node<'_>) -> Translated<Expr> {
                 .map(|r| {
                     r.children()
                         .map(|n| {
-                            Ok(match node(n)? {
+                            Ok(match node(n, base_sheet)? {
                                 Expr::Number(v) => Constant::Number(v),
                                 Expr::Text(v) => Constant::Text(v),
                                 Expr::Bool(v) => Constant::Bool(v),
@@ -284,12 +291,19 @@ fn function(upper: &str, args: &mut Vec<Expr>) -> Translated<String> {
 }
 
 pub(in crate::sheet::ods) fn address(text: &str) -> Translated<Reference> {
-    let reference = addr::Reference::parse(&format!("[{text}]"), &addr::Limits::default())
-        .map_err(|_| Reason::ReferenceNotTranslatable)?;
-    reference_expr(&reference)
+    address_at(text, None)
 }
 
-fn reference_expr(reference: &addr::Reference) -> Translated<Reference> {
+pub(in crate::sheet::ods) fn address_at(
+    text: &str,
+    base_sheet: Option<&str>,
+) -> Translated<Reference> {
+    let reference = addr::Reference::parse(&format!("[{text}]"), &addr::Limits::default())
+        .map_err(|_| Reason::ReferenceNotTranslatable)?;
+    reference_expr(&reference, base_sheet)
+}
+
+fn reference_expr(reference: &addr::Reference, base_sheet: Option<&str>) -> Translated<Reference> {
     use addr::Address;
     let a = match reference {
         addr::Reference::Local(a) => a,
@@ -307,14 +321,21 @@ fn reference_expr(reference: &addr::Reference) -> Translated<Reference> {
         Address::Rows(a, b) => (a, Some(b), Target::Rows(coord(a)?, coord(b)?)),
         Address::Columns(a, b) => (a, Some(b), Target::Columns(coord(a)?, coord(b)?)),
     };
-    fn sheet(e: &addr::Endpoint) -> Translated<Option<&str>> {
+    fn sheet<'a>(e: &'a addr::Endpoint, base_sheet: Option<&str>) -> Translated<Option<&'a str>> {
         match &e.sheet {
-            addr::SheetSelector::Explicit(s) if s.subtables.is_empty() => Ok(Some(&s.sheet.name)),
+            addr::SheetSelector::Explicit(s) if s.subtables.is_empty() => match base_sheet {
+                Some(base) if !s.sheet.absolute && s.sheet.name == base => Ok(None),
+                Some(_) if !s.sheet.absolute => Err(Reason::ReferenceNotTranslatable),
+                _ => Ok(Some(&s.sheet.name)),
+            },
             addr::SheetSelector::Explicit(_) => Err(Reason::ReferenceNotTranslatable),
             _ => Ok(None),
         }
     }
-    let scope = match (sheet(first)?, last.map(sheet).transpose()?.flatten()) {
+    let scope = match (
+        sheet(first, base_sheet)?,
+        last.map(|e| sheet(e, base_sheet)).transpose()?.flatten(),
+    ) {
         (Some(a), Some(b)) if a != b => SheetScope::Span(a.to_owned(), b.to_owned()),
         (Some(a), _) => SheetScope::Sheet(a.to_owned()),
         (None, None) => SheetScope::Local,

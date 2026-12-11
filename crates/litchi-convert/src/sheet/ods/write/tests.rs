@@ -1015,3 +1015,23 @@ fn smaller_entry_limits_apply_to_both_ods_content_writers() {
         ));
     }
 }
+
+#[test]
+fn workbook_names_can_follow_the_calling_sheet() {
+    let mut book = Workbook {
+        sheets: vec![Sheet::new("First"), Sheet::new("Second")],
+        ..Default::default()
+    };
+    book.names.push(DefinedName {
+        name: "here".into(),
+        builtin: None,
+        scope: NameScope::Workbook,
+        hidden: false,
+        function: false,
+        comment: None,
+        formula: Some(text::parse("$A$1").unwrap()),
+    });
+    let opts = Options::new();
+    let bytes = write(&book, &Default::default(), &mut Recorder::new(&opts)).unwrap();
+    assert!(part(&bytes, "content.xml").contains(r#"table:expression="of:=[.$A$1]""#));
+}

@@ -400,6 +400,18 @@ fn biff_rounding_preserves_its_arithmetic_guard_and_reference() {
 }
 
 #[test]
+fn relative_names_use_their_declared_base_for_cells_and_expressions() {
+    let (book, _) = workbook(
+        r#"<table:table table:name="S"><table:named-expressions><table:named-range table:name="next" table:base-cell-address="$S.$B$2" table:cell-range-address="$S.$A3"/></table:named-expressions></table:table><table:named-expressions><table:named-expression table:name="prior" table:base-cell-address="$S.$B$2" table:expression="of:=[.A1]+1"/></table:named-expressions>"#,
+    );
+    assert_eq!(book.names.len(), 2);
+    let display =
+        |idx: usize| litchi_sheet::formula::text::print(book.names[idx].formula.as_ref().unwrap());
+    assert!(display(0).ends_with("!$A2"));
+    assert_eq!(display(1), "OFFSET(A1,-1,-1)+1");
+}
+
+#[test]
 #[ignore = "requires a LibreOffice Calc installation"]
 fn calc_recalculates_biff_rounding_after_import() {
     let body = r#"<table:table table:name="S"><table:table-row><table:table-cell office:value-type="float" office:value="2.7"/><table:table-cell table:formula="of:=FLOOR([.A1];1)" office:value-type="float" office:value="99"/><table:table-cell table:formula="of:=CEILING([.A1];1;1)" office:value-type="float" office:value="99"/></table:table-row></table:table>"#;
@@ -434,4 +446,22 @@ fn calc_recalculates_biff_rounding_after_import() {
     );
 }
 
+#[test]
+fn relative_sheet_offsets_in_names_are_reported_when_excel_cannot_store_them() {
+    let (_, r) = workbook(
+        r#"<table:table table:name="S"/><table:table table:name="T"/><table:named-expressions><table:named-expression table:name="nextsheet" table:base-cell-address="$S.$A$1" table:expression="of:=[T.A1]"/></table:named-expressions>"#,
+    );
+    assert_eq!(r.findings_in(Category::DefinedNames).count(), 1);
+}
 
+#[test]
+fn backward_relative_named_areas_keep_their_extent_in_one_offset() {
+    let (book, report) = workbook(
+        r#"<table:table table:name="S"/><table:named-expressions><table:named-expression table:name="prior" table:base-cell-address="$S.$B$2" table:expression="of:=SUM([.A1:.A2])"/><table:named-expression table:name="mixed" table:base-cell-address="$S.$B$2" table:expression="of:=SUM([.A1:.$D$8])"/></table:named-expressions>"#,
+    );
+    assert_eq!(
+        litchi_sheet::formula::text::print(book.names[0].formula.as_ref().unwrap()),
+        "SUM(OFFSET(A1,-1,-1,2,1))"
+    );
+    assert_eq!(report.findings_in(Category::DefinedNames).count(), 1);
+}

@@ -441,11 +441,31 @@ fn names(
                 index: book.names.len(),
             };
             let name = n.attribute((TABLENS, "name")).unwrap_or("");
-            let expr = if let Some(s) = n.attribute((TABLENS, "cell-range-address")) {
-                formula::address(s).map(Expr::Reference)
-            } else {
-                formula::parse(n.attribute((TABLENS, "expression")).unwrap_or(""))
-            };
+            let expr = (|| {
+                let base = n
+                    .attribute((TABLENS, "base-cell-address"))
+                    .map(formula::address)
+                    .transpose()?;
+                let base_sheet = base.as_ref().and_then(|r| match &r.scope {
+                    litchi_sheet::formula::SheetScope::Sheet(s) => Some(s.as_str()),
+                    _ => None,
+                });
+                let mut expr = if let Some(s) = n.attribute((TABLENS, "cell-range-address")) {
+                    formula::address_at(s, base_sheet).map(Expr::Reference)?
+                } else {
+                    formula::parse_at(
+                        n.attribute((TABLENS, "expression")).unwrap_or(""),
+                        base_sheet,
+                    )?
+                };
+                if let Some(base) = base {
+                    let Target::Cell(origin) = base.target else {
+                        return Err(Reason::ReferenceNotTranslatable);
+                    };
+                    rebase_name(&mut expr, origin)?;
+                }
+                Ok(expr)
+            })();
             match expr {
                 Ok(expr) if formula::valid_name(name) => book.names.push(DefinedName {
                     name: name.to_owned(),
@@ -462,6 +482,78 @@ fn names(
         }
     }
     Ok(())
+}
+
+/// Excel stores relative name references from A1. OFFSET can also express
+/// negative offsets without wrapping a coordinate around the target grid.
+fn rebase_name(
+    expr: &mut Expr,
+    base: litchi_sheet::formula::CellRef,
+) -> std::result::Result<(), Reason> {
+    use litchi_sheet::formula::{CellRef, Function, Reference};
+    if base.row == 0 && base.column == 0 {
+        return Ok(());
+    }
+    fn cell(mut c: CellRef, reference: &Reference, base: CellRef) -> Expr {
+        let relative = |coord: &mut u32, absolute, origin| {
+            if absolute || origin == 0 {
+                return 0;
+            }
+            let delta = i64::from(*coord) - i64::from(origin);
+            *coord = delta.max(0) as u32;
+            delta.min(0)
+        };
+        let dr = relative(&mut c.row, c.row_absolute, base.row);
+        let dc = relative(&mut c.column, c.column_absolute, base.column);
+        let anchor = Expr::Reference(Reference {
+            scope: reference.scope.clone(),
+            target: Target::Cell(c),
+        });
+        if dr == 0 && dc == 0 {
+            anchor
+        } else {
+            Expr::Call(
+                Function::Named("OFFSET".into()),
+                vec![anchor, Expr::Number(dr as f64), Expr::Number(dc as f64)],
+            )
+        }
+    }
+    let mut supported = true;
+    expr.walk_mut(&mut |node| {
+        let Expr::Reference(r) = node else { return };
+        match r.target {
+            Target::Cell(c) => *node = cell(c, r, base),
+            Target::Area(a, b) => {
+                let (first, last) = (cell(a, r, base), cell(b, r, base));
+                if let (Expr::Reference(a), Expr::Reference(b)) = (&first, &last)
+                    && let (Target::Cell(a), Target::Cell(b)) = (a.target, b.target)
+                {
+                    r.target = Target::Area(a, b);
+                } else if let Expr::Call(function, mut args) = first
+                    && a.row_absolute == b.row_absolute
+                    && a.column_absolute == b.column_absolute
+                    && a.row <= b.row
+                    && a.column <= b.column
+                {
+                    // One reference-returning OFFSET works in BIFF8 and BIFF12.
+                    // The range operator on two computed endpoints does not.
+                    args.push(Expr::Number(f64::from(b.row - a.row + 1)));
+                    args.push(Expr::Number(f64::from(b.column - a.column + 1)));
+                    *node = Expr::Call(function, args);
+                } else {
+                    supported = false;
+                }
+            },
+            Target::Rows(a, b) => supported &= base.row == 0 || (a.row_absolute && b.row_absolute),
+            Target::Columns(a, b) => {
+                supported &= base.column == 0 || (a.column_absolute && b.column_absolute)
+            },
+            Target::Error => {},
+        }
+    });
+    supported
+        .then_some(())
+        .ok_or(Reason::ReferenceNotTranslatable)
 }
 
 fn cell_range(s: &str) -> Option<Range> {

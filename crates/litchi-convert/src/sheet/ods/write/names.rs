@@ -90,17 +90,21 @@ pub(super) fn write_names(
             )?;
             continue;
         }
-        let (tag, attr, value) = if let Some(addr) = address(expr, &base) {
-            ("named-range", "cell-range-address", addr)
-        } else {
-            match formula(expr) {
-                Ok(expr) => ("named-expression", "expression", expr),
-                Err(reason) => {
-                    rec.dropped(Category::DefinedNames, location, reason)?;
-                    continue;
-                },
-            }
-        };
+        // A named range needs a sheet qualifier; an expression can keep a
+        // reference relative to the sheet on which the name is used.
+        let local_reference = matches!(expr, Expr::Reference(r) if r.scope == litchi_sheet::formula::SheetScope::Local);
+        let (tag, attr, value) =
+            if let Some(addr) = address(expr, &base).filter(|_| !local_reference) {
+                ("named-range", "cell-range-address", addr)
+            } else {
+                match formula(expr) {
+                    Ok(expr) => ("named-expression", "expression", expr),
+                    Err(reason) => {
+                        rec.dropped(Category::DefinedNames, location, reason)?;
+                        continue;
+                    },
+                }
+            };
         if !opened {
             out.push_str("<table:named-expressions>");
             opened = true;
