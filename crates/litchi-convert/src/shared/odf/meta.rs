@@ -37,7 +37,14 @@ pub(crate) fn meta_xml(metadata: &Metadata) -> String {
         ("dc:description", metadata.description.as_deref()),
         ("meta:initial-creator", metadata.author.as_deref()),
         ("dc:creator", metadata.last_modified_by.as_deref()),
-        ("dc:language", metadata.language.as_deref()),
+        (
+            "dc:language",
+            metadata
+                .language
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty()),
+        ),
     ];
     for (name, value) in fields {
         if let Some(value) = value {
@@ -77,6 +84,15 @@ mod tests {
         assert!(xml.contains("<meta:generator>"));
         assert!(!xml.contains("dc:title"));
         assert!(xml.ends_with("</office:meta></office:document-meta>"));
+    }
+
+    #[test]
+    fn empty_language_is_omitted() {
+        let meta = Metadata {
+            language: Some("   ".into()),
+            ..Default::default()
+        };
+        assert!(!meta_xml(&meta).contains("dc:language"));
     }
 
     #[test]
