@@ -4,7 +4,7 @@
 use litchi_core::FileFormat;
 use litchi_core::detection::simd_utils::check_office_signatures;
 
-use crate::detect::tail::ZipTail;
+use super::ZipClassifier;
 use crate::error::{Error, Result};
 use crate::{File, OpenOptions};
 
@@ -22,13 +22,13 @@ use crate::{File, OpenOptions};
         reason = "only an encrypted OOXML package in a compound file uses the hint"
     )
 )]
-pub(super) fn open<T: ZipTail>(
+#[inline(never)]
+pub(super) fn open(
     bytes: Vec<u8>,
     options: &OpenOptions,
-    tail: &T,
+    tail: &ZipClassifier<'_>,
     ooxml_hint: Option<FileFormat>,
 ) -> Result<File> {
-    let detection_limits = options.detection_limits();
     if let Some(limit) = options.max_input_bytes {
         super::check_input_len(u64::try_from(bytes.len()).unwrap_or(u64::MAX), limit)?;
     }
@@ -36,13 +36,15 @@ pub(super) fn open<T: ZipTail>(
         return Err(Error::unsupported_format(None));
     }
 
+    let mask = check_office_signatures(&bytes);
     #[cfg(any(feature = "odt", feature = "ods", feature = "odp", odf_objects))]
-    if let Some(format) =
-        litchi_odf_common::detect::flat(&bytes, litchi_odf_common::detect::Limits::default())
-            .ok()
-            .flatten()
+    if !mask.has_match()
+        && let Some(format) =
+            litchi_odf_common::detect::flat(&bytes, litchi_odf_common::detect::Limits::default())
+                .ok()
+                .flatten()
     {
-        let maximum = detection_limits.odf().max_input_bytes();
+        let maximum = options.detection_limits().odf().max_input_bytes();
         let observed = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
         if observed > maximum {
             return Err(Error::from(litchi_odf_common::Error::Limit {
@@ -81,7 +83,6 @@ pub(super) fn open<T: ZipTail>(
         return Err(super::flat_odf_unsupported(format));
     }
 
-    let mask = check_office_signatures(&bytes);
     #[cfg(feature = "rtf")]
     if mask.is_rtf() {
         return Ok(File::Rtf(crate::format::rtf::Rtf::from_bytes(
@@ -113,7 +114,7 @@ pub(super) fn open<T: ZipTail>(
         )?));
     }
     if mask.is_zip() {
-        return zip(bytes, options, &detection_limits, tail);
+        return zip(bytes, options, &options.detection_limits(), tail);
     }
     // A Word-family file stored without a compound file.
     #[cfg(feature = "doc")]
@@ -134,11 +135,11 @@ pub(super) fn open<T: ZipTail>(
 
 /// Classify an in-memory ZIP: an ordinary ODF package first, then OOXML
 /// through one OPC index, then the lower-precedence candidates.
-fn zip<T: ZipTail>(
+fn zip(
     bytes: Vec<u8>,
     options: &OpenOptions,
     detection_limits: &crate::detect::SourceLimits,
-    tail: &T,
+    tail: &ZipClassifier<'_>,
 ) -> Result<File> {
     // A valid iWork package has a canonical central-directory member that no
     // ODF or OOXML package needs.  Inspect that directory before the heavier
@@ -345,11 +346,11 @@ fn reclaim(shared: std::sync::Arc<Vec<u8>>) -> Vec<u8> {
 /// The lowest-precedence ZIP candidates: an ODF package (with or without a
 /// `mimetype` member), then an Apple iWork package (in a build with an iWork
 /// feature), then the caller's tail.
-pub(super) fn zip_fallback<T: ZipTail>(
+pub(super) fn zip_fallback(
     bytes: Vec<u8>,
     options: &OpenOptions,
     detection_limits: &crate::detect::SourceLimits,
-    tail: &T,
+    tail: &ZipClassifier<'_>,
 ) -> Result<File> {
     #[cfg(any(feature = "odt", feature = "ods", feature = "odp", odf_objects))]
     let bytes = match litchi_odf_common::detect::prepared_or_original(bytes, detection_limits.odf())
@@ -394,7 +395,7 @@ pub(super) fn zip_fallback<T: ZipTail>(
         },
         crate::format::iwork::Detected::Declined(bytes) => bytes,
     };
-    match tail.classify_bytes(&bytes) {
+    match tail(&bytes) {
         Some(format) => Err(Error::iwork_unsupported(format)),
         None => Err(Error::unsupported_format(None)),
     }
