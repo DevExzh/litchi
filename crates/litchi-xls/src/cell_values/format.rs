@@ -136,10 +136,16 @@ pub(super) fn apply(
                 "cell protection requires a cell XF".into(),
             ));
         }
+        let local = attributes & ATTRIBUTE_PROTECTION != 0;
+        let parent = parent_flags(flags >> 4).ok_or_else(|| {
+            Error::UnsupportedFeature(
+                "cell protection refers to a missing or invalid parent style XF".into(),
+            )
+        })?;
         let effective = crate::number_format::protection_source(
             payload[4],
-            attributes & ATTRIBUTE_PROTECTION != 0,
-            || parent_flags(flags >> 4),
+            local,
+            || Some(parent),
             |bits| (bits & 1 != 0, bits & 2 != 0),
         );
         let locked = change.locked.unwrap_or(effective & 1 != 0);

@@ -3496,6 +3496,7 @@ impl Edit {
             self.effective_xf_payload(StyleIndex(parent))?
                 .get(4)
                 .copied()
+                .filter(|flags| flags & 4 != 0)
         })?;
         if target == payload {
             return Ok(());

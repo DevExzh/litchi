@@ -177,10 +177,8 @@ fn setting_one_protection_flag_preserves_the_other_inherited_flag() {
     .unwrap();
     assert_eq!(changed[4], 0x33);
     assert_eq!(changed[9], 0x80);
-    let unchanged = format::apply(&changed, &change, &crate::Palette::default(), |_| {
-        panic!("local protection")
-    })
-    .unwrap();
+    let unchanged =
+        format::apply(&changed, &change, &crate::Palette::default(), |_| Some(0)).unwrap();
     assert_eq!(unchanged, changed);
     // An extension cannot be copied into a newly authored XF.
     cell[17] = 2;
@@ -316,5 +314,22 @@ fn absent_cell_keeps_column_xf_when_setting_protection() {
             (xf.number_format_id(), xf.locked(), xf.hidden()),
             (format_id, locked, hidden)
         );
+    }
+}
+
+#[test]
+fn missing_style_parent_refuses_an_apparent_protection_noop() {
+    let mut xf = [0; 20];
+    xf[4..6].copy_from_slice(&(800_u16 << 4 | 2).to_le_bytes());
+    let change = FormatChange {
+        locked: Some(false),
+        ..FormatChange::default()
+    };
+    for apply_protection in [0, 0x80] {
+        xf[9] = apply_protection;
+        assert!(matches!(
+            format::apply(&xf, &change, &crate::Palette::default(), |_| None),
+            Err(Error::UnsupportedFeature(_))
+        ));
     }
 }
