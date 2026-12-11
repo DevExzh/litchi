@@ -2,13 +2,13 @@
 
 | Target | Purpose |
 | --- | --- |
-| `emf_svg` | Convert EMF bytes to SVG and to PNG. |
-| `emf_png` | Convert EMF bytes to SVG and to PNG. |
-| `wmf_svg` | Convert WMF bytes to SVG and to PNG. |
-| `wmf_png` | Convert WMF bytes to SVG and to PNG. |
-| `pict_png` | Convert PICT bytes to SVG and PNG through each PICT entry point. |
-| `pict_convert` | Convert PICT bytes to SVG and PNG through each PICT entry point. |
-| `pict_svg` | Convert PICT bytes to SVG and PNG through each PICT entry point. |
+| `emf_svg` | Convert EMF pictures to SVG. |
+| `emf_png` | Convert EMF pictures to PNG. |
+| `wmf_svg` | Convert WMF pictures to SVG. |
+| `wmf_png` | Convert WMF pictures to PNG. |
+| `pict_png` | Convert PICT pictures to PNG. |
+| `pict_convert` | Render PICT pictures to PNG at their original width or a requested width. |
+| `pict_svg` | Convert PICT pictures to SVG. |
 | `bitmap_op` | Draw an EMF or WMF bitmap record or a bitmap brush. |
 | `blip_convert` | Parse, decode and convert one OfficeArt picture record. |
 | `odraw_scan` | Scan and look up OfficeArt picture records in a picture store. |
