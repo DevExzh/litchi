@@ -384,6 +384,7 @@ pub(crate) fn formula_2d_reference_spans(tokens: &[u8]) -> Option<Vec<FormulaRef
         return None;
     }
     let mut decoder = FormulaDecoder::new(tokens, None, None);
+    decoder.scan = ReferenceScan::SameSheet;
     decoder.decode().ok()?;
     Some(decoder.references)
 }
@@ -417,7 +418,7 @@ pub(crate) fn formula_reference_spans(tokens: &[u8]) -> Option<FormulaReferences
         return None;
     }
     let mut decoder = FormulaDecoder::new(tokens, None, None);
-    decoder.locate_only = true;
+    decoder.scan = ReferenceScan::Workbook;
     decoder.decode().ok()?;
     Some(FormulaReferences {
         same_sheet: decoder.references,
@@ -440,7 +441,7 @@ pub(crate) fn shared_formula_reference_spans(
         return None;
     }
     let mut decoder = FormulaDecoder::new(tokens, None, Some((0, 0)));
-    decoder.locate_only = true;
+    decoder.scan = ReferenceScan::Workbook;
     decoder.decode().ok()?;
     Some((
         decoder.references,
@@ -456,7 +457,7 @@ pub(crate) fn cfvo_value_formula(tokens: &[u8]) -> Option<Vec<u8>> {
         return None;
     }
     let mut decoder = FormulaDecoder::new(tokens, None, Some((0, 0)));
-    decoder.locate_only = true;
+    decoder.scan = ReferenceScan::Workbook;
     let mut root = None;
     let mut range_root = false;
     while decoder.pos < tokens.len() {
@@ -519,6 +520,34 @@ pub(crate) fn cfvo_value_formula(tokens: &[u8]) -> Option<Vec<u8>> {
     Some(value)
 }
 
+/// Shared-formula cells often repeat the same floating-point literals. Keep
+/// one decimal representation per template, keyed by the exact IEEE bits.
+#[derive(Debug, Default)]
+pub(crate) struct NumberText {
+    bits: Option<u64>,
+    text: String,
+}
+
+impl NumberText {
+    fn get(&mut self, value: f64) -> Result<&str, ()> {
+        let bits = value.to_bits();
+        if self.bits != Some(bits) {
+            self.bits = None;
+            self.text.clear();
+            write!(
+                OperandText {
+                    text: &mut self.text,
+                    base: 0
+                },
+                "{value}"
+            )
+            .map_err(|_| ())?;
+            self.bits = Some(bits);
+        }
+        Ok(&self.text)
+    }
+}
+
 /// Render a shared formula template at a particular formula-cell origin.
 pub(crate) fn render_shared_formula(
     tokens: &[u8],
@@ -526,12 +555,22 @@ pub(crate) fn render_shared_formula(
     row: u16,
     column: u16,
 ) -> Option<String> {
+    render_shared_with_numbers(tokens, context, row, column, None)
+}
+
+pub(crate) fn render_shared_with_numbers(
+    tokens: &[u8],
+    context: Option<&FormulaContext>,
+    row: u16,
+    column: u16,
+    numbers: Option<&mut NumberText>,
+) -> Option<String> {
     if tokens.len() > MAX_FORMULA_TOKEN_BYTES {
         return None;
     }
-    FormulaDecoder::new(tokens, context, Some((row, column)))
-        .with_equals_sign()
-        .render()
+    let mut decoder = FormulaDecoder::new(tokens, context, Some((row, column))).with_equals_sign();
+    decoder.numbers = numbers;
+    decoder.render()
 }
 
 /// Return the shared/array formula anchor encoded by a standalone `PtgExp`.
@@ -543,6 +582,14 @@ pub(crate) fn ptg_exp_anchor(tokens: &[u8]) -> Option<(u16, u16)> {
         u16::from_le_bytes([tokens[1], tokens[2]]),
         u16::from_le_bytes([tokens[3], tokens[4]]),
     ))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReferenceScan {
+    Render,
+    #[cfg(test)]
+    SameSheet,
+    Workbook,
 }
 
 /// Decodes one token stream into its A1 text.
@@ -564,10 +611,11 @@ struct FormulaDecoder<'a> {
     name_x_operands: Vec<usize>,
     context: Option<&'a FormulaContext>,
     shared_origin: Option<(u16, u16)>,
+    numbers: Option<&'a mut NumberText>,
     references: Vec<FormulaReferenceSpan>,
     /// Locate references without a workbook context: names and 3-D sheet
     /// prefixes render as placeholders and 3-D references are recorded.
-    locate_only: bool,
+    scan: ReferenceScan,
     references_3d: Vec<Formula3dSpan>,
     /// The shared-relative `PtgRefN`/`PtgAreaN` fields.
     references_relative: Vec<FormulaReferenceSpan>,
@@ -614,8 +662,9 @@ impl<'a> FormulaDecoder<'a> {
             name_x_operands: Vec::new(),
             context,
             shared_origin,
+            numbers: None,
             references: Vec::new(),
-            locate_only: false,
+            scan: ReferenceScan::Render,
             references_3d: Vec::new(),
             references_relative: Vec::new(),
         }
@@ -787,6 +836,11 @@ impl<'a> FormulaDecoder<'a> {
                 if !value.is_finite() {
                     return Err(());
                 }
+                if let Some(numbers) = self.numbers.take() {
+                    let result = self.push_text(numbers.get(value)?);
+                    self.numbers = Some(numbers);
+                    return result;
+                }
                 self.push_rendered(format_args!("{value}"))
             },
             _ => Err(()),
@@ -819,7 +873,7 @@ impl<'a> FormulaDecoder<'a> {
                 }
                 self.function(metadata.name, args)
             },
-            0x23 if self.locate_only => {
+            0x23 if self.scan == ReferenceScan::Workbook => {
                 self.u32()?;
                 self.push_text("_")
             },
@@ -836,11 +890,13 @@ impl<'a> FormulaDecoder<'a> {
                 let row = self.u16()?;
                 let column_offset = self.pos;
                 let col = self.u16()?;
-                self.references.try_reserve(1).map_err(|_error| ())?;
-                self.references.push(FormulaReferenceSpan::Cell {
-                    row: row_offset,
-                    column: column_offset,
-                });
+                if self.scan != ReferenceScan::Render {
+                    self.references.try_reserve(1).map_err(|_error| ())?;
+                    self.references.push(FormulaReferenceSpan::Cell {
+                        row: row_offset,
+                        column: column_offset,
+                    });
+                }
                 let first = resolve_shared_reference(row, col, self.shared_origin)?;
                 self.push_reference("", first, None)
             },
@@ -853,13 +909,15 @@ impl<'a> FormulaDecoder<'a> {
                 let first_col = self.u16()?;
                 let last_column_offset = self.pos;
                 let last_col = self.u16()?;
-                self.references.try_reserve(1).map_err(|_error| ())?;
-                self.references.push(FormulaReferenceSpan::Area {
-                    first_row: first_row_offset,
-                    last_row: last_row_offset,
-                    first_column: first_column_offset,
-                    last_column: last_column_offset,
-                });
+                if self.scan != ReferenceScan::Render {
+                    self.references.try_reserve(1).map_err(|_error| ())?;
+                    self.references.push(FormulaReferenceSpan::Area {
+                        first_row: first_row_offset,
+                        last_row: last_row_offset,
+                        first_column: first_column_offset,
+                        last_column: last_column_offset,
+                    });
+                }
                 let first = resolve_shared_reference(first_row, first_col, self.shared_origin)?;
                 let last = resolve_shared_reference(last_row, last_col, self.shared_origin)?;
                 self.push_reference("", first, Some(last))
@@ -869,7 +927,7 @@ impl<'a> FormulaDecoder<'a> {
             0x26 | 0x27 => self.skip(6),
             0x29 => self.skip(2),
             0x2c => {
-                if self.locate_only {
+                if self.scan == ReferenceScan::Workbook {
                     self.references_relative
                         .try_reserve(1)
                         .map_err(|_error| ())?;
@@ -885,7 +943,7 @@ impl<'a> FormulaDecoder<'a> {
                 self.push_reference("", first, None)
             },
             0x2d => {
-                if self.locate_only {
+                if self.scan == ReferenceScan::Workbook {
                     self.references_relative
                         .try_reserve(1)
                         .map_err(|_error| ())?;
@@ -905,7 +963,7 @@ impl<'a> FormulaDecoder<'a> {
                 let last = resolve_shared_reference(last_row, last_col, Some(origin))?;
                 self.push_reference("", first, Some(last))
             },
-            0x39 if self.locate_only => {
+            0x39 if self.scan == ReferenceScan::Workbook => {
                 self.u16()?;
                 self.u16()?;
                 if self.u16()? != 0 {
@@ -915,7 +973,7 @@ impl<'a> FormulaDecoder<'a> {
                 self.name_x_operands.push(self.operands.len());
                 self.push_text("_")
             },
-            0x3a..=0x3d if self.locate_only => self.locate_3d(base),
+            0x3a..=0x3d if self.scan == ReferenceScan::Workbook => self.locate_3d(base),
             0x39 => {
                 let extern_sheet = self.u16()?;
                 let name_index = self.u16()?;
@@ -1280,6 +1338,29 @@ mod tests {
         formula_2d_reference_spans, formula_is_reference_free, ptg_exp_anchor, render_formula,
         render_shared_formula,
     };
+
+    #[test]
+    fn rendering_cell_text_does_not_collect_edit_offsets() {
+        let tokens = [0x24, 5, 0, 2, 0];
+        let mut decoder = super::FormulaDecoder::new(&tokens, None, None);
+        decoder.decode().unwrap();
+        assert!(decoder.references.is_empty());
+        assert_eq!(formula_2d_reference_spans(&tokens).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn shared_numeric_text_matches_uncached_rendering_across_cells() {
+        let mut cache = super::NumberText::default();
+        for (row, value) in (0..).zip([18.8176, 18.8176, -0.0, 0.0, f64::MIN_POSITIVE]) {
+            let mut tokens = vec![0x2c, 0, 0, 0, 0xc0, 0x1f];
+            tokens.extend(value.to_le_bytes());
+            tokens.push(0x03);
+            let cached = super::render_shared_with_numbers(&tokens, None, row, 0, Some(&mut cache));
+            let expected = render_shared_formula(&tokens, None, row, 0).unwrap();
+            assert_eq!(cached.as_deref(), Some(expected.as_str()));
+            assert_eq!(cache.bits, Some(value.to_bits()));
+        }
+    }
 
     #[test]
     fn reference_free_certification_rejects_coordinate_tokens() {

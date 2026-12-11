@@ -129,7 +129,7 @@ fn decode_cell(
     shared_strings: &[String],
     formula_context: Option<&FormulaContext>,
     formatting: &Formatting,
-    shared_formulas: &HashMap<(u16, u16), SharedFormulaTemplate>,
+    shared_formulas: &mut HashMap<(u16, u16), SharedFormulaTemplate>,
 ) -> Cell {
     let mut cell = Cell::from_record_with_formula_context(
         record,
@@ -142,7 +142,7 @@ fn decode_cell(
     } = record
         && let Some(anchor) = ptg_exp_anchor(formula)
         && let Some(rendered) = shared_formulas
-            .get(&anchor)
+            .get_mut(&anchor)
             .and_then(|template| template.render(formula_context, *row, *col))
     {
         cell.set_rendered_formula(Some(rendered));
@@ -553,7 +553,7 @@ impl<R: Read + Seek> Reader<R> {
                                 &decode_strings,
                                 formula_context,
                                 &formatting,
-                                &shared_formulas,
+                                &mut shared_formulas,
                             )
                         },
                         &mut duplicate_cells,
@@ -898,7 +898,7 @@ impl<R: Read + Seek> Reader<R> {
                                     &decode_strings,
                                     formula_context,
                                     &formatting,
-                                    &shared_formulas,
+                                    &mut shared_formulas,
                                 )
                             },
                             &mut duplicate_cells,
@@ -915,7 +915,7 @@ impl<R: Read + Seek> Reader<R> {
                         &mut companion_claims,
                         tracking_limit,
                     )?;
-                    let template = parse_shared_formula_template(
+                    let mut template = parse_shared_formula_template(
                         record.kind().get(),
                         record.payload(),
                     )?;
@@ -1039,7 +1039,7 @@ impl<R: Read + Seek> Reader<R> {
                                     &decode_strings,
                                     formula_context,
                                     &formatting,
-                                    &shared_formulas,
+                                    &mut shared_formulas,
                                 )
                             },
                             &mut duplicate_cells,
@@ -1072,7 +1072,7 @@ impl<R: Read + Seek> Reader<R> {
                                     &decode_strings,
                                     formula_context,
                                     &formatting,
-                                    &shared_formulas,
+                                    &mut shared_formulas,
                                 )
                             },
                             &mut duplicate_cells,
