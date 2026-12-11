@@ -21,17 +21,16 @@ def site_packages(python: Path) -> Path:
     ).strip())
 
 
-def write_wheel(root: Path, *, typed: bool) -> Path:
+def write_wheel(root: Path, *, typed: bool, declare_dependency: bool = True) -> Path:
     dist_info = "litchi_py-1.0.dist-info"
     files = {
-        "litchi_py/__init__.py": "",
+        "litchi_py/__init__.py": "import typing_extensions\n",
         "litchi_py/_native.py": 'build = "fresh"\ndef identity(value): return value\n',
-        f"{dist_info}/METADATA": (
-            "Metadata-Version: 2.1\nName: litchi-py\nVersion: 1.0\n"
-            "Requires-Dist: typing-extensions>=4.7\n"
-        ),
+        f"{dist_info}/METADATA": "Metadata-Version: 2.1\nName: litchi-py\nVersion: 1.0\n",
         f"{dist_info}/WHEEL": "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
     }
+    if declare_dependency:
+        files[f"{dist_info}/METADATA"] += "Requires-Dist: typing-extensions>=4.7\n"
     if typed:
         files["litchi_py/py.typed"] = ""
         files["litchi_py/_native.pyi"] = "build: str\ndef identity(value: str) -> str: ...\n"
@@ -102,6 +101,7 @@ class GateRunnerTests(unittest.TestCase):
             (dist / "METADATA").write_text(
                 "Metadata-Version: 2.1\nName: typing-extensions\nVersion: 4.7\n"
             )
+            (dist / "WHEEL").write_text("Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n")
             wheel = write_wheel(root, typed=True)
             with zipfile.ZipFile(wheel) as archive:
                 archive.extractall(tools_site)
@@ -128,6 +128,14 @@ class GateRunnerTests(unittest.TestCase):
             )
             self.assertNotEqual(reused.returncode, 0)
             self.assertIn("Expected an empty wheel installation directory", reused.stderr)
+
+            undeclared = subprocess.run(
+                ["bash", RUNNER.with_name("install_typecheck_wheel.sh"), tools, root / "undeclared",
+                 write_wheel(root, typed=True, declare_dependency=False)],
+                capture_output=True, text=True,
+            )
+            self.assertNotEqual(undeclared.returncode, 0)
+            self.assertIn("No module named 'typing_extensions'", undeclared.stderr)
 
     @unittest.skipUnless(os.environ.get("GATE_PY_VENV"), "client regression needs mypy and Pyright")
     def test_client_checkers_reject_wheel_missing_typing_files(self) -> None:
