@@ -17,9 +17,8 @@ const ROOT: &[u8] =
 const DATA: &[u8] = b"<sheetData>";
 const END: &[u8] = b"</sheetData></worksheet>";
 
-// At most seven XML events per populated scalar cell, two per row, and a
-// fixed envelope. Reserve room for the empty declaration/dimension and EOF.
-const MAX_RECORDS: usize = (super::model::MAX_XML_EVENTS - 16) / 9;
+// Start/end worksheet and sheetData, and the reader's final EOF event.
+const DOCUMENT_EVENTS: usize = 5;
 
 fn take(bytes: &mut &[u8], prefix: &[u8]) -> Option<()> {
     *bytes = bytes.strip_prefix(prefix)?;
@@ -37,6 +36,7 @@ struct Envelope<'a> {
     rows: &'a [u8],
     dimension: Option<Rect>,
     start: usize,
+    events: usize,
 }
 
 impl<'a> Envelope<'a> {
@@ -64,6 +64,9 @@ impl<'a> Envelope<'a> {
             start: xml.len() - rest.len(),
             rows: rest.strip_suffix(END)?,
             dimension,
+            events: DOCUMENT_EVENTS
+                + usize::from(xml.starts_with(DECL))
+                + usize::from(dimension.is_some()),
         })
     }
 }
@@ -98,7 +101,7 @@ impl Scalar<'_> {
 fn scan_row(
     rest: &mut &[u8],
     mut visit: impl FnMut(Address, Scalar<'_>) -> Option<()>,
-) -> Option<(Row, usize)> {
+) -> Option<(Row, usize, usize)> {
     take(rest, br#"<row r=""#)?;
     let number = until(rest, b'"')?;
     if number.len() > 7
@@ -111,6 +114,7 @@ fn scan_row(
     take(rest, b">")?;
     let mut previous = None;
     let mut cells = 0;
+    let mut events = 2;
     while take(rest, br#"<c r=""#).is_some() {
         let reference = until(rest, b'"')?;
         if reference.len() > 10 || !reference.as_bytes().first()?.is_ascii_uppercase() {
@@ -161,25 +165,29 @@ fn scan_row(
             take(rest, b"/t></is></c>")?;
             Scalar::Text(value)
         };
+        events += match scalar {
+            Scalar::Text(_) => 7,                     // c, is, t, text, /t, /is, /c
+            Scalar::Number(_) | Scalar::Bool(_) => 5, // c, v, text, /v, /c
+        };
         visit(address, scalar)?;
         cells += 1;
     }
     take(rest, b"</row>")?;
-    Some((row, cells))
+    Some((row, cells, events))
 }
 
 fn scan(
     envelope: &Envelope<'_>,
     mut visit_cell: impl FnMut(Address, Scalar<'_>) -> Option<()>,
-    mut visit_row: impl FnMut(Row, usize) -> Option<()>,
-) -> Option<usize> {
+    mut visit_row: impl FnMut(Row, usize, usize) -> Option<()>,
+) -> Option<(usize, usize)> {
     let mut rest = envelope.rows;
     let mut previous = None;
-    let mut rows = 0;
+    let mut events = envelope.events;
     let mut cells = 0;
     while !rest.is_empty() {
         let offset = envelope.start + envelope.rows.len() - rest.len();
-        let (row, len) = scan_row(&mut rest, |at, value| {
+        let (row, len, row_events) = scan_row(&mut rest, |at, value| {
             if envelope.dimension.is_some_and(|rect| !rect.contains(at)) {
                 return None;
             }
@@ -190,13 +198,13 @@ fn scan(
         }
         previous = Some(row);
         cells += len;
-        rows += 1;
-        if rows > MAX_RECORDS || cells > MAX_RECORDS {
+        events += row_events;
+        if events > super::model::MAX_XML_EVENTS {
             return None;
         }
-        visit_row(row, offset)?;
+        visit_row(row, offset, row_events)?;
     }
-    Some(cells)
+    Some((cells, events))
 }
 
 pub(crate) fn parse(xml: &[u8]) -> Option<Store> {
@@ -205,10 +213,10 @@ pub(crate) fn parse(xml: &[u8]) -> Option<Store> {
     // Count only admitted records before allocating the large cell array.
     // Geometric growth otherwise pins spare capacity alongside earlier
     // sheets' cached grids while reading a workbook.
-    let count = scan(
+    let (count, _) = scan(
         &envelope,
         |_, _| Some(()),
-        |row, _| {
+        |row, _, _| {
             rows.try_reserve(1).ok()?;
             rows.push(row::Stored::new(
                 row,
@@ -231,7 +239,7 @@ pub(crate) fn parse(xml: &[u8]) -> Option<Store> {
             cells.push(value.stored(at)?);
             Some(())
         },
-        |_, _| Some(()),
+        |_, _, _| Some(()),
     )?;
     Store::from_unsorted(
         cells,
@@ -248,28 +256,47 @@ pub(crate) fn parse(xml: &[u8]) -> Option<Store> {
 /// increasing index. Replacing a row preserves the surrounding bytes.
 #[derive(Debug)]
 pub(crate) struct RowIndex {
-    offsets: Vec<(Row, u32)>,
+    offsets: Vec<IndexedRow>,
+    events: usize,
     end: usize,
     cells: usize,
     row: OnceLock<(Row, Store)>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct IndexedRow {
+    row: Row,
+    start: u32,
+    events: usize,
+}
+
+pub(crate) struct RowReplacement {
+    pub(crate) span: Range<usize>,
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) events: usize,
 }
 
 impl RowIndex {
     pub(crate) fn build(xml: &[u8]) -> Option<Self> {
         let envelope = Envelope::read(xml)?;
         let mut offsets = Vec::new();
-        let cells = scan(
+        let (cells, events) = scan(
             &envelope,
             |_, _| Some(()),
-            |row, start| {
+            |row, start, events| {
                 offsets.try_reserve(1).ok()?;
-                offsets.push((row, u32::try_from(start).ok()?));
+                offsets.push(IndexedRow {
+                    row,
+                    start: u32::try_from(start).ok()?,
+                    events,
+                });
                 Some(())
             },
         )?;
         Some(Self {
             offsets,
             cells,
+            events,
             end: envelope.start + envelope.rows.len(),
             row: OnceLock::new(),
         })
@@ -282,13 +309,13 @@ impl RowIndex {
     pub(crate) fn range(&self, row: Row) -> Option<Range<usize>> {
         let pos = self
             .offsets
-            .binary_search_by_key(&row, |(row, _)| *row)
+            .binary_search_by_key(&row, |entry| entry.row)
             .ok()?;
-        let start = self.offsets[pos].1 as usize;
+        let start = self.offsets[pos].start as usize;
         let end = self
             .offsets
             .get(pos + 1)
-            .map_or(self.end, |(_, next)| *next as usize);
+            .map_or(self.end, |next| next.start as usize);
         Some(start..end)
     }
 
@@ -307,31 +334,47 @@ impl RowIndex {
     }
 
     /// Translate row offsets across ordered, nonoverlapping replacements.
-    pub(crate) fn replaced(&self, replacements: &[(Range<usize>, Vec<u8>)]) -> Option<Self> {
+    pub(crate) fn replaced(&self, replacements: &[RowReplacement]) -> Option<Self> {
         let mut offsets = Vec::new();
         offsets.try_reserve_exact(self.offsets.len()).ok()?;
-        let mut changed = replacements.iter().peekable();
+        let mut pending = replacements.iter().peekable();
         let mut removed = 0;
         let mut added = 0;
-        for &(row, start) in &self.offsets {
-            while let Some((span, bytes)) = changed.next_if(|(span, _)| span.end <= start as usize)
-            {
-                removed += span.len();
-                added += bytes.len();
-            }
-            let new_start = start as usize - removed + added;
-            offsets.push((row, u32::try_from(new_start).ok()?));
+        let mut total_events = self.events;
+        for row in &self.offsets {
+            let start = row.start as usize;
+            let translated = u32::try_from(start - removed + added).ok()?;
+            let events = if let Some(replacement) = pending.next_if(|r| r.span.start == start) {
+                removed += replacement.span.len();
+                added += replacement.bytes.len();
+                total_events = total_events - row.events + replacement.events;
+                replacement.events
+            } else {
+                row.events
+            };
+            offsets.push(IndexedRow {
+                row: row.row,
+                start: translated,
+                events,
+            });
         }
-        for (span, bytes) in changed {
-            removed += span.len();
-            added += bytes.len();
+        if pending.next().is_some() || total_events > super::model::MAX_XML_EVENTS {
+            return None;
         }
         Some(Self {
             offsets,
             end: self.end - removed + added,
             cells: self.cells,
+            events: total_events,
             row: OnceLock::new(),
         })
+    }
+
+    pub(crate) fn single_row_events(&self) -> Option<usize> {
+        let [row] = self.offsets.as_slice() else {
+            return None;
+        };
+        Some(row.events)
     }
 
     pub(crate) fn row_document(row: &[u8]) -> Vec<u8> {
@@ -368,6 +411,31 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn row_replacements_respect_the_complete_document_event_limit() {
+        let mut body = Vec::new();
+        // A numeric cell has five events. Rows supply two more.
+        for row in 1..=142_856 {
+            use std::io::Write;
+            write!(body, r#"<row r="{row}"><c r="A{row}"><v>1</v></c></row>"#).unwrap();
+        }
+        let index = RowIndex::build(&RowIndex::row_document(&body)).unwrap();
+        assert_eq!(index.events, 999_997);
+        let replace = |index: &RowIndex, n| RowReplacement {
+            span: index.range(Row::new(n).unwrap()).unwrap(),
+            bytes: format!(
+                r#"<row r="{}"><c r="A{}" t="inlineStr"><is><t>x</t></is></c></row>"#,
+                n + 1,
+                n + 1
+            )
+            .into_bytes(),
+            events: 9,
+        };
+        let first = index.replaced(&[replace(&index, 0)]).unwrap();
+        assert_eq!(first.events, 999_999);
+        assert!(first.replaced(&[replace(&first, 1)]).is_none());
     }
 
     #[test]

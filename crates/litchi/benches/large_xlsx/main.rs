@@ -61,6 +61,25 @@ fn run(c: &mut Criterion) {
             b.iter(|| black_box(litchi::open_bytes(edited.to_bytes().unwrap()).unwrap()));
         });
     }
+    for count in [111_109, 111_110, 190_000, 200_000, 1_000_000] {
+        let file = litchi::open_bytes(input::generate_with_sheet_size(count, count)).unwrap();
+        let admissible = 5 + 2 * count.div_ceil(workload::COLUMNS) + 5 * count <= 1_000_000;
+        let operation = if admissible {
+            "single_sheet_set"
+        } else {
+            "single_sheet_limit"
+        };
+        group.bench_function(BenchmarkId::new(operation, count), |b| {
+            b.iter(|| {
+                let edit = file.set(
+                    "/sheet[1]/A5001",
+                    litchi::Props::from_wire([("value", "edited")]),
+                );
+                assert_eq!(edit.is_ok(), admissible);
+                black_box(edit)
+            });
+        });
+    }
     group.finish();
 }
 

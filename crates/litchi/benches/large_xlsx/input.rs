@@ -9,9 +9,12 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 use super::workload::{COLUMNS, sheet_size};
 
 pub fn generate(count: usize) -> Vec<u8> {
+    generate_with_sheet_size(count, sheet_size(count))
+}
+
+pub fn generate_with_sheet_size(count: usize, per_sheet: usize) -> Vec<u8> {
     let base = Package::new().unwrap();
     let mut edit = base.edit().unwrap();
-    let per_sheet = sheet_size(count);
     for sheet in 2..=count.div_ceil(per_sheet) {
         edit.add(format!("Sheet{sheet}")).unwrap();
     }

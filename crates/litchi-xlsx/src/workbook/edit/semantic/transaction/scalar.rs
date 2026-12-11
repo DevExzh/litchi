@@ -5,7 +5,7 @@ use super::{
     Payload, State, Workbook, Worksheet, WorksheetKind, allocation, invalid, raw,
 };
 use crate::Result;
-use crate::raw::worksheet::scalar::RowIndex;
+use crate::raw::worksheet::scalar::{RowIndex, RowReplacement};
 use crate::workbook::model::SheetData;
 use std::sync::Arc;
 
@@ -116,7 +116,14 @@ pub(super) fn replace(
             });
         }
         length = length - span.len() + row.len();
-        replacements.push((span, row.to_vec()));
+        let Some(events) = row_index.single_row_events() else {
+            return Ok(None);
+        };
+        replacements.push(RowReplacement {
+            span,
+            bytes: row.to_vec(),
+            events,
+        });
     }
     if length > raw::web::MAX_XML_BYTES {
         return Ok(None);
@@ -129,9 +136,10 @@ pub(super) fn replace(
         .try_reserve_exact(length)
         .map_err(|source| allocation("edited worksheet", source))?;
     let mut copied = 0;
-    for (span, row) in replacements {
+    for replacement in replacements {
+        let span = replacement.span;
         bytes.extend_from_slice(&before[copied..span.start]);
-        bytes.extend_from_slice(&row);
+        bytes.extend_from_slice(&replacement.bytes);
         copied = span.end;
     }
     bytes.extend_from_slice(&before[copied..]);
