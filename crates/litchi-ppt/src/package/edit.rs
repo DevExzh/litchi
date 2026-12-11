@@ -695,6 +695,23 @@ impl Edit {
         self.stage(1, |inner| inner.set_shape_anchor(target, anchor))
     }
 
+    /// Mirror a shape horizontally or vertically within its existing anchor.
+    /// Each supplied flag sets one axis and an omitted axis keeps its value.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a missing or ambiguous shape or a changed signed source.
+    pub fn set_shape_flip(
+        &mut self,
+        target: Target,
+        horizontal: Option<bool>,
+        vertical: Option<bool>,
+    ) -> Result<()> {
+        self.stage(1, |inner| {
+            inner.set_shape_flip(target, horizontal, vertical)
+        })
+    }
+
     /// Resize the slide canvas in master units (576 per inch). A change
     /// selects the custom slide-size type and preserves the shapes' anchors.
     ///

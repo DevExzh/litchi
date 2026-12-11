@@ -53,6 +53,7 @@ pub(crate) const SETTABLE: &[&str] = &[
     "slide",
     "shape",
     "placeholder",
+    "picture",
     "notes",
     "paragraph",
     "comment",
@@ -74,6 +75,7 @@ pub(crate) const REMOVABLE: &[&str] = &["slide", "comment", "hyperlink", "equati
 pub(crate) fn capability_props(name: &str) -> Option<&'static [PropSpec]> {
     Some(match name {
         "shape" => SHAPE_CAPABILITY_PROPS,
+        "picture" => spec::PICTURE_CAPABILITY_PROPS,
         "placeholder" => PLACEHOLDER_CAPABILITY_PROPS,
         "slide" => SLIDE_CAPABILITY_PROPS,
         "notes" => NOTES_CAPABILITY_PROPS,

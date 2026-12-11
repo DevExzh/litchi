@@ -1472,7 +1472,7 @@ fn ppt_reports_unified_reads_and_keeps_writes_granular() {
     }
     for name in ["shape", "placeholder"] {
         let element = format.element_named(name).expect("shape element");
-        for key in ["text", "x", "y", "width", "height"] {
+        for key in ["text", "x", "y", "width", "height", "flipH", "flipV"] {
             assert!(
                 element
                     .property(litchi_ops::Key::wire(key))
@@ -1496,13 +1496,13 @@ fn ppt_reports_unified_reads_and_keeps_writes_granular() {
             .expect("hidden")
             .set()
     );
-    for name in ["presentation", "slide", "shape"] {
+    for name in ["presentation", "slide", "shape", "picture"] {
         let element = format
             .element_named(name)
             .unwrap_or_else(|| panic!("missing PPT {name}"));
         let operations = element.operations();
         assert!(operations.get, "PPT {name} is readable");
-        assert_eq!(operations.set, name != "presentation", "PPT {name} setter");
+        assert!(operations.set, "PPT {name} setter");
         assert_eq!(operations.add, name == "slide", "PPT {name} insertion");
         assert_eq!(operations.remove, name == "slide", "PPT {name} removal");
     }
@@ -1550,7 +1550,7 @@ fn ppt_reports_unified_reads_and_keeps_writes_granular() {
             .operations()
             .remove
     );
-    for name in ["slide", "shape", "placeholder"] {
+    for name in ["presentation", "slide", "shape", "placeholder", "picture"] {
         assert!(
             !released
                 .capabilities()

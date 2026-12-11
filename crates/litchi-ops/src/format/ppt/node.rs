@@ -615,7 +615,7 @@ impl<'a> Props<'a> {
                     kind,
                     shape,
                     space: enclosing_space(&item.source, &item.path),
-                    style: if matches!(kind, Kind::Picture | Kind::Shape) {
+                    style: if matches!(kind, Kind::Picture | Kind::Shape | Kind::Placeholder) {
                         visual::ShapeStyle::read(&slide, shape.id())?
                     } else {
                         Default::default()

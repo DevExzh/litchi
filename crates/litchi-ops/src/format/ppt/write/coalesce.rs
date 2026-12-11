@@ -387,14 +387,14 @@ pub(crate) fn shape_plan(
         Kind::Shape
     };
     let values = if props.is_empty() {
-        ShapeValues {
-            text: None,
-            geometry: [None; 4],
-        }
+        ShapeValues::default()
     } else {
         admit_shape_props(props, property_kind, limits)?
     };
     super::bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
+    if values.flips != [None; 2] {
+        return Ok(None);
+    }
     let staged_bytes = values.charge();
     super::bound(
         LimitKind::StagedBytes,

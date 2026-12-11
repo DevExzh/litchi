@@ -274,6 +274,7 @@ fn commit(
                 ),
                 text: Some(text),
                 anchor: None,
+                flips: [None; 2],
             }),
             Holder::Shape { target: None, .. } => {
                 return Err(Error::new(

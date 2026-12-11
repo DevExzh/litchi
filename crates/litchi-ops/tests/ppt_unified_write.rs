@@ -783,3 +783,62 @@ fn slide_dimensions_reopen_without_moving_shapes_or_changing_the_other_axis() {
         assert_eq!(file.to_bytes().unwrap(), bytes);
     });
 }
+
+#[test]
+fn mirror_flags_compose_with_text_and_preserve_the_unassigned_axis() {
+    let source = eager(&fixture());
+    let commit = source.edit(|edit| {
+        edit.set(FIRST, props! { litchi_ops::Key::wire("flipH") => true, litchi_ops::Key::wire("text") => "mirrored" })?;
+        edit.set(FIRST, props! { litchi_ops::Key::wire("flipV") => true })?;
+        edit.set(FIRST, props! { litchi_ops::Key::wire("flipH") => false })
+    }).unwrap();
+    let reopened = eager(&commit.file().to_bytes().unwrap());
+    assert_eq!(property(&reopened, FIRST, "flipV").as_deref(), Some("true"));
+    assert_eq!(property(&reopened, FIRST, "flipH"), None);
+    assert_eq!(property(&source, FIRST, "flipV"), None);
+    assert_eq!(text(&reopened, FIRST), "mirrored");
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(&reopened)
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        source.to_bytes().unwrap()
+    );
+    let result = source.set(
+        FIRST,
+        props! {
+            litchi_ops::Key::wire("flipV") => true,
+            litchi_ops::Key::wire("flipH") => "sideways",
+        },
+    );
+    assert_eq!(result.unwrap_err().code(), Code::InvalidValue);
+    assert_eq!(property(&source, FIRST, "flipV"), None);
+}
+
+#[test]
+fn a_mirrored_picture_keeps_its_frame_and_ignores_repeated_assignments() {
+    let input = include_bytes!("../../../test-data/ole/ppt/ppt_with_png.ppt");
+    let picture = "/slide[1]/picture[1]";
+    each_owner(input, |source| {
+        let x = length(&source, picture, "x");
+        let value = property(&source, picture, "flipH").is_none();
+        let set = source
+            .set(picture, props! { litchi_ops::Key::wire("flipH") => value })
+            .unwrap();
+        let bytes = set.to_bytes().unwrap();
+        let reopened = eager(&bytes);
+        assert_eq!(property(&reopened, picture, "flipH").is_some(), value);
+        assert_eq!(length(&reopened, picture, "x"), x);
+        assert_eq!(
+            reopened
+                .set(picture, props! { litchi_ops::Key::wire("flipH") => value })
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+    });
+}

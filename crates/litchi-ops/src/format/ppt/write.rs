@@ -75,10 +75,11 @@ pub(crate) struct WriteCommit {
     pub(crate) snapshot_bytes: usize,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 struct ShapeValues {
     text: Option<String>,
     geometry: [Option<i64>; 4],
+    flips: [Option<bool>; 2],
 }
 
 impl ShapeValues {
@@ -92,6 +93,11 @@ impl ShapeValues {
             .map_or(0, String::len)
             .saturating_add(if self.has_geometry() {
                 4 * size_of::<i64>()
+            } else {
+                0
+            })
+            .saturating_add(if self.flips != [None; 2] {
+                size_of::<[Option<bool>; 2]>()
             } else {
                 0
             })
@@ -109,6 +115,7 @@ struct ShapePlan {
     target: NativeTarget,
     text: Option<String>,
     anchor: Option<Anchor>,
+    flips: [Option<bool>; 2],
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -895,9 +902,9 @@ fn build_plans(
         let mut kinds = Vec::new();
         for node in &nodes {
             let kind = node.property_kind();
-            if !matches!(kind, Kind::Shape | Kind::Placeholder) {
+            if !matches!(kind, Kind::Shape | Kind::Placeholder | Kind::Picture) {
                 return Err(unsupported_target(
-                    "PPT writes support only shape and placeholder elements",
+                    "PPT shape writes require a shape, placeholder or picture",
                 ));
             }
             if !kinds.contains(&kind) {
@@ -939,6 +946,7 @@ fn build_plans(
             plans.push(Plan::Shape(ShapePlan {
                 target,
                 text: values.text.clone(),
+                flips: values.flips,
                 anchor,
             }));
         }
@@ -1139,6 +1147,7 @@ fn build_paragraph_plans(
             target,
             text: Some(paragraphs.join("\r")),
             anchor: None,
+            flips: [None; 2],
         }));
     }
     Ok(plans)
@@ -1151,6 +1160,9 @@ fn admit_shape_props(
 ) -> Result<ShapeValues> {
     match kind {
         Kind::Placeholder => admit_shape_props_from_table(props, &PLACEHOLDER_WRITE_TABLE, limits),
+        Kind::Picture => {
+            admit_shape_props_from_table(props, &super::spec::PICTURE_WRITE_TABLE, limits)
+        },
         Kind::Shape => admit_shape_props_from_table(props, &SHAPE_WRITE_TABLE, limits),
         _ => unreachable!("shape registry admission received an unsupported kind"),
     }
@@ -1161,10 +1173,7 @@ fn admit_shape_props_from_table<const N: usize, const A: usize>(
     table: &crate::registry::Table<ShapeSetter, N, A>,
     limits: &SemanticLimits,
 ) -> Result<ShapeValues> {
-    let mut values = ShapeValues {
-        text: None,
-        geometry: [None; 4],
-    };
+    let mut values = ShapeValues::default();
     let mut seen_properties = 0_u128;
     for (key, value) in props.iter() {
         let (index, entry) = table.resolve(key.as_str()).map_err(|error| {
@@ -1209,6 +1218,13 @@ fn admit_shape_props_from_table<const N: usize, const A: usize>(
                     values.text = Some(owned);
                     Ok(())
                 },
+                ShapeSetter::FlipH | ShapeSetter::FlipV => {
+                    let Some(Scalar::Bool(value)) = value else {
+                        unreachable!("PPT mirror flag requires a boolean");
+                    };
+                    values.flips[usize::from(matches!(setter, ShapeSetter::FlipV))] = Some(value);
+                    Ok(())
+                },
                 ShapeSetter::X | ShapeSetter::Y | ShapeSetter::Width | ShapeSetter::Height => {
                     let Some(Scalar::Length(value)) = value else {
                         unreachable!("PPT geometry coercion returned a non-length scalar");
@@ -1218,7 +1234,7 @@ fn admit_shape_props_from_table<const N: usize, const A: usize>(
                         ShapeSetter::Y => 1,
                         ShapeSetter::Width => 2,
                         ShapeSetter::Height => 3,
-                        ShapeSetter::Text => unreachable!("PPT text setter in geometry branch"),
+                        _ => unreachable!("PPT non-geometry setter in geometry branch"),
                     };
                     values.geometry[index] = Some(value.emu());
                     Ok(())
@@ -1226,7 +1242,7 @@ fn admit_shape_props_from_table<const N: usize, const A: usize>(
             })
             .map_err(|error| error.with_format(FileFormat::Ppt))?;
     }
-    if values.text.is_none() && !values.has_geometry() {
+    if values.text.is_none() && !values.has_geometry() && values.flips == [None; 2] {
         return Err(Error::new(
             Code::InvalidArgument,
             "the PPT shape write has no writable property",
@@ -1414,7 +1430,9 @@ fn stage_plans(
         .iter()
         .map(|plan| match plan {
             Plan::Shape(plan) => {
-                usize::from(plan.text.is_some()) + usize::from(plan.anchor.is_some())
+                usize::from(plan.text.is_some())
+                    + usize::from(plan.anchor.is_some())
+                    + usize::from(plan.flips != [None; 2])
             },
             Plan::Slide(_) | Plan::Notes(_) | Plan::Dimensions(_) => 1,
         })
@@ -1445,6 +1463,7 @@ fn stage_plans(
                 Plan::Shape(ShapePlan {
                     text: Some(_),
                     anchor: None,
+                    flips: [None, None],
                     ..
                 })
             )
@@ -1478,6 +1497,10 @@ fn stage_plans(
             Plan::Shape(plan) => {
                 if let Some(text) = plan.text {
                     edit.set_shape_text(plan.target, text)
+                        .map_err(native_edit_error)?;
+                }
+                if plan.flips != [None; 2] {
+                    edit.set_shape_flip(plan.target, plan.flips[0], plan.flips[1])
                         .map_err(native_edit_error)?;
                 }
                 if let Some(anchor) = plan.anchor {

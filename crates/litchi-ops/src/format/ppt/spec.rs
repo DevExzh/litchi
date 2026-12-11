@@ -239,6 +239,8 @@ const SHAPE_PROPS: &[PropSpec] = &[
     length("width", LengthSpec::EXTENT),
     length("height", LengthSpec::EXTENT),
     PropSpec::new("rotation", ValueType::Number),
+    PropSpec::new("flipH", ValueType::Bool),
+    PropSpec::new("flipV", ValueType::Bool),
     PropSpec::new("hidden", ValueType::Bool),
     PropSpec::new("fill", ValueType::Text),
     PropSpec::new("line", ValueType::Text),
@@ -259,6 +261,8 @@ const PLACEHOLDER_PROPS: &[PropSpec] = &[
     length("width", LengthSpec::EXTENT),
     length("height", LengthSpec::EXTENT),
     PropSpec::new("rotation", ValueType::Number),
+    PropSpec::new("flipH", ValueType::Bool),
+    PropSpec::new("flipV", ValueType::Bool),
     PropSpec::new("hidden", ValueType::Bool),
     PropSpec::new("list", ValueType::Text),
 ];
@@ -274,6 +278,8 @@ const PICTURE_PROPS: &[PropSpec] = &[
     length("width", LengthSpec::EXTENT),
     length("height", LengthSpec::EXTENT),
     PropSpec::new("rotation", ValueType::Number),
+    PropSpec::new("flipH", ValueType::Bool),
+    PropSpec::new("flipV", ValueType::Bool),
     PropSpec::new("hidden", ValueType::Bool),
     PropSpec::new("crop", ValueType::Text),
     PropSpec::new("cropLeft", ValueType::Number),
@@ -1041,6 +1047,8 @@ const _: () = assert!(SPEC.elements.len() <= 128);
 #[derive(Clone, Copy)]
 pub(super) enum ShapeSetter {
     Text,
+    FlipH,
+    FlipV,
     X,
     Y,
     Width,
@@ -1055,6 +1063,7 @@ pub(super) enum SlideSetter {
 
 const fn shape_write_entries<const N: usize>(
     readable: &[PropSpec],
+    text_and_anchor: bool,
 ) -> [crate::registry::Entry<ShapeSetter>; N] {
     use crate::registry::{Access as WriteAccess, Constraint, Entry};
 
@@ -1070,7 +1079,13 @@ const fn shape_write_entries<const N: usize>(
     let mut index = 0;
     while index < readable.len() {
         entries[index] = Entry::read(readable[index]);
-        let setter = if same_name(readable[index].name, "x") {
+        let setter = if same_name(readable[index].name, "flipH") {
+            Some(ShapeSetter::FlipH)
+        } else if same_name(readable[index].name, "flipV") {
+            Some(ShapeSetter::FlipV)
+        } else if !text_and_anchor {
+            None
+        } else if same_name(readable[index].name, "x") {
             Some(ShapeSetter::X)
         } else if same_name(readable[index].name, "y") {
             Some(ShapeSetter::Y)
@@ -1092,7 +1107,9 @@ const fn shape_write_entries<const N: usize>(
         }
         index += 1;
     }
-    entries[N - 1] = text;
+    if text_and_anchor {
+        entries[N - 1] = text;
+    }
     entries
 }
 
@@ -1116,7 +1133,10 @@ const SHAPE_WRITE_COUNT: usize = SHAPE_PROPS.len() + 1;
 const PLACEHOLDER_WRITE_COUNT: usize = PLACEHOLDER_PROPS.len() + 1;
 
 pub(super) const SHAPE_WRITE_TABLE: crate::registry::Table<ShapeSetter, SHAPE_WRITE_COUNT, 0> =
-    crate::registry::Table::new(shape_write_entries::<SHAPE_WRITE_COUNT>(SHAPE_PROPS), []);
+    crate::registry::Table::new(
+        shape_write_entries::<SHAPE_WRITE_COUNT>(SHAPE_PROPS, true),
+        [],
+    );
 pub(crate) const SHAPE_CAPABILITY_PROPS: &[PropSpec] = &SHAPE_WRITE_TABLE.readable();
 
 pub(super) const PLACEHOLDER_WRITE_TABLE: crate::registry::Table<
@@ -1124,10 +1144,17 @@ pub(super) const PLACEHOLDER_WRITE_TABLE: crate::registry::Table<
     PLACEHOLDER_WRITE_COUNT,
     0,
 > = crate::registry::Table::new(
-    shape_write_entries::<PLACEHOLDER_WRITE_COUNT>(PLACEHOLDER_PROPS),
+    shape_write_entries::<PLACEHOLDER_WRITE_COUNT>(PLACEHOLDER_PROPS, true),
     [],
 );
 pub(crate) const PLACEHOLDER_CAPABILITY_PROPS: &[PropSpec] = &PLACEHOLDER_WRITE_TABLE.readable();
+
+pub(super) const PICTURE_WRITE_TABLE: crate::registry::Table<
+    ShapeSetter,
+    { PICTURE_PROPS.len() },
+    0,
+> = crate::registry::Table::new(shape_write_entries(PICTURE_PROPS, false), []);
+pub(crate) const PICTURE_CAPABILITY_PROPS: &[PropSpec] = &PICTURE_WRITE_TABLE.readable();
 
 const SLIDE_WRITE_COUNT: usize = SLIDE_PROPS.len();
 const fn slide_write_entries() -> [crate::registry::Entry<SlideSetter>; SLIDE_WRITE_COUNT] {
