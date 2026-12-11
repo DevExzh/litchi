@@ -1,8 +1,8 @@
 //! Explicit immutable transactions and process-local reversible patches.
 //!
 //! DOCX main-document operations resolve against preceding staged results.
-//! Atomic batches and closure edits group consecutive direct-path formatting
-//! sets in one native transaction. Other commands and staged reads close a run.
+//! Atomic batches and closure edits group compatible paragraph operations and
+//! direct formatting sets. Other commands and staged reads publish the run.
 
 use std::fmt;
 use std::io::{self, Write};
@@ -341,6 +341,10 @@ enum RunState {
     Doc(crate::format::doc::write::Run),
     #[cfg(feature = "docx")]
     DocxFormatting(crate::format::docx::write::coalesce::Run),
+    #[cfg(feature = "docx")]
+    DocxAppends(crate::format::docx::append::Run),
+    #[cfg(feature = "docx")]
+    DocxReorder(crate::format::docx::reorder::Run),
     #[cfg(feature = "rtf")]
     Rtf(crate::format::rtf::write::coalesce::Run),
     /// Direct RTF picture removals published as one native removal.
@@ -404,6 +408,18 @@ impl RunState {
                 run.first_index(),
                 run.commit()
                     .and_then(|commit| wrap_doc(&commit.before.clone(), commit, ())),
+            ),
+            #[cfg(feature = "docx")]
+            Self::DocxReorder(run) => published(
+                Some(run.first),
+                run.commit()
+                    .and_then(|(base, commit)| wrap(&base, commit, ())),
+            ),
+            #[cfg(feature = "docx")]
+            Self::DocxAppends(run) => published(
+                Some(run.first),
+                run.commit()
+                    .and_then(|(base, commit)| wrap(&base, commit, ())),
             ),
             #[cfg(feature = "docx")]
             Self::DocxFormatting(run) => published(
@@ -815,20 +831,8 @@ impl Edit {
                 }
                 .into());
             }
-            let target = match _target.into_target() {
-                Ok(target) => target,
-                Err(error) => {
-                    self.flush_pending()?;
-                    return Err(error);
-                },
-            };
-            let props = match crate::Props::from_props(_props) {
-                Ok(props) => props,
-                Err(error) => {
-                    self.flush_pending()?;
-                    return Err(error);
-                },
-            };
+            let target = self.admit_argument(_target.into_target())?;
+            let props = self.admit_argument(crate::Props::from_props(_props))?;
             if crate::find::requested(&props) {
                 self.matched = Some(self.find_replace(&target, &props)?);
                 return Ok(());
@@ -977,6 +981,10 @@ impl Edit {
         _parent: impl IntoPath<'p>,
         _node: impl IntoNode<'n>,
     ) -> Result<Path<'static>> {
+        #[cfg(feature = "docx")]
+        if matches!(self.current, File::Docx(_)) {
+            return self.add_docx(_parent, _node, false, self.operations);
+        }
         #[cfg(feature = "keynote")]
         if matches!(self.current, File::Keynote(_)) {
             return self.add_keynote(_parent, _node);
@@ -1140,6 +1148,10 @@ impl Edit {
         _parent: impl IntoPath<'p>,
         _node: impl IntoNode<'n>,
     ) -> Result<Path<'static>> {
+        #[cfg(feature = "docx")]
+        if matches!(self.current, File::Docx(_)) {
+            return self.add_docx(_parent, _node, true, self.operations);
+        }
         #[cfg(feature = "keynote")]
         if matches!(self.current, File::Keynote(_)) {
             return self.add_keynote(_parent, _node);
@@ -1309,7 +1321,18 @@ impl Edit {
         &mut self,
         parent: impl IntoPath<'p>,
         node: impl IntoNode<'n>,
+        _item: usize,
     ) -> Result<Option<Path<'static>>> {
+        #[cfg(feature = "docx")]
+        if matches!(self.current, File::Docx(_)) {
+            let parent = self.admit_argument(parent.into_path())?;
+            let node = self.admit_argument(node.into_node())?;
+            return if crate::format::docx::append::Run::accepts(&parent, &node, true) {
+                self.add_docx(parent, node, true, _item).map(Some)
+            } else {
+                Ok(None)
+            };
+        }
         #[cfg(feature = "keynote")]
         if matches!(self.current, File::Keynote(_)) {
             return self.add_keynote(parent, node).map(Some);
@@ -1320,6 +1343,10 @@ impl Edit {
 
     /// Whether this edit currently owns a format with an add coalescer.
     pub(crate) fn supports_coalesced_add(&self) -> bool {
+        #[cfg(feature = "docx")]
+        if matches!(self.current, File::Docx(_)) {
+            return true;
+        }
         #[cfg(feature = "keynote")]
         if matches!(self.current, File::Keynote(_)) {
             return true;
@@ -1355,13 +1382,7 @@ impl Edit {
                 }
                 .into());
             }
-            let target = match _target.into_target() {
-                Ok(target) => target,
-                Err(error) => {
-                    self.flush_pending()?;
-                    return Err(error);
-                },
-            };
+            let target = self.admit_argument(_target.into_target())?;
             if self.coalesce_remove_parsed(&target, index)?.is_some() {
                 return Ok(());
             }
@@ -1489,6 +1510,12 @@ impl Edit {
         target: &crate::TargetArg<'_>,
         index: usize,
     ) -> Result<Option<bool>> {
+        #[cfg(feature = "docx")]
+        if matches!(self.current, File::Docx(_))
+            && let Some(path) = target.path()
+        {
+            return self.reorder_docx(path, None, index);
+        }
         #[cfg(feature = "xlsb")]
         if let File::Xlsb(_) = &self.current {
             if matches!(self.pending, RunState::XlsbSheets(_)) {
@@ -1674,6 +1701,31 @@ impl Edit {
         _to: impl IntoPlacement<'q>,
     ) -> Result<()> {
         self.check()?;
+        #[cfg(feature = "docx")]
+        if matches!(self.current, File::Docx(_)) {
+            let index = self.operations;
+            let result = (|| {
+                self.admit_docx_operation()?;
+                let path = self.admit_argument(_path.into_path())?;
+                let to = self.admit_argument(_to.into_placement())?;
+                if self.reorder_docx(&path, Some(&to), index)?.is_some() {
+                    return Ok(());
+                }
+                self.flush_pending()?;
+                let limits = self.limits.with_snapshot_budget(
+                    self.limits
+                        .max_snapshot_bytes()
+                        .saturating_sub(self.snapshot_bytes),
+                );
+                self.execute(|file| {
+                    let File::Docx(handle) = file else {
+                        return Err(pending());
+                    };
+                    wrap(handle, handle.move_to_with_limits(path, to, &limits)?, ())
+                })
+            })();
+            return result.map_err(|error| self.poison(error, index));
+        }
         self.flush_pending()?;
         #[cfg(any(
             feature = "doc",
@@ -2085,6 +2137,13 @@ impl Edit {
             }
             self.operations += 1;
             return Ok(Some(changed));
+        }
+        #[cfg(feature = "docx")]
+        if matches!(
+            self.pending,
+            RunState::DocxAppends(_) | RunState::DocxReorder(_)
+        ) {
+            self.flush_pending()?;
         }
         #[cfg(feature = "docx")]
         if let File::Docx(handle) = &self.current {
@@ -3305,6 +3364,146 @@ impl Edit {
                 wrap_ppt(handle, commit, matched)
             },
             _ => Err(crate::find::unsupported(file)),
+        })
+    }
+
+    #[cfg(feature = "docx")]
+    pub(crate) fn reorder_docx(
+        &mut self,
+        path: &crate::PathArg<'_>,
+        to: Option<&crate::Placement<'_>>,
+        index: usize,
+    ) -> Result<Option<bool>> {
+        use crate::format::docx::reorder::{Run, ordinal};
+        let Some(position) = ordinal(path) else {
+            return Ok(None);
+        };
+        if !matches!(
+            to,
+            None | Some(
+                crate::Placement::Position(_) | crate::Placement::Start | crate::Placement::End
+            )
+        ) {
+            return Ok(None);
+        }
+        self.admit_docx_operation()?;
+        let changed = if let RunState::DocxReorder(run) = &mut self.pending {
+            run.stage(position, to)?
+        } else {
+            self.flush_pending()?;
+            let File::Docx(handle) = &self.current else {
+                return Ok(None);
+            };
+            let budget = self
+                .limits
+                .max_snapshot_bytes()
+                .saturating_sub(self.snapshot_bytes);
+            let Some(mut run) = Run::new(handle, path, budget, index)? else {
+                return Ok(None);
+            };
+            let changed = run.stage(position, to)?;
+            if changed.is_some() {
+                self.begin(RunState::DocxReorder(run));
+            }
+            changed
+        };
+        if changed.is_some() {
+            self.operations += 1;
+        } else {
+            self.flush_pending()?;
+        }
+        Ok(changed)
+    }
+
+    // Arguments may be parsed before a coalesced edit is published. Its
+    // failure still belongs to the earlier mutation.
+    fn admit_argument<T>(&mut self, value: Result<T>) -> Result<T> {
+        value.or_else(|error| self.flush_pending().and(Err(error)))
+    }
+
+    #[cfg(feature = "docx")]
+    pub(crate) fn admit_docx_operation(&mut self) -> Result<()> {
+        if self.operations >= self.limits.max_operations() {
+            self.flush_pending()?;
+            return Err(Error::Limit {
+                kind: LimitKind::Operations,
+                observed: self.operations.saturating_add(1),
+                maximum: self.limits.max_operations(),
+            }
+            .into());
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "docx")]
+    fn add_docx<'p, 'n>(
+        &mut self,
+        parent: impl IntoPath<'p>,
+        node: impl IntoNode<'n>,
+        command: bool,
+        item: usize,
+    ) -> Result<Path<'static>> {
+        self.check()?;
+        let result = (|| {
+            self.admit_docx_operation()?;
+            let parent = self.admit_argument(parent.into_path())?;
+            let node = self.admit_argument(node.into_node())?;
+            self.add_docx_parsed(parent, node, command, item)
+        })();
+        result.map_err(|error| self.poison(error, item))
+    }
+
+    #[cfg(feature = "docx")]
+    fn add_docx_parsed(
+        &mut self,
+        parent: crate::PathArg<'_>,
+        node: crate::NewNode<'_>,
+        command: bool,
+        item: usize,
+    ) -> Result<Path<'static>> {
+        use crate::format::docx::append::Run;
+        if Run::accepts(&parent, &node, command) {
+            if let RunState::DocxAppends(run) = &mut self.pending
+                && let Some(path) = run.push(&node, item)?
+            {
+                self.operations += 1;
+                return Ok(path);
+            }
+            // A full run can start again on its published predecessor. A new
+            // run that cannot prove this item leaves it to the ordinary writer.
+            self.flush_pending()?;
+            let File::Docx(handle) = &self.current else {
+                return Err(pending());
+            };
+            let budget = self
+                .limits
+                .max_snapshot_bytes()
+                .saturating_sub(self.snapshot_bytes);
+            if let Some(mut run) = Run::new(handle, budget, item)?
+                && let Some(path) = run.push(&node, item)?
+            {
+                self.begin(RunState::DocxAppends(run));
+                self.operations += 1;
+                return Ok(path);
+            }
+        }
+
+        self.flush_pending()?;
+        let limits = self.limits.with_snapshot_budget(
+            self.limits
+                .max_snapshot_bytes()
+                .saturating_sub(self.snapshot_bytes),
+        );
+        self.execute(|file| {
+            let File::Docx(handle) = file else {
+                return Err(pending());
+            };
+            let (commit, path) = if command {
+                handle.add_command_with_limits(parent, node, &limits)?
+            } else {
+                handle.add_with_limits(parent, node, &limits)?
+            };
+            wrap(handle, commit, path)
         })
     }
 

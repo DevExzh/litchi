@@ -729,3 +729,222 @@ impl<A: Observer, B: Observer> Observer for Both<'_, A, B> {
         }
     }
 }
+
+/// Successive balanced markup insertions at one audited content boundary.
+/// All revisions share the original bytes. Contiguous output is assembled
+/// on its first read, and retained by this revision.
+pub struct VerifiedInsertion {
+    source: Arc<Vec<u8>>,
+    offset: usize,
+    depth: usize,
+    scope: Arc<Namespaces>,
+    limits: Limits,
+    totals: Counters,
+    fragments: Vec<Arc<Vec<u8>>>,
+    len: usize,
+    bytes: std::sync::OnceLock<Arc<Vec<u8>>>,
+}
+
+impl std::fmt::Debug for VerifiedInsertion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VerifiedInsertion")
+            .field("bytes", &self.len)
+            .field("fragments", &self.fragments.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl super::VerifiedSource {
+    /// Audit a balanced markup insertion at an indexed content boundary.
+    /// Returns `None` when this proof cannot establish the successor's verdict.
+    #[must_use]
+    pub fn insert_markup(
+        &self,
+        offset: usize,
+        fragment: Arc<Vec<u8>>,
+    ) -> Option<VerifiedInsertion> {
+        let index = self.boundaries.as_ref()?;
+        let at = u32::try_from(offset).ok()?;
+        let (depth, boundary) = index
+            .levels
+            .iter()
+            .enumerate()
+            .find_map(|(level, entries)| {
+                let found = entries
+                    .binary_search_by_key(&at, |entry| entry.offset)
+                    .ok()?;
+                Some((level + 1, entries[found]))
+            })?;
+        let scope = index
+            .scopes
+            .get(*index.parents.get(boundary.parent as usize)? as usize)?;
+        let initial = VerifiedInsertion {
+            source: self.bytes.clone(),
+            offset,
+            depth,
+            scope: scope.clone(),
+            limits: self.limits,
+            totals: index.totals,
+            fragments: Vec::new(),
+            len: self.bytes.len(),
+            bytes: Default::default(),
+        };
+        initial.insert_markup(offset, fragment)
+    }
+}
+
+impl VerifiedInsertion {
+    /// Audit the next balanced sibling at the end of this insertion.
+    #[must_use]
+    pub fn insert_markup(&self, offset: usize, fragment: Arc<Vec<u8>>) -> Option<Self> {
+        if offset != self.offset + (self.len - self.source.len()) {
+            return None;
+        }
+        let len = self.len.checked_add(fragment.len())?;
+        if len > self.limits.bytes {
+            return None;
+        }
+        let added =
+            super::audit_window(&fragment, self.limits, self.depth, self.scope.try_clone()?)?;
+        let totals = add_counters(self.totals, added)?;
+        if !totals.within(self.limits) {
+            return None;
+        }
+        // Coalesce small trailing buffers so the number of shared handles
+        // stays bounded even for a long sequence of tiny insertions.
+        let mut keep = self.fragments.len();
+        let mut tail_len = fragment.len();
+        while keep > 0 && self.fragments[keep - 1].len() <= tail_len {
+            keep -= 1;
+            tail_len += self.fragments[keep].len();
+        }
+        let mut fragments = self.fragments[..keep].to_vec();
+        if keep == self.fragments.len() {
+            fragments.push(fragment);
+        } else {
+            let mut tail = Vec::new();
+            tail.try_reserve_exact(tail_len).ok()?;
+            for previous in &self.fragments[keep..] {
+                tail.extend_from_slice(previous);
+            }
+            tail.extend_from_slice(&fragment);
+            fragments.push(Arc::new(tail));
+        }
+        Some(Self {
+            source: self.source.clone(),
+            offset: self.offset,
+            depth: self.depth,
+            scope: self.scope.clone(),
+            limits: self.limits,
+            totals,
+            fragments,
+            len,
+            bytes: Default::default(),
+        })
+    }
+
+    /// Materialize the bytes and carry their source-policy verdict forward.
+    #[must_use]
+    pub fn verified_source(&self) -> super::VerifiedSource {
+        super::VerifiedSource {
+            bytes: self.bytes().clone(),
+            limits: self.limits,
+            boundaries: None,
+        }
+    }
+
+    /// Number of decoded bytes, available without assembling the payload.
+    #[must_use]
+    pub const fn byte_len(&self) -> usize {
+        self.len
+    }
+
+    /// Share the contiguous, audited payload. Sibling revisions keep their own output.
+    #[must_use]
+    pub fn bytes(&self) -> &Arc<Vec<u8>> {
+        self.bytes.get_or_init(|| {
+            let mut bytes = Vec::with_capacity(self.len);
+            bytes.extend_from_slice(&self.source[..self.offset]);
+            for fragment in &self.fragments {
+                bytes.extend_from_slice(fragment);
+            }
+            bytes.extend_from_slice(&self.source[self.offset..]);
+            Arc::new(bytes)
+        })
+    }
+}
+
+#[cfg(test)]
+mod insertion_tests {
+    use super::*;
+
+    #[test]
+    fn successive_insertions_match_the_full_audit_at_each_limit() {
+        use super::super::{Resource, VerifiedSource, verify_source};
+
+        let original = Arc::new(b"<r><body><p/></body></r>".to_vec());
+        let offset = original.windows(7).position(|s| s == b"</body>").unwrap();
+        let first = Arc::new(b"<p a='v'>x</p>".to_vec());
+        let second = Arc::new(b"<p a='1' b='2'><q><child/></q>more text</p>".to_vec());
+        let mut once = original.as_ref().clone();
+        once.splice(offset..offset, first.iter().copied());
+        let next = offset + first.len();
+        let mut twice = once.clone();
+        twice.splice(next..next, second.iter().copied());
+        for resource in [
+            Resource::Bytes,
+            Resource::Depth,
+            Resource::Events,
+            Resource::Attributes,
+            Resource::ElementAttributes,
+            Resource::TokenBytes,
+            Resource::TextBytes,
+        ] {
+            let limits = (0..=once.len())
+                .map(|n| Limits::default().narrow(resource, n))
+                .find(|&limits| verify_source(&once, limits).is_ok())
+                .unwrap();
+            assert!(verify_source(&twice, limits).is_err(), "{resource:?}");
+            let base =
+                VerifiedSource::verify_indexed(original.clone(), limits, IndexDepth::CHILDREN)
+                    .unwrap();
+            let proven = base.insert_markup(offset, first.clone()).unwrap();
+            assert!(
+                proven.insert_markup(next, second.clone()).is_none(),
+                "{resource:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn insertions_share_source_and_validate_each_new_fragment_in_its_parent_scope() {
+        fn shared<T: Send + Sync + Unpin + std::panic::UnwindSafe + std::panic::RefUnwindSafe>() {}
+        shared::<VerifiedInsertion>();
+        shared::<super::super::VerifiedSource>();
+        let xml = Arc::new(br#"<doc xmlns:w="urn:w"><body><w:p/></body></doc>"#.to_vec());
+        let at = xml.windows(7).position(|v| v == b"</body>").unwrap();
+        let base = super::super::VerifiedSource::verify_indexed(
+            xml.clone(),
+            Limits::default(),
+            IndexDepth::CHILDREN,
+        )
+        .unwrap();
+        let fragment = Arc::new(b"<w:p/>".to_vec());
+        let one = base.insert_markup(at, fragment.clone()).unwrap();
+        assert!(Arc::ptr_eq(&one.source, &xml));
+        assert!(one.bytes.get().is_none());
+        let two = one
+            .insert_markup(at + fragment.len(), fragment.clone())
+            .unwrap();
+        assert!(two.insert_markup(at, fragment).is_none());
+        assert!(
+            one.insert_markup(at + 6, Arc::new(b"<q:p/>".to_vec()))
+                .is_none()
+        );
+        assert!(one.bytes.get().is_none());
+        let mut expected = xml.as_slice().to_vec();
+        expected.splice(at..at, b"<w:p/><w:p/>".iter().copied());
+        assert_eq!(*two.bytes().as_ref(), expected);
+        assert!(super::super::verify_source(two.bytes(), Limits::default()).is_ok());
+    }
+}

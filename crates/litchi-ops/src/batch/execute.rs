@@ -367,18 +367,14 @@ impl File {
                     let command = match admit(verb, &item) {
                         Ok(command) => command,
                         Err(error) => {
-                            let error = error.with_item(index);
-                            if mode == BatchMode::Atomic || fatal(&error) {
-                                return Err(error);
-                            }
-                            results.push(ItemResult::Failed(error));
-                            continue;
+                            edit.flush_pending()?;
+                            return Err(error.with_item(index));
                         },
                     };
                     let BatchOp::Add { parent, node } = command else {
                         unreachable!("add admission returned a different command")
                     };
-                    let staged = edit.coalesce_add(parent, node);
+                    let staged = edit.coalesce_add(parent, node, index);
                     match staged {
                         Ok(Some(path)) => {
                             results.push(ItemResult::Applied(Applied {
@@ -390,20 +386,35 @@ impl File {
                             continue;
                         },
                         Ok(None) => {},
-                        Err(error) => {
-                            let error = error.with_item(index);
-                            if mode == BatchMode::Atomic || fatal(&error) {
-                                return Err(error);
-                            }
-                            results.push(ItemResult::Failed(error));
-                            continue;
-                        },
+                        Err(error) if error.item().is_some() => return Err(error),
+                        Err(error) => return Err(error.with_item(index)),
                     }
                 }
                 // An atomic batch first offers a `set` or a `remove` to the
                 // pending native run; an item the run declines falls through
                 // to its own isolated dispatch.
                 let joined = match verb {
+                    #[cfg(feature = "docx")]
+                    Verb::Move if coalesce && matches!(self, File::Docx(_)) => {
+                        let command = match admit(verb, &item) {
+                            Ok(command) => command,
+                            Err(error) => {
+                                edit.flush_pending()?;
+                                return Err(error.with_item(index));
+                            },
+                        };
+                        let BatchOp::Move { path, to } = command else {
+                            unreachable!("move admission returned a different command")
+                        };
+                        edit.reorder_docx(&path, Some(&to), index)
+                            .map_err(|error| {
+                                if error.item().is_some() {
+                                    error
+                                } else {
+                                    error.with_item(index)
+                                }
+                            })?
+                    },
                     Verb::Set if coalesce => {
                         let (path, props) = match set_fields(&item) {
                             Ok(fields) => fields,

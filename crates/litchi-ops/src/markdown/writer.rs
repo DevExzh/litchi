@@ -2986,6 +2986,31 @@ fn displayed_paragraph_text(paragraph: &Paragraph) -> Result<String> {
 /// A remaining field mark, note reference or object anchor has no text.
 #[cfg(feature = "doc")]
 pub(super) fn without_controls(mut markdown: String) -> String {
-    markdown.retain(|c| !c.is_ascii_control() || matches!(c, '\t' | '\n'));
+    // Embedded images can contribute megabytes of ASCII. Check complete
+    // blocks as bytes, decoding characters only if a removal is needed.
+    let forbidden = |b: u8| b.is_ascii_control() && !matches!(b, b'\t' | b'\n');
+    let (blocks, tail) = markdown.as_bytes().as_chunks::<32>();
+    if blocks
+        .iter()
+        .any(|block| block.iter().fold(false, |found, &b| found | forbidden(b)))
+        || tail.iter().copied().any(forbidden)
+    {
+        markdown.retain(|c| !c.is_ascii_control() || matches!(c, '\t' | '\n'));
+    }
     markdown
+}
+
+#[cfg(all(test, feature = "doc"))]
+#[test]
+fn markdown_control_filter_preserves_utf8_across_block_boundaries() {
+    for prefix in 0..65 {
+        let mut source = "é".repeat(prefix);
+        source.extend((0..=127).map(char::from));
+        source.push('🐉');
+        let expected: String = source
+            .chars()
+            .filter(|c| !c.is_ascii_control() || matches!(c, '\t' | '\n'))
+            .collect();
+        assert_eq!(without_controls(source), expected);
+    }
 }
