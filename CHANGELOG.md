@@ -307,7 +307,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
-- Improved XLSX cell reads and sparse scalar edits in large worksheets, and reduced copying during XLSB cell edits.
+- XLSX opens and reads small workbooks faster and applies sparse cell edits across rows with Excel view and layout metadata. XLSB cell edits copy less data.
+- Improved DOC Markdown extraction, PPT slide text extraction, RTF control-word parsing, XLS formula reads with repeated numeric operands and ODF manifest and worksheet parsing.
 
 - The `u32` values of the public `litchi_ppt::writer::spec::SlideLayoutType` enum now match [MS-PPT].
   `Blank` changed from `0x0D` to `0x10`, `VerticalTitleBody` from `0x10` to `0x11`,
