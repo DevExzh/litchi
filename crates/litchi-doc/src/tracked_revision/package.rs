@@ -957,7 +957,7 @@ fn character_edit_start(sprms: &[crate::sprm::Sprm], opcodes: &[u16]) -> Result<
                 || (op == 0x30 && !opcodes.contains(&SPRM_C_ISTD))
                 || op == 0x31
                 || (opcodes.contains(&SPRM_C_HPS)
-                    && matches!(op, 0x40 | 0x44 | 0x46 | 0x49 | 0x4a | 0x4d))
+                    && matches!(op, 0x3f | 0x44 | 0x46 | 0x49 | 0x4a | 0x4d))
                 || (opcodes.contains(&SPRM_C_RG_FTC0) && op == 0x3d)
             {
                 modifiers = end;

@@ -48,6 +48,26 @@ fn run_edits_preserve_history_and_rejection_restores_it() {
 }
 
 #[test]
+fn character_spacing_preserves_independent_size_and_toggle_assignments() {
+    use crate::parts::chp::CharacterProperties;
+    use crate::sprm_operations::SPRM_C_HPS;
+
+    let mut group = vec![0x35, 0x08, 0x81, 0x43, 0x4a, 48, 0];
+    group.extend_from_slice(&[0x40, 0x88, 50, 0]);
+    let properties = CharacterProperties::from_sprm(&group).unwrap();
+    assert_eq!(properties.is_bold, Some(true));
+    assert_eq!(properties.char_spacing, Some(50));
+    assert_eq!(properties.font_size, Some(48));
+    assert!(!properties.requires_ordered_format_check);
+    assert_eq!(select_sprms(&group, &[SPRM_C_HPS]).unwrap(), group[3..7]);
+
+    group.extend_from_slice(&[0x33, 0x2a, 0]);
+    let reset = CharacterProperties::from_sprm(&group).unwrap();
+    assert!(reset.requires_ordered_format_check);
+    assert!(select_sprms(&group, &[SPRM_C_HPS]).unwrap().is_empty());
+}
+
+#[test]
 fn a_reset_after_an_override_starts_a_new_edit_domain() {
     let mut editor = editor();
     let group = [0x0c, 0x2a, 7, 0x35, 0x08, 1, 0x33, 0x2a, 0];

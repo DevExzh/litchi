@@ -389,6 +389,7 @@ impl CharacterProperties {
             },
             // Operation 0x3F: sprmCSizePos - Size and position (complex)
             0x3F => {
+                chp.requires_ordered_format_check = true;
                 if let Some(operand) = sprm.operand_dword() {
                     let hps = operand & 0xFF;
                     if hps != 0 {
@@ -411,7 +412,6 @@ impl CharacterProperties {
             },
             // Operation 0x40: sprmCDxaSpace - Character spacing
             0x40 => {
-                chp.requires_ordered_format_check = true;
                 if let Some(val) = sprm.operand_i16() {
                     chp.char_spacing = Some(val);
                 }
