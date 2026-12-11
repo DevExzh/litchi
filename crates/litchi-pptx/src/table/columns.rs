@@ -119,6 +119,18 @@ struct Dimension {
     value: Option<i64>,
     physical: bool,
 }
+fn frame_total(values: &[i64], operation: &'static str) -> Result<i64> {
+    let total: i128 = values.iter().copied().map(i128::from).sum();
+    if !(0..=i128::from(MAX_COLUMN_WIDTH)).contains(&total) {
+        return Err(Error::refused(
+            litchi_core::edit::RefusalKind::InvalidValue,
+            operation,
+            "the requested dimensions exceed the DrawingML frame extent",
+        ));
+    }
+    Ok(total as i64)
+}
+
 impl Dimension {
     fn read(
         tag: &quick_xml::events::BytesStart<'_>,
@@ -716,7 +728,11 @@ pub(crate) fn change(
         },
         Change::Width { column, width } => {
             if !(0..=MAX_COLUMN_WIDTH).contains(&width) {
-                return Err(invalid("the column width is out of range"));
+                return Err(Error::refused(
+                    litchi_core::edit::RefusalKind::InvalidValue,
+                    "set_table_column_width",
+                    "the column width is out of range",
+                ));
             }
             let Some((_, Some(range))) = grid.columns.get(column) else {
                 return Err(invalid("the column position is past the last column"));
@@ -755,7 +771,11 @@ pub(crate) fn change(
                 },
             };
             if !(0..=MAX_COLUMN_WIDTH).contains(&width) {
-                return Err(invalid("the column width is out of range"));
+                return Err(Error::refused(
+                    litchi_core::edit::RefusalKind::InvalidValue,
+                    "insert_table_column",
+                    "the column width is out of range",
+                ));
             }
             let (grid_tag, grid_end) = grid
                 .grid
@@ -899,7 +919,11 @@ pub(crate) fn change(
                 None => heights.first().copied().unwrap_or(370_840),
             };
             if !(0..=MAX_COLUMN_WIDTH).contains(&height) {
-                return Err(invalid("the row height is out of range"));
+                return Err(Error::refused(
+                    litchi_core::edit::RefusalKind::InvalidValue,
+                    "insert_table_row",
+                    "the row height is out of range",
+                ));
             }
             let mut row = format!("<{} h=\"{height}\">", qualified("tr"));
             for column in 0..widths.len() {
@@ -1042,19 +1066,11 @@ pub(crate) fn change(
     }
     if let Some(heights) = &next_heights {
         if let Some(extent) = &grid.extent_height {
-            let total: i128 = heights.iter().map(|height| i128::from(*height)).sum();
-            let total = i64::try_from(total)
-                .ok()
-                .filter(|total| *total <= MAX_COLUMN_WIDTH)
-                .ok_or_else(|| invalid("the table height is out of range"))?;
+            let total = frame_total(heights, "resize_table_rows")?;
             extent.assign(total, &mut edits, &mut measures)?;
         }
     } else if let Some(extent) = &grid.extent {
-        let total: i128 = next_widths.iter().map(|width| i128::from(*width)).sum();
-        let total = i64::try_from(total)
-            .ok()
-            .filter(|total| *total <= MAX_COLUMN_WIDTH)
-            .ok_or_else(|| invalid("the table width is out of range"))?;
+        let total = frame_total(&next_widths, "resize_table_columns")?;
         extent.assign(total, &mut edits, &mut measures)?;
     }
     if edits.is_empty() {

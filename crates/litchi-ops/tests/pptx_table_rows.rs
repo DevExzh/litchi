@@ -360,3 +360,20 @@ fn moving_and_resizing_a_table_uses_the_staged_grid() {
         }
     }
 }
+
+#[test]
+fn oversized_table_sums_identify_the_requested_dimension() {
+    let file = open(&fixture(), false);
+    for (target, key) in [("tr", "height"), ("col", "width")] {
+        let path = format!("{TABLE}/{target}[1]");
+        let failure = file
+            .set(
+                path.as_str(),
+                props! { litchi_ops::Key::wire(key) => "27273042316900emu" },
+            )
+            .err()
+            .unwrap();
+        assert_eq!(failure.code(), Code::InvalidValue);
+        assert_eq!(failure.property_wire(), Some(key));
+    }
+}

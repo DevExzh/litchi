@@ -154,6 +154,15 @@ fn style_id(name: &str) -> Result<String> {
     ))
 }
 
+pub(super) fn dimension_error(error: litchi_pptx::Error, property: &'static str) -> crate::Error {
+    let error = super::write::native_error(error);
+    if error.code() == Code::InvalidValue {
+        error.with_property_wire(property)
+    } else {
+        error
+    }
+}
+
 impl Pptx {
     fn change_rows(
         &self,
@@ -179,10 +188,14 @@ impl Pptx {
                 texts,
             } => {
                 let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
-                native.insert_table_row(slide, shape, Position::new(position), height, &texts)?;
+                native
+                    .insert_table_row(slide, shape, Position::new(position), height, &texts)
+                    .map_err(|e| dimension_error(e, "height"))?;
             },
             Change::Height { row, height } => {
-                native.set_table_row_height(slide, shape, Position::new(row), height)?;
+                native
+                    .set_table_row_height(slide, shape, Position::new(row), height)
+                    .map_err(|e| dimension_error(e, "height"))?;
             },
             Change::Remove { row } => native.remove_table_row(slide, shape, Position::new(row))?,
         }

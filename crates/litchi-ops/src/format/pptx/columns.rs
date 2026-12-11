@@ -117,13 +117,17 @@ impl Pptx {
             .map_err(super::write::native_error)?;
         match change {
             Change::Width { column, width } => {
-                native.set_table_column_width(slide, shape, Position::new(column), width)?;
+                native
+                    .set_table_column_width(slide, shape, Position::new(column), width)
+                    .map_err(|e| super::rows::dimension_error(e, "width"))?;
             },
             Change::Insert {
                 position,
                 width,
                 text,
-            } => native.insert_table_column(slide, shape, Position::new(position), width, &text)?,
+            } => native
+                .insert_table_column(slide, shape, Position::new(position), width, &text)
+                .map_err(|e| super::rows::dimension_error(e, "width"))?,
             Change::Remove { column } => {
                 native.remove_table_column(slide, shape, Position::new(column))?;
             },
