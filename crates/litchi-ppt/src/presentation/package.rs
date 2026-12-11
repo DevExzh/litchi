@@ -210,6 +210,7 @@ impl Presentation {
         )?;
         let slide_directory = SlideDirectory::build_from_head(
             &powerpoint_document,
+            &parser,
             head_user_edit,
             &persist_mapping,
             source_limits,
@@ -434,6 +435,7 @@ impl Presentation {
         )?;
         let slide_directory = SlideDirectory::build_from_head(
             &powerpoint_document,
+            &parser,
             head_user_edit,
             &persist_mapping,
             source_limits,

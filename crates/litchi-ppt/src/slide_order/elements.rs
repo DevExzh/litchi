@@ -39,7 +39,7 @@ impl Transaction {
             }
         }
         let authors = crate::comments::Authors::parse(
-            &presentation.live_document_record()?,
+            presentation.live_document_record()?.as_ref(),
             &presentation.source_limits(),
         )?;
         if let Some(seed) = authors

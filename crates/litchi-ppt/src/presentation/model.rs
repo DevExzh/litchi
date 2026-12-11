@@ -24,6 +24,7 @@ use crate::view_info::SlideViewInformation;
 use litchi_cfb::OleFile;
 use litchi_cfb::SharedOleFile;
 use litchi_odraw::image::{File as ImageFile, Id as ImageId, Store as ImageStore};
+use std::borrow::Cow;
 #[cfg(feature = "vba-inspection")]
 use std::io::Cursor;
 use std::sync::{Arc, OnceLock};
@@ -825,7 +826,7 @@ impl Presentation {
     pub fn hyperlinks(&self) -> Result<Hyperlinks> {
         let source_limits = self.inner.source_limits;
         Hyperlinks::parse_with(
-            &self.live_document_record()?,
+            self.live_document_record()?.as_ref(),
             &source_limits,
             &mut crate::leniency::Skips::Record(&mut crate::leniency::ToleranceReport::default()),
         )
@@ -926,7 +927,7 @@ impl Presentation {
         };
         let storage_offset = usize::try_from(offset)
             .map_err(|_err| Error::Corrupted("OLE storage offset exceeds usize".to_string()))?;
-        let (record, _) = Record::parse(
+        let record = self.inner.parser.record_at(
             &self.inner.powerpoint_document,
             storage_offset,
             &self.inner.source_limits,
@@ -995,7 +996,10 @@ impl Presentation {
         mut limits: crate::font::Limits,
     ) -> Result<crate::font::FontCollections> {
         limits.records = limits.records.constrained_by(self.inner.source_limits);
-        crate::font::FontCollections::parse_with_limits(&self.live_document_record()?, limits)
+        crate::font::FontCollections::parse_with_limits(
+            self.live_document_record()?.as_ref(),
+            limits,
+        )
     }
 
     /// The parsed document container referenced by the current user edit.
@@ -1005,7 +1009,10 @@ impl Presentation {
     ///
     /// Returns an error if the current document persist reference cannot be resolved.
     pub fn live_document_ref(&self) -> Result<&Record> {
-        let live = self.live_document_record()?;
+        let live = match self.live_document_record()? {
+            Cow::Borrowed(record) => return Ok(record),
+            Cow::Owned(record) => record,
+        };
         self.inner
             .parser
             .find_records_ref()
@@ -1016,7 +1023,7 @@ impl Presentation {
             })
     }
 
-    pub(crate) fn live_document_record(&self) -> Result<Record> {
+    pub(crate) fn live_document_record(&self) -> Result<Cow<'_, Record>> {
         self.check_source()?;
         let persist_id = self.inner.slide_directory.document_persist_id();
         let offset = self
@@ -1028,7 +1035,7 @@ impl Presentation {
             })?;
         let document_offset = usize::try_from(offset)
             .map_err(|_err| Error::Corrupted("document offset exceeds usize".to_string()))?;
-        let (record, _) = Record::parse(
+        let record = self.inner.parser.record_at(
             &self.inner.powerpoint_document,
             document_offset,
             &self.inner.source_limits,
@@ -1076,13 +1083,14 @@ impl Presentation {
             .ok_or_else(|| Error::Corrupted(format!("persist ID {persist_id} has no mapping")))?;
         let offset = usize::try_from(offset)
             .map_err(|_err| Error::Corrupted("persist offset exceeds usize".to_string()))?;
-        let (_, consumed) = Record::parse(
+        let record = self.inner.parser.record_at(
             &self.inner.powerpoint_document,
             offset,
             &self.inner.source_limits,
         )?;
         offset
-            .checked_add(consumed)
+            .checked_add(8)
+            .and_then(|start| start.checked_add(record.data.len()))
             .and_then(|end| self.inner.powerpoint_document.get(offset..end))
             .ok_or_else(|| Error::Corrupted("a persisted record exceeds its stream".into()))
     }
@@ -1287,7 +1295,10 @@ impl Presentation {
     pub fn broadcasts(&self) -> Result<crate::Broadcasts> {
         // The live document: an incrementally saved presentation keeps its
         // superseded `DocumentContainer` records in the stream.
-        crate::Broadcasts::parse_document(&self.live_document_record()?, &self.inner.source_limits)
+        crate::Broadcasts::parse_document(
+            self.live_document_record()?.as_ref(),
+            &self.inner.source_limits,
+        )
     }
 
     /// Return the structurally decoded, inert `PowerPoint` 9 mail envelope.
@@ -1473,24 +1484,16 @@ impl Presentation {
     /// Returns an error if the operation fails.
     pub fn text(&self) -> Result<String> {
         self.check_source()?;
-        let factory = SlideFactory::new_shared_with_limits(
-            &self.inner.powerpoint_document,
-            &self.inner.persist_mapping,
-            &self.inner.slide_directory,
-            self.inner.source_limits,
-        );
         let mut text = String::new();
-
-        for (idx, entry) in self.inner.slide_directory.entries().iter().enumerate() {
-            let slide = Slide::from_slide_data(factory.parse_slide(entry.persist_id())?, idx + 1);
-            let slide_text = slide.text()?;
+        for entry in self.inner.slide_directory.entries() {
+            let slide_text = self.slide_text(entry)?;
             if slide_text.is_empty() {
                 continue;
             }
             if !text.is_empty() {
                 text.push_str("\n\n");
             }
-            text.push_str(slide_text);
+            text.push_str(&slide_text);
         }
 
         Ok(text)
@@ -1517,53 +1520,38 @@ impl Presentation {
     /// Returns an error if the input cannot be read or is malformed.
     pub fn extract_text_fast(&self) -> Result<Vec<(usize, String)>> {
         self.check_source()?;
-        let factory = SlideFactory::new_shared_with_limits(
+        self.inner
+            .slide_directory
+            .entries()
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| Ok((index + 1, self.slide_text(entry)?)))
+            .collect()
+    }
+
+    fn slide_text(&self, entry: &crate::SlideDirectoryEntry) -> Result<String> {
+        let id = entry.persist_id();
+        let offset =
+            self.inner.persist_mapping.get_offset(id).ok_or_else(|| {
+                Error::InvalidFormat(format!("No offset found for persist_id {id}"))
+            })?;
+        let record = self.inner.parser.record_at(
             &self.inner.powerpoint_document,
-            &self.inner.persist_mapping,
-            &self.inner.slide_directory,
-            self.inner.source_limits,
-        );
-
-        let mut results = Vec::with_capacity(self.inner.slide_directory.len());
-
-        for (idx, slide_result) in factory.slides().enumerate() {
-            let slide_data = slide_result?;
-
-            // Pre-allocate string buffer
-            let mut text = String::with_capacity(512);
-
-            // Extract text from slide records without parsing shapes
-            let record_text = slide_data.record.extract_text()?;
-            let trimmed = record_text.trim();
-            if !trimmed.is_empty() {
-                text.push_str(trimmed);
-            }
-
-            // Extract text from Escher/PPDrawing using the optimized path,
-            // resolving outline references as `Slide::text` does
-            if let Some(ppdrawing) = slide_data.record.find_child(RecordType::PPDrawing) {
-                let escher_text = crate::odraw::text_from_slide_drawing(
-                    &ppdrawing.data,
-                    slide_data.outline_text_bodies,
-                    self.inner.source_limits,
-                )?;
-                let escher_trimmed = escher_text.trim();
-                if !escher_trimmed.is_empty() {
-                    if !text.is_empty() {
-                        text.push('\n');
-                    }
-                    text.push_str(escher_trimmed);
-                }
-            }
-
-            if text.is_empty() {
-                text.push_str(&slide_data.slide_list_text);
-            }
-
-            results.push((idx + 1, text));
+            offset as usize,
+            &self.inner.source_limits,
+        )?;
+        if record.record_type != RecordType::Slide {
+            return Err(Error::InvalidFormat(format!(
+                "Expected Slide record, got {:?}",
+                record.record_type
+            )));
         }
-
-        Ok(results)
+        Slide::record_text(
+            &record,
+            entry.outline_text_bodies(),
+            entry.list_text(),
+            self.inner.source_limits,
+        )
     }
 
     /// Extract all images from the presentation
@@ -1784,7 +1772,7 @@ impl Presentation {
     /// Returns an error if the operation fails.
     pub fn comment_catalog(&self) -> Result<crate::comments::Catalog> {
         let authors = crate::comments::Authors::parse(
-            &self.live_document_record()?,
+            self.live_document_record()?.as_ref(),
             &self.inner.source_limits,
         )?;
         crate::comments::Catalog::from_parts(authors, self.comments()?)
@@ -1835,7 +1823,7 @@ impl Presentation {
         &self,
         limits: crate::ProgTagLimits,
     ) -> Result<Option<crate::ProgTags>> {
-        crate::ProgTags::parse_document(&self.live_document_record()?, limits)
+        crate::ProgTags::parse_document(self.live_document_record()?.as_ref(), limits)
     }
 
     /// Return all shape programmable tags with caller-supplied resource limits.

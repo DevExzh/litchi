@@ -732,21 +732,18 @@ fn push_children<'data>(
     pending: &mut Vec<(Record<'data>, usize)>,
     max_records: usize,
 ) -> Result<()> {
-    let mut children = Vec::new();
+    let start = pending.len();
     for child in container.children() {
-        if pending.len().saturating_add(children.len()) >= max_records {
+        if pending.len() >= max_records {
             return Err(Error::Limit {
                 kind: SourceLimitKind::Events,
-                observed: pending
-                    .len()
-                    .saturating_add(children.len())
-                    .saturating_add(1),
+                observed: pending.len().saturating_add(1),
                 maximum: max_records,
             });
         }
-        children.push(child?);
+        pending.push((child?, depth));
     }
-    pending.extend(children.into_iter().rev().map(|record| (record, depth)));
+    pending[start..].reverse();
     Ok(())
 }
 

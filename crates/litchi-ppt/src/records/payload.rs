@@ -59,6 +59,14 @@ impl RecordPayload {
         }
     }
 
+    /// Stream offset of a payload parsed from the presentation's shared buffer.
+    pub(crate) fn stream_start(&self) -> Option<usize> {
+        match self.storage {
+            Storage::Shared { start, .. } => Some(start),
+            Storage::Owned(_) => None,
+        }
+    }
+
     /// Returns a mutable owned buffer, copying a borrowed span first.
     ///
     /// This follows `std::borrow::Cow::to_mut`: the borrowed form is replaced
