@@ -1019,7 +1019,14 @@ impl<'a> Note<'a> {
     /// # Errors
     /// Returns an error when the input is malformed or a configured limit is exceeded.
     pub fn validate(&self) -> crate::Result<()> {
-        if self.content.len() > MAX_NOTE_BODY_BYTES || self.reference.len() > 65_536 {
+        if self.content.len() > MAX_NOTE_BODY_BYTES {
+            return Err(crate::Error::LimitExceeded {
+                resource: "note text bytes",
+                observed: self.content.len(),
+                limit: MAX_NOTE_BODY_BYTES,
+            });
+        }
+        if self.reference.len() > 65_536 {
             return Err(crate::Error::MalformedDocument(
                 "RTF note text exceeds the safety limit".to_string(),
             ));

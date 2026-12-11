@@ -93,3 +93,20 @@ fn valid_review_destinations_have_typed_unsupported_refusals() {
         assert!(matches!(litchi_rtf::Package::from_bytes(input), Err(litchi_rtf::Error::UnsupportedContent(_))));
     }
 }
+#[test]
+fn review_text_limits_identify_the_exhausted_resource() {
+    let limit = 4 * 1024 * 1024;
+    let note = format!(
+        r"{{\rtf1 Body{{\footnote {}}}}}",
+        format!(r"{}\par ", "A".repeat(32768)).repeat(128)
+    );
+    let rev = format!(
+        r"{{\rtf1{{\*\revtbl {{Lee;}}}}Body{{\revised\revauth0 {}}}}}",
+        "A".repeat(limit + 1)
+    );
+    for input in [note, rev] {
+        assert!(
+            matches!(litchi_rtf::Package::from_bytes(input.as_bytes()), Err(litchi_rtf::Error::LimitExceeded{observed,limit:l,..}) if observed>l && l==limit)
+        );
+    }
+}

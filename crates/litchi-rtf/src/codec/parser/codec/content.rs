@@ -936,9 +936,11 @@ impl<'a> Parser<'a> {
             })?;
         if self.revision_text_bytes > super::super::super::annotation::MAX_REVISION_TEXT_TOTAL_BYTES
         {
-            return Err(crate::Error::MalformedDocument(
-                "RTF aggregate revision text exceeds the safety limit".to_string(),
-            ));
+            return Err(crate::Error::LimitExceeded {
+                resource: "aggregate revision text bytes",
+                observed: self.revision_text_bytes,
+                limit: crate::annotation::MAX_REVISION_TEXT_TOTAL_BYTES,
+            });
         }
 
         let previous_event_revision = state
@@ -959,9 +961,11 @@ impl<'a> Parser<'a> {
             if previous.content.len().saturating_add(text.len())
                 > super::super::super::annotation::MAX_REVISION_TEXT_BYTES
             {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF revision text exceeds the safety limit".to_string(),
-                ));
+                return Err(crate::Error::LimitExceeded {
+                    resource: "revision text bytes",
+                    observed: previous.content.len().saturating_add(text.len()),
+                    limit: crate::annotation::MAX_REVISION_TEXT_BYTES,
+                });
             }
             previous.content.to_mut().push_str(text);
             previous.range_end = end;

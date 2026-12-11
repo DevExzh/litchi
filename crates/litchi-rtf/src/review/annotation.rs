@@ -355,9 +355,11 @@ impl<'a> Revision<'a> {
             ));
         }
         if self.content.len() > MAX_REVISION_TEXT_BYTES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF revision content exceeds the safety limit".to_string(),
-            ));
+            return Err(crate::Error::LimitExceeded {
+                resource: "revision text bytes",
+                observed: self.content.len(),
+                limit: MAX_REVISION_TEXT_BYTES,
+            });
         }
         if self
             .date

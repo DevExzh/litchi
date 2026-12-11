@@ -757,9 +757,11 @@ impl<'a> Parser<'a> {
                 self.observe_note_text(origin);
             }
             if self.current_note_buffer.len() > super::super::super::section::MAX_NOTE_BODY_BYTES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF note body exceeds the safety limit".to_string(),
-                ));
+                return Err(crate::Error::LimitExceeded {
+                    resource: "note text bytes",
+                    observed: self.current_note_buffer.len(),
+                    limit: crate::section::MAX_NOTE_BODY_BYTES,
+                });
             }
         }
 
@@ -959,9 +961,11 @@ impl<'a> Parser<'a> {
             }
             if self.current_note_buffer.len() > super::super::super::section::MAX_NOTE_BODY_BYTES {
                 self.states.pop();
-                return Err(crate::Error::MalformedDocument(
-                    "RTF note body exceeds the safety limit".to_string(),
-                ));
+                return Err(crate::Error::LimitExceeded {
+                    resource: "note text bytes",
+                    observed: self.current_note_buffer.len(),
+                    limit: crate::section::MAX_NOTE_BODY_BYTES,
+                });
             }
         }
     }
