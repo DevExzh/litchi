@@ -461,24 +461,44 @@ pub(in crate::elements::field) fn parse_note_body_contents(
     let mut reader = NsReader::from_str(xml);
     reader.config_mut().check_end_names = true;
     reader.config_mut().trim_text(false);
-    let mut buffer = Vec::new();
-    let mut depth = 0usize;
-    let mut stack: Vec<(Option<String>, String)> = Vec::new();
-    let mut active: Vec<ActiveNoteBody> = Vec::new();
-    let mut completed = Vec::new();
-    let mut next_order = 0usize;
-
+    let mut scan = NoteBodies::default();
     loop {
-        let (namespace, event) = reader
-            .read_resolved_event_into(&mut buffer)
+        let event = reader
+            .read_event()
             .map_err(|error| Error::InvalidFormat(format!("invalid note-body XML: {error}")))?;
+        let (namespace, event) = reader.resolver().resolve_event(event);
+        if matches!(event, Event::Eof) {
+            break;
+        }
+        scan.event(&reader, &namespace, &event)?;
+    }
+    scan.finish()
+}
+
+#[derive(Default)]
+pub(crate) struct NoteBodies {
+    depth: usize,
+    stack: Vec<(Option<String>, String)>,
+    active: Vec<ActiveNoteBody>,
+    completed: Vec<(usize, NoteBodyContent)>,
+    next_order: usize,
+}
+
+impl NoteBodies {
+    pub(crate) fn event(
+        &mut self,
+        reader: &NsReader<&[u8]>,
+        namespace: &quick_xml::name::ResolveResult<'_>,
+        event: &Event<'_>,
+    ) -> Result<()> {
         match event {
-            Event::Start(ref source) => {
-                let namespace_uri = resolved_namespace(&namespace)?;
+            Event::Start(source) => {
+                let namespace_uri = resolved_namespace(namespace)?;
                 let local = utf8(source.local_name().as_ref(), "note-body element name")?;
                 let is_note_body = namespace_uri.as_deref() == Some(TEXT_DATABASE_NAMESPACE)
                     && local == "note-body"
-                    && stack
+                    && self
+                        .stack
                         .last()
                         .is_some_and(|(parent_namespace, parent_local)| {
                             parent_namespace.as_deref() == Some(TEXT_DATABASE_NAMESPACE)
@@ -487,12 +507,12 @@ pub(in crate::elements::field) fn parse_note_body_contents(
                 if is_note_body {
                     validate_note_body_attributes(source)?;
                 }
-                if !active.is_empty() {
-                    let attributes = parse_meta_node_attributes(&reader, source)?;
+                if !self.active.is_empty() {
+                    let attributes = parse_meta_node_attributes(reader, source)?;
                     let namespace_uri = namespace_uri.as_deref().ok_or_else(|| {
                         Error::InvalidFormat("unqualified note-body child element".to_string())
                     })?;
-                    for body in &mut active {
+                    for body in &mut self.active {
                         body.builder.start_element(
                             try_copy_string(namespace_uri, "ODT note-body element namespace")?,
                             try_copy_string(&local, "ODT note-body element name")?,
@@ -500,43 +520,44 @@ pub(in crate::elements::field) fn parse_note_body_contents(
                         )?;
                     }
                 }
-                depth = depth.checked_add(1).ok_or_else(|| {
+                self.depth = self.depth.checked_add(1).ok_or_else(|| {
                     Error::InvalidFormat("note-body XML depth overflow".to_string())
                 })?;
-                if depth > MAX_FIELD_DEPTH {
+                if self.depth > MAX_FIELD_DEPTH {
                     return Err(Error::InvalidFormat(format!(
                         "note-body XML exceeds {MAX_FIELD_DEPTH} levels"
                     )));
                 }
                 if is_note_body {
-                    if next_order >= MAX_FIELDS {
+                    if self.next_order >= MAX_FIELDS {
                         return Err(Error::InvalidFormat(
                             "document exceeds note-body limit".to_string(),
                         ));
                     }
                     try_push(
-                        &mut active,
+                        &mut self.active,
                         ActiveNoteBody {
-                            depth,
-                            order: next_order,
+                            depth: self.depth,
+                            order: self.next_order,
                             builder: MetaContentBuilder::note_body(),
                         },
                         "ODT active note-body projection",
                     )?;
-                    next_order += 1;
+                    self.next_order += 1;
                 }
                 try_push(
-                    &mut stack,
+                    &mut self.stack,
                     (namespace_uri, local),
                     "ODT note-body XML stack",
                 )?;
             },
-            Event::Empty(ref source) => {
-                let namespace_uri = resolved_namespace(&namespace)?;
+            Event::Empty(source) => {
+                let namespace_uri = resolved_namespace(namespace)?;
                 let local = utf8(source.local_name().as_ref(), "note-body element name")?;
                 let is_note_body = namespace_uri.as_deref() == Some(TEXT_DATABASE_NAMESPACE)
                     && local == "note-body"
-                    && stack
+                    && self
+                        .stack
                         .last()
                         .is_some_and(|(parent_namespace, parent_local)| {
                             parent_namespace.as_deref() == Some(TEXT_DATABASE_NAMESPACE)
@@ -545,12 +566,12 @@ pub(in crate::elements::field) fn parse_note_body_contents(
                 if is_note_body {
                     validate_note_body_attributes(source)?;
                 }
-                if !active.is_empty() {
-                    let attributes = parse_meta_node_attributes(&reader, source)?;
+                if !self.active.is_empty() {
+                    let attributes = parse_meta_node_attributes(reader, source)?;
                     let namespace_uri = namespace_uri.as_deref().ok_or_else(|| {
                         Error::InvalidFormat("unqualified note-body child element".to_string())
                     })?;
-                    for body in &mut active {
+                    for body in &mut self.active {
                         body.builder.empty_element(
                             try_copy_string(namespace_uri, "ODT note-body element namespace")?,
                             try_copy_string(&local, "ODT note-body element name")?,
@@ -559,62 +580,62 @@ pub(in crate::elements::field) fn parse_note_body_contents(
                     }
                 }
                 if is_note_body {
-                    if next_order >= MAX_FIELDS {
+                    if self.next_order >= MAX_FIELDS {
                         return Err(Error::InvalidFormat(
                             "document exceeds note-body limit".to_string(),
                         ));
                     }
                     try_push(
-                        &mut completed,
-                        (next_order, NoteBodyContent::new(Vec::new())?),
+                        &mut self.completed,
+                        (self.next_order, NoteBodyContent::new(Vec::new())?),
                         "ODT completed note-body projection",
                     )?;
-                    next_order += 1;
+                    self.next_order += 1;
                 }
             },
-            Event::Text(ref value) if !active.is_empty() => {
+            Event::Text(value) if !self.active.is_empty() => {
                 let value = value
                     .xml_content(XmlVersion::Explicit1_0)
                     .map_err(|error| {
                         Error::InvalidFormat(format!("invalid note-body text: {error}"))
                     })?;
-                for body in &mut active {
+                for body in &mut self.active {
                     body.builder.push_text(&value)?;
                 }
             },
-            Event::CData(ref value) if !active.is_empty() => {
+            Event::CData(value) if !self.active.is_empty() => {
                 let value = value
                     .xml_content(XmlVersion::Explicit1_0)
                     .map_err(|error| {
                         Error::InvalidFormat(format!("invalid note-body CDATA: {error}"))
                     })?;
-                for body in &mut active {
+                for body in &mut self.active {
                     body.builder.push_text(&value)?;
                 }
             },
-            Event::GeneralRef(ref reference) if !active.is_empty() => {
+            Event::GeneralRef(reference) if !self.active.is_empty() => {
                 let value = decode_reference(reference, "note-body")?;
-                for body in &mut active {
+                for body in &mut self.active {
                     body.builder.push_text(&value)?;
                 }
             },
             Event::End(_) => {
-                for body in &mut active {
-                    if body.depth < depth {
+                for body in &mut self.active {
+                    if body.depth < self.depth {
                         body.builder.end_element()?;
                     }
                 }
-                if let Some(body) = active.pop_if(|body| body.depth == depth) {
+                if let Some(body) = self.active.pop_if(|body| body.depth == self.depth) {
                     try_push(
-                        &mut completed,
+                        &mut self.completed,
                         (body.order, body.builder.finish_note_body()?),
                         "ODT completed note-body projection",
                     )?;
                 }
-                stack.pop().ok_or_else(|| {
+                self.stack.pop().ok_or_else(|| {
                     Error::InvalidFormat("note-body XML stack underflow".to_string())
                 })?;
-                depth = depth.checked_sub(1).ok_or_else(|| {
+                self.depth = self.depth.checked_sub(1).ok_or_else(|| {
                     Error::InvalidFormat("note-body XML depth underflow".to_string())
                 })?;
             },
@@ -623,31 +644,32 @@ pub(in crate::elements::field) fn parse_note_body_contents(
                     "DOCTYPE is not permitted in ODF note-body XML".to_string(),
                 ));
             },
-            Event::PI(_) if !active.is_empty() => {
+            Event::PI(_) if !self.active.is_empty() => {
                 return Err(Error::InvalidFormat(
                     "processing instructions are not permitted in text:note-body".to_string(),
                 ));
             },
-            Event::Eof => break,
             _ => {},
         }
-        buffer.clear();
+        Ok(())
     }
-    if depth != 0 || !stack.is_empty() || !active.is_empty() {
-        return Err(Error::InvalidFormat("incomplete note-body XML".to_string()));
+    pub(crate) fn finish(mut self) -> Result<Vec<NoteBodyContent>> {
+        if self.depth != 0 || !self.stack.is_empty() || !self.active.is_empty() {
+            return Err(Error::InvalidFormat("incomplete note-body XML".to_string()));
+        }
+        self.completed.sort_by_key(|(order, _)| *order);
+        let mut bodies = Vec::new();
+        bodies
+            .try_reserve_exact(self.completed.len())
+            .map_err(|source| Error::Allocation {
+                resource: "ODT sorted note-body projection",
+                source,
+            })?;
+        for (_, body) in self.completed {
+            bodies.push(body);
+        }
+        Ok(bodies)
     }
-    completed.sort_by_key(|(order, _)| *order);
-    let mut bodies = Vec::new();
-    bodies
-        .try_reserve_exact(completed.len())
-        .map_err(|source| Error::Allocation {
-            resource: "ODT sorted note-body projection",
-            source,
-        })?;
-    for (_, body) in completed {
-        bodies.push(body);
-    }
-    Ok(bodies)
 }
 
 fn collect_document_xml_id(

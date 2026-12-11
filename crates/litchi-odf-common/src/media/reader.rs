@@ -133,6 +133,25 @@ pub fn scan_package(
     styles_xml: Option<&str>,
     package: &impl PackageLookup,
 ) -> Result<Vec<Image>> {
+    scan_package_with_observer(content_xml, styles_xml, package, None)
+}
+
+/// Content XML events furnished to a sibling document projection during the media scan.
+#[doc(hidden)]
+pub type ContentObserver<'a> = dyn FnMut(&NsReader<&[u8]>, &ResolveResult<'_>, &Event<'_>) + 'a;
+
+/// Scan images while passing the same resolved content events to a family projection.
+///
+/// # Errors
+///
+/// Propagates the same XML, image and resource errors as `scan_package`.
+#[doc(hidden)]
+pub fn scan_package_with_observer(
+    content_xml: &str,
+    styles_xml: Option<&str>,
+    package: &impl PackageLookup,
+    observer: Option<&mut ContentObserver<'_>>,
+) -> Result<Vec<Image>> {
     let mut images = Vec::new();
     let mut inline_bytes = 0usize;
     let mut accessibility_bytes = 0usize;
@@ -143,6 +162,7 @@ pub fn scan_package(
         &mut images,
         &mut inline_bytes,
         &mut accessibility_bytes,
+        observer,
     )?;
     if let Some(styles_document) = styles_xml {
         scan_xml(
@@ -152,6 +172,7 @@ pub fn scan_package(
             &mut images,
             &mut inline_bytes,
             &mut accessibility_bytes,
+            None,
         )?;
     }
     Ok(images)
@@ -174,6 +195,7 @@ pub fn scan_flat(xml: &str) -> Result<Vec<Image>> {
         &mut images,
         &mut inline_bytes,
         &mut accessibility_bytes,
+        None,
     )?;
     Ok(images)
 }
@@ -195,6 +217,7 @@ pub fn scan_content(xml: &str) -> Result<Vec<Image>> {
         &mut images,
         &mut inline_bytes,
         &mut accessibility_bytes,
+        None,
     )?;
     Ok(images)
 }
@@ -206,9 +229,9 @@ fn scan_xml(
     images: &mut Vec<Image>,
     total_inline_bytes: &mut usize,
     total_accessibility_bytes: &mut usize,
+    mut observer: Option<&mut ContentObserver<'_>>,
 ) -> Result<()> {
     let mut reader = NsReader::from_str(xml);
-    let mut buffer = Vec::new();
     let mut depth = 0usize;
     let mut frames = Vec::<FrameState>::new();
     let mut pages = Vec::<NamedContext>::new();
@@ -219,9 +242,13 @@ fn scan_xml(
     let mut accessibility: Option<AccessibilityText> = None;
 
     loop {
-        let (namespace, event) = reader
-            .read_resolved_event_into(&mut buffer)
+        let event = reader
+            .read_event()
             .map_err(|error| Error::InvalidFormat(format!("invalid ODF image XML: {error}")))?;
+        let (namespace, event) = reader.resolver().resolve_event(event);
+        if let Some(observe) = observer.as_deref_mut() {
+            observe(&reader, &namespace, &event);
+        }
         match event {
             Event::Start(element) => {
                 depth = depth.checked_add(1).ok_or_else(|| {
@@ -599,7 +626,6 @@ fn scan_xml(
             | Event::Decl(_)
             | Event::GeneralRef(_) => {},
         }
-        buffer.clear();
     }
 
     if depth != 0
