@@ -82,6 +82,10 @@ impl<'input> Document<'input> {
                     category: *cat.get_or_insert_with(|| category(n, part, format)),
                     element: (n.tag_name().namespace(), n.tag_name().name()),
                     attribute: attr,
+                    setting: n
+                        .has_tag_name((CONFIGNS, "config-item"))
+                        .then(|| n.attribute((CONFIGNS, "name")))
+                        .flatten(),
                 };
                 if let Some(&slot) = index.get(&field) {
                     let entry: &mut (Field<'_>, u64) = &mut pending[slot];
@@ -95,10 +99,26 @@ impl<'input> Document<'input> {
                 }
                 Ok(())
             };
-            if !consumed(0) && !structural(n, part) {
+            let claimed = consumed(0);
+            let unhandled_text = n.children().filter(XmlNode::is_text).any(|t| {
+                let (bits, mask) = self.bit(t, 0);
+                bits.get() & mask == 0 && t.text().is_some_and(|v| !v.trim().is_empty())
+            });
+            if (!claimed && !structural(n, part))
+                || (unhandled_text && !n.has_tag_name((METANS, "generator")))
+            {
                 miss(None)?;
             }
             for (i, a) in n.attributes().enumerate() {
+                // The item finding identifies the configuration key. Its ODF
+                // primitive type is part of the same unexplained setting.
+                if !claimed
+                    && n.has_tag_name((CONFIGNS, "config-item"))
+                    && a.namespace() == Some(CONFIGNS)
+                    && matches!(a.name(), "name" | "type")
+                {
+                    continue;
+                }
                 if !(consumed(i + 1) && super::consumption_values::mapped(a))
                     && !irrelevant(n, a, part)
                 {
@@ -120,6 +140,7 @@ struct Field<'a> {
     category: Category,
     element: Name<'a>,
     attribute: Option<Name<'a>>,
+    setting: Option<&'a str>,
 }
 
 impl Field<'_> {
@@ -136,6 +157,7 @@ impl Field<'_> {
                 part,
                 element: name(self.element),
                 attribute: self.attribute.map(name),
+                setting: self.setting.map(|v| v.chars().take(160).collect()),
                 occurrences,
             },
         )
@@ -198,7 +220,13 @@ impl<'a, 'input> Node<'a, 'input> {
         self.raw.is_text()
     }
     pub(crate) fn text(self) -> Option<&'a str> {
-        self.raw.text()
+        let v = self.raw.text()?;
+        if self.is_text() {
+            self.mark(0);
+        } else if let Some(child) = self.children().next().filter(Self::is_text) {
+            child.mark(0);
+        }
+        Some(v)
     }
     pub(crate) fn id(self) -> roxmltree::NodeId {
         self.raw.id()
@@ -241,7 +269,10 @@ fn structural(n: XmlNode<'_, '_>, part: &str) -> bool {
 
 fn irrelevant(n: XmlNode<'_, '_>, a: roxmltree::Attribute<'_, '_>, part: &str) -> bool {
     match (a.namespace(), a.name()) {
-        (Some(OFFICENS), "version") => n.parent().is_some_and(|p| p.is_root()),
+        (Some(OFFICENS), "version") => {
+            matches!(a.value(), "1.0" | "1.1" | "1.2" | "1.3")
+                && n.parent().is_some_and(|p| p.is_root())
+        },
         (
             Some(METANS),
             "page-count"
@@ -268,12 +299,42 @@ fn category(n: XmlNode<'_, '_>, part: &str, format: FileFormat) -> Category {
         return Category::Metadata;
     }
     if part == "settings.xml" {
+        let setting = n.attribute((CONFIGNS, "name")).unwrap_or("");
+        if setting.starts_with("Print") || setting.starts_with("IsPrint") {
+            return Category::PrintSettings;
+        }
+        if matches!(
+            setting,
+            "AutoCalculate" | "IterationEnabled" | "IterationCount" | "IterationEpsilon"
+        ) {
+            return Category::Calculation;
+        }
+        if format == FileFormat::Ods
+            && n.ancestors()
+                .any(|p| p.attribute((CONFIGNS, "name")) == Some("ooo:view-settings"))
+        {
+            return Category::SheetViews;
+        }
         return Category::Settings;
     }
     for node in n.ancestors().filter(XmlNode::is_element) {
         let ns = node.tag_name().namespace();
         let tag = node.tag_name().name();
         let cat = match (ns, tag) {
+            (Some(OFFICENS), "annotation-end") => Category::Comments,
+            (Some(OFFICENS), "forms") => Category::Controls,
+            (Some(OFFICENS), "scripts") => Category::Macros,
+            (Some(PRESENTATIONNS), "animations" | "show-shape" | "hide-shape" | "play") => {
+                Category::Animations
+            },
+            (Some(PRESENTATIONNS), "event-listener" | "sound") => Category::Actions,
+            (Some(DRAWNS), "plugin" | "floating-frame" | "applet") => Category::Media,
+            (Some(STYLENS), "font-face") => Category::Fonts,
+            (Some(STYLENS), "graphic-properties") => Category::Shapes,
+            (Some(STYLENS), "drawing-page-properties") => Category::Backgrounds,
+            (Some(STYLENS), "table-cell-properties") if format == FileFormat::Odp => {
+                Category::Tables
+            },
             (Some(NUMBERNS), _) => Category::NumberFormats,
             (Some(CONFIGNS), _) => Category::Settings,
             (Some(PRESENTATIONNS), "notes") => Category::SpeakerNotes,

@@ -1209,6 +1209,22 @@ fn value(
     let ty = n
         .attribute((CALCEXTNS, "value-type"))
         .or_else(|| attr("value-type"));
+    if ty == n.raw.attribute((OFFICENS, "value-type")) {
+        attr("value-type");
+    }
+    if matches!(
+        ty,
+        Some("float" | "currency" | "percentage" | "date" | "time" | "boolean")
+    ) {
+        // Plain paragraph text is the producer's formatted display cache.
+        // Keep checking its attributes and any rich-text children separately.
+        for p in n
+            .children()
+            .filter(|p| p.has_tag_name((TEXTNS, "p")) && !p.children().any(|v| v.is_element()))
+        {
+            p.consumed().text();
+        }
+    }
     let number = |key| {
         attr(key)
             .and_then(|v| v.parse::<f64>().ok())

@@ -416,7 +416,12 @@ impl<'a> Formats<'a> {
                 let chain: Vec<_> = leaf
                     .ancestors()
                     .take_while(|n| *n != p)
-                    .filter_map(|n| n.attribute((TEXTNS, "style-name")))
+                    .filter_map(|n| {
+                        if n.has_tag_name((TEXTNS, "span")) || n.has_tag_name((TEXTNS, "a")) {
+                            n.consumed();
+                        }
+                        n.attribute((TEXTNS, "style-name"))
+                    })
                     .collect();
                 for name in chain.into_iter().rev() {
                     self.audit_style("text", name, loc, rec)?;

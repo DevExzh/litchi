@@ -1004,6 +1004,9 @@ impl Reader<'_, '_, '_> {
                     || n.has_tag_name((TABLENS, "covered-table-cell"))
             }) {
                 c.consumed();
+                if c.raw.attribute((OFFICENS, "value-type")) == Some("string") {
+                    c.attribute((OFFICENS, "value-type"));
+                }
                 let cols = repeat(c, "number-columns-repeated")?;
                 total = total.saturating_add(repeats.saturating_mul(cols));
                 if total > 1_048_576 {

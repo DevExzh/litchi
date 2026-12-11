@@ -499,6 +499,8 @@ pub enum Reason {
         element: String,
         /// Expanded XML name when the unmapped item is an attribute.
         attribute: Option<String>,
+        /// Configuration item key, when the field belongs to a named setting.
+        setting: Option<String>,
         /// Number of occurrences of this field in the part.
         occurrences: u64,
     },
