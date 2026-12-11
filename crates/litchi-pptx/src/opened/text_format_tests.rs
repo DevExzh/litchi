@@ -1457,3 +1457,33 @@ fn equivalent_grid_cell_insets_and_flat_paint_preserve_source() -> Result<()> {
     assert_eq!((after, changed), (None, 0));
     Ok(())
 }
+
+#[test]
+fn cell_properties_leave_foreign_namesakes_intact() -> Result<()> {
+    let foreign = r#"<v:tcPr xmlns:v="urn:vendor"><v:lnL/></v:tcPr>"#;
+    let paint = r#"<v:solidFill xmlns:v="urn:vendor"/>"#;
+    let xml = String::from_utf8(slide_xml(&deck()?)?).unwrap().replacen(
+        "<a:tcPr/>",
+        &format!("{foreign}<a:tcPr>{paint}</a:tcPr>"),
+        1,
+    );
+    let edit = TextAssignment::new(
+        TextTarget::Cell {
+            shape: at(1),
+            row: at(0),
+            column: at(0),
+        },
+        TextProperties::default().with_fill(Some(CellFill::Rgb(Rgb([1, 2, 3])))),
+    );
+    let (after, _) = super::stage_text_properties_with_limits(
+        xml.as_bytes(),
+        &[edit],
+        4096,
+        1 << 22,
+        Default::default(),
+    )?;
+    let after = after.unwrap();
+    assert!(contains(&after, foreign) && contains(&after, paint));
+    assert!(contains(&after, r#"<a:srgbClr val="010203"/>"#));
+    Ok(())
+}

@@ -398,18 +398,122 @@ pub(crate) fn attribute_value(tag: &[u8], name: &[u8]) -> Option<Range<usize>> {
     }
 }
 
-pub(crate) fn cell_spans(xml: &[u8], frame: Range<usize>) -> Result<Vec<Vec<Range<usize>>>> {
-    let start = frame.start;
-    Ok(read_grid(xml, frame)?
-        .rows
-        .into_iter()
-        .map(|row| {
-            row.cells
-                .into_iter()
-                .map(|cell| cell.span.start - start..cell.span.end - start)
-                .collect()
-        })
-        .collect())
+/// Each row borrows the table's bindings. Only a row that declares a
+/// namespace needs its own start tag when resolving a selected cell.
+pub(crate) struct CellIndex {
+    pub(crate) rows: Vec<CellRow>,
+    table_scope: quick_xml::name::NamespaceResolver,
+}
+
+pub(crate) struct CellRow {
+    pub(crate) cells: Vec<Range<usize>>,
+    declarations: Option<Range<usize>>,
+}
+
+impl CellIndex {
+    pub(crate) fn row_scope(
+        &self,
+        frame: &[u8],
+        row: &CellRow,
+    ) -> Result<std::borrow::Cow<'_, quick_xml::name::NamespaceResolver>> {
+        let Some(tag) = &row.declarations else {
+            return Ok(std::borrow::Cow::Borrowed(&self.table_scope));
+        };
+        let mut reader = quick_xml::Reader::from_reader(&frame[tag.clone()]);
+        let mut scope = self.table_scope.clone();
+        if let Event::Start(tag) = reader.read_event()? {
+            scope.push(&tag).map_err(|e| Error::Xml(e.to_string()))?;
+        }
+        Ok(std::borrow::Cow::Owned(scope))
+    }
+}
+
+pub(crate) fn cell_index(xml: &[u8], frame: Range<usize>) -> Result<CellIndex> {
+    let scope = super::shape::inherited_scope(xml, frame.start)?;
+    let fragment = &xml[frame];
+    let origin = ReaderOrigin::of(fragment);
+    let offset = |position| {
+        origin
+            .offset(position)
+            .ok_or_else(|| invalid("table cell offset overflow"))
+    };
+    let mut reader = NsReader::from_reader(fragment);
+    *reader.resolver_mut() = scope;
+    let mut table_scope = None;
+    let mut rows = Vec::new();
+    let mut stack = Vec::new();
+    loop {
+        let start = offset(reader.buffer_position())?;
+        let (ns, event) = reader.read_resolved_event()?;
+        let empty = matches!(event, Event::Empty(_));
+        match event {
+            Event::Start(tag) | Event::Empty(tag) => {
+                let kind = GridNode::child(
+                    stack.last().copied(),
+                    tag.local_name().as_ref(),
+                    is_ns(&ns, [DML, STRICT_DML]),
+                    is_ns(&ns, [PML, STRICT_PML]),
+                );
+                match kind {
+                    GridNode::Table if table_scope.is_none() => {
+                        table_scope = Some(reader.resolver().clone())
+                    },
+                    GridNode::Frame | GridNode::Graphic | GridNode::Data => {},
+                    GridNode::Row => {
+                        if rows.len() >= super::shape::MAX_ROWS {
+                            return Err(super::shape::limit(
+                                crate::error::CodecLimitKind::TableRows,
+                                rows.len() + 1,
+                                super::shape::MAX_ROWS,
+                            ));
+                        }
+                        let end = offset(reader.buffer_position())?;
+                        rows.push(CellRow {
+                            cells: Vec::new(),
+                            declarations: memchr::memmem::find(tag.attributes_raw(), b"xmlns")
+                                .map(|_| start..end),
+                        });
+                    },
+                    GridNode::Cell => {
+                        if !empty {
+                            reader.read_to_end(tag.name())?;
+                        }
+                        let row = rows
+                            .last_mut()
+                            .ok_or_else(|| invalid("a table cell has no row"))?;
+                        if row.cells.len() >= super::shape::MAX_CELLS {
+                            return Err(super::shape::limit(
+                                crate::error::CodecLimitKind::TableCells,
+                                row.cells.len() + 1,
+                                super::shape::MAX_CELLS,
+                            ));
+                        }
+                        row.cells.push(start..offset(reader.buffer_position())?);
+                        continue;
+                    },
+                    _ => {
+                        if !empty {
+                            reader.read_to_end(tag.name())?;
+                        }
+                        continue;
+                    },
+                }
+                if !empty {
+                    stack.push(kind);
+                }
+            },
+            Event::End(_) => {
+                stack.pop();
+            },
+            Event::Eof => break,
+            _ => {},
+        }
+    }
+    Ok(CellIndex {
+        rows,
+        table_scope: table_scope
+            .ok_or_else(|| invalid("the graphic frame has no DrawingML table"))?,
+    })
 }
 
 fn read_grid(xml: &[u8], frame: Range<usize>) -> Result<Grid> {
@@ -475,6 +579,12 @@ fn read_grid_with_fragment_fallback(
                 );
                 let tag = before..after;
                 if kind == GridNode::Table {
+                    if grid.prefix.is_some() {
+                        if matches!(event, Event::Start(_)) {
+                            reader.read_to_end(element.name())?;
+                        }
+                        continue;
+                    }
                     grid.prefix = Some(
                         element
                             .name()
@@ -1474,4 +1584,20 @@ fn uniform_height_requires_at_least_one_row() {
         error.refusal().unwrap().kind(),
         litchi_core::edit::RefusalKind::UnsupportedTarget
     );
+}
+
+#[cfg(test)]
+#[test]
+fn editing_one_table_keeps_a_second_graphic_payload_intact() {
+    let second =
+        r#"<a:tbl><a:tblGrid><a:gridCol w="9"/></a:tblGrid><a:tr h="5"><a:tc/></a:tr></a:tbl>"#;
+    let xml = format!(
+        r#"<p:graphicFrame xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:xfrm><a:ext cx="1" cy="5"/></p:xfrm><a:graphic><a:graphicData><a:tbl><a:tblGrid><a:gridCol w="1"/></a:tblGrid><a:tr h="5"><a:tc/></a:tr></a:tbl>{second}</a:graphicData></a:graphic></p:graphicFrame>"#
+    );
+    let out = change(xml.as_bytes(), 0..xml.len(), Change::Widths(&[2]))
+        .unwrap()
+        .unwrap();
+    let text = std::str::from_utf8(&out).unwrap();
+    assert!(text.contains(second));
+    assert!(text.contains(r#"<a:gridCol w="2"/>"#));
 }

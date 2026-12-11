@@ -10,7 +10,7 @@
 
 use litchi_core::Position;
 
-use super::picture::attribute_value;
+use super::picture::unqualified_attribute;
 use super::{Edit, invalid};
 use crate::Result;
 use crate::table::Properties;
@@ -306,6 +306,13 @@ impl Edit {
         let base = current.clone().unwrap_or_default();
         let mut target = base.clone();
         change(&mut target);
+        if let (Some(old), Some(requested)) = (&base.style_id, &mut target.style_id)
+            && old != requested
+            && old.eq_ignore_ascii_case(requested)
+            && crate::table::style::Id::parse(old).is_ok()
+        {
+            requested.clone_from(old);
+        }
         let style_changed = target.style_id != base.style_id;
         if style_changed
             && let Some(id) = &target.style_id
@@ -375,6 +382,7 @@ impl Edit {
             let replacement = super::super::text_format::table_style(
                 &next[range.clone()],
                 target.style_id.as_deref(),
+                &crate::table::shape::inherited_scope(&next, range.start)?,
             )?;
             next.splice(range, replacement);
         }
@@ -497,7 +505,7 @@ fn frame_table(xml: &[u8], span: std::ops::Range<usize>) -> Result<crate::table:
 /// `tag` (a raw start tag) with the on/off attribute `name` written `"1"`
 /// (`on`) or removed.
 fn set_switch(tag: &[u8], name: &[u8], on: bool) -> Result<Vec<u8>> {
-    let found = attribute_value(tag, name).filter(|(_, key, _)| key.as_slice() == name);
+    let found = unqualified_attribute(tag, name);
     Ok(match (found, on) {
         (Some((value, _, _)), true) => {
             let mut out = tag[..value.start].to_vec();
@@ -589,4 +597,44 @@ mod tests {
                 .unwrap()
         );
     }
+}
+
+#[cfg(test)]
+#[test]
+fn table_switch_edits_skip_prefixed_attribute_namesakes() {
+    let before = br#"<a:tblPr xmlns:v="urn:vendor" v:bandRow="keep" bandRow="1"/>"#;
+    assert_eq!(
+        set_switch(before, b"bandRow", false).unwrap(),
+        br#"<a:tblPr xmlns:v="urn:vendor" v:bandRow="keep"/>"#
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn frame_names_and_style_guids_preserve_foreign_and_equivalent_source() -> Result<()> {
+    let source = crate::Package::new()?;
+    let mut edit = source.edit()?;
+    let slide = edit.insert_slide(Position::new(0), "Blank")?;
+    edit.add_table(slide.name(), &[vec!["one".to_owned()]], (0, 0, 2, 2))?;
+    let part = slide.part_name();
+    let source = String::from_utf8(edit.working.get_part(part)?.blob().to_vec()).unwrap();
+    let foreign = r#"<v:cNvPr xmlns:v="urn:vendor" id="77" name="vendor"/>"#;
+    let xml = source.replacen(
+        "<p:nvGraphicFramePr>",
+        &format!("<p:nvGraphicFramePr>{foreign}"),
+        1,
+    );
+    edit.working.get_part_mut(part)?.set_blob(xml.into_bytes());
+    assert!(edit.set_shape_name(0usize, 0usize, "Updated grid")?);
+    assert!(edit.set_shape_description(0usize, 0usize, Some("Description"))?);
+    assert!(
+        std::str::from_utf8(edit.working.get_part(part)?.blob())
+            .unwrap()
+            .contains(foreign)
+    );
+    let id = "{5c22544a-7ee6-4342-b048-85bdc9fd1c3a}";
+    assert!(edit.set_table_properties(0usize, 0usize, |p| p.style_id = Some(id.to_owned()))?);
+    assert!(!edit.set_table_properties(0usize, 0usize, |p| p.style_id =
+        Some(id.to_ascii_uppercase()))?);
+    Ok(())
 }

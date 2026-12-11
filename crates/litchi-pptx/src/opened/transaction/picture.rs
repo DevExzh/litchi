@@ -50,6 +50,20 @@ pub(super) fn attribute_value(
     tag: &[u8],
     local: &[u8],
 ) -> Option<(Range<usize>, Vec<u8>, Range<usize>)> {
+    attribute_matching(tag, |key| key.rsplit(|b| *b == b':').next() == Some(local))
+}
+
+pub(super) fn unqualified_attribute(
+    tag: &[u8],
+    name: &[u8],
+) -> Option<(Range<usize>, Vec<u8>, Range<usize>)> {
+    attribute_matching(tag, |key| key == name)
+}
+
+fn attribute_matching(
+    tag: &[u8],
+    matches: impl Fn(&[u8]) -> bool,
+) -> Option<(Range<usize>, Vec<u8>, Range<usize>)> {
     let mut at = 1;
     while at < tag.len() && !tag[at].is_ascii_whitespace() && tag[at] != b'>' && tag[at] != b'/' {
         at += 1;
@@ -88,11 +102,7 @@ pub(super) fn attribute_value(
         if at >= tag.len() {
             return None;
         }
-        let name = key
-            .iter()
-            .position(|byte| *byte == b':')
-            .map_or(&key[..], |colon| &key[colon + 1..]);
-        if name == local {
+        if matches(&key) {
             return Some((value..at, key, start..at + 1));
         }
         at += 1;
@@ -312,13 +322,13 @@ impl Edit {
         if target.description()?.as_deref() == description {
             return Ok(false);
         }
-        let span = target.common().span()?.range(xml.len())?;
-        let tag = first_start_tag(&xml[span.clone()], b"cNvPr")?
-            .ok_or_else(|| invalid("the shape has no p:cNvPr"))?;
-        let tag = span.start + tag.start..span.start + tag.end;
+        let tag = target
+            .common()
+            .non_visual_span()
+            .ok_or_else(|| invalid("the shape has no p:cNvPr"))?
+            .range(xml.len())?;
         let raw = &xml[tag.clone()];
-        let current =
-            attribute_value(raw, b"descr").filter(|(_, key, _)| key.as_slice() == b"descr");
+        let current = unqualified_attribute(raw, b"descr");
         let rewritten = match (current, description) {
             (Some((value, _, _)), Some(description)) => {
                 let mut out = raw[..value.start].to_vec();
@@ -409,43 +419,44 @@ impl Edit {
         if target.name() == Some(name) {
             return Ok(false);
         }
-        let span = target.common().span()?.range(xml.len())?;
-        let tag = first_start_tag(&xml[span.clone()], b"cNvPr")?
-            .ok_or_else(|| invalid("the shape has no p:cNvPr"))?;
-        let tag = span.start + tag.start..span.start + tag.end;
+        let tag = target
+            .common()
+            .non_visual_span()
+            .ok_or_else(|| invalid("the shape has no p:cNvPr"))?
+            .range(xml.len())?;
         let raw = &xml[tag.clone()];
         let escaped = escape_attribute(name);
-        let rewritten =
-            match attribute_value(raw, b"name").filter(|(_, key, _)| key.as_slice() == b"name") {
-                Some((value, _, _)) => {
-                    if &raw[value.clone()] == escaped.as_bytes() {
-                        return Ok(false);
-                    }
-                    let mut out = raw[..value.start].to_vec();
-                    out.extend_from_slice(escaped.as_bytes());
-                    out.extend_from_slice(&raw[value.end..]);
-                    out
-                },
-                None => {
-                    let close = if raw.ends_with(b"/>") {
-                        raw.len() - 2
-                    } else {
-                        raw.len() - 1
-                    };
-                    let mut out = raw[..close].to_vec();
-                    out.extend_from_slice(b" name=\"");
-                    out.extend_from_slice(escaped.as_bytes());
-                    out.push(b'"');
-                    out.extend_from_slice(&raw[close..]);
-                    out
-                },
-            };
+        let rewritten = match unqualified_attribute(raw, b"name") {
+            Some((value, _, _)) => {
+                if &raw[value.clone()] == escaped.as_bytes() {
+                    return Ok(false);
+                }
+                let mut out = raw[..value.start].to_vec();
+                out.extend_from_slice(escaped.as_bytes());
+                out.extend_from_slice(&raw[value.end..]);
+                out
+            },
+            None => {
+                let close = if raw.ends_with(b"/>") {
+                    raw.len() - 2
+                } else {
+                    raw.len() - 1
+                };
+                let mut out = raw[..close].to_vec();
+                out.extend_from_slice(b" name=\"");
+                out.extend_from_slice(escaped.as_bytes());
+                out.push(b'"');
+                out.extend_from_slice(&raw[close..]);
+                out
+            },
+        };
         let mut next = Vec::with_capacity(xml.len() + rewritten.len());
         next.extend_from_slice(&xml[..tag.start]);
         next.extend_from_slice(&rewritten);
         next.extend_from_slice(&xml[tag.end..]);
         let staged = crate::shape::Scene::read(&next, shape_limits)?;
         if staged.len() != scene.len()
+            || staged.shape(key)?.name() != Some(name)
             || scene
                 .iter()
                 .zip(staged.iter())

@@ -356,22 +356,28 @@ pub(crate) fn stage_text_structure_with_limits(
                     "a table cell body requires a table graphic frame",
                 ));
             }
-            rewrite_cell_frame(xml, span.clone(), row.get(), column.get(), |cell| {
-                let node = root(cell)?;
-                if node.empty {
-                    return Err(invalid("an empty a:tc has no text body"));
-                }
-                let kids = children(cell, &node)?;
-                let text = child(cell, &kids, b"txBody").ok_or(Error::refused(
-                    litchi_core::edit::RefusalKind::UnsupportedTarget,
-                    operation,
-                    "the table cell has no text body",
-                ))?;
-                let rewritten = change_body(&cell[text.span.clone()], change)?;
-                let mut splices = Splices::new();
-                splices.replace(text.span.clone(), rewritten);
-                splices.apply(cell)
-            })?
+            rewrite_cell_frame(
+                xml,
+                span.clone(),
+                row.get(),
+                column.get(),
+                |cell, inherited| {
+                    let node = root(cell)?;
+                    if node.empty {
+                        return Err(invalid("an empty a:tc has no text body"));
+                    }
+                    let kids = super::drawing_children(cell, &node, Some(inherited))?;
+                    let text = child(cell, &kids, b"txBody").ok_or(Error::refused(
+                        litchi_core::edit::RefusalKind::UnsupportedTarget,
+                        operation,
+                        "the table cell has no text body",
+                    ))?;
+                    let rewritten = change_body(&cell[text.span.clone()], change)?;
+                    let mut splices = Splices::new();
+                    splices.replace(text.span.clone(), rewritten);
+                    splices.apply(cell)
+                },
+            )?
         },
         TextBody::Shape { .. } | TextBody::Notes { .. } => {
             if is_table {

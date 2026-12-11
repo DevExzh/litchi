@@ -156,9 +156,10 @@ pub(super) fn rewrite_line(
     element: &[u8],
     format: &DrawingFormat,
     strict: bool,
+    scope: Option<&quick_xml::name::NamespaceResolver>,
 ) -> Result<Vec<u8>> {
     let node = root(element)?;
-    let kids = children(element, &node)?;
+    let kids = super::drawing_children(element, &node, scope)?;
     let prefix = node.prefix(element);
     let width = format.line_width.map(|v| v.to_string());
     let mut attrs = Vec::new();
@@ -223,7 +224,7 @@ pub(super) fn rewrite_line(
             });
         }
     }
-    rewrite_properties(element, &attrs, &changes, line_rank)
+    super::rewrite_scoped_properties(element, &attrs, &changes, line_rank, scope)
 }
 
 pub(super) fn shape_properties(
@@ -269,7 +270,7 @@ pub(super) fn shape_properties(
             child(element, kids, b"ln").map_or(empty.as_slice(), |ln| &element[ln.span.clone()]);
         changes.push(ChildChange {
             rank: sppr_rank(b"ln"),
-            bytes: Some(rewrite_line(line, format, strict)?),
+            bytes: Some(rewrite_line(line, format, strict, None)?),
         });
     }
     Ok(())

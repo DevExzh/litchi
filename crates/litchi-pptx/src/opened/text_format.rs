@@ -22,6 +22,7 @@ use litchi_drawingml::text::{Alignment, Anchor, Strike, Underline};
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::Reader;
 use quick_xml::events::Event;
+use quick_xml::name::NamespaceResolver;
 
 use crate::table::{CellBorder, CellEdge};
 use crate::{Error, Result};
@@ -703,14 +704,19 @@ fn stage_admitted_text_edits(
                 let Some(cells) = tables.get_mut(&slot) else {
                     unreachable!("the table's cells were just located")
                 };
-                let current = cells.cell(element, row, column)?;
+                let (current, row_scope) = cells.cell(element, row, column)?;
+                let inherited = row_scope.as_ref();
                 check_cell_target(current, !edit.properties.borders.is_empty())?;
                 let rewritten = match edit.target {
-                    TextTarget::CellParagraph { paragraph, .. } => {
-                        rewrite_cell_paragraph(current, paragraph.get(), &edit.properties)
-                    },
+                    TextTarget::CellParagraph { paragraph, .. } => rewrite_cell_paragraph(
+                        current,
+                        inherited,
+                        paragraph.get(),
+                        &edit.properties,
+                    ),
                     TextTarget::CellRun { paragraph, run, .. } => rewrite_cell_run(
                         current,
+                        inherited,
                         paragraph.get(),
                         run.get(),
                         None,
@@ -724,22 +730,13 @@ fn stage_admitted_text_edits(
                         ..
                     } => rewrite_cell_run(
                         current,
+                        inherited,
                         paragraph.get(),
                         run.get(),
                         Some(start..end),
                         &edit.properties,
                     ),
-                    _ => {
-                        let scope = if edit.properties.borders.is_empty() {
-                            None
-                        } else {
-                            Some(crate::table::shape::inherited_scope(
-                                xml,
-                                elements[slot].1.start + cells.spans[row][column].start,
-                            )?)
-                        };
-                        rewrite_scoped_cell(current, &edit.properties, scope)
-                    },
+                    _ => rewrite_scoped_cell(current, &edit.properties, Some(inherited)),
                 }?;
                 if rewritten.as_slice() != current {
                     cells.rewritten.insert((row, column), rewritten);
@@ -1150,6 +1147,50 @@ fn qname_parts(name: &[u8]) -> (usize, usize) {
     (prefix_len, name.len())
 }
 
+fn element_scope(
+    xml: &[u8],
+    node: &Node,
+    inherited: &NamespaceResolver,
+) -> Result<NamespaceResolver> {
+    let mut scope = inherited.clone();
+    let tag = &xml[node.span.start..node.open_end];
+    let mut reader = Reader::from_reader(tag);
+    if let Event::Start(tag) | Event::Empty(tag) = reader.read_event()? {
+        scope.push(&tag).map_err(|e| Error::Xml(e.to_string()))?;
+    }
+    Ok(scope)
+}
+
+/// Keep foreign children in the gaps between the DrawingML nodes we splice.
+fn drawing_children(
+    xml: &[u8],
+    parent: &Node,
+    inherited: Option<&NamespaceResolver>,
+) -> Result<Vec<Node>> {
+    let kids = children(xml, parent)?;
+    let Some(inherited) = inherited else {
+        return Ok(kids);
+    };
+    let scope = element_scope(xml, parent, inherited)?;
+    let mut drawing = Vec::with_capacity(kids.len());
+    for kid in kids {
+        let name = quick_xml::name::QName(kid.qname(xml));
+        let declared;
+        let bindings =
+            if memchr::memmem::find(&xml[kid.span.start..kid.open_end], b"xmlns").is_some() {
+                declared = element_scope(xml, &kid, &scope)?;
+                &declared
+            } else {
+                &scope
+            };
+        let (ns, _) = bindings.resolve_element(name);
+        if crate::table::shape::is_drawingml(&ns, name, kid.local(xml), &None, false) {
+            drawing.push(kid);
+        }
+    }
+    Ok(drawing)
+}
+
 /// Parse the root element of `xml` (which must start at offset 0 after
 /// optional whitespace) as a [`Node`].
 fn root(xml: &[u8]) -> Result<Node> {
@@ -1448,11 +1489,16 @@ fn rgb_element(prefix: &[u8], name: &str, color: Rgb) -> Vec<u8> {
 
 /// The fill markup of a table cell.
 /// Only a simple local paint is equivalent to a requested flat fill.
-fn same_cell_fill(xml: &[u8], tcpr: Option<&Node>, requested: Option<CellFill>) -> Result<bool> {
+fn same_cell_fill(
+    xml: &[u8],
+    tcpr: Option<&Node>,
+    requested: Option<CellFill>,
+    inherited: Option<&NamespaceResolver>,
+) -> Result<bool> {
     let Some(tcpr) = tcpr else {
         return Ok(requested.is_none());
     };
-    let children_of_props = children(xml, tcpr)?;
+    let children_of_props = drawing_children(xml, tcpr, inherited)?;
     let mut paints = children_of_props
         .iter()
         .filter(|n| tcpr_rank(n.local(xml)) == 7);
@@ -1468,7 +1514,8 @@ fn same_cell_fill(xml: &[u8], tcpr: Option<&Node>, requested: Option<CellFill>) 
     if paint.local(xml) != b"solidFill" {
         return Ok(false);
     }
-    let colors = children(xml, paint)?;
+    let prop_scope = inherited.map(|s| element_scope(xml, tcpr, s)).transpose()?;
+    let colors = drawing_children(xml, paint, prop_scope.as_ref())?;
     let [color] = colors.as_slice() else {
         return Ok(false);
     };
@@ -1574,8 +1621,18 @@ fn rewrite_properties(
     child_changes: &[ChildChange],
     rank: fn(&[u8]) -> u8,
 ) -> Result<Vec<u8>> {
+    rewrite_scoped_properties(element, attributes, child_changes, rank, None)
+}
+
+fn rewrite_scoped_properties(
+    element: &[u8],
+    attributes: &[(&[u8], Option<&[u8]>)],
+    child_changes: &[ChildChange],
+    rank: fn(&[u8]) -> u8,
+    inherited: Option<&NamespaceResolver>,
+) -> Result<Vec<u8>> {
     let node = root(element)?;
-    let kids = children(element, &node)?;
+    let kids = drawing_children(element, &node, inherited)?;
     let children_match = child_changes.iter().all(|change| {
         let mut matching = kids
             .iter()
@@ -2516,41 +2573,48 @@ impl ShapeParagraphs {
 /// rewritten so far.
 struct TableCells {
     /// The cell spans in the frame, by row and position in the row.
-    spans: Vec<Vec<Range<usize>>>,
+    index: crate::table::columns::CellIndex,
     /// The rewritten cells, by row and position.
     rewritten: std::collections::HashMap<(usize, usize), Vec<u8>>,
 }
 
 impl TableCells {
     fn locate(xml: &[u8], frame: Range<usize>) -> Result<Self> {
-        let spans = crate::table::columns::cell_spans(xml, frame)?;
+        let index = crate::table::columns::cell_index(xml, frame)?;
         Ok(Self {
-            spans,
+            index,
             rewritten: std::collections::HashMap::new(),
         })
     }
 
     /// The current bytes of the cell at `row`, `column`.
-    fn cell<'a>(&'a self, frame: &'a [u8], row: usize, column: usize) -> Result<&'a [u8]> {
-        let cells = self.spans.get(row).ok_or(Error::IndexOutOfBounds {
+    fn cell<'a>(
+        &'a self,
+        frame: &'a [u8],
+        row: usize,
+        column: usize,
+    ) -> Result<(&'a [u8], std::borrow::Cow<'a, NamespaceResolver>)> {
+        let selected = self.index.rows.get(row).ok_or(Error::IndexOutOfBounds {
             index: row,
-            len: self.spans.len(),
+            len: self.index.rows.len(),
         })?;
-        let span = cells.get(column).ok_or(Error::IndexOutOfBounds {
+        let span = selected.cells.get(column).ok_or(Error::IndexOutOfBounds {
             index: column,
-            len: cells.len(),
+            len: selected.cells.len(),
         })?;
-        Ok(self
-            .rewritten
-            .get(&(row, column))
-            .map_or(&frame[span.clone()], Vec::as_slice))
+        Ok((
+            self.rewritten
+                .get(&(row, column))
+                .map_or(&frame[span.clone()], Vec::as_slice),
+            self.index.row_scope(frame, selected)?,
+        ))
     }
 
     /// The frame with every rewritten cell spliced in.
     fn splice(&self, frame: &[u8]) -> Result<Vec<u8>> {
         let mut splices = Splices::new();
         for (&(row, column), bytes) in &self.rewritten {
-            splices.replace(self.spans[row][column].clone(), bytes.clone());
+            splices.replace(self.index.rows[row].cells[column].clone(), bytes.clone());
         }
         splices.apply(frame)
     }
@@ -2561,11 +2625,12 @@ fn rewrite_cell_frame(
     span: Range<usize>,
     row: usize,
     column: usize,
-    rewrite: impl FnOnce(&[u8]) -> Result<Vec<u8>>,
+    rewrite: impl FnOnce(&[u8], &NamespaceResolver) -> Result<Vec<u8>>,
 ) -> Result<Vec<u8>> {
     let frame = &xml[span.clone()];
     let mut cells = TableCells::locate(xml, span)?;
-    let replacement = rewrite(cells.cell(frame, row, column)?)?;
+    let (cell, inherited) = cells.cell(frame, row, column)?;
+    let replacement = rewrite(cell, inherited.as_ref())?;
     cells.rewritten.insert((row, column), replacement);
     cells.splice(frame)
 }
@@ -2573,6 +2638,7 @@ fn rewrite_cell_frame(
 /// Rewrite one run of a cell's text body, as a shape's run is rewritten.
 fn rewrite_cell_run(
     cell: &[u8],
+    inherited: &NamespaceResolver,
     paragraph: usize,
     run: usize,
     span: Option<Range<usize>>,
@@ -2582,7 +2648,7 @@ fn rewrite_cell_run(
     if node.empty {
         return Err(invalid("an empty a:tc has no runs"));
     }
-    let kids = children(cell, &node)?;
+    let kids = drawing_children(cell, &node, Some(inherited))?;
     let body = child(cell, &kids, b"txBody").ok_or(Error::refused(
         litchi_core::edit::RefusalKind::UnsupportedTarget,
         "set_text_properties",
@@ -2604,6 +2670,7 @@ fn rewrite_cell_run(
 /// rewritten.
 fn rewrite_cell_paragraph(
     cell: &[u8],
+    inherited: &NamespaceResolver,
     paragraph: usize,
     properties: &TextProperties<'_>,
 ) -> Result<Vec<u8>> {
@@ -2611,7 +2678,7 @@ fn rewrite_cell_paragraph(
     if node.empty {
         return Err(invalid("an empty a:tc has no paragraphs"));
     }
-    let kids = children(cell, &node)?;
+    let kids = drawing_children(cell, &node, Some(inherited))?;
     let body = child(cell, &kids, b"txBody").ok_or(Error::refused(
         litchi_core::edit::RefusalKind::UnsupportedTarget,
         "set_text_properties",
@@ -2657,7 +2724,7 @@ fn rewrite_cell(cell: &[u8], properties: &TextProperties<'_>) -> Result<Vec<u8>>
 fn rewrite_scoped_cell(
     cell: &[u8],
     properties: &TextProperties<'_>,
-    scope: Option<quick_xml::name::NamespaceResolver>,
+    scope: Option<&NamespaceResolver>,
 ) -> Result<Vec<u8>> {
     let mut properties = *properties;
     let frame = std::mem::take(&mut properties.frame);
@@ -2667,7 +2734,7 @@ fn rewrite_scoped_cell(
     }
     let properties = &properties;
     let node = root(cell)?;
-    let kids = children(cell, &node)?;
+    let kids = drawing_children(cell, &node, scope)?;
     let prefix = child(cell, &kids, b"tcPr").unwrap_or(&node).prefix(cell);
     let mut splices = Splices::new();
     let body = child(cell, &kids, b"txBody");
@@ -2688,26 +2755,25 @@ fn rewrite_scoped_cell(
     if properties.has_cell_properties() || frame.direction.is_some() {
         let mut changes = Vec::new();
         let tcpr = child(cell, &kids, b"tcPr");
+        let cell_scope = scope
+            .map(|scope| element_scope(cell, &node, scope))
+            .transpose()?;
+        let property_scope = tcpr
+            .zip(cell_scope.as_ref())
+            .map(|(tcpr, scope)| element_scope(cell, tcpr, scope))
+            .transpose()?;
         if !properties.borders.is_empty() {
             let edges = match tcpr {
-                Some(n) => children(cell, n)?,
+                Some(n) => drawing_children(cell, n, cell_scope.as_ref())?,
                 None => Vec::new(),
             };
-            let mut scope = scope;
-            if let (Some(scope), Some(tcpr)) = (&mut scope, tcpr) {
-                for parent in [&node, tcpr] {
-                    let mut reader = Reader::from_reader(&cell[parent.span.clone()]);
-                    if let Event::Start(tag) | Event::Empty(tag) = reader.read_event()? {
-                        scope.push(&tag).map_err(|e| Error::Xml(e.to_string()))?;
-                    }
-                }
-            }
             for &(edge, border) in properties.borders {
                 let bytes = if let Some(border) = border {
                     let existing =
                         child(cell, &edges, edge.local().as_bytes()).map(|n| &cell[n.span.clone()]);
                     if let Some(line) = existing
-                        && crate::table::border::read_line(line, scope.as_ref())? == Some(border)
+                        && crate::table::border::read_line(line, property_scope.as_ref())?
+                            == Some(border)
                     {
                         continue;
                     }
@@ -2726,6 +2792,7 @@ fn rewrite_scoped_cell(
                         current,
                         &line,
                         properties.strict,
+                        property_scope.as_ref(),
                     )?)
                 } else {
                     None
@@ -2737,7 +2804,7 @@ fn rewrite_scoped_cell(
             }
         }
         if let Some(fill) = properties.fill
-            && !same_cell_fill(cell, tcpr, fill)?
+            && !same_cell_fill(cell, tcpr, fill, cell_scope.as_ref())?
         {
             changes.push(ChildChange {
                 rank: 7,
@@ -2775,8 +2842,13 @@ fn rewrite_scoped_cell(
             || attributes.iter().any(|(_, value)| value.is_some());
         match child(cell, &kids, b"tcPr") {
             Some(tcpr) => {
-                let rewritten =
-                    rewrite_properties(&cell[tcpr.span.clone()], &attributes, &changes, tcpr_rank)?;
+                let rewritten = rewrite_scoped_properties(
+                    &cell[tcpr.span.clone()],
+                    &attributes,
+                    &changes,
+                    tcpr_rank,
+                    cell_scope.as_ref(),
+                )?;
                 splices.replace(tcpr.span.clone(), rewritten);
             },
             None if creates => {
@@ -2901,9 +2973,13 @@ pub(crate) use structure::{Change as TextChange, stage_text_structure_with_limit
 pub(super) mod paragraphs;
 
 /// Change the direct table-style reference after its table properties exist.
-pub(super) fn table_style(frame: &[u8], style: Option<&str>) -> Result<Vec<u8>> {
+pub(super) fn table_style(
+    frame: &[u8],
+    style: Option<&str>,
+    scope: &NamespaceResolver,
+) -> Result<Vec<u8>> {
     let props = root(frame)?;
-    let kids = children(frame, &props)?;
+    let kids = drawing_children(frame, &props, Some(scope))?;
     if child(frame, &kids, b"tableStyle").is_some() {
         return Err(Error::refused(
             litchi_core::edit::RefusalKind::UnsupportedContent,
@@ -2927,7 +3003,7 @@ pub(super) fn table_style(frame: &[u8], style: Option<&str>) -> Result<Vec<u8>> 
         ]
         .concat()
     });
-    let changed = rewrite_properties(
+    let changed = rewrite_scoped_properties(
         element,
         &[],
         &[ChildChange {
@@ -2940,6 +3016,7 @@ pub(super) fn table_style(frame: &[u8], style: Option<&str>) -> Result<Vec<u8>> 
             b"tableStyleId" => 2,
             _ => 3,
         },
+        Some(scope),
     )?;
     let mut splices = Splices::new();
     splices.replace(props.span, changed);
