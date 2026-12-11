@@ -13,7 +13,7 @@ use litchi_xlsb::package::styles::{
 };
 use litchi_xlsb::package::styles_table::{Fill as XlsbFill, Font as XlsbFont};
 use litchi_xlsb::styles::{self, CellFormat};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use crate::error::{Error, Result};
 use crate::report::{Category, Location, Reason, Recorder};
@@ -290,6 +290,26 @@ fn cell_value(workbook: &Workbook, value: &Value) -> CellValue {
     }
 }
 
+/// A BrtName can declare a sheet-local name, but the cell formula compiler
+/// emits an unqualified PtgName for it. Readers can then bind the operand to
+/// the wrong scope or evaluate it to #NAME?.
+fn uses_local_name(expr: &crate::sheet::formula::Expr, local_names: &HashSet<String>) -> bool {
+    use crate::sheet::formula::{Expr, Function, SheetScope};
+    let mut local = false;
+    expr.walk(&mut |node| {
+        if let Expr::Name(name) | Expr::Call(Function::Custom(name), _) = node {
+            local |= match &name.scope {
+                SheetScope::Local => {
+                    !local_names.is_empty() && local_names.contains(&name.name.to_lowercase())
+                },
+                SheetScope::Sheet(_) => true,
+                _ => false,
+            };
+        }
+    });
+    local
+}
+
 /// Writes `workbook` as an XLSB package.
 pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<Package> {
     let names: Vec<String> = workbook
@@ -353,6 +373,11 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
         let mut target = Worksheet::new(sheet.name.clone());
         let mut cells_styled = Vec::new();
         let current = u32::try_from(sheet_index).unwrap_or(0);
+        let local_names = definitions
+            .iter()
+            .filter(|(_, _, scope, _, _)| *scope == Some(current))
+            .map(|(_, display, _, _, _)| display.to_lowercase())
+            .collect();
         for cell in &sheet.cells {
             let location = Location::Cell {
                 sheet: sheet_index,
@@ -362,7 +387,18 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
             let plain = cell_value(workbook, &cell.value);
             if let Some(formula) = &cell.formula {
                 let text = xlsb_text(&formula.expr);
-                if context.compile(&text, current).is_err() {
+                if uses_local_name(&formula.expr, &local_names) {
+                    if matches!(cell.value, Value::Blank) {
+                        recorder.dropped(
+                            Category::Formulas,
+                            location,
+                            Reason::FormulaNotTranslatable,
+                        )?;
+                    } else {
+                        recorder.degraded(Category::Formulas, location, Reason::CachedValueOnly)?;
+                    }
+                    target.set_cell(cell.row, cell.column, plain);
+                } else if context.compile(&text, current).is_err() {
                     recorder.degraded(
                         Category::Formulas,
                         location,

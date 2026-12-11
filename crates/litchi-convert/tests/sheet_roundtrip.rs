@@ -208,10 +208,27 @@ fn xls_user_name_with_a_builtin_spelling_keeps_its_formula_references() {
                 .iter()
                 .any(|(name, scope, _)| name == "PrintArea" && *scope == Some(0))
         );
-        assert_eq!(
-            names.sheets[0].cells[&(0, 0)].formula.as_deref(),
-            Some("_USER_PRINT_AREA_2+1")
-        );
+        let cell = &names.sheets[0].cells[&(0, 0)];
+        assert_eq!(cell.value, "7");
+        if target == FileFormat::Xlsx {
+            assert_eq!(cell.formula.as_deref(), Some("_USER_PRINT_AREA_2+1"));
+        } else {
+            assert_eq!(cell.formula, None);
+            assert!(
+                converted
+                    .report
+                    .findings()
+                    .contains(&litchi_convert::Finding::degraded(
+                        Category::Formulas,
+                        litchi_convert::Location::Cell {
+                            sheet: 0,
+                            row: 0,
+                            column: 0
+                        },
+                        Reason::CachedValueOnly,
+                    ))
+            );
+        }
         let expected = litchi_convert::Finding::degraded(
             Category::DefinedNames,
             litchi_convert::Location::DefinedName { index: 0 },
@@ -786,4 +803,52 @@ fn xls_external_link_limits_reach_the_source_read() {
     )
     .unwrap();
     assert!(!converted.output.is_empty());
+}
+
+#[test]
+fn xlsb_reports_a_cell_whose_local_name_binding_cannot_be_carried() {
+    use litchi_xls::writer::book::{Book, Cell, DefinedName, Formula, NameScope, Sheet, Value};
+    let mut sheet = Sheet::new("Data");
+    let other = Sheet::new("Other");
+    sheet.cells.push(Cell {
+        row: 0,
+        column: 0,
+        xf: 0,
+        value: Value::Number(7.0),
+        formula: Some(Box::new(Formula::parse("Rate+1").unwrap())),
+    });
+    let input = litchi_xls::writer::book::write(&Book {
+        sheets: vec![sheet, other],
+        names: vec![DefinedName {
+            name: "Rate".into(),
+            builtin: None,
+            scope: NameScope::Sheet(0),
+            hidden: false,
+            function: false,
+            formula: Some(Formula::parse("6").unwrap().expr),
+        }],
+        ..Book::default()
+    })
+    .unwrap()
+    .package
+    .to_bytes()
+    .unwrap();
+    let expected = litchi_convert::Finding::degraded(
+        Category::Formulas,
+        litchi_convert::Location::Cell {
+            sheet: 0,
+            row: 0,
+            column: 0,
+        },
+        Reason::CachedValueOnly,
+    );
+    let converted = convert(&input, FileFormat::Xlsb, &Options::new()).unwrap();
+    assert!(converted.report.findings().contains(&expected));
+    let output = book(&converted.output, FileFormat::Xlsb);
+    assert_eq!(output.sheets[0].cells[&(0, 0)].value, "7");
+    assert_eq!(output.sheets[0].cells[&(0, 0)].formula, None);
+    assert!(
+        matches!(convert(&input, FileFormat::Xlsb, &Options::new().on_loss(OnLoss::Fail)),
+        Err(Error::LossRefused { finding }) if *finding == expected)
+    );
 }
