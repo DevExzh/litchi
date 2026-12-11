@@ -245,3 +245,47 @@ fn unsupported_and_invalid_formatting_is_typed_and_atomic() {
     }
     assert_eq!(owner.to_bytes().unwrap(), bytes);
 }
+
+#[test]
+fn hyperlink_cell_keeps_its_stored_protection_when_the_parent_differs() {
+    let bytes = include_bytes!("../../../test-data/ole/xls/WithHyperlink.xls");
+    for eager in [true, false] {
+        let owner = open_owner(bytes, eager);
+        let path = "/sheet[1]/A5";
+        assert_eq!(property(&owner, path, "protection.locked"), None);
+        let unchanged = owner
+            .set(
+                path,
+                props! { litchi_ops::Key::wire("protection.locked") => true },
+            )
+            .unwrap();
+        assert_eq!(unchanged.to_bytes().unwrap(), bytes);
+        let hidden = owner
+            .set(
+                path,
+                props! { litchi_ops::Key::wire("protection.hidden") => true },
+            )
+            .unwrap();
+        let saved = open_owner(&hidden.to_bytes().unwrap(), eager);
+        assert_eq!(
+            property(&saved, path, "protection.hidden").as_deref(),
+            Some("true")
+        );
+        assert_eq!(property(&saved, path, "protection.locked"), None);
+        let unlocked = owner
+            .set(
+                path,
+                props! { litchi_ops::Key::wire("protection.locked") => false },
+            )
+            .unwrap();
+        assert_eq!(
+            property(
+                &open_owner(&unlocked.to_bytes().unwrap(), eager),
+                path,
+                "protection.locked"
+            )
+            .as_deref(),
+            Some("false")
+        );
+    }
+}

@@ -165,7 +165,7 @@ fn ineffective_and_invalid_format_changes() {
 fn setting_one_protection_flag_preserves_the_other_inherited_flag() {
     let mut cell = [0_u8; 20];
     // Cell XF with parent 3 and local protection disabled.
-    cell[4] = 0x30;
+    cell[4] = 0x32;
     let change = FormatChange {
         locked: Some(true),
         ..FormatChange::default()

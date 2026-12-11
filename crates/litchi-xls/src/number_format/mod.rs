@@ -27,6 +27,8 @@ pub(crate) const UTF16_CHAR_BYTES: usize = 2;
 /// Bytes per character in a compressed (single-byte) string.
 pub(crate) const COMPRESSED_CHAR_BYTES: usize = 1;
 
+pub(crate) use model::protection_source;
+
 pub use model::{
     DateSystem, EffectiveExtendedFormat, ExtendedFormat, ExtendedFormatApplications,
     ExtendedFormatKind, Formatting, NumberFormat,

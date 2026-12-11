@@ -226,6 +226,25 @@ impl ExtendedFormat {
     }
 }
 
+/// In BIFF8, fAtrProt controls propagation of future changes to the parent.
+/// Excel uses the cell's two stored flags if they differ from the parent's,
+/// even when fAtrProt is clear ([MS-XLS] 2.5.20).
+pub(crate) fn protection_source<T: Copy>(
+    cell: T,
+    local: bool,
+    parent: impl FnOnce() -> Option<T>,
+    flags: impl Fn(T) -> (bool, bool),
+) -> T {
+    if !local
+        && let Some(style) = parent()
+        && flags(cell) == flags(style)
+    {
+        style
+    } else {
+        cell
+    }
+}
+
 /// Borrowed effective formatting after applying a `CellXF`'s parent `StyleXF`.
 #[derive(Debug, Clone, Copy)]
 pub struct EffectiveExtendedFormat<'a> {
@@ -273,7 +292,12 @@ impl<'a> EffectiveExtendedFormat<'a> {
     }
     #[must_use]
     pub fn protection_source(&self) -> &'a ExtendedFormat {
-        self.source(self.direct.applications.applies_protection())
+        protection_source(
+            self.direct,
+            self.direct.applications.applies_protection(),
+            || self.parent,
+            |xf| (xf.locked, xf.hidden),
+        )
     }
 
     #[must_use]

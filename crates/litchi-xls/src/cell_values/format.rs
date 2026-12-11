@@ -136,11 +136,12 @@ pub(super) fn apply(
                 "cell protection requires a cell XF".into(),
             ));
         }
-        let effective = if attributes & ATTRIBUTE_PROTECTION == 0 {
-            parent_flags(flags >> 4).unwrap_or(payload[4])
-        } else {
-            payload[4]
-        };
+        let effective = crate::number_format::protection_source(
+            payload[4],
+            attributes & ATTRIBUTE_PROTECTION != 0,
+            || parent_flags(flags >> 4),
+            |bits| (bits & 1 != 0, bits & 2 != 0),
+        );
         let locked = change.locked.unwrap_or(effective & 1 != 0);
         let hidden = change.formula_hidden.unwrap_or(effective & 2 != 0);
         let protection = u8::from(locked) | (u8::from(hidden) << 1);
