@@ -25,7 +25,7 @@ const KEYS: [&str; 7] = [
 const STYLES: &[(BorderType, &str)] = &[
     (BorderType::None, "nil"),
     (BorderType::Single, "single"),
-    (BorderType::Thick, "thick"),
+    (BorderType::Thick, "hairline"),
     (BorderType::Double, "double"),
     (BorderType::Dotted, "dotted"),
     (BorderType::Dashed, "dashed"),
@@ -78,11 +78,46 @@ pub(super) fn value(borders: TableBorders, index: usize) -> Option<Value<'static
     Some(Value::Text(Cow::Owned(text)))
 }
 
+/// Convert point and pixel widths only when they are representable in
+/// eighths of a point. The canonical integer spelling is already in eighths.
+fn eighths(s: &str) -> Option<u8> {
+    let (number, factor) = if let Some(v) = s.strip_suffix("pt") {
+        (v, 8.0)
+    } else if let Some(v) = s.strip_suffix("px") {
+        (v, 6.0)
+    } else {
+        return s.parse().ok();
+    };
+    let width = number.parse::<f64>().ok()? * factor;
+    (width.fract() == 0.0 && (0.0..=255.0).contains(&width)).then_some(width as u8)
+}
+
 fn parse(text: &str, key: &'static str) -> Result<BorderStyle> {
+    let compact;
+    let text = if !text.contains(';') && text.split_whitespace().count() > 1 {
+        let mut tokens = text.split_whitespace();
+        let a = tokens.next().unwrap_or_default();
+        let b = tokens.next().unwrap_or_default();
+        let (style, width) = if eighths(a).is_some() { (b, a) } else { (a, b) };
+        let color = tokens.next().unwrap_or_default();
+        if tokens.next().is_some() {
+            return Err(invalid(
+                "DOC border shorthand is width, style and colour",
+                key,
+            ));
+        }
+        compact = format!("{style};{width};{color}");
+        &compact
+    } else {
+        text
+    };
     let mut parts = text.split(';').map(str::trim);
     let style = parts.next().unwrap_or_default();
+    let thick = style.eq_ignore_ascii_case("thick") || style.eq_ignore_ascii_case("medium");
     let border_type = if style.eq_ignore_ascii_case("none") {
         BorderType::None
+    } else if thick || style.eq_ignore_ascii_case("thin") || style.eq_ignore_ascii_case("solid") {
+        BorderType::Single
     } else {
         STYLES
             .iter()
@@ -92,10 +127,9 @@ fn parse(text: &str, key: &'static str) -> Result<BorderStyle> {
     };
     let width = match parts.next().filter(|s| !s.is_empty()) {
         None if border_type == BorderType::None => 0,
+        None if thick => 12,
         None => 4,
-        Some(s) => s
-            .parse::<u8>()
-            .ok()
+        Some(s) => eighths(s)
             .filter(|w| (2..=96).contains(w) || *w == 0 && border_type == BorderType::None)
             .ok_or_else(|| {
                 invalid(
@@ -171,7 +205,7 @@ impl Doc {
         {
             return Ok(None);
         }
-        let mut selections = Vec::new();
+        let mut selections = std::collections::BTreeSet::new();
         let mut non_tables = false;
         let mut select = |node: &Node<'_>| -> Result<()> {
             if !matches!(node.item(), Item::Table(_)) {
@@ -187,7 +221,7 @@ impl Doc {
                     selections.len().saturating_add(1),
                     limits.max_expanded_targets(),
                 )?;
-                selections.push(position);
+                selections.insert(position);
             }
             Ok(())
         };
@@ -220,6 +254,7 @@ impl Doc {
                 "DOC table borders require exclusively table targets",
             ));
         }
+        let mut all = None;
         let mut choices = [None; 6];
         for (name, v) in props.iter() {
             let Some(index) = KEYS.iter().position(|k| name.eq_ignore_ascii_case(k)) else {
@@ -239,14 +274,14 @@ impl Doc {
             })?;
             let border = parse(text, key)?;
             if index == 0 {
-                choices.fill(Some(border));
+                all = Some(border);
             } else {
                 choices[index - 1] = Some(border);
             }
         }
         let operations = selections.len().saturating_mul(props.len());
         limit(LimitKind::Operations, operations, limits.max_operations())?;
-        let [top, left, bottom, right, horizontal, vertical] = choices;
+        let [top, left, bottom, right, horizontal, vertical] = choices.map(|edge| edge.or(all));
         let borders = TableBorders {
             top,
             left,

@@ -820,6 +820,21 @@ fn a_section_before_a_table_preserves_the_body_paragraph_identity() {
         let edited = file
             .set(tail, props! {Key::wire("text")=>"changed"})
             .unwrap();
+        let run = format!("{tail}/r[1]");
+        let formatted = edited
+            .edit(|tx| {
+                tx.set(tail, props! {Key::wire("bold")=>true})?;
+                tx.set(run.as_str(), props! {Key::wire("highlight")=>"yellow"})?;
+                Ok::<_, crate::Error>(())
+            })
+            .unwrap()
+            .into_file();
+        let reopened = open_bytes(formatted.to_bytes().unwrap()).unwrap();
+        assert_eq!(prop(&reopened, &run, "bold").as_deref(), Some("true"));
+        assert_eq!(
+            prop(&reopened, &run, "highlight").as_deref(),
+            Some("yellow")
+        );
         let reopened = open_bytes(edited.to_bytes().unwrap()).unwrap();
         assert_eq!(
             reopened

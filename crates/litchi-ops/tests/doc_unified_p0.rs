@@ -226,6 +226,17 @@ fn run_and_paragraph_formatting_round_trip() {
         assert_eq!(prop(&file, run, "size").as_deref(), Some("18pt"));
         assert_eq!(prop(&file, run, "font").as_deref(), Some("Arial"));
         assert_eq!(prop(&file, run, "color").as_deref(), Some("#FF0000"));
+        let single = file
+            .set(run, props! {litchi_ops::Key::wire("underline")=>"single"})
+            .unwrap();
+        assert_eq!(
+            prop(&reopen(&single), run, "underline").as_deref(),
+            Some("single")
+        );
+        let clear = file
+            .set(run, props! {litchi_ops::Key::wire("underline")=>"none"})
+            .unwrap();
+        assert!(prop(&reopen(&clear), run, "underline").is_none());
         // Neighbours are untouched.
         assert_eq!(prop(&file, "/body/p[2]/r[3]", "size"), None);
         assert_eq!(text(&file, "/body/p[2]/r[3]"), " tail");
@@ -416,6 +427,15 @@ fn direct_outline_and_character_properties_are_atomic_and_keep_sibling_runs() {
             visible.set(run, props.clone()).unwrap().to_bytes().unwrap()
         );
     }
+    assert_eq!(
+        file.set(
+            run,
+            props! {Key::wire("hidden")=>true,Key::wire("vanish")=>false}
+        )
+        .unwrap_err()
+        .code(),
+        Code::InvalidValue
+    );
     let before = file.to_bytes().unwrap();
     for bad in [
         file.set(paragraph, props! {Key::wire("outlineLvl")=>10}),
@@ -434,8 +454,8 @@ fn row_border_defaults_survive_native_reopen_batch_and_transaction() {
     let file = open_bytes(rich_doc()).unwrap();
     let table = "/body/tbl[1]";
     let borders = Props::new()
-        .with(Key::wire("border.all"), "single;8;FF0000;1")
-        .with(Key::wire("border.bottom"), "double;12;356FAC;2");
+        .with(Key::wire("border.bottom"), "double;12;356FAC;2")
+        .with(Key::wire("border.all"), "single;8;FF0000;1");
     let mut command = BatchItem::new("set");
     command.path = Some(table.into());
     command.props = Some(borders.clone());

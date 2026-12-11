@@ -36,7 +36,6 @@ use crate::value::{Base, ColorContext, LengthSpec, Scalar, ValueType};
 enum Format {
     Bold(bool),
     Italic(bool),
-    Underline(bool),
     Size(u16),
     Color(Option<[u8; 3]>),
     Font(String),
@@ -50,14 +49,6 @@ impl Format {
         match self {
             Self::Bold(value) => run.bold().unwrap_or(false) == *value,
             Self::Italic(value) => run.italic().unwrap_or(false) == *value,
-            Self::Underline(enabled) => {
-                run.underline_style()
-                    == if *enabled {
-                        UnderlineStyle::Single
-                    } else {
-                        UnderlineStyle::None
-                    }
-            },
             Self::Size(value) => run.font_size() == Some(*value),
             Self::Color(value) => {
                 run.color().map(|(red, green, blue)| [red, green, blue]) == *value
@@ -79,9 +70,6 @@ impl Format {
             },
             Self::Italic(value) => {
                 edit.set_character_property(target, CharacterProperty::Italic, *value)
-            },
-            Self::Underline(value) => {
-                edit.set_character_property(target, CharacterProperty::Underline, *value)
             },
             Self::Size(value) => edit.set_character_value(target, CharacterValue::Size(*value)),
             Self::Color(value) => edit.set_character_value(target, CharacterValue::Color(*value)),
@@ -126,14 +114,23 @@ impl Assignment {
                     .formats
                     .push(Format::Italic(boolean(value, "italic")?));
             } else if let Some(run_value) = run_formatting(name, value)? {
-                match run_value {
-                    RunValue::Underline(UnderlineStyle::Single) => {
-                        assignment.formats.push(Format::Underline(true))
-                    },
-                    RunValue::Underline(UnderlineStyle::None) => {
-                        assignment.formats.push(Format::Underline(false))
-                    },
-                    other => assignment.run_values.push(other),
+                // Synonyms such as hidden and vanish address one native flag.
+                // Contradictory assignments must fail before any write.
+                if let Some(previous) = assignment
+                    .run_values
+                    .iter()
+                    .find(|v| std::mem::discriminant(*v) == std::mem::discriminant(&run_value))
+                {
+                    if *previous != run_value {
+                        return Err(Error::new(
+                            Code::InvalidValue,
+                            "conflicting assignments to one DOC run property",
+                        )
+                        .with_format(FileFormat::Doc)
+                        .with_property_wire(name.to_owned()));
+                    }
+                } else {
+                    assignment.run_values.push(run_value);
                 }
             } else if name.eq_ignore_ascii_case("outlineLvl") {
                 let level = super::marks_write::int(value, "outlineLvl")?;
@@ -375,7 +372,14 @@ fn run_formatting(key: &str, value: &PropValue<'_>) -> Result<Option<RunValue>> 
     {
         let id = value
             .as_text()
-            .and_then(litchi_doc::formatting::language_id)
+            .and_then(|tag| {
+                litchi_doc::formatting::language_id(tag).or_else(|| {
+                    let hex = tag.strip_prefix("0x")?;
+                    (hex.len() == 4 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+                        .then(|| u16::from_str_radix(hex, 16).ok())
+                        .flatten()
+                })
+            })
             .ok_or_else(|| invalid("the language needs an exact Windows locale name", name))?;
         match name {
             "lang.latin" => RunValue::LatinLanguage(id),
@@ -780,6 +784,22 @@ impl Doc {
             }
             let mut changes = Vec::new();
             for target in &targets {
+                if let (Some(style), Target::Paragraph { position, .. }) = (paragraph_style, target)
+                {
+                    changes.push(NativeFormatting::ParagraphStyle(
+                        self.edit_position(*position)?,
+                        style,
+                    ));
+                }
+                let mut changed_style = paragraph_style.is_some();
+                for format in &assignment.formats {
+                    if let Format::Style(style) = format
+                        && (changed_style || !target.holds(format))
+                    {
+                        changes.push(NativeFormatting::CharacterStyle(target.leaf(self)?, *style));
+                        changed_style = true;
+                    }
+                }
                 if let Some(level) = assignment.outline_level {
                     let Target::Paragraph { position, .. } = target else {
                         return Err(invalid(
@@ -787,11 +807,10 @@ impl Doc {
                             "outlineLvl",
                         ));
                     };
-                    let position = self.edit_position(*position)?;
-                    if let Some(style) = paragraph_style {
-                        changes.push(NativeFormatting::ParagraphStyle(position, style));
-                    }
-                    changes.push(NativeFormatting::OutlineLevel(position, level));
+                    changes.push(NativeFormatting::OutlineLevel(
+                        self.edit_position(*position)?,
+                        level,
+                    ));
                 }
                 for &value in &assignment.run_values {
                     let holds = match target {
@@ -801,7 +820,7 @@ impl Doc {
                         },
                         Target::Run { run, .. } => holds_run_value(run, value),
                     };
-                    if !holds {
+                    if changed_style || !holds {
                         changes.push(NativeFormatting::Run(target.leaf(self)?, value));
                     }
                 }
@@ -809,18 +828,18 @@ impl Doc {
             let mut edit = self.formatted_edit(limits, &changes)?;
             let mut operations = changes.len();
             for target in &targets {
+                let style_changes_formatting = paragraph_style.is_some()
+                    || assignment
+                        .formats
+                        .iter()
+                        .any(|f| matches!(f, Format::Style(_)) && !target.holds(f));
                 for format in &assignment.formats {
-                    if target.holds(format) {
+                    if matches!(format, Format::Style(_))
+                        || !style_changes_formatting && target.holds(format)
+                    {
                         continue;
                     }
                     format.stage(&mut edit, target.leaf(self)?)?;
-                    operations += 1;
-                }
-                if assignment.outline_level.is_none()
-                    && let (Some(istd), Target::Paragraph { position, .. }) =
-                        (paragraph_style, target)
-                {
-                    edit.set_paragraph_style(self.edit_position(*position)?, istd)?;
                     operations += 1;
                 }
                 if let Some(text) = &assignment.text {

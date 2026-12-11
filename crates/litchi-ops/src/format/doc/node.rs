@@ -704,7 +704,10 @@ impl<'a> NodeProps<'a> {
                 use super::parts::{ParagraphKey as K, paragraph_value};
                 let properties = paragraph.properties();
                 match index {
-                    34 => properties.outline_level.map(|v| Value::Int(i64::from(v))),
+                    34 => match properties.style_index {
+                        Some(heading @ 1..=9) => Some(Value::Int(i64::from(heading - 1))),
+                        _ => properties.outline_level.map(|v| Value::Int(i64::from(v))),
+                    },
                     1 => Some(Value::Token(spec::alignment_name(properties.justification))),
                     2 => properties
                         .space_before
