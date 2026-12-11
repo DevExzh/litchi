@@ -710,6 +710,7 @@ struct Inner {
     shared_strings: Arc<Vec<String>>,
     shared_string_properties: Arc<Vec<Option<Box<crate::records::SharedStringProperties>>>>,
     xf_records: Arc<Vec<Vec<u8>>>,
+    normal_xf: StyleIndex,
     sheets: Vec<SheetData>,
     source_policy: SourcePolicyFacts,
     /// Signed sources are read through the private, read-only probe.  The
@@ -1001,6 +1002,7 @@ impl Snapshot {
             external_link_limits,
         )?;
         let source_policy = SourcePolicyFacts::from_workbook(&workbook, &sheets)?;
+        let normal_xf = StyleIndex(workbook.normal_xf());
         let shared_strings = workbook.shared_strings_shared();
         let shared_string_properties =
             retained_shared_string_properties(&workbook, shared_strings.len())?;
@@ -1028,6 +1030,7 @@ impl Snapshot {
                 shared_strings,
                 shared_string_properties,
                 xf_records: Arc::new(xf_records),
+                normal_xf,
                 sheets,
                 source_policy,
                 signed,
@@ -1076,6 +1079,7 @@ impl Snapshot {
                     &source_snapshot.inner.shared_string_properties,
                 ),
                 xf_records: Arc::clone(&source_snapshot.inner.xf_records),
+                normal_xf: source_snapshot.inner.normal_xf,
                 sheets,
                 source_policy,
                 signed: source_snapshot.inner.signed,
@@ -1112,6 +1116,7 @@ impl Snapshot {
                 shared_strings: Arc::clone(&inner.shared_strings),
                 shared_string_properties: Arc::clone(&inner.shared_string_properties),
                 xf_records: Arc::clone(&inner.xf_records),
+                normal_xf: inner.normal_xf,
                 sheets: inner.sheets.clone(),
                 source_policy: inner.source_policy,
                 signed: inner.signed,
@@ -3470,14 +3475,10 @@ impl Edit {
         let current = self.source.inner.sheets[sheet]
             .unique_entry_index(reference)?
             .map(|index| self.source.inner.sheets[sheet].entries[index].cell.style);
-        let base = match current {
-            Some(style) => style,
-            None => match self.source.inner.sheets[sheet].default_styles.at(reference) {
-                Some(style) => style,
-                None => scalar_default_style(&self.source)?,
-            },
-        };
-        let payload = self
+        let assigned =
+            current.or_else(|| self.source.inner.sheets[sheet].default_styles.at(reference));
+        let base = assigned.unwrap_or(self.source.inner.normal_xf);
+        let mut payload = self
             .effective_xf_payload(base)
             .ok_or_else(|| {
                 Error::refused(
@@ -3487,6 +3488,15 @@ impl Edit {
                 )
             })?
             .to_vec();
+        if assigned.is_none() && payload.get(4).is_some_and(|flags| flags & 4 != 0) {
+            // Materialize a cell XF inheriting Normal. Its stored protection
+            // bits must agree with Normal even when XF 15 is a custom format.
+            let flags = (base.get() << 4) | u16::from(payload[4] & 3);
+            payload[4..6].copy_from_slice(&flags.to_le_bytes());
+            *payload
+                .get_mut(9)
+                .ok_or(Error::Eof("Normal XF attributes"))? &= 3;
+        }
         let palette = if change.fill_foreground.is_some() || change.fill_background.is_some() {
             format::workbook_palette(&self.source.inner.workbook_stream)?
         } else {

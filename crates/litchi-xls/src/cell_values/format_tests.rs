@@ -333,3 +333,91 @@ fn missing_style_parent_refuses_an_apparent_protection_noop() {
         ));
     }
 }
+
+#[test]
+fn absent_cell_protection_resolves_normal_row_column_and_cell_xfs() {
+    use crate::writer::book::{Book, Cell, ColumnInfo, RowInfo, Sheet, Styles, Value, Xf, write};
+    for bits in 0u8..4 {
+        let mut styles = Styles::default();
+        let xf = |n: u8| Xf {
+            locked: n & 1 != 0,
+            hidden: n & 2 != 0,
+            ..Xf::default()
+        };
+        styles.style_xfs[0] = xf(bits);
+        styles.cell_xfs = vec![xf(bits ^ 3), xf(bits ^ 1), xf(bits ^ 2)];
+        let mut sheet = Sheet::new("Data");
+        sheet.rows.insert(
+            2,
+            RowInfo {
+                xf: Some(1),
+                ..RowInfo::default()
+            },
+        );
+        sheet.columns.push(ColumnInfo {
+            first: 1,
+            last: 1,
+            xf: Some(2),
+            width: None,
+            hidden: false,
+            outline: 0,
+            collapsed: false,
+        });
+        sheet.cells.push(Cell {
+            row: 2,
+            column: 3,
+            xf: 0,
+            value: Value::Number(3.0),
+            formula: None,
+        });
+        let book = write(&Book {
+            styles,
+            sheets: vec![sheet],
+            ..Book::default()
+        })
+        .unwrap()
+        .package;
+        for (row, col, effective) in [
+            (0, 2, bits),
+            (0, 1, bits ^ 2),
+            (2, 1, bits ^ 1),
+            (2, 3, bits ^ 3),
+        ] {
+            for (mask, unchanged) in [(1, true), (2, true), (1, false), (2, false)] {
+                let expected = if unchanged {
+                    effective
+                } else {
+                    effective ^ mask
+                };
+                let change = FormatChange {
+                    locked: (mask == 1).then_some(expected & 1 != 0),
+                    formula_hidden: (mask == 2).then_some(expected & 2 != 0),
+                    ..Default::default()
+                };
+                let mut edit = book.edit().unwrap();
+                edit.set_cell_format("Data", Reference::new(row, col).unwrap(), &change)
+                    .unwrap();
+                let committed = edit.commit().unwrap();
+                assert_eq!(
+                    committed.diagnostics().changed(),
+                    !unchanged,
+                    "Normal={bits}, {row}/{col}"
+                );
+                if !unchanged {
+                    let package = committed.into_package();
+                    let format = package
+                        .reader_ref()
+                        .unwrap()
+                        .xls_worksheet(0)
+                        .unwrap()
+                        .format_for_cell(row, col)
+                        .unwrap();
+                    assert_eq!(
+                        (format.locked(), format.hidden()),
+                        (expected & 1 != 0, expected & 2 != 0)
+                    );
+                }
+            }
+        }
+    }
+}
