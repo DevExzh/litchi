@@ -812,3 +812,33 @@ fn table_cell_emphasis_is_preserved_or_reported() {
         ));
     }
 }
+
+#[test]
+fn raster_pictures_without_goal_sizes_use_physical_resolution() {
+    let png = "89504e470d0a1a0a0000000d49484452000000600000006008020000006dfae06f000000097048597300000ec400000ec401952b0e1b";
+    let tail = "000000d449444154789cedd0c10dc02010c0b083fd776e274079c2c39e20ca9af986b37d3be0750605838241c1a06050302818140c0a0605838241c1a06050302818140c0a0605838241c1a06050302818140c0a0605838241c1a06050302818140c0a0605838241c1a06050302818140c0a0605838241c1a06050302818140c0a0605838241c1a06050302818140c0a0605838241c1a06050302818140c0a0605838241c1a06050302818140c0a0605838241c1a06050302818140c0a0605838241c1a06050302818140c0a0605838241c1a060503028fc09be01bf58ed50cc0000000049454e44ae426082";
+    for (header, declared) in [(png, true), (&png[..66], false)] {
+        let input = format!(r"{{\rtf1\ansi {{\pict\pngblip\picw96\pich96 {header}{tail}}}}}");
+        let out = convert(input.as_bytes(), F::Docx, &Options::new()).unwrap();
+        let d = reopen(&out.output);
+        let Block::Paragraph(p) = &d.body[0] else {
+            panic!()
+        };
+        let pic = p
+            .inlines
+            .iter()
+            .find_map(|v| {
+                if let Inline::Picture(pic) = v {
+                    Some(pic)
+                } else {
+                    None
+                }
+            })
+            .unwrap();
+        assert!((913700..=914400).contains(&pic.width) && pic.height == pic.width);
+        assert_eq!(
+            out.report.findings_in(Category::Images).next().is_none(),
+            declared
+        );
+    }
+}

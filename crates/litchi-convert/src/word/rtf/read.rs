@@ -275,28 +275,24 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
         } else {
             kind
         };
-        let dim = |goal: Option<i32>, natural: Option<i32>, scale: Option<i32>| {
-            i64::from(goal.or(natural).unwrap_or(1440))
-                .saturating_mul(635)
-                .saturating_mul(i64::from(scale.unwrap_or(100)))
-                / 100
-        };
-        let picture = Picture {
-            image: doc.images.len(),
-            width: dim(pic.goal_width, pic.width, pic.scale_x).max(1),
-            height: dim(pic.goal_height, pic.height, pic.scale_y).max(1),
-            floating: None,
-            description: None,
-            props: p.clone(),
-        };
-        doc.images.push(ImageData {
+        let image = ImageData {
             kind: k,
             bytes: if k == ImageKind::Bmp && !pic.data.starts_with(b"BM") {
                 bridge::bitmap_file(&pic.data)
             } else {
                 pic.data.to_vec()
             },
-        });
+        };
+        let (width, height) = super::picture::extent(pic, &image, rec)?;
+        let picture = Picture {
+            image: doc.images.len(),
+            width,
+            height,
+            floating: None,
+            description: None,
+            props: p.clone(),
+        };
+        doc.images.push(image);
         events.push((at, Event::Inline(Inline::Picture(picture))));
     }
     for (idx, a) in source.annotations().iter().enumerate() {

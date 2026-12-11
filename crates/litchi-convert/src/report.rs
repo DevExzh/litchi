@@ -528,6 +528,11 @@ pub enum Reason {
         /// The producer value.
         value: u32,
     },
+    /// A raster picture lacked a physical resolution.
+    AssumedImageDpi {
+        /// Assumed pixels per inch.
+        dpi: u16,
+    },
     /// A picture was re-encoded because the target cannot hold its encoding.
     Transcoded {
         /// The source encoding.

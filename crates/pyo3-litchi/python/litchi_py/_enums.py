@@ -288,6 +288,7 @@ class ReasonKind(enum.Enum):
     ProducerOptionalValueIgnored = "producer_optional_value_ignored"
     CommentAuthorNormalized = "comment_author_normalized"
     Transcoded = "transcoded"
+    AssumedImageDpi = "assumed_image_dpi"
     ImageConversionFailed = "image_conversion_failed"
     ImageDroppedByPolicy = "image_dropped_by_policy"
     EquationConversionFailed = "equation_conversion_failed"
