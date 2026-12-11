@@ -1617,10 +1617,8 @@ impl Slide {
     pub fn scene_with_max_patch_bytes(&self, maximum: usize) -> Result<crate::shape::owned::Scene> {
         let maximum = maximum.min(self.snapshot.max_output_bytes);
         self.package.check()?;
-        crate::source_limits::validate_xml_limits(
-            self.snapshot.xml.as_bytes(),
-            self.package.owner.limits,
-        )?;
+        // The only constructor acquired this immutable image via read_snapshot,
+        // which admits physical XML on capture or overlay publication.
         if let SourcePayload::Original(data) = &self.snapshot.xml {
             let part =
                 super::SourcePart::from_binding(&self.snapshot.closure.slide.slide, data.clone())?;
