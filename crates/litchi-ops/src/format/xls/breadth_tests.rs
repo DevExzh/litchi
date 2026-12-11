@@ -323,7 +323,7 @@ fn cell_protection_round_trips_through_the_facade() {
     assert_eq!(transaction.file().to_bytes().unwrap(), saved);
     let mut item = crate::BatchItem::new("set");
     item.path = Some(target.into());
-    item.props = Some(protection());
+    item.props = Some(crate::Props::from_props(protection()).unwrap());
     let batch = source.batch([item], crate::BatchMode::Atomic).unwrap();
     assert_eq!(batch.file().to_bytes().unwrap(), saved);
     let reopened = open_bytes(saved.clone()).unwrap();
