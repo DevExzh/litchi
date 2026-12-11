@@ -22,14 +22,6 @@ pub(in crate::slide) fn read(
     let pkg = package(input, Kind::Presentation, rec.options())?;
     let content = document(pkg.content_xml(), FORMAT)?;
     let common = pkg.styles_xml().map(|s| document(s, FORMAT)).transpose()?;
-    audit::input(
-        &common
-            .iter()
-            .chain([&content])
-            .map(|d| &d.xml)
-            .collect::<Vec<_>>(),
-        rec,
-    )?;
     let styles = Styles::new(common.iter().chain([&content]));
     let mut reader = Reader {
         target,

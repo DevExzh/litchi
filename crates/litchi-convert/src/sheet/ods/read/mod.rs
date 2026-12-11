@@ -364,6 +364,7 @@ pub(in crate::sheet) fn read_for_target(
             _ => continue,
         };
         rec.dropped(cat, Location::Document, Reason::NotYetSupported)?;
+        n.reported();
     }
     for path in pkg.files().map_err(|e| Error::read(FORMAT, e))? {
         if path.ends_with("/content.xml")

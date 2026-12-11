@@ -842,3 +842,17 @@ fn dashed_table_borders_keep_their_line_pattern() {
         })
     ));
 }
+
+#[test]
+fn looking_up_a_drawing_switch_does_not_consume_unsupported_values() {
+    let input = odp(
+        "",
+        r#"<draw:rect draw:display="printer" svg:width="1cm" svg:height="1cm"/>"#,
+    );
+    let (_, report) = deck_of(&input);
+    assert!(
+        report
+            .findings_in(crate::Category::Shapes)
+            .any(|v| format!("{:?}", v.reason).contains("}display"))
+    );
+}

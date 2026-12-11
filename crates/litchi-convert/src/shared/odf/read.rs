@@ -119,8 +119,25 @@ pub(crate) struct Styles<'a> {
 impl<'a> Styles<'a> {
     pub(crate) fn new(docs: impl IntoIterator<Item = &'a Document<'a>>) -> Self {
         let mut named = HashMap::new();
+        let mut references = std::collections::HashSet::new();
+        let mut automatic = Vec::new();
         for doc in docs {
             for n in doc.descendants().filter(Node::is_element) {
+                for a in n.attributes() {
+                    if a.name().ends_with("-name") {
+                        references.insert(a.value());
+                    } else if a.name().ends_with("-names") {
+                        references.extend(a.value().split_whitespace());
+                    }
+                }
+                if n.has_tag_name((STYLENS, "style"))
+                    && n.parent().is_some_and(|p| {
+                        p.has_tag_name((litchi_odf_common::namespace::OFFICENS, "automatic-styles"))
+                    })
+                    && let Some(name) = n.raw.attribute((STYLENS, "name"))
+                {
+                    automatic.push((name, n));
+                }
                 if n.has_tag_name((STYLENS, "style")) || n.has_tag_name((STYLENS, "default-style"))
                 {
                     if let Some(family) = n.raw.attribute((STYLENS, "family")) {
@@ -135,6 +152,11 @@ impl<'a> Styles<'a> {
                 }) {
                     named.insert((n.tag_name().name(), name), n);
                 }
+            }
+        }
+        for (name, node) in automatic {
+            if !references.contains(name) {
+                node.unused_automatic();
             }
         }
         Self {

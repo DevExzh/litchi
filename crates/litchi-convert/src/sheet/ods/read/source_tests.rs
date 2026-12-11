@@ -718,3 +718,41 @@ fn print_area_titles_and_excluded_sheets_have_distinct_dispositions() {
     );
     assert!(report.findings_in(Category::PrintSettings).next().is_some());
 }
+
+#[test]
+fn unconsumed_markup_is_reported_in_every_package_part_in_both_families() {
+    use crate::shared::odf::package::{self, StylesXml};
+    let extra = r#" xmlns:extra="urn:extra" extra:visible="0""#;
+    for (kind, target) in [
+        (Kind::Spreadsheet, FileFormat::Xlsx),
+        (Kind::Presentation, FileFormat::Pptx),
+    ] {
+        let options = Options::new();
+        for part in ["content.xml", "styles.xml", "settings.xml", "meta.xml"] {
+            let input=package::write(kind,&options,|p|{
+                let content=package::content_xml(kind,"","",match target {
+                    FileFormat::Xlsx=>r#"<table:table table:name="S"/>"#,
+                    _=>r#"<draw:page draw:name="Slide"/>"#
+                });
+                let styles=StylesXml::default().to_xml();
+                for (path,mut xml) in [("content.xml",content),("styles.xml",styles),("settings.xml",r#"<office:document-settings xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"><office:settings/></office:document-settings>"#.into()),("meta.xml",r#"<office:document-meta xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"><office:meta/></office:document-meta>"#.into())] {
+                    if path==part {let root=xml.find("<office:document-").unwrap();let pos=root+xml[root..].find([' ','>']).unwrap();xml.insert_str(pos,extra);}
+                    p.add_xml(path,xml.as_bytes())?;
+                }
+                Ok(())
+            }).unwrap();
+            let report = convert(&input, target, &options).unwrap().report;
+            assert!(
+                report.findings().iter().any(|f| {
+                    let detail = format!("{:?}", f.reason);
+                    detail.contains(part) && detail.contains("{urn:extra}visible")
+                }),
+                "{part}"
+            );
+            assert!(matches!(
+                convert(&input, target, &Options::new().on_loss(crate::OnLoss::Fail)),
+                Err(Error::LossRefused { .. })
+            ));
+        }
+    }
+}

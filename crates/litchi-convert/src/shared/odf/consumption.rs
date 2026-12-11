@@ -10,6 +10,8 @@ pub(crate) struct Document<'input> {
     pub(crate) xml: Xml<'input>,
     starts: Vec<u32>,
     bits: Vec<Cell<u64>>,
+    discarded: std::cell::RefCell<std::collections::HashSet<roxmltree::NodeId>>,
+    unused_automatic: std::cell::RefCell<std::collections::HashSet<roxmltree::NodeId>>,
 }
 
 impl<'input> Document<'input> {
@@ -26,6 +28,8 @@ impl<'input> Document<'input> {
             .collect();
         Self {
             xml,
+            unused_automatic: Default::default(),
+            discarded: Default::default(),
             starts,
             bits: vec![Cell::new(0); count.div_ceil(64)],
         }
@@ -40,43 +44,101 @@ impl<'input> Document<'input> {
         self.xml.descendants().map(|raw| Node { raw, doc: self })
     }
 
-    pub(crate) fn finish(
-        &self,
+    pub(crate) fn finish<'a>(
+        &'a self,
         part: &'static str,
         format: FileFormat,
         rec: &mut Recorder<'_>,
     ) -> Result<()> {
+        // Preserve source order and aggregate equal expanded names. Neither
+        // the source size nor repetitions can grow the diagnostic index past
+        // the caller's retention limit.
+        let mut index = std::collections::HashMap::new();
+        let mut pending: Vec<(Field<'_>, u64)> = Vec::new();
+        let capacity = rec.options().limits.max_findings.min(4096);
+        let unused = self.unused_automatic.borrow();
+        let discarded = self.discarded.borrow();
+        let mut skip_until = 0;
         for n in self.xml.descendants().filter(XmlNode::is_element) {
-            let report = |rec: &mut Recorder<'_>, attr: Option<roxmltree::Attribute<'_, '_>>| {
-                let name = |ns: Option<&str>, local: &str| {
-                    // Keep diagnostics bounded even for very long extension namespace URIs.
-                    let q: String = ns.unwrap_or("").chars().take(160).collect();
-                    format!("{{{q}}}{}", local.chars().take(160).collect::<String>())
-                };
-                rec.dropped(
-                    category(n, part, format),
-                    Location::Document,
-                    Reason::UnmappedOdf {
-                        part,
-                        element: name(n.tag_name().namespace(), n.tag_name().name()),
-                        attribute: attr.map(|a| name(a.namespace(), a.name())),
-                    },
-                )
-            };
+            if n.id().get() < skip_until {
+                continue;
+            }
+            if unused.contains(&n.id()) || discarded.contains(&n.id()) {
+                let (bits, mask) = self.bit(n, 0);
+                if bits.get() & mask == 0 || discarded.contains(&n.id()) {
+                    if let Some(last) = n.descendants().next_back() {
+                        skip_until = last.id().get() + 1;
+                    }
+                    continue;
+                }
+            }
             let consumed = |field| {
                 let (bits, mask) = self.bit(n, field);
                 bits.get() & mask != 0
             };
+            let mut cat = None;
+            let mut miss = |attr: Option<Name<'a>>| -> Result<()> {
+                let field = Field {
+                    category: *cat.get_or_insert_with(|| category(n, part, format)),
+                    element: (n.tag_name().namespace(), n.tag_name().name()),
+                    attribute: attr,
+                };
+                if let Some(&slot) = index.get(&field) {
+                    let entry: &mut (Field<'_>, u64) = &mut pending[slot];
+                    entry.1 += 1;
+                } else if rec.options().on_loss == crate::OnLoss::Fail || pending.len() >= capacity
+                {
+                    field.report(part, 1, rec)?;
+                } else {
+                    index.insert(field, pending.len());
+                    pending.push((field, 1));
+                }
+                Ok(())
+            };
             if !consumed(0) && !structural(n, part) {
-                report(rec, None)?;
+                miss(None)?;
             }
             for (i, a) in n.attributes().enumerate() {
-                if !consumed(i + 1) && !irrelevant(n, a, part) {
-                    report(rec, Some(a))?;
+                if !(consumed(i + 1) && super::consumption_values::mapped(a))
+                    && !irrelevant(n, a, part)
+                {
+                    miss(Some((a.namespace(), a.name())))?;
                 }
             }
         }
+        for (field, occurrences) in pending {
+            field.report(part, occurrences, rec)?;
+        }
         Ok(())
+    }
+}
+
+type Name<'a> = (Option<&'a str>, &'a str);
+
+#[derive(Clone, Copy, Eq, PartialEq, Hash)]
+struct Field<'a> {
+    category: Category,
+    element: Name<'a>,
+    attribute: Option<Name<'a>>,
+}
+
+impl Field<'_> {
+    fn report(self, part: &'static str, occurrences: u64, rec: &mut Recorder<'_>) -> Result<()> {
+        let name = |(ns, local): Name<'_>| {
+            // Names in diagnostics are bounded independently of the XML allowance.
+            let uri = ns.unwrap_or("").chars().take(160).collect::<String>();
+            format!("{{{uri}}}{}", local.chars().take(160).collect::<String>())
+        };
+        rec.dropped(
+            self.category,
+            Location::Document,
+            Reason::UnmappedOdf {
+                part,
+                element: name(self.element),
+                attribute: self.attribute.map(name),
+                occurrences,
+            },
+        )
     }
 }
 
@@ -106,6 +168,13 @@ impl<'a, 'input> Node<'a, 'input> {
     pub(crate) fn consumed(self) -> Self {
         self.mark(0);
         self
+    }
+    pub(crate) fn unused_automatic(self) {
+        self.doc.unused_automatic.borrow_mut().insert(self.raw.id());
+    }
+    /// An existing typed finding covers this entire discarded object.
+    pub(crate) fn reported(self) {
+        self.doc.discarded.borrow_mut().insert(self.raw.id());
     }
     fn wrap(self, raw: XmlNode<'a, 'input>) -> Self {
         Self { raw, doc: self.doc }
