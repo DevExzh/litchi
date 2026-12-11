@@ -68,11 +68,33 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "compound_workbook"
+path = "fuzz_targets/compound_workbook.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "odf_grid_limits"
+path = "fuzz_targets/odf_grid_limits.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rtf_group_limits"
+path = "fuzz_targets/rtf_group_limits.rs"
+test = false
+doc = false
+bench = false
+
 [dependencies]
+litchi-core = { path = "../../litchi-core" }
 soapberry-zip = { path = "../../soapberry-zip" }
 libfuzzer-sys = "0.4.13"
 litchi = { path = "..", default-features = false, features = ["office", "markdown", "eval"] }
-litchi-convert = { path = "../../litchi-convert", features = ["word", "sheet", "slide", "odt", "rtf"] }
+litchi-convert = { path = "../../litchi-convert", features = ["word", "sheet", "slide", "odt", "ods", "rtf"] }
 
 [profile.release]
 debug = 1
