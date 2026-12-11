@@ -315,8 +315,10 @@ pub(super) fn crop(
             .checked_attributes()
             .find_map(|a| a.ok().filter(|a| a.key.as_ref() == *key))
         {
-            let s = std::str::from_utf8(&value.value)
+            let decoded = value
+                .decoded_and_normalized_value(quick_xml::XmlVersion::Explicit1_0, tag.decoder())
                 .map_err(|_| invalid("invalid crop percentage"))?;
+            let s = decoded.trim();
             effective[i] = if let Some(s) = s.strip_suffix('%') {
                 let n = s
                     .parse::<f64>()

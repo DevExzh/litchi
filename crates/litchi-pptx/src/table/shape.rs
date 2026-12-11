@@ -1492,7 +1492,16 @@ impl<'a> Cell<'a> {
                 for attribute in start.checked_attributes() {
                     let attribute = attribute.map_err(|_| invalid("malformed table cell XML"))?;
                     if attribute.key.as_ref() == name {
-                        return Ok(Some(attribute.value.into_owned()));
+                        return Ok(Some(
+                            attribute
+                                .decoded_and_normalized_value(
+                                    XmlVersion::Explicit1_0,
+                                    start.decoder(),
+                                )
+                                .map_err(|_| invalid("invalid cell property attribute"))?
+                                .into_owned()
+                                .into_bytes(),
+                        ));
                     }
                 }
                 Ok(None)
@@ -1622,7 +1631,10 @@ impl<'a> Cell<'a> {
                 for attribute in start.checked_attributes() {
                     let attribute = attribute.map_err(|_| invalid("malformed table cell XML"))?;
                     if attribute.key.as_ref() == b"val" {
-                        return parse_rgb(&attribute.value).map(Some);
+                        let decoded = attribute
+                            .decoded_and_normalized_value(XmlVersion::Explicit1_0, start.decoder())
+                            .map_err(|_| invalid("invalid cell color attribute"))?;
+                        return parse_rgb(decoded.as_bytes()).map(Some);
                     }
                 }
                 return Err(invalid("table cell colour has no value"));

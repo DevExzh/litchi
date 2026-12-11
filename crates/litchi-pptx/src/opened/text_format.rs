@@ -1286,10 +1286,17 @@ fn attributes_match(tag: &[u8], changes: &[(&[u8], Option<&[u8]>)]) -> Result<bo
         return Err(invalid("missing property element"));
     };
     for (name, value) in changes {
-        let old = tag
-            .try_get_attribute(*name)
-            .map_err(|_| invalid("invalid property attribute"))?;
-        if old.as_ref().map(|v| v.value.as_ref()) != *value {
+        let old =
+            litchi_ooxml_common::xml::unqualified_attribute_value(&tag, name, reader.decoder())?;
+        // Replacements are already escaped for insertion in a double-quoted attribute.
+        let requested = value
+            .map(|v| {
+                let text =
+                    std::str::from_utf8(v).map_err(|_| invalid("invalid property attribute"))?;
+                quick_xml::escape::unescape(text).map_err(|_| invalid("invalid property reference"))
+            })
+            .transpose()?;
+        if old.as_deref() != requested.as_deref() {
             return Ok(false);
         }
     }
@@ -2282,9 +2289,11 @@ fn rewrite_sppr(
     )?;
     if let Some(preset) = properties.geometry {
         let current = child(shape, &sppr_kids, b"prstGeom")
-            .and_then(|geometry| preset_token(&shape[geometry.span.start..geometry.open_end]));
+            .map(|geometry| element_attribute(&shape[geometry.span.clone()], b"prst"))
+            .transpose()?
+            .flatten();
         let custom = child(shape, &sppr_kids, b"custGeom").is_some();
-        if custom || current.as_deref() != Some(preset.token().as_bytes()) {
+        if custom || current.as_deref() != Some(preset.token()) {
             let name = qualified(prefix, "prstGeom");
             let list = qualified(prefix, "avLst");
             let mut bytes = Vec::with_capacity(48 + preset.token().len());
@@ -2330,21 +2339,6 @@ fn rewrite_sppr(
         splices.replace(sppr.span.clone(), rewritten);
     }
     Ok(())
-}
-
-/// The `prst` attribute of an `a:prstGeom` start tag.
-fn preset_token(tag: &[u8]) -> Option<Vec<u8>> {
-    let mut reader = Reader::from_reader(tag);
-    let Ok(Event::Start(start) | Event::Empty(start)) = reader.read_event() else {
-        return None;
-    };
-    for attribute in start.checked_attributes() {
-        let attribute = attribute.ok()?;
-        if attribute.key.as_ref() == b"prst" {
-            return Some(attribute.value.into_owned());
-        }
-    }
-    None
 }
 
 /// Rewrite a `p:sp` element for a shape, paragraph or run target.
@@ -2636,20 +2630,14 @@ fn check_cell_target(cell: &[u8], borders: bool) -> Result<()> {
     else {
         return Err(invalid("missing table cell"));
     };
-    for attr in tag.checked_attributes() {
-        let attr = attr.map_err(|_| invalid("invalid table cell attribute"))?;
-        let covered = matches!(attr.key.as_ref(), b"hMerge" | b"vMerge")
-            && matches!(attr.value.as_ref(), b"1" | b"true");
-        let spans = borders
-            && matches!(attr.key.as_ref(), b"gridSpan" | b"rowSpan")
-            && attr.value.as_ref() != b"1";
-        if covered || spans {
-            return Err(Error::refused(
-                litchi_core::edit::RefusalKind::UnsupportedTarget,
-                "set_text_properties",
-                "covered cell content and borders of merged cells cannot be edited individually",
-            ));
-        }
+    let merge = crate::table::Merge::read(&tag)?;
+    if merge.h_merge || merge.v_merge || (borders && (merge.grid_span != 1 || merge.row_span != 1))
+    {
+        return Err(Error::refused(
+            litchi_core::edit::RefusalKind::UnsupportedTarget,
+            "set_text_properties",
+            "covered cell content and borders of merged cells cannot be edited individually",
+        ));
     }
     Ok(())
 }
@@ -2941,6 +2929,23 @@ mod property_rewrite_tests {
         assert_eq!(
             error.refusal().unwrap().kind(),
             litchi_core::edit::RefusalKind::UnsupportedTarget
+        );
+    }
+
+    #[test]
+    fn cell_admission_decodes_merge_flags_and_normalizes_spans() {
+        for cell in [
+            br#"<a:tc hMerge="&#49;"/>"#.as_slice(),
+            br#"<a:tc vMerge=" tr&#117;e "/>"#,
+        ] {
+            let error = super::check_cell_target(cell, true).unwrap_err();
+            assert_eq!(
+                error.refusal().unwrap().kind(),
+                litchi_core::edit::RefusalKind::UnsupportedTarget
+            );
+        }
+        assert!(
+            super::check_cell_target(br#"<a:tc gridSpan=" +0&#49; " rowSpan="01"/>"#, true).is_ok()
         );
     }
 

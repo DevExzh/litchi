@@ -209,23 +209,6 @@ impl Grid {
     }
 }
 
-/// A non-negative integer attribute of a raw start tag; `default` when
-/// absent.
-fn number_attribute(tag: &[u8], name: &[u8], default: u32) -> Result<u32> {
-    match attribute_value(tag, name) {
-        None => Ok(default),
-        Some(value) => std::str::from_utf8(&tag[value])
-            .ok()
-            .and_then(|value| value.trim().parse::<u32>().ok())
-            .ok_or_else(|| invalid("a cell span is not a non-negative integer")),
-    }
-}
-
-/// A boolean attribute of a raw start tag (`1`/`true`).
-fn flag_attribute(tag: &[u8], name: &[u8]) -> bool {
-    attribute_value(tag, name).is_some_and(|value| matches!(&tag[value], b"1" | b"true"))
-}
-
 /// Rewrite a raw start tag, setting (`Some`) or removing (`None`) unprefixed
 /// attributes; every other attribute keeps its bytes, and set attributes
 /// that were absent are appended.
@@ -488,14 +471,14 @@ fn read_grid_with_fragment_fallback(
                         });
                     },
                     GridNode::Cell => {
-                        let raw = &xml[tag.clone()];
+                        let merge = super::Merge::read(element)?;
                         let cell = CellInfo {
                             span: tag.clone(),
                             tag: tag.clone(),
-                            grid_span: number_attribute(raw, b"gridSpan", 1)?,
-                            row_span: number_attribute(raw, b"rowSpan", 1)?,
-                            h_merge: flag_attribute(raw, b"hMerge"),
-                            v_merge: flag_attribute(raw, b"vMerge"),
+                            grid_span: merge.grid_span,
+                            row_span: merge.row_span,
+                            h_merge: merge.h_merge,
+                            v_merge: merge.v_merge,
                         };
                         if let Some(row) = grid.rows.last_mut() {
                             row.cells.push(cell);

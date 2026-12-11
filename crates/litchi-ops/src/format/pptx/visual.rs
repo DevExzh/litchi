@@ -145,12 +145,16 @@ pub(super) fn cell_merge(xml: &[u8]) -> Result<[Option<i64>; 4]> {
     };
     let span = |key| -> Result<Option<i64>> {
         Ok(attr(&tag, key)?
-            .and_then(|v| v.parse::<u32>().ok())
+            .and_then(|v| v.trim().parse::<u32>().ok())
             .filter(|v| *v > 1)
             .map(i64::from))
     };
     let merged = |key| -> Result<Option<i64>> {
-        Ok(matches!(attr(&tag, key)?.as_deref(), Some("1" | "true")).then_some(1))
+        Ok(matches!(
+            attr(&tag, key)?.as_deref().map(str::trim),
+            Some("1" | "true")
+        )
+        .then_some(1))
     };
     Ok([
         span(b"gridSpan")?,

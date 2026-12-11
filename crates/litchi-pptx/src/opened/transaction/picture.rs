@@ -406,6 +406,9 @@ impl Edit {
             ));
         }
         let target = scene.shape(key)?;
+        if target.name() == Some(name) {
+            return Ok(false);
+        }
         let span = target.common().span()?.range(xml.len())?;
         let tag = first_start_tag(&xml[span.clone()], b"cNvPr")?
             .ok_or_else(|| invalid("the shape has no p:cNvPr"))?;
