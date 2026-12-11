@@ -84,10 +84,7 @@ done
 wheels="$GATE_RESULTS/wheel" env="$TMPDIR/python-typecheck"
 rm -rf "$wheels" "$env"
 "$tools/bin/maturin" build --manifest-path crates/pyo3-litchi/Cargo.toml --out "$wheels"
-"$tools/bin/python" -m venv "$env"
-purelib() { "$1" -c "import sysconfig; print(sysconfig.get_paths()[\"purelib\"])"; }
-purelib "$tools/bin/python" > "$(purelib "$env/bin/python")/gate-tools.pth"
-"$env/bin/python" -m pip install -q --no-index --no-deps "$wheels"/*.whl
+bash tools/gate/install_typecheck_wheel.sh "$tools" "$env" "$wheels"/*.whl
 export PATH="$env/bin:$PATH" VIRTUAL_ENV="$env"
 (cd crates/pyo3-litchi && python -m mypy && python -m pyright && python -m mypy.stubtest litchi_py --allowlist stubtest-allowlist.txt --mypy-config-file pyproject.toml)
 python crates/pyo3-litchi/scripts/generate_vocabulary.py --check

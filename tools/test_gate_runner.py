@@ -4,8 +4,10 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "tools/gate/run_gate.sh"
@@ -49,6 +51,42 @@ class GateRunnerTests(unittest.TestCase):
     def test_runner_needs_no_login_environment(self) -> None:
         # A systemd scope may start with no HOME and a minimal PATH.
         self.assertEqual(len(list_rows(env={})), 54)
+
+    def test_typecheck_installs_fresh_wheel_with_same_version_as_tools(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            tools, env = root / "tools", root / "typecheck"
+            subprocess.run([sys.executable, "-m", "venv", "--without-pip", tools], check=True)
+            tools_site = Path(subprocess.check_output(
+                [tools / "bin/python", "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
+                text=True,
+            ).strip())
+            dist_info = "litchi_py-1.0.dist-info"
+            files = {
+                "litchi_py/__init__.py": "",
+                "litchi_py/_native.py": 'build = "fresh"\n',
+                f"{dist_info}/METADATA": "Metadata-Version: 2.1\nName: litchi-py\nVersion: 1.0\n",
+                f"{dist_info}/WHEEL": "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+            }
+            record = f"{dist_info}/RECORD"
+            files[record] = "".join(f"{name},,\n" for name in [*files, record])
+            wheel = root / "litchi_py-1.0-py3-none-any.whl"
+            with zipfile.ZipFile(wheel, "w") as archive:
+                for name, data in files.items():
+                    archive.writestr(name, data)
+                archive.extractall(tools_site)
+            (tools_site / "litchi_py/_native.py").write_text('build = "stale"\n')
+            (tools_site / "shared_tool.py").touch()
+
+            subprocess.run(
+                ["bash", RUNNER.with_name("install_typecheck_wheel.sh"), tools, env, wheel],
+                check=True,
+            )
+            output = subprocess.check_output(
+                [env / "bin/python", "-c", "import shared_tool; from litchi_py import _native; print(_native.build)"],
+                text=True,
+            )
+            self.assertEqual(output.strip(), "fresh")
 
     def test_every_fuzz_workspace_has_a_tracked_lock(self) -> None:
         tracked = set(
