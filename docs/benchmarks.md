@@ -128,3 +128,9 @@ commit for each set batch.
 The benchmark code is intentionally small and uses no corpus captures or
 generated binaries. Criterion's normal report output remains under `target/`
 and is not part of the repository.
+
+
+For a paired profile CSV, run `python3 tools/check_profile_pairs.py paired.csv`.
+Each file and operation must have matching status and output length, median CPU
+within 3%, and peak RSS within 5%. Use the same pinned core and interleave at
+least 21 base and candidate measurements for each row under review.
