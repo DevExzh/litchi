@@ -1430,3 +1430,30 @@ fn aliased_border_modifier_is_resolved_from_the_slide() -> Result<()> {
     assert!(!contains(&after.unwrap(), "q:shade"));
     Ok(())
 }
+
+#[test]
+fn equivalent_grid_cell_insets_and_flat_paint_preserve_source() -> Result<()> {
+    let xml = String::from_utf8(slide_xml(&deck()?)?).unwrap().replacen(
+        "<a:tcPr/>",
+        r#"<a:tcPr marL="&#49;in"><a:solidFill><a:srgbClr val="aabbcc"/></a:solidFill></a:tcPr>"#,
+        1,
+    );
+    let target = TextTarget::Cell {
+        shape: at(1),
+        row: at(0),
+        column: at(0),
+    };
+    let props = TextProperties::default()
+        .with_cell_margin(super::CellMargin::Left, Some(914400))
+        .with_fill(Some(CellFill::Rgb(Rgb([0xaa, 0xbb, 0xcc]))));
+    let edit = TextAssignment::new(target, props);
+    let (after, changed) = super::text_format::stage_text_properties_with_limits(
+        xml.as_bytes(),
+        &[edit],
+        4096,
+        1 << 22,
+        Default::default(),
+    )?;
+    assert_eq!((after, changed), (None, 0));
+    Ok(())
+}

@@ -1447,6 +1447,45 @@ fn rgb_element(prefix: &[u8], name: &str, color: Rgb) -> Vec<u8> {
 }
 
 /// The fill markup of a table cell.
+/// Only a simple local paint is equivalent to a requested flat fill.
+fn same_cell_fill(xml: &[u8], tcpr: Option<&Node>, requested: Option<CellFill>) -> Result<bool> {
+    let Some(tcpr) = tcpr else {
+        return Ok(requested.is_none());
+    };
+    let children_of_props = children(xml, tcpr)?;
+    let mut paints = children_of_props
+        .iter()
+        .filter(|n| tcpr_rank(n.local(xml)) == 7);
+    let Some(paint) = paints.next() else {
+        return Ok(requested.is_none());
+    };
+    if paints.next().is_some() {
+        return Ok(false);
+    }
+    if paint.local(xml) == b"noFill" {
+        return Ok(requested == Some(CellFill::None));
+    }
+    if paint.local(xml) != b"solidFill" {
+        return Ok(false);
+    }
+    let colors = children(xml, paint)?;
+    let [color] = colors.as_slice() else {
+        return Ok(false);
+    };
+    if !children(xml, color)?.is_empty() {
+        return Ok(false);
+    }
+    let value = element_attribute(&xml[color.span.clone()], b"val")?;
+    let Some(value) = value else { return Ok(false) };
+    Ok(match (color.local(xml), requested) {
+        (b"srgbClr", Some(CellFill::Rgb(rgb))) => {
+            crate::table::shape::parse_rgb(value.as_bytes()).ok() == Some(rgb.0)
+        },
+        (b"schemeClr", Some(CellFill::Scheme(scheme))) => value.trim() == scheme.token(),
+        _ => false,
+    })
+}
+
 fn cell_fill(prefix: &[u8], fill: CellFill) -> Vec<u8> {
     match fill {
         CellFill::Rgb(color) => srgb_fill(prefix, color),
@@ -2697,7 +2736,9 @@ fn rewrite_scoped_cell(
                 });
             }
         }
-        if let Some(fill) = properties.fill {
+        if let Some(fill) = properties.fill
+            && !same_cell_fill(cell, tcpr, fill)?
+        {
             changes.push(ChildChange {
                 rank: 7,
                 bytes: fill.map(|fill| cell_fill(prefix, fill)),
@@ -2710,7 +2751,14 @@ fn rewrite_scoped_cell(
             .collect();
         let mut attributes: Vec<(&[u8], Option<&[u8]>)> = Vec::new();
         for (index, margin) in CellMargin::ALL.into_iter().enumerate() {
-            if properties.margins[index].is_some() {
+            if let Some(requested) = properties.margins[index] {
+                if let (Some(tcpr), Some(emu)) = (tcpr, requested)
+                    && let Some(old) =
+                        element_attribute(&cell[tcpr.span.clone()], margin.attribute())?
+                    && litchi_drawingml::coordinate::Coordinate::parse_emu(&old).ok() == Some(emu)
+                {
+                    continue;
+                }
                 attributes.push((
                     margin.attribute(),
                     margins[index].as_deref().map(str::as_bytes),

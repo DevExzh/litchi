@@ -1640,7 +1640,7 @@ pub(super) fn grid_coordinate(value: &str) -> Result<i64> {
         .ok_or_else(|| invalid("invalid DrawingML grid coordinate"))
 }
 
-pub(super) fn parse_rgb(value: &[u8]) -> Result<[u8; 3]> {
+pub(crate) fn parse_rgb(value: &[u8]) -> Result<[u8; 3]> {
     let value = value.trim_ascii();
     if value.len() != 6 {
         return Err(invalid("table cell colour is not six hexadecimal digits"));
