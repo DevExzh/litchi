@@ -159,7 +159,7 @@ impl SectionValue {
                 match start {
                     // Word 97 readers use the two-byte operand.
                     Some(value @ 0..=32_766) => {
-                        encoded.push((SPRM_S_PGN_START97, word(value as u16)))
+                        encoded.push((SPRM_S_PGN_START97, value.to_le_bytes()[..2].to_vec()))
                     },
                     Some(value @ 32_767..=2_147_483_646) => {
                         encoded.push((SPRM_S_PGN_START, value.to_le_bytes().to_vec()))
@@ -1121,7 +1121,8 @@ fn encoded_section_values(before: &[u8], values: &[SectionValue]) -> Result<Opti
     }
     // Omitted flags and the page-number format all have a zero default.
     // Keep the original representation when assigning that default.
-    let stored = crate::sprm::Grpprl::parse(before).map_err(|_| invalid("malformed SEPX"))?;
+    let stored =
+        crate::sprm::Grpprl::parse(before).map_err(|_framing| invalid("malformed SEPX"))?;
     encoded.retain(|(op, operand)| {
         !matches!(
             *op,
@@ -1181,7 +1182,7 @@ fn section_page_start(grpprl: &[u8]) -> Result<Option<u32>> {
     let mut restart = false;
     let mut start = 0;
     for sprm in crate::sprm::Grpprl::parse(grpprl)
-        .map_err(|_| invalid("malformed SEPX"))?
+        .map_err(|_framing| invalid("malformed SEPX"))?
         .iter()
     {
         match sprm.opcode {
