@@ -1714,11 +1714,31 @@ pub(crate) fn stage_shape_texts_with_limits(
         super::MAX_SHAPE_TEXT_REPLACEMENTS,
         max_text_bytes,
         shape_limits,
-        None,
     )
 }
 
 pub(super) fn stage_shape_texts_admitted_with_limits(
+    xml: &[u8],
+    replacements: &[super::ShapeTextReplacement<'_>],
+    max_text_bytes: usize,
+    max_output_bytes: usize,
+    selection_limit: usize,
+    aggregate_text_limit: usize,
+    shape_limits: crate::shape::Limits,
+) -> Result<(Option<Vec<u8>>, usize)> {
+    stage_text_and_slot(
+        xml,
+        replacements,
+        max_text_bytes,
+        max_output_bytes,
+        selection_limit,
+        aggregate_text_limit,
+        shape_limits,
+        None,
+    )
+}
+
+fn stage_text_and_slot(
     xml: &[u8],
     replacements: &[super::ShapeTextReplacement<'_>],
     max_text_bytes: usize,

@@ -4,7 +4,7 @@ use super::*;
 use std::sync::{Arc, Mutex, Weak};
 
 #[derive(Clone)]
-pub(in crate::opened) struct Slot {
+pub(super) struct Slot {
     position: usize,
     range: Range<usize>,
     text_usage: usize,
@@ -62,7 +62,7 @@ impl SingleTextCache {
         }
 
         let mut slot = None;
-        let (candidate, changed) = stage_shape_texts_admitted_with_limits(
+        let (candidate, changed) = stage_text_and_slot(
             xml,
             &[replacement],
             max_text,

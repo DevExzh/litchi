@@ -165,7 +165,6 @@ pub(super) fn stage_shape_properties_admitted_with_limits(
             selection_limit,
             aggregate_text_limit,
             shape_limits,
-            None,
         )?
         .0
     };
