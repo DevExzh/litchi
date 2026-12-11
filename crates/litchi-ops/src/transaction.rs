@@ -1723,6 +1723,7 @@ impl Edit {
         if matches!(self.current, File::Docx(_)) {
             let index = self.operations;
             let result = (|| {
+                self.admit_docx_operation()?;
                 let path = _path.into_path()?;
                 let to = _to.into_placement()?;
                 if self.reorder_docx(&path, Some(&to), index)?.is_some() {
@@ -3403,15 +3404,7 @@ impl Edit {
         ) {
             return Ok(None);
         }
-        if self.operations >= self.limits.max_operations() {
-            self.flush_pending()?;
-            return Err(Error::Limit {
-                kind: LimitKind::Operations,
-                observed: self.operations.saturating_add(1),
-                maximum: self.limits.max_operations(),
-            }
-            .into());
-        }
+        self.admit_docx_operation()?;
         let changed = if let RunState::DocxReorder(run) = &mut self.pending {
             run.stage(position, to)?
         } else {
@@ -3441,6 +3434,20 @@ impl Edit {
     }
 
     #[cfg(feature = "docx")]
+    pub(crate) fn admit_docx_operation(&mut self) -> Result<()> {
+        if self.operations >= self.limits.max_operations() {
+            self.flush_pending()?;
+            return Err(Error::Limit {
+                kind: LimitKind::Operations,
+                observed: self.operations.saturating_add(1),
+                maximum: self.limits.max_operations(),
+            }
+            .into());
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "docx")]
     fn add_docx<'p, 'n>(
         &mut self,
         parent: impl IntoPath<'p>,
@@ -3449,10 +3456,12 @@ impl Edit {
         item: usize,
     ) -> Result<Path<'static>> {
         self.check()?;
-        let result = match (parent.into_path(), node.into_node()) {
-            (Ok(parent), Ok(node)) => self.add_docx_parsed(parent, node, command, item),
-            (Err(error), _) | (_, Err(error)) => self.flush_pending().and(Err(error)),
-        };
+        let result = self.admit_docx_operation().and_then(|()| {
+            match (parent.into_path(), node.into_node()) {
+                (Ok(parent), Ok(node)) => self.add_docx_parsed(parent, node, command, item),
+                (Err(error), _) | (_, Err(error)) => self.flush_pending().and(Err(error)),
+            }
+        });
         result.map_err(|error| self.poison(error, item))
     }
 
@@ -3466,15 +3475,6 @@ impl Edit {
     ) -> Result<Path<'static>> {
         use crate::format::docx::append::Run;
         if Run::accepts(&parent, &node, command) {
-            if self.operations >= self.limits.max_operations() {
-                self.flush_pending()?;
-                return Err(Error::Limit {
-                    kind: LimitKind::Operations,
-                    observed: self.operations.saturating_add(1),
-                    maximum: self.limits.max_operations(),
-                }
-                .into());
-            }
             loop {
                 if !matches!(self.pending, RunState::DocxAppends(_)) {
                     self.flush_pending()?;

@@ -1273,3 +1273,29 @@ fn append_admits_each_projected_part_size_before_returning_a_path() {
         .unwrap_err();
     assert_eq!((err.code(), err.item()), (Code::LimitExceeded, Some(1)));
 }
+
+#[test]
+fn exhausted_operations_precede_malformed_add_and_move_paths() {
+    let limits = SemanticLimits::builder()
+        .max_operations(1)
+        .unwrap()
+        .build()
+        .unwrap();
+    for moving in [false, true] {
+        let err = open(false)
+            .edit_with_options(
+                litchi_ops::EditOptions::new().semantic_limits(limits),
+                |tx| {
+                    tx.add("/body", NewNode::wire("p"))?;
+                    if moving {
+                        tx.move_to("/body/p[", Placement::End)?;
+                    } else {
+                        tx.add("/body/p[", NewNode::wire("p"))?;
+                    }
+                    Ok(())
+                },
+            )
+            .unwrap_err();
+        assert_eq!((err.code(), err.item()), (Code::LimitExceeded, Some(1)));
+    }
+}
