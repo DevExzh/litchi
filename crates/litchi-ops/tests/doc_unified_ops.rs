@@ -491,8 +491,24 @@ fn doc_capabilities_and_source_retention_are_narrow_and_explicit() {
             .expect("DOC run property");
         assert!(property.get() && property.set(), "{key}");
     }
+    let table = capabilities
+        .element_named("table")
+        .expect("DOC table capability");
+    assert!(table.operations().get && table.operations().set);
+    assert!(
+        table
+            .property(litchi_ops::Key::wire("border.top"))
+            .unwrap()
+            .set()
+    );
+    assert!(
+        !table
+            .property(litchi_ops::Key::wire("width"))
+            .unwrap()
+            .set()
+    );
     for element in [
-        "table", "row", "cell", "header", "footer", "footnote", "endnote", "comment",
+        "row", "cell", "header", "footer", "footnote", "endnote", "comment",
     ] {
         let element = capabilities
             .element_named(element)
