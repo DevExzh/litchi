@@ -26,6 +26,7 @@ word = [
 sheet = ["dep:litchi-sheet", "dep:litchi-xls", "dep:litchi-xlsb", "dep:litchi-xlsx"]
 # PPT <-> PPTX.
 slide = [
+    "dep:roxmltree",
     "dep:litchi-ppt",
     "litchi-ppt/equation",
     "dep:litchi-pptx",
@@ -62,6 +63,7 @@ litchi-slide    = { workspace = true, optional = true }
 litchi-xls      = { workspace = true, optional = true }
 litchi-xlsb     = { workspace = true, optional = true }
 litchi-xlsx     = { workspace = true, optional = true }
+roxmltree       = { version = "0.21", optional = true }
 serde           = { workspace = true }
 thiserror       = { workspace = true }
 xml-minifier    = { workspace = true }

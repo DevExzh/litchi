@@ -1540,6 +1540,7 @@ dependencies = [
  "litchi-xls",
  "litchi-xlsb",
  "litchi-xlsx",
+ "roxmltree 0.21.2",
  "serde",
  "thiserror",
  "xml-minifier",

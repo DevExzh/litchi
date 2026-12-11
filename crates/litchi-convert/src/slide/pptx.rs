@@ -43,6 +43,7 @@ pub(super) fn write(
     let authoring::SourceDeck {
         mut deck,
         document_summary,
+        has_graph_preview,
         thumbnail,
     } = source;
     for side in [deck.width, deck.height] {
@@ -96,7 +97,10 @@ pub(super) fn write(
             maximum: e.ceiling() as u64,
         })?
         .build();
-    let opc = opc.with_xml_audit_limits(audit);
+    let mut opc = opc.with_xml_audit_limits(audit);
+    if has_graph_preview {
+        super::graph_vml::add_previews(&mut opc)?;
+    }
     let mut opc = super::metadata::write(opc, metadata, document_summary.as_ref(), recorder)?;
     if let Some(thumbnail) = thumbnail {
         thumbnail.add_to(&mut opc)?;

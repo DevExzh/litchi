@@ -409,6 +409,110 @@ fn geometric_text_keeps_its_drawingml_text_warp_and_unicode_content() {
     assert!(slide.contains("<a:prstTxWarp prst=\"textPlain\"") && slide.contains("בדיקה"));
 }
 
+// Also exercised on PowerPoint's own OLE frame, so the check covers the
+// position of AlternateContent and both levels of preview relationships.
+fn assert_legacy_preview(
+    opc: &OpcPackage,
+    slide: &dyn litchi_opc::Part,
+    program: &str,
+    object_rel: &str,
+) {
+    const P: &str = "http://schemas.openxmlformats.org/presentationml/2006/main";
+    const A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
+    const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    const V: &str = "urn:schemas-microsoft-com:vml";
+    const MC: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
+    let xml = roxmltree::Document::parse(std::str::from_utf8(slide.blob()).unwrap()).unwrap();
+    let alternate = xml
+        .descendants()
+        .find(|n| {
+            n.has_tag_name((MC, "AlternateContent"))
+                && n.parent_element()
+                    .is_some_and(|p| p.has_tag_name((A, "graphicData")))
+                && n.descendants().any(|o| {
+                    o.has_tag_name((P, "oleObj")) && o.attribute("progId") == Some(program)
+                })
+        })
+        .unwrap();
+    let choice = alternate
+        .children()
+        .find(|n| n.has_tag_name((MC, "Choice")))
+        .unwrap();
+    assert_eq!(
+        choice.lookup_namespace_uri(choice.attribute("Requires")),
+        Some(V)
+    );
+    let legacy = choice
+        .children()
+        .find(|n| n.has_tag_name((P, "oleObj")))
+        .unwrap();
+    let fallback = alternate
+        .children()
+        .find(|n| n.has_tag_name((MC, "Fallback")))
+        .unwrap();
+    let modern = fallback
+        .children()
+        .find(|n| n.has_tag_name((P, "oleObj")))
+        .unwrap();
+    for obj in [legacy, modern] {
+        assert_eq!(obj.attribute((R, "id")), Some(object_rel));
+        assert!(obj.children().any(|e| e.has_tag_name((P, "embed"))));
+    }
+    assert!(!legacy.children().any(|n| n.has_tag_name((P, "pic"))));
+    let preview = modern
+        .descendants()
+        .find(|n| n.has_tag_name((A, "blip")))
+        .unwrap()
+        .attribute((R, "embed"))
+        .unwrap();
+    let image = slide
+        .rels()
+        .get(preview)
+        .unwrap()
+        .target_partname()
+        .unwrap();
+    let drawing = slide
+        .rels()
+        .iter()
+        .find(|r| r.reltype() == rt::VML_DRAWING)
+        .unwrap()
+        .target_partname()
+        .unwrap();
+    let vml = opc.get_part(&drawing).unwrap();
+    assert_eq!(
+        vml.content_type(),
+        litchi_opc::constants::content_type::OFC_VML_DRAWING
+    );
+    let xml = roxmltree::Document::parse(std::str::from_utf8(vml.blob()).unwrap()).unwrap();
+    let shape = xml
+        .descendants()
+        .find(|n| n.has_tag_name((V, "shape")) && n.attribute("id") == legacy.attribute("spid"))
+        .unwrap();
+    let reference = shape
+        .children()
+        .find(|n| n.has_tag_name((V, "imagedata")))
+        .unwrap()
+        .attribute(("urn:schemas-microsoft-com:office:office", "relid"))
+        .unwrap();
+    let rel = vml.rels().get(reference).unwrap();
+    assert!(!rel.is_external());
+    assert_eq!(rel.reltype(), rt::IMAGE);
+    assert_eq!(rel.target_partname().unwrap(), image);
+    assert!(!opc.get_part(&image).unwrap().blob().is_empty());
+}
+
+#[test]
+fn powerpoint_compatibility_choice_and_fallback_reference_the_same_object_and_image() {
+    let fixture =
+        include_bytes!("../../../test-data/libreoffice-core/sd/qa/unit/data/pptx/ole.pptx");
+    let package = litchi_pptx::Package::from_bytes(fixture).unwrap();
+    let opc = package.opc().unwrap();
+    let slide = opc
+        .get_part(&PackURI::new("/ppt/slides/slide1.xml").unwrap())
+        .unwrap();
+    assert_legacy_preview(opc, slide, "Word.Document.12", "rId3");
+}
+
 #[test]
 fn a_graph_without_a_native_chart_mapping_keeps_its_embedding_and_preview() {
     use litchi_ppt::embedded::object::{ExternalObject, ObjectSubtype};
@@ -443,17 +547,7 @@ fn a_graph_without_a_native_chart_mapping_keeps_its_embedding_and_preview() {
         for rel in part.rels().iter().filter(|r| r.reltype() == rt::OLE_OBJECT) {
             let embedding = opc.get_part(&rel.target_partname().unwrap()).unwrap();
             if embedding.blob() == expected {
-                let xml = std::str::from_utf8(part.blob()).unwrap();
-                let frame = xml
-                    .split_once(&format!(r#"<p:oleObj r:id="{}""#, rel.r_id()))
-                    .unwrap()
-                    .1
-                    .split_once("</p:oleObj>")
-                    .unwrap()
-                    .0;
-                assert!(frame.contains(graph.program_id.as_deref().unwrap()));
-                assert!(frame.contains("<p:embed/>"));
-                assert!(frame.contains("<a:blip r:embed="));
+                assert_legacy_preview(opc, part, graph.program_id.as_deref().unwrap(), rel.r_id());
                 return;
             }
         }
