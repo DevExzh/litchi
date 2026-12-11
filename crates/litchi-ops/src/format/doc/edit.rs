@@ -234,7 +234,7 @@ fn resolve_style(doc: &Doc, name: &str, kind: litchi_doc::parts::styles::StyleKi
     Ok(istd)
 }
 
-fn invalid(message: &'static str, key: &'static str) -> Error {
+pub(super) fn invalid(message: &'static str, key: &'static str) -> Error {
     Error::new(Code::InvalidValue, message)
         .with_property_wire(key)
         .with_format(FileFormat::Doc)
@@ -623,7 +623,7 @@ fn resolve_targets(
     Ok(targets)
 }
 
-fn limit(kind: LimitKind, observed: usize, maximum: usize) -> Result<()> {
+pub(super) fn limit(kind: LimitKind, observed: usize, maximum: usize) -> Result<()> {
     if observed > maximum {
         return Err(TransactionError::Limit {
             kind,
@@ -729,6 +729,9 @@ impl Doc {
             let props = Props::from_props(props)?;
             if crate::format::ole_metadata::is_target(&target) {
                 return self.set_metadata(&props, limits);
+            }
+            if let Some(commit) = self.set_table_borders(&target, &props, limits)? {
+                return Ok(commit);
             }
             if let Some(commit) = self.set_equation(&target, &props, limits)? {
                 return Ok(commit);

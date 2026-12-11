@@ -103,6 +103,62 @@ impl RevisionEditor {
         Ok(())
     }
 
+    /// Replace just the paragraph marks that carry table row defaults. Split
+    /// their physical PAPX intervals in one pass and publish one FKP rebuild.
+    pub(crate) fn set_row_end_grpprls(&mut self, edits: Vec<(u32, Vec<u8>)>) -> Result<()> {
+        let mut marks = Vec::with_capacity(edits.len());
+        for (cp, grpprl) in edits {
+            if cp >= self.main_ccp {
+                return Err(corrupted("table row end is outside the main story"));
+            }
+            let start = self.fc_at_cp(cp)?;
+            let width =
+                containing_piece(&self.pieces, cp).map_or(2, |p| if p.unicode { 2 } else { 1 });
+            let end = start
+                .checked_add(width)
+                .ok_or_else(|| corrupted("table row-end offset overflow"))?;
+            let state = papx_table_state(&grpprl)?;
+            if !state.row_end() || !state.in_table() {
+                return Err(corrupted("table row has no editable row-end mark"));
+            }
+            marks.push((start, end, grpprl, state));
+        }
+        marks.sort_by_key(|m| m.0);
+        let mut marks = marks.into_iter().peekable();
+        let mut candidate = self.clone();
+        let mut runs = std::mem::take(&mut candidate.papx);
+        runs.sort_by_key(|r| r.start);
+        for mut run in runs {
+            while marks.peek().is_some_and(|m| m.0 < run.end) {
+                let (start, end, grpprl, state) = marks
+                    .next()
+                    .ok_or_else(|| corrupted("missing row-end edit"))?;
+                if start < run.start || end > run.end || !run.row_end() {
+                    return Err(corrupted("row-end edits overlap or miss their PAPX run"));
+                }
+                if run.start < start {
+                    let mut prefix = run.clone();
+                    prefix.end = start;
+                    candidate.papx.push(prefix);
+                }
+                candidate
+                    .papx
+                    .push(PapxRun::new(start, end, grpprl, state, run.phe));
+                run.start = end;
+            }
+            if run.start < run.end {
+                candidate.papx.push(run);
+            }
+        }
+        if marks.next().is_some() {
+            return Err(corrupted("table row end has no PAPX run"));
+        }
+        candidate.rewrite_papx()?;
+        candidate.commit()?;
+        *self = candidate;
+        Ok(())
+    }
+
     /// Insert `runs` (text units with the CHPX of each) at main-story CP
     /// `at` and the field markers `fields` (CP, `FLD` bytes), shifting every
     /// modeled CP table, rebuilding the CHPX FKPs and the CLX.

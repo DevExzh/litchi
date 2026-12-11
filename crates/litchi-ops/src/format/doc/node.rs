@@ -495,7 +495,10 @@ impl<'f> Node<'f> {
                 None => return Ok(Format::empty()),
             },
             Item::Run { run, .. } => (spec::RUN_PROPS, NodeProps::Run { run, doc: self.doc }),
-            Item::Table(table) => (spec::TABLE_PROPS, NodeProps::Table(table)),
+            Item::Table(table) => (
+                spec::TABLE_PROPS,
+                NodeProps::Table(table, table.common_borders()),
+            ),
             Item::Row(row) => (spec::ROW_PROPS, NodeProps::Row(row)),
             Item::Cell(cell, width) => (spec::CELL_PROPS, NodeProps::Cell(cell, *width)),
             Item::Story { story, number } => match story.as_ref() {
@@ -644,7 +647,7 @@ pub(crate) enum NodeProps<'a> {
         run: &'a litchi_doc::Run,
         doc: &'a Doc,
     },
-    Table(&'a litchi_doc::Table),
+    Table(&'a litchi_doc::Table, litchi_doc::writer::tap::TableBorders),
     Row(&'a litchi_doc::Row),
     Cell(&'a litchi_doc::Cell, Option<i32>),
     HeaderFooter(&'a litchi_doc::HeaderFooter),
@@ -784,7 +787,8 @@ impl<'a> NodeProps<'a> {
                 },
                 _ => None,
             },
-            Self::Table(table) => match index {
+            Self::Table(table, borders) => match index {
+                3..=9 => super::borders::value(borders, index - 3),
                 2 => {
                     let p = table.properties()?;
                     p.preferred_width

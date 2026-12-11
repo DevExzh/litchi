@@ -56,6 +56,30 @@ pub struct TableBorders {
     pub vertical: Option<BorderStyle>,
 }
 
+impl TableBorders {
+    pub(crate) fn of(row: &crate::parts::tap::TableProperties) -> Self {
+        Self {
+            top: row.border_top,
+            left: row.border_left,
+            bottom: row.border_bottom,
+            right: row.border_right,
+            horizontal: row.border_horizontal,
+            vertical: row.border_vertical,
+        }
+    }
+
+    pub(crate) fn sides(self) -> [Option<BorderStyle>; 6] {
+        [
+            self.top,
+            self.left,
+            self.bottom,
+            self.right,
+            self.horizontal,
+            self.vertical,
+        ]
+    }
+}
+
 /// Raw property revision metadata for a DOC table row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TableRevisionMark {

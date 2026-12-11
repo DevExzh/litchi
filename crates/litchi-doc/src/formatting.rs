@@ -46,6 +46,9 @@ pub enum Assignment {
     /// Set an ordinary body paragraph's zero-based outline level. Nine
     /// means body text. Built-in Heading styles determine their own level.
     OutlineLevel(Position, u8),
+    /// Set the supplied default border sides on each row of a top-level
+    /// body table. Unspecified sides and direct cell borders are preserved.
+    TableBorders(Position, crate::writer::tap::TableBorders),
 }
 
 impl Package {
@@ -66,7 +69,7 @@ impl Package {
         let options = self.constrained_edit_options(options);
         let mut body = self.body_snapshot(&options)?.edit()?;
         for &assignment in assignments {
-            body.set_formatting(assignment)?;
+            body.set_formatting(self, assignment)?;
         }
         Ok(Edit::from_body(
             self.clone().with_edit_options(&options),

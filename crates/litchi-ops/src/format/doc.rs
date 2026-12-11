@@ -25,6 +25,7 @@ use crate::{IntoProps, OpenOptions, Result, TargetArg};
 // knows how to answer.
 #[cfg(test)]
 mod breadth_tests;
+mod borders;
 pub(crate) mod children;
 mod edit;
 mod equations;

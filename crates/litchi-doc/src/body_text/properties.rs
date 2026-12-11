@@ -528,12 +528,21 @@ impl Edit {
     /// editor applies its signature and protection policy at publication.
     pub(crate) fn set_formatting(
         &mut self,
+        package: &crate::Package,
         assignment: crate::formatting::Assignment,
     ) -> Result<()> {
         use crate::formatting::Assignment;
         let changed = match assignment {
             Assignment::ParagraphStyle(position, style) => {
                 return self.set_paragraph_style(position, style);
+            },
+            Assignment::TableBorders(position, changes) => {
+                let table = package
+                    .document()
+                    .body_table(position)
+                    .map_err(Error::Invalid)?
+                    .ok_or(Error::Refused(Refusal::TargetNotFound))?;
+                self.set_row_borders(&table, changes)?
             },
             Assignment::Run(target, value) => self.set_run_formatting(target, value)?,
             Assignment::OutlineLevel(position, level) => self.set_outline_level(position, level)?,
@@ -582,7 +591,9 @@ impl Edit {
                 &[op::SPRM_C_RG_LID1, op::SPRM_C_RG_LID1_80],
                 v.to_le_bytes().to_vec(),
             ),
-            RunValue::ComplexScriptLanguage(v) => (&[op::SPRM_C_LID_BI], v.to_le_bytes().to_vec()),
+            // Older litchi writers used the same operation with an incorrect
+            // special bit. Remove that spelling when writing the standard LID.
+            RunValue::ComplexScriptLanguage(v) => (&[op::SPRM_C_LID_BI, 0x4A5F], v.to_le_bytes().to_vec()),
             RunValue::Hidden(v) => (&[op::SPRM_C_F_VANISH], vec![u8::from(v)]),
             RunValue::DoubleStrike(v) => (&[op::SPRM_C_F_D_STRIKE], vec![u8::from(v)]),
         };
@@ -638,6 +649,137 @@ impl Edit {
         self.ensure_operation_capacity()?;
         self.editor
             .set_paragraph_grpprl(start, mark, after)
+            .map_err(Error::Invalid)?;
+        Ok(true)
+    }
+
+    fn set_row_borders(
+        &mut self,
+        table: &crate::Table,
+        changes: crate::writer::tap::TableBorders,
+    ) -> Result<bool> {
+        use crate::sprm_operations::{
+            SPRM_P_HUGE_PAPX, SPRM_T_PROP_RMARK, SPRM_T_TABLE_BORDERS, SPRM_T_WALL,
+        };
+        use crate::writer::tap::{TableBorders, row_border_operands};
+        const BORDERS80: u16 = 0xd605;
+        let mut edits = Vec::new();
+        for row in table.rows().map_err(Error::Invalid)? {
+            let range = row
+                .cp_range()
+                .ok_or(Error::Refused(Refusal::StructuralContent))?;
+            let end = range.end();
+            let mark = end
+                .checked_sub(1)
+                .filter(|cp| *cp >= range.start())
+                .ok_or(Error::Refused(Refusal::StructuralContent))?;
+            if row.formatting_revision().is_some()
+                || row.properties_preserved_for_revision()
+                || text_revision_intersects(&self.editor, mark, end)?
+            {
+                return Err(Error::Refused(Refusal::TrackedText));
+            }
+            let before = self.editor.paragraph_grpprl(mark).map_err(Error::Invalid)?;
+            let mut after = before
+                .get(..2)
+                .ok_or_else(|| invalid("row PAPX has no style index"))?
+                .to_vec();
+            let body = &before[2..];
+            let sprms = papx_body_sprms(body)?;
+            if sprms.iter().any(|s| {
+                s.opcode == SPRM_P_HUGE_PAPX
+                    || s.opcode == SPRM_T_PROP_RMARK
+                    || s.opcode == SPRM_T_WALL
+                    || PARAGRAPH_REVISIONS.contains(&s.opcode)
+            }) {
+                return Err(Error::Refused(Refusal::FormattingDependency));
+            }
+            let mut sides = TableBorders::of(
+                row.properties()
+                    .ok_or(Error::Refused(Refusal::StructuralContent))?,
+            )
+            .sides();
+            // The base table supplies inherited sides. A preceding assignment
+            // on the same staged edit can have changed the direct row defaults.
+            if let Some(last) = sprms
+                .iter()
+                .rev()
+                .find(|s| matches!(s.opcode, BORDERS80 | SPRM_T_TABLE_BORDERS))
+            {
+                let arena = bumpalo::Bump::new();
+                let mut tolerance = crate::ToleranceReport::default();
+                let direct = crate::parts::tap_parser::TapParser::new(&arena)
+                    .parse_tap_with_report(
+                        &body[last.offset..last.offset + last.size],
+                        &mut tolerance,
+                    )
+                    .map_err(Error::Invalid)?;
+                if !tolerance.is_clean() {
+                    return Err(Error::Refused(Refusal::FormattingDependency));
+                }
+                sides = TableBorders::of(&direct).sides();
+            }
+            let previous = sides;
+            let mask = changes.sides();
+            for (slot, requested) in sides.iter_mut().zip(mask) {
+                if let Some(border) = requested {
+                    if border.spacing > 31
+                        || (border.border_type != crate::parts::tap::BorderType::None
+                            && !(2..=96).contains(&border.width))
+                    {
+                        return Err(Error::Refused(Refusal::InvalidProperty));
+                    }
+                    *slot = (border.border_type != crate::parts::tap::BorderType::None)
+                        .then_some(border);
+                }
+            }
+            if sides == previous {
+                continue;
+            }
+            let (old, full) = row_border_operands(sides)
+                .map_err(|_invalid| Error::Refused(Refusal::InvalidProperty))?;
+            let mut last_border = None;
+            for sprm in &sprms {
+                let bytes = &body[sprm.offset..sprm.offset + sprm.size];
+                let (width, encoded): (usize, &[u8]) = match sprm.opcode {
+                    BORDERS80 => (4, &old),
+                    SPRM_T_TABLE_BORDERS => (8, &full),
+                    _ => {
+                        after.extend_from_slice(bytes);
+                        continue;
+                    },
+                };
+                if bytes.len() != 3 + 6 * width {
+                    return Err(invalid("incorrect DOC row border operand length"));
+                }
+                after.extend_from_slice(&bytes[..3]);
+                for ((request, existing), new) in mask
+                    .iter()
+                    .zip(bytes[3..].chunks_exact(width))
+                    .zip(encoded.chunks_exact(width))
+                {
+                    after.extend_from_slice(if request.is_some() { new } else { existing });
+                }
+                last_border = Some(sprm.opcode);
+            }
+            if last_border.is_none() {
+                after.extend_from_slice(&BORDERS80.to_le_bytes());
+                after.push(24);
+                after.extend_from_slice(&old);
+            }
+            if last_border != Some(SPRM_T_TABLE_BORDERS) {
+                after.extend_from_slice(&SPRM_T_TABLE_BORDERS.to_le_bytes());
+                after.push(48);
+                after.extend_from_slice(&full);
+            }
+            edits.push((mark, after));
+        }
+        if edits.is_empty() {
+            return Ok(false);
+        }
+        self.ensure_operation_capacity()?;
+        self.editor
+            .set_row_end_grpprls(edits)
             .map_err(Error::Invalid)?;
         Ok(true)
     }

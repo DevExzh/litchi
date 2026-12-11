@@ -206,7 +206,7 @@ pub const SPRM_C_F_ITALIC_BI: u16 = 0x085D;
 pub const SPRM_C_FTC_BI: u16 = 0x4A5E;
 
 /// sprmCLidBi - Bi-directional language ID (operation 0x5F)
-pub const SPRM_C_LID_BI: u16 = 0x4A5F;
+pub const SPRM_C_LID_BI: u16 = 0x485F;
 
 /// sprmCIcoBi - Bi-directional text color (operation 0x60)
 pub const SPRM_C_ICO_BI: u16 = 0x4A60;

@@ -697,7 +697,7 @@
       ],
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -730,6 +730,48 @@
           "type": "string",
           "add": false,
           "set": false,
+          "get": true
+        },
+        "border.all": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "border.top": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "border.left": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "border.bottom": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "border.right": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "border.horizontal": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "border.vertical": {
+          "type": "string",
+          "add": false,
+          "set": true,
           "get": true
         }
       },

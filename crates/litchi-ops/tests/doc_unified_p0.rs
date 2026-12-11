@@ -429,6 +429,90 @@ fn direct_outline_and_character_properties_are_atomic_and_keep_sibling_runs() {
 }
 
 #[test]
+fn row_border_defaults_survive_native_reopen_batch_and_transaction() {
+    use litchi_ops::{BatchItem, BatchMode, Key, Props};
+    let file = open_bytes(rich_doc()).unwrap();
+    let table = "/body/tbl[1]";
+    let borders = Props::new()
+        .with(Key::wire("border.all"), "single;8;FF0000;1")
+        .with(Key::wire("border.bottom"), "double;12;356FAC;2");
+    let mut command = BatchItem::new("set");
+    command.path = Some(table.into());
+    command.props = Some(borders.clone());
+    let direct = file.set(table, borders.clone()).unwrap();
+    let batch = file
+        .batch(&[command], BatchMode::Atomic)
+        .unwrap()
+        .into_file();
+    let transaction = file
+        .edit(|tx| {
+            tx.set(table, borders.clone())?;
+            Ok::<_, litchi_ops::Error>(())
+        })
+        .unwrap()
+        .into_file();
+    for changed in [direct, batch, transaction] {
+        let changed = reopen(&changed);
+        assert_eq!(
+            prop(&changed, table, "border.bottom").as_deref(),
+            Some("double;12;356FAC;2")
+        );
+        for k in [
+            "border.top",
+            "border.left",
+            "border.right",
+            "border.horizontal",
+            "border.vertical",
+        ] {
+            assert_eq!(
+                prop(&changed, table, k).as_deref(),
+                Some("single;8;FF0000;1")
+            );
+        }
+        assert!(prop(&changed, table, "border.all").is_none());
+        assert_eq!(
+            changed.to_bytes().unwrap(),
+            changed
+                .set(table, borders.clone())
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+        );
+        let clear = reopen(
+            &changed
+                .set(table, props! {Key::wire("border.bottom")=>"nil"})
+                .unwrap(),
+        );
+        assert!(prop(&clear, table, "border.bottom").is_none());
+        assert_eq!(
+            prop(&clear, table, "border.top"),
+            prop(&changed, table, "border.top")
+        );
+        assert_eq!(body_texts(&clear), body_texts(&file));
+    }
+    let initial = file.to_bytes().unwrap();
+    let refused = file.batch(
+        &[
+            {
+                let mut item = BatchItem::new("set");
+                item.path = Some(table.into());
+                item.props = Some(borders);
+                item
+            },
+            {
+                let mut item = BatchItem::new("set");
+                item.path = Some(table.into());
+                item.props = Some(Props::new().with(Key::wire("border.top"), "single;999;red;0"));
+                item
+            },
+        ],
+        BatchMode::Atomic,
+    );
+    assert!(refused.is_err());
+    assert_eq!(initial, file.to_bytes().unwrap());
+}
+
+#[test]
 fn refusals_are_typed() {
     let file = open_bytes(rich_doc()).unwrap();
     let cases = [
