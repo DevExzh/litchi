@@ -40,6 +40,11 @@ impl Run {
             let Some(work) = direct_body_edit(base, budget)? else {
                 return Ok(None);
             };
+            if let DocxOwner::Source(package) = base.owner()
+                && !package.admits_document_edit_sizes()?
+            {
+                return Ok(None);
+            }
             let edit = match work {
                 WorkEdit::Eager(edit) => Native::Eager(Box::new(edit.append_paragraphs()?)),
                 WorkEdit::Source(edit) => Native::Source(Box::new(edit.append_paragraphs()?)),

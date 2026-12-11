@@ -1239,3 +1239,37 @@ fn moving_identical_adjacent_paragraphs_is_unchanged() {
         );
     }
 }
+
+#[test]
+fn append_admits_each_projected_part_size_before_returning_a_path() {
+    let xml = XML.replace("<w:sectPr", &format!("{}<w:sectPr", " ".repeat(1000)));
+    let limits = litchi_opc::SourceLimits::builder()
+        .max_part_bytes(xml.len() as u64 + 150)
+        .unwrap()
+        .build()
+        .unwrap();
+    let file = litchi_ops::open_bytes_with(
+        bytes_with_document(&xml),
+        &OpenOptions::new().ooxml_limits(limits),
+    )
+    .unwrap();
+    let text = "X".repeat(50);
+    let node = || NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), text.as_str());
+    let err = file
+        .edit(|tx| {
+            tx.add("/body", node())?;
+            let error = tx.add("/body", node()).unwrap_err();
+            assert_eq!((error.code(), error.item()), (Code::LimitExceeded, Some(1)));
+            Ok(())
+        })
+        .unwrap_err();
+    assert_eq!((err.code(), err.item()), (Code::LimitExceeded, Some(1)));
+    let mut add = litchi_ops::BatchItem::new("add");
+    add.parent = Some("/body".into());
+    add.kind = Some("paragraph".into());
+    add.props = Some(Props::from_wire([("text", text.as_str())]));
+    let err = file
+        .batch(&[add.clone(), add], litchi_ops::BatchMode::Atomic)
+        .unwrap_err();
+    assert_eq!((err.code(), err.item()), (Code::LimitExceeded, Some(1)));
+}

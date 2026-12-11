@@ -497,6 +497,37 @@ impl PreparedPartView {
         })
     }
 
+    /// Largest replacement payload admitted by the Part, entry, total Part
+    /// and aggregate byte limits for this effective revision.
+    ///
+    /// # Errors
+    /// Returns the source and metadata errors of [`Self::declared_uncompressed_size`].
+    pub fn max_replacement_bytes(&self) -> Result<u64> {
+        let old = self.declared_uncompressed_size()?;
+        let package = &self.topology.package;
+        let limits = package.limits;
+        let (parts, archive) = self.topology.state.totals.map_or(
+            (
+                package.catalog.declared_part_bytes,
+                package.catalog.declared_archive_bytes,
+            ),
+            |totals| (totals.parts, totals.archive),
+        );
+        Ok(limits
+            .max_part_bytes()
+            .min(limits.max_entry_bytes())
+            .min(
+                limits
+                    .max_total_part_bytes()
+                    .saturating_sub(parts.saturating_sub(old)),
+            )
+            .min(
+                limits
+                    .max_aggregate_bytes()
+                    .saturating_sub(archive.saturating_sub(old)),
+            ))
+    }
+
     /// Read the effective payload length without loading unchanged bytes.
     ///
     /// A physical value is an untrusted ZIP declaration until [`Self::data`]

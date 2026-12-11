@@ -19,6 +19,17 @@ impl Package {
         }
     }
 
+    /// Whether the package can admit every main-part size allowed by a
+    /// document transaction. A caller coalescing multiple edits can use
+    /// single-item publication when a package byte limit is tighter.
+    ///
+    /// # Errors
+    /// Returns a source or metadata error while resolving the effective main part.
+    pub fn admits_document_edit_sizes(&self) -> Result<bool> {
+        let main = self.document_topology()?.main_document_part()?;
+        Ok(main.max_replacement_bytes()? >= crate::document::MAX_DOCUMENT_XML_BYTES as u64)
+    }
+
     /// Check the main-document publication policy against this owner's settings.
     ///
     /// # Errors
