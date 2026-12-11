@@ -879,6 +879,44 @@ mod insertion_tests {
     use super::*;
 
     #[test]
+    fn successive_insertions_match_the_full_audit_at_each_limit() {
+        use super::super::{Resource, VerifiedSource, verify_source};
+
+        let original = Arc::new(b"<r><body><p/></body></r>".to_vec());
+        let offset = original.windows(7).position(|s| s == b"</body>").unwrap();
+        let first = Arc::new(b"<p a='v'>x</p>".to_vec());
+        let second = Arc::new(b"<p a='1' b='2'><q><child/></q>more text</p>".to_vec());
+        let mut once = original.as_ref().clone();
+        once.splice(offset..offset, first.iter().copied());
+        let next = offset + first.len();
+        let mut twice = once.clone();
+        twice.splice(next..next, second.iter().copied());
+        for resource in [
+            Resource::Bytes,
+            Resource::Depth,
+            Resource::Events,
+            Resource::Attributes,
+            Resource::ElementAttributes,
+            Resource::TokenBytes,
+            Resource::TextBytes,
+        ] {
+            let limits = (0..=once.len())
+                .map(|n| Limits::default().narrow(resource, n))
+                .find(|&limits| verify_source(&once, limits).is_ok())
+                .unwrap();
+            assert!(verify_source(&twice, limits).is_err(), "{resource:?}");
+            let base =
+                VerifiedSource::verify_indexed(original.clone(), limits, IndexDepth::CHILDREN)
+                    .unwrap();
+            let proven = base.insert_markup(offset, first.clone()).unwrap();
+            assert!(
+                proven.insert_markup(next, second.clone()).is_none(),
+                "{resource:?}"
+            );
+        }
+    }
+
+    #[test]
     fn insertions_share_source_and_validate_each_new_fragment_in_its_parent_scope() {
         fn shared<T: Send + Sync + Unpin + std::panic::UnwindSafe + std::panic::RefUnwindSafe>() {}
         shared::<VerifiedInsertion>();

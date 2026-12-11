@@ -12,11 +12,15 @@ pub(crate) struct Run {
     pub(crate) first: usize,
     base: Docx,
     edit: Native,
+    budget: usize,
 }
 
 enum Native {
     Eager(Box<ParagraphAppends>),
-    Source(Box<ParagraphAppends<litchi_docx::source_backed::Package>>),
+    Source {
+        edit: Box<ParagraphAppends<litchi_docx::source_backed::Package>>,
+        published: Box<litchi_docx::source_backed::Package>,
+    },
 }
 
 impl Run {
@@ -40,18 +44,22 @@ impl Run {
             let Some(work) = direct_body_edit(base, budget)? else {
                 return Ok(None);
             };
-            if let DocxOwner::Source(package) = base.owner()
-                && !package.admits_document_edit_sizes()?
-            {
-                return Ok(None);
-            }
             let edit = match work {
                 WorkEdit::Eager(edit) => Native::Eager(Box::new(edit.append_paragraphs()?)),
-                WorkEdit::Source(edit) => Native::Source(Box::new(edit.append_paragraphs()?)),
+                WorkEdit::Source(edit) => {
+                    let DocxOwner::Source(package) = base.owner() else {
+                        return Ok(None);
+                    };
+                    Native::Source {
+                        edit: Box::new(edit.append_paragraphs()?),
+                        published: package.clone(),
+                    }
+                },
             };
             Ok(Some(Self {
                 base: base.clone(),
                 edit,
+                budget,
                 first,
             }))
         })())
@@ -66,11 +74,28 @@ impl Run {
             let paragraph = new_paragraph(node.props())?;
             let result = match &mut self.edit {
                 Native::Eager(edit) => edit.push(&paragraph),
-                Native::Source(edit) => edit.push(&paragraph),
+                Native::Source { edit, published } => {
+                    // The same publication as a separate add audits this fragment
+                    // in its inherited scope, with the preceding revision's XML
+                    // counters and effective package totals. Keep the reversible
+                    // operations in one edit, and retain only the latest owner.
+                    let Some((next, position)) = published.try_append_indexed_paragraph(
+                        self.base.cached_body(),
+                        &paragraph,
+                        self.budget,
+                    )?
+                    else {
+                        return Ok(None);
+                    };
+                    edit.push(&paragraph).inspect(|staged| {
+                        debug_assert_eq!(*staged, position);
+                        **published = next;
+                    })
+                },
             };
             match result {
                 Ok(position) => {
-                    if index == self.first {
+                    if index == self.first && matches!(self.edit, Native::Eager(_)) {
                         check_changed_policy(&self.base)?;
                     }
                     Ok(Some(paragraph_path(position)))
@@ -90,7 +115,7 @@ impl Run {
         let result = (|| {
             let edit = match self.edit {
                 Native::Eager(edit) => WorkEdit::Eager(Box::new(edit.finish()?)),
-                Native::Source(edit) => WorkEdit::Source(Box::new(edit.finish()?)),
+                Native::Source { edit, .. } => WorkEdit::Source(Box::new(edit.finish()?)),
             };
             edit.commit(&self.base)
         })();

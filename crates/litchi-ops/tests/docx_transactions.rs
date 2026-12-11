@@ -1291,6 +1291,52 @@ fn append_admits_each_projected_part_size_before_returning_a_path() {
 }
 
 #[test]
+fn appends_refuse_the_first_paragraph_over_the_xml_text_limit() {
+    // Keep every token within its own limit while the combined text approaches
+    // the publication audit's aggregate character-data limit.
+    let count = 1024;
+    let remaining = 75;
+    let mut body = String::new();
+    let text = "x".repeat(16 * 1024);
+    for i in 0..count {
+        let len = if i == 0 {
+            text.len() - remaining
+        } else {
+            text.len()
+        };
+        body.push_str("<w:p><w:r><w:t>");
+        body.push_str(&text[..len]);
+        body.push_str("</w:t></w:r></w:p>");
+    }
+    let xml = format!(
+        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{body}<w:sectPr/></w:body></w:document>"#
+    );
+    let file = litchi_ops::open_bytes(bytes_with_document(&xml)).unwrap();
+    let primed = file.add("/body", NewNode::wire("p")).unwrap().file;
+    let text = "X".repeat(50);
+    let node = || NewNode::wire("p").prop(litchi_ops::Key::wire("text"), text.as_str());
+    let mut add = litchi_ops::BatchItem::new("add");
+    add.parent = Some("/body".into());
+    add.kind = Some("p".into());
+    add.props = Some(Props::from_wire([("text", text.as_str())]));
+    for (source, path) in [(file, "/body/p[1025]"), (primed, "/body/p[1026]")] {
+        let err = source
+            .edit(|tx| {
+                assert_eq!(tx.add("/body", node())?.to_string(), path);
+                let error = tx.add("/body", node()).unwrap_err();
+                assert_eq!((error.code(), error.item()), (Code::LimitExceeded, Some(1)));
+                Ok(())
+            })
+            .unwrap_err();
+        assert_eq!((err.code(), err.item()), (Code::LimitExceeded, Some(1)));
+        let err = source
+            .batch(&[add.clone(), add.clone()], litchi_ops::BatchMode::Atomic)
+            .unwrap_err();
+        assert_eq!((err.code(), err.item()), (Code::LimitExceeded, Some(1)));
+    }
+}
+
+#[test]
 fn exhausted_operations_precede_malformed_add_and_move_paths() {
     let limits = SemanticLimits::builder()
         .max_operations(1)

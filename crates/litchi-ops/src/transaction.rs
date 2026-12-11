@@ -3475,31 +3475,28 @@ impl Edit {
     ) -> Result<Path<'static>> {
         use crate::format::docx::append::Run;
         if Run::accepts(&parent, &node, command) {
-            loop {
-                if !matches!(self.pending, RunState::DocxAppends(_)) {
-                    self.flush_pending()?;
-                    let File::Docx(handle) = &self.current else {
-                        return Err(pending());
-                    };
-                    let budget = self
-                        .limits
-                        .max_snapshot_bytes()
-                        .saturating_sub(self.snapshot_bytes);
-                    let Some(run) = Run::new(handle, budget, item)? else {
-                        break;
-                    };
-                    self.begin(RunState::DocxAppends(run));
-                }
-                let RunState::DocxAppends(run) = &mut self.pending else {
-                    return Err(pending());
-                };
-                if let Some(path) = run.push(&node, item)? {
-                    self.operations += 1;
-                    return Ok(path);
-                }
-                // The native operation or replacement-text budget filled. Start
-                // the next run on its published predecessor at the same item.
-                self.flush_pending()?;
+            if let RunState::DocxAppends(run) = &mut self.pending
+                && let Some(path) = run.push(&node, item)?
+            {
+                self.operations += 1;
+                return Ok(path);
+            }
+            // A full run can start again on its published predecessor. A new
+            // run that cannot prove this item leaves it to the ordinary writer.
+            self.flush_pending()?;
+            let File::Docx(handle) = &self.current else {
+                return Err(pending());
+            };
+            let budget = self
+                .limits
+                .max_snapshot_bytes()
+                .saturating_sub(self.snapshot_bytes);
+            if let Some(mut run) = Run::new(handle, budget, item)?
+                && let Some(path) = run.push(&node, item)?
+            {
+                self.begin(RunState::DocxAppends(run));
+                self.operations += 1;
+                return Ok(path);
             }
         }
 
