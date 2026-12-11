@@ -7,7 +7,6 @@
 mod animation;
 mod chart_preview;
 mod geometry;
-mod graph_vml;
 mod headers;
 pub(crate) mod ir;
 mod metadata;

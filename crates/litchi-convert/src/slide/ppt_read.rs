@@ -231,7 +231,6 @@ struct Reader<'p, 'r, 'o> {
     slide_ids: Vec<u32>,
     objects: HashMap<u32, litchi_ppt::embedded::object::Definition>,
     retained_media_bytes: usize,
-    has_graph_preview: bool,
     compact_paths: bool,
     drawing_fields: super::headers::Fields,
     saved: Option<litchi_core::metadata::Timestamp>,
@@ -283,7 +282,6 @@ pub(crate) fn read(
         slide_ids,
         objects: HashMap::new(),
         retained_media_bytes: 0,
-        has_graph_preview: false,
         compact_paths: false,
         drawing_fields: Default::default(),
         saved: metadata.modified.or(metadata.created),
@@ -294,7 +292,6 @@ pub(crate) fn read(
     deck.images = std::mem::take(&mut reader.deck_images);
     deck.metadata = Some(metadata);
     Ok(super::model::SourceDeck {
-        has_graph_preview: reader.has_graph_preview,
         deck,
         document_summary,
         thumbnail,
@@ -1336,7 +1333,6 @@ impl Reader<'_, '_, '_> {
             Category::EmbeddedObjects
         };
         if let Some(payload) = &payload {
-            self.has_graph_preview |= is_graph && image.is_some();
             self.retained_media_bytes += payload.bytes.len();
             self.recorder.converted(category, 1);
         } else if image.is_some() {

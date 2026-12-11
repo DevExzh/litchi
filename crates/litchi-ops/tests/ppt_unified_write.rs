@@ -897,3 +897,68 @@ fn horizontal_title_placeholder_mirrors_are_refused_and_vertical_mirrors_reopen(
         );
     });
 }
+
+#[cfg(all(feature = "conversion", feature = "pptx"))]
+#[test]
+fn a_converted_graph_frame_keeps_its_sibling_textbox_editable() {
+    use litchi_ppt::embedded::object::{ExternalObject, ObjectSubtype};
+
+    // Place the real Graph storage and its embedded preview beside a single textbox.
+    let source = litchi_ppt::Package::from_bytes(include_bytes!(
+        "../../../test-data/poi/test-data/slideshow/42520.ppt"
+    ))
+    .unwrap();
+    let presentation = source.presentation().unwrap();
+    let objects = presentation.ole_objects().unwrap().unwrap();
+    let graph = objects
+        .objects
+        .iter()
+        .find(|obj| matches!(obj, ExternalObject::Object(d) if d.object.subtype == ObjectSubtype::Graph))
+        .unwrap();
+    let payload = presentation
+        .ole_storage(graph.persist_id())
+        .unwrap()
+        .unwrap()
+        .decompressed_bytes(presentation.source_limits().max_entry_bytes())
+        .unwrap();
+    let mut builder = Builder::new();
+    let slide = builder.add_slide().unwrap();
+    builder
+        .add_textbox(slide, 10, 10, 100, 20, "Sibling")
+        .unwrap();
+    builder
+        .add_ole_object(
+            slide,
+            10,
+            40,
+            100,
+            80,
+            payload,
+            ObjectSubtype::Graph,
+            "MSGraph.Chart.8",
+            "Microsoft Graph Chart",
+        )
+        .unwrap();
+
+    let input = builder.build().unwrap().to_bytes().unwrap();
+    let converted = eager(&input)
+        .convert_to(litchi_core::FileFormat::Pptx)
+        .unwrap();
+    let file = litchi_ops::open_bytes(converted.output).unwrap();
+    assert_eq!(text(&file, FIRST), "Sibling");
+    let moved = file
+        .set(FIRST, props! { litchi_ops::Key::wire("x") => "70pt" })
+        .unwrap();
+    let filled = moved
+        .set(FIRST, props! { litchi_ops::Key::wire("fill") => "#804040" })
+        .unwrap();
+    let bytes = filled.to_bytes().unwrap();
+    let reread = eager(&bytes);
+    assert_eq!(length(&reread, FIRST, "x"), 70 * 12_700);
+    assert_eq!(property(&reread, FIRST, "fill").as_deref(), Some("#804040"));
+    let pkg = litchi_pptx::Package::from_bytes(&bytes).unwrap();
+    let deck = pkg.presentation().unwrap();
+    let slides = deck.slides().unwrap();
+    let xml = std::str::from_utf8(slides[0].part().part().blob()).unwrap();
+    assert!(xml.contains("MSGraph.Chart.8") && xml.contains("<a:blip r:embed="));
+}
