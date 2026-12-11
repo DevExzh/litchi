@@ -194,6 +194,7 @@ impl Package {
             .strict_catalog
             .unwrap_or_else(|| (inner._presentation.clone(), inner.slides.clone()));
         let owner = SourceBackedPresentationEditor {
+            admission: Arc::default(),
             package: inner.package.clone(),
             _presentation: root,
             slides,
@@ -644,7 +645,8 @@ impl Package {
             Some(slide) => slide.clone(),
             None => self.owner.slide_snapshot(position)?,
         };
-        crate::source_limits::validate_xml_limits(snapshot.xml.as_bytes(), self.owner.limits)?;
+        // Original snapshots were checked during capture. Every overlay passed
+        // this owner's physical XML limits before it entered the overlay list.
         self.check()?;
         Ok(snapshot)
     }

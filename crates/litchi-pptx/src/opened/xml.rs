@@ -1977,8 +1977,6 @@ fn shape_tree_insertion(xml: &[u8]) -> Result<usize> {
             .read_resolved_event()
             .map_err(|error| Error::Xml(error.to_string()))?;
         let pml_namespace = is_presentation_namespace(&namespace);
-        let event = event.into_owned();
-        drop(namespace);
         match event {
             Event::Start(element) => {
                 bump(&mut nodes)?;

@@ -11,7 +11,7 @@ use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use std::io::{Read, Write};
 #[cfg(any(unix, windows))]
 use std::path::Path;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 #[cfg(test)]
 use std::cell::Cell;
@@ -1271,6 +1271,8 @@ enum PictureQueryResult {
 /// and their owning slide relationship targets as one checked closure.
 #[derive(Clone)]
 pub(crate) struct SourceBackedPresentationEditor {
+    // A weak payload key lets the OPC cache evict the last edited slide.
+    admission: Arc<Mutex<Option<SlideAdmission>>>,
     pub(super) package: SourceBackedPackage,
     // Retain the catalog validated at open so each selected slide does not
     // reparse the immutable presentation root and rebuild the complete slide
@@ -1285,6 +1287,12 @@ pub(crate) struct SourceBackedPresentationEditor {
     /// deferred owner.  Source limits alone cannot recover content-family
     /// ceilings when a snapshot is projected or replayed.
     pub(super) semantic_limits: Option<crate::open_options::SemanticLimitsRef>,
+}
+
+struct SlideAdmission {
+    position: usize,
+    bytes: Weak<Vec<u8>>,
+    mce: crate::presentation::transition::SlideMce,
 }
 
 /// An immutable exact-source snapshot of one slide XML part.
@@ -1697,6 +1705,7 @@ impl SourceBackedPresentation {
             None => (_presentation, slides),
         };
         Ok(SourceBackedPresentationEditor {
+            admission: Arc::default(),
             package,
             _presentation: presentation,
             slides,
@@ -2083,6 +2092,7 @@ impl SourceBackedPresentationEditor {
         let package_relationships = Arc::from(catalog.package_relationships);
         let presentation_binding = Arc::new(catalog.presentation_binding);
         Ok(Self {
+            admission: Arc::default(),
             package,
             _presentation: catalog.presentation,
             slides: catalog.slides,
@@ -2658,28 +2668,44 @@ impl SourceBackedPresentationEditor {
         self.package.check_execution()?;
         let lineage = self.package.source_lineage();
         let context = self.package.execution_context();
-        #[cfg(test)]
-        record_test_semantic_scene_read();
-        crate::source_limits::validate_xml_limits(raw.as_bytes(), self.limits)?;
+        let key = raw.into_arc().ok().map(|bytes| Arc::downgrade(&bytes));
+        let cached = self.admission.lock().ok().and_then(|entry| {
+            let entry = entry.as_ref()?;
+            (entry.position == position && key.as_ref()?.ptr_eq(&entry.bytes)).then_some(entry.mce)
+        });
         let semantic = crate::open_options::selected(self.semantic_limits.as_ref());
-        let mce = crate::presentation::transition::admit_source_with_limits(
-            raw.as_bytes(),
-            operation,
-            semantic.shape(),
-            semantic.transition(),
-        )?;
-        let part = SourcePart::from_view(&view, raw)?;
-        #[cfg(test)]
-        record_test_semantic_slide_part_read();
-        if let Err(error) = SlidePart::from_part(&part) {
-            // The SVG owner scanner preserves legal opaque extension markup
-            // that the general SlidePart/MCE projection deliberately refuses
-            // to interpret. Other malformed slide errors remain fatal.
-            if !matches!(error, Error::MarkupCompatibility(_)) {
-                return Err(error);
+        let mce = if let Some(mce) = cached {
+            mce
+        } else {
+            #[cfg(test)]
+            record_test_semantic_scene_read();
+            crate::source_limits::validate_xml_limits(raw.as_bytes(), self.limits)?;
+            let mce = crate::presentation::transition::admit_source_with_limits(
+                raw.as_bytes(),
+                operation,
+                semantic.shape(),
+                semantic.transition(),
+            )?;
+            let part = SourcePart::from_view(&view, raw.clone())?;
+            #[cfg(test)]
+            record_test_semantic_slide_part_read();
+            if let Err(error) = SlidePart::from_part(&part) {
+                // The SVG scanner preserves opaque extension markup.
+                if !matches!(error, Error::MarkupCompatibility(_)) {
+                    return Err(error);
+                }
             }
-        }
-        let SourcePart { data: raw, .. } = part;
+            if let Some(bytes) = key
+                && let Ok(mut entry) = self.admission.lock()
+            {
+                *entry = Some(SlideAdmission {
+                    position,
+                    bytes,
+                    mce,
+                });
+            }
+            mce
+        };
         self.package.check_execution()?;
         let source_version = self.package.source_version()?;
         let laser_limits = semantic.laser().constrained_by_source(self.limits);
@@ -7569,6 +7595,20 @@ mod tests {
             .unwrap();
         assert_eq!(source_catalog_builds(), 1);
         assert_eq!(output, archive);
+    }
+
+    #[test]
+    fn repeated_capture_reuses_admission_of_the_same_original_slide() {
+        let editor = SourceBackedPresentationEditor::from_read_at(Arc::new(CountingSource::new(
+            source_backed_pptx(),
+        )))
+        .unwrap();
+        reset_test_semantic_scene_reads();
+        let first = editor.slide_snapshot(0).unwrap();
+        assert!(first.same_source(&editor.slide_snapshot(0).unwrap()));
+        assert_eq!(test_semantic_scene_reads(), 1);
+        assert!(!first.same_source(&editor.slide_snapshot(1).unwrap()));
+        assert_eq!(test_semantic_scene_reads(), 2);
     }
 
     #[test]
