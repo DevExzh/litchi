@@ -524,6 +524,124 @@ const fn tab_descriptor(stop: &TabStop) -> u8 {
 }
 
 impl Edit {
+    /// Stage a property-table edit with exact byte-patch undo. The primary
+    /// editor applies its signature and protection policy at publication.
+    pub(crate) fn set_formatting(
+        &mut self,
+        assignment: crate::formatting::Assignment,
+    ) -> Result<()> {
+        use crate::formatting::Assignment;
+        let changed = match assignment {
+            Assignment::ParagraphStyle(position, style) => {
+                return self.set_paragraph_style(position, style);
+            },
+            Assignment::Run(target, value) => self.set_run_formatting(target, value)?,
+            Assignment::OutlineLevel(position, level) => self.set_outline_level(position, level)?,
+        };
+        if changed {
+            self.auxiliary_operations += 1;
+            self.auxiliary_changed = true;
+        }
+        Ok(())
+    }
+
+    fn set_run_formatting(
+        &mut self,
+        target: TextTarget,
+        value: crate::formatting::RunValue,
+    ) -> Result<bool> {
+        use crate::formatting::RunValue;
+        use crate::sprm_operations as op;
+
+        if matches!(value, RunValue::Spacing(v) if !(-31_680..=31_680).contains(&v)) {
+            return Err(Error::Refused(Refusal::InvalidProperty));
+        }
+        let span = super::resolve_target(&self.editor, target)?;
+        if span.start_cp == span.end_cp {
+            return Err(Error::Refused(Refusal::EmptyParagraph));
+        }
+        if let Some(dependency) = super::drawing_dependency(&span.text) {
+            return Err(Error::Refused(Refusal::DrawingDependency { dependency }));
+        }
+        if super::has_structural_content(&span.text) {
+            return Err(Error::Refused(Refusal::StructuralContent));
+        }
+        if text_revision_intersects(&self.editor, span.start_cp, span.end_cp)? {
+            return Err(Error::Refused(Refusal::TrackedText));
+        }
+
+        let (opcodes, operand): (&[u16], Vec<u8>) = match value {
+            RunValue::Underline(v) => (&[SPRM_C_KUL], vec![v.wire_code()]),
+            RunValue::Highlight(v) => (&[op::SPRM_C_ICO_HIGHLIGHT], vec![v.wire_code()]),
+            RunValue::Spacing(v) => (&[op::SPRM_C_DXA_SPACE], v.to_le_bytes().to_vec()),
+            RunValue::LatinLanguage(v) => (
+                &[op::SPRM_C_RG_LID0, op::SPRM_C_RG_LID0_80, op::SPRM_C_LID],
+                v.to_le_bytes().to_vec(),
+            ),
+            RunValue::EastAsianLanguage(v) => (
+                &[op::SPRM_C_RG_LID1, op::SPRM_C_RG_LID1_80],
+                v.to_le_bytes().to_vec(),
+            ),
+            RunValue::ComplexScriptLanguage(v) => (&[op::SPRM_C_LID_BI], v.to_le_bytes().to_vec()),
+            RunValue::Hidden(v) => (&[op::SPRM_C_F_VANISH], vec![u8::from(v)]),
+            RunValue::DoubleStrike(v) => (&[op::SPRM_C_F_D_STRIKE], vec![u8::from(v)]),
+        };
+        // Replace historical synonyms too. The first opcode is the one
+        // emitted by the writer for a fresh Word 97 document.
+        let mut direct = opcodes[0].to_le_bytes().to_vec();
+        direct.extend_from_slice(&operand);
+        let before = self
+            .editor
+            .uniform_character_sprms(span.start_cp, span.end_cp, opcodes)
+            .map_err(Error::Invalid)?;
+        if before.as_deref() == Some(direct.as_slice()) {
+            return Ok(false);
+        }
+        self.ensure_operation_capacity()?;
+        self.editor
+            .set_character_sprms(span.start_cp, span.end_cp, opcodes, &direct)
+            .map_err(Error::Invalid)?;
+        Ok(true)
+    }
+
+    fn set_outline_level(&mut self, position: Position, level: u8) -> Result<bool> {
+        use crate::sprm_operations::SPRM_P_OUT_LVL;
+        if level > 9 {
+            return Err(Error::Refused(Refusal::InvalidProperty));
+        }
+        let (start, mark, grpprl) = self.untracked_paragraph(position)?;
+        let istd = papx_style(&grpprl)?;
+        let sheet = self.editor.stylesheet().map_err(Error::Invalid)?;
+        let mut direct = papx_body_without(&grpprl[2..], &[])?;
+        let effective = ParagraphProperties::cascade_styles(
+            Some(istd),
+            &direct,
+            &sheet,
+            &mut crate::ToleranceReport::default(),
+        )
+        .map_err(Error::Invalid)?;
+        // Heading 1 through Heading 9 ignore sprmPOutLvl ([MS-DOC] 2.6.2).
+        if let Some(heading @ 1..=9) = effective.style_index {
+            if u16::from(level) + 1 == heading {
+                return Ok(false);
+            }
+            return Err(Error::Refused(Refusal::FormattingDependency));
+        }
+        if effective.outline_level.unwrap_or(9) == level {
+            return Ok(false);
+        }
+        direct = papx_body_without(&direct, &[SPRM_P_OUT_LVL])?;
+        let mut after = istd.to_le_bytes().to_vec();
+        after.extend_from_slice(&direct);
+        after.extend_from_slice(&SPRM_P_OUT_LVL.to_le_bytes());
+        after.push(level);
+        self.ensure_operation_capacity()?;
+        self.editor
+            .set_paragraph_grpprl(start, mark, after)
+            .map_err(Error::Invalid)?;
+        Ok(true)
+    }
+
     /// The ordinary main-story paragraph at `position`, and the PAPX of its
     /// mark, refusing tracked paragraph marks and tracked paragraph
     /// formatting.

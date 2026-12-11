@@ -540,6 +540,79 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "outlineLvl": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "highlight": {
+          "type": "enum",
+          "values": [
+            "none",
+            "black",
+            "blue",
+            "cyan",
+            "green",
+            "magenta",
+            "red",
+            "yellow",
+            "white",
+            "darkBlue",
+            "darkCyan",
+            "darkGreen",
+            "darkMagenta",
+            "darkRed",
+            "darkYellow",
+            "darkGray",
+            "lightGray"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "charSpacing": {
+          "type": "length",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "lang.latin": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "lang.ea": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "lang.cs": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "hidden": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "vanish": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "dstrike": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -682,25 +755,49 @@
             "lightGray"
           ],
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "vanish": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "hidden": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "dstrike": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
+          "get": true
+        },
+        "charSpacing": {
+          "type": "length",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "lang.latin": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "lang.ea": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "lang.cs": {
+          "type": "string",
+          "add": false,
+          "set": true,
           "get": true
         }
       },

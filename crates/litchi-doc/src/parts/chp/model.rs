@@ -378,6 +378,47 @@ pub enum HighlightColor {
     LightGray,
 }
 
+impl UnderlineStyle {
+    pub(crate) const fn wire_code(self) -> u8 {
+        match self {
+            Self::None => 0,
+            Self::Single => 1,
+            Self::WordsOnly => 2,
+            Self::Double => 3,
+            Self::Dotted => 4,
+            Self::Thick => 6,
+            Self::Dashed => 7,
+            Self::DashDot => 9,
+            Self::DashDotDot => 10,
+            Self::Wavy => 11,
+        }
+    }
+}
+
+impl HighlightColor {
+    pub(crate) const fn wire_code(self) -> u8 {
+        match self {
+            Self::None => 0,
+            Self::Black => 1,
+            Self::Blue => 2,
+            Self::Cyan => 3,
+            Self::Green => 4,
+            Self::Magenta => 5,
+            Self::Red => 6,
+            Self::Yellow => 7,
+            Self::White => 8,
+            Self::DarkBlue => 9,
+            Self::DarkCyan => 10,
+            Self::DarkGreen => 11,
+            Self::DarkMagenta => 12,
+            Self::DarkRed => 13,
+            Self::DarkYellow => 14,
+            Self::DarkGray => 15,
+            Self::LightGray => 16,
+        }
+    }
+}
+
 /// Script bias stored by `sprmCIdctHint`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CharacterScriptHint {

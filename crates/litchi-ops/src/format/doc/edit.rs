@@ -18,6 +18,8 @@
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
 use litchi_doc::body_text::{CharacterProperty, CharacterValue, TextTarget};
+use litchi_doc::formatting::{Assignment as NativeFormatting, RunValue};
+use litchi_doc::parts::chp::{HighlightColor, UnderlineStyle};
 
 use super::{Doc, Nav, Node, StepPatch, WriteCommit};
 use crate::error::{Code, Error, Result};
@@ -48,7 +50,14 @@ impl Format {
         match self {
             Self::Bold(value) => run.bold().unwrap_or(false) == *value,
             Self::Italic(value) => run.italic().unwrap_or(false) == *value,
-            Self::Underline(value) => run.underline().is_some() == *value,
+            Self::Underline(enabled) => {
+                run.underline_style()
+                    == if *enabled {
+                        UnderlineStyle::Single
+                    } else {
+                        UnderlineStyle::None
+                    }
+            },
             Self::Size(value) => run.font_size() == Some(*value),
             Self::Color(value) => {
                 run.color().map(|(red, green, blue)| [red, green, blue]) == *value
@@ -88,6 +97,8 @@ impl Format {
 struct Assignment {
     text: Option<String>,
     formats: Vec<Format>,
+    run_values: Vec<RunValue>,
+    outline_level: Option<u8>,
     /// `style`, `styleId` or `styleName`: a paragraph style, by id or name.
     style: Option<String>,
     /// `rStyle`: a character style, by id or name.
@@ -114,10 +125,26 @@ impl Assignment {
                 assignment
                     .formats
                     .push(Format::Italic(boolean(value, "italic")?));
-            } else if name.eq_ignore_ascii_case("underline") {
-                assignment
-                    .formats
-                    .push(Format::Underline(underline(value)?));
+            } else if let Some(run_value) = run_formatting(name, value)? {
+                match run_value {
+                    RunValue::Underline(UnderlineStyle::Single) => {
+                        assignment.formats.push(Format::Underline(true))
+                    },
+                    RunValue::Underline(UnderlineStyle::None) => {
+                        assignment.formats.push(Format::Underline(false))
+                    },
+                    other => assignment.run_values.push(other),
+                }
+            } else if name.eq_ignore_ascii_case("outlineLvl") {
+                let level = super::marks_write::int(value, "outlineLvl")?;
+                assignment.outline_level = Some(
+                    u8::try_from(level)
+                        .ok()
+                        .filter(|n| *n <= 9)
+                        .ok_or_else(|| {
+                            invalid("DOC outline level must be 0 through 9", "outlineLvl")
+                        })?,
+                );
             } else if name.eq_ignore_ascii_case("size") {
                 assignment.formats.push(Format::Size(size(value)?));
             } else if name.eq_ignore_ascii_case("color") {
@@ -147,8 +174,10 @@ impl Assignment {
         Ok(assignment)
     }
 
-    const fn len(&self) -> usize {
+    fn len(&self) -> usize {
         self.formats.len()
+            + self.run_values.len()
+            + usize::from(self.outline_level.is_some())
             + if self.text.is_some() { 1 } else { 0 }
             + if self.style.is_some() { 1 } else { 0 }
             + if self.run_style.is_some() { 1 } else { 0 }
@@ -246,30 +275,131 @@ fn boolean(value: &PropValue<'_>, key: &'static str) -> Result<bool> {
         .map_err(|error| error.with_property_wire(key).with_format(FileFormat::Doc))
 }
 
-fn underline(value: &PropValue<'_>) -> Result<bool> {
-    value
-        .with_coerced(
+fn run_formatting(key: &str, value: &PropValue<'_>) -> Result<Option<RunValue>> {
+    use super::marks_write::token;
+    let v = if key.eq_ignore_ascii_case("underline") {
+        let style = token(
+            value,
             ValueType::Token(&super::spec::UNDERLINE),
-            |value| match value {
-                Some(Scalar::Token("none")) => Ok(false),
-                Some(Scalar::Token("single")) => Ok(true),
-                Some(Scalar::Token(_)) => Err(Error::new(
-                    Code::UnsupportedCapability,
-                    "DOC run writes accept the `none` and `single` underline styles",
-                )
-                .with_property_wire("underline")
-                .with_format(FileFormat::Doc)),
-                _ => Err(invalid(
-                    "DOC underline requires an underline token",
-                    "underline",
-                )),
-            },
+            "underline",
+        )?;
+        use UnderlineStyle as U;
+        let choices = [
+            U::None,
+            U::Single,
+            U::Double,
+            U::Dotted,
+            U::Dashed,
+            U::Wavy,
+            U::Thick,
+            U::WordsOnly,
+            U::DashDot,
+            U::DashDotDot,
+        ];
+        RunValue::Underline(
+            choices
+                .into_iter()
+                .find(|s| super::spec::underline_name(*s) == style)
+                .ok_or_else(|| invalid("unknown DOC underline style", "underline"))?,
         )
-        .map_err(|error| {
-            error
-                .with_property_wire("underline")
-                .with_format(FileFormat::Doc)
-        })
+    } else if key.eq_ignore_ascii_case("highlight") {
+        let color = token(
+            value,
+            ValueType::Token(&super::spec::HIGHLIGHT),
+            "highlight",
+        )?;
+        use HighlightColor as H;
+        let choices = [
+            H::None,
+            H::Black,
+            H::Blue,
+            H::Cyan,
+            H::Green,
+            H::Magenta,
+            H::Red,
+            H::Yellow,
+            H::White,
+            H::DarkBlue,
+            H::DarkCyan,
+            H::DarkGreen,
+            H::DarkMagenta,
+            H::DarkRed,
+            H::DarkYellow,
+            H::DarkGray,
+            H::LightGray,
+        ];
+        RunValue::Highlight(
+            choices
+                .into_iter()
+                .find(|c| super::parts::highlight(*c) == color)
+                .ok_or_else(|| invalid("unknown DOC highlight colour", "highlight"))?,
+        )
+    } else if key.eq_ignore_ascii_case("charSpacing") {
+        let twips = value
+            .with_coerced(ValueType::Length(super::spec::SIGNED_POINTS), |scalar| {
+                let Some(Scalar::Length(length)) = scalar else {
+                    return Err(invalid(
+                        "DOC character spacing requires a length",
+                        "charSpacing",
+                    ));
+                };
+                let emu = length.emu();
+                if emu % 635 != 0 {
+                    return Err(invalid(
+                        "DOC character spacing requires whole twips",
+                        "charSpacing",
+                    ));
+                }
+                i16::try_from(emu / 635)
+                    .ok()
+                    .filter(|n| (-31680..=31680).contains(n))
+                    .ok_or_else(|| {
+                        invalid(
+                            "DOC character spacing exceeds the signed twip range",
+                            "charSpacing",
+                        )
+                    })
+            })
+            .map_err(|e| {
+                e.with_property_wire("charSpacing")
+                    .with_format(FileFormat::Doc)
+            })?;
+        RunValue::Spacing(twips)
+    } else if key.eq_ignore_ascii_case("vanish") || key.eq_ignore_ascii_case("hidden") {
+        RunValue::Hidden(boolean(value, "hidden")?)
+    } else if key.eq_ignore_ascii_case("dstrike") {
+        RunValue::DoubleStrike(boolean(value, "dstrike")?)
+    } else if let Some(name) = ["lang.latin", "lang.ea", "lang.cs"]
+        .into_iter()
+        .find(|n| key.eq_ignore_ascii_case(n))
+    {
+        let id = value
+            .as_text()
+            .and_then(litchi_doc::formatting::language_id)
+            .ok_or_else(|| invalid("the language needs an exact Windows locale name", name))?;
+        match name {
+            "lang.latin" => RunValue::LatinLanguage(id),
+            "lang.ea" => RunValue::EastAsianLanguage(id),
+            _ => RunValue::ComplexScriptLanguage(id),
+        }
+    } else {
+        return Ok(None);
+    };
+    Ok(Some(v))
+}
+
+fn holds_run_value(run: &litchi_doc::Run, value: RunValue) -> bool {
+    let p = run.properties();
+    match value {
+        RunValue::Underline(v) => p.underline == v,
+        RunValue::Highlight(v) => p.highlight.unwrap_or(HighlightColor::None) == v,
+        RunValue::Spacing(v) => p.char_spacing.unwrap_or(0) == v,
+        RunValue::LatinLanguage(id) => p.language_id == Some(id),
+        RunValue::EastAsianLanguage(id) => p.language_id_fe == Some(id),
+        RunValue::ComplexScriptLanguage(id) => p.language_id_bidi == Some(id),
+        RunValue::Hidden(v) => p.is_vanish.or(p.is_hidden).unwrap_or(false) == v,
+        RunValue::DoubleStrike(v) => p.is_double_strikethrough.unwrap_or(false) == v,
+    }
 }
 
 fn size(value: &PropValue<'_>) -> Result<u16> {
@@ -385,20 +515,22 @@ impl Target {
         }
     }
 
-    const fn leaf(&self) -> TextTarget {
-        match self {
-            Self::Paragraph { position, .. } => TextTarget::body_paragraph(*position),
+    fn leaf(&self, doc: &Doc) -> Result<TextTarget> {
+        Ok(match self {
+            Self::Paragraph { position, .. } => {
+                TextTarget::body_paragraph(doc.edit_position(*position)?)
+            },
             Self::Run {
                 paragraph,
                 start,
                 end,
                 ..
             } => TextTarget::BodySpan {
-                paragraph: *paragraph,
+                paragraph: doc.edit_position(*paragraph)?,
                 start: *start,
                 end: *end,
             },
-        }
+        })
     }
 
     /// Whether every run of the target already reads as `format`.
@@ -517,17 +649,24 @@ impl Doc {
     }
 
     pub(super) fn native_edit(&self, limits: &SemanticLimits) -> Result<litchi_doc::Edit<'static>> {
+        self.formatted_edit(limits, &[])
+    }
+
+    pub(super) fn formatted_edit(
+        &self,
+        limits: &SemanticLimits,
+        changes: &[NativeFormatting],
+    ) -> Result<litchi_doc::Edit<'static>> {
         self.preflight_snapshot_bytes(limits.max_snapshot_bytes(), 0)?;
         let source_bytes = self
             .retained_source_len()
             .map_or(0, |bytes| usize::try_from(bytes).unwrap_or(usize::MAX));
-        Ok(self.edit_source()?.edit_with_options(super::edit_options(
-            super::body_transaction_limits_with_source(
-                *limits,
-                source_bytes,
-                limits.max_snapshot_bytes(),
-            ),
-        ))?)
+        let options = super::edit_options(super::body_transaction_limits_with_source(
+            *limits,
+            source_bytes,
+            limits.max_snapshot_bytes(),
+        ));
+        Ok(self.edit_source()?.edit_with_formatting(options, changes)?)
     }
 
     /// Commit a staged native edit into a write step. An edit that changed
@@ -610,7 +749,7 @@ impl Doc {
                 self,
                 &target,
                 limits.max_expanded_targets(),
-                !assignment.formats.is_empty(),
+                !assignment.formats.is_empty() || !assignment.run_values.is_empty(),
             )?;
             if paragraph_style.is_some()
                 && targets
@@ -636,19 +775,49 @@ impl Doc {
                     limits.max_staged_bytes(),
                 )?;
             }
-            let mut edit = self.native_edit(limits)?;
-            let mut operations = 0usize;
+            let mut changes = Vec::new();
+            for target in &targets {
+                if let Some(level) = assignment.outline_level {
+                    let Target::Paragraph { position, .. } = target else {
+                        return Err(invalid(
+                            "DOC outline level applies to a paragraph",
+                            "outlineLvl",
+                        ));
+                    };
+                    let position = self.edit_position(*position)?;
+                    if let Some(style) = paragraph_style {
+                        changes.push(NativeFormatting::ParagraphStyle(position, style));
+                    }
+                    changes.push(NativeFormatting::OutlineLevel(position, level));
+                }
+                for &value in &assignment.run_values {
+                    let holds = match target {
+                        Target::Paragraph { runs, .. } => {
+                            !runs.is_empty()
+                                && runs.iter().all(|(run, _)| holds_run_value(run, value))
+                        },
+                        Target::Run { run, .. } => holds_run_value(run, value),
+                    };
+                    if !holds {
+                        changes.push(NativeFormatting::Run(target.leaf(self)?, value));
+                    }
+                }
+            }
+            let mut edit = self.formatted_edit(limits, &changes)?;
+            let mut operations = changes.len();
             for target in &targets {
                 for format in &assignment.formats {
                     if target.holds(format) {
                         continue;
                     }
-                    format.stage(&mut edit, target.leaf())?;
+                    format.stage(&mut edit, target.leaf(self)?)?;
                     operations += 1;
                 }
-                if let (Some(istd), Target::Paragraph { position, .. }) = (paragraph_style, target)
+                if assignment.outline_level.is_none()
+                    && let (Some(istd), Target::Paragraph { position, .. }) =
+                        (paragraph_style, target)
                 {
-                    edit.set_paragraph_style(*position, istd)?;
+                    edit.set_paragraph_style(self.edit_position(*position)?, istd)?;
                     operations += 1;
                 }
                 if let Some(text) = &assignment.text {
@@ -659,7 +828,7 @@ impl Doc {
                         },
                         Target::Run { run, .. } => {
                             if run.text()? != text {
-                                edit.replace_text(target.leaf(), text)?;
+                                edit.replace_text(target.leaf(self)?, text)?;
                                 operations += 1;
                             }
                         },
@@ -777,7 +946,7 @@ impl Doc {
             for target in &targets {
                 match target {
                     Target::Paragraph { position, .. } => edit.remove_paragraph(*position)?,
-                    Target::Run { .. } => edit.replace_text(target.leaf(), "")?,
+                    Target::Run { .. } => edit.replace_text(target.leaf(self)?, "")?,
                 }
             }
             self.publish(edit, targets.len(), limits)

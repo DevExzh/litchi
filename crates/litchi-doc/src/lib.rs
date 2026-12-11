@@ -84,6 +84,7 @@ pub mod sprm_operations;
 
 /// Immutable, durable ordinary-DOC text, revision, and embedded-resource edits.
 pub mod body_text;
+pub mod formatting;
 pub mod bookmark;
 /// Contextual Word caption and `AutoCaption` metadata.
 pub mod captions {

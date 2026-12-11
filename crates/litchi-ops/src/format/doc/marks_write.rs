@@ -39,7 +39,7 @@ fn text<'a>(value: &'a PropValue<'_>, key: &str) -> Result<&'a str> {
         .ok_or_else(|| invalid("the DOC property requires a text value", key))
 }
 
-fn int(value: &PropValue<'_>, key: &str) -> Result<i64> {
+pub(super) fn int(value: &PropValue<'_>, key: &str) -> Result<i64> {
     value
         .with_coerced(ValueType::Int, |value| match value {
             Some(Scalar::Int(value)) => Ok(value),
@@ -65,7 +65,7 @@ fn boolean(value: &PropValue<'_>, key: &str) -> Result<bool> {
         })
 }
 
-fn token(value: &PropValue<'_>, ty: ValueType, key: &str) -> Result<&'static str> {
+pub(super) fn token(value: &PropValue<'_>, ty: ValueType, key: &str) -> Result<&'static str> {
     value
         .with_coerced(ty, |value| match value {
             Some(Scalar::Token(value)) => Ok(value),

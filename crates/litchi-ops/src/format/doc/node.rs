@@ -701,6 +701,7 @@ impl<'a> NodeProps<'a> {
                 use super::parts::{ParagraphKey as K, paragraph_value};
                 let properties = paragraph.properties();
                 match index {
+                    34 => properties.outline_level.map(|v| Value::Int(i64::from(v))),
                     1 => Some(Value::Token(spec::alignment_name(properties.justification))),
                     2 => properties
                         .space_before
@@ -766,6 +767,21 @@ impl<'a> NodeProps<'a> {
                     .or(run.properties().is_hidden)
                     .map(Value::Bool),
                 16 => run.properties().is_double_strikethrough.map(Value::Bool),
+                17 => run
+                    .properties()
+                    .char_spacing
+                    .map(|v| Value::Length(Length::from_twips(i32::from(v)))),
+                18..=20 => {
+                    let id = match index {
+                        18 => run.properties().language_id?,
+                        19 => run.properties().language_id_fe?,
+                        _ => run.properties().language_id_bidi?,
+                    };
+                    Some(Value::Text(
+                        litchi_doc::formatting::language_tag(id)
+                            .map_or_else(|| Cow::Owned(format!("0x{id:04X}")), Cow::Borrowed),
+                    ))
+                },
                 _ => None,
             },
             Self::Table(table) => match index {

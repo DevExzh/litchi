@@ -195,7 +195,12 @@ fn run_and_paragraph_formatting_round_trip() {
             props! {
                 litchi_ops::Key::wire("text") => "BOLDER",
                 litchi_ops::Key::wire("italic") => true,
-                litchi_ops::Key::wire("underline") => "single",
+                litchi_ops::Key::wire("underline") => "double",
+                litchi_ops::Key::wire("highlight") => "yellow",
+                litchi_ops::Key::wire("charSpacing") => "-1.25pt",
+                litchi_ops::Key::wire("lang.latin") => "fr-FR",
+                litchi_ops::Key::wire("lang.ea") => "ja-JP",
+                litchi_ops::Key::wire("lang.cs") => "ar-SA",
                 litchi_ops::Key::wire("size") => "18pt",
                 litchi_ops::Key::wire("color") => "FF0000",
                 litchi_ops::Key::wire("font") => "Arial",
@@ -208,7 +213,16 @@ fn run_and_paragraph_formatting_round_trip() {
         assert_eq!(text(&file, run), "BOLDER");
         assert_eq!(prop(&file, run, "bold").as_deref(), Some("true"));
         assert_eq!(prop(&file, run, "italic").as_deref(), Some("true"));
-        assert_eq!(prop(&file, run, "underline").as_deref(), Some("single"));
+        assert_eq!(prop(&file, run, "underline").as_deref(), Some("double"));
+        for (key, expected) in [
+            ("highlight", "yellow"),
+            ("charSpacing", "-1.25pt"),
+            ("lang.latin", "fr-FR"),
+            ("lang.ea", "ja-JP"),
+            ("lang.cs", "ar-SA"),
+        ] {
+            assert_eq!(prop(&file, run, key).as_deref(), Some(expected), "{key}");
+        }
         assert_eq!(prop(&file, run, "size").as_deref(), Some("18pt"));
         assert_eq!(prop(&file, run, "font").as_deref(), Some("Arial"));
         assert_eq!(prop(&file, run, "color").as_deref(), Some("#FF0000"));
@@ -356,12 +370,71 @@ fn paragraphs_add_remove_move_and_swap() {
 }
 
 #[test]
+fn direct_outline_and_character_properties_are_atomic_and_keep_sibling_runs() {
+    use litchi_ops::{BatchItem, BatchMode, Key, Props};
+    let file = open_bytes(rich_doc()).unwrap();
+    let paragraph = "/body/p[2]";
+    let run = "/body/p[2]/r[2]";
+    let props = Props::new()
+        .with(Key::wire("hidden"), true)
+        .with(Key::wire("dstrike"), true)
+        .with(Key::wire("charSpacing"), "1.5pt")
+        .with(Key::wire("highlight"), "darkBlue")
+        .with(Key::wire("lang.latin"), "de-DE");
+    let mut item = BatchItem::new("set");
+    item.path = Some(run.into());
+    item.props = Some(props.clone());
+    let batch = file.batch(&[item], BatchMode::Atomic).unwrap().into_file();
+    let tx = file
+        .edit(|tx| {
+            tx.set(paragraph, props! { Key::wire("outlineLvl") => 2 })?;
+            tx.set(run, props.clone())?;
+            Ok::<_, litchi_ops::Error>(())
+        })
+        .unwrap()
+        .into_file();
+    assert_eq!(
+        prop(&reopen(&tx), paragraph, "outlineLvl").as_deref(),
+        Some("2")
+    );
+    for visible in [reopen(&batch), reopen(&tx)] {
+        for (k, v) in [
+            ("hidden", "true"),
+            ("dstrike", "true"),
+            ("charSpacing", "1.5pt"),
+            ("highlight", "darkBlue"),
+            ("lang.latin", "de-DE"),
+        ] {
+            assert_eq!(prop(&visible, run, k).as_deref(), Some(v), "{k}");
+        }
+        assert_ne!(
+            prop(&visible, "/body/p[2]/r[1]", "highlight").as_deref(),
+            Some("darkBlue")
+        );
+        assert_eq!(
+            visible.to_bytes().unwrap(),
+            visible.set(run, props.clone()).unwrap().to_bytes().unwrap()
+        );
+    }
+    let before = file.to_bytes().unwrap();
+    for bad in [
+        file.set(paragraph, props! {Key::wire("outlineLvl")=>10}),
+        file.set(run, props! {Key::wire("charSpacing")=>"0.001pt"}),
+        file.set(run, props! {Key::wire("highlight")=>"unknown"}),
+        file.set(run, props! {Key::wire("lang.ea")=>"ja-XX"}),
+    ] {
+        assert!(bad.is_err());
+    }
+    assert_eq!(file.to_bytes().unwrap(), before);
+}
+
+#[test]
 fn refusals_are_typed() {
     let file = open_bytes(rich_doc()).unwrap();
     let cases = [
         file.set(
             "/body/p[2]/r[2]",
-            props! { litchi_ops::Key::wire("underline") => "double" },
+            props! { litchi_ops::Key::wire("lang.latin") => "de-imaginary" },
         )
         .unwrap_err(),
         file.set(
@@ -399,7 +472,7 @@ fn refusals_are_typed() {
     assert_eq!(
         codes,
         [
-            Code::UnsupportedCapability,
+            Code::InvalidValue,
             Code::NotFound,
             Code::UnsupportedCapability,
             Code::UnsupportedCapability,
