@@ -1810,6 +1810,24 @@ fn scan_with_scope(
     Ok(spans)
 }
 
+pub(super) fn append_style_text(style: &mut String, event: Event<'_>) -> Result<()> {
+    match event {
+        Event::Text(text) => style.push_str(
+            &text
+                .xml_content(XmlVersion::Explicit1_0)
+                .map_err(|e| Error::Xml(e.to_string()))?,
+        ),
+        Event::CData(text) => {
+            style.push_str(&text.decode().map_err(|e| Error::Xml(e.to_string()))?)
+        },
+        Event::GeneralRef(reference) => {
+            style.push_str(&decode_xml_reference(&reference)?)
+        },
+        _ => {},
+    }
+    Ok(())
+}
+
 fn parse_properties(
     xml: &[u8],
     context: Option<NamespaceContext<'_>>,
@@ -1911,14 +1929,10 @@ fn parse_properties(
                     properties = Some(style_switches(&element)?);
                 }
             },
-            Event::Text(text) if style_depth.is_some() => {
-                let decoded = text
-                    .xml_content(XmlVersion::Explicit1_0)
-                    .map_err(|error| Error::Xml(error.to_string()))?;
-                style.push_str(
-                    &quick_xml::escape::unescape(&decoded)
-                        .map_err(|error| Error::Xml(error.to_string()))?,
-                );
+            event @ (Event::Text(_) | Event::CData(_) | Event::GeneralRef(_))
+                if style_depth.is_some() =>
+            {
+                append_style_text(&mut style, event)?
             },
             Event::End(element) => {
                 if style_depth == Some(depth)
@@ -2419,4 +2433,14 @@ fn signed_grid_dimensions_remain_readable() {
     let layout = table.layout().unwrap();
     assert_eq!(layout.widths, [-1]);
     assert_eq!(layout.uniform_height, Some(-12700));
+}
+
+#[cfg(test)]
+#[test]
+fn table_style_comparison_uses_decoded_character_data() {
+    let xml = br#"<a:tbl xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:tblPr><a:tableStyleId>&#123;<![CDATA[123]]>&#125;</a:tableStyleId></a:tblPr></a:tbl>"#;
+    let table = Table::from_xml(xml).unwrap();
+    let style = table.properties().unwrap().unwrap().style_id;
+    assert_eq!(style.as_deref(), Some("{123}"));
+    assert_eq!(style, table.layout().unwrap().properties.unwrap().style_id);
 }

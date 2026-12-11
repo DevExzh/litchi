@@ -1,6 +1,5 @@
 //! Single-pass projection of a table's directly authored layout and interior strokes.
 
-use quick_xml::XmlVersion;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{NamespaceResolver, ResolveResult};
 use quick_xml::reader::NsReader;
@@ -223,19 +222,11 @@ pub(super) fn read(xml: &[u8], scope: Option<NamespaceResolver>) -> Result<Layou
                     .pop()
                     .ok_or_else(|| invalid("unexpected end of table"))?,
             )?,
-            Event::Text(text) if stack.last() == Some(&Node::StyleId) => p.style.push_str(
-                &text
-                    .xml_content(XmlVersion::Explicit1_0)
-                    .map_err(|e| crate::Error::Xml(e.to_string()))?,
-            ),
-            Event::CData(text) if stack.last() == Some(&Node::StyleId) => p.style.push_str(
-                &text
-                    .decode()
-                    .map_err(|e| crate::Error::Xml(e.to_string()))?,
-            ),
-            Event::GeneralRef(reference) if stack.last() == Some(&Node::StyleId) => p
-                .style
-                .push_str(&litchi_ooxml_common::xml::decode_xml_reference(&reference)?),
+            event @ (Event::Text(_) | Event::CData(_) | Event::GeneralRef(_))
+                if stack.last() == Some(&Node::StyleId) =>
+            {
+                super::shape::append_style_text(&mut p.style, event)?
+            },
             Event::Eof => break,
             _ => {},
         }
