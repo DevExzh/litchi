@@ -1246,7 +1246,7 @@ impl Writer<'_, '_, '_> {
                 );
             },
         };
-        if p.floating.is_some() || p.description.is_some() {
+        if p.floating.is_some() || p.description.is_some() || p.title.is_some() {
             self.loss(Category::Images)?;
         }
         // In a secondary story the pictures are carried in an ignorable

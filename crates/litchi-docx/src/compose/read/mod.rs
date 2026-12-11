@@ -1045,6 +1045,11 @@ impl Reader<'_, '_> {
                 width: size("cx"),
                 height: size("cy"),
                 floating,
+                title: frame
+                    .child("docPr")
+                    .and_then(|p| p.attr("title"))
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned),
                 description: frame
                     .child("docPr")
                     .and_then(|properties| properties.attr("descr"))
@@ -1088,6 +1093,7 @@ impl Reader<'_, '_> {
             width,
             height,
             floating: None,
+            title: None,
             description: None,
             props: props.clone(),
         }));

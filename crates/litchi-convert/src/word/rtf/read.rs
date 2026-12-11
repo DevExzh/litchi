@@ -365,6 +365,7 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
             width,
             height,
             floating: None,
+            title: None,
             description: None,
             props: p.clone(),
         };

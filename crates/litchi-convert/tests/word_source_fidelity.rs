@@ -115,3 +115,35 @@ fn manual_comment_break_is_accounted_separately_from_paragraphs() {
     let input = br"{\rtf1\ansi Body{\*\atnauthor Lee}\chatn{\*\annotation Plum\line Berry}}";
     loss(input, F::Docx, Category::ParagraphFormatting);
 }
+fn image(styles: &str, attrs: &str, metadata: &str) -> Vec<u8> {
+    odt(
+        styles,
+        &format!(
+            r#"<t:p><d:frame {attrs} v:width="2in" v:height="1in"><d:image><o:binary-data>iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aRZkAAAAASUVORK5CYII=</o:binary-data></d:image>{metadata}</d:frame></t:p>"#
+        ),
+    )
+}
+
+#[test]
+fn picture_title_and_description_survive_docx_and_are_audited_for_doc() {
+    let input = image(
+        "",
+        r#"t:anchor-type="as-char""#,
+        "<v:title>Cultivar</v:title><v:desc>Red apple</v:desc>",
+    );
+    let content = xml(&input, "/word/document.xml");
+    let dom = roxmltree::Document::parse(&content).unwrap();
+    let props = dom
+        .descendants()
+        .find(|n| n.tag_name().name() == "docPr")
+        .unwrap();
+    assert_eq!(props.attribute("title"), Some("Cultivar"));
+    assert_eq!(props.attribute("descr"), Some("Red apple"));
+    for metadata in ["<v:title>Cultivar</v:title>", "<v:desc>Red apple</v:desc>"] {
+        loss(
+            &image("", r#"t:anchor-type="as-char""#, metadata),
+            F::Doc,
+            Category::Images,
+        );
+    }
+}

@@ -186,6 +186,9 @@ impl<'a> Reader<'a, '_, '_> {
                     width: width.unwrap_or(914400).max(1),
                     height: height.unwrap_or(914400).max(1),
                     floating,
+                    title: child(n, SVGNS, "title")
+                        .and_then(|v| v.text())
+                        .map(str::to_owned),
                     description: child(n, SVGNS, "desc")
                         .and_then(|n| n.text())
                         .map(str::to_owned),

@@ -210,7 +210,10 @@ pub(super) fn inline_heap(i: &Inline) -> usize {
         Inline::Symbol { font, .. } => font.capacity(),
         Inline::Equation { latex, .. } => latex.capacity(),
         Inline::BookmarkStart { name, .. } => name.capacity(),
-        Inline::Picture(p) => p.description.as_ref().map_or(0, String::capacity),
+        Inline::Picture(p) => {
+            p.description.as_ref().map_or(0, String::capacity)
+                + p.title.as_ref().map_or(0, String::capacity)
+        },
         Inline::Tab(_)
         | Inline::Break { .. }
         | Inline::NoBreakHyphen(_)

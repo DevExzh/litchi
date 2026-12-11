@@ -776,6 +776,7 @@ impl Reader<'_, '_, '_> {
             width,
             height,
             floating: None,
+            title: None,
             description,
             props: props.clone(),
         }));
@@ -876,6 +877,7 @@ impl Reader<'_, '_, '_> {
                 width,
                 height,
                 floating,
+                title: None,
                 description,
                 props: props.clone(),
             }));

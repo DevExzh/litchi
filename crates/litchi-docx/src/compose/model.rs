@@ -196,6 +196,9 @@ pub struct Picture {
     pub height: i64,
     /// `None` for an inline picture.
     pub floating: Option<Floating>,
+    /// Accessible title of this placement.
+    pub title: Option<String>,
+    /// Accessible description of this placement.
     pub description: Option<String>,
     pub props: RunProps,
 }

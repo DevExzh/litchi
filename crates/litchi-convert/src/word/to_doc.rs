@@ -782,6 +782,9 @@ impl Writer<'_, '_, '_> {
                     continue;
                 },
                 Inline::Picture(picture) => {
+                    if picture.title.is_some() || picture.description.is_some() {
+                        self.loss_once(Category::Images, location, Reason::NotRepresentable)?;
+                    }
                     let Some(doc) = self.picture(picture.image, location)? else {
                         continue;
                     };

@@ -373,6 +373,9 @@ impl Writer<'_, '_, '_> {
                         ),
                         "",
                     );
+                    if let Some(title) = &p.title {
+                        drawing.push_str(&element("svg:title", "", &escaped(title)));
+                    }
                     if let Some(desc) = &p.description {
                         drawing.push_str(&element("svg:desc", "", &escaped(desc)));
                     }

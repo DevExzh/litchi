@@ -348,10 +348,22 @@ impl StoryWriter<'_, '_, '_> {
             }
         }
         let description = picture.description.as_deref().unwrap_or("");
-        xml.empty(
-            "wp:docPr",
-            &[("id", &id_text), ("name", &name), ("descr", description)],
-        );
+        if let Some(title) = &picture.title {
+            xml.empty(
+                "wp:docPr",
+                &[
+                    ("id", &id_text),
+                    ("name", &name),
+                    ("descr", description),
+                    ("title", title),
+                ],
+            );
+        } else {
+            xml.empty(
+                "wp:docPr",
+                &[("id", &id_text), ("name", &name), ("descr", description)],
+            );
+        }
         xml.open("wp:cNvGraphicFramePr", &[]);
         xml.empty("a:graphicFrameLocks", &[("noChangeAspect", "1")]);
         xml.close("wp:cNvGraphicFramePr");
