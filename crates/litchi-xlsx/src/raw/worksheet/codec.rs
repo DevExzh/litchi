@@ -24,8 +24,8 @@ use super::model::{
 };
 use super::semantic::{materialize, resolve_shared_formulas};
 use super::validation::{
-    current, optional_bool, optional_f64, optional_u32, parse_a1, parse_defaults_element,
-    parse_one_based_row, required_u32, text_target,
+    current, optional_bool, optional_u32, parse_a1, parse_defaults_element, parse_one_based_row,
+    text_target,
 };
 use super::x14ac;
 use crate::cell::{Store, Text};
@@ -365,27 +365,22 @@ impl<'c> Parser<'c> {
             &mut closed_root,
             lane_enabled.then_some(bytes),
         )? {
-            match parser.lane_body(content, entry)? {
-                Some(resume) => {
-                    let spliced = lane::splice_without_body(bytes, entry.position, resume)?;
-                    let mut tail = NsReader::from_reader(spliced.as_slice());
-                    tail.config_mut().check_end_names = true;
-                    lane::skip_to(&mut tail, &spliced, entry.position)?;
-                    if parser
-                        .drive(&mut tail, &mut stack, &mut closed_root, None)?
-                        .is_some()
-                    {
-                        return Err(invalid("worksheet lane resumed at a second entry"));
-                    }
-                },
-                None => {
-                    if parser
-                        .drive(&mut reader, &mut stack, &mut closed_root, None)?
-                        .is_some()
-                    {
-                        return Err(invalid("worksheet lane resumed at a second entry"));
-                    }
-                },
+            if let Some(resume) = parser.lane_body(content, entry)? {
+                // The admitted body contains balanced, namespace-neutral rows.
+                // The resolver and element stack at the closing sheetData tag
+                // are exactly those at entry. Reader positions on the tail
+                // are relative to the same virtual document as a splice.
+                let tail = reader.get_mut();
+                if !std::ptr::eq(*tail, &bytes[entry.position..]) {
+                    return Err(invalid("worksheet reader lost its admitted body position"));
+                }
+                *tail = &bytes[resume..];
+            }
+            if parser
+                .drive(&mut reader, &mut stack, &mut closed_root, None)?
+                .is_some()
+            {
+                return Err(invalid("worksheet lane resumed at a second entry"));
             }
         }
 
@@ -615,8 +610,10 @@ impl<'c> Parser<'c> {
     fn start_lane_row(&mut self, tag: lane::Tag<'_>) -> Result<()> {
         // Admission has already checked uniqueness, escaping and normalization
         // for every attribute. Borrow just the values the row parser requests.
+        let fields: smallvec::SmallVec<[_; 12]> = tag.attributes().collect();
         self.start_row_with(|key| {
-            tag.attributes()
+            fields
+                .iter()
                 .find(|(name, _)| *name == key)
                 .map(|(_, value)| lane_text(value).map(Cow::Borrowed))
                 .transpose()
@@ -1001,9 +998,8 @@ impl<'c> Parser<'c> {
     }
 
     fn start_row(&mut self, element: &BytesStart<'_>, decoder: Decoder) -> Result<()> {
-        self.start_row_with(|name| {
-            Ok(unqualified_attribute_value(element, name, decoder)?.map(Cow::Owned))
-        })
+        let fields = crate::raw::attributes::Attributes::new(element, decoder);
+        self.start_row_with(|name| fields.get(name))
     }
 
     fn start_row_with<'a>(
@@ -1163,14 +1159,19 @@ impl<'c> Parser<'c> {
     }
 
     fn start_column(&mut self, element: &BytesStart<'_>, decoder: Decoder) -> Result<()> {
-        let min = required_u32(element, b"min", decoder, "worksheet column minimum")?;
-        let max = required_u32(element, b"max", decoder, "worksheet column maximum")?;
+        let fields = crate::raw::attributes::Attributes::new(element, decoder);
+        let min = fields
+            .parsed::<u32>(b"min", "worksheet column minimum")?
+            .ok_or_else(|| invalid("missing worksheet column minimum"))?;
+        let max = fields
+            .parsed::<u32>(b"max", "worksheet column maximum")?
+            .ok_or_else(|| invalid("missing worksheet column maximum"))?;
         if min == 0 || max > COLUMNS || min > max {
             return Err(invalid(format!(
                 "invalid worksheet column range '{min}:{max}'"
             )));
         }
-        let width = match optional_f64(element, b"width", decoder, "worksheet column width")? {
+        let width = match fields.parsed::<f64>(b"width", "worksheet column width")? {
             None => None,
             Some(value) => match column::Width::new(value) {
                 Ok(width) => Some(width),
@@ -1187,19 +1188,15 @@ impl<'c> Parser<'c> {
                 },
             },
         };
-        let style = optional_u32(element, b"style", decoder, "worksheet column style")?;
+        let style = fields.parsed::<u32>(b"style", "worksheet column style")?;
         if style.is_some_and(|style| style > MAX_COLUMN_STYLE) {
             return Err(invalid(format!(
                 "worksheet column style exceeds {MAX_COLUMN_STYLE}"
             )));
         }
-        let outline_level = optional_u32(
-            element,
-            b"outlineLevel",
-            decoder,
-            "worksheet column outline level",
-        )?
-        .unwrap_or(0);
+        let outline_level = fields
+            .parsed::<u32>(b"outlineLevel", "worksheet column outline level")?
+            .unwrap_or(0);
         let outline = column::OutlineAt::from(outline_level).resolve()?;
         let mut flags = Flags::empty();
         for (attribute, flag, field) in [
@@ -1213,7 +1210,7 @@ impl<'c> Parser<'c> {
             (b"phonetic".as_slice(), Flags::PHONETIC, "phonetic"),
             (b"collapsed".as_slice(), Flags::COLLAPSED, "collapsed"),
         ] {
-            if optional_bool(element, attribute, decoder, field)?.unwrap_or(false) {
+            if fields.boolean(attribute, field)?.unwrap_or(false) {
                 flags.insert(flag);
             }
         }

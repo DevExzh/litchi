@@ -18,8 +18,9 @@ cargo bench -p litchi-bench --bench matched_docx -- \
   --sample-size 10 --warm-up-time 0.1 --measurement-time 0.1
 ```
 
-Run the independent XLSX comparison. Set `LITCHI_BENCH_XLSX` to a workbook
-path to compare nonempty cell text across all its worksheets.
+Run the independent XLSX comparison on `autofilter.xlsx` and `formats.xlsx`.
+Set `LITCHI_BENCH_XLSX` to include another workbook. Both readers return the
+sheet name, coordinates and typed values of populated cells on every worksheet.
 
 ```sh
 cargo bench -p litchi-bench --bench matched_xlsx -- \
@@ -36,9 +37,10 @@ LITCHI_BENCH_OPS=1000 cargo bench -p litchi --features docx,xlsx \
 
 Run the multi-sheet XLSX sweep at 10,000, 100,000 and 1,000,000 numeric cells.
 The suite generates compressed packages during setup. It measures open, reading
-every cell, one set, 100 chained sets, 100 sets in one transaction or atomic
-batch, save and save followed by reopen. Pass a Criterion filter to select an
-operation and size.
+every cell, cold and warm single edits, edits at different rows, 100 chained
+sets, 100 sets in one transaction or atomic batch, save and save followed by
+reopen. Single-sheet cases exercise the worksheet event limit and include Excel
+view, column and row metadata. Pass a Criterion filter to select a workload.
 
 ```sh
 cargo bench -p litchi --features xlsx --bench large_xlsx

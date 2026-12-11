@@ -1784,7 +1784,7 @@ macro_rules! timestamp {
 }
 
 fn workbook_value(file: &Xlsx, key: WorkbookKey) -> Option<Value<'_>> {
-    let metadata = &file.0.metadata;
+    let metadata = file.projected_metadata();
     match key {
         WorkbookKey::Title => optional(metadata.title.as_ref()),
         WorkbookKey::Author => optional(metadata.author.as_ref()),

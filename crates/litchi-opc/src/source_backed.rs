@@ -4243,6 +4243,8 @@ impl CacheCounters {
 
 #[derive(Clone)]
 struct SourceReader {
+    /// The exact reader for immutable input without execution accounting.
+    owned: Option<Arc<OwnedSource>>,
     snapshot: SourceSnapshot,
     /// The package owns the strong read-ahead handle. Keeping only a weak link
     /// here lets an exact [`SourceArtifact`] share the immutable archive index
@@ -4317,7 +4319,14 @@ impl Drop for MonitoredReads {
 }
 
 impl ZipReaderAt for SourceReader {
+    fn contiguous_bytes(&self) -> Option<&[u8]> {
+        self.owned.as_ref().map(|source| source.as_slice())
+    }
+
     fn read_at(&self, output: &mut [u8], offset: u64) -> std::io::Result<usize> {
+        if let Some(source) = &self.owned {
+            return source.read_at(offset, output);
+        }
         // A read the structural prefetch holds in full is answered from bytes
         // this package already fetched from the source. Everything else —
         // every partly covered read, every zero-length read, and every read at
@@ -7474,6 +7483,7 @@ impl SourceBackedPackage {
         let prefetch = Arc::new(StructuralPrefetch::new());
         let archive = match indexed_archive_with_limits(
             SourceReader {
+                owned: None,
                 snapshot: snapshot.clone(),
                 read_ahead: None,
                 prefetch: Some(Arc::clone(&prefetch)),
@@ -7687,6 +7697,28 @@ impl SourceBackedPackage {
         )
     }
 
+    /// Open shared immutable archive bytes with the same catalog and payload
+    /// checks as an owned-vector open, retaining the caller's allocation.
+    pub fn from_shared_vec(
+        data: Arc<Vec<u8>>,
+        limits: SourceLimits,
+        cache_limits: SourceCacheLimits,
+    ) -> Result<Self> {
+        Self::from_read_at_inner(
+            SourceInput::Owned(Arc::new(OwnedSource::from_arc(data))),
+            limits,
+            cache_limits,
+            None,
+            SourceReadPolicy::exact(),
+        )
+    }
+
+    /// Whether deferred optional projections can read immutable in-memory
+    /// bytes without consuming a caller's execution budget.
+    pub fn is_unmanaged_owned_source(&self) -> bool {
+        self.fingerprint_memo.is_some() && !self.cache.is_managed()
+    }
+
     /// Open a source-backed package with explicit source, cache, read-ahead,
     /// and execution policies. `execution_context` is `None` for an
     /// unmanaged package and `Some` for the managed reservation path.
@@ -7764,13 +7796,17 @@ impl SourceBackedPackage {
         // window's grammar and counters undisturbed, and a managed open keeps
         // the exact grammar so no `Resource::InputBytes` reservation, no
         // cancellation observation and no refusal moves.
-        let prefetch = if context.is_none() && read_ahead.is_none() {
+        let direct = owned_source
+            .clone()
+            .filter(|_| context.is_none() && read_ahead.is_none());
+        let prefetch = if direct.is_none() && context.is_none() && read_ahead.is_none() {
             Some(Arc::new(StructuralPrefetch::new()))
         } else {
             None
         };
         let archive = match indexed_archive_with_limits(
             SourceReader {
+                owned: direct,
                 snapshot: snapshot.clone(),
                 read_ahead: read_ahead.as_ref().map(Arc::downgrade),
                 prefetch: prefetch.clone(),
