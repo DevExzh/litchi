@@ -79,8 +79,7 @@ pub enum Error {
     InvalidControlWord(String),
     /// Malformed document
     MalformedDocument(String),
-    /// The document's `\ansicpg` names a code page with no exact codec,
-    /// such as the Mac Japanese (10001) and Mac Cyrillic (10007) pages.
+    /// The document's `\ansicpg` names a code page with no exact mapping for the source bytes.
     /// The document is well formed; its text cannot be decoded exactly.
     UnsupportedCodePage(u32),
     /// Well-formed content that the retained model cannot represent faithfully.

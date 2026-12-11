@@ -229,7 +229,7 @@ impl<'a> Parser<'a> {
                             .map_or(RtfEncoding::Standard(Mbcs::WINDOWS_1252), |state| {
                                 state.encoding
                             })
-                            .decode(&bytes);
+                            .decode(&bytes)?;
                         output.push_str(&decoded);
                         bytes.clear();
                     }
@@ -262,7 +262,7 @@ impl<'a> Parser<'a> {
                                 .map_or(RtfEncoding::Standard(Mbcs::WINDOWS_1252), |state| {
                                     state.encoding
                                 })
-                                .decode(&bytes);
+                                .decode(&bytes)?;
                             output.push_str(&decoded);
                             bytes.clear();
                         }
@@ -288,7 +288,7 @@ impl<'a> Parser<'a> {
                 .map_or(RtfEncoding::Standard(Mbcs::WINDOWS_1252), |state| {
                     state.encoding
                 })
-                .decode(&bytes);
+                .decode(&bytes)?;
             output.push_str(&decoded);
         }
         if let Some((_, token)) = pending_high_surrogate {

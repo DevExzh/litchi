@@ -502,7 +502,7 @@ impl<'a> Parser<'a> {
                             self.effective_text_encoding_for(font_ref, fallback_encoding)?;
                         let mut bytes = SmallVec::<[u8; 64]>::new();
                         append_transport_bytes(&mut bytes, text)?;
-                        self.append_table_text(encoding.decode(&bytes).as_bytes(), table_level)?;
+                        self.append_table_text(encoding.decode(&bytes)?.as_bytes(), table_level)?;
                     } else if self
                         .current_state()
                         .is_ok_and(|s| s.destination == Destination::DocumentBody)
@@ -548,7 +548,7 @@ impl<'a> Parser<'a> {
                 state.revision_type.map(|_kind| state.clone()),
             )
         };
-        let decoded_str = encoding.decode(buffer);
+        let decoded_str = encoding.decode(buffer)?;
 
         // Allocate in arena and create block
         let text = self.arena.alloc_str(&decoded_str);
@@ -646,7 +646,7 @@ impl<'a> Parser<'a> {
                 limit: MAX_TEXT_INTERMEDIATE_BYTES,
             });
         }
-        let decoded = encoding.decode(bytes);
+        let decoded = encoding.decode(bytes)?;
         if decoded.len() > MAX_TEXT_INTERMEDIATE_BYTES {
             return Err(crate::Error::LimitExceeded {
                 resource,

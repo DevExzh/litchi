@@ -150,6 +150,8 @@ pub(crate) enum RtfEncoding {
     Standard(Mbcs),
     Cp437,
     Cp850,
+    MacCyrillic,
+    MacJapanese,
 }
 
 #[derive(Default, Clone)]
@@ -210,7 +212,7 @@ impl DeferredText {
         let mut output = String::with_capacity(self.source_len);
         for part in self.parts {
             match part {
-                DeferredTextPart::Bytes(bytes) => output.push_str(&encoding.decode(&bytes)),
+                DeferredTextPart::Bytes(bytes) => output.push_str(&encoding.decode(&bytes)?),
                 DeferredTextPart::Unicode(text) => output.push_str(&text),
             }
         }
@@ -299,6 +301,8 @@ impl RtfEncoding {
             ControlWord::Ansi => Self::Standard(Mbcs::WINDOWS_1252),
             ControlWord::AnsiCodePage(437) | ControlWord::Pc => Self::Cp437,
             ControlWord::AnsiCodePage(850) | ControlWord::Pca => Self::Cp850,
+            ControlWord::AnsiCodePage(10001) => Self::MacJapanese,
+            ControlWord::AnsiCodePage(10007) => Self::MacCyrillic,
             ControlWord::AnsiCodePage(cp) => {
                 let page = u32::try_from(*cp).map_err(|_| {
                     crate::Error::MalformedDocument(format!("invalid RTF ANSI code page {cp}"))
@@ -356,21 +360,25 @@ impl RtfEncoding {
             .decode_strict(&bytes, "source-run text")?
             .into_owned())
     }
-    fn decode(self, bytes: &[u8]) -> Cow<'_, str> {
-        match self {
+    fn decode(self, bytes: &[u8]) -> crate::Result<Cow<'_, str>> {
+        Ok(match self {
+            Self::MacJapanese => return decode_mac_japanese(bytes),
             Self::Standard(page) => page.decode_lossy(bytes),
-            Self::Cp437 => decode_dos_codepage(bytes, &CP437_HIGH),
-            Self::Cp850 => decode_dos_codepage(bytes, &CP850_HIGH),
-        }
+            Self::Cp437 => decode_single_byte_page(bytes, &CP437_HIGH),
+            Self::Cp850 => decode_single_byte_page(bytes, &CP850_HIGH),
+            Self::MacCyrillic => decode_single_byte_page(bytes, &CP10007_HIGH),
+        })
     }
 
     fn decode_strict<'b>(self, bytes: &'b [u8], context: &str) -> crate::Result<Cow<'b, str>> {
         match self {
+            Self::MacJapanese => decode_mac_japanese(bytes),
             Self::Standard(page) => page.decode(bytes).map_err(|error| {
                 crate::Error::MalformedDocument(format!("invalid RTF {context}: {error}"))
             }),
-            Self::Cp437 => Ok(decode_dos_codepage(bytes, &CP437_HIGH)),
-            Self::Cp850 => Ok(decode_dos_codepage(bytes, &CP850_HIGH)),
+            Self::Cp437 => Ok(decode_single_byte_page(bytes, &CP437_HIGH)),
+            Self::Cp850 => Ok(decode_single_byte_page(bytes, &CP850_HIGH)),
+            Self::MacCyrillic => Ok(decode_single_byte_page(bytes, &CP10007_HIGH)),
         }
     }
 
@@ -389,7 +397,32 @@ impl Default for RtfEncoding {
     }
 }
 
-fn decode_dos_codepage<'a>(bytes: &'a [u8], high: &[char; 128]) -> Cow<'a, str> {
+/// Decode the kana and standard JIS X 0208 kanji shared by the Macintosh
+/// Japanese and Windows Shift-JIS mappings. Their punctuation, private
+/// characters and extended rows differ; keep these a typed refusal.
+fn decode_mac_japanese(bytes: &[u8]) -> crate::Result<Cow<'_, str>> {
+    let mut input = bytes.iter().copied();
+    while let Some(lead) = input.next() {
+        if matches!(lead, 0x00..=0x5b | 0x5d..=0x7e | 0xa1..=0xdf) {
+            continue;
+        }
+        let Some(trail) = input.next() else {
+            return Err(crate::Error::UnsupportedCodePage(10001));
+        };
+        let pair = u16::from_be_bytes([lead, trail]);
+        if !matches!(trail, 0x40..=0x7e | 0x80..=0xfc)
+            || !matches!(pair, 0x829f..=0x82f1 | 0x8340..=0x8396 | 0x889f..=0x9872
+                            | 0x989f..=0x9ffc | 0xe040..=0xeaa4)
+        {
+            return Err(crate::Error::UnsupportedCodePage(10001));
+        }
+    }
+    Mbcs::SHIFT_JIS
+        .decode(bytes)
+        .map_err(|_| crate::Error::UnsupportedCodePage(10001))
+}
+
+fn decode_single_byte_page<'a>(bytes: &'a [u8], high: &[char; 128]) -> Cow<'a, str> {
     if bytes.iter().all(u8::is_ascii) {
         return String::from_utf8_lossy(bytes);
     }
@@ -407,6 +440,27 @@ fn decode_dos_codepage<'a>(bytes: &'a [u8], high: &[char; 128]) -> Cow<'a, str> 
     }
     Cow::Owned(output)
 }
+
+// Microsoft CP10007 uses the original Mac Cyrillic mapping, including
+// the cent sign at A2 and the currency sign at FF.
+const CP10007_HIGH: [char; 128] = [
+    '\u{0410}', '\u{0411}', '\u{0412}', '\u{0413}', '\u{0414}', '\u{0415}', '\u{0416}', '\u{0417}',
+    '\u{0418}', '\u{0419}', '\u{041A}', '\u{041B}', '\u{041C}', '\u{041D}', '\u{041E}', '\u{041F}',
+    '\u{0420}', '\u{0421}', '\u{0422}', '\u{0423}', '\u{0424}', '\u{0425}', '\u{0426}', '\u{0427}',
+    '\u{0428}', '\u{0429}', '\u{042A}', '\u{042B}', '\u{042C}', '\u{042D}', '\u{042E}', '\u{042F}',
+    '\u{2020}', '\u{00B0}', '\u{00A2}', '\u{00A3}', '\u{00A7}', '\u{2022}', '\u{00B6}', '\u{0406}',
+    '\u{00AE}', '\u{00A9}', '\u{2122}', '\u{0402}', '\u{0452}', '\u{2260}', '\u{0403}', '\u{0453}',
+    '\u{221E}', '\u{00B1}', '\u{2264}', '\u{2265}', '\u{0456}', '\u{00B5}', '\u{0491}', '\u{0408}',
+    '\u{0404}', '\u{0454}', '\u{0407}', '\u{0457}', '\u{0409}', '\u{0459}', '\u{040A}', '\u{045A}',
+    '\u{0458}', '\u{0405}', '\u{00AC}', '\u{221A}', '\u{0192}', '\u{2248}', '\u{2206}', '\u{00AB}',
+    '\u{00BB}', '\u{2026}', '\u{00A0}', '\u{040B}', '\u{045B}', '\u{040C}', '\u{045C}', '\u{0455}',
+    '\u{2013}', '\u{2014}', '\u{201C}', '\u{201D}', '\u{2018}', '\u{2019}', '\u{00F7}', '\u{201E}',
+    '\u{040E}', '\u{045E}', '\u{040F}', '\u{045F}', '\u{2116}', '\u{0401}', '\u{0451}', '\u{044F}',
+    '\u{0430}', '\u{0431}', '\u{0432}', '\u{0433}', '\u{0434}', '\u{0435}', '\u{0436}', '\u{0437}',
+    '\u{0438}', '\u{0439}', '\u{043A}', '\u{043B}', '\u{043C}', '\u{043D}', '\u{043E}', '\u{043F}',
+    '\u{0440}', '\u{0441}', '\u{0442}', '\u{0443}', '\u{0444}', '\u{0445}', '\u{0446}', '\u{0447}',
+    '\u{0448}', '\u{0449}', '\u{044A}', '\u{044B}', '\u{044C}', '\u{044D}', '\u{044E}', '\u{00A4}',
+];
 
 const CP437_HIGH: [char; 128] = [
     '\u{00C7}', '\u{00FC}', '\u{00E9}', '\u{00E2}', '\u{00E4}', '\u{00E0}', '\u{00E5}', '\u{00E7}',
