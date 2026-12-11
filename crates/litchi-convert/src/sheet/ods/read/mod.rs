@@ -515,6 +515,26 @@ fn audit_calculation(
     let sensitive = |expr: &Expr| {
         let mut affected = false;
         expr.walk(&mut |node| match node {
+            Expr::Call(Function::Named(s), args) if !book.date1904 && s == "DATE" => {
+                let modern = if let [y, m, d] = args.as_slice() {
+                    match (
+                        formula::constant_number(y),
+                        formula::constant_number(m),
+                        formula::constant_number(d),
+                    ) {
+                        (Some(year), Some(month), Some(day)) => {
+                            NaiveDate::from_ymd_opt(year as i32, month as u32, day as u32)
+                                .is_some_and(|date| {
+                                    date >= NaiveDate::from_ymd_opt(1900, 3, 1).unwrap()
+                                })
+                        },
+                        _ => false,
+                    }
+                } else {
+                    false
+                };
+                affected |= !modern;
+            },
             Expr::Binary(
                 BinaryOp::Eq
                 | BinaryOp::Ne
@@ -568,25 +588,24 @@ fn audit_calculation(
         affected
     };
     if explicit_loss
-        || ((case_sensitive || criteria_differ)
-            && (book
-                .names
-                .iter()
-                .filter_map(|n| n.formula.as_ref())
-                .any(sensitive)
-                || book.sheets.iter().any(|s| {
-                    s.cells
-                        .iter()
-                        .filter_map(|c| c.formula.as_deref())
-                        .any(|f| sensitive(&f.expr))
-                        || s.conditional_formats.iter().any(|cf| match &cf.rule {
-                            CfRule::Expression(e) => sensitive(e),
-                            CfRule::CellIs { formulas, .. } => {
-                                case_sensitive || formulas.iter().any(sensitive)
-                            },
-                            _ => false,
-                        })
-                })))
+        || (book
+            .names
+            .iter()
+            .filter_map(|n| n.formula.as_ref())
+            .any(sensitive)
+            || book.sheets.iter().any(|s| {
+                s.cells
+                    .iter()
+                    .filter_map(|c| c.formula.as_deref())
+                    .any(|f| sensitive(&f.expr))
+                    || s.conditional_formats.iter().any(|cf| match &cf.rule {
+                        CfRule::Expression(e) => sensitive(e),
+                        CfRule::CellIs { formulas, .. } => {
+                            case_sensitive || formulas.iter().any(sensitive)
+                        },
+                        _ => false,
+                    })
+            }))
     {
         rec.degraded(
             Category::Calculation,

@@ -764,3 +764,11 @@ fn binary_sheet_print_names_require_a_print_settings_finding() {
         matches!(convert(&input,FileFormat::Xlsb,&Options::new().on_loss(crate::OnLoss::Fail)),Err(Error::LossRefused{finding}) if finding.category==Category::PrintSettings)
     );
 }
+
+#[test]
+fn date_formulas_that_can_produce_early_serials_report_calculation_loss() {
+    let (_, report) = workbook(
+        r#"<table:table table:name="S"><table:table-row><table:table-cell table:formula="of:=DATE(1900;2;28)" office:value-type="float" office:value="60"/></table:table-row></table:table>"#,
+    );
+    assert!(report.findings_in(Category::Calculation).next().is_some());
+}
