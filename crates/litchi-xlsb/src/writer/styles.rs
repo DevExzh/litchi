@@ -208,8 +208,7 @@ impl StylesWriter {
         // BrtBeginStyleSheet
         writer.write_record(kind::BEGIN_STYLE_SHEET, &[])?;
 
-        // Custom number formats are not currently emitted; we still write an
-        // FMTS block when every cell uses a built-in format.
+        // Preserve the empty FMTS block when every cell uses a built-in format.
         self.write_number_formats(writer)?;
 
         // Fonts, fills, borders
@@ -232,7 +231,7 @@ impl StylesWriter {
         Ok(())
     }
 
-    /// Write default number formats
+    /// Write declared custom number formats in ID order.
     fn write_number_formats<W: Write>(&self, writer: &mut Encoder<W>) -> Result<()> {
         writer.write_record(
             kind::BEGIN_FMTS,
