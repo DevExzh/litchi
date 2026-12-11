@@ -492,7 +492,8 @@ enum Target {
 impl Target {
     fn of(node: &Node<'_>, read_runs: bool) -> Result<Self> {
         let check_field = |range: Option<litchi_doc::CpRange>| -> Result<()> {
-            if read_runs && range.is_some_and(|r| node.doc.0.reader.intersects_main_field_result(r))
+            if read_runs
+                && range.is_some_and(|r| node.doc.0.reader.main_field_controls_character_format(r))
             {
                 return Err(Error::new(
                     Code::UnsupportedCapability,

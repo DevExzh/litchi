@@ -1,11 +1,11 @@
 use super::super::prelude::*;
 
 impl Document {
-    /// Whether a global character range intersects a regenerable result of a
-    /// main-story field. Word may regenerate its appearance from field controls.
+    /// Whether a main-story field controls the character formatting of the
+    /// supplied global range, including the instruction of a mail-merge field.
     #[must_use]
-    pub fn intersects_main_field_result(&self, range: crate::CpRange) -> bool {
-        crate::body_text::field_result_overlaps(
+    pub fn main_field_controls_character_format(&self, range: crate::CpRange) -> bool {
+        crate::body_text::field_controls_character_format(
             self.0.text_extractor.text(),
             range.start(),
             range.end(),

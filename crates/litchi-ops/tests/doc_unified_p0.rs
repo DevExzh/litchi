@@ -867,3 +867,17 @@ fn merge_field_result_refuses_character_formatting_without_publication() {
     }
     assert_eq!(file.to_bytes().unwrap(), bytes);
 }
+
+#[test]
+fn merge_field_instruction_refuses_formatting_that_readers_rebuild() {
+    let bytes =
+        include_bytes!("../../../test-data/microsoft-office/word/word-mailmerge-fields.doc");
+    let file = open_bytes(bytes.to_vec()).unwrap();
+    let path = "/body/p[3]/r[3]";
+    let result = file.set(
+        path,
+        props! { litchi_ops::Key::wire("highlight") => "yellow" },
+    );
+    assert_eq!(result.unwrap_err().code(), Code::UnsupportedCapability);
+    assert_eq!(file.to_bytes().unwrap(), bytes);
+}

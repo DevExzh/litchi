@@ -581,7 +581,7 @@ pub enum Refusal {
     },
     /// The requested field is nested or lacks one balanced separator/result.
     ComplexField,
-    /// A cached field result can be regenerated using the field's own formatting.
+    /// The field controls the appearance of its result or merge instruction.
     FieldResultFormatting,
     /// The requested table cell has multiple paragraphs or structural content.
     ComplexTableCell,
@@ -774,7 +774,7 @@ impl std::fmt::Display for Refusal {
                 "{story:?} story replacement changes UTF-16 length from {expected} to {actual}"
             ),
             Self::FieldResultFormatting => formatter.write_str(
-                "DOC field result formatting is governed by the field and cannot be edited on its cached text",
+                "the DOC field controls formatting for this instruction or displayed result",
             ),
             Self::ComplexField => formatter.write_str(
                 "field result is nested, unbalanced, or otherwise outside the simple field model",
@@ -5811,10 +5811,10 @@ fn target_story(target: TextTarget) -> Story {
     }
 }
 
-/// Test character positions in one story, including nested fields. A
-/// separator without a begin is also unsafe to format until its end.
-pub(crate) fn field_result_overlaps(text: &str, start: u32, end: u32) -> bool {
-    if start >= end || !text.as_bytes().contains(&0x14) {
+/// Test a story range for merge instructions and regenerable field results,
+/// including nested fields. An unmatched separator starts a result range.
+pub(crate) fn field_controls_character_format(text: &str, start: u32, end: u32) -> bool {
+    if start >= end || (!text.as_bytes().contains(&0x13) && !text.as_bytes().contains(&0x14)) {
         return false;
     }
     // A hyperlink's label is ordinary formatted text. Other fields may
@@ -5828,7 +5828,18 @@ pub(crate) fn field_result_overlaps(text: &str, start: u32, end: u32) -> bool {
         }
         cp += ch.len_utf16() as u64;
         match ch {
-            '\x13' => frames.push((byte + 1, false)),
+            '\x13' => {
+                let instruction = byte + 1;
+                // Word processors rebuild a MERGEFIELD instruction and its
+                // result using the field's formatting when importing a DOC.
+                let merge = text[instruction..]
+                    .trim_start()
+                    .split(|c: char| c.is_whitespace() || matches!(c, '\x13'..='\x15'))
+                    .next()
+                    .is_some_and(|name| name.eq_ignore_ascii_case("MERGEFIELD"));
+                frames.push((instruction, merge));
+                regenerated += usize::from(merge);
+            },
             '\x14' => match frames.last_mut() {
                 Some((instruction, active)) if !*active => {
                     let code = &text[*instruction..byte];
@@ -5875,7 +5886,7 @@ fn resolve_character_target(editor: &RevisionEditor, target: TextTarget) -> Resu
     let (origin, text) = editor
         .story_text(target_story(target).index())
         .map_err(Error::Invalid)?;
-    if field_result_overlaps(&text, span.start_cp - origin, span.end_cp - origin) {
+    if field_controls_character_format(&text, span.start_cp - origin, span.end_cp - origin) {
         return Err(Error::Refused(Refusal::FieldResultFormatting));
     }
     Ok(span)

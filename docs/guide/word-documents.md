@@ -122,7 +122,7 @@ fn main() -> litchi::Result<()> {
 
 Binary DOC section edits accept `pageStart` from 0 through 32766, or `off` to continue numbering.
 
-Character formatting on a regenerable field result returns `unsupported_capability`. Ordinary hyperlink labels support direct formatting.
+Character formatting on a regenerable field result or a mail-merge field instruction returns `unsupported_capability`. Ordinary hyperlink labels support direct formatting.
 
 Character spacing accepts signed lengths in whole twips. A `font` assignment uses an exact font name from the document's font table. Proofing languages accept Windows locale names such as `fr-FR`. Use `lang.ea` for East Asian text and `lang.cs` for complex scripts. An ordinary paragraph's `outlineLvl` accepts 0 through 8 for the nine outline levels and 9 for body text. Built-in Heading 1 through Heading 9 styles determine their own levels.
 
