@@ -3482,61 +3482,6 @@ pub(crate) fn text_box_output_bound(
     Ok(output)
 }
 
-/// Stage one plain text-box fragment against an already selected slide.
-///
-/// The source-backed primary editor uses this small native path instead of
-/// constructing an eager package.  It shares the eager editor's identity
-/// allocation, conformance-aware authoring, lexical shape-tree splice, and
-/// scene readback checks.
-pub(crate) fn stage_text_box(
-    xml: &[u8],
-    preset: Option<litchi_drawingml::geom::Preset>,
-    text: &str,
-    bounds: (i64, i64, i64, i64),
-    max_output_bytes: usize,
-    shape_limits: crate::shape::Limits,
-) -> Result<(Vec<u8>, u32)> {
-    // Reject cheap caller errors before scene indexing or any fragment
-    // allocation. The fragment builder repeats these checks at its own
-    // boundary so future callers cannot bypass them.
-    validate_text_box_input(text, bounds)?;
-    // Admit the worst-case escaped fragment before parsing the scene or
-    // allocating the exact fragment. The exact post-escape length is checked
-    // again below before the lexical append.
-    let _output_bound = text_box_output_bound(xml.len(), text.len(), max_output_bytes)?;
-    let scene = crate::shape::Scene::read(xml, shape_limits)?;
-    let shape_id = next_shape_id(&scene, "text box")?;
-    let conformance = crate::media_parts::document_conformance(xml)?;
-    let fragment = text_shape_fragment(
-        preset,
-        text,
-        bounds,
-        shape_id,
-        conformance,
-        super::Limits::default(),
-    )?;
-    let output_len = xml.len().checked_add(fragment.len()).ok_or(Error::Limit {
-        kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::OutputBytes),
-        observed: usize::MAX,
-        maximum: max_output_bytes,
-    })?;
-    if output_len > max_output_bytes {
-        return Err(Error::Limit {
-            kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::OutputBytes),
-            observed: output_len,
-            maximum: max_output_bytes,
-        });
-    }
-    let output = super::xml::append_shape_with_limit(xml, fragment.as_bytes(), max_output_bytes)?;
-    if output.len() != output_len {
-        return Err(Error::Invalid(
-            "native text-box append changed the preflighted output size".into(),
-        ));
-    }
-    ensure_shape_id(&output, shape_id, "text box", shape_limits)?;
-    Ok((output, shape_id))
-}
-
 fn collect_transfer_shape_ids(
     shape: crate::shape::Shape<'_>,
     identities: &mut BTreeSet<u32>,
@@ -3641,7 +3586,7 @@ fn resolve_snapshot_slide(source: &Snapshot, key: crate::slide::Selector<'_>) ->
     source.resolve_slide(key)
 }
 
-fn ensure_shape_id(
+pub(super) fn ensure_shape_id(
     xml: &[u8],
     shape_id: u32,
     label: &str,
@@ -3691,7 +3636,7 @@ fn validate_shape_text(text: &str, limits: super::Limits, label: &str) -> Result
     Ok(())
 }
 
-fn conformance_namespaces(
+pub(super) fn conformance_namespaces(
     conformance: crate::media_parts::Conformance,
 ) -> (&'static str, &'static str, &'static str) {
     match conformance {

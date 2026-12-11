@@ -408,6 +408,14 @@ impl SourcePayload {
         }
     }
 
+    fn unmanaged_bytes(&self) -> Option<Arc<Vec<u8>>> {
+        match self {
+            Self::Original(data) => data.into_arc().ok(),
+            Self::Edited(bytes) => Some(Arc::clone(bytes)),
+            Self::ReservedEdit { .. } => None,
+        }
+    }
+
     #[cfg(test)]
     fn is_edited(&self) -> bool {
         matches!(self, Self::Edited(_) | Self::ReservedEdit { .. })
@@ -1273,6 +1281,7 @@ enum PictureQueryResult {
 pub(crate) struct SourceBackedPresentationEditor {
     // A weak payload key lets the OPC cache evict the last edited slide.
     admission: Arc<Mutex<Option<SlideAdmission>>>,
+    text_boxes: Arc<crate::opened::TextBoxCache>,
     pub(super) package: SourceBackedPackage,
     // Retain the catalog validated at open so each selected slide does not
     // reparse the immutable presentation root and rebuild the complete slide
@@ -1706,6 +1715,7 @@ impl SourceBackedPresentation {
         };
         Ok(SourceBackedPresentationEditor {
             admission: Arc::default(),
+            text_boxes: Arc::default(),
             package,
             _presentation: presentation,
             slides,
@@ -2093,6 +2103,7 @@ impl SourceBackedPresentationEditor {
         let presentation_binding = Arc::new(catalog.presentation_binding);
         Ok(Self {
             admission: Arc::default(),
+            text_boxes: Arc::default(),
             package,
             _presentation: catalog.presentation,
             slides: catalog.slides,
@@ -3418,6 +3429,7 @@ impl SourceBackedSlideEdit {
     /// XML remains eligible for the source-backed durable proof path.
     pub(crate) fn add_text_shape(
         &mut self,
+        cache: &crate::opened::TextBoxCache,
         preset: Option<litchi_drawingml::geom::Preset>,
         text: impl AsRef<str>,
         bounds: (i64, i64, i64, i64),
@@ -3440,8 +3452,14 @@ impl SourceBackedSlideEdit {
             self.source.max_output_bytes,
         )?;
         self.check_execution()?;
-        let (xml, shape_id) = crate::opened::stage_text_box(
+        let key = self
+            .context
+            .is_none()
+            .then(|| self.working.unmanaged_bytes())
+            .flatten();
+        let (bytes, shape_id) = cache.append(
             self.working.as_bytes(),
+            key,
             preset,
             text,
             bounds,
@@ -3449,7 +3467,6 @@ impl SourceBackedSlideEdit {
             crate::open_options::selected(self.source.semantic_limits.as_ref()).shape(),
         )?;
         self.check_execution()?;
-        let bytes = Arc::new(xml);
         self.working = match reservation {
             Some(reservation) => SourcePayload::ReservedEdit { bytes, reservation },
             None => SourcePayload::Edited(bytes),

@@ -7,6 +7,7 @@
 //! Publication uses an exact finite OPC resource patch and classifies shape
 //! transfer refusals before mutation.
 
+mod append;
 mod chunks;
 pub(crate) mod copy_plan;
 pub(crate) mod cross_copy_plan;
@@ -83,6 +84,7 @@ impl EditOptions {
         self.limits
     }
 }
+pub(crate) use append::TextBoxCache;
 pub use text_format::{
     CellFill, CellMargin, MAX_FONT_SIZE, MAX_TYPEFACE_BYTES, MIN_FONT_SIZE, Rgb, ShapeFill,
     TextAssignment, TextBody, TextProperties, TextTarget,
@@ -127,7 +129,7 @@ pub(crate) use slide_properties::{
     stage_slide_properties,
 };
 pub(crate) use transaction::{
-    next_shape_id, rewrite_notes_body, stage_text_box, text_box_output_bound, text_shape_fragment,
+    next_shape_id, rewrite_notes_body, text_box_output_bound, text_shape_fragment,
     validate_text_box_input, verify_notes_text,
 };
 pub(crate) use xml::{

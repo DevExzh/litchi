@@ -195,6 +195,7 @@ impl Package {
             .unwrap_or_else(|| (inner._presentation.clone(), inner.slides.clone()));
         let owner = SourceBackedPresentationEditor {
             admission: Arc::default(),
+            text_boxes: Arc::default(),
             package: inner.package.clone(),
             _presentation: root,
             slides,
@@ -610,11 +611,17 @@ impl Package {
             .find(|slide| slide.position == physical)
         {
             Some(slide) => slide.clone(),
-            None => self
-                .owner
-                .publication_raw_slide_snapshot_from_retained_catalog(physical)?,
+            None => {
+                let snapshot = self
+                    .owner
+                    .publication_raw_slide_snapshot_from_retained_catalog(physical)?;
+                crate::source_limits::validate_xml_limits(
+                    snapshot.xml.as_bytes(),
+                    self.owner.limits,
+                )?;
+                snapshot
+            },
         };
-        crate::source_limits::validate_xml_limits(snapshot.xml.as_bytes(), self.owner.limits)?;
         self.check()?;
         Ok(snapshot)
     }
@@ -1558,6 +1565,39 @@ impl Slide {
         self.scene_with_max_patch_bytes(crate::opened::Limits::default().max_patch_bytes())
     }
 
+    /// Count direct auto shapes and all shapes in pre-order on a strictly readable slide.
+    ///
+    /// The first count is the insertion ordinal among ordinary shapes, excluding
+    /// groups and their descendants. The second includes all drawing kinds.
+    ///
+    /// # Errors
+    ///
+    /// Returns a source, allocation or XML error if the shape scene cannot be
+    /// read under the selected limits or requires a repair.
+    pub fn strict_shape_counts(&self) -> Result<(usize, usize)> {
+        self.package.check()?;
+        if self.snapshot.context.is_none()
+            && let Some(bytes) = self.snapshot.xml.unmanaged_bytes()
+            && let Some(counts) = self.package.owner.text_boxes.counts(&bytes)
+        {
+            self.package.check()?;
+            return Ok(counts);
+        }
+        let scene = self.scene()?;
+        if !scene.tolerance_report().is_clean() {
+            return Err(Error::Invalid(
+                "slide scene requires strict shape XML".into(),
+            ));
+        }
+        Ok((
+            scene
+                .roots()
+                .filter(|shape| matches!(shape.view(), crate::shape::Shape::Auto(_)))
+                .count(),
+            scene.len(),
+        ))
+    }
+
     /// Read an owned shape scene under a caller-selected retained-memory
     /// ceiling. Facade edits pass their remaining snapshot budget here so a
     /// source-backed planning read cannot reserve the native default after
@@ -1731,7 +1771,7 @@ impl Edit {
             self.local_after_budget(&target_key, before_len, self.shape_removals)?
         };
         let mut edit = snapshot.edit_checked_with_max_patch_bytes(output_limit)?;
-        let shape_id = edit.add_text_shape(preset, text, bounds)?;
+        let shape_id = edit.add_text_shape(&self.working.owner.text_boxes, preset, text, bounds)?;
         let after = edit.commit_checked()?.snapshot;
         if after.xml.as_bytes().len() > output_limit {
             return Err(limit(

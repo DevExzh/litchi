@@ -19,7 +19,7 @@ use crate::{Error, Result};
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 
 pub(super) const MAX_XML_DEPTH: usize = 256;
-const MAX_XML_NODES: usize = 1_000_000;
+pub(super) const MAX_XML_NODES: usize = 1_000_000;
 
 /// The compacted bytes and the conservative witness that the document root
 /// survived byte-for-byte. The witness is transient and is not retained in a
@@ -1963,6 +1963,10 @@ fn empty_text_open_end(raw: &[u8]) -> Result<usize> {
 /// that an admitted shape really was appended by that path, rather than merely
 /// appearing somewhere among the direct scene roots.
 fn shape_tree_insertion(xml: &[u8]) -> Result<usize> {
+    Ok(shape_tree_boundary(xml)?.0)
+}
+
+pub(super) fn shape_tree_boundary(xml: &[u8]) -> Result<(usize, usize)> {
     let mut reader = NsReader::from_reader(xml);
     let origin = ReaderOrigin::of(xml);
     reader.config_mut().trim_text(false);
@@ -2012,7 +2016,7 @@ fn shape_tree_insertion(xml: &[u8]) -> Result<usize> {
                     && pml_namespace
                     && element.local_name().as_ref() == b"spTree"
                 {
-                    insertion = Some(start);
+                    insertion = Some((start, depth));
                     tree_depth = None;
                 }
                 depth = depth
@@ -2040,7 +2044,10 @@ pub(crate) fn append_shape(xml: &[u8], fragment: &[u8]) -> Result<Vec<u8>> {
             "opened-presentation shape fragment cannot be empty",
         ));
     }
-    let insertion = shape_tree_insertion(xml)?;
+    append_shape_at(xml, fragment, shape_tree_insertion(xml)?)
+}
+
+pub(super) fn append_shape_at(xml: &[u8], fragment: &[u8], insertion: usize) -> Result<Vec<u8>> {
     let mut output = Vec::new();
     output
         .try_reserve_exact(xml.len().saturating_add(fragment.len()))
