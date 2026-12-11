@@ -5473,7 +5473,7 @@ pub mod placeholder {
     /// Declared by pptx.
     pub const FILL: PropKey<Text> = PropKey::new("fill");
 
-    /// `flipH` (bool), scoped to the `placeholder` element.
+    /// `flipH` (bool, read only), scoped to the `placeholder` element.
     /// Declared by ppt, pptx.
     pub const FLIP_H: PropKey<bool> = PropKey::new("flipH");
 

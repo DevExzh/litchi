@@ -1063,7 +1063,7 @@ pub(super) enum SlideSetter {
 
 const fn shape_write_entries<const N: usize>(
     readable: &[PropSpec],
-    text_and_anchor: bool,
+    kind: Kind,
 ) -> [crate::registry::Entry<ShapeSetter>; N] {
     use crate::registry::{Access as WriteAccess, Constraint, Entry};
 
@@ -1080,10 +1080,14 @@ const fn shape_write_entries<const N: usize>(
     while index < readable.len() {
         entries[index] = Entry::read(readable[index]);
         let setter = if same_name(readable[index].name, "flipH") {
-            Some(ShapeSetter::FlipH)
+            if matches!(kind, Kind::Placeholder) {
+                None
+            } else {
+                Some(ShapeSetter::FlipH)
+            }
         } else if same_name(readable[index].name, "flipV") {
             Some(ShapeSetter::FlipV)
-        } else if !text_and_anchor {
+        } else if matches!(kind, Kind::Picture) {
             None
         } else if same_name(readable[index].name, "x") {
             Some(ShapeSetter::X)
@@ -1107,7 +1111,7 @@ const fn shape_write_entries<const N: usize>(
         }
         index += 1;
     }
-    if text_and_anchor {
+    if !matches!(kind, Kind::Picture) {
         entries[N - 1] = text;
     }
     entries
@@ -1134,7 +1138,7 @@ const PLACEHOLDER_WRITE_COUNT: usize = PLACEHOLDER_PROPS.len() + 1;
 
 pub(super) const SHAPE_WRITE_TABLE: crate::registry::Table<ShapeSetter, SHAPE_WRITE_COUNT, 0> =
     crate::registry::Table::new(
-        shape_write_entries::<SHAPE_WRITE_COUNT>(SHAPE_PROPS, true),
+        shape_write_entries::<SHAPE_WRITE_COUNT>(SHAPE_PROPS, Kind::Shape),
         [],
     );
 pub(crate) const SHAPE_CAPABILITY_PROPS: &[PropSpec] = &SHAPE_WRITE_TABLE.readable();
@@ -1144,7 +1148,7 @@ pub(super) const PLACEHOLDER_WRITE_TABLE: crate::registry::Table<
     PLACEHOLDER_WRITE_COUNT,
     0,
 > = crate::registry::Table::new(
-    shape_write_entries::<PLACEHOLDER_WRITE_COUNT>(PLACEHOLDER_PROPS, true),
+    shape_write_entries::<PLACEHOLDER_WRITE_COUNT>(PLACEHOLDER_PROPS, Kind::Placeholder),
     [],
 );
 pub(crate) const PLACEHOLDER_CAPABILITY_PROPS: &[PropSpec] = &PLACEHOLDER_WRITE_TABLE.readable();
@@ -1153,7 +1157,7 @@ pub(super) const PICTURE_WRITE_TABLE: crate::registry::Table<
     ShapeSetter,
     { PICTURE_PROPS.len() },
     0,
-> = crate::registry::Table::new(shape_write_entries(PICTURE_PROPS, false), []);
+> = crate::registry::Table::new(shape_write_entries(PICTURE_PROPS, Kind::Picture), []);
 pub(crate) const PICTURE_CAPABILITY_PROPS: &[PropSpec] = &PICTURE_WRITE_TABLE.readable();
 
 const SLIDE_WRITE_COUNT: usize = SLIDE_PROPS.len();

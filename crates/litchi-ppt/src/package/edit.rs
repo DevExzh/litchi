@@ -700,7 +700,8 @@ impl Edit {
     ///
     /// # Errors
     ///
-    /// Refuses a missing or ambiguous shape or a changed signed source.
+    /// Refuses a missing or ambiguous shape, a changed signed source, and
+    /// horizontal mirror changes on text placeholders.
     pub fn set_shape_flip(
         &mut self,
         target: Target,

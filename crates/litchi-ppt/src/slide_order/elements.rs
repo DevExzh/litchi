@@ -93,6 +93,7 @@ impl Transaction {
             .ok_or(Error::Refused(Refusal::ElementNotFound {
                 element: "shape",
             }))?;
+        let placeholder = matches!(shape, crate::shapes::ShapeEnum::Placeholder(_));
         let supports_flip = match shape {
             crate::shapes::ShapeEnum::Picture(picture) => {
                 picture.frame_kind() == crate::shapes::PictureFrameKind::Picture
@@ -107,7 +108,7 @@ impl Transaction {
             let original = view.slide.ok_or_else(missing_record)?.bytes;
             let updated =
                 crate::hyperlink::edit::rewrite_slide_shape(original, shape_id, &mut |shape| {
-                    set_fsp_flip(shape, horizontal, vertical)
+                    set_fsp_flip(shape, horizontal, vertical, placeholder)
                 })?;
             if !supports_flip && updated != original {
                 return Err(Error::Refused(Refusal::UnsupportedElement {
@@ -234,7 +235,12 @@ impl Transaction {
 }
 
 /// Patch only fFlipH and fFlipV in the single OfficeArtFSP ([MS-ODRAW] 2.2.40).
-fn set_fsp_flip(shape: &[u8], horizontal: Option<bool>, vertical: Option<bool>) -> Result<Vec<u8>> {
+fn set_fsp_flip(
+    shape: &[u8],
+    horizontal: Option<bool>,
+    vertical: Option<bool>,
+    placeholder: bool,
+) -> Result<Vec<u8>> {
     use crate::odraw::{Flags, RecordKind};
     use crate::record_wire as wire;
 
@@ -261,6 +267,12 @@ fn set_fsp_flip(shape: &[u8], horizontal: Option<bool>, vertical: Option<bool>) 
         .map_err(|_| missing_record())?;
     let mut flags = Flags::from_bits_retain(u32::from_le_bytes(*field));
     if let Some(value) = horizontal {
+        if placeholder && value != flags.contains(Flags::FLIP_H) {
+            return Err(Error::Refused(Refusal::UnsupportedElement {
+                element: "placeholder",
+                reason: "a horizontal mirror of a text placeholder is lost on import",
+            }));
+        }
         flags.set(Flags::FLIP_H, value);
     }
     if let Some(value) = vertical {

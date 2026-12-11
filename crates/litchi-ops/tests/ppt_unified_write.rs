@@ -862,3 +862,38 @@ fn mirroring_an_embedded_object_frame_is_refused_before_publication() {
     assert_eq!(error.code(), Code::UnsupportedCapability);
     assert_eq!(file.to_bytes().unwrap(), input);
 }
+
+#[test]
+fn horizontal_title_placeholder_mirrors_are_refused_and_vertical_mirrors_reopen() {
+    let bytes = include_bytes!("../../../test-data/ole/ppt/SampleShow.ppt");
+    let native = litchi_ppt::Package::from_bytes(bytes).unwrap();
+    let mut edit = native.edit().unwrap();
+    let target = litchi_ppt::text_edit::Target::new(
+        litchi_core::Position::new(0),
+        litchi_core::Position::new(0),
+    );
+    edit.set_shape_flip(target, Some(false), None).unwrap();
+    assert!(edit.set_shape_flip(target, Some(true), Some(true)).is_err());
+    assert_eq!(
+        edit.commit().unwrap().into_package().to_bytes().unwrap(),
+        bytes
+    );
+    let title = "/slide[1]/placeholder[1]";
+    each_owner(bytes, |file| {
+        for path in [title, "/slide[1]/shape[1]", "/slide[1]/placeholder[2]"] {
+            assert_eq!(
+                file.set(path, props! { litchi_ops::Key::wire("flipH") => true })
+                    .unwrap_err()
+                    .code(),
+                Code::UnsupportedProperty
+            );
+        }
+        let rotated = file
+            .set(title, props! { litchi_ops::Key::wire("flipV") => true })
+            .unwrap();
+        assert_eq!(
+            property(&eager(&rotated.to_bytes().unwrap()), title, "flipV").as_deref(),
+            Some("true")
+        );
+    });
+}
