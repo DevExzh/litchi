@@ -159,13 +159,40 @@ pub(super) fn rewrite(
         }
     }
     if let Some(list) = format.list {
+        let node = super::root(element)?;
+        let kids = super::children(element, &node)?;
+        let attr = |child: &[u8], key: &[u8]| -> Result<Option<String>> {
+            match super::child(element, &kids, child) {
+                Some(n) => super::element_attribute(&element[n.span.clone()], key),
+                None => Ok(None),
+            }
+        };
+        let same = match list {
+            Some(ListStyle::Character(ch)) => {
+                attr(b"buChar", b"char")?.as_deref() == Some(ch.encode_utf8(&mut [0; 4]))
+            },
+            Some(ListStyle::Numbered(scheme)) => {
+                attr(b"buAutoNum", b"type")?.as_deref() == Some(scheme.token())
+            },
+            _ => false,
+        };
+        if same {
+            return rewrite_properties(element, &attrs, &changes, rank);
+        }
+
         // Replace any local or inherited symbol font when switching list styles.
         let typeface = match list {
             Some(ListStyle::Character(_)) => Some("Arial"),
             Some(ListStyle::Numbered(_)) => Some("+mj-lt"),
             Some(ListStyle::None) | None => None,
         };
-        if typeface.is_some() || list.is_none() {
+        let clear_font = matches!(list, None | Some(ListStyle::None))
+            && match attr(b"buFont", b"typeface")?.as_deref() {
+                Some("+mj-lt") => super::child(element, &kids, b"buAutoNum").is_some(),
+                Some("Arial") => super::child(element, &kids, b"buChar").is_some(),
+                _ => false,
+            };
+        if typeface.is_some() || clear_font {
             changes.push(ChildChange {
                 rank: 5,
                 bytes: typeface
@@ -183,8 +210,6 @@ pub(super) fn rewrite(
                 .into_bytes(),
             ),
             Some(ListStyle::Numbered(scheme)) => {
-                let node = super::root(element)?;
-                let kids = super::children(element, &node)?;
                 let empty = format!("<{prefix}buAutoNum/>");
                 let current = super::child(element, &kids, b"buAutoNum")
                     .map_or(empty.as_bytes(), |n| &element[n.span.clone()]);
@@ -202,4 +227,24 @@ pub(super) fn rewrite(
         });
     }
     rewrite_properties(element, &attrs, &changes, rank)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn reading_and_reapplying_a_symbol_keeps_its_typeface() {
+        let source = br#"<x:pPr><x:buFont typeface="Wingdings"/><x:buChar char="&#167;"/></x:pPr>"#;
+        let format = ParagraphFormat {
+            list: Some(Some(ListStyle::Character('§'))),
+            ..Default::default()
+        };
+        assert_eq!(rewrite(source, b"x", None, &format, false).unwrap(), source);
+        let clear = ParagraphFormat {
+            list: Some(None),
+            ..Default::default()
+        };
+        let font = br#"<x:pPr><x:buFont typeface="Wingdings"/></x:pPr>"#;
+        assert_eq!(rewrite(font, b"x", None, &clear, false).unwrap(), font);
+    }
 }

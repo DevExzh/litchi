@@ -241,9 +241,7 @@ fn refusals_leave_the_edit_unchanged() -> Result<()> {
 fn source_owner_matches_eager_owner() -> Result<()> {
     use std::sync::Arc;
     let bytes = deck()?.to_bytes()?;
-    let properties = TextProperties::default()
-        .with_bold(Some(true))
-        .with_align(Some(Alignment::Right));
+    let properties = TextProperties::default().with_bold(Some(true));
     let edits = [
         TextAssignment::new(run(0, 0), properties),
         TextAssignment::new(
@@ -251,7 +249,7 @@ fn source_owner_matches_eager_owner() -> Result<()> {
                 shape: at(0),
                 paragraph: at(0),
             },
-            properties,
+            properties.with_align(Some(Alignment::Right)),
         ),
     ];
     let eager = Package::from_bytes(&bytes)?;
@@ -1237,6 +1235,9 @@ fn clearing_the_list_also_clears_its_local_bullet_font() -> Result<()> {
             )
         };
         let (numbered, _) = apply(&package, &[assignment(Some(list))])?;
+        let (hidden, _) = apply(&numbered, &[assignment(Some(super::ListStyle::None))])?;
+        let (restored, _) = apply(&hidden, &[assignment(None)])?;
+        assert!(!contains(&slide_xml(&restored)?, "buFont"));
         let (cleared, _) = apply(&numbered, &[assignment(None)])?;
         let xml = slide_xml(&cleared)?;
         assert!(
@@ -1324,5 +1325,22 @@ fn table_frame_requires_an_unchanged_grid_extent() -> Result<()> {
         litchi_core::edit::RefusalKind::UnsupportedProperty
     );
     assert_eq!(edit.set_shape_properties(0usize, &[bounds(2_000_000)])?, 1);
+    Ok(())
+}
+
+#[test]
+fn a_run_refuses_paragraph_alignment_before_applying_its_color() -> Result<()> {
+    let mut edit = deck()?.edit()?;
+    let props = TextProperties::default()
+        .with_color(Some(Rgb([255, 0, 0])))
+        .with_align(Some(Alignment::Center));
+    let error = edit
+        .set_text_properties(0usize, &[TextAssignment::new(run(0, 0), props)])
+        .expect_err("alignment is a paragraph property");
+    assert_eq!(
+        error.refusal().unwrap().kind(),
+        litchi_core::edit::RefusalKind::UnsupportedProperty
+    );
+    assert!(edit.commit()?.into_parts().1.is_noop());
     Ok(())
 }

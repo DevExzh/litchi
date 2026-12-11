@@ -385,6 +385,13 @@ impl<'a> TextProperties<'a> {
     }
     fn validate_drawing_target(&self, shape: crate::shape::Shape<'_>) -> Result<()> {
         use crate::shape::Shape;
+        if self.has_body_properties() && !matches!(shape, Shape::Auto(_) | Shape::Table(_)) {
+            return Err(Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedTarget,
+                "set_text_properties",
+                "the selected drawing kind has no editable text body",
+            ));
+        }
         if !self.has_shape_properties() {
             return Ok(());
         }
@@ -900,6 +907,13 @@ fn validate(edit: &TextAssignment<'_>) -> Result<()> {
                 "table cells accept only anchor, orientation and insets from the text frame",
             ));
         }
+        if frame
+            .insets
+            .flatten()
+            .is_some_and(|insets| insets.into_iter().any(|n| n < 0))
+        {
+            return Err(invalid_property_value("cell insets cannot be negative"));
+        }
         if (frame.anchor.is_some() && properties.anchor.is_some())
             || (frame.insets.is_some() && properties.margins.iter().any(Option::is_some))
         {
@@ -915,11 +929,13 @@ fn validate(edit: &TextAssignment<'_>) -> Result<()> {
             TextTarget::Shape { .. } | TextTarget::Cell { .. }
         )
     {
-        return Err(invalid("text frame settings require a shape or cell"));
+        return Err(unsupported_property(
+            "text frame settings require a shape or cell",
+        ));
     }
     properties.character.validate()?;
     properties.paragraph.validate()?;
-    if properties.paragraph != ParagraphFormat::default()
+    if properties.has_paragraph_properties()
         && matches!(
             edit.target,
             TextTarget::Run { .. }
@@ -928,7 +944,7 @@ fn validate(edit: &TextAssignment<'_>) -> Result<()> {
                 | TextTarget::CellRunSpan { .. }
         )
     {
-        return Err(invalid(
+        return Err(unsupported_property(
             "paragraph properties cannot be assigned to an individual run",
         ));
     }
@@ -950,8 +966,8 @@ fn validate(edit: &TextAssignment<'_>) -> Result<()> {
         .flatten()
     {
         if face.is_empty() || face.len() > MAX_TYPEFACE_BYTES {
-            return Err(Error::Invalid(
-                "a typeface name must have 1 to 1024 bytes".into(),
+            return Err(invalid_property_value(
+                "a typeface name must have 1 to 1024 bytes",
             ));
         }
         check_characters(face)?;
@@ -978,7 +994,9 @@ fn validate(edit: &TextAssignment<'_>) -> Result<()> {
         return Err(Error::Invalid("a run span is empty".into()));
     }
     if properties.has_cell_properties() && !matches!(edit.target, TextTarget::Cell { .. }) {
-        return Err(Error::Invalid("fill applies to table cells only".into()));
+        return Err(unsupported_property(
+            "cell properties require a cell target",
+        ));
     }
     let mut seen_edges = [false; 6];
     for &(edge, border) in properties.borders {
@@ -1095,6 +1113,14 @@ fn strict_part(xml: &[u8]) -> Result<bool> {
             _ => {},
         }
     }
+}
+
+fn unsupported_property(message: &'static str) -> Error {
+    Error::refused(
+        litchi_core::edit::RefusalKind::UnsupportedProperty,
+        "set_text_properties",
+        message,
+    )
 }
 
 fn invalid_property_value(message: &'static str) -> Error {
@@ -1236,6 +1262,40 @@ impl Splices {
 // Start-tag attribute editing
 // ---------------------------------------------------------------------------
 
+fn element_attribute(element: &[u8], key: &[u8]) -> Result<Option<String>> {
+    let mut reader = Reader::from_reader(element);
+    let (Event::Start(tag) | Event::Empty(tag)) = reader.read_event()? else {
+        return Err(invalid("missing properties element"));
+    };
+    Ok(litchi_ooxml_common::xml::unqualified_attribute_value(
+        &tag,
+        key,
+        reader.decoder(),
+    )?)
+}
+
+fn attributes_match(tag: &[u8], changes: &[(&[u8], Option<&[u8]>)]) -> Result<bool> {
+    if changes.is_empty() {
+        return Ok(true);
+    }
+    let mut reader = Reader::from_reader(tag);
+    let (Event::Start(tag) | Event::Empty(tag)) = reader
+        .read_event()
+        .map_err(|_| invalid("invalid property element"))?
+    else {
+        return Err(invalid("missing property element"));
+    };
+    for (name, value) in changes {
+        let old = tag
+            .try_get_attribute(*name)
+            .map_err(|_| invalid("invalid property attribute"))?;
+        if old.as_ref().map(|v| v.value.as_ref()) != *value {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// Rewrite a start tag, setting (`Some`) or removing (`None`) attributes.
 /// Untouched attributes keep their exact source spelling.
 fn rewrite_start_tag(
@@ -1243,6 +1303,9 @@ fn rewrite_start_tag(
     changes: &[(&[u8], Option<&[u8]>)],
     empty: bool,
 ) -> Result<Vec<u8>> {
+    if empty == tag.ends_with(b"/>") && attributes_match(tag, changes)? {
+        return Ok(tag.to_vec());
+    }
     let body_end = if tag.ends_with(b"/>") {
         tag.len() - 2
     } else if tag.ends_with(b">") {
@@ -1466,24 +1529,7 @@ fn rewrite_properties(
     });
     if children_match {
         let start = &element[node.span.start..node.open_end];
-        let mut reader = Reader::from_reader(start);
-        let (Event::Start(tag) | Event::Empty(tag)) = reader
-            .read_event()
-            .map_err(|_| invalid("invalid properties element"))?
-        else {
-            return Err(invalid("missing properties element"));
-        };
-        let mut unchanged = true;
-        for (name, value) in attributes {
-            let old = tag
-                .try_get_attribute(*name)
-                .map_err(|_| invalid("invalid property attribute"))?;
-            if old.as_ref().map(|a| a.value.as_ref()) != *value {
-                unchanged = false;
-                break;
-            }
-        }
-        if unchanged {
+        if attributes_match(start, attributes)? {
             return Ok(element.to_vec());
         }
     }
@@ -1495,7 +1541,17 @@ fn rewrite_properties(
             !child_changes.iter().any(|change| change.rank == kid_rank)
         })
         .count();
-    let empty = remaining == 0 && !has_new_children;
+    // The gaps between indexed elements can contain comments or processing
+    // instructions. Keep the original content around a removed last child.
+    let mut cursor = node.open_end;
+    let contiguous = kids.iter().all(|kid| {
+        let adjacent = cursor == kid.span.start;
+        cursor = kid.span.end;
+        adjacent
+    });
+    let empty = remaining == 0
+        && !has_new_children
+        && (node.empty || (contiguous && cursor == node.close_start));
     let start_tag = rewrite_start_tag(&element[node.span.start..node.open_end], attributes, empty)?;
     if empty {
         return Ok(start_tag);
@@ -1630,24 +1686,13 @@ fn rewrite_rpr(element: &[u8], properties: &TextProperties<'_>) -> Result<Vec<u8
                 let bytes = value
                     .map(|face| {
                         if let Some(current) = child(element, &kids, name.as_bytes()) {
-                            let mut reader = Reader::from_reader(&element[current.span.clone()]);
-                            if let Ok(Event::Start(tag) | Event::Empty(tag)) = reader.read_event()
-                                && let Some(attr) = tag
-                                    .try_get_attribute("typeface")
-                                    .map_err(|_| invalid("invalid typeface"))?
-                                && attr
-                                    .decoded_and_normalized_value(
-                                        quick_xml::XmlVersion::Implicit1_0,
-                                        reader.decoder(),
-                                    )
-                                    .map_err(|_| invalid("invalid typeface"))?
-                                    == face
-                            {
-                                return Ok(element[current.span.clone()].to_vec());
+                            let current = &element[current.span.clone()];
+                            if element_attribute(current, b"typeface")?.as_deref() == Some(face) {
+                                return Ok(current.to_vec());
                             }
                             let escaped = escape_attribute(face);
                             rewrite_properties(
-                                &element[current.span.clone()],
+                                current,
                                 // The panose, pitch family and charset
                                 // describe the previous typeface.
                                 &[
@@ -1737,9 +1782,10 @@ pub(super) fn rewrite_run(
     let mut splices = Splices::new();
     let mut body = run.to_vec();
     let mut node = node;
-    if node.empty {
+    let originally_empty = node.empty;
+    if originally_empty {
         // `<a:br/>` → `<a:br></a:br>` so a properties child can be inserted.
-        if !properties.has_run_properties() {
+        if !properties.has_run_properties() && text.is_none() {
             return Ok(run.to_vec());
         }
         let qname = node.qname(run).to_vec();
@@ -1772,7 +1818,7 @@ pub(super) fn rewrite_run(
                 let created = rewrite_rpr(&empty, properties)?;
                 if created != empty {
                     splices.insert(node.open_end, created);
-                } else if root(run)?.empty {
+                } else if originally_empty && text.is_none() {
                     return Ok(run.to_vec());
                 }
             },
@@ -2878,6 +2924,29 @@ pub(super) fn table_style(frame: &[u8], style: Option<&str>) -> Result<Vec<u8>> 
 #[cfg(test)]
 mod property_rewrite_tests {
     use super::{CharacterFormat, ListStyle, ParagraphFormat, TextProperties};
+
+    #[test]
+    fn empty_fields_take_the_replacement_text_even_without_new_formatting() {
+        let field = br#"<d:fld id="{00000000-0000-0000-0000-000000000001}"/>"#;
+        let expected =
+            br#"<d:fld id="{00000000-0000-0000-0000-000000000001}"><d:t>updated</d:t></d:fld>"#;
+        for props in [
+            TextProperties::default(),
+            TextProperties::default().with_bold(None),
+        ] {
+            assert_eq!(
+                super::rewrite_run(field, &props, Some("updated")).unwrap(),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn reapplying_a_typeface_preserves_its_metadata_and_spelling() {
+        let rpr = br#"<d:rPr><d:latin charset='0' typeface="Arial"/></d:rPr>"#;
+        let props = TextProperties::default().with_latin(Some("Arial"));
+        assert_eq!(super::rewrite_rpr(rpr, &props).unwrap(), rpr);
+    }
 
     #[test]
     fn a_new_typeface_drops_the_previous_font_metadata() {
