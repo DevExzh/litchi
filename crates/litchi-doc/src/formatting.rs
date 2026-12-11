@@ -41,6 +41,8 @@ pub enum RunValue {
 pub enum Assignment {
     /// Set a source range's direct character formatting.
     Run(TextTarget, RunValue),
+    /// Select a character style before applying direct character formatting.
+    CharacterStyle(TextTarget, u16),
     /// Apply a native paragraph style before other direct formatting.
     ParagraphStyle(Position, u16),
     /// Set an ordinary body paragraph's zero-based outline level. Nine
@@ -49,6 +51,14 @@ pub enum Assignment {
     /// Set the supplied default border sides on each row of a top-level
     /// body table. Unspecified sides and direct cell borders are preserved.
     TableBorders(Position, crate::writer::tap::TableBorders),
+}
+
+/// Source-specific PAPX replacement prepared before rebuilding the row FKPs.
+pub(crate) struct RowEdit {
+    pub(crate) mark: u32,
+    pub(crate) papx: Vec<u8>,
+    /// Offset of the Data pointer inside `papx` and the new PrcData body.
+    pub(crate) indirect: Option<(usize, Vec<u8>)>,
 }
 
 impl Package {

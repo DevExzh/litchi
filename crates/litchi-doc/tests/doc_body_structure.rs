@@ -408,3 +408,261 @@ fn corpus_structural_edits_read_back_or_refuse_typed() {
     assert!(admitted > 20, "too few corpus edits admitted: {admitted}");
     eprintln!("corpus structural edits: {admitted} admitted, {refused} refused");
 }
+
+#[test]
+fn direct_formatting_uses_source_limits_and_reversible_package_patches() {
+    use litchi_doc::EditOptions;
+    use litchi_doc::body_text::TransactionLimits;
+    use litchi_doc::formatting::{Assignment, RunValue};
+    use litchi_doc::parts::chp::HighlightColor;
+    let source = mixed_runs();
+    let original = source.to_bytes().unwrap();
+    let position = Position::new(1);
+    let run = TextTarget::BodySpan {
+        paragraph: position,
+        start: 6,
+        end: 10,
+    };
+    let changes = [
+        Assignment::Run(run, RunValue::Highlight(HighlightColor::Yellow)),
+        Assignment::Run(run, RunValue::ComplexScriptLanguage(0x040d)),
+        Assignment::OutlineLevel(position, 3),
+    ];
+    let limited = EditOptions::default().transaction_limits(TransactionLimits::new(2, 128, 256));
+    assert!(source.edit_with_formatting(limited, &changes).is_err());
+    let mut edit = source
+        .edit_with_formatting(EditOptions::default(), &changes)
+        .unwrap();
+    edit.set_character_value(run, CharacterValue::Size(26))
+        .unwrap();
+    let (after, patch) = edit.commit().unwrap().into_parts();
+    assert!(patch.has_auxiliary_changes());
+    let reopened = Package::from_bytes(&after.to_bytes().unwrap()).unwrap();
+    let p = reopened
+        .document()
+        .body_paragraph(position)
+        .unwrap()
+        .unwrap();
+    assert_eq!(p.properties().outline_level, Some(3));
+    let runs = p.runs().unwrap();
+    assert_eq!(runs[1].properties().highlight, Some(HighlightColor::Yellow));
+    assert_eq!(runs[1].properties().language_id_bidi, Some(0x040d));
+    assert_eq!(runs[1].font_size(), Some(26));
+    assert_ne!(runs[0].properties().highlight, Some(HighlightColor::Yellow));
+    assert_eq!(
+        after
+            .apply(&patch.inverse())
+            .unwrap()
+            .into_package()
+            .to_bytes()
+            .unwrap(),
+        original
+    );
+    let repeated = after
+        .edit_with_formatting(EditOptions::default(), &changes)
+        .unwrap()
+        .commit()
+        .unwrap();
+    assert!(repeated.patch().is_noop());
+    assert_eq!(source.to_bytes().unwrap(), original);
+}
+
+#[test]
+fn inherited_heading_levels_refuse_conflicting_direct_outline_assignments() {
+    use litchi_doc::formatting::Assignment;
+    let source =
+        Package::from_bytes(include_bytes!("../../../test-data/ole/doc/Lists.doc")).unwrap();
+    let pos = Position::new(0);
+    let mut edit = source.edit().unwrap();
+    edit.set_paragraph_style(pos, 1).unwrap();
+    let styled = edit.commit().unwrap().into_package();
+    let same = styled
+        .edit_with_formatting(Default::default(), &[Assignment::OutlineLevel(pos, 0)])
+        .unwrap()
+        .commit()
+        .unwrap();
+    assert!(same.patch().is_noop());
+    assert!(
+        styled
+            .edit_with_formatting(Default::default(), &[Assignment::OutlineLevel(pos, 3)])
+            .is_err()
+    );
+    let different = styled
+        .edit_with_formatting(
+            Default::default(),
+            &[
+                Assignment::ParagraphStyle(pos, 0),
+                Assignment::OutlineLevel(pos, 3),
+            ],
+        )
+        .unwrap()
+        .commit()
+        .unwrap()
+        .into_package();
+    assert_eq!(
+        different
+            .document()
+            .body_paragraph(pos)
+            .unwrap()
+            .unwrap()
+            .properties()
+            .outline_level,
+        Some(3)
+    );
+}
+
+#[test]
+fn row_border_edits_preserve_original_indirect_data_and_inline_fallbacks() {
+    use litchi_doc::formatting::Assignment;
+    use litchi_doc::parts::tap::{BorderStyle, BorderType};
+    use litchi_doc::writer::tap::TableBorders;
+
+    let original = include_bytes!("../../../test-data/ole/doc/commented-table.doc");
+    let source = Package::from_bytes(original).unwrap();
+    let before = source.shared_source().open_stream(&["Data"]).unwrap();
+    let index = Position::new(0);
+    let top = BorderStyle {
+        border_type: BorderType::Double,
+        width: 12,
+        color: Some((55, 74, 125)),
+        spacing: 0,
+        shadow: false,
+        frame: false,
+    };
+    let border = Assignment::TableBorders(
+        index,
+        TableBorders {
+            top: Some(top),
+            ..Default::default()
+        },
+    );
+    let (after, patch) = source
+        .edit_with_formatting(Default::default(), &[border])
+        .unwrap()
+        .commit()
+        .unwrap()
+        .into_parts();
+    let new_data = after.shared_source().open_stream(&["Data"]).unwrap();
+    assert!(new_data.len() > before.len());
+    assert!(new_data.starts_with(&before));
+    let reopened = Package::from_bytes(&after.to_bytes().unwrap()).unwrap();
+    let old = source.document().body_table(index).unwrap().unwrap();
+    let table = reopened.document().body_table(index).unwrap().unwrap();
+    for (prev, row) in old.rows().unwrap().iter().zip(table.rows().unwrap()) {
+        let p = prev.properties().unwrap();
+        let q = row.properties().unwrap();
+        assert_eq!(q.border_top, Some(top));
+        assert_eq!(
+            (q.border_left, q.border_bottom, q.border_vertical),
+            (p.border_left, p.border_bottom, p.border_vertical)
+        );
+        assert_eq!(q.cell_boundaries, p.cell_boundaries);
+        assert_eq!(q.cell_properties.len(), p.cell_properties.len());
+        for (a, b) in q.cell_properties.iter().zip(&p.cell_properties) {
+            assert_eq!(a.borders, b.borders);
+        }
+    }
+    assert!(
+        reopened
+            .edit_with_formatting(Default::default(), &[border])
+            .unwrap()
+            .commit()
+            .unwrap()
+            .patch()
+            .is_noop()
+    );
+    assert_eq!(
+        after
+            .apply(&patch.inverse())
+            .unwrap()
+            .into_package()
+            .to_bytes()
+            .unwrap(),
+        original
+    );
+}
+
+#[test]
+fn both_sides_of_a_joined_section_paragraph_receive_the_outline_level() {
+    use litchi_cfb::{OleFile, OleFileLimits, OleWriter};
+    use litchi_doc::formatting::Assignment;
+    use litchi_doc::parts::piece_table::PieceTable;
+
+    let mut b = Builder::new();
+    b.add_paragraph("First").unwrap();
+    b.add_paragraph_runs(
+        vec![("Second".into(), Default::default())],
+        ParagraphFormatting {
+            space_before: Some(120),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    b.add_paragraph("Last").unwrap();
+    b.add_section_break_at_cp(6).unwrap();
+    let doc = b.build().unwrap();
+    let reader = doc.document();
+    let tab = if reader.fib().which_table_stream() {
+        "1Table"
+    } else {
+        "0Table"
+    };
+    let mut ole = OleFile::open(
+        Cursor::new(doc.to_bytes().unwrap()),
+        OleFileLimits::default(),
+    )
+    .unwrap();
+    let t = ole.open_stream(&[tab]).unwrap();
+    let (fc, len) = reader.fib().get_table_pointer(33).unwrap();
+    let pieces = PieceTable::parse(&t[fc as usize..(fc + len) as usize]).unwrap();
+    let at = pieces.cp_to_fc(5).unwrap() as usize;
+    let mut writer = OleWriter::new();
+    for path in ole.list_streams() {
+        let names = path.iter().map(String::as_str).collect::<Vec<_>>();
+        let mut data = ole.open_stream(&names).unwrap();
+        if names == ["WordDocument"] {
+            assert_eq!(data[at], b'\r');
+            data[at] = 12;
+        }
+        writer.create_stream(&names, &data).unwrap();
+    }
+    let mut bytes = Cursor::new(Vec::new());
+    writer.write_to(&mut bytes).unwrap();
+    let joined = Package::from_bytes(&bytes.into_inner()).unwrap();
+    let first = Position::new(0);
+    assert_eq!(
+        joined
+            .document()
+            .body_paragraph(first)
+            .unwrap()
+            .unwrap()
+            .text()
+            .unwrap(),
+        "First\x0cSecond"
+    );
+    let edited = joined
+        .edit_with_formatting(Default::default(), &[Assignment::OutlineLevel(first, 4)])
+        .unwrap()
+        .commit()
+        .unwrap()
+        .into_package();
+    let read = Package::from_bytes(&edited.to_bytes().unwrap())
+        .unwrap()
+        .document();
+    assert_eq!(
+        read.body_paragraph(first)
+            .unwrap()
+            .unwrap()
+            .properties()
+            .outline_level,
+        Some(4)
+    );
+    assert_ne!(
+        read.body_paragraph(Position::new(1))
+            .unwrap()
+            .unwrap()
+            .properties()
+            .outline_level,
+        Some(4)
+    );
+}

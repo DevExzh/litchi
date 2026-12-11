@@ -83,6 +83,10 @@ impl Table {
         Ok((*self.rows).clone())
     }
 
+    pub(crate) fn rows_ref(&self) -> &[Row] {
+        &self.rows
+    }
+
     /// Get a specific cell by row and column index.
     ///
     /// Returns `None` if the indices are out of bounds.

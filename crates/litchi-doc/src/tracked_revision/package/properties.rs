@@ -103,11 +103,103 @@ impl RevisionEditor {
         Ok(())
     }
 
+    /// Whether this character closes its physical paragraph-property run.
+    /// Used for joined paragraphs separated by a section mark.
+    pub(crate) fn papx_ends_at_cp(&self, cp: u32) -> Result<bool> {
+        let piece = containing_piece(&self.pieces, cp)
+            .ok_or_else(|| corrupted("paragraph mark has no text piece"))?;
+        let end = self
+            .fc_at_cp(cp)?
+            .checked_add(if piece.unicode { 2 } else { 1 })
+            .ok_or_else(|| corrupted("paragraph end offset overflow"))?;
+        Ok(self.paragraph_papx_at(cp)?.end == end)
+    }
+
+    /// Only an outer row's actual cell/row mark owns its row defaults. A
+    /// recovered trailing paragraph may have a range but no such mark.
+    pub(crate) fn row_end_papx(&self, cp: u32) -> Result<Option<&[u8]>> {
+        if cp >= self.main_ccp {
+            return Ok(None);
+        }
+        let Some(piece) = containing_piece(&self.pieces, cp) else {
+            return Ok(None);
+        };
+        let fc = usize::try_from(self.fc_at_cp(cp)?)
+            .map_err(|_overflow| corrupted("row-end offset exceeds usize"))?;
+        let is_mark =
+            self.word.get(fc) == Some(&7) && (!piece.unicode || self.word.get(fc + 1) == Some(&0));
+        if !is_mark {
+            return Ok(None);
+        }
+        let run = self.paragraph_papx_at(cp)?;
+        Ok((run.in_table() && run.row_end()).then_some(run.grpprl.as_slice()))
+    }
+
+    /// Borrow the PrcData of a row-table indirection ([MS-DOC] 2.9.210).
+    pub(crate) fn row_data_group(&self, fc: u32) -> Result<&[u8]> {
+        let pos = usize::try_from(fc)
+            .map_err(|_overflow| corrupted("DOC row property offset exceeds usize"))?;
+        let bytes = self
+            .data()
+            .get(pos..)
+            .ok_or_else(|| corrupted("missing DOC row property data"))?;
+        let len = u32::from(u16_at(bytes, 0)?);
+        if !(10..=0x3fa2).contains(&len) {
+            return Err(corrupted("invalid DOC row property data length"));
+        }
+        slice(bytes, 2, len, "row property data")
+    }
+
     /// Replace just the paragraph marks that carry table row defaults. Split
     /// their physical PAPX intervals in one pass and publish one FKP rebuild.
-    pub(crate) fn set_row_end_grpprls(&mut self, edits: Vec<(u32, Vec<u8>)>) -> Result<()> {
+    pub(crate) fn set_row_end_grpprls(
+        &mut self,
+        edits: Vec<crate::formatting::RowEdit>,
+        max_data: usize,
+    ) -> Result<()> {
         let mut marks = Vec::with_capacity(edits.len());
-        for (cp, grpprl) in edits {
+        let mut candidate = self.clone();
+        let mut written = std::collections::HashMap::<Vec<u8>, u32>::new();
+        for crate::formatting::RowEdit {
+            mark: cp,
+            papx: mut grpprl,
+            indirect,
+        } in edits
+        {
+            if let Some((pointer, body)) = indirect {
+                let offset = if let Some(&offset) = written.get(&body) {
+                    offset
+                } else {
+                    let source = candidate.data();
+                    let total = source
+                        .len()
+                        .checked_add(2)
+                        .and_then(|n| n.checked_add(body.len()))
+                        .ok_or_else(|| corrupted("row property stream overflow"))?;
+                    if total > max_data {
+                        return Err(crate::Error::Limit {
+                            kind: crate::package::SourceLimitKind::EntryBytes,
+                            observed: total as u64,
+                            maximum: max_data as u64,
+                        });
+                    }
+                    let offset = u32::try_from(source.len())
+                        .map_err(|_overflow| corrupted("DOC row property offset exceeds u32"))?;
+                    let size = u16::try_from(body.len()).map_err(|_overflow| {
+                        corrupted("DOC row properties exceed PrcData limits")
+                    })?;
+                    let data = candidate.data_mut();
+                    data.extend_from_slice(&size.to_le_bytes());
+                    data.extend_from_slice(&body);
+                    written.insert(body, offset);
+                    offset
+                };
+                grpprl
+                    .get_mut(pointer..pointer + 4)
+                    .ok_or_else(|| corrupted("missing row property pointer"))?
+                    .copy_from_slice(&offset.to_le_bytes());
+            }
+
             if cp >= self.main_ccp {
                 return Err(corrupted("table row end is outside the main story"));
             }
@@ -125,7 +217,6 @@ impl RevisionEditor {
         }
         marks.sort_by_key(|m| m.0);
         let mut marks = marks.into_iter().peekable();
-        let mut candidate = self.clone();
         let mut runs = std::mem::take(&mut candidate.papx);
         runs.sort_by_key(|r| r.start);
         for mut run in runs {

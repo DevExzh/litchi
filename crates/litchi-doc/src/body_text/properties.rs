@@ -6,6 +6,8 @@
 //! primitive and records a reversible [`Change::Mark`]. Setting the value a
 //! target already has is an exact no-op.
 
+mod formatting;
+
 use litchi_core::Position;
 
 use super::{
@@ -524,266 +526,6 @@ const fn tab_descriptor(stop: &TabStop) -> u8 {
 }
 
 impl Edit {
-    /// Stage a property-table edit with exact byte-patch undo. The primary
-    /// editor applies its signature and protection policy at publication.
-    pub(crate) fn set_formatting(
-        &mut self,
-        package: &crate::Package,
-        assignment: crate::formatting::Assignment,
-    ) -> Result<()> {
-        use crate::formatting::Assignment;
-        let changed = match assignment {
-            Assignment::ParagraphStyle(position, style) => {
-                return self.set_paragraph_style(position, style);
-            },
-            Assignment::TableBorders(position, changes) => {
-                let table = package
-                    .document()
-                    .body_table(position)
-                    .map_err(Error::Invalid)?
-                    .ok_or(Error::Refused(Refusal::TargetNotFound))?;
-                self.set_row_borders(&table, changes)?
-            },
-            Assignment::Run(target, value) => self.set_run_formatting(target, value)?,
-            Assignment::OutlineLevel(position, level) => self.set_outline_level(position, level)?,
-        };
-        if changed {
-            self.auxiliary_operations += 1;
-            self.auxiliary_changed = true;
-        }
-        Ok(())
-    }
-
-    fn set_run_formatting(
-        &mut self,
-        target: TextTarget,
-        value: crate::formatting::RunValue,
-    ) -> Result<bool> {
-        use crate::formatting::RunValue;
-        use crate::sprm_operations as op;
-
-        if matches!(value, RunValue::Spacing(v) if !(-31_680..=31_680).contains(&v)) {
-            return Err(Error::Refused(Refusal::InvalidProperty));
-        }
-        let span = super::resolve_target(&self.editor, target)?;
-        if span.start_cp == span.end_cp {
-            return Err(Error::Refused(Refusal::EmptyParagraph));
-        }
-        if let Some(dependency) = super::drawing_dependency(&span.text) {
-            return Err(Error::Refused(Refusal::DrawingDependency { dependency }));
-        }
-        if super::has_structural_content(&span.text) {
-            return Err(Error::Refused(Refusal::StructuralContent));
-        }
-        if text_revision_intersects(&self.editor, span.start_cp, span.end_cp)? {
-            return Err(Error::Refused(Refusal::TrackedText));
-        }
-
-        let (opcodes, operand): (&[u16], Vec<u8>) = match value {
-            RunValue::Underline(v) => (&[SPRM_C_KUL], vec![v.wire_code()]),
-            RunValue::Highlight(v) => (&[op::SPRM_C_ICO_HIGHLIGHT], vec![v.wire_code()]),
-            RunValue::Spacing(v) => (&[op::SPRM_C_DXA_SPACE], v.to_le_bytes().to_vec()),
-            RunValue::LatinLanguage(v) => (
-                &[op::SPRM_C_RG_LID0, op::SPRM_C_RG_LID0_80, op::SPRM_C_LID],
-                v.to_le_bytes().to_vec(),
-            ),
-            RunValue::EastAsianLanguage(v) => (
-                &[op::SPRM_C_RG_LID1, op::SPRM_C_RG_LID1_80],
-                v.to_le_bytes().to_vec(),
-            ),
-            // Older litchi writers used the same operation with an incorrect
-            // special bit. Remove that spelling when writing the standard LID.
-            RunValue::ComplexScriptLanguage(v) => (&[op::SPRM_C_LID_BI, 0x4A5F], v.to_le_bytes().to_vec()),
-            RunValue::Hidden(v) => (&[op::SPRM_C_F_VANISH], vec![u8::from(v)]),
-            RunValue::DoubleStrike(v) => (&[op::SPRM_C_F_D_STRIKE], vec![u8::from(v)]),
-        };
-        // Replace historical synonyms too. The first opcode is the one
-        // emitted by the writer for a fresh Word 97 document.
-        let mut direct = opcodes[0].to_le_bytes().to_vec();
-        direct.extend_from_slice(&operand);
-        let before = self
-            .editor
-            .uniform_character_sprms(span.start_cp, span.end_cp, opcodes)
-            .map_err(Error::Invalid)?;
-        if before.as_deref() == Some(direct.as_slice()) {
-            return Ok(false);
-        }
-        self.ensure_operation_capacity()?;
-        self.editor
-            .set_character_sprms(span.start_cp, span.end_cp, opcodes, &direct)
-            .map_err(Error::Invalid)?;
-        Ok(true)
-    }
-
-    fn set_outline_level(&mut self, position: Position, level: u8) -> Result<bool> {
-        use crate::sprm_operations::SPRM_P_OUT_LVL;
-        if level > 9 {
-            return Err(Error::Refused(Refusal::InvalidProperty));
-        }
-        let (start, mark, grpprl) = self.untracked_paragraph(position)?;
-        let istd = papx_style(&grpprl)?;
-        let sheet = self.editor.stylesheet().map_err(Error::Invalid)?;
-        let mut direct = papx_body_without(&grpprl[2..], &[])?;
-        let effective = ParagraphProperties::cascade_styles(
-            Some(istd),
-            &direct,
-            &sheet,
-            &mut crate::ToleranceReport::default(),
-        )
-        .map_err(Error::Invalid)?;
-        // Heading 1 through Heading 9 ignore sprmPOutLvl ([MS-DOC] 2.6.2).
-        if let Some(heading @ 1..=9) = effective.style_index {
-            if u16::from(level) + 1 == heading {
-                return Ok(false);
-            }
-            return Err(Error::Refused(Refusal::FormattingDependency));
-        }
-        if effective.outline_level.unwrap_or(9) == level {
-            return Ok(false);
-        }
-        direct = papx_body_without(&direct, &[SPRM_P_OUT_LVL])?;
-        let mut after = istd.to_le_bytes().to_vec();
-        after.extend_from_slice(&direct);
-        after.extend_from_slice(&SPRM_P_OUT_LVL.to_le_bytes());
-        after.push(level);
-        self.ensure_operation_capacity()?;
-        self.editor
-            .set_paragraph_grpprl(start, mark, after)
-            .map_err(Error::Invalid)?;
-        Ok(true)
-    }
-
-    fn set_row_borders(
-        &mut self,
-        table: &crate::Table,
-        changes: crate::writer::tap::TableBorders,
-    ) -> Result<bool> {
-        use crate::sprm_operations::{
-            SPRM_P_HUGE_PAPX, SPRM_T_PROP_RMARK, SPRM_T_TABLE_BORDERS, SPRM_T_WALL,
-        };
-        use crate::writer::tap::{TableBorders, row_border_operands};
-        const BORDERS80: u16 = 0xd605;
-        let mut edits = Vec::new();
-        for row in table.rows().map_err(Error::Invalid)? {
-            let range = row
-                .cp_range()
-                .ok_or(Error::Refused(Refusal::StructuralContent))?;
-            let end = range.end();
-            let mark = end
-                .checked_sub(1)
-                .filter(|cp| *cp >= range.start())
-                .ok_or(Error::Refused(Refusal::StructuralContent))?;
-            if row.formatting_revision().is_some()
-                || row.properties_preserved_for_revision()
-                || text_revision_intersects(&self.editor, mark, end)?
-            {
-                return Err(Error::Refused(Refusal::TrackedText));
-            }
-            let before = self.editor.paragraph_grpprl(mark).map_err(Error::Invalid)?;
-            let mut after = before
-                .get(..2)
-                .ok_or_else(|| invalid("row PAPX has no style index"))?
-                .to_vec();
-            let body = &before[2..];
-            let sprms = papx_body_sprms(body)?;
-            if sprms.iter().any(|s| {
-                s.opcode == SPRM_P_HUGE_PAPX
-                    || s.opcode == SPRM_T_PROP_RMARK
-                    || s.opcode == SPRM_T_WALL
-                    || PARAGRAPH_REVISIONS.contains(&s.opcode)
-            }) {
-                return Err(Error::Refused(Refusal::FormattingDependency));
-            }
-            let mut sides = TableBorders::of(
-                row.properties()
-                    .ok_or(Error::Refused(Refusal::StructuralContent))?,
-            )
-            .sides();
-            // The base table supplies inherited sides. A preceding assignment
-            // on the same staged edit can have changed the direct row defaults.
-            if let Some(last) = sprms
-                .iter()
-                .rev()
-                .find(|s| matches!(s.opcode, BORDERS80 | SPRM_T_TABLE_BORDERS))
-            {
-                let arena = bumpalo::Bump::new();
-                let mut tolerance = crate::ToleranceReport::default();
-                let direct = crate::parts::tap_parser::TapParser::new(&arena)
-                    .parse_tap_with_report(
-                        &body[last.offset..last.offset + last.size],
-                        &mut tolerance,
-                    )
-                    .map_err(Error::Invalid)?;
-                if !tolerance.is_clean() {
-                    return Err(Error::Refused(Refusal::FormattingDependency));
-                }
-                sides = TableBorders::of(&direct).sides();
-            }
-            let previous = sides;
-            let mask = changes.sides();
-            for (slot, requested) in sides.iter_mut().zip(mask) {
-                if let Some(border) = requested {
-                    if border.spacing > 31
-                        || (border.border_type != crate::parts::tap::BorderType::None
-                            && !(2..=96).contains(&border.width))
-                    {
-                        return Err(Error::Refused(Refusal::InvalidProperty));
-                    }
-                    *slot = (border.border_type != crate::parts::tap::BorderType::None)
-                        .then_some(border);
-                }
-            }
-            if sides == previous {
-                continue;
-            }
-            let (old, full) = row_border_operands(sides)
-                .map_err(|_invalid| Error::Refused(Refusal::InvalidProperty))?;
-            let mut last_border = None;
-            for sprm in &sprms {
-                let bytes = &body[sprm.offset..sprm.offset + sprm.size];
-                let (width, encoded): (usize, &[u8]) = match sprm.opcode {
-                    BORDERS80 => (4, &old),
-                    SPRM_T_TABLE_BORDERS => (8, &full),
-                    _ => {
-                        after.extend_from_slice(bytes);
-                        continue;
-                    },
-                };
-                if bytes.len() != 3 + 6 * width {
-                    return Err(invalid("incorrect DOC row border operand length"));
-                }
-                after.extend_from_slice(&bytes[..3]);
-                for ((request, existing), new) in mask
-                    .iter()
-                    .zip(bytes[3..].chunks_exact(width))
-                    .zip(encoded.chunks_exact(width))
-                {
-                    after.extend_from_slice(if request.is_some() { new } else { existing });
-                }
-                last_border = Some(sprm.opcode);
-            }
-            if last_border.is_none() {
-                after.extend_from_slice(&BORDERS80.to_le_bytes());
-                after.push(24);
-                after.extend_from_slice(&old);
-            }
-            if last_border != Some(SPRM_T_TABLE_BORDERS) {
-                after.extend_from_slice(&SPRM_T_TABLE_BORDERS.to_le_bytes());
-                after.push(48);
-                after.extend_from_slice(&full);
-            }
-            edits.push((mark, after));
-        }
-        if edits.is_empty() {
-            return Ok(false);
-        }
-        self.ensure_operation_capacity()?;
-        self.editor
-            .set_row_end_grpprls(edits)
-            .map_err(Error::Invalid)?;
-        Ok(true)
-    }
-
     /// The ordinary main-story paragraph at `position`, and the PAPX of its
     /// mark, refusing tracked paragraph marks and tracked paragraph
     /// formatting.
@@ -793,6 +535,10 @@ impl Edit {
             .get(position.get())
             .ok_or(Error::Refused(Refusal::ParagraphNotFound))?;
         let (start, mark) = (paragraph.start_cp, paragraph.end_cp);
+        Ok((start, mark, self.untracked_papx(mark)?))
+    }
+
+    fn untracked_papx(&self, mark: u32) -> Result<Vec<u8>> {
         let after_mark = mark.checked_add(1).ok_or_else(cp_overflow)?;
         if text_revision_intersects(&self.editor, mark, after_mark)? {
             return Err(Error::Refused(Refusal::TrackedText));
@@ -804,7 +550,7 @@ impl Edit {
         {
             return Err(Error::Refused(Refusal::TrackedText));
         }
-        Ok((start, mark, grpprl))
+        Ok(grpprl)
     }
 
     /// Apply paragraph style `istd` to the ordinary main-story paragraph at
