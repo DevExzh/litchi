@@ -185,7 +185,39 @@ const fn length(name: &'static str, ty: LengthSpec) -> PropSpec {
     PropSpec::new(name, ValueType::Length(ty))
 }
 
-const PRESENTATION_PROPS: &[PropSpec] = &[PropSpec::new("slideCount", ValueType::Int)];
+#[derive(Clone, Copy)]
+pub(super) enum DimensionSetter {
+    Width,
+    Height,
+}
+
+const fn dimension(
+    name: &'static str,
+    setter: DimensionSetter,
+) -> crate::registry::Entry<DimensionSetter> {
+    use crate::value::Length;
+    crate::registry::Entry {
+        spec: length(name, LengthSpec::EXTENT),
+        access: crate::registry::Access::Set(setter),
+        // [MS-PPT] 2.4.2 permits 1 through 56 inches on each side.
+        constraint: crate::registry::Constraint::Length {
+            min: Length::from_emu(914_400),
+            max: Length::from_emu(51_206_400),
+        },
+        clear: false,
+    }
+}
+
+pub(super) const PRESENTATION_TABLE: crate::registry::Table<DimensionSetter, 3, 0> =
+    crate::registry::Table::new(
+        [
+            crate::registry::Entry::read(PropSpec::new("slideCount", ValueType::Int)),
+            dimension("slideWidth", DimensionSetter::Width),
+            dimension("slideHeight", DimensionSetter::Height),
+        ],
+        [],
+    );
+const PRESENTATION_PROPS: &[PropSpec] = &PRESENTATION_TABLE.readable();
 
 const SLIDE_PROPS: &[PropSpec] = &[
     PropSpec::new("slideNumber", ValueType::Int),

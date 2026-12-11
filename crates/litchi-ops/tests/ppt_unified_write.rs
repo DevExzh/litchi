@@ -724,3 +724,62 @@ fn a_dual_format_presentation_promotes_shape_text_on_both_owners() {
         assert_eq!(file.to_bytes().unwrap(), source);
     });
 }
+
+#[test]
+fn slide_dimensions_reopen_without_moving_shapes_or_changing_the_other_axis() {
+    let bytes = fixture();
+    each_owner(&bytes, |file| {
+        let original_height = length(&file, "/", "slideHeight");
+        let original_x = length(&file, FIRST, "x");
+        let wider = file
+            .set(
+                "/",
+                props! { litchi_ops::Key::wire("slideWidth") => "12in" },
+            )
+            .unwrap();
+        let reopened = eager(&wider.to_bytes().unwrap());
+        assert_eq!(length(&reopened, "/", "slideWidth"), 12 * 914_400);
+        assert_eq!(length(&reopened, "/", "slideHeight"), original_height);
+        assert_eq!(length(&reopened, FIRST, "x"), original_x);
+        let resized = reopened
+            .set(
+                "/",
+                props! {
+                    litchi_ops::Key::wire("slideWidth") => "11in",
+                    litchi_ops::Key::wire("slideHeight") => "8in",
+                },
+            )
+            .unwrap();
+        let resized_bytes = resized.to_bytes().unwrap();
+        let package = litchi_ppt::Package::from_bytes(&resized_bytes).unwrap();
+        let atom = package
+            .presentation()
+            .unwrap()
+            .document_atom()
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            atom.slide_size,
+            litchi_ppt::DocumentDimensions::new(11 * 576, 8 * 576).unwrap()
+        );
+        assert_eq!(atom.slide_size_type, litchi_ppt::SlideSizeType::Custom);
+        let unchanged = resized
+            .set(
+                "/",
+                props! { litchi_ops::Key::wire("slideHeight") => "8in" },
+            )
+            .unwrap();
+        assert_eq!(unchanged.to_bytes().unwrap(), resized_bytes);
+        let err = file
+            .set(
+                "/",
+                props! {
+                    litchi_ops::Key::wire("slideWidth") => "11in",
+                    litchi_ops::Key::wire("slideHeight") => "57in",
+                },
+            )
+            .unwrap_err();
+        assert_eq!(err.code(), Code::InvalidValue);
+        assert_eq!(file.to_bytes().unwrap(), bytes);
+    });
+}

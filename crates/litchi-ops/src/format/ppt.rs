@@ -49,6 +49,7 @@ use spec::{
 
 /// PPT elements the unified `set` verb writes.
 pub(crate) const SETTABLE: &[&str] = &[
+    "presentation",
     "slide",
     "shape",
     "placeholder",
@@ -1174,6 +1175,14 @@ impl Ppt {
             PptReader::Native(presentation) => Ok(presentation.collect_tolerance_report()?),
             PptReader::PowerPoint95(presentation) => Ok(presentation.tolerance_report().clone()),
         }
+    }
+
+    fn slide_dimensions(&self) -> Result<Option<litchi_ppt::DocumentDimensions>> {
+        if let Some(legacy) = self.powerpoint95() {
+            let size = legacy.slide_size();
+            return Ok(litchi_ppt::DocumentDimensions::new(size.width, size.height).ok());
+        }
+        Ok(self.reader()?.slide_dimensions()?)
     }
 
     /// The PowerPoint 97 reader for nodes backed by OfficeArt records.

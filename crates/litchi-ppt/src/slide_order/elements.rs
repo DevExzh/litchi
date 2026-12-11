@@ -26,6 +26,46 @@ impl Transaction {
         Ok(reader.presentation_with_options(self.working.open_options())?)
     }
 
+    /// Replace the slide dimensions in the live DocumentAtom ([MS-PPT] 2.4.2).
+    pub(crate) fn set_slide_dimensions(&mut self, size: crate::DocumentDimensions) -> Result<()> {
+        crate::DocumentDimensions::new(size.width, size.height).map_err(|_| {
+            Error::Refused(Refusal::InvalidElementValue {
+                element: "slide dimensions",
+                reason: "each side must be between 576 and 32256 master units",
+            })
+        })?;
+        let source = &self.working.document;
+        let current = crate::DocumentDimensions::from_document(source.record()).ok_or(
+            Error::Refused(Refusal::UnsupportedElement {
+                element: "slide dimensions",
+                reason: "the document has no unique valid slide-size owner",
+            }),
+        )?;
+        if current == size {
+            return Ok(());
+        }
+        let index = source.structure().document_atom_child_index();
+        self.stage_records(None, true, |view| {
+            let document = view.document.ok_or_else(missing_record)?;
+            let mut offset = crate::record_wire::HEADER_LEN;
+            for child in crate::record_wire::children(document)?.take(index) {
+                offset += child?.len();
+            }
+            let mut output = document.to_vec();
+            let data = output
+                .get_mut(offset + 8..offset + 48)
+                .ok_or_else(missing_record)?;
+            data[..4].copy_from_slice(&size.width.to_le_bytes());
+            data[4..8].copy_from_slice(&size.height.to_le_bytes());
+            data[34..36].copy_from_slice(&crate::SlideSizeType::Custom.as_u16().to_le_bytes());
+            Ok(Replacement {
+                document: Some(output),
+                slide: None,
+            })
+        })
+        .map(drop)
+    }
+
     /// The next per-author comment index: one more than the author's highest
     /// index on any slide and than the author's document-level seed.
     fn next_comment_index(&self, author: &str) -> Result<i32> {

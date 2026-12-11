@@ -695,6 +695,17 @@ impl Edit {
         self.stage(1, |inner| inner.set_shape_anchor(target, anchor))
     }
 
+    /// Resize the slide canvas in master units (576 per inch). A change
+    /// selects the custom slide-size type and preserves the shapes' anchors.
+    ///
+    /// # Errors
+    ///
+    /// Refuses dimensions outside the native range, a signed source that
+    /// would change, or a document without an editable size record.
+    pub fn set_slide_dimensions(&mut self, dimensions: crate::DocumentDimensions) -> Result<()> {
+        self.stage(1, |inner| inner.set_slide_dimensions(dimensions))
+    }
+
     /// Set one slide's hidden state.
     pub fn set_slide_hidden(&mut self, position: Position, hidden: bool) -> Result<()> {
         self.stage(1, |inner| inner.set_slide_hidden(position, hidden))

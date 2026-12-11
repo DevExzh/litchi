@@ -125,6 +125,7 @@ struct NotesPlan {
 
 #[derive(Debug, Clone)]
 enum Plan {
+    Dimensions(litchi_ppt::DocumentDimensions),
     Shape(ShapePlan),
     Slide(SlidePlan),
     Notes(NotesPlan),
@@ -132,6 +133,7 @@ enum Plan {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum TargetIdentity {
+    Presentation,
     Slide(usize),
     Shape {
         slide: usize,
@@ -695,6 +697,7 @@ fn append_node<'f>(
     limits: &SemanticLimits,
 ) -> Result<()> {
     let identity = match node.element() {
+        Kind::Presentation => TargetIdentity::Presentation,
         Kind::Slide => TargetIdentity::Slide(
             node.slide_position()
                 .ok_or_else(|| unsupported_target("slide target has no position"))?,
@@ -811,11 +814,71 @@ fn append_node<'f>(
     Ok(())
 }
 
+fn dimension_plan(
+    root: &Node<'_>,
+    props: &Props<'_>,
+    limits: &SemanticLimits,
+) -> Result<Vec<Plan>> {
+    use super::spec::{DimensionSetter, PRESENTATION_TABLE};
+    if props.is_empty() {
+        return Ok(Vec::new());
+    }
+    bound(
+        LimitKind::StagedBytes,
+        size_of::<litchi_ppt::DocumentDimensions>(),
+        limits.max_staged_bytes(),
+    )?;
+    let mut size = root
+        .file()
+        .slide_dimensions()?
+        .ok_or_else(|| unsupported_target("PPT presentation has no unique slide dimensions"))?;
+    let mut assigned = 0u8;
+    for (key, value) in props.iter() {
+        let (index, entry) = PRESENTATION_TABLE.resolve(key.as_str()).map_err(|e| {
+            e.with_format(FileFormat::Ppt)
+                .with_property_wire(key.as_str().to_owned())
+        })?;
+        if assigned & (1 << index) != 0 {
+            return Err(Error::new(
+                Code::InvalidArgument,
+                "a PPT slide dimension was assigned more than once",
+            )
+            .with_format(FileFormat::Ppt)
+            .with_property_wire(entry.spec.name));
+        }
+        assigned |= 1 << index;
+        entry
+            .prepare(Operation::Set, value, |setter, value| {
+                let Some(Scalar::Length(length)) = value else {
+                    unreachable!("PPT dimension coercion requires a length")
+                };
+                let master = master_from_emu(length.emu(), entry.spec.name)?;
+                let native = i32::try_from(master)
+                    .map_err(|_| invalid_geometry("PPT dimension exceeds the native range"))?;
+                match setter {
+                    DimensionSetter::Width => size.width = native,
+                    DimensionSetter::Height => size.height = native,
+                }
+                Ok(())
+            })
+            .map_err(|e| {
+                e.with_format(FileFormat::Ppt)
+                    .with_property_wire(entry.spec.name)
+            })?;
+    }
+    Ok(vec![Plan::Dimensions(size)])
+}
+
 fn build_plans(
     nodes: Vec<Node<'_>>,
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<Vec<Plan>> {
+    if let [root] = nodes.as_slice()
+        && root.element() == Kind::Presentation
+    {
+        return dimension_plan(root, props, limits);
+    }
     let class = nodes.first().map_or(TargetClass::Shape, TargetClass::of);
     if nodes.iter().any(|node| TargetClass::of(node) != class) {
         return Err(unsupported_target(
@@ -881,7 +944,7 @@ fn build_plans(
         }
         plans.sort_by_key(|plan| match plan {
             Plan::Shape(plan) => (plan.target.slide().get(), plan.target.shape().get()),
-            Plan::Slide(_) | Plan::Notes(_) => (usize::MAX, usize::MAX),
+            _ => (usize::MAX, usize::MAX),
         });
         Ok(plans)
     } else {
@@ -920,7 +983,7 @@ fn build_plans(
         }
         plans.sort_by_key(|plan| match plan {
             Plan::Slide(plan) => plan.position.get(),
-            Plan::Shape(_) | Plan::Notes(_) => usize::MAX,
+            _ => usize::MAX,
         });
         Ok(plans)
     }
@@ -1010,7 +1073,7 @@ fn build_notes_plans(
     }
     plans.sort_by_key(|plan| match plan {
         Plan::Notes(plan) => plan.position.get(),
-        Plan::Shape(_) | Plan::Slide(_) => usize::MAX,
+        _ => usize::MAX,
     });
     Ok(plans)
 }
@@ -1353,7 +1416,7 @@ fn stage_plans(
             Plan::Shape(plan) => {
                 usize::from(plan.text.is_some()) + usize::from(plan.anchor.is_some())
             },
-            Plan::Slide(_) | Plan::Notes(_) => 1,
+            Plan::Slide(_) | Plan::Notes(_) | Plan::Dimensions(_) => 1,
         })
         .sum::<usize>();
     let maximum = litchi_ppt::package::edit::MAX_OPERATIONS;
@@ -1422,6 +1485,7 @@ fn stage_plans(
                         .map_err(native_edit_error)?;
                 }
             },
+            Plan::Dimensions(size) => edit.set_slide_dimensions(size).map_err(native_edit_error)?,
             Plan::Slide(plan) => edit
                 .set_slide_hidden(plan.position, plan.hidden)
                 .map_err(native_edit_error)?,

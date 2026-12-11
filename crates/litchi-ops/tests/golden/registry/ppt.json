@@ -6,7 +6,7 @@
       "element": "presentation",
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": false,
         "remove": false
@@ -39,6 +39,28 @@
           "type": "int",
           "add": false,
           "set": false,
+          "get": true
+        },
+        "slideWidth": {
+          "type": "length",
+          "unit": "emu",
+          "constraint": {
+            "minEmu": 914400,
+            "maxEmu": 51206400
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "slideHeight": {
+          "type": "length",
+          "unit": "emu",
+          "constraint": {
+            "minEmu": 914400,
+            "maxEmu": 51206400
+          },
+          "add": false,
+          "set": true,
           "get": true
         }
       }

@@ -149,7 +149,7 @@
       "element": "presentation",
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": false,
         "remove": false
@@ -182,6 +182,18 @@
           "type": "int",
           "add": false,
           "set": false,
+          "get": true
+        },
+        "slideWidth": {
+          "type": "length",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "slideHeight": {
+          "type": "length",
+          "add": false,
+          "set": true,
           "get": true
         }
       }

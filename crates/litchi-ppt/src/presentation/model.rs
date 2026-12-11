@@ -1324,6 +1324,18 @@ impl Presentation {
         crate::DocumentStructure::parse(document)
     }
 
+    /// Slide canvas dimensions in master units (576 per inch), when the live
+    /// document has one well-framed size record with both sides in range.
+    ///
+    /// # Errors
+    ///
+    /// Returns a source error if the live document can no longer be read.
+    pub fn slide_dimensions(&self) -> Result<Option<crate::DocumentDimensions>> {
+        Ok(crate::DocumentDimensions::from_document(
+            self.live_document_record()?.as_ref(),
+        ))
+    }
+
     /// Return the document-wide `DocumentAtom` (MS-PPT 2.4.2), if present.
     ///
     /// Slide geometry, OLE server zoom, master persist references, and display
