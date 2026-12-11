@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - Binary Word sections support editing page-number starts and formats, reading direction, right-side gutters and column separators. Word conversion preserves section pagination, hyperlink bases and custom timestamps, and reports unsupported custom properties.
+- Binary Word edits support run highlighting, hidden text, double strikethrough, underline patterns, character spacing and proofing languages. Paragraphs support outline levels, and tables support default borders on each side.
 - DOCX section nodes expose page setup. Floating shapes, picture placement and crop, embedded OLE descriptors, and content-control type and lock are available through the unified API.
 - DOCX revision nodes expose IDs and can accept or reject main-story text, paragraph marks, rows, cells, numbering with recoverable history, previous formatting and paired inline moves. Review works with Track Changes enabled and honors enforced document protection.
 - DOCX edits support paragraph borders and shading, content-control locks, text in empty paragraphs, and individual runs in smart tags, insertions and custom XML.
