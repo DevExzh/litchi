@@ -573,7 +573,7 @@ pub const HEADER_ROW: PropKey<bool> = PropKey::new("headerRow");
 /// `headingFont` (string): theme in ppt, pptx.
 pub const HEADING_FONT: PropKey<Text> = PropKey::new("headingFont");
 
-/// `hidden` (bool): column, namedrange, picture, placeholder, row, run, section, shape, sheet, slide, style in doc, docx, keynote, odm, odt, oth, ppt, pptx, xls, xlsb, xlsx.
+/// `hidden` (bool): column, namedrange, paragraph, picture, placeholder, row, run, section, shape, sheet, slide, style in doc, docx, keynote, odm, odt, oth, ppt, pptx, xls, xlsb, xlsx.
 pub const HIDDEN: PropKey<bool> = PropKey::new("hidden");
 
 /// `hideMark` (bool, read only): cell in docx.
@@ -1767,10 +1767,10 @@ pub mod border {
     /// `border.diagonalUp` (bool): cell, range in xlsb, xlsx.
     pub const DIAGONAL_UP: PropKey<bool> = PropKey::new("border.diagonalUp");
 
-    /// `border.horizontal` (string): table in docx.
+    /// `border.horizontal` (string): table in doc, docx.
     pub const HORIZONTAL: PropKey<Text> = PropKey::new("border.horizontal");
 
-    /// `border.vertical` (string): table in docx.
+    /// `border.vertical` (string): table in doc, docx.
     pub const VERTICAL: PropKey<Text> = PropKey::new("border.vertical");
 
     /// The `border.all.*` properties.
@@ -3911,13 +3911,13 @@ pub mod italic {
 pub mod lang {
     use super::*;
 
-    /// `lang.cs` (string): paragraph, run, style in docx.
+    /// `lang.cs` (string): paragraph, run, style in doc, docx.
     pub const CS: PropKey<Text> = PropKey::new("lang.cs");
 
-    /// `lang.ea` (string): paragraph, run, style in docx.
+    /// `lang.ea` (string): paragraph, run, style in doc, docx.
     pub const EA: PropKey<Text> = PropKey::new("lang.ea");
 
-    /// `lang.latin` (string): paragraph, run, style in docx.
+    /// `lang.latin` (string): paragraph, run, style in doc, docx.
     pub const LATIN: PropKey<Text> = PropKey::new("lang.latin");
 }
 
@@ -4864,7 +4864,7 @@ pub mod paragraph {
     pub const CAPS: PropKey<bool> = PropKey::new("caps");
 
     /// `charSpacing` (length), scoped to the `paragraph` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const CHAR_SPACING: PropKey<Length> = PropKey::new("charSpacing");
 
     /// `color` (color), scoped to the `paragraph` element.
@@ -4880,7 +4880,7 @@ pub mod paragraph {
     pub const DIRECTION: PropKey<tokens::paragraph::Direction> = PropKey::new("direction");
 
     /// `dstrike` (bool), scoped to the `paragraph` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const DSTRIKE: PropKey<bool> = PropKey::new("dstrike");
 
     /// `emboss` (bool), scoped to the `paragraph` element.
@@ -4911,8 +4911,12 @@ pub mod paragraph {
     /// Declared by docx.
     pub const HANGING_INDENT: PropKey<Length> = PropKey::new("hangingIndent");
 
+    /// `hidden` (bool), scoped to the `paragraph` element.
+    /// Declared by doc.
+    pub const HIDDEN: PropKey<bool> = PropKey::new("hidden");
+
     /// `highlight` (color | enum), scoped to the `paragraph` element.
-    /// Declared by docx, odm, odt, oth.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const HIGHLIGHT: PropKey<AnyValue> = PropKey::new("highlight");
 
     /// `imprint` (bool), scoped to the `paragraph` element.
@@ -4992,7 +4996,7 @@ pub mod paragraph {
     pub const OUTLINE: PropKey<bool> = PropKey::new("outline");
 
     /// `outlineLvl` (int), scoped to the `paragraph` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const OUTLINE_LVL: PropKey<i64> = PropKey::new("outlineLvl");
 
     /// `pageBreakBefore` (bool), scoped to the `paragraph` element.
@@ -5100,7 +5104,7 @@ pub mod paragraph {
     pub const UNDERLINE: PropKey<tokens::paragraph::Underline> = PropKey::new("underline");
 
     /// `vanish` (bool), scoped to the `paragraph` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const VANISH: PropKey<bool> = PropKey::new("vanish");
 
     /// `widowControl` (bool), scoped to the `paragraph` element.
@@ -6145,7 +6149,7 @@ pub mod run {
     pub const CAPS: PropKey<bool> = PropKey::new("caps");
 
     /// `charSpacing` (length), scoped to the `run` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const CHAR_SPACING: PropKey<Length> = PropKey::new("charSpacing");
 
     /// `color` (color), scoped to the `run` element.
@@ -6168,7 +6172,7 @@ pub mod run {
     /// Declared by doc, odm, odp, odt, oth, pptx, rtf, xlsb, xlsx.
     pub const FONT: PropKey<Text> = PropKey::new("font");
 
-    /// `hidden` (bool, read only), scoped to the `run` element.
+    /// `hidden` (bool), scoped to the `run` element.
     /// Declared by doc.
     pub const HIDDEN: PropKey<bool> = PropKey::new("hidden");
 
@@ -7836,31 +7840,31 @@ pub mod table {
     pub const ZORDER: PropKey<i64> = PropKey::new("zorder");
 
     /// `border.all` (string), scoped to the `table` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const ALL: PropKey<Text> = PropKey::new("border.all");
 
     /// `border.bottom` (string), scoped to the `table` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const BOTTOM: PropKey<Text> = PropKey::new("border.bottom");
 
     /// `border.horizontal` (string), scoped to the `table` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const HORIZONTAL: PropKey<Text> = PropKey::new("border.horizontal");
 
     /// `border.left` (string), scoped to the `table` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const LEFT: PropKey<Text> = PropKey::new("border.left");
 
     /// `border.right` (string), scoped to the `table` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const RIGHT: PropKey<Text> = PropKey::new("border.right");
 
     /// `border.top` (string), scoped to the `table` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const TOP: PropKey<Text> = PropKey::new("border.top");
 
     /// `border.vertical` (string), scoped to the `table` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const VERTICAL: PropKey<Text> = PropKey::new("border.vertical");
 }
 
@@ -8412,6 +8416,9 @@ pub mod doc {
     }
     pub mod paragraph {
         use super::super::*;
+        /// `highlight` in `doc`'s `paragraph` element.
+        /// Declared by the format-qualified schema domain.
+        pub const HIGHLIGHT: PropKey<tokens::paragraph::Highlight> = PropKey::new("highlight");
         /// `lineRule` in `doc`'s `paragraph` element.
         /// Declared by the format-qualified schema domain.
         pub const LINE_RULE: PropKey<Text> = PropKey::new("lineRule");

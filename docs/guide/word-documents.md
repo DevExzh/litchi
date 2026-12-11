@@ -101,6 +101,29 @@ Word 97 and later DOC readers discard an unreadable section table and record
 default `Strict`. Earlier Word formats retain the readable sections when an
 individual section's properties are damaged.
 
+## Formatting a binary Word document
+
+On Word 97–2003 DOC files, `File::set` accepts a main-body run or an ordinary body paragraph. A paragraph assignment applies character formatting to the text of the whole paragraph.
+
+```rust
+fn main() -> litchi::Result<()> {
+    use litchi::{Key, props};
+
+    let file = litchi::open("../../test-data/ole/doc/HeaderFooterUnicode.doc")?;
+    let edited = file.set("/body/p[1]/r[1]", props! {
+        Key::wire("highlight") => "yellow",
+        Key::wire("charSpacing") => "1.5pt",
+        Key::wire("lang.latin") => "fr-FR",
+    })?;
+    assert_ne!(file.to_bytes()?, edited.to_bytes()?);
+    Ok(())
+}
+```
+
+Character spacing accepts signed lengths in whole twips. Use `lang.ea` for East Asian text and `lang.cs` for complex scripts. An ordinary paragraph's `outlineLvl` accepts 0 through 8 for the nine outline levels and 9 for body text. Built-in Heading 1 through Heading 9 styles determine their own levels.
+
+A body table accepts `border.top`, `border.left`, `border.bottom`, `border.right`, `border.horizontal` and `border.vertical`. Set `border.all` to apply the same default to every side. An individual side takes precedence in the same assignment. For example, `double;12;356FAC;2` specifies a double line, a width of 12 eighths of a point, RGB colour 356FAC and spacing of 2 points. Use `nil` to clear a side. Individual cell borders can override these row defaults. Reading a side on the table returns its common value when all rows agree.
+
 ## Equations
 
 With the `equation` feature, `litchi::equation` converts MathType, Equation
