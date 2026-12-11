@@ -849,3 +849,22 @@ fn crossed_rule_ranges_keep_their_biff_grid_reference() {
         assert!(sheet.contains(item), "{item} in {sheet}");
     }
 }
+
+#[test]
+fn a_comma_inside_an_explicit_list_item_is_a_validation_loss() {
+    let input = std::fs::read(fixture("biff8/comma-list-item.xls")).unwrap();
+    let result = convert(&input, FileFormat::Xlsx, &Options::new()).unwrap();
+    assert!(
+        result
+            .report
+            .findings()
+            .iter()
+            .any(|f| f.category == Category::DataValidation)
+    );
+    let package = open(&result.output);
+    assert!(!xml(&package, "/xl/worksheets/sheet1.xml").contains("<dataValidation "));
+    assert!(
+        matches!(convert(&input, FileFormat::Xlsx, &Options::new().on_loss(litchi_convert::OnLoss::Fail)),
+                     Err(litchi_convert::Error::LossRefused { finding }) if finding.category == Category::DataValidation)
+    );
+}

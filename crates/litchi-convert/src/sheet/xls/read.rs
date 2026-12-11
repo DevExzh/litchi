@@ -1530,6 +1530,16 @@ fn read_validations(
         if rule.explicit_list()
             && let Some(crate::sheet::formula::Expr::Text(list)) = &mut formula1
         {
+            // BIFF separates items with NUL. SpreadsheetML uses comma with
+            // no escape for a comma inside an item.
+            if list.contains(',') {
+                recorder.dropped(
+                    Category::DataValidation,
+                    Location::Sheet { sheet: sheet_index },
+                    Reason::NotRepresentable,
+                )?;
+                continue;
+            }
             *list = list.replace('\0', ",");
         }
         let message = |value: Option<&str>| {
