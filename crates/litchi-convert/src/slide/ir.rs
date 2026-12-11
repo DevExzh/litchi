@@ -58,7 +58,7 @@ fn read(
 ) -> Result<SourceDeck> {
     match source {
         #[cfg(feature = "odp")]
-        FileFormat::Odp => super::odp::read(input, recorder),
+        FileFormat::Odp => super::odp::read(input, target, recorder),
         FileFormat::Ppt => {
             let open = ppt_open_options(recorder.options())?;
             match litchi_ppt::Package::from_bytes_with_options(input, open) {

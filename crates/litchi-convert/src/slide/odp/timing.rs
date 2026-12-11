@@ -1,7 +1,7 @@
 //! Drawing-page transitions and the shape-targeted SMIL animation subset.
 
 use super::*;
-use crate::{Category, Location, Reason, Result, report::Recorder};
+use crate::{Category, Error, FileFormat, Location, Reason, Result, report::Recorder};
 use litchi_odf_common::namespace::*;
 use litchi_pptx::animations::{Duration, Effect, EffectInstance, Sequence, Trigger};
 use std::collections::HashMap;
@@ -251,6 +251,7 @@ pub(super) fn read(
     page: Node<'_, '_>,
     ids: &HashMap<String, u32>,
     slide: usize,
+    target: FileFormat,
     rec: &mut Recorder<'_>,
 ) -> Result<Option<Sequence>> {
     let loc = Location::Slide { slide };
@@ -265,6 +266,7 @@ pub(super) fn read(
             && !matches!(n.tag_name().name(), "par" | "seq" | "iterate")
     };
     let mut seq = Sequence::new();
+    let mut filters = Vec::new();
     // Behaviors outside an effect node have nothing to start them.
     for _ in page
         .descendants()
@@ -302,7 +304,10 @@ pub(super) fn read(
             Some(Some("fade")) => 10,
             Some(Some("barWipe")) => 22,
             Some(Some("barnDoorWipe")) => 16,
-            Some(_) => 0,
+            Some(_) => {
+                rec.degraded(Category::Animations, loc, Reason::Approximated)?;
+                1
+            },
         };
         let explained = behaviors.len()
             == usize::from(filter.is_some())
@@ -311,10 +316,9 @@ pub(super) fn read(
             node.attribute((PRESENTATIONNS, "preset-class")),
             None | Some("entrance" | "exit")
         );
-        if id == 0
-            || !known
+        if !known
             || !explained
-            || (id == 1 && !sets(if exit { "hidden" } else { "visible" }))
+            || (filter.is_none() && !sets(if exit { "hidden" } else { "visible" }))
         {
             rec.dropped(Category::Animations, loc, Reason::NotYetSupported)?;
             continue;
@@ -357,7 +361,108 @@ pub(super) fn read(
         {
             a.duration = millis(dur).map_or(Duration::Indefinite, Duration::Finite);
         }
+        if target == FileFormat::Pptx {
+            let mapped = filter.and_then(|n| pptx_filter(*n));
+            if id != 1 && mapped.is_none() {
+                rec.degraded(Category::Animations, loc, Reason::Approximated)?;
+            }
+            filters.push(mapped);
+        }
         seq.add(a);
     }
+    if filters.iter().any(Option::is_some) {
+        seq = with_filters(&seq, &filters)?;
+    }
     Ok((!seq.is_empty()).then_some(seq))
+}
+
+fn pptx_filter(n: Node<'_, '_>) -> Option<&'static str> {
+    let forward = match n.attribute((SMILNS, "direction")) {
+        Some("reverse") => false,
+        None | Some("forward") => true,
+        _ => return None,
+    };
+    match (
+        n.attribute((SMILNS, "type"))?,
+        n.attribute((SMILNS, "subtype")),
+        forward,
+    ) {
+        ("fade", None | Some("crossfade"), _) => Some("fade"),
+        ("barWipe", None | Some("leftToRight"), true) => Some("wipe(left)"),
+        ("barWipe", None | Some("leftToRight"), false) => Some("wipe(right)"),
+        ("barWipe", Some("topToBottom"), true) => Some("wipe(up)"),
+        ("barWipe", Some("topToBottom"), false) => Some("wipe(down)"),
+        ("barnDoorWipe", None | Some("vertical"), true) => Some("barn(outVertical)"),
+        ("barnDoorWipe", None | Some("vertical"), false) => Some("barn(inVertical)"),
+        ("barnDoorWipe", Some("horizontal"), true) => Some("barn(outHorizontal)"),
+        ("barnDoorWipe", Some("horizontal"), false) => Some("barn(inHorizontal)"),
+        _ => None,
+    }
+}
+
+/// Add the visual behavior to the author's click sequence. The parsed timing
+/// subtree retains both behaviors when the PPTX writer serializes the slide.
+fn with_filters(seq: &Sequence, filters: &[Option<&str>]) -> Result<Sequence> {
+    use litchi_pptx::animations::Limits;
+    let err = |e| Error::write(FileFormat::Pptx, e);
+    let limits = Limits::DEFAULT;
+    let timing = seq.to_xml(limits).map_err(err)?;
+    let source = format!(
+        r#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">{timing}</p:sld>"#
+    );
+    let doc = roxmltree::Document::parse(&source).map_err(|e| {
+        Error::write(
+            FileFormat::Pptx,
+            litchi_core::Error::InvalidFormat(e.to_string()),
+        )
+    })?;
+    let mut id = doc
+        .descendants()
+        .filter_map(|n| n.attribute("id")?.parse::<u32>().ok())
+        .max()
+        .unwrap_or(0);
+    let mut out = String::new();
+    let mut start = 0;
+    let sets = doc.descendants().filter(|n| n.tag_name().name() == "set");
+    for ((set, a), filter) in sets.zip(&seq.animations).zip(filters) {
+        let Some(filter) = filter else { continue };
+        let exit = a.effect.preset_class() == "exit";
+        let dir = if exit { "out" } else { "in" };
+        let duration = match a.duration {
+            Duration::Finite(ms) => ms.to_string(),
+            Duration::Indefinite => "indefinite".into(),
+        };
+        id += 1;
+        let span = set.range();
+        out.push_str(&source[start..span.start]);
+        if !exit {
+            out.push_str(&source[span.clone()]);
+        }
+        let _ = write!(
+            out,
+            r#"<p:animEffect transition="{dir}" filter="{filter}"><p:cBhvr><p:cTn id="{id}" dur="{duration}" fill="hold"/><p:tgtEl><p:spTgt spid="{}"/></p:tgtEl></p:cBhvr></p:animEffect>"#,
+            a.shape_id
+        );
+        if exit {
+            // Hide the shape once its exit filter finishes.
+            let delay = set
+                .descendants()
+                .find_map(|n| n.attribute_node("delay"))
+                .ok_or_else(|| {
+                    Error::write(
+                        FileFormat::Pptx,
+                        litchi_core::Error::InvalidFormat(
+                            "missing visibility timing condition".into(),
+                        ),
+                    )
+                })?
+                .range_value();
+            out.push_str(&source[span.start..delay.start]);
+            out.push_str(&duration);
+            out.push_str(&source[delay.end..span.end]);
+        }
+        start = span.end;
+    }
+    out.push_str(&source[start..]);
+    Sequence::parse_timing_xml(&out, limits).map_err(err)
 }

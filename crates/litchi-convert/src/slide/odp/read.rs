@@ -14,7 +14,11 @@ use std::collections::HashMap;
 
 const FORMAT: FileFormat = FileFormat::Odp;
 
-pub(in crate::slide) fn read(input: &[u8], rec: &mut Recorder<'_>) -> Result<SourceDeck> {
+pub(in crate::slide) fn read(
+    input: &[u8],
+    target: FileFormat,
+    rec: &mut Recorder<'_>,
+) -> Result<SourceDeck> {
     let pkg = package(input, Kind::Presentation, rec.options())?;
     let content = document(pkg.content_xml(), FORMAT)?;
     let common = pkg.styles_xml().map(|s| document(s, FORMAT)).transpose()?;
@@ -196,7 +200,7 @@ pub(in crate::slide) fn read(input: &[u8], rec: &mut Recorder<'_>) -> Result<Sou
             transition: timing::transition(&styles, style, loc, reader.rec)?,
             ..Default::default()
         };
-        slide.timing = timing::read(n, &reader.ids, i, reader.rec)?;
+        slide.timing = timing::read(n, &reader.ids, i, target, reader.rec)?;
         if let Some(notes) = child(n, PRESENTATIONNS, "notes") {
             let mut b = TextBody::default();
             for frame in notes.children().filter(|n| {

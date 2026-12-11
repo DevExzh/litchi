@@ -1,6 +1,10 @@
 use super::*;
 use crate::{FileFormat, Options, convert, report::Recorder};
 
+fn read(input: &[u8], rec: &mut Recorder<'_>) -> crate::Result<SourceDeck> {
+    super::read(input, FileFormat::Odp, rec)
+}
+
 fn roundtrip(input: &[u8], target: FileFormat) -> Vec<u8> {
     convert(input, target, &Options::new()).unwrap().output
 }
@@ -482,6 +486,71 @@ fn impress_effect_nodes_are_one_effect_each_and_exits_stay_exits() {
         &again.slides[0].timing.as_ref().unwrap().animations,
         effects
     );
+}
+
+#[test]
+fn pptx_filters_run_on_the_target_shape_for_the_effect_duration() {
+    for (ty, filter) in [
+        ("fade", "fade"),
+        ("barWipe", "wipe(left)"),
+        ("barnDoorWipe", "barn(outVertical)"),
+    ] {
+        for (class, transition) in [("entrance", "in"), ("exit", "out")] {
+            let shape = BOX.replace(
+                "<draw:custom-shape ",
+                r#"<draw:custom-shape xml:id="shape" "#,
+            );
+            let page = format!(
+                r#"{shape}<anim:par presentation:node-type="on-click" presentation:preset-class="{class}"><anim:transitionFilter smil:targetElement="shape" smil:type="{ty}" smil:dur="0.75s"/></anim:par>"#
+            );
+            let bytes = roundtrip(&odp("", &page), FileFormat::Pptx);
+            let pkg = litchi_pptx::Package::from_bytes(&bytes).unwrap();
+            let deck = litchi_pptx::authoring::read(&pkg).unwrap();
+            let timing = deck.slides[0]
+                .timing
+                .as_ref()
+                .unwrap()
+                .preserved_timing_xml()
+                .unwrap();
+            assert!(
+                timing.contains(&format!(
+                    r#"<p:animEffect transition="{transition}" filter="{filter}""#
+                )),
+                "{timing}"
+            );
+            assert!(timing.contains(r#"dur="750" fill="hold"/><p:tgtEl><p:spTgt spid="2"/>"#));
+            if class == "exit" {
+                assert!(timing.contains(r#"<p:cond delay="750"/>"#));
+            }
+        }
+    }
+}
+
+#[test]
+fn an_unmapped_transition_filter_reports_animation_degradation() {
+    let shape = BOX.replace(
+        "<draw:custom-shape ",
+        r#"<draw:custom-shape xml:id="shape" "#,
+    );
+    let page = format!(
+        r#"{shape}<anim:par presentation:node-type="on-click" presentation:preset-class="entrance"><anim:transitionFilter smil:targetElement="shape" smil:type="spiralWipe" smil:dur="1s"/></anim:par>"#
+    );
+    let src = odp("", &page);
+    let output = convert(&src, FileFormat::Pptx, &Options::new()).unwrap();
+    assert!(
+        output
+            .report
+            .findings_in(crate::Category::Animations)
+            .any(|f| f.severity == crate::Severity::Degraded)
+    );
+    assert!(matches!(
+        convert(
+            &src,
+            FileFormat::Pptx,
+            &Options::new().on_loss(crate::OnLoss::Fail)
+        ),
+        Err(crate::Error::LossRefused { .. })
+    ));
 }
 
 #[test]
