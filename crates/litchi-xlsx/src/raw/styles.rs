@@ -439,7 +439,7 @@ fn semantic_count(element: &SemanticElement<'_>) -> Result<Option<u32>> {
 
 fn is_spreadsheetml_name_semantic(name: &ExpandedName, local_name: &[u8]) -> bool {
     name.local_name.as_bytes() == local_name
-        && (name.namespace.as_bytes() == crate::raw::namespace::SPREADSHEETML_NAMESPACE
+        && (name.namespace.as_bytes() == SPREADSHEETML_NAMESPACE
             || name.namespace.as_bytes() == crate::raw::namespace::STRICT_SPREADSHEETML_NAMESPACE)
 }
 
