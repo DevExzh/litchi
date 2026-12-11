@@ -449,6 +449,76 @@ pub(crate) fn shared_formula_reference_spans(
     ))
 }
 
+/// Validate CFVOParsedFormula ([MS-XLS] 2.5.198.7) at token boundaries.
+/// A scalar reference or function at the root is emitted with value class.
+pub(crate) fn cfvo_value_formula(tokens: &[u8]) -> Option<Vec<u8>> {
+    if tokens.is_empty() || tokens.len() > usize::from(u16::MAX) {
+        return None;
+    }
+    let mut decoder = FormulaDecoder::new(tokens, None, Some((0, 0)));
+    decoder.locate_only = true;
+    let mut root = None;
+    let mut range_root = false;
+    while decoder.pos < tokens.len() {
+        let at = decoder.pos;
+        let op = decoder.byte().ok()?;
+        if op < 0x20 {
+            match op {
+                0x03..=0x0e | 0x11..=0x14 | 0x16..=0x17 | 0x1c..=0x1f => {
+                    root = None;
+                    range_root = op == 0x11;
+                },
+                0x15 => {},
+                0x19 => {
+                    if tokens.get(decoder.pos)? & 0x10 != 0 {
+                        root = None;
+                        range_root = false;
+                    }
+                },
+                _ => return None,
+            }
+            decoder.decode_base(op).ok()?;
+        } else {
+            let base = (op & 0x1f) | 0x20;
+            match base {
+                0x21..=0x25 | 0x2a..=0x2d if op < 0x80 => {
+                    root = Some(at);
+                    range_root = matches!(base, 0x25 | 0x2d) && tokens.len() == 9;
+                },
+                0x29 if op < 0x80 => {},
+                _ => return None,
+            }
+            decoder.decode_classified(op).ok()?;
+        }
+    }
+    if decoder.operands.len() != 1 || range_root {
+        return None;
+    }
+    let absolute = |column: usize| tokens[column + 1] & 0xc0 == 0;
+    for span in decoder
+        .references
+        .iter()
+        .chain(&decoder.references_relative)
+    {
+        let valid = match *span {
+            FormulaReferenceSpan::Cell { column, .. } => absolute(column),
+            FormulaReferenceSpan::Area {
+                first_column,
+                last_column,
+                ..
+            } => absolute(first_column) && absolute(last_column),
+        };
+        if !valid {
+            return None;
+        }
+    }
+    let mut value = tokens.to_vec();
+    if let Some(index) = root {
+        value[index] = (value[index] & 0x1f) | 0x40;
+    }
+    Some(value)
+}
+
 /// Render a shared formula template at a particular formula-cell origin.
 pub(crate) fn render_shared_formula(
     tokens: &[u8],

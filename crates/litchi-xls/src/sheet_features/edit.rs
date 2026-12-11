@@ -1508,8 +1508,26 @@ pub struct Threshold {
 }
 
 impl Threshold {
-    fn encode(&self, out: &mut Vec<u8>) {
-        encode::cfvo(out, self.kind, self.number, self.formula.as_deref());
+    fn encode(&self, out: &mut Vec<u8>) -> Result<()> {
+        let formula = match (self.kind, self.formula.as_deref()) {
+            (7, Some(tokens)) => {
+                Some(crate::formula::cfvo_value_formula(tokens).ok_or_else(|| {
+                    refused(
+                        RefusalKind::InvalidValue,
+                        "a visual threshold needs an absolute scalar formula on the same sheet",
+                    )
+                })?)
+            },
+            (7, None) | (_, Some(_)) => {
+                return Err(refused(
+                    RefusalKind::InvalidValue,
+                    "visual threshold kind and formula disagree",
+                ));
+            },
+            (_, None) => None,
+        };
+        encode::cfvo(out, self.kind, self.number, formula.as_deref());
+        Ok(())
     }
 }
 
@@ -1599,7 +1617,7 @@ impl Format {
                             }
                         };
                         for (index, (threshold, _)) in points.iter().enumerate() {
-                            threshold.encode(&mut cf12.payload);
+                            threshold.encode(&mut cf12.payload)?;
                             cf12.payload.extend_from_slice(&domain(index).to_le_bytes());
                         }
                         for (index, (_, color)) in points.iter().enumerate() {
@@ -1634,8 +1652,8 @@ impl Format {
                             *max_length,
                         ]);
                         encode::cf_color(&mut cf12.payload, *color);
-                        min.encode(&mut cf12.payload);
-                        max.encode(&mut cf12.payload);
+                        min.encode(&mut cf12.payload)?;
+                        max.encode(&mut cf12.payload)?;
                     },
                     FormatRule::IconSet {
                         set,
@@ -1652,7 +1670,7 @@ impl Format {
                         cf12.payload
                             .extend_from_slice(&[0, 0, 0, count, *set, flags]);
                         for threshold in thresholds {
-                            threshold.encode(&mut cf12.payload);
+                            threshold.encode(&mut cf12.payload)?;
                             // fEqual: the first icon's threshold is >=.
                             cf12.payload.push(1);
                             cf12.payload.extend_from_slice(&[0; 4]);

@@ -541,7 +541,7 @@ fn deep_bar_charts_keep_negative_elevation_and_the_series_axis() {
 }
 
 #[test]
-fn cfvo_formulas_resolve_workbook_and_relative_cell_references() {
+fn cfvo_formulas_accept_absolute_axes_and_refuse_relative_or_cross_sheet_operands() {
     use litchi_xls::sheet_features::{
         Area,
         edit::{Format, FormatRule, Threshold},
@@ -557,28 +557,35 @@ fn cfvo_formulas_resolve_workbook_and_relative_cell_references() {
         formula: Some(tokens),
         number: None,
     };
-    edit.add_format(
-        1,
-        &Format {
-            ranges: vec![Area::new(4, 4, 5, 4)],
-            rule: FormatRule::DataBar {
-                min: formula(vec![0x2c, 0xff, 0xff, 0xff, 0xc0]),
-                max: formula(vec![0x3a, 0, 0, 1, 0, 1, 0]),
-                color: 0x559944,
-                min_length: 0,
-                max_length: 100,
-                show_value: true,
-            },
-            style: Default::default(),
-            stop_if_true: false,
+    let bar = |minimum, maximum| Format {
+        ranges: vec![Area::new(4, 4, 5, 4)],
+        rule: FormatRule::DataBar {
+            min: formula(minimum),
+            max: formula(maximum),
+            color: 0x559944,
+            min_length: 0,
+            max_length: 100,
+            show_value: true,
         },
-    )
-    .unwrap();
+        style: Default::default(),
+        stop_if_true: false,
+    };
+    let absolute = vec![0x44, 3, 0, 3, 0];
+    for invalid in [
+        vec![0x2c, 0xff, 0xff, 0xff, 0xc0],
+        vec![0x44, 0, 0, 0, 0x80],
+        vec![0x3a, 0, 0, 1, 0, 1, 0],
+        vec![0x45, 0, 0, 1, 0, 0, 0, 1, 0],
+    ] {
+        assert!(edit.add_format(1, &bar(invalid, absolute.clone())).is_err());
+    }
+    edit.add_format(1, &bar(absolute, vec![0x4c, 1, 0, 1, 0]))
+        .unwrap();
     let book = edit.commit().unwrap().into_package();
     let out = litchi_convert::sheet::xls_to_xlsx(&book, &Options::new()).unwrap();
     let opc = out.output.into_plain_opc();
     let xml = xml(&opc, "/xl/worksheets/sheet2.xml");
-    for value in ["D4", "Sheet1!$B$2"] {
+    for value in ["$D$4", "$B$2"] {
         assert!(
             xml.contains(&format!("<cfvo type=\"formula\" val=\"{value}\"/>")),
             "{value}"

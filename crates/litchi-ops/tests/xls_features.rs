@@ -859,3 +859,24 @@ fn changing_a_validation_prompt_preserves_operand_tokens() {
         .unwrap();
     assert_eq!(tokens(&edited.to_bytes().unwrap()).1, tokens(input).1);
 }
+
+#[test]
+fn data_bar_threshold_requires_absolute_reference_axes() {
+    let file = workbook();
+    for operand in ["C5", "$C5", "C$5"] {
+        let result = file.add(
+            "/Sheet1",
+            NewNode::wire("databar")
+                .prop(litchi_ops::Key::wire("ref"), "D6:E8")
+                .prop(litchi_ops::Key::wire("min"), format!("formula:{operand}")),
+        );
+        assert!(result.is_err(), "{operand}");
+    }
+    file.add(
+        "/Sheet1",
+        NewNode::wire("databar")
+            .prop(litchi_ops::Key::wire("ref"), "D6:E8")
+            .prop(litchi_ops::Key::wire("min"), "formula:$C$5"),
+    )
+    .unwrap();
+}
