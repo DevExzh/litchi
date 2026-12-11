@@ -1,0 +1,47 @@
+//! Fidelity assertions at the public Word conversion boundary.
+#![cfg(all(feature = "odt", feature = "rtf"))]
+
+use litchi_convert::{Category, Error, FileFormat as F, OnLoss, Options, convert};
+use litchi_docx::Package;
+
+const OPEN: &str = r#"<o:document xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:t="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:c="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:s="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:d="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:v="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:dc="http://purl.org/dc/elements/1.1/" o:mimetype="application/vnd.oasis.opendocument.text" o:version="1.3">"#;
+
+fn odt(styles: &str, body: &str) -> Vec<u8> {
+    format!("{OPEN}{styles}<o:body><o:text>{body}</o:text></o:body></o:document>").into_bytes()
+}
+
+fn loss(input: &[u8], target: F, category: Category) {
+    let converted = convert(input, target, &Options::new()).unwrap();
+    assert!(
+        converted.report.findings_in(category).next().is_some(),
+        "{target:?} {category:?}"
+    );
+    assert!(matches!(
+        convert(input, target, &Options::new().on_loss(OnLoss::Fail)),
+        Err(Error::LossRefused { .. })
+    ));
+}
+
+fn xml(input: &[u8], part: &str) -> String {
+    let output = convert(input, F::Docx, &Options::new()).unwrap().output;
+    let pkg = Package::from_bytes(&output).unwrap();
+    String::from_utf8(pkg.part_xml(part).unwrap().unwrap().as_ref().clone()).unwrap()
+}
+
+#[test]
+fn deleted_tables_and_lists_are_accounted_as_revision_content() {
+    for inner in [
+        "<c:table><c:table-row><c:table-cell><t:p>Berry</t:p></c:table-cell></c:table-row></c:table>",
+        "<t:list><t:list-item><t:p>Berry</t:p></t:list-item></t:list>",
+    ] {
+        let input = odt(
+            "",
+            &format!(
+                r#"<t:tracked-changes><t:changed-region xml:id="r"><t:deletion><o:change-info><dc:creator>Lee</dc:creator></o:change-info>{inner}</t:deletion></t:changed-region></t:tracked-changes><t:p>A<t:change t:change-id="r"/>Z</t:p>"#
+            ),
+        );
+        for target in [F::Doc, F::Docx] {
+            loss(&input, target, Category::TrackedChanges);
+        }
+    }
+}

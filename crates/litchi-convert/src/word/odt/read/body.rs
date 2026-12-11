@@ -605,6 +605,15 @@ impl<'a> Reader<'a, '_, '_> {
                     self.active_changes.pop();
                     return self.loss(Category::TrackedChanges);
                 }
+                // Word's inline deletion can preserve paragraph runs. Other
+                // block structure needs a separate revision representation.
+                if change
+                    .children()
+                    .filter(Node::is_element)
+                    .any(|n| !matches!(tag(n), (TEXTNS, "p") | (OFFICENS, "change-info")))
+                {
+                    self.loss(Category::TrackedChanges)?;
+                }
                 for (i, p) in change
                     .children()
                     .filter(|c| c.has_tag_name((TEXTNS, "p")))
