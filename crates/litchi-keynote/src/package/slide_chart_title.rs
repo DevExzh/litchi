@@ -752,14 +752,21 @@ impl Package {
         {
             return Err(Error::Verification);
         }
+        // Verify the original encoding against the edited encoding in both
+        // directions. Undo restores the original width of each length field.
+        let (original, edited, title, message) = if patch.target_requires_invalidated_previews {
+            (self, &candidate, &patch.after, &patch.after_message)
+        } else {
+            (&candidate, self, &patch.before, &patch.before_message)
+        };
         verify_chart_candidate(
-            self,
-            &candidate,
+            original,
+            edited,
             patch.slide_position,
             patch.chart_position,
-            patch.after.as_deref(),
-            patch.after_message.as_ref(),
-            patch.target_requires_invalidated_previews,
+            title.as_deref(),
+            message.as_ref(),
+            true,
             &mut budget,
         )
         .map_err(map_candidate_verification_error)?;

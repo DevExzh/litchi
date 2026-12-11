@@ -390,6 +390,24 @@ fn chart_title_set_accepts_owned_text_without_changing_transaction_wire_behavior
 }
 
 #[test]
+fn longer_chart_title_undo_restores_the_original_message_framing() -> TestResult<()> {
+    let source =
+        synthetic_package_with_states([(Some(true), Some("Q1")), (Some(true), Some("Q2"))])?;
+    let package = Package::from_bytes(&source)?;
+    let title = "Quarterly revenue by region ".repeat(12);
+    let commit = package
+        .edit_slide_chart_title(0usize, 0usize)?
+        .set(&title)?
+        .commit()?;
+    let applied = package.apply_slide_chart_title(commit.patch())?;
+    let restored = applied
+        .package()
+        .apply_slide_chart_title(&commit.patch().inverse())?;
+    assert_eq!(exact_bytes(restored.package())?, source);
+    Ok(())
+}
+
+#[test]
 fn chart_title_empty_visible_clear_inverse_restores_presence_and_bytes() -> TestResult<()> {
     let bytes = synthetic_package_with_states([(Some(true), None), (Some(true), Some("Costs"))])?;
     let package = Package::from_bytes(&bytes)?;
