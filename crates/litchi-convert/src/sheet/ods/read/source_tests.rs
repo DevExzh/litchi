@@ -604,3 +604,12 @@ fn unknown_cell_attributes_are_reported_even_when_the_value_looks_like_a_default
     );
     assert!(matches!(result,Err(Error::LossRefused{finding}) if finding.category==Category::Cells));
 }
+
+#[test]
+fn dates_before_the_excel_leap_day_report_the_serial_discontinuity() {
+    let (book, report) = workbook(
+        r#"<table:table table:name="S"><table:table-row><table:table-cell office:value-type="date" office:date-value="1900-02-28"/><table:table-cell office:value-type="date" office:date-value="1900-03-01"/><table:table-cell table:formula="of:=[.B1]-[.A1]" office:value-type="float" office:value="1"/></table:table-row></table:table>"#,
+    );
+    assert!(matches!(book.sheets[0].cells[0].value, Value::Number(59.0)));
+    assert_eq!(report.findings_in(Category::Calculation).count(), 1);
+}

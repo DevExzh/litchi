@@ -1226,6 +1226,11 @@ fn value(
         _ => (None, 0),
     };
     if let Some(v) = v {
+        // Before March 1900 the Excel serial that displays the same date
+        // differs by one from the ODF serial used in numeric expressions.
+        if ty == Some("date") && !book.date1904 && matches!(v, Value::Number(days) if days < 60.0) {
+            rec.degraded(Category::Calculation, loc, Reason::NotRepresentable)?;
+        }
         Ok((v, fmt))
     } else {
         rec.degraded(Category::Cells, loc, Reason::NotRepresentable)?;
