@@ -11,11 +11,11 @@ use litchi_ooxml_common::{
 };
 use quick_xml::encoding::Decoder;
 use quick_xml::events::{BytesStart, Event};
-use quick_xml::name::ResolveResult;
-use quick_xml::reader::NsReader;
+use quick_xml::name::{Namespace, ResolveResult};
+use quick_xml::reader::{NsReader, Reader};
 
 use crate::error::{Result, allocation, invalid};
-use crate::raw::namespace::is_spreadsheetml_name;
+use crate::raw::namespace::{SPREADSHEETML_NAMESPACE, is_spreadsheetml_name};
 
 // [MS-OE376] 2.1.728 limits the cellXfs collection to 65,430 records.
 const MAX_CELL_FORMATS: u32 = 65_430;
@@ -40,9 +40,71 @@ impl Catalog {
     }
 }
 
+// In a small styles part with a single default namespace on the root,
+// every unprefixed descendant has the same binding. Skipping namespace
+// stack updates also skips an attribute scan on every unused style record.
+// The size bound is well below the namespace reader's u16 nesting limit
+// even for an input consisting entirely of three-byte start tags.
+enum StyleReader<'a> {
+    DefaultNamespace(Reader<&'a [u8]>),
+    Scoped(NsReader<&'a [u8]>),
+}
+
+impl<'a> StyleReader<'a> {
+    fn new(xml: &'a [u8]) -> Self {
+        const DECL: &[u8] = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#;
+        const ROOT: &[u8] =
+            br#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#;
+        let root = xml.strip_prefix(DECL).unwrap_or(xml).trim_ascii_start();
+        if xml.len() <= 128 * 1024
+            && root
+                .strip_prefix(ROOT)
+                .is_some_and(|rest| memchr::memmem::find(rest, b"xmlns").is_none())
+        {
+            Self::DefaultNamespace(Reader::from_reader(xml))
+        } else {
+            Self::Scoped(NsReader::from_reader(xml))
+        }
+    }
+
+    fn decoder(&self) -> Decoder {
+        match self {
+            Self::DefaultNamespace(reader) => reader.decoder(),
+            Self::Scoped(reader) => reader.decoder(),
+        }
+    }
+
+    fn next(&mut self) -> Result<(ResolveResult<'_>, Event<'a>)> {
+        match self {
+            Self::DefaultNamespace(reader) => {
+                let event = reader
+                    .read_event()
+                    .map_err(|error| invalid(error.to_string()))?;
+                let unprefixed = match &event {
+                    Event::Start(e) | Event::Empty(e) => e.name().prefix().is_none(),
+                    Event::End(e) => e.name().prefix().is_none(),
+                    _ => false,
+                };
+                let ns = if unprefixed {
+                    ResolveResult::Bound(Namespace(SPREADSHEETML_NAMESPACE))
+                } else {
+                    ResolveResult::Unbound
+                };
+                Ok((ns, event))
+            },
+            Self::Scoped(reader) => {
+                let event = reader
+                    .read_event()
+                    .map_err(|error| invalid(error.to_string()))?;
+                Ok(reader.resolver().resolve_event(event))
+            },
+        }
+    }
+}
+
 pub(crate) fn parse(content: &[u8]) -> Result<Catalog> {
     let processed = litchi_ooxml_common::mce::process_ooxml(content)?;
-    let mut reader = NsReader::from_reader(processed.as_ref());
+    let mut reader = StyleReader::new(processed.as_ref());
     let mut stack = Vec::new();
     let mut closed_root = false;
     let mut seen_cell_formats = false;
@@ -51,18 +113,7 @@ pub(crate) fn parse(content: &[u8]) -> Result<Catalog> {
 
     loop {
         let decoder = reader.decoder();
-        let event = reader
-            .read_event()
-            .map_err(|error| invalid(error.to_string()))?;
-        // Events borrow the processed input, and `NsReader` defers its
-        // namespace pop until the next read, so the reader's own resolver
-        // answers every event of this iteration. Reading them this way -- the
-        // way the shared worksheet traversal already does -- drops an
-        // `Event::into_owned()` and a `NamespaceResolver` clone per event:
-        // three heap copies whose results were discarded unread, one of them
-        // of the whole start tag. No event, name, namespace, attribute value
-        // or diagnostic changes.
-        let (namespace, event) = reader.resolver().resolve_event(event);
+        let (namespace, event) = reader.next()?;
         match event {
             Event::Start(element) if stack.is_empty() => {
                 if closed_root || !is_spreadsheetml_name(&namespace, element.name(), b"styleSheet")
@@ -491,6 +542,26 @@ mod tests {
         ];
         for xml in cases {
             assert!(parse(xml.as_bytes()).is_err(), "accepted {xml}");
+        }
+    }
+
+    #[test]
+    fn a_single_default_namespace_preserves_style_count_and_refusals() {
+        for body in [
+            r#"<cellXfs count="1"><xf/><foreign:xf/></cellXfs>"#,
+            r#"<cellXfs count="2"><xf/></cellXfs>"#,
+            r#"<cellXfs><xf></cellXfs>"#,
+            r#"<foreign:cellXfs><xf/></foreign:cellXfs>"#,
+        ] {
+            let plain = format!(r#"<styleSheet xmlns="{S}">{body}</styleSheet>"#);
+            let scoped =
+                format!(r#"<styleSheet xmlns="{S}" xmlns:other="urn:other">{body}</styleSheet>"#);
+            let count = |xml: &str| {
+                parse(xml.as_bytes())
+                    .map(|catalog| catalog.len())
+                    .map_err(|e| e.to_string())
+            };
+            assert_eq!(count(&plain), count(&scoped));
         }
     }
 
