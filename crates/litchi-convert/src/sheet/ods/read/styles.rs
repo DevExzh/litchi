@@ -159,8 +159,7 @@ impl<'a> Formats<'a> {
             }
         }
         for (name, idx) in images {
-            let xf = self.xf(name, 0, book, Location::Document, rec)?;
-            let mut style = book.styles.cell_xfs[xf as usize].clone();
+            let mut style = self.build_xf(name, 0, book, Location::Document, rec)?;
             style.parent = None;
             book.styles.style_xfs[idx as usize] = style;
         }
@@ -196,6 +195,38 @@ impl<'a> Formats<'a> {
         {
             return Ok(xf);
         }
+        let xf = if let Some(&id) = self.named_xfs.get(name) {
+            let mut xf = book.styles.style_xfs[id as usize].clone();
+            xf.parent = Some(id);
+            if fallback != 0
+                && xf.number_format == 0
+                && self
+                    .styles
+                    .property("table-cell", name, "", STYLENS, "data-style-name")
+                    .is_none()
+            {
+                xf.number_format = fallback;
+            }
+            xf
+        } else {
+            self.build_xf(name, fallback, book, loc, rec)?
+        };
+        let xf = intern(&mut book.styles.cell_xfs, xf);
+        self.resolved
+            .entry(name.to_owned())
+            .or_default()
+            .push((fallback, xf));
+        Ok(xf)
+    }
+
+    fn build_xf(
+        &mut self,
+        name: &str,
+        fallback: u16,
+        book: &mut Workbook,
+        loc: Location,
+        rec: &mut Recorder<'_>,
+    ) -> Result<Xf> {
         if !name.is_empty() && self.styles.get("table-cell", name).is_none() {
             rec.dropped(Category::CellStyles, loc, Reason::UnreadableSource)?;
         }
@@ -340,11 +371,6 @@ impl<'a> Formats<'a> {
                 rec.dropped(Category::NumberFormats, loc, Reason::UnreadableSource)?;
             }
         }
-        let xf = intern(&mut book.styles.cell_xfs, xf);
-        self.resolved
-            .entry(name.to_owned())
-            .or_default()
-            .push((fallback, xf));
         Ok(xf)
     }
 

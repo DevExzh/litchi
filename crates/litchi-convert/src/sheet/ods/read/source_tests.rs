@@ -1008,3 +1008,33 @@ fn repeated_extension_fields_count_occurrences_without_merging_namespaces() {
             .any(|v| v.contains("{urn:b}flag") && v.contains("occurrences: 1"))
     );
 }
+
+#[test]
+fn unused_named_cell_styles_have_a_style_xf_without_duplicate_cell_xfs() {
+    use crate::shared::odf::package::{self, StylesXml};
+    let styles=StylesXml{styles:r##"<style:style style:name="Unused" style:family="table-cell"><style:table-cell-properties fo:background-color="#445566"/></style:style>"##.into(),..Default::default()};
+    let o = Options::new();
+    let p = package::write(Kind::Spreadsheet, &o, |p| {
+        p.add_xml("styles.xml", styles.to_xml().as_bytes())?;
+        p.add_xml(
+            "content.xml",
+            package::content_xml(
+                Kind::Spreadsheet,
+                "",
+                "",
+                r#"<table:table table:name="S"/>"#,
+            )
+            .as_bytes(),
+        )
+    })
+    .unwrap();
+    let model = read(&p, &mut Recorder::new(&o)).unwrap();
+    assert_eq!(model.styles.cell_xfs.len(), 1);
+    let named = model
+        .styles
+        .cell_styles
+        .iter()
+        .find(|n| n.name == "Unused")
+        .unwrap();
+    assert_ne!(model.styles.style_xfs[named.xf as usize].fill, 0);
+}
