@@ -176,7 +176,14 @@ pub(super) fn rewrite_shape_bounds_many_with_limits(
         validate_bounds_domain(
             requested,
             !matches!(shape, crate::shape::Shape::Connector(_)),
-        )?;
+        )
+        .map_err(|_| {
+            Error::refused(
+                litchi_core::edit::RefusalKind::InvalidValue,
+                "set_shape_properties",
+                "the requested bounds are outside the DrawingML range",
+            )
+        })?;
         let span = shape.common().span()?.range(xml.len())?;
         let record = find_record(&scanned, &span)?;
         let current = checked_transform(record, true)?.ok_or_else(|| {

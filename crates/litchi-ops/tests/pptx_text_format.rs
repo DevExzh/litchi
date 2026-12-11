@@ -548,3 +548,28 @@ fn setting_the_existing_frame_name_is_a_noop() {
         assert!(commit.patch().is_noop());
     }
 }
+
+#[test]
+fn invalid_frame_coordinates_name_the_offending_axis() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/ooxml/pptx/shapes.pptx");
+    let bytes = std::fs::read(path).unwrap();
+    for eager in [false, true] {
+        let file = open(&bytes, eager);
+        for (axis, value) in [
+            ("x", "27273042316901emu"),
+            ("y", "-27273042329601emu"),
+            ("width", "27273042316901emu"),
+        ] {
+            let error = file
+                .set(
+                    "/slide[1]/connector[1]",
+                    props! { litchi_ops::Key::wire(axis) => value },
+                )
+                .unwrap_err();
+            assert_eq!(error.code(), Code::InvalidValue);
+            assert_eq!(error.property_wire(), Some(axis));
+        }
+        assert_eq!(file.to_bytes().unwrap(), bytes);
+    }
+}

@@ -93,14 +93,14 @@ const fn entry(kind: Kind, spec: PropSpec) -> Option<Entry<Field>> {
         constraint: match field {
             Field::Name => Constraint::NotEmpty,
             Field::Drawing(key) => super::spec::drawing_constraint(key),
-            Field::Axis(2 | 3) => Constraint::Length {
-                min: crate::value::Length::from_emu(if matches!(kind, Kind::Connector) {
+            Field::Axis(_) => super::spec::bounds_constraint(
+                key,
+                if matches!(kind, Kind::Connector) {
                     0
                 } else {
                     1
-                }),
-                max: crate::value::Length::from_emu(i64::MAX),
-            },
+                },
+            ),
             _ => Constraint::None,
         },
         clear: matches!(field, Field::Alt),

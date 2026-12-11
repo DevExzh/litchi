@@ -2285,6 +2285,19 @@ pub(super) fn local_geometry(
             .with_format(FileFormat::Pptx)
             .with_property_wire(["x", "y", "width", "height"][axis])
         })?;
+        let min = if axis < 2 {
+            litchi_drawingml::coordinate::MIN_EMU
+        } else {
+            0
+        };
+        if !(min..=litchi_drawingml::coordinate::MAX_EMU).contains(&local[axis]) {
+            return Err(Error::new(
+                crate::Code::InvalidValue,
+                "the local transform is outside the DrawingML range",
+            )
+            .with_format(FileFormat::Pptx)
+            .with_property_wire(["x", "y", "width", "height"][axis]));
+        }
     }
     Ok((local[0], local[1], local[2], local[3]))
 }

@@ -1857,6 +1857,23 @@ const fn text_add_entry(spec: PropSpec, setter: TextSetter) -> crate::registry::
 
 /// A write entry for `spec` with a text setter; `get` keeps the spec's
 /// read flag (write-only entries have none).
+pub(super) const fn bounds_constraint(name: &str, min_extent: i64) -> crate::registry::Constraint {
+    use crate::registry::Constraint;
+    use crate::value::Length;
+    use litchi_drawingml::coordinate::{MAX_EMU, MIN_EMU};
+    let min = if const_eq(name, "x") || const_eq(name, "y") {
+        MIN_EMU
+    } else if const_eq(name, "width") || const_eq(name, "height") {
+        min_extent
+    } else {
+        return Constraint::None;
+    };
+    Constraint::Length {
+        min: Length::from_emu(min),
+        max: Length::from_emu(MAX_EMU),
+    }
+}
+
 pub(super) const fn drawing_constraint(key: DrawingKey) -> crate::registry::Constraint {
     use crate::registry::Constraint;
     match key {
@@ -1896,6 +1913,10 @@ const fn text_constraint(setter: TextSetter) -> crate::registry::Constraint {
         | TextSetter::FontEa
         | TextSetter::FontCs
         | TextSetter::Lang => Constraint::NotEmpty,
+        TextSetter::Padding | TextSetter::Margin(_) => Constraint::Length {
+            min: Length::from_emu(0),
+            max: Length::from_emu(i32::MAX as i64),
+        },
         TextSetter::Columns => Constraint::Int { min: 1, max: 16 },
         TextSetter::Level => Constraint::Int { min: 0, max: 8 },
         TextSetter::Kern => Constraint::Int {
@@ -2351,11 +2372,11 @@ const fn shape_write_entries() -> [crate::registry::Entry<ShapeSetter>; SHAPE_WR
                 entries[index].clear = !matches!(text, TextSetter::Drawing(_));
                 entries[index].constraint = text_constraint(text);
             }
-            if index == ShapeKey::Width as usize || index == ShapeKey::Height as usize {
-                entries[index].constraint = Constraint::Length {
-                    min: crate::value::Length::from_emu(1),
-                    max: crate::value::Length::from_emu(i64::MAX),
-                };
+            if matches!(
+                setter,
+                ShapeSetter::X | ShapeSetter::Y | ShapeSetter::Width | ShapeSetter::Height
+            ) {
+                entries[index].constraint = bounds_constraint(SHAPE_PROPS[index].name, 1);
             }
         }
         index += 1;
@@ -2855,17 +2876,9 @@ const fn picture_write_entries() -> [crate::registry::Entry<PictureSetter>; PICT
                 Some(setter) => Entry {
                     spec,
                     access: Access::SetAndAdd(setter),
-                    constraint: if matches!(setter, PictureSetter::Width | PictureSetter::Height) {
-                        Constraint::Length {
-                            min: crate::value::Length::from_emu(1),
-                            max: crate::value::Length::from_emu(i64::MAX),
-                        }
-                    } else {
-                        if let PictureSetter::Drawing(key) = setter {
-                            drawing_constraint(key)
-                        } else {
-                            Constraint::None
-                        }
+                    constraint: match setter {
+                        PictureSetter::Drawing(key) => drawing_constraint(key),
+                        _ => bounds_constraint(spec.name, 1),
                     },
                     clear: matches!(setter, PictureSetter::Alt),
                 },
@@ -3066,16 +3079,7 @@ const fn chart_write_entries() -> [crate::registry::Entry<ChartSetter>; CHART_WR
             Some(access) => Entry {
                 spec,
                 access,
-                constraint: if index == ChartKey::Width as usize
-                    || index == ChartKey::Height as usize
-                {
-                    Constraint::Length {
-                        min: crate::value::Length::from_emu(1),
-                        max: crate::value::Length::from_emu(i64::MAX),
-                    }
-                } else {
-                    Constraint::None
-                },
+                constraint: bounds_constraint(spec.name, 1),
                 clear: index == ChartKey::Title as usize || index == ChartKey::CatTitle as usize,
             },
             None => Entry::read(spec),
@@ -3269,17 +3273,10 @@ const fn smartart_write_entries() -> [crate::registry::Entry<SmartArtSetter>; SM
             Some(access) => Entry {
                 spec,
                 access,
-                constraint: if index == SmartArtKey::Width as usize
-                    || index == SmartArtKey::Height as usize
-                {
-                    Constraint::Length {
-                        min: crate::value::Length::from_emu(1),
-                        max: crate::value::Length::from_emu(i64::MAX),
-                    }
-                } else if index == SmartArtKey::Layout as usize {
+                constraint: if index == SmartArtKey::Layout as usize {
                     Constraint::NotEmpty
                 } else {
-                    Constraint::None
+                    bounds_constraint(spec.name, 1)
                 },
                 clear: false,
             },
@@ -3476,12 +3473,8 @@ const fn table_write_entries() -> [crate::registry::Entry<TableSetter>; TABLE_WR
                 },
                 constraint: match setter {
                     TableSetter::Rows | TableSetter::Cols => Constraint::Int { min: 1, max: 5_000 },
-                    TableSetter::Width | TableSetter::Height => Constraint::Length {
-                        min: crate::value::Length::from_emu(1),
-                        max: crate::value::Length::from_emu(i64::MAX),
-                    },
                     TableSetter::Name => Constraint::NotEmpty,
-                    _ => Constraint::None,
+                    _ => bounds_constraint(spec.name, 1),
                 },
                 clear: false,
             },
@@ -3658,14 +3651,7 @@ const fn media_write_entries() -> [crate::registry::Entry<MediaSetter>; MEDIA_WR
             Some(setter) => Entry {
                 spec,
                 access: Access::Add(setter),
-                constraint: if matches!(setter, MediaSetter::Width | MediaSetter::Height) {
-                    Constraint::Length {
-                        min: crate::value::Length::from_emu(1),
-                        max: crate::value::Length::from_emu(i64::MAX),
-                    }
-                } else {
-                    Constraint::None
-                },
+                constraint: bounds_constraint(spec.name, 1),
                 clear: false,
             },
             None => Entry::read(spec),

@@ -924,8 +924,8 @@ fn validate(edit: &TextAssignment<'_>) -> Result<()> {
     if let Some(Some(size)) = properties.size
         && !(MIN_FONT_SIZE..=MAX_FONT_SIZE).contains(&size)
     {
-        return Err(Error::Invalid(
-            "font size must be between 1 and 4000 points".into(),
+        return Err(invalid_property_value(
+            "font size must be between 1 and 4000 points",
         ));
     }
     for face in [properties.font, properties.latin]
@@ -965,8 +965,8 @@ fn validate(edit: &TextAssignment<'_>) -> Result<()> {
         return Err(Error::Invalid("fill applies to table cells only".into()));
     }
     for margin in properties.margins.into_iter().flatten().flatten() {
-        if !(0..=crate::table::columns::MAX_COLUMN_WIDTH).contains(&margin) {
-            return Err(Error::Invalid("a cell inset is out of range".into()));
+        if !(0..=i64::from(i32::MAX)).contains(&margin) {
+            return Err(invalid_property_value("a cell inset is out of range"));
         }
     }
     if properties.has_shape_properties() && !matches!(edit.target, TextTarget::Shape { .. }) {
