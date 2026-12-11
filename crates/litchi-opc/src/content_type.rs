@@ -550,8 +550,6 @@ fn admit_extension(
     }
 }
 
-/// Read a mapping's key and `ContentType`, returning the qualified names of
-/// any other non-namespace attributes for the caller to record.
 fn lowercase_key(key: &str) -> Cow<'_, str> {
     if key.as_bytes().iter().any(u8::is_ascii_uppercase) {
         Cow::Owned(key.to_ascii_lowercase())
@@ -560,6 +558,8 @@ fn lowercase_key(key: &str) -> Cow<'_, str> {
     }
 }
 
+/// Read a mapping's key and `ContentType`, returning the qualified names of
+/// any other non-namespace attributes for the caller to record.
 fn required_attributes(
     element: &BytesStart<'_>,
     decoder: Decoder,

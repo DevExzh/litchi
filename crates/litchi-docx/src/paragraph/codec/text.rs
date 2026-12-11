@@ -2,10 +2,6 @@
     clippy::arbitrary_source_item_ordering,
     reason = "items remain grouped by OOXML schema family and package lifecycle"
 )]
-#![expect(
-    clippy::option_option,
-    reason = "nested options distinguish omitted, present-empty, and present-valued XML"
-)]
 //! Streaming text extraction for paragraph and run content.
 
 use crate::error::{Error, Result};
@@ -1472,6 +1468,7 @@ fn word_control_character(local: &[u8]) -> Option<char> {
 #[cfg(test)]
 #[expect(
     clippy::ref_option,
+    clippy::option_option,
     reason = "the differential oracle uses the original fragment-prefix representation"
 )]
 fn word_special_character(

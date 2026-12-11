@@ -294,7 +294,13 @@ impl Cell {
         self.formula_resolution_status?;
         match &self.value {
             CellValue::Formula { cached_value, .. } => cached_value.as_deref(),
-            scalar => Some(scalar),
+            CellValue::Empty
+            | CellValue::Bool(_)
+            | CellValue::Int(_)
+            | CellValue::Float(_)
+            | CellValue::String(_)
+            | CellValue::DateTime(_)
+            | CellValue::Error(_) => Some(&self.value),
         }
     }
 
