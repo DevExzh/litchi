@@ -96,6 +96,13 @@ impl Cell {
         }
     }
 
+    /// A blank record with its stored format.
+    pub(crate) fn blank(row: u16, col: u16, xf_index: u16) -> Self {
+        let mut cell = Self::new(u32::from(row), u32::from(col), CellValue::Empty);
+        cell.xf_index = xf_index;
+        cell
+    }
+
     /// Create a cell with formula
     #[must_use]
     pub fn with_formula(row: u32, col: u32, value: CellValue, formula: String) -> Self {

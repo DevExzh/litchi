@@ -2255,14 +2255,13 @@ fn eager_write_text_to<W: Write + ?Sized>(
         let mut stored_cells = 0_u64;
         for index in 0..count {
             let worksheet = worksheet(index, &writer)?;
-            stored_cells = stored_cells.saturating_add(
-                u64::try_from(worksheet.stored_cells().count()).unwrap_or(u64::MAX),
-            );
+            stored_cells = stored_cells
+                .saturating_add(u64::try_from(worksheet.stored_cell_count()).unwrap_or(u64::MAX));
             writer.check_cells::<Error>(stored_cells, options.max_cells())?;
             let name = litchi_core::sheet::Worksheet::name(worksheet);
             let mut text = String::new();
             let mut line = String::new();
-            for cell in worksheet.stored_cells() {
+            for cell in worksheet.text_cells() {
                 text.clear();
                 append_cell_text(&mut text, cell.value());
                 if text.is_empty() {
@@ -2289,7 +2288,7 @@ fn eager_write_text_to<W: Write + ?Sized>(
         check_eager_text_extent(extent.0, extent.1, options, &mut used_cells)?;
         // The stored cells are in row-major order: walk them alongside the
         // grid instead of looking each grid position up.
-        let mut cells = worksheet.stored_cells().peekable();
+        let mut cells = worksheet.text_cells().peekable();
         let mut value = String::new();
         for row in 0..worksheet.row_count() {
             value.clear();

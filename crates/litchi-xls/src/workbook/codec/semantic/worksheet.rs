@@ -1049,7 +1049,14 @@ impl<R: Read + Seek> Reader<R> {
                 }
 
                 0x00BE => { // MulBlank
-                    for cell_record in CellRecord::parse_mul_blank(record.payload())? {
+                    let (row, first, formats) = CellRecord::packed_blanks(record.payload())?;
+                    if S::KEEP_BLANK_RANGES && worksheet.append_blank_range(row, first, formats) {
+                        for &xf in formats {
+                            formatting.check_cell_xf(u16::from_le_bytes(xf), u32::from(row), tolerance);
+                        }
+                        continue;
+                    }
+                    for cell_record in CellRecord::blank_cells(row, first, formats) {
                         formatting.check_cell_xf(
                         cell_record_xf(&cell_record),
                         u32::from(cell_record.row()),

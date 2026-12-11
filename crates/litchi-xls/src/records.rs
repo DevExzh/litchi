@@ -3037,16 +3037,28 @@ impl CellRecord {
     }
 
     /// Validates the complete packed range before yielding its cells.
-    pub(crate) fn parse_mul_blank(data: &[u8]) -> Result<impl Iterator<Item = Self> + '_> {
+    pub(crate) fn packed_blanks(data: &[u8]) -> Result<(u16, u16, &[[u8; 2]])> {
         let (row, first_col, count) = Self::packed_cell_range(data, 2, "MulBlank")?;
-        let items = &data[4..4 + count * 2];
-        Ok((first_col..)
-            .zip(items.as_chunks::<2>().0)
+        Ok((row, first_col, data[4..4 + count * 2].as_chunks::<2>().0))
+    }
+
+    pub(crate) fn parse_mul_blank(data: &[u8]) -> Result<impl Iterator<Item = Self> + '_> {
+        let (row, first_col, formats) = Self::packed_blanks(data)?;
+        Ok(Self::blank_cells(row, first_col, formats))
+    }
+
+    pub(crate) fn blank_cells(
+        row: u16,
+        first_col: u16,
+        formats: &[[u8; 2]],
+    ) -> impl Iterator<Item = Self> + '_ {
+        (first_col..)
+            .zip(formats)
             .map(move |(col, &xf)| Self::Blank {
                 row,
                 col,
                 xf_index: u16::from_le_bytes(xf),
-            }))
+            })
     }
 
     /// Visits the validated cells in a `MulRk` record without constructing a

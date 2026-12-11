@@ -2,7 +2,8 @@
 //!
 //! Workbook producers write cell records row by row, left to right, so the
 //! cells of a sheet almost always arrive in row-major order. Such cells are
-//! appended to a vector: no search, no tree node and no per-cell key. The
+//! appended to a vector. Long MulBlank ranges retain their XF indices in
+//! chunks and materialize on access. The
 //! first cell that arrives out of order moves the store, once, into an
 //! ordered map, which then behaves exactly like the vector did: lookups,
 //! replacement of an occupied position and row-major iteration.
@@ -12,15 +13,112 @@ use crate::error::Result;
 use std::collections::BTreeMap;
 use std::collections::btree_map::{self, Entry};
 use std::fmt;
+use std::sync::OnceLock;
 
 /// A cell's `(row, column)`.
 type Position = (u32, u32);
+
+/// An ascending stretch of decoded cells or a compact BIFF MulBlank range.
+#[derive(Clone)]
+pub(super) enum Chunk {
+    Cells(Vec<Cell>),
+    Blanks {
+        row: u16,
+        first: u16,
+        formats: Box<[[u8; 2]]>,
+        cells: OnceLock<Box<[Cell]>>,
+    },
+}
+
+impl Chunk {
+    fn last(&self) -> Position {
+        match self {
+            Self::Cells(cells) => position(cells.last().expect("nonempty cell chunk")),
+            Self::Blanks {
+                row,
+                first,
+                formats,
+                ..
+            } => (
+                u32::from(*row),
+                u32::from(*first) + formats.len() as u32 - 1,
+            ),
+        }
+    }
+
+    fn index(&self, key: Position) -> Option<usize> {
+        match self {
+            Self::Cells(cells) => cells.binary_search_by_key(&key, position).ok(),
+            Self::Blanks {
+                row,
+                first,
+                formats,
+                ..
+            } => {
+                let offset = key.1.checked_sub(u32::from(*first))? as usize;
+                (key.0 == u32::from(*row) && offset < formats.len()).then_some(offset)
+            },
+        }
+    }
+
+    fn expand(row: u16, first: u16, formats: &[[u8; 2]]) -> Box<[Cell]> {
+        (first..)
+            .zip(formats)
+            .map(|(col, &xf)| Cell::blank(row, col, u16::from_le_bytes(xf)))
+            .collect()
+    }
+
+    fn cells(&self, include_blanks: bool) -> &[Cell] {
+        match self {
+            Self::Cells(cells) => cells,
+            Self::Blanks {
+                row,
+                first,
+                formats,
+                cells,
+            } if include_blanks => cells.get_or_init(|| Self::expand(*row, *first, formats)),
+            Self::Blanks { cells, .. } => cells.get().map_or(&[], AsRef::as_ref),
+        }
+    }
+
+    fn cells_mut(&mut self) -> &mut [Cell] {
+        match self {
+            Self::Cells(cells) => cells,
+            Self::Blanks {
+                row,
+                first,
+                formats,
+                cells,
+            } => {
+                cells.get_or_init(|| Self::expand(*row, *first, formats));
+                cells.get_mut().expect("blank cells were initialized")
+            },
+        }
+    }
+
+    fn into_cells(self) -> Vec<Cell> {
+        match self {
+            Self::Cells(cells) => cells,
+            Self::Blanks {
+                row,
+                first,
+                formats,
+                cells,
+            } => cells
+                .into_inner()
+                .unwrap_or_else(|| Self::expand(row, first, &formats))
+                .into_vec(),
+        }
+    }
+}
 
 /// The cells of one worksheet, keyed by position, in row-major order.
 #[derive(Clone)]
 pub(super) enum CellMap {
     /// Cells inserted in strictly ascending position order.
     Ascending(Vec<Cell>),
+    /// Ascending cells interspersed with long packed blank ranges.
+    Packed { chunks: Vec<Chunk>, len: usize },
     /// Cells after the first out-of-order insertion.
     Ordered(BTreeMap<Position, Cell>),
 }
@@ -39,6 +137,7 @@ impl CellMap {
     pub(super) fn len(&self) -> usize {
         match self {
             Self::Ascending(cells) => cells.len(),
+            Self::Packed { len, .. } => *len,
             Self::Ordered(cells) => cells.len(),
         }
     }
@@ -58,6 +157,11 @@ impl CellMap {
                 .binary_search_by_key(&key, position)
                 .ok()
                 .map(|index| &cells[index]),
+            Self::Packed { chunks, .. } => {
+                let chunk = chunks.get(chunks.partition_point(|chunk| chunk.last() < key))?;
+                let index = chunk.index(key)?;
+                chunk.cells(true).get(index)
+            },
             Self::Ordered(cells) => cells.get(&key),
         }
     }
@@ -68,8 +172,53 @@ impl CellMap {
                 .binary_search_by_key(&key, position)
                 .ok()
                 .map(|index| &mut cells[index]),
+            Self::Packed { chunks, .. } => {
+                let at = chunks.partition_point(|chunk| chunk.last() < key);
+                let chunk = chunks.get_mut(at)?;
+                let index = chunk.index(key)?;
+                chunk.cells_mut().get_mut(index)
+            },
             Self::Ordered(cells) => cells.get_mut(&key),
         }
+    }
+
+    /// Keep a long, strictly ascending blank range in its two-byte-per-cell wire form.
+    /// Short runs stay in the ordinary vector, avoiding a chunk per border or empty cell pair.
+    pub(super) fn append_blanks(&mut self, row: u16, first: u16, formats: &[[u8; 2]]) -> bool {
+        if formats.len() < 16 {
+            return false;
+        }
+        let start = (u32::from(row), u32::from(first));
+        match self {
+            Self::Ordered(_) => return false,
+            Self::Ascending(cells) if cells.last().is_some_and(|cell| position(cell) >= start) => {
+                return false;
+            },
+            Self::Packed { chunks, .. }
+                if chunks.last().is_some_and(|chunk| chunk.last() >= start) =>
+            {
+                return false;
+            },
+            _ => {},
+        }
+        if let Self::Ascending(cells) = self {
+            let len = cells.len();
+            let mut chunks = Vec::new();
+            if len != 0 {
+                chunks.push(Chunk::Cells(std::mem::take(cells)));
+            }
+            *self = Self::Packed { chunks, len };
+        }
+        if let Self::Packed { chunks, len } = self {
+            chunks.push(Chunk::Blanks {
+                row,
+                first,
+                formats: formats.into(),
+                cells: OnceLock::new(),
+            });
+            *len += formats.len();
+        }
+        true
     }
 
     /// Stores `cell` at its position, replacing a cell already there.
@@ -117,6 +266,31 @@ impl CellMap {
                 },
             }
         }
+        if let Self::Packed { chunks, len } = self {
+            if chunks.last().is_none_or(|chunk| key > chunk.last()) {
+                if let Some(Chunk::Cells(cells)) = chunks.last_mut() {
+                    cells.push(decode());
+                } else {
+                    chunks.push(Chunk::Cells(vec![decode()]));
+                }
+                *len += 1;
+                return Ok(());
+            }
+            let at = chunks.partition_point(|chunk| chunk.last() < key);
+            if let Some(chunk) = chunks.get_mut(at)
+                && let Some(index) = chunk.index(key)
+            {
+                occupied()?;
+                chunk.cells_mut()[index] = decode();
+                return Ok(());
+            }
+            let ordered = std::mem::take(chunks)
+                .into_iter()
+                .flat_map(Chunk::into_cells)
+                .map(|cell| (position(&cell), cell))
+                .collect();
+            *self = Self::Ordered(ordered);
+        }
         if let Self::Ordered(cells) = self {
             match cells.entry(key) {
                 Entry::Vacant(entry) => {
@@ -139,7 +313,21 @@ impl CellMap {
 
     /// The cells in row-major order.
     pub(super) fn values(&self) -> Values<'_> {
+        self.iter(true)
+    }
+
+    /// Omits untouched compact blank ranges, which contribute no text.
+    pub(super) fn text_cells(&self) -> Values<'_> {
+        self.iter(false)
+    }
+
+    fn iter(&self, include_blanks: bool) -> Values<'_> {
         match self {
+            Self::Packed { chunks, .. } => Values::Packed {
+                chunks: chunks.iter(),
+                current: [].iter(),
+                include_blanks,
+            },
             Self::Ascending(cells) => Values::Ascending(cells.iter()),
             Self::Ordered(cells) => Values::Ordered(cells.values()),
         }
@@ -159,6 +347,11 @@ impl fmt::Debug for CellMap {
 #[derive(Clone)]
 pub(super) enum Values<'a> {
     Ascending(std::slice::Iter<'a, Cell>),
+    Packed {
+        chunks: std::slice::Iter<'a, Chunk>,
+        current: std::slice::Iter<'a, Cell>,
+        include_blanks: bool,
+    },
     Ordered(btree_map::Values<'a, Position, Cell>),
 }
 
@@ -169,6 +362,16 @@ impl<'a> Iterator for Values<'a> {
     fn next(&mut self) -> Option<Self::Item> {
         match self {
             Self::Ascending(cells) => cells.next(),
+            Self::Packed {
+                chunks,
+                current,
+                include_blanks,
+            } => loop {
+                if let Some(cell) = current.next() {
+                    return Some(cell);
+                }
+                *current = chunks.next()?.cells(*include_blanks).iter();
+            },
             Self::Ordered(cells) => cells.next(),
         }
     }
@@ -176,6 +379,7 @@ impl<'a> Iterator for Values<'a> {
     fn size_hint(&self) -> (usize, Option<usize>) {
         match self {
             Self::Ascending(cells) => cells.size_hint(),
+            Self::Packed { current, .. } => (current.len(), None),
             Self::Ordered(cells) => cells.size_hint(),
         }
     }
@@ -195,6 +399,43 @@ mod tests {
         map.values()
             .map(|cell| (position(cell), format!("{:?}", cell.value())))
             .collect()
+    }
+
+    #[test]
+    fn packed_blanks_keep_positions_formats_and_replacements() {
+        let mut map = CellMap::default();
+        map.insert(cell(0, 0, 1.0));
+        let formats: Vec<_> = (16_u16..48).map(u16::to_le_bytes).collect();
+        assert!(map.append_blanks(1, 10, &formats));
+        assert!(!map.append_blanks(1, 20, &formats));
+        map.insert(cell(2, 0, 2.0));
+        assert_eq!(map.len(), 34);
+        assert_eq!(map.text_cells().count(), 2);
+        assert!(map.get((1, 9)).is_none());
+        assert!(map.get((1, 42)).is_none());
+        for col in 10..42 {
+            let blank = map.get((1, col)).unwrap();
+            assert_eq!(position(blank), (1, col));
+            assert_eq!(blank.xf_index(), (col + 6) as u16);
+            assert_eq!(blank.value(), CellValue::EMPTY);
+        }
+        let mut copy = map.clone();
+        assert!(
+            copy.insert_with(
+                (1, 11),
+                || Err(Error::Allocation("duplicate")),
+                || cell(1, 11, 9.0)
+            )
+            .is_err()
+        );
+        copy.insert(cell(1, 11, 9.0));
+        assert_eq!(copy.get((1, 11)).unwrap().value(), &CellValue::Float(9.0));
+        assert_eq!(map.get((1, 11)).unwrap().value(), CellValue::EMPTY);
+        // An out-of-order insertion between chunks promotes the store to an ordered map.
+        copy.insert(cell(1, 5, 3.0));
+        assert_eq!(copy.values().count(), 35);
+        assert!(copy.values().map(position).is_sorted());
+        assert_eq!(copy.get((1, 11)).unwrap().value(), &CellValue::Float(9.0));
     }
 
     /// The same insertions into a map and into a plain ordered map agree on

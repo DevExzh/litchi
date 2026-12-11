@@ -243,6 +243,25 @@ impl Worksheet {
         Ok(())
     }
 
+    pub(crate) fn append_blank_range(&mut self, row: u16, first: u16, formats: &[[u8; 2]]) -> bool {
+        if self.source_bound || !self.cells.append_blanks(row, first, formats) {
+            return false;
+        }
+        self.max_row = self.max_row.max(u32::from(row));
+        self.max_col = self
+            .max_col
+            .max(u32::from(first) + formats.len() as u32 - 1);
+        true
+    }
+
+    pub(crate) fn stored_cell_count(&self) -> usize {
+        self.cells.len()
+    }
+
+    pub(crate) fn text_cells(&self) -> impl Iterator<Item = &Cell> {
+        self.cells.text_cells()
+    }
+
     /// Set worksheet dimensions
     /// # Errors
     ///
