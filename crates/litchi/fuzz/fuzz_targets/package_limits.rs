@@ -13,7 +13,7 @@ fuzz_target!(|data: &[u8]| {
         return;
     }
     let mut writer = StreamingArchiveWriter::new(Default::default());
-    let types = br#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#;
+    let types = br#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#;
     let rels = br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#;
     let document = br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p/></w:body></w:document>"#;
     writer.write_stored("[Content_Types].xml", types).unwrap();
@@ -41,7 +41,23 @@ fuzz_target!(|data: &[u8]| {
             .code(),
         Code::LimitExceeded
     );
-    let exact = OpenOptions::new().max_input_bytes(len);
+    let members = 3 + usize::from(choice % 5);
+    let member_limit = |n| {
+        litchi::opc::SourceLimits::builder()
+            .max_members(n)
+            .unwrap()
+            .max_parts(n)
+            .unwrap()
+            .max_relationship_parts(n)
+            .unwrap()
+            .build()
+            .unwrap()
+    };
+    let fewer = OpenOptions::new().ooxml_limits(member_limit(members - 1));
+    assert!(open_bytes_with(bytes.as_slice(), &fewer).is_err());
+    let exact = OpenOptions::new()
+        .max_input_bytes(len)
+        .ooxml_limits(member_limit(members));
     assert_eq!(
         open_bytes_with(bytes, &exact).unwrap().format(),
         Some(FileFormat::Docx)
