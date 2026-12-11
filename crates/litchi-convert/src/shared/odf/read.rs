@@ -98,8 +98,12 @@ pub(crate) fn child<'a>(node: Node<'a, '_>, ns: &str, tag: &str) -> Option<Node<
 /// reader of the document receives it.
 pub(crate) struct Styles<'a> {
     named: HashMap<(&'a str, &'a str), Definition<'a>>,
+    defaults: Vec<(&'a str, Definition<'a>)>,
+    last_named: Cell<Option<StyleMatch<'a>>>,
     pub(crate) expansion: Expansion,
 }
+
+type StyleMatch<'a> = ((&'a str, &'a str), Node<'a, 'a>);
 
 /// Names are indexed without claiming them. Reading the same named style
 /// many times accounts for its identifying attributes only once.
@@ -130,6 +134,7 @@ impl<'a> Definition<'a> {
 impl<'a> Styles<'a> {
     pub(crate) fn new(docs: impl IntoIterator<Item = &'a Document<'a>>) -> Self {
         let mut named = HashMap::new();
+        let mut defaults: Vec<(&str, Definition<'_>)> = Vec::new();
         let docs: Vec<_> = docs.into_iter().collect();
         let mut automatic = Vec::new();
         for doc in &docs {
@@ -169,7 +174,17 @@ impl<'a> Styles<'a> {
                             {
                                 automatic.push((name, n));
                             }
-                            named.insert((family, name), Definition::new(n));
+                            if n.has_tag_name((STYLENS, "default-style")) {
+                                if let Some((_, d)) =
+                                    defaults.iter_mut().find(|(key, _)| *key == family)
+                                {
+                                    *d = Definition::new(n);
+                                } else {
+                                    defaults.push((family, Definition::new(n)));
+                                }
+                            } else if !name.is_empty() {
+                                named.insert((family, name), Definition::new(n));
+                            }
                         },
                         (
                             Some(NUMBERNS),
@@ -225,6 +240,8 @@ impl<'a> Styles<'a> {
         }
         Self {
             named,
+            defaults,
+            last_named: Cell::new(None),
             expansion: Expansion::default(),
         }
     }
@@ -274,7 +291,23 @@ impl<'a> Styles<'a> {
     }
 
     pub(crate) fn get(&self, family: &str, name: &str) -> Option<Node<'a, 'a>> {
-        self.named.get(&(family, name)).map(Definition::read)
+        if name.is_empty() {
+            return self
+                .defaults
+                .iter()
+                .find(|(f, _)| *f == family)
+                .map(|(_, d)| d.read());
+        }
+        let key = (family, name);
+        if let Some((cached, n)) = self.last_named.get()
+            && cached == key
+        {
+            return Some(n);
+        }
+        let (&names, d) = self.named.get_key_value(&key)?;
+        let n = d.read();
+        self.last_named.set(Some((names, n)));
+        Some(n)
     }
 
     /// ODF font-name values identify font-face declarations and can differ

@@ -987,3 +987,24 @@ fn repeated_binary_custom_formats_keep_their_code_past_the_cell_edit_ceiling() {
         Some("0.000")
     );
 }
+
+#[test]
+fn repeated_extension_fields_count_occurrences_without_merging_namespaces() {
+    let body = r#"<table:table table:name="S" xmlns:a="urn:a" xmlns:b="urn:b"><table:table-row><table:table-cell a:flag="1"/><table:table-cell b:flag="1"/><table:table-cell a:flag="2"/></table:table-row></table:table>"#;
+    let (_, report) = workbook(body);
+    let reasons = report
+        .findings()
+        .iter()
+        .map(|f| format!("{:?}", f.reason))
+        .collect::<Vec<_>>();
+    assert!(
+        reasons
+            .iter()
+            .any(|v| v.contains("{urn:a}flag") && v.contains("occurrences: 2"))
+    );
+    assert!(
+        reasons
+            .iter()
+            .any(|v| v.contains("{urn:b}flag") && v.contains("occurrences: 1"))
+    );
+}

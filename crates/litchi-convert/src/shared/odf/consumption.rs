@@ -81,6 +81,9 @@ impl<'input> Document<'input> {
         // the source size nor repetitions can grow the diagnostic index past
         // the caller's retention limit.
         let mut index = std::collections::HashMap::new();
+        // Repeated style records generally use the same attribute order.
+        // A slot is a hint only: compare the complete field before counting it.
+        let mut recent = [usize::MAX; 256];
         let mut pending: Vec<(Field<'_>, u64)> = Vec::new();
         let capacity = rec.options().limits.max_findings.min(4096);
         let mut skip_until = 0;
@@ -99,7 +102,7 @@ impl<'input> Document<'input> {
                 continue;
             }
             let mut cat = None;
-            let mut miss = |attr: Option<Name<'a>>| -> Result<()> {
+            let mut miss = |attr: Option<Name<'a>>, position: usize| -> Result<()> {
                 let field = Field {
                     category: match attr {
                         Some((
@@ -124,13 +127,22 @@ impl<'input> Document<'input> {
                         .then(|| n.attribute((CONFIGNS, "name")))
                         .flatten(),
                 };
+                let hint = (field.element.1.len() % 16) * 16 + position % 16;
+                if let Some((key, count)) = pending.get_mut(recent[hint])
+                    && *key == field
+                {
+                    *count += 1;
+                    return Ok(());
+                }
                 if let Some(&slot) = index.get(&field) {
+                    recent[hint] = slot;
                     let entry: &mut (Field<'_>, u64) = &mut pending[slot];
                     entry.1 += 1;
                 } else if rec.options().on_loss == crate::OnLoss::Fail || pending.len() >= capacity
                 {
                     field.report(part, 1, rec)?;
                 } else {
+                    recent[hint] = pending.len();
                     index.insert(field, pending.len());
                     pending.push((field, 1));
                 }
@@ -144,7 +156,7 @@ impl<'input> Document<'input> {
             if (!claimed && !structural(n, part))
                 || (unhandled_text && !n.has_tag_name((METANS, "generator")))
             {
-                miss(None)?;
+                miss(None, 0)?;
             }
             for (i, a) in n.attributes().enumerate() {
                 // The item finding identifies the configuration key. Its ODF
@@ -160,7 +172,7 @@ impl<'input> Document<'input> {
                     && super::consumption_values::mapped(n, a)
                     && styles.is_none_or(|s| s.resolves(n, a));
                 if !(mapped || irrelevant(n, a, part)) {
-                    miss(Some((a.namespace(), a.name())))?;
+                    miss(Some((a.namespace(), a.name())), i + 1)?;
                 }
             }
         }
