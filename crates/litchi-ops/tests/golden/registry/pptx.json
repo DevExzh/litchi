@@ -6923,6 +6923,15 @@
     {
       "subject": "operation",
       "verb": "set",
+      "element": "ole",
+      "context": "markup-compatibility",
+      "code": "unsupported_capability",
+      "followUp": "PPTX OLE frame editing across Choice and Fallback",
+      "reason": "OLE name, alt, x, y, width and height are read-only on slides whose drawing tree selects a markup-compatibility branch"
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
       "element": "presentation",
       "context": "managed-signature-removal",
       "code": "unsupported_capability",
