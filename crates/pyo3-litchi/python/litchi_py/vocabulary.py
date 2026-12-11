@@ -1341,6 +1341,7 @@ __all__ = [
     "WatermarkProps",
     "WorkbookProps",
     "ZoomProps",
+    "PptxRunProps",
 ]
 
 AbstractNumProps = TypedDict(
@@ -2581,7 +2582,7 @@ RunProps = TypedDict(
         "fontFamily": str,
         "fontname": str,
         "fontsize": Union[int, float, str, Length],
-        "highlight": Union[str, RGBColor],
+        "highlight": Literal["black", "blue", "cyan", "darkBlue", "darkCyan", "darkGray", "darkGreen", "darkMagenta", "darkRed", "darkYellow", "green", "lightGray", "magenta", "none", "red", "white", "yellow"],
         "imprint": bool,
         "italic": bool,
         "italic.cs": bool,
@@ -2963,3 +2964,31 @@ WorkbookProps = TypedDict("WorkbookProps", {}, total=False)
 
 ZoomProps = TypedDict("ZoomProps", {}, total=False)
 """The properties ``add`` takes for ``ElementKind.Zoom``."""
+
+PptxRunProps = TypedDict(
+    "PptxRunProps",
+    {
+        "baseline": str,
+        "bold": bool,
+        "cap": Literal["all", "none", "small"],
+        "color": Union[str, RGBColor],
+        "font": str,
+        "font.cs": str,
+        "font.ea": str,
+        "font.latin": str,
+        "font.name": str,
+        "fontFamily": str,
+        "fontname": str,
+        "highlight": Union[str, RGBColor],
+        "italic": bool,
+        "kern": int,
+        "lang": str,
+        "size": Union[int, float, str, Length],
+        "spacing": Union[int, float],
+        "strike": Literal["dblstrike", "double", "none", "nostrike", "single", "sngstrike"],
+        "text": str,
+        "underline": Literal["dash", "dashHeavy", "dashLong", "dashLongHeavy", "dbl", "dotDash", "dotDashHeavy", "dotDotDash", "dotDotDashHeavy", "dotted", "dottedHeavy", "double", "false", "heavy", "none", "single", "sng", "true", "wavy", "wavyDbl", "wavyHeavy", "words"],
+    },
+    total=False,
+)
+"""The properties ``add`` takes for ``ElementKind.Run in PPTX``."""
