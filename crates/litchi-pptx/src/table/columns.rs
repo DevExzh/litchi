@@ -930,6 +930,13 @@ pub(crate) fn change(
                 }
                 row..row + 1
             } else {
+                if grid.rows.is_empty() {
+                    return Err(Error::refused(
+                        litchi_core::edit::RefusalKind::UnsupportedTarget,
+                        "set_table_row_heights",
+                        "the table has no rows to resize",
+                    ));
+                }
                 if grid.extent_height.is_none() {
                     return Err(Error::refused(
                         litchi_core::edit::RefusalKind::UnsupportedTarget,
@@ -1439,4 +1446,15 @@ fn appended_column_precedes_the_row_extension() {
         assert!(text.contains(r#"<a:gridCol w="2"/>"#));
         assert!(text.contains("</a:tc><a:extLst/></a:tr>"));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn uniform_height_requires_at_least_one_row() {
+    let xml = br#"<p:graphicFrame xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:xfrm><a:ext cx="4" cy="5"/></p:xfrm><a:graphic><a:graphicData><a:tbl><a:tblGrid/></a:tbl></a:graphicData></a:graphic></p:graphicFrame>"#;
+    let error = change(xml, 0..xml.len(), Change::UniformRowHeight(10)).unwrap_err();
+    assert_eq!(
+        error.refusal().unwrap().kind(),
+        litchi_core::edit::RefusalKind::UnsupportedTarget
+    );
 }
