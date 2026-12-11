@@ -33,6 +33,29 @@ pub(crate) fn charge_table_bytes(total: usize, bytes: usize) -> crate::Result<us
     Ok(observed)
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct CellParagraphFormat {
+    alignment: crate::Alignment,
+    additional: bool,
+}
+
+impl From<&crate::Paragraph> for CellParagraphFormat {
+    fn from(paragraph: &crate::Paragraph) -> Self {
+        static LEFT: std::sync::LazyLock<crate::Paragraph> =
+            std::sync::LazyLock::new(crate::Paragraph::default);
+        let alignment = paragraph.alignment;
+        let additional = if alignment == crate::Alignment::Left {
+            paragraph != &*LEFT
+        } else {
+            paragraph != &crate::Paragraph { alignment, ..*LEFT }
+        };
+        Self {
+            alignment,
+            additional,
+        }
+    }
+}
+
 /// Paragraph-level frame metadata retained for one table-cell text span.
 ///
 /// Cell text remains a flat string for compatibility with the existing table
@@ -44,21 +67,36 @@ pub struct CellParagraph {
     end: usize,
     frame: Option<ParagraphFrame>,
     paragraph_break: bool,
+    formatting: CellParagraphFormat,
 }
 
 impl CellParagraph {
-    pub(crate) const fn new(
+    pub(crate) fn new(
         start: usize,
         end: usize,
         frame: Option<ParagraphFrame>,
         paragraph_break: bool,
+        formatting: CellParagraphFormat,
     ) -> Self {
         Self {
             start,
             end,
             frame,
             paragraph_break,
+            formatting,
         }
+    }
+
+    /// Alignment of the source paragraph within its cell.
+    #[must_use]
+    pub const fn alignment(self) -> crate::Alignment {
+        self.formatting.alignment
+    }
+
+    /// Whether the source has additional nondefault paragraph properties.
+    #[must_use]
+    pub const fn has_additional_formatting(self) -> bool {
+        self.formatting.additional
     }
 
     /// UTF-8 byte range containing this paragraph's text.
@@ -1941,11 +1979,19 @@ impl<'a> Cell<'a> {
                 break_index = break_index.saturating_add(1);
                 if paragraph_break {
                     crate::error::try_reserve_one(&mut paragraphs, "table-cell paragraphs")?;
-                    let frame = previous
+                    let original = previous
                         .get(paragraph_index)
                         .or_else(|| previous.last())
-                        .and_then(|paragraph| paragraph.frame());
-                    paragraphs.push(CellParagraph::new(start, end, frame, true));
+                        .copied()
+                        .unwrap_or_else(|| {
+                            CellParagraph::new(0, 0, None, false, CellParagraphFormat::default())
+                        });
+                    paragraphs.push(CellParagraph {
+                        start,
+                        end,
+                        paragraph_break: true,
+                        ..original
+                    });
                     start = end.checked_add(character.len_utf8()).ok_or_else(|| {
                         crate::Error::MalformedDocument(
                             "RTF table-cell paragraph offset overflow".to_string(),
@@ -1955,11 +2001,19 @@ impl<'a> Cell<'a> {
                 }
             }
             crate::error::try_reserve_one(&mut paragraphs, "table-cell paragraphs")?;
-            let frame = previous
+            let original = previous
                 .get(paragraph_index)
                 .or_else(|| previous.last())
-                .and_then(|paragraph| paragraph.frame());
-            paragraphs.push(CellParagraph::new(start, text.len(), frame, false));
+                .copied()
+                .unwrap_or_else(|| {
+                    CellParagraph::new(0, 0, None, false, CellParagraphFormat::default())
+                });
+            paragraphs.push(CellParagraph {
+                start,
+                end: text.len(),
+                paragraph_break: false,
+                ..original
+            });
             paragraphs
         };
         Self::validate_paragraphs(text.as_ref(), &paragraphs)?;

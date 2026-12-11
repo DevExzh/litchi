@@ -292,11 +292,23 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
     let mut events: Vec<(usize, Event)> = Vec::new();
     audit_source(source, rec)?;
     let p = RunProps::default();
+    // An explicit left alignment is needed only if the Word paragraph would
+    // otherwise inherit a different alignment in an unstyled table cell.
+    let explicit_left = doc
+        .styles
+        .iter()
+        .find(|s| s.is_default && s.kind == StyleKind::Paragraph)
+        .and_then(|s| s.paragraph.alignment)
+        .or(doc.defaults.paragraph.alignment)
+        .is_some_and(|alignment| alignment != Alignment::Left);
     for (i, t) in source.tables().iter().enumerate() {
         let at = source.table_body_offset(i).unwrap_or(source.body().len());
         push_event(
             &mut events,
-            (at, Event::Table(table(t, source, rec, budget)?)),
+            (
+                at,
+                Event::Table(table(t, source, explicit_left, rec, budget)?),
+            ),
             budget,
         )?;
     }
@@ -1004,6 +1016,7 @@ fn table_model_bytes(tables: &[litchi_rtf::table::Table<'_>]) -> usize {
 fn table(
     t: &litchi_rtf::table::Table<'_>,
     source: &litchi_rtf::Package,
+    explicit_left: bool,
     rec: &mut Recorder<'_>,
     budget: &mut Budget,
 ) -> Result<Table> {
@@ -1109,7 +1122,13 @@ fn table(
                                 &mut events,
                                 (
                                     v.text_offset,
-                                    Event::Table(self::table(&v.table, source, rec, budget)?),
+                                    Event::Table(self::table(
+                                        &v.table,
+                                        source,
+                                        explicit_left,
+                                        rec,
+                                        budget,
+                                    )?),
                                 ),
                                 budget,
                             )?;
@@ -1151,12 +1170,21 @@ fn table(
                 }
             }
             let mut events = events.into_iter().peekable();
-            let mut ranges: Vec<_> = c.paragraphs().iter().map(|p| p.text_range()).collect();
-            if ranges.is_empty() {
-                ranges.push(0..c.text().len());
-            }
-            for range in ranges {
+            for index in 0..c.paragraphs().len().max(1) {
+                let source_para = c.paragraphs().get(index);
+                let range = source_para.map_or(0..c.text().len(), |p| p.text_range());
                 let mut p = Paragraph::default();
+                if let Some(source_para) = source_para {
+                    p.props.alignment = match source_para.alignment() {
+                        r::Alignment::Left => explicit_left.then_some(Alignment::Left),
+                        r::Alignment::Right => Some(Alignment::Right),
+                        r::Alignment::Center => Some(Alignment::Center),
+                        r::Alignment::Justify => Some(Alignment::Justify),
+                    };
+                    if source_para.has_additional_formatting() {
+                        unsupported(rec, Category::ParagraphFormatting)?;
+                    }
+                }
                 let mut cursor = range.start;
                 while events.peek().is_some_and(|(at, _)| *at <= range.end) {
                     let Some((at, e)) = events.next() else {

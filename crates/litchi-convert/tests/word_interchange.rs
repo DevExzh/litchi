@@ -1049,3 +1049,37 @@ fn odt_collapsed_space_keeps_the_originating_run() {
         .collect();
     assert_eq!(runs, [("Just ", false), ("bold ", true), ("plain", false)]);
 }
+
+#[test]
+fn rtf_cell_paragraph_alignment_survives_publication() {
+    let input =
+        br"{\rtf1\ansi\trowd\cellx1440\pard\intbl\qc Center\par\qr Right\cell\row\pard\par}";
+    let doc = reopen(&convert_as(input, F::Docx));
+    let Block::Table(t) = &doc.body[0] else {
+        panic!()
+    };
+    let align: Vec<_> = t.rows[0].cells[0]
+        .blocks
+        .iter()
+        .map(|b| match b {
+            Block::Paragraph(p) => p.props.alignment,
+            _ => panic!(),
+        })
+        .collect();
+    assert_eq!(
+        align,
+        [
+            Some(compose::Alignment::Center),
+            Some(compose::Alignment::Right)
+        ]
+    );
+    let plain = br"{\rtf1\ansi\trowd\cellx1440\pard\intbl Plain\cell\row}";
+    let d = reopen(&convert_as(plain, F::Docx));
+    let Block::Table(t) = &d.body[0] else {
+        panic!()
+    };
+    let Block::Paragraph(p) = &t.rows[0].cells[0].blocks[0] else {
+        panic!()
+    };
+    assert_eq!(p.props.alignment, None);
+}

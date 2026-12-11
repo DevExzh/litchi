@@ -128,6 +128,7 @@ impl<'a> Parser<'a> {
 
     pub(super) fn record_table_paragraph_break(&mut self, raw_level: u8) -> crate::Result<()> {
         let level = if raw_level >= 2 { raw_level } else { 1 };
+        let format = crate::table::CellParagraphFormat::from(&self.current_state()?.paragraph);
         let frame = self.effective_cell_paragraph_frame()?.or(if level == 1 {
             self.current_cell_paragraph_frame
         } else {
@@ -144,7 +145,7 @@ impl<'a> Parser<'a> {
                 "table-cell paragraphs",
             )?;
             self.current_cell_paragraphs
-                .push(crate::CellParagraph::new(start, end, frame, true));
+                .push(crate::CellParagraph::new(start, end, frame, true, format));
             self.current_cell_paragraph_start = end.checked_add(1).ok_or_else(|| {
                 crate::Error::MalformedDocument(
                     "RTF table-cell paragraph offset overflow".to_string(),
@@ -161,7 +162,7 @@ impl<'a> Parser<'a> {
             )?;
             builder
                 .cell_paragraphs
-                .push(crate::CellParagraph::new(start, end, frame, true));
+                .push(crate::CellParagraph::new(start, end, frame, true, format));
             builder.cell_paragraph_start = end.checked_add(1).ok_or_else(|| {
                 crate::Error::MalformedDocument(
                     "RTF nested table-cell paragraph offset overflow".to_string(),
@@ -173,6 +174,7 @@ impl<'a> Parser<'a> {
     }
 
     fn finish_table_cell_paragraphs(&mut self) -> crate::Result<Vec<crate::CellParagraph>> {
+        let format = crate::table::CellParagraphFormat::from(&self.current_state()?.paragraph);
         let frame = self
             .effective_cell_paragraph_frame()?
             .or(self.current_cell_paragraph_frame);
@@ -187,6 +189,7 @@ impl<'a> Parser<'a> {
                 end,
                 frame,
                 false,
+                format,
             ));
         }
         self.current_cell_paragraph_start = 0;
@@ -198,6 +201,7 @@ impl<'a> Parser<'a> {
         &mut self,
         level: u8,
     ) -> crate::Result<Vec<crate::CellParagraph>> {
+        let format = crate::table::CellParagraphFormat::from(&self.current_state()?.paragraph);
         let frame = self.effective_cell_paragraph_frame()?;
         let builder = self.ensure_nested_builder(level)?;
         let frame = frame.or(builder.cell_paragraph_frame);
@@ -212,6 +216,7 @@ impl<'a> Parser<'a> {
                 end,
                 frame,
                 false,
+                format,
             ));
         }
         builder.cell_paragraph_start = 0;
