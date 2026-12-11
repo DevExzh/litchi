@@ -94,11 +94,14 @@ impl<'a> Reader<'a, '_, '_> {
                     self.loss(Category::Tables)?;
                 }
             }
-            line.inlines.push(Inline::TextBox {
-                text,
-                floating,
-                props: props.clone(),
-            });
+            self.budget.push_inline(
+                &mut line.inlines,
+                Inline::TextBox {
+                    text,
+                    floating,
+                    props: props.clone(),
+                },
+            )?;
             return Ok(());
         }
         if let Some(image) = child(n, DRAWNS, "image") {
@@ -126,7 +129,7 @@ impl<'a> Reader<'a, '_, '_> {
                         Reason::UnreadableSource,
                     );
                 };
-                self.charge(bytes.len())?;
+                self.charge(size_of::<ImageData>() + bytes.capacity())?;
                 let kind = bridge::model_kind(crate::shared::image::sniff(&bytes));
                 let index = self.doc.images.len();
                 self.doc.images.push(ImageData { bytes, kind });
@@ -140,16 +143,19 @@ impl<'a> Reader<'a, '_, '_> {
             if width.is_none() || height.is_none() {
                 self.loss(Category::Images)?;
             }
-            line.inlines.push(Inline::Picture(Picture {
-                image: index,
-                width: width.unwrap_or(914400).max(1),
-                height: height.unwrap_or(914400).max(1),
-                floating,
-                description: child(n, SVGNS, "desc")
-                    .and_then(|n| n.text())
-                    .map(str::to_owned),
-                props: props.clone(),
-            }));
+            self.budget.push_inline(
+                &mut line.inlines,
+                Inline::Picture(Picture {
+                    image: index,
+                    width: width.unwrap_or(914400).max(1),
+                    height: height.unwrap_or(914400).max(1),
+                    floating,
+                    description: child(n, SVGNS, "desc")
+                        .and_then(|n| n.text())
+                        .map(str::to_owned),
+                    props: props.clone(),
+                }),
+            )?;
         } else {
             self.loss(Category::Shapes)?;
         }
@@ -175,10 +181,13 @@ impl<'a> Reader<'a, '_, '_> {
                 litchi_equation::mathml_to_latex(xml, &self.rec.options().equation_limits).ok()
             });
         if let Some(latex) = latex {
-            line.inlines.push(Inline::Equation {
-                latex,
-                props: props.clone(),
-            });
+            self.budget.push_inline(
+                &mut line.inlines,
+                Inline::Equation {
+                    latex,
+                    props: props.clone(),
+                },
+            )?;
         } else {
             self.rec.dropped(
                 Category::Equations,

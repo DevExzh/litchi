@@ -102,6 +102,11 @@ impl<'a> Reader<'a, '_, '_> {
                 }
             }
         }
+        self.charge(
+            size_of::<ListDefinition>()
+                + name.len()
+                + levels.iter().map(retained::level_bytes).sum::<usize>(),
+        )?;
         let index = self.doc.numbering.definitions.len();
         self.doc.numbering.definitions.push(ListDefinition {
             id: index as u32 + 1,
@@ -133,11 +138,17 @@ impl<'a> Reader<'a, '_, '_> {
             None => {
                 self.loss(Category::Numbering)?;
                 let i = self.doc.numbering.definitions.len();
+                let levels: Vec<_> = (0..9).map(list_level).collect();
+                self.charge(
+                    size_of::<ListDefinition>()
+                        + name.map_or(0, str::len)
+                        + levels.iter().map(retained::level_bytes).sum::<usize>(),
+                )?;
                 self.doc.numbering.definitions.push(ListDefinition {
                     id: i as u32 + 1,
                     template: None,
                     kind: ListKind::Multi,
-                    levels: (0..9).map(list_level).collect(),
+                    levels,
                     name: name.map(str::to_owned),
                 });
                 i
@@ -154,14 +165,17 @@ impl<'a> Reader<'a, '_, '_> {
             .or_else(|| {
                 parent_instance.filter(|i| self.doc.numbering.instances[*i].definition == def)
             });
-        let instance = continued.unwrap_or_else(|| {
+        let instance = if let Some(instance) = continued {
+            instance
+        } else {
+            self.charge(size_of::<ListInstance>())?;
             let i = self.doc.numbering.instances.len();
             self.doc.numbering.instances.push(ListInstance {
                 definition: def,
                 start_overrides: Vec::new(),
             });
             i
-        });
+        };
         self.last_list.insert(def, instance);
         if let Some(id) = n.attribute((XMLNS, "id")) {
             self.list_ids.insert(id, instance);
@@ -331,6 +345,10 @@ impl<'a> Reader<'a, '_, '_> {
                     }
                 }
             }
+            self.charge(
+                size_of::<Section>()
+                    + s.props.columns.explicit.capacity() * size_of::<(u32, u32)>(),
+            )?;
             self.doc.sections.push(s);
         }
         Ok(())
@@ -360,7 +378,7 @@ impl<'a> Reader<'a, '_, '_> {
     // which subsequent cells reference by index.
     fn check_copies(&self, before: (usize, usize), remaining: usize) -> Result<()> {
         for (kind, current, initial) in [
-            (SemanticLimitKind::ContentBytes, self.retained, before.0),
+            (SemanticLimitKind::ContentBytes, self.budget.used, before.0),
             (SemanticLimitKind::TextBytes, self.spaces, before.1),
         ] {
             let needed = current.saturating_add((current - initial).saturating_mul(remaining));
@@ -410,7 +428,7 @@ impl<'a> Reader<'a, '_, '_> {
                 let repeat_rows = repeat(n, "number-rows-repeated")?;
                 self.charge(repeat_rows.saturating_mul(size_of::<Row>()))?;
                 for row_index in 0..repeat_rows {
-                    let before_row = (self.retained, self.spaces);
+                    let before_row = (self.budget.used, self.spaces);
                     let mut row = Row::default();
                     row.props.header = n
                         .ancestors()
@@ -435,7 +453,7 @@ impl<'a> Reader<'a, '_, '_> {
                         // Every cell, covered or empty, holds at least one paragraph.
                         self.charge(count.saturating_mul(size_of::<Cell>() + size_of::<Block>()))?;
                         for cell_index in 0..count {
-                            let before_cell = (self.retained, self.spaces);
+                            let before_cell = (self.budget.used, self.spaces);
                             if c.has_tag_name((TABLENS, "covered-table-cell")) {
                                 if let Some(&(last, span)) = vertical.get(&column)
                                     && last >= table.rows.len()

@@ -12,7 +12,11 @@ use std::collections::{HashMap, HashSet};
 use crate::error::{Error, Result};
 use crate::report::{Category, Location, Reason, Recorder, Story};
 use crate::shared::odf::units::parse_length;
-use crate::word::{bridge, model::*};
+use crate::word::{
+    bridge,
+    model::*,
+    retained::{self, Budget},
+};
 use litchi_core::{FileFormat, Metadata};
 use litchi_odf_common::namespace::*;
 use litchi_odf_common::{SemanticLimitKind, SemanticLimits};
@@ -167,7 +171,7 @@ struct Reader<'a, 'r, 'o> {
     list_defs: HashMap<&'a str, usize>,
     list_ids: HashMap<&'a str, usize>,
     last_list: HashMap<usize, usize>,
-    bookmark_ids: HashMap<String, u32>,
+    bookmark_ids: HashMap<&'a str, u32>,
     next_bookmark: u32,
     ends: HashSet<&'a str>,
     comments: HashMap<&'a str, usize>,
@@ -179,7 +183,7 @@ struct Reader<'a, 'r, 'o> {
     masters: Vec<Element<'a>>,
     layouts: HashMap<&'a str, Element<'a>>,
     section_starts: Vec<(usize, Option<Element<'a>>, Option<Element<'a>>)>,
-    retained: usize,
+    budget: Budget,
     spaces: usize,
     grid_columns: usize,
     story: Story,
@@ -193,35 +197,10 @@ fn lower<'a>(
     package: Option<&'a litchi_odt::Document>,
     rec: &mut Recorder<'_>,
 ) -> Result<Document> {
-    let mut reader = Reader {
-        doc: Document {
-            metadata,
-            ..Default::default()
-        },
-        rec,
-        package,
-        styles: styles::Catalog::default(),
-        list_defs: HashMap::new(),
-        list_ids: HashMap::new(),
-        last_list: HashMap::new(),
-        bookmark_ids: HashMap::new(),
-        next_bookmark: 0,
-        ends: HashSet::new(),
-        comments: HashMap::new(),
-        changes: HashMap::new(),
-        expanding_changes: HashSet::new(),
-        active_changes: Vec::new(),
-        nested_note_refs: Vec::new(),
-        image_ids: HashMap::new(),
-        masters: Vec::new(),
-        layouts: HashMap::new(),
-        section_starts: Vec::new(),
-        retained: 0,
-        spaces: 0,
-        grid_columns: 0,
-        story: Story::Main,
-        paragraph: 0,
-    };
+    let mut reader = Reader::new(metadata, package, rec);
+    reader
+        .budget
+        .charge(retained::metadata_bytes(&reader.doc.metadata))?;
     for dom in styles.into_iter().chain(std::iter::once(content)) {
         reader.index(dom.root_element())?;
     }
@@ -244,7 +223,43 @@ fn lower<'a>(
     Ok(reader.doc)
 }
 
-impl<'a> Reader<'a, '_, '_> {
+impl<'a, 'r, 'o> Reader<'a, 'r, 'o> {
+    fn new(
+        metadata: Metadata,
+        package: Option<&'a litchi_odt::Document>,
+        rec: &'r mut Recorder<'o>,
+    ) -> Self {
+        Self {
+            doc: Document {
+                metadata,
+                ..Default::default()
+            },
+            rec,
+            package,
+            styles: styles::Catalog::default(),
+            list_defs: HashMap::new(),
+            list_ids: HashMap::new(),
+            last_list: HashMap::new(),
+            bookmark_ids: HashMap::new(),
+            next_bookmark: 0,
+            ends: HashSet::new(),
+            comments: HashMap::new(),
+            changes: HashMap::new(),
+            expanding_changes: HashSet::new(),
+            active_changes: Vec::new(),
+            nested_note_refs: Vec::new(),
+            image_ids: HashMap::new(),
+            masters: Vec::new(),
+            layouts: HashMap::new(),
+            section_starts: Vec::new(),
+            budget: Budget::new(FileFormat::Odt),
+            spaces: 0,
+            grid_columns: 0,
+            story: Story::Main,
+            paragraph: 0,
+        }
+    }
+
     fn location(&self) -> Location {
         Location::Paragraph {
             story: self.story,
@@ -258,10 +273,7 @@ impl<'a> Reader<'a, '_, '_> {
     }
 
     fn charge(&mut self, bytes: usize) -> Result<()> {
-        self.retained = self.retained.saturating_add(bytes);
-        SemanticLimits::DEFAULT
-            .check_usize(SemanticLimitKind::ContentBytes, self.retained)
-            .map_err(read_error)
+        self.budget.charge(bytes)
     }
 
     fn index(&mut self, root: Element<'a>) -> Result<()> {
@@ -271,9 +283,12 @@ impl<'a> Reader<'a, '_, '_> {
                     for definition in n.children().filter(Node::is_element) {
                         let name = definition.attribute((STYLENS, "name")).unwrap_or("");
                         match tag(definition) {
-                            (STYLENS, "style" | "default-style") => {
-                                self.styles.add(definition, &mut self.doc, self.rec)?
-                            },
+                            (STYLENS, "style" | "default-style") => self.styles.add(
+                                definition,
+                                &mut self.doc,
+                                self.rec,
+                                &mut self.budget,
+                            )?,
                             (STYLENS, "font-face") => {
                                 self.styles.fonts.insert(
                                     name,
@@ -326,5 +341,42 @@ impl<'a> Reader<'a, '_, '_> {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repeated_cells_charge_the_owned_field_instruction_in_each_copy() {
+        let retained = |suffix: &str| {
+            let xml = format!(
+                r#"<table:table xmlns:table="{TABLENS}" xmlns:text="{TEXTNS}" xmlns:xlink="{XLINKNS}"><table:table-row><table:table-cell table:number-columns-repeated="2"><text:p><text:a xlink:href="https://example.org/{suffix}">link</text:a></text:p></table:table-cell></table:table-row></table:table>"#
+            );
+            let dom = parse(&xml).unwrap();
+            let options = crate::Options::new();
+            let mut rec = Recorder::new(&options);
+            let mut reader = Reader::new(Metadata::default(), None, &mut rec);
+            let table = reader.table(dom.root_element()).unwrap();
+            assert_eq!(table.rows[0].cells.len(), 2);
+            let mut codes = Vec::new();
+            for cell in &table.rows[0].cells {
+                let Block::Paragraph(p) = &cell.blocks[0] else {
+                    panic!("expected a cell paragraph")
+                };
+                assert!(reader.budget.used >= p.inlines.capacity() * size_of::<Inline>());
+                codes.extend(p.inlines.iter().filter_map(|i| match i {
+                    Inline::FieldCode { code, .. } => Some(code.capacity()),
+                    _ => None,
+                }));
+            }
+            assert_eq!(codes.len(), 2);
+            (reader.budget.used, codes.iter().sum::<usize>())
+        };
+        let (small, short_codes) = retained("a");
+        let (large, long_codes) = retained(&"a".repeat(80));
+        assert!(long_codes > short_codes);
+        assert_eq!(large - small, long_codes - short_codes);
     }
 }

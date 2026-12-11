@@ -4,7 +4,11 @@
 use super::format::Styles;
 use crate::error::Result;
 use crate::report::{Category, Location, Reason, Recorder};
-use crate::word::{bridge, model::*};
+use crate::word::{
+    bridge,
+    model::*,
+    retained::{self, Budget},
+};
 use litchi_core::Metadata;
 use litchi_rtf::raw as r;
 use std::collections::{HashMap, VecDeque};
@@ -23,41 +27,51 @@ enum Event {
     Revision(Option<Revision>),
 }
 
-fn text_items(out: &mut Vec<Inline>, s: &str, p: &RunProps) {
+fn push_event(
+    events: &mut Vec<(usize, Event)>,
+    entry: (usize, Event),
+    budget: &mut Budget,
+) -> Result<()> {
+    let heap = match &entry.1 {
+        Event::Inline(i) => retained::inline_heap(i),
+        Event::Revision(Some(r)) => r.author.capacity(),
+        _ => 0,
+    };
+    budget.reserve(events, 1)?;
+    budget.charge(heap)?;
+    events.push(entry);
+    Ok(())
+}
+
+fn text_items(out: &mut Vec<Inline>, s: &str, p: &RunProps, budget: &mut Budget) -> Result<()> {
     for part in s.split_inclusive(['\t', '\n', '\r']) {
         let word = part.trim_end_matches(['\t', '\n', '\r']);
-        if !word.is_empty() {
-            if let Some(Inline::Text { text, props }) = out.last_mut()
-                && props == p
-            {
-                text.push_str(word);
-            } else {
-                out.push(Inline::Text {
-                    text: word.to_owned(),
-                    props: p.clone(),
-                });
-            }
-        }
+        budget.text(out, word, p)?;
         match part.as_bytes().last() {
-            Some(b'\t') => out.push(Inline::Tab(p.clone())),
-            Some(b'\n' | b'\r') => out.push(Inline::Break {
-                kind: BreakKind::Line,
-                props: p.clone(),
-            }),
+            Some(b'\t') => budget.push_inline(out, Inline::Tab(p.clone()))?,
+            Some(b'\n' | b'\r') => budget.push_inline(
+                out,
+                Inline::Break {
+                    kind: BreakKind::Line,
+                    props: p.clone(),
+                },
+            )?,
             _ => {},
         }
     }
+    Ok(())
 }
 
-fn plain(s: &str, p: &RunProps) -> Vec<Block> {
+fn plain(s: &str, p: &RunProps, budget: &mut Budget) -> Result<Vec<Block>> {
     s.split('\n')
         .map(|t| {
-            let mut v = Vec::new();
-            text_items(&mut v, t, p);
-            Block::Paragraph(Paragraph {
-                inlines: v,
+            budget.charge(size_of::<Block>())?;
+            let mut inlines = Vec::new();
+            text_items(&mut inlines, t, p, budget)?;
+            Ok(Block::Paragraph(Paragraph {
+                inlines,
                 ..Default::default()
-            })
+            }))
         })
         .collect()
 }
@@ -68,6 +82,7 @@ fn field(
     p: &RunProps,
     rec: &mut Recorder<'_>,
     depth: usize,
+    budget: &mut Budget,
 ) -> Result<Vec<Inline>> {
     let xml_character = |c: char| matches!(c,'\t'|'\r'|'\n'|' '..='\u{d7ff}'|'\u{e000}'..='\u{fffd}'|'\u{10000}'..='\u{10ffff}');
     if f.status != Default::default() {
@@ -91,20 +106,23 @@ fn field(
         rec.degraded(category, Location::Document, Reason::CachedValueOnly)?;
         let mut items = Vec::new();
         let cache: String = f.result.chars().filter(|c| xml_character(*c)).collect();
-        text_items(&mut items, &cache, p);
+        text_items(&mut items, &cache, p, budget)?;
         return Ok(items);
     }
-    let mut items = vec![
+    let mut items = Vec::new();
+    for item in [
         Inline::FieldBegin(p.clone()),
         Inline::FieldCode {
             code: f.instruction.to_string(),
             props: p.clone(),
         },
         Inline::FieldSeparator(p.clone()),
-    ];
+    ] {
+        budget.push_inline(&mut items, item)?;
+    }
     if depth >= 32 {
         unsupported(rec, Category::Fields)?;
-        text_items(&mut items, &f.result, p);
+        text_items(&mut items, &f.result, p, budget)?;
     } else {
         let mut cursor = 0;
         for event in &f.result_events {
@@ -114,31 +132,38 @@ fn field(
                         unsupported(rec, Category::Fields)?;
                         continue;
                     };
-                    (nested.position, field(child, fields, p, rec, depth + 1)?)
+                    (
+                        nested.position,
+                        field(child, fields, p, rec, depth + 1, budget)?,
+                    )
                 },
-                r::StoryEvent::PageBreak(b) => (
-                    b.position,
-                    vec![Inline::Break {
-                        kind: BreakKind::Page,
-                        props: p.clone(),
-                    }],
-                ),
+                r::StoryEvent::PageBreak(b) => {
+                    budget.charge(size_of::<Inline>() + retained::run_heap(p))?;
+                    (
+                        b.position,
+                        vec![Inline::Break {
+                            kind: BreakKind::Page,
+                            props: p.clone(),
+                        }],
+                    )
+                },
                 r::StoryEvent::Drawing(_) => {
                     unsupported(rec, Category::Shapes)?;
                     continue;
                 },
             };
             if let Some(s) = f.result.get(cursor..position) {
-                text_items(&mut items, s, p);
+                text_items(&mut items, s, p, budget)?;
                 cursor = position;
             } else {
                 unsupported(rec, Category::Fields)?;
             }
+            budget.reserve(&mut items, inlines.len())?;
             items.extend(inlines);
         }
-        text_items(&mut items, &f.result[cursor..], p);
+        text_items(&mut items, &f.result[cursor..], p, budget)?;
     }
-    items.push(Inline::FieldEnd(p.clone()));
+    budget.push_inline(&mut items, Inline::FieldEnd(p.clone()))?;
     Ok(items)
 }
 
@@ -148,6 +173,7 @@ fn unsupported(rec: &mut Recorder<'_>, category: Category) -> Result<()> {
 
 pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Result<Document> {
     let raw = source.raw();
+    let budget = &mut Budget::new(crate::FileFormat::Rtf);
     let estimate = raw
         .blocks()
         .len()
@@ -211,6 +237,7 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
         editing_time_minutes: info.editing_time,
         ..Default::default()
     };
+    budget.charge(retained::metadata_bytes(&metadata))?;
     let mut doc = Document {
         metadata,
         ..Default::default()
@@ -234,7 +261,7 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
         }
     }
     let mut styles = Styles::default();
-    resources(source, &mut styles, &mut doc, rec)?;
+    resources(source, &mut styles, &mut doc, rec, budget)?;
     let default = raw.default_formatting();
     let mut formatting = default
         .character()
@@ -259,12 +286,19 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
         .paragraph()
         .map(|p| styles.paragraph(&p.paragraph))
         .unwrap_or_else(|| styles.paragraph(&r::Paragraph::default()));
+    budget.charge(
+        retained::run_heap(&doc.defaults.run) + retained::para_heap(&doc.defaults.paragraph),
+    )?;
     let mut events: Vec<(usize, Event)> = Vec::new();
     audit_source(source, rec)?;
     let p = RunProps::default();
     for (i, t) in source.tables().iter().enumerate() {
         let at = source.table_body_offset(i).unwrap_or(source.body().len());
-        events.push((at, Event::Table(table(t, source, rec)?)));
+        push_event(
+            &mut events,
+            (at, Event::Table(table(t, source, rec, budget)?)),
+            budget,
+        )?;
     }
     for (i, pic) in source.pictures().iter().enumerate() {
         let at = source.picture_body_offset(i).or_else(|| {
@@ -306,46 +340,66 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
             description: None,
             props: p.clone(),
         };
+        budget.charge(size_of::<ImageData>() + image.bytes.capacity())?;
         doc.images.push(image);
-        events.push((at, Event::Inline(Inline::Picture(picture))));
+        push_event(
+            &mut events,
+            (at, Event::Inline(Inline::Picture(picture))),
+            budget,
+        )?;
     }
     for (idx, a) in source.annotations().iter().enumerate() {
+        budget.charge(size_of::<Comment>() + a.author.len() + a.initials.len())?;
         doc.comments.push(Comment {
             author: a.author.to_string(),
             initials: a.initials.to_string(),
             date: packed_date(a.date.as_deref(), rec, Category::Comments)?,
-            blocks: plain(&a.text, &p),
+            blocks: plain(&a.text, &p, budget)?,
         });
         if a.has_reference || a.position != a.range_end {
-            events.push((
-                a.position,
-                Event::Inline(Inline::CommentStart { index: idx }),
-            ));
-            events.push((
-                a.range_end,
-                Event::Inline(Inline::CommentEnd { index: idx }),
-            ));
+            push_event(
+                &mut events,
+                (
+                    a.position,
+                    Event::Inline(Inline::CommentStart { index: idx }),
+                ),
+                budget,
+            )?;
+            push_event(
+                &mut events,
+                (
+                    a.range_end,
+                    Event::Inline(Inline::CommentEnd { index: idx }),
+                ),
+                budget,
+            )?;
         }
-        events.push((
-            a.range_end,
-            Event::Inline(Inline::CommentReference {
-                index: idx,
-                props: p.clone(),
-            }),
-        ));
+        push_event(
+            &mut events,
+            (
+                a.range_end,
+                Event::Inline(Inline::CommentReference {
+                    index: idx,
+                    props: p.clone(),
+                }),
+            ),
+            budget,
+        )?;
         if !a.story_events.is_empty() || a.parent_id.is_some() {
             unsupported(rec, Category::Comments)?;
         }
     }
     for note in source.notes() {
+        budget.charge(size_of::<Note>())?;
         let (kind, notes) = if note.is_footnote {
             (NoteKind::Footnote, &mut doc.footnotes)
         } else {
             (NoteKind::Endnote, &mut doc.endnotes)
         };
         let index = notes.len();
-        let mut blocks = plain(&note.content, &styles.run(&note.formatting, raw));
+        let mut blocks = plain(&note.content, &styles.run(&note.formatting, raw), budget)?;
         if let Some(Block::Paragraph(para)) = blocks.first_mut() {
+            budget.reserve(&mut para.inlines, 1)?;
             para.inlines.insert(
                 0,
                 Inline::NoteMark {
@@ -358,60 +412,81 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
             unsupported(rec, Category::FootnotesEndnotes)?;
         }
         notes.push(Note { blocks });
-        events.push((
-            note.position,
-            Event::Inline(Inline::NoteReference {
-                kind,
-                index,
-                props: p.clone(),
-            }),
-        ));
+        push_event(
+            &mut events,
+            (
+                note.position,
+                Event::Inline(Inline::NoteReference {
+                    kind,
+                    index,
+                    props: p.clone(),
+                }),
+            ),
+            budget,
+        )?;
     }
     for (id, b) in raw.bookmarks().bookmarks().iter().enumerate() {
-        events.push((
-            b.position,
-            Event::Inline(Inline::BookmarkStart {
-                id: id as u32,
-                name: b.name.to_string(),
-            }),
-        ));
-        events.push((
-            b.position.saturating_add(b.content.len()),
-            Event::Inline(Inline::BookmarkEnd { id: id as u32 }),
-        ));
+        push_event(
+            &mut events,
+            (
+                b.position,
+                Event::Inline(Inline::BookmarkStart {
+                    id: id as u32,
+                    name: b.name.to_string(),
+                }),
+            ),
+            budget,
+        )?;
+        push_event(
+            &mut events,
+            (
+                b.position.saturating_add(b.content.len()),
+                Event::Inline(Inline::BookmarkEnd { id: id as u32 }),
+            ),
+            budget,
+        )?;
     }
     for f in source
         .fields()
         .iter()
         .filter(|f| f.owner == r::FieldOwner::Body)
     {
-        for i in field(f, source.fields(), &p, rec, 0)? {
+        for i in field(f, source.fields(), &p, rec, 0, budget)? {
+            budget.reserve(&mut events, 1)?;
             events.push((f.position, Event::Inline(i)));
         }
     }
     for shape in source.shapes() {
         unsupported(rec, Category::Shapes)?;
         if !shape.text.is_empty() {
-            events.push((
+            push_event(
+                &mut events,
+                (
+                    shape.position,
+                    Event::Inline(Inline::TextBox {
+                        text: shape.text.to_string(),
+                        floating: None,
+                        props: p.clone(),
+                    }),
+                ),
+                budget,
+            )?;
+        }
+    }
+    for shape in raw.legacy_text_boxes() {
+        unsupported(rec, Category::Shapes)?;
+        push_event(
+            &mut events,
+            (
                 shape.position,
                 Event::Inline(Inline::TextBox {
                     text: shape.text.to_string(),
                     floating: None,
                     props: p.clone(),
                 }),
-            ));
-        }
-    }
-    for shape in raw.legacy_text_boxes() {
-        unsupported(rec, Category::Shapes)?;
-        events.push((
-            shape.position,
-            Event::Inline(Inline::TextBox {
-                text: shape.text.to_string(),
-                floating: None,
-                props: p.clone(),
-            }),
-        ));
+            ),
+            budget,
+        )?;
     }
     for change in source.revisions() {
         let kind = match change.revision_type {
@@ -428,39 +503,63 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
             date: packed_date(change.date.as_deref(), rec, Category::TrackedChanges)?,
         };
         if kind == RevisionKind::Deleted && change.position == change.range_end {
-            events.push((
-                change.position,
-                Event::Inline(Inline::Text {
-                    text: change.content.to_string(),
-                    props: RunProps {
-                        revision: Some(revision),
-                        ..Default::default()
-                    },
-                }),
-            ));
+            push_event(
+                &mut events,
+                (
+                    change.position,
+                    Event::Inline(Inline::Text {
+                        text: change.content.to_string(),
+                        props: RunProps {
+                            revision: Some(revision),
+                            ..Default::default()
+                        },
+                    }),
+                ),
+                budget,
+            )?;
         } else {
-            events.push((change.position, Event::Revision(Some(revision))));
-            events.push((change.range_end, Event::Revision(None)));
+            push_event(
+                &mut events,
+                (change.position, Event::Revision(Some(revision))),
+                budget,
+            )?;
+            push_event(
+                &mut events,
+                (change.range_end, Event::Revision(None)),
+                budget,
+            )?;
         }
     }
     for e in raw.body_story_events() {
         use r::BodyStoryEvent as E;
         match e {
-            E::PageBreak(b) => events.push((
-                b.position,
-                Event::Inline(Inline::Break {
-                    kind: BreakKind::Page,
-                    props: p.clone(),
-                }),
-            )),
-            E::ColumnBreak(b) => events.push((
-                b.position,
-                Event::Inline(Inline::Break {
-                    kind: BreakKind::Column,
-                    props: p.clone(),
-                }),
-            )),
-            E::SectionBreak(b) => events.push((b.position, Event::Section(b.next_section))),
+            E::PageBreak(b) => push_event(
+                &mut events,
+                (
+                    b.position,
+                    Event::Inline(Inline::Break {
+                        kind: BreakKind::Page,
+                        props: p.clone(),
+                    }),
+                ),
+                budget,
+            )?,
+            E::ColumnBreak(b) => push_event(
+                &mut events,
+                (
+                    b.position,
+                    Event::Inline(Inline::Break {
+                        kind: BreakKind::Column,
+                        props: p.clone(),
+                    }),
+                ),
+                budget,
+            )?,
+            E::SectionBreak(b) => push_event(
+                &mut events,
+                (b.position, Event::Section(b.next_section)),
+                budget,
+            )?,
             E::Object(_) => rec.dropped(
                 Category::EmbeddedObjects,
                 Location::Document,
@@ -490,13 +589,17 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
                         },
                         Inline::FieldSeparator(p.clone()),
                     ] {
-                        events.push((f.position, Event::Inline(inline)));
+                        push_event(&mut events, (f.position, Event::Inline(inline)), budget)?;
                     }
                 }
             },
             E::FormFieldEnd(i) => {
                 if let Some(f) = raw.form_fields().get(*i) {
-                    events.push((f.range_end, Event::Inline(Inline::FieldEnd(p.clone()))));
+                    push_event(
+                        &mut events,
+                        (f.range_end, Event::Inline(Inline::FieldEnd(p.clone()))),
+                        budget,
+                    )?;
                 }
             },
             E::NavigationEntry(_) => unsupported(rec, Category::Fields)?,
@@ -527,6 +630,7 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
                 .minus(&doc.defaults.paragraph),
             ..Default::default()
         };
+        budget.charge(retained::para_heap(&paragraph.props))?;
         let mut separated = false;
         // The paragraph-end sentinel visits events at the end of the last run,
         // including on empty paragraphs.
@@ -549,23 +653,29 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
                 let to = at.saturating_sub(position);
                 if let Some(part) = s.get(from..to) {
                     props.revision = revision.clone();
-                    text_items(&mut paragraph.inlines, part, &props);
+                    text_items(&mut paragraph.inlines, part, &props, budget)?;
                     from = to;
                 } else {
                     unsupported(rec, Category::Text)?;
                 }
                 match event {
-                    Event::Inline(i) => paragraph.inlines.push(i),
+                    Event::Inline(i) => {
+                        budget.reserve(&mut paragraph.inlines, 1)?;
+                        paragraph.inlines.push(i);
+                    },
                     Event::Table(t) => {
                         if !paragraph.inlines.is_empty() {
+                            budget.reserve(&mut doc.body, 1)?;
                             doc.body
                                 .push(Block::Paragraph(std::mem::take(&mut paragraph)));
                         }
+                        budget.reserve(&mut doc.body, 1)?;
                         doc.body.push(Block::Table(t));
                         separated = true;
                     },
                     Event::Section(next) => {
                         if !paragraph.inlines.is_empty() {
+                            budget.reserve(&mut doc.body, 1)?;
                             doc.body
                                 .push(Block::Paragraph(std::mem::take(&mut paragraph)));
                         }
@@ -578,10 +688,11 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
                 }
             }
             props.revision = revision.clone();
-            text_items(&mut paragraph.inlines, &s[from..], &props);
+            text_items(&mut paragraph.inlines, &s[from..], &props, budget)?;
             position = end;
         }
         if !separated || !paragraph.inlines.is_empty() {
+            budget.reserve(&mut doc.body, 1)?;
             doc.body.push(Block::Paragraph(paragraph));
         }
         position = position.saturating_add(1);
@@ -590,11 +701,16 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
     let mut tail = Paragraph::default();
     for (_, e) in events {
         match e {
-            Event::Inline(i) => tail.inlines.push(i),
+            Event::Inline(i) => {
+                budget.reserve(&mut tail.inlines, 1)?;
+                tail.inlines.push(i);
+            },
             Event::Table(t) => {
                 if !tail.inlines.is_empty() {
+                    budget.reserve(&mut doc.body, 1)?;
                     doc.body.push(Block::Paragraph(std::mem::take(&mut tail)));
                 }
+                budget.reserve(&mut doc.body, 1)?;
                 doc.body.push(Block::Table(t));
             },
             Event::Section(next) => {
@@ -606,6 +722,7 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
         }
     }
     if !tail.inlines.is_empty() {
+        budget.reserve(&mut doc.body, 1)?;
         doc.body.push(Block::Paragraph(tail));
     }
     sections.push((doc.body.len(), current_section));
@@ -628,10 +745,14 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
             footers: Default::default(),
         };
         if let Some(s) = index.and_then(|i| source.sections().get(i)) {
-            section_props(s, &mut section, raw, &styles, rec)?;
+            section_props(s, &mut section, raw, &styles, rec, budget)?;
         }
         doc.settings.even_and_odd_headers |=
             section.headers.even.is_some() || section.footers.even.is_some();
+        budget.charge(
+            size_of::<Section>()
+                + section.props.columns.explicit.capacity() * size_of::<(u32, u32)>(),
+        )?;
         doc.sections.push(section);
     }
     Ok(doc)
@@ -674,6 +795,7 @@ fn resources(
     styles: &mut Styles,
     doc: &mut Document,
     rec: &mut Recorder<'_>,
+    budget: &mut Budget,
 ) -> Result<()> {
     let mut defs = HashMap::new();
     for l in source.lists() {
@@ -739,6 +861,11 @@ fn resources(
             }
         }
         defs.insert(l.id, doc.numbering.definitions.len());
+        budget.charge(
+            size_of::<ListDefinition>()
+                + l.name.len()
+                + levels.iter().map(retained::level_bytes).sum::<usize>(),
+        )?;
         doc.numbering.definitions.push(ListDefinition {
             id: l.id as u32,
             template: Some(l.template_id as u32),
@@ -764,6 +891,8 @@ fn resources(
                 starts.push((0, v.max(0) as u32));
             }
             styles.lists.insert(ov.index, doc.numbering.instances.len());
+            budget
+                .charge(size_of::<ListInstance>() + starts.capacity() * size_of::<(u8, u32)>())?;
             doc.numbering.instances.push(ListInstance {
                 definition,
                 start_overrides: starts,
@@ -793,7 +922,7 @@ fn resources(
                 (StyleKind::Paragraph, &styles.paragraphs)
             },
         };
-        doc.styles.push(Style {
+        let style = Style {
             id: format!("RTF{i}"),
             name: s.name.to_string(),
             kind,
@@ -829,7 +958,9 @@ fn resources(
                 .map(|v| styles.paragraph(v))
                 .unwrap_or_default(),
             table: None,
-        });
+        };
+        budget.charge(retained::style_bytes(&style))?;
+        doc.styles.push(style);
     }
     Ok(())
 }
@@ -867,12 +998,15 @@ fn table(
     t: &litchi_rtf::table::Table<'_>,
     source: &litchi_rtf::Package,
     rec: &mut Recorder<'_>,
+    budget: &mut Budget,
 ) -> Result<Table> {
     use litchi_rtf::table::{CellStoryEvent, TableCellMergeRole as Merge};
     let mut table = Table::default();
     table.props.bidi_visual = t.direction() == Some(r::TextDirection::RightToLeft);
     for (idx, row) in t.rows().iter().enumerate() {
+        budget.reserve(&mut table.rows, 1)?;
         let mut output = Row::default();
+        budget.reserve(&mut output.cells, row.cells().len())?;
         output.props.header = row.layout().header;
         output.props.height = match row.geometry().height() {
             r::TableRowHeight::Automatic => None,
@@ -894,6 +1028,7 @@ fn table(
                 previous = r;
             }
             if idx == 0 {
+                budget.reserve(&mut table.grid, 1)?;
                 table.grid.push(width.unwrap_or(1440));
             }
             if c.merge().horizontal == Some(Merge::Continuation)
@@ -901,7 +1036,8 @@ fn table(
             {
                 prev.props.grid_span = prev.props.grid_span.saturating_add(1);
                 if !c.text().is_empty() {
-                    prev.blocks.extend(plain(c.text(), &RunProps::default()));
+                    prev.blocks
+                        .extend(plain(c.text(), &RunProps::default(), budget)?);
                     unsupported(rec, Category::Merges)?;
                 }
                 continue;
@@ -955,39 +1091,55 @@ fn table(
                 no_wrap: layout.no_wrap,
                 ..Default::default()
             };
+            budget.charge(c.paragraphs().len().max(1) * size_of::<Block>())?;
             let mut blocks = Vec::with_capacity(c.paragraphs().len().max(1));
             let mut events = Vec::new();
             for e in c.story_events() {
                 match *e {
                     CellStoryEvent::NestedTable(i) => {
                         if let Some(v) = c.nested_tables().get(i) {
-                            events.push((
-                                v.text_offset,
-                                Event::Table(self::table(&v.table, source, rec)?),
-                            ));
+                            push_event(
+                                &mut events,
+                                (
+                                    v.text_offset,
+                                    Event::Table(self::table(&v.table, source, rec, budget)?),
+                                ),
+                                budget,
+                            )?;
                         }
                     },
                     CellStoryEvent::Field(f) => {
                         if let Some(v) = source.fields().get(f.field_index) {
-                            for i in field(v, source.fields(), &RunProps::default(), rec, 0)? {
+                            for i in
+                                field(v, source.fields(), &RunProps::default(), rec, 0, budget)?
+                            {
+                                budget.reserve(&mut events, 1)?;
                                 events.push((f.position, Event::Inline(i)));
                             }
                         }
                     },
-                    CellStoryEvent::PageBreak(b) => events.push((
-                        b.position,
-                        Event::Inline(Inline::Break {
-                            kind: BreakKind::Page,
-                            props: RunProps::default(),
-                        }),
-                    )),
-                    CellStoryEvent::ColumnBreak(b) => events.push((
-                        b.position,
-                        Event::Inline(Inline::Break {
-                            kind: BreakKind::Column,
-                            props: RunProps::default(),
-                        }),
-                    )),
+                    CellStoryEvent::PageBreak(b) => push_event(
+                        &mut events,
+                        (
+                            b.position,
+                            Event::Inline(Inline::Break {
+                                kind: BreakKind::Page,
+                                props: RunProps::default(),
+                            }),
+                        ),
+                        budget,
+                    )?,
+                    CellStoryEvent::ColumnBreak(b) => push_event(
+                        &mut events,
+                        (
+                            b.position,
+                            Event::Inline(Inline::Break {
+                                kind: BreakKind::Column,
+                                props: RunProps::default(),
+                            }),
+                        ),
+                        budget,
+                    )?,
                     _ => unsupported(rec, Category::Tables)?,
                 }
             }
@@ -1004,11 +1156,14 @@ fn table(
                         break;
                     };
                     if let Some(s) = c.text().get(cursor..at) {
-                        text_items(&mut p.inlines, s, &RunProps::default());
+                        text_items(&mut p.inlines, s, &RunProps::default(), budget)?;
                         cursor = at;
                     }
                     match e {
-                        Event::Inline(i) => p.inlines.push(i),
+                        Event::Inline(i) => {
+                            budget.reserve(&mut p.inlines, 1)?;
+                            p.inlines.push(i);
+                        },
                         Event::Table(t) => {
                             if !p.inlines.is_empty() {
                                 blocks.push(Block::Paragraph(std::mem::take(&mut p)));
@@ -1019,7 +1174,7 @@ fn table(
                     }
                 }
                 if let Some(s) = c.text().get(cursor..range.end) {
-                    text_items(&mut p.inlines, s, &RunProps::default());
+                    text_items(&mut p.inlines, s, &RunProps::default(), budget)?;
                 }
                 blocks.push(Block::Paragraph(p));
             }
@@ -1036,6 +1191,7 @@ fn section_props(
     raw: &r::Tree<'_>,
     styles: &Styles,
     rec: &mut Recorder<'_>,
+    budget: &mut Budget,
 ) -> Result<()> {
     let p = &s.properties;
     out.props = SectionProps {
@@ -1090,22 +1246,26 @@ fn section_props(
         let mut cursor = 0usize;
         let mut additions = Vec::new();
         for e in &hf.story_events {
+            budget.reserve(&mut additions, 1)?;
             match *e {
                 r::StoryEvent::Field(f) => {
                     if let Some(v) = raw.fields().get(f.field_index) {
                         additions.push((
                             f.position,
-                            field(v, raw.fields(), &RunProps::default(), rec, 0)?,
+                            field(v, raw.fields(), &RunProps::default(), rec, 0, budget)?,
                         ));
                     }
                 },
-                r::StoryEvent::PageBreak(b) => additions.push((
-                    b.position,
-                    vec![Inline::Break {
-                        kind: BreakKind::Page,
-                        props: RunProps::default(),
-                    }],
-                )),
+                r::StoryEvent::PageBreak(b) => {
+                    budget.charge(size_of::<Inline>())?;
+                    additions.push((
+                        b.position,
+                        vec![Inline::Break {
+                            kind: BreakKind::Page,
+                            props: RunProps::default(),
+                        }],
+                    ));
+                },
                 r::StoryEvent::Drawing(_) => unsupported(rec, Category::Shapes)?,
             }
         }
@@ -1121,23 +1281,32 @@ fn section_props(
                 };
                 let to = at.saturating_sub(cursor);
                 if let Some(text) = p.text.get(from..to) {
-                    text_items(&mut inlines, text, &props);
+                    text_items(&mut inlines, text, &props, budget)?;
                     from = to;
                 } else {
                     unsupported(rec, Category::HeadersFooters)?;
                 }
+                budget.reserve(&mut inlines, items.len())?;
                 inlines.extend(items);
             }
-            text_items(&mut inlines, &p.text[from..], &props);
+            text_items(&mut inlines, &p.text[from..], &props, budget)?;
+            let props = styles.paragraph(&p.paragraph);
+            budget.charge(retained::para_heap(&props))?;
+            budget.reserve(&mut blocks, 1)?;
             blocks.push(Block::Paragraph(Paragraph {
-                props: styles.paragraph(&p.paragraph),
+                props,
                 inlines,
                 ..Default::default()
             }));
             cursor = end + 1;
         }
-        let tail: Vec<_> = additions.flat_map(|(_, items)| items).collect();
+        let mut tail = Vec::new();
+        for (_, items) in additions {
+            budget.reserve(&mut tail, items.len())?;
+            tail.extend(items);
+        }
         if !tail.is_empty() {
+            budget.reserve(&mut blocks, 1)?;
             blocks.push(Block::Paragraph(Paragraph {
                 inlines: tail,
                 ..Default::default()
@@ -1331,4 +1500,22 @@ fn audit_source(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Result<
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod retained_tests {
+    use super::*;
+
+    #[test]
+    fn formatted_text_charges_each_owned_font_before_adding_a_run() {
+        let mut budget = Budget::new(crate::FileFormat::Rtf);
+        let mut out = Vec::new();
+        let mut props = RunProps::default();
+        props.fonts.ascii = Some("Long font name".repeat(20));
+        budget.used = litchi_rtf::read::SourceLimits::DEFAULT_MAX_DECOMPRESSED_BYTES
+            - size_of::<Inline>()
+            - 1;
+        assert!(text_items(&mut out, "x", &props, &mut budget).is_err());
+        assert!(out.is_empty());
+    }
 }

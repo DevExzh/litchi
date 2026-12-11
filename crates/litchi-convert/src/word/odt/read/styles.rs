@@ -93,6 +93,7 @@ impl<'a> Catalog<'a> {
         n: Element<'a>,
         doc: &mut Document,
         rec: &mut Recorder<'_>,
+        budget: &mut Budget,
     ) -> Result<()> {
         let family = n.attribute((STYLENS, "family")).unwrap_or("");
         let name = n.attribute((STYLENS, "name")).unwrap_or("");
@@ -127,6 +128,9 @@ impl<'a> Catalog<'a> {
         }) {
             self.relative_sizes.push(n);
         }
+        budget.charge(
+            size_of::<Entry<'_>>() + retained::run_heap(&run) + retained::para_heap(&para),
+        )?;
         if n.has_tag_name((STYLENS, "default-style")) {
             if family == "paragraph" || family == "text" {
                 overlay_run(&mut doc.defaults.run, &run);
@@ -152,7 +156,7 @@ impl<'a> Catalog<'a> {
         let index = if let Some(kind) = kind.filter(|_| common) {
             let index = doc.styles.len();
             let display = n.attribute((STYLENS, "display-name")).unwrap_or(name);
-            doc.styles.push(Style {
+            let style = Style {
                 id: format!("ODF{index}"),
                 name: display.to_owned(),
                 kind,
@@ -174,7 +178,9 @@ impl<'a> Catalog<'a> {
                 run: run.clone(),
                 paragraph: para.clone(),
                 table: None,
-            });
+            };
+            budget.charge(retained::style_bytes(&style))?;
+            doc.styles.push(style);
             self.named.push(n);
             Some(index)
         } else {

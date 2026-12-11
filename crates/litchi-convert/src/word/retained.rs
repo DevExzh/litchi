@@ -1,0 +1,237 @@
+//! Retained composition storage, including heap payloads outside the records.
+use super::model::*;
+use crate::{Error, FileFormat, Result};
+use litchi_core::Metadata;
+
+pub(super) struct Budget {
+    pub(super) used: usize,
+    format: FileFormat,
+}
+
+impl Budget {
+    pub(super) fn new(format: FileFormat) -> Self {
+        Self { used: 0, format }
+    }
+
+    pub(super) fn charge(&mut self, bytes: usize) -> Result<()> {
+        let observed = self.used.saturating_add(bytes);
+        match self.format {
+            #[cfg(feature = "odt")]
+            FileFormat::Odt => litchi_odf_common::SemanticLimits::DEFAULT
+                .check_usize(litchi_odf_common::SemanticLimitKind::ContentBytes, observed)
+                .map_err(|e| Error::read(self.format, e))?,
+            #[cfg(feature = "rtf")]
+            FileFormat::Rtf => {
+                let limit = litchi_rtf::read::SourceLimits::DEFAULT_MAX_DECOMPRESSED_BYTES;
+                if observed > limit {
+                    return Err(Error::read(
+                        self.format,
+                        litchi_rtf::Error::LimitExceeded {
+                            resource: "Word composition bytes",
+                            observed,
+                            limit,
+                        },
+                    ));
+                }
+            },
+            _ => unreachable!("Word interchange reader"),
+        }
+        self.used = observed;
+        Ok(())
+    }
+
+    // A one-run paragraph needs only one slot, including in each copied cell.
+    // Grow subsequent buffers geometrically, charging their spare capacity.
+    pub(super) fn reserve<T>(&mut self, vec: &mut Vec<T>, extra: usize) -> Result<()> {
+        let needed = vec.len().saturating_add(extra);
+        if needed > vec.capacity() {
+            let capacity = self.growth(vec.capacity(), needed, size_of::<T>())?;
+            vec.try_reserve_exact(capacity - vec.len())
+                .map_err(|source| {
+                    Error::read(
+                        self.format,
+                        litchi_core::Error::Allocation {
+                            resource: "Word composition records",
+                            source,
+                        },
+                    )
+                })?;
+        }
+        Ok(())
+    }
+
+    fn growth(&mut self, old: usize, needed: usize, width: usize) -> Result<usize> {
+        let target = old.saturating_mul(2).max(needed);
+        if target > needed && self.charge((target - old).saturating_mul(width)).is_ok() {
+            return Ok(target);
+        }
+        self.charge((needed - old).saturating_mul(width))?;
+        Ok(needed)
+    }
+
+    pub(super) fn push_inline(&mut self, out: &mut Vec<Inline>, item: Inline) -> Result<()> {
+        self.reserve(out, 1)?;
+        self.charge(inline_heap(&item))?;
+        out.push(item);
+        Ok(())
+    }
+
+    pub(super) fn text(&mut self, out: &mut Vec<Inline>, s: &str, p: &RunProps) -> Result<()> {
+        self.append(out, s.len(), p, |text| text.push_str(s))
+    }
+
+    #[cfg(feature = "odt")]
+    pub(super) fn spaces(
+        &mut self,
+        out: &mut Vec<Inline>,
+        count: usize,
+        p: &RunProps,
+    ) -> Result<()> {
+        self.append(out, count, p, |text| {
+            text.extend(std::iter::repeat_n(' ', count))
+        })
+    }
+
+    fn append(
+        &mut self,
+        out: &mut Vec<Inline>,
+        len: usize,
+        p: &RunProps,
+        fill: impl FnOnce(&mut String),
+    ) -> Result<()> {
+        if len == 0 {
+            return Ok(());
+        }
+        if let Some(Inline::Text { text, props }) = out.last_mut()
+            && props == p
+        {
+            let needed = text.len().saturating_add(len);
+            if needed > text.capacity() {
+                let capacity = self.growth(text.capacity(), needed, 1)?;
+                text.try_reserve_exact(capacity - text.len())
+                    .map_err(|source| {
+                        Error::read(
+                            self.format,
+                            litchi_core::Error::Allocation {
+                                resource: "Word composition text",
+                                source,
+                            },
+                        )
+                    })?;
+            }
+            fill(text);
+        } else {
+            self.reserve(out, 1)?;
+            self.charge(run_heap(p).saturating_add(len))?;
+            let mut text = String::new();
+            text.try_reserve_exact(len).map_err(|source| {
+                Error::read(
+                    self.format,
+                    litchi_core::Error::Allocation {
+                        resource: "Word composition text",
+                        source,
+                    },
+                )
+            })?;
+            fill(&mut text);
+            out.push(Inline::Text {
+                text,
+                props: p.clone(),
+            });
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn run_heap(p: &RunProps) -> usize {
+    [
+        &p.fonts.ascii,
+        &p.fonts.high_ansi,
+        &p.fonts.east_asia,
+        &p.fonts.complex_script,
+    ]
+    .into_iter()
+    .flatten()
+    .map(String::capacity)
+    .sum::<usize>()
+    .saturating_add(p.revision.as_ref().map_or(0, |r| r.author.capacity()))
+}
+
+pub(super) fn para_heap(p: &ParaProps) -> usize {
+    p.tabs.capacity().saturating_mul(size_of::<TabStop>())
+}
+
+pub(super) fn inline_heap(i: &Inline) -> usize {
+    let payload = match i {
+        Inline::Text { text, .. } | Inline::TextBox { text, .. } => text.capacity(),
+        Inline::FieldCode { code, .. } => code.capacity(),
+        Inline::Symbol { font, .. } => font.capacity(),
+        Inline::Equation { latex, .. } => latex.capacity(),
+        Inline::BookmarkStart { name, .. } => name.capacity(),
+        Inline::Picture(p) => p.description.as_ref().map_or(0, String::capacity),
+        Inline::Tab(_)
+        | Inline::Break { .. }
+        | Inline::NoBreakHyphen(_)
+        | Inline::SoftHyphen(_)
+        | Inline::FieldBegin(_)
+        | Inline::FieldSeparator(_)
+        | Inline::FieldEnd(_)
+        | Inline::BookmarkEnd { .. }
+        | Inline::NoteReference { .. }
+        | Inline::NoteMark { .. }
+        | Inline::CommentStart { .. }
+        | Inline::CommentEnd { .. }
+        | Inline::CommentReference { .. } => 0,
+    };
+    payload.saturating_add(super::inline_props(i).map_or(0, run_heap))
+}
+
+pub(super) fn style_bytes(s: &Style) -> usize {
+    size_of::<Style>()
+        + s.id.capacity()
+        + s.name.capacity()
+        + run_heap(&s.run)
+        + para_heap(&s.paragraph)
+}
+
+pub(super) fn level_bytes(l: &ListLevel) -> usize {
+    size_of::<ListLevel>()
+        + run_heap(&l.run)
+        + para_heap(&l.paragraph)
+        + l.text.capacity() * size_of::<LevelText>()
+        + l.text
+            .iter()
+            .map(|v| match v {
+                LevelText::Literal(s) => s.capacity(),
+                LevelText::Level(_) => 0,
+            })
+            .sum::<usize>()
+}
+
+pub(super) fn metadata_bytes(m: &Metadata) -> usize {
+    [
+        &m.title,
+        &m.subject,
+        &m.author,
+        &m.description,
+        &m.identifier,
+        &m.language,
+        &m.template,
+        &m.last_modified_by,
+        &m.revision,
+        &m.application,
+        &m.category,
+        &m.company,
+        &m.manager,
+        &m.content_status,
+        &m.content_type,
+        &m.version,
+        &m.hyperlink_base,
+    ]
+    .into_iter()
+    .flatten()
+    .map(String::capacity)
+    .sum::<usize>()
+        + m.keywords.capacity() * size_of::<String>()
+        + m.keywords.iter().map(String::capacity).sum::<usize>()
+}

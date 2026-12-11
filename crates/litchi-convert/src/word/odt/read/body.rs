@@ -10,38 +10,29 @@ pub(super) struct Line {
 }
 
 impl Line {
-    fn flush(&mut self, p: &RunProps) {
+    fn flush(&mut self, p: &RunProps, budget: &mut Budget) -> Result<()> {
         if std::mem::take(&mut self.pending) && self.visible {
-            self.text(" ", p);
+            self.text(" ", p, budget)?;
         }
+        Ok(())
     }
 
-    fn text(&mut self, s: &str, p: &RunProps) {
-        if s.is_empty() {
-            return;
-        }
-        if let Some(Inline::Text { text, props }) = self.inlines.last_mut()
-            && props == p
-        {
-            text.push_str(s);
-        } else {
-            self.inlines.push(Inline::Text {
-                text: s.to_owned(),
-                props: p.clone(),
-            });
-        }
-        self.visible = true;
+    fn text(&mut self, s: &str, p: &RunProps, budget: &mut Budget) -> Result<()> {
+        budget.text(&mut self.inlines, s, p)?;
+        self.visible |= !s.is_empty();
+        Ok(())
     }
 
-    fn ordinary(&mut self, s: &str, p: &RunProps) {
+    fn ordinary(&mut self, s: &str, p: &RunProps, budget: &mut Budget) -> Result<()> {
         for part in s.split_inclusive([' ', '\t', '\r', '\n']) {
             let word = part.trim_end_matches([' ', '\t', '\r', '\n']);
             if !word.is_empty() {
-                self.flush(p);
-                self.text(word, p);
+                self.flush(p, budget)?;
+                self.text(word, p, budget)?;
             }
             self.pending |= word.len() != part.len();
         }
+        Ok(())
     }
 }
 
@@ -108,6 +99,7 @@ impl<'a> Reader<'a, '_, '_> {
                     self.paragraph += 1;
                     let mut line = Line::default();
                     self.inlines(n, &run, &mut line)?;
+                    self.charge(retained::run_heap(&run) + retained::para_heap(&p.props))?;
                     p.mark = run;
                     p.inlines = line.inlines;
                     blocks.push(Block::Paragraph(p));
@@ -124,6 +116,7 @@ impl<'a> Reader<'a, '_, '_> {
                             {
                                 let definition = self.doc.numbering.instances[i].definition;
                                 let id = self.doc.numbering.instances.len();
+                                self.charge(size_of::<ListInstance>() + size_of::<(u8, u32)>())?;
                                 self.doc.numbering.instances.push(ListInstance {
                                     definition,
                                     start_overrides: vec![(numbering.level, start)],
@@ -171,6 +164,7 @@ impl<'a> Reader<'a, '_, '_> {
                 | (METANS, "creator-initials") => {},
                 (DRAWNS, "frame") => {
                     let mut line = Line::default();
+                    self.charge(size_of::<Block>())?;
                     self.frame(n, &RunProps::default(), &mut line)?;
                     blocks.push(Block::Paragraph(Paragraph {
                         inlines: line.inlines,
@@ -200,6 +194,7 @@ impl<'a> Reader<'a, '_, '_> {
                     let mut line = Line::default();
                     self.change(n, &RunProps::default(), &mut line)?;
                     if !line.inlines.is_empty() {
+                        self.charge(size_of::<Block>())?;
                         blocks.push(Block::Paragraph(Paragraph {
                             inlines: line.inlines,
                             ..Default::default()
@@ -227,14 +222,12 @@ impl<'a> Reader<'a, '_, '_> {
             }
             if n.is_text() {
                 let s = n.text().unwrap_or("");
-                self.charge(s.len().saturating_add(size_of::<Inline>()))?;
-                line.ordinary(s, &props);
+                line.ordinary(s, &props, &mut self.budget)?;
                 continue;
             }
             if !n.is_element() {
                 continue;
             }
-            self.charge(size_of::<Inline>())?;
             match tag(n) {
                 (TEXTNS, "span") => {
                     if let Some(name) = n.attribute((TEXTNS, "style-name"))
@@ -256,27 +249,30 @@ impl<'a> Reader<'a, '_, '_> {
                         .unwrap_or("1")
                         .parse()
                         .map_err(|_| invalid("invalid text:s count"))?;
-                    self.charge(count)?;
                     // A few bytes of source can ask for millions of spaces, so
                     // the whole document shares one text budget for them.
                     self.spaces = self.spaces.saturating_add(count);
                     SemanticLimits::DEFAULT
                         .check_usize(SemanticLimitKind::TextBytes, self.spaces)
                         .map_err(read_error)?;
-                    line.flush(&props);
-                    line.text(&" ".repeat(count), &props);
+                    line.flush(&props, &mut self.budget)?;
+                    self.budget.spaces(&mut line.inlines, count, &props)?;
+                    line.visible |= count != 0;
                 },
                 (TEXTNS, "tab" | "line-break") => {
-                    line.flush(&props);
+                    line.flush(&props, &mut self.budget)?;
                     line.visible = true;
-                    line.inlines.push(if n.has_tag_name((TEXTNS, "tab")) {
-                        Inline::Tab(props)
-                    } else {
-                        Inline::Break {
-                            kind: BreakKind::Line,
-                            props,
-                        }
-                    });
+                    self.budget.push_inline(
+                        &mut line.inlines,
+                        if n.has_tag_name((TEXTNS, "tab")) {
+                            Inline::Tab(props)
+                        } else {
+                            Inline::Break {
+                                kind: BreakKind::Line,
+                                props,
+                            }
+                        },
+                    )?;
                 },
                 (TEXTNS, "soft-page-break") => {}, // A cached pagination hint, not a manual break.
                 (
@@ -291,27 +287,32 @@ impl<'a> Reader<'a, '_, '_> {
                     let name = n.attribute((TEXTNS, "name")).unwrap_or("");
                     if n.tag_name().name().ends_with("-end") {
                         if let Some(id) = self.bookmark_ids.remove(name) {
-                            line.inlines.push(Inline::BookmarkEnd { id });
+                            self.budget
+                                .push_inline(&mut line.inlines, Inline::BookmarkEnd { id })?;
                         } else {
                             self.loss(Category::Bookmarks)?;
                         }
                     } else {
-                        line.flush(&props);
+                        line.flush(&props, &mut self.budget)?;
                         let id = self.next_bookmark;
                         self.next_bookmark += 1;
-                        line.inlines.push(Inline::BookmarkStart {
-                            id,
-                            name: name.to_owned(),
-                        });
+                        self.budget.push_inline(
+                            &mut line.inlines,
+                            Inline::BookmarkStart {
+                                id,
+                                name: name.to_owned(),
+                            },
+                        )?;
                         if n.tag_name().name().ends_with("-start") {
-                            self.bookmark_ids.insert(name.to_owned(), id);
+                            self.bookmark_ids.insert(name, id);
                         } else {
-                            line.inlines.push(Inline::BookmarkEnd { id });
+                            self.budget
+                                .push_inline(&mut line.inlines, Inline::BookmarkEnd { id })?;
                         }
                     }
                 },
                 (OFFICENS, "annotation") => {
-                    line.flush(&props);
+                    line.flush(&props, &mut self.budget)?;
                     self.comment(n, &props, line)?;
                 },
                 (OFFICENS, "annotation-end") => {
@@ -319,9 +320,12 @@ impl<'a> Reader<'a, '_, '_> {
                         .attribute((OFFICENS, "name"))
                         .and_then(|v| self.comments.remove(v))
                     {
-                        line.inlines.push(Inline::CommentEnd { index: idx });
-                        line.inlines
-                            .push(Inline::CommentReference { index: idx, props });
+                        self.budget
+                            .push_inline(&mut line.inlines, Inline::CommentEnd { index: idx })?;
+                        self.budget.push_inline(
+                            &mut line.inlines,
+                            Inline::CommentReference { index: idx, props },
+                        )?;
                     } else {
                         self.loss(Category::Comments)?;
                     }
@@ -331,13 +335,13 @@ impl<'a> Reader<'a, '_, '_> {
                     self.change(n, &props, line)?
                 },
                 (DRAWNS, "frame") => {
-                    line.flush(&props);
+                    line.flush(&props, &mut self.budget)?;
                     self.frame(n, &props, line)?;
                     line.visible = true;
                 },
                 (DRAWNS, "control") => self.loss(Category::Controls)?,
                 (MATHNS, "math") => {
-                    line.flush(&props);
+                    line.flush(&props, &mut self.budget)?;
                     self.equation(n, &props, line)?;
                     line.visible = true;
                 },
@@ -389,17 +393,20 @@ impl<'a> Reader<'a, '_, '_> {
                         _ => None,
                     };
                     if let Some(code) = code {
-                        line.flush(&props);
-                        line.inlines.extend([
+                        line.flush(&props, &mut self.budget)?;
+                        for item in [
                             Inline::FieldBegin(props.clone()),
                             Inline::FieldCode {
                                 code,
                                 props: props.clone(),
                             },
                             Inline::FieldSeparator(props.clone()),
-                        ]);
+                        ] {
+                            self.budget.push_inline(&mut line.inlines, item)?;
+                        }
                         self.inlines(n, &props, line)?;
-                        line.inlines.push(Inline::FieldEnd(props));
+                        self.budget
+                            .push_inline(&mut line.inlines, Inline::FieldEnd(props))?;
                     } else {
                         self.rec.degraded(
                             Category::Fields,
@@ -437,10 +444,15 @@ impl<'a> Reader<'a, '_, '_> {
             let blocks = self.substory(body, self.story)?;
             let text =
                 crate::word::compose_blocks_content(&blocks, false, crate::word::Form::Written);
-            line.flush(props);
-            line.text(&text.trim_end_matches('\r').replace('\r', " "), props);
+            line.flush(props, &mut self.budget)?;
+            line.text(
+                &text.trim_end_matches('\r').replace('\r', " "),
+                props,
+                &mut self.budget,
+            )?;
             return Ok(());
         }
+        self.charge(size_of::<Note>())?;
         let (kind, story, notes) = if n.attribute((TEXTNS, "note-class")) == Some("endnote") {
             (NoteKind::Endnote, Story::Endnote, &mut self.doc.endnotes)
         } else {
@@ -452,6 +464,8 @@ impl<'a> Reader<'a, '_, '_> {
         let mut blocks = self.substory(body, story)?;
         let nested = std::mem::replace(&mut self.nested_note_refs, previous);
         if let Some(Block::Paragraph(p)) = blocks.first_mut() {
+            self.budget.reserve(&mut p.inlines, 1)?;
+            self.charge(retained::run_heap(props))?;
             p.inlines.insert(
                 0,
                 Inline::NoteMark {
@@ -470,8 +484,9 @@ impl<'a> Reader<'a, '_, '_> {
             props: props.clone(),
         };
         if self.story == Story::Main {
-            line.flush(props);
-            line.inlines.push(anchor);
+            line.flush(props, &mut self.budget)?;
+            self.budget.push_inline(&mut line.inlines, anchor)?;
+            self.budget.reserve(&mut line.inlines, nested.len())?;
             line.inlines.extend(nested);
             line.visible = true;
         } else {
@@ -482,7 +497,10 @@ impl<'a> Reader<'a, '_, '_> {
                 self.location(),
                 Reason::NotRepresentable,
             )?;
-            self.nested_note_refs.push(anchor);
+            self.budget
+                .push_inline(&mut self.nested_note_refs, anchor)?;
+            self.budget
+                .reserve(&mut self.nested_note_refs, nested.len())?;
             self.nested_note_refs.extend(nested);
         }
         Ok(())
@@ -490,6 +508,11 @@ impl<'a> Reader<'a, '_, '_> {
 
     fn comment(&mut self, n: Element<'a>, props: &RunProps, line: &mut Line) -> Result<()> {
         let index = self.doc.comments.len();
+        self.charge(
+            size_of::<Comment>()
+                + value(n, DCNS, "creator").len()
+                + value(n, METANS, "creator-initials").len(),
+        )?;
         self.doc.comments.push(Comment {
             author: value(n, DCNS, "creator").into(),
             initials: value(n, METANS, "creator-initials").into(),
@@ -502,12 +525,16 @@ impl<'a> Reader<'a, '_, '_> {
             .filter(|v| self.ends.contains(v))
         {
             self.comments.insert(name, index);
-            line.inlines.push(Inline::CommentStart { index });
+            self.budget
+                .push_inline(&mut line.inlines, Inline::CommentStart { index })?;
         } else {
-            line.inlines.push(Inline::CommentReference {
-                index,
-                props: props.clone(),
-            });
+            self.budget.push_inline(
+                &mut line.inlines,
+                Inline::CommentReference {
+                    index,
+                    props: props.clone(),
+                },
+            )?;
         }
         Ok(())
     }
@@ -548,6 +575,7 @@ impl<'a> Reader<'a, '_, '_> {
         {
             return self.loss(Category::TrackedChanges);
         }
+        self.charge(size_of::<Revision>() + revision.author.capacity())?;
         self.active_changes.push((id, revision));
         if n.has_tag_name((TEXTNS, "change")) {
             if kind == RevisionKind::Deleted {
@@ -562,10 +590,13 @@ impl<'a> Reader<'a, '_, '_> {
                 {
                     if i > 0 {
                         self.loss(Category::TrackedChanges)?;
-                        line.inlines.push(Inline::Break {
-                            kind: BreakKind::Line,
-                            props: props.clone(),
-                        });
+                        self.budget.push_inline(
+                            &mut line.inlines,
+                            Inline::Break {
+                                kind: BreakKind::Line,
+                                props: props.clone(),
+                            },
+                        )?;
                     }
                     self.inlines(p, props, line)?;
                 }

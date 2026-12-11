@@ -8,6 +8,8 @@ mod bridge;
 mod from_doc;
 #[cfg(feature = "odt")]
 mod odt;
+#[cfg(any(feature = "odt", feature = "rtf"))]
+mod retained;
 #[cfg(feature = "rtf")]
 mod rtf;
 mod to_doc;
