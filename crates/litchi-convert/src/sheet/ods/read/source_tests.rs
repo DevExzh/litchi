@@ -811,3 +811,29 @@ fn calc_workbook_display_flags_and_table_overrides_reach_the_sheet_view() {
     let view = &book.sheets[0].view;
     assert!(!view.headers && !view.zeros && view.formulas);
 }
+
+#[test]
+fn named_cell_styles_remain_named_and_linked_to_the_cell_format() {
+    use crate::shared::odf::package::{self, StylesXml};
+    let styles=StylesXml{styles:r##"<style:style style:family="table-cell" style:name="Blue" style:display-name="Blue fill"><style:table-cell-properties fo:background-color="#2233ff"/></style:style>"##.into(),..Default::default()};
+    let options = Options::new();
+    let body = r#"<table:table table:name="S"><table:table-row><table:table-cell table:style-name="Blue" office:value-type="float" office:value="1"/></table:table-row></table:table>"#;
+    let input = package::write(Kind::Spreadsheet, &options, |p| {
+        p.add_xml("styles.xml", styles.to_xml().as_bytes())?;
+        p.add_xml(
+            "content.xml",
+            package::content_xml(Kind::Spreadsheet, "", "", body).as_bytes(),
+        )
+    })
+    .unwrap();
+    let book = read(&input, &mut Recorder::new(&options)).unwrap();
+    let named = book
+        .styles
+        .cell_styles
+        .iter()
+        .find(|s| s.name == "Blue fill")
+        .unwrap();
+    let xf = &book.styles.cell_xfs[book.sheets[0].cells[0].xf as usize];
+    assert_eq!(xf.parent, Some(named.xf));
+    assert_ne!(book.styles.style_xfs[named.xf as usize].fill, 0);
+}

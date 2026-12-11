@@ -4,13 +4,14 @@ use super::super::formula;
 use crate::shared::odf::read::Node;
 use crate::shared::odf::{read::Styles as OdfStyles, units::parse_length};
 use crate::sheet::model::*;
-use crate::{Category, Location, Reason, Result, report::Recorder};
+use crate::{Category, FileFormat, Location, Reason, Result, report::Recorder};
 use litchi_odf_common::namespace::*;
 use std::collections::{HashMap, HashSet};
 
 pub(super) struct Formats<'a> {
     pub(super) styles: OdfStyles<'a>,
     resolved: HashMap<(String, u16), u32>,
+    named_xfs: HashMap<String, u32>,
     fallback_formats: HashMap<(u32, u16), u32>,
     audited: HashSet<Node<'a, 'a>>,
 }
@@ -20,6 +21,7 @@ impl<'a> Formats<'a> {
         Self {
             styles,
             resolved: HashMap::new(),
+            named_xfs: HashMap::new(),
             fallback_formats: HashMap::new(),
             audited: HashSet::new(),
         }
@@ -142,6 +144,70 @@ impl<'a> Formats<'a> {
         Ok(())
     }
 
+    pub(super) fn named_styles(
+        &mut self,
+        docs: impl Iterator<Item = &'a crate::shared::odf::read::Document<'a>>,
+        book: &mut Workbook,
+        target: FileFormat,
+        rec: &mut Recorder<'_>,
+    ) -> Result<()> {
+        let mut images = Vec::new();
+        let mut display_names = book
+            .styles
+            .cell_styles
+            .iter()
+            .map(|s| s.name.to_lowercase())
+            .collect::<HashSet<_>>();
+        for doc in docs {
+            for n in doc.descendants().filter(|n| {
+                n.has_tag_name((STYLENS, "style"))
+                    && n.raw.attribute((STYLENS, "family")) == Some("table-cell")
+                    && n.parent()
+                        .is_some_and(|p| p.has_tag_name((OFFICENS, "styles")))
+            }) {
+                let Some(name) = n.attribute((STYLENS, "name")) else {
+                    continue;
+                };
+                let display = n.attribute((STYLENS, "display-name")).unwrap_or(name);
+                if target == FileFormat::Xlsb {
+                    rec.dropped(
+                        Category::CellStyles,
+                        Location::Document,
+                        Reason::NotYetSupported,
+                    )?;
+                    continue;
+                }
+                if !display_names.insert(display.to_lowercase())
+                    || self.named_xfs.contains_key(name)
+                {
+                    rec.degraded(
+                        Category::CellStyles,
+                        Location::Document,
+                        Reason::NotRepresentable,
+                    )?;
+                    continue;
+                }
+                let idx = book.styles.style_xfs.len() as u32;
+                book.styles.style_xfs.push(Xf::default());
+                book.styles.cell_styles.push(CellStyle {
+                    name: display.to_owned(),
+                    xf: idx,
+                    builtin: None,
+                    hidden: false,
+                });
+                self.named_xfs.insert(name.to_owned(), idx);
+                self.resolved.remove(&(name.to_owned(), 0));
+                images.push((name, idx));
+            }
+        }
+        for (name, idx) in images {
+            let xf = self.xf(name, 0, book, Location::Document, rec)?;
+            let mut style = book.styles.cell_xfs[xf as usize].clone();
+            style.parent = None;
+            book.styles.style_xfs[idx as usize] = style;
+        }
+        Ok(())
+    }
     pub(super) fn set_default(
         &mut self,
         book: &mut Workbook,
@@ -215,6 +281,20 @@ impl<'a> Formats<'a> {
                     }
                 })
         };
+        if !self.named_xfs.is_empty() {
+            let mut parent = Some(name);
+            for _ in 0..64 {
+                let Some(current) = parent else { break };
+                if let Some(&idx) = self.named_xfs.get(current) {
+                    xf.parent = Some(idx);
+                    break;
+                }
+                parent = self
+                    .styles
+                    .get("table-cell", current)
+                    .and_then(|n| n.attribute((STYLENS, "parent-style-name")));
+            }
+        }
         xf.border = intern(
             &mut book.styles.borders,
             Border {

@@ -83,6 +83,7 @@ pub(in crate::sheet) fn read_for_target(
         )?;
     }
     formats.set_default(&mut book, rec)?;
+    formats.named_styles(common.iter().chain([&doc]), &mut book, target, rec)?;
     for d in common.iter().chain([&doc]) {
         for n in d.descendants().filter(Node::is_element) {
             let category = match (n.tag_name().namespace(), n.tag_name().name()) {
