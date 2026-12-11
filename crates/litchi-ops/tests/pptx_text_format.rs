@@ -573,3 +573,19 @@ fn invalid_frame_coordinates_name_the_offending_axis() {
         assert_eq!(file.to_bytes().unwrap(), bytes);
     }
 }
+
+#[test]
+fn list_readback_preserves_numbering_punctuation_and_character_glyphs() {
+    for scheme in ["arabicParenR", "romanLcParenBoth", "○", "➤"] {
+        let source = open(&fixture(), false);
+        let edited = source
+            .set(
+                PARAGRAPH,
+                props! { litchi_ops::Key::wire("list") => scheme },
+            )
+            .unwrap();
+        let reopened = reopen(&edited, false);
+        let value = prop(&reopened, PARAGRAPH, "list").unwrap();
+        assert_eq!(value, scheme);
+    }
+}

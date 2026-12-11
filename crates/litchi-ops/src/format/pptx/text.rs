@@ -306,21 +306,19 @@ pub(super) fn paragraph_properties_value(
             let value = match properties.bullet.as_ref()? {
                 Bullet::None => "none",
                 Bullet::Character(c) => match c.as_str() {
-                    "•" | "●" | "○" => "bullet",
-                    "-" | "–" | "—" => "dash",
-                    "►" | "▶" | "▸" | "➤" => "arrow",
-                    "✓" | "✔" => "check",
-                    "★" | "☆" | "⭐" => "star",
+                    "•" => "bullet",
+                    "–" => "dash",
+                    "►" => "arrow",
+                    "✓" => "check",
+                    "★" => "star",
                     other => other,
                 },
                 Bullet::AutoNumber { scheme, .. } => match scheme.token() {
-                    "arabicPeriod" | "arabicParenR" | "arabicParenBoth" | "arabicPlain" => {
-                        "numbered"
-                    },
-                    "romanLcPeriod" | "romanLcParenR" | "romanLcParenBoth" => "romanLc",
-                    "romanUcPeriod" | "romanUcParenR" | "romanUcParenBoth" => "romanUc",
-                    "alphaLcPeriod" | "alphaLcParenR" | "alphaLcParenBoth" => "alphaLc",
-                    "alphaUcPeriod" | "alphaUcParenR" | "alphaUcParenBoth" => "alphaUc",
+                    "arabicPeriod" => "numbered",
+                    "romanLcPeriod" => "romanLc",
+                    "romanUcPeriod" => "romanUc",
+                    "alphaLcPeriod" => "alphaLc",
+                    "alphaUcPeriod" => "alphaUc",
                     other => other,
                 },
                 _ => return None,

@@ -172,21 +172,33 @@ pub(super) fn rewrite(
                     .map(|face| format!(r#"<{prefix}buFont typeface="{face}"/>"#).into_bytes()),
             });
         }
+        let bullet = match list {
+            None => None,
+            Some(ListStyle::None) => Some(format!("<{prefix}buNone/>").into_bytes()),
+            Some(ListStyle::Character(ch)) => Some(
+                format!(
+                    r#"<{prefix}buChar char="{}"/>"#,
+                    quick_xml::escape::escape(ch.to_string())
+                )
+                .into_bytes(),
+            ),
+            Some(ListStyle::Numbered(scheme)) => {
+                let node = super::root(element)?;
+                let kids = super::children(element, &node)?;
+                let empty = format!("<{prefix}buAutoNum/>");
+                let current = super::child(element, &kids, b"buAutoNum")
+                    .map_or(empty.as_bytes(), |n| &element[n.span.clone()]);
+                Some(rewrite_properties(
+                    current,
+                    &[(b"type", Some(scheme.token().as_bytes()))],
+                    &[],
+                    |_| 0,
+                )?)
+            },
+        };
         changes.push(ChildChange {
             rank: 6,
-            bytes: list.map(|list| {
-                match list {
-                    ListStyle::None => format!("<{prefix}buNone/>"),
-                    ListStyle::Character(ch) => format!(
-                        r#"<{prefix}buChar char="{}"/>"#,
-                        quick_xml::escape::escape(ch.to_string())
-                    ),
-                    ListStyle::Numbered(scheme) => {
-                        format!(r#"<{prefix}buAutoNum type="{}"/>"#, scheme.token())
-                    },
-                }
-                .into_bytes()
-            }),
+            bytes: bullet,
         });
     }
     rewrite_properties(element, &attrs, &changes, rank)
