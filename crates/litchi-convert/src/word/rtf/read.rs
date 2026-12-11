@@ -153,10 +153,7 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
         .len()
         .saturating_mul(size_of::<Inline>())
         .saturating_add(source.paragraph_count().saturating_mul(size_of::<Block>()))
-        .saturating_add(
-            // Every cell holds at least one paragraph.
-            table_cells(source.tables()).saturating_mul(size_of::<Cell>() + size_of::<Block>()),
-        )
+        .saturating_add(table_model_bytes(source.tables()))
         .saturating_add(source.body().len());
     let maximum = litchi_rtf::read::SourceLimits::DEFAULT_MAX_DECOMPRESSED_BYTES;
     if estimate > maximum {
@@ -803,16 +800,33 @@ fn resources(
     Ok(())
 }
 
-fn table_cells(tables: &[litchi_rtf::table::Table<'_>]) -> usize {
-    tables
-        .iter()
-        .flat_map(|t| t.rows())
-        .flat_map(|row| row.cells())
-        .map(|cell| {
-            let nested = cell.nested_tables().iter().map(|v| &v.table);
-            1usize.saturating_add(nested.map(|t| table_cells(std::slice::from_ref(t))).sum())
-        })
-        .sum()
+fn table_model_bytes(tables: &[litchi_rtf::table::Table<'_>]) -> usize {
+    let mut bytes = 0usize;
+    for table in tables {
+        bytes = bytes.saturating_add(table.rows().len().saturating_mul(size_of::<Row>()));
+        for cell in table.rows().iter().flat_map(|row| row.cells()) {
+            let paragraphs = cell.paragraphs().len().max(1);
+            // Each tab or break can split a text run into two inline items.
+            let separators = cell
+                .text()
+                .bytes()
+                .filter(|b| matches!(b, b'\t' | b'\r' | b'\n'))
+                .count();
+            let inlines = paragraphs
+                .saturating_add(separators.saturating_mul(2))
+                .saturating_add(cell.story_events().len());
+            bytes = bytes
+                .saturating_add(size_of::<Cell>())
+                .saturating_add(paragraphs.saturating_mul(size_of::<Block>()))
+                .saturating_add(inlines.saturating_mul(size_of::<Inline>()))
+                .saturating_add(cell.text().len());
+            for nested in cell.nested_tables() {
+                bytes =
+                    bytes.saturating_add(table_model_bytes(std::slice::from_ref(&nested.table)));
+            }
+        }
+    }
+    bytes
 }
 
 fn table(
