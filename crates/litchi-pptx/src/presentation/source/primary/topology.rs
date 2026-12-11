@@ -3386,8 +3386,10 @@ fn physical_state(package: &Package, retained: &mut Retention) -> Result<State> 
     }
     let data = package.owner._presentation.source_data();
     retained.source_parts.push(data.clone());
-    let root = if source.execution_context().is_none() {
-        data.into_arc()?
+    let root = if source.execution_context().is_none()
+        && let Ok(bytes) = data.into_arc()
+    {
+        bytes
     } else {
         copy_state_bytes(package, data.as_bytes(), retained)?
     };

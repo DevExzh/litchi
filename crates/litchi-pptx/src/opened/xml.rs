@@ -2003,7 +2003,7 @@ fn shape_tree_insertion(xml: &[u8]) -> Result<usize> {
     Ok(shape_tree_boundary(xml)?.0)
 }
 
-pub(super) fn shape_tree_boundary(xml: &[u8]) -> Result<(usize, usize)> {
+pub(super) fn shape_tree_boundary(xml: &[u8]) -> Result<(usize, usize, Decoder)> {
     let mut reader = NsReader::from_reader(xml);
     let origin = ReaderOrigin::of(xml);
     reader.config_mut().trim_text(false);
@@ -2053,7 +2053,7 @@ pub(super) fn shape_tree_boundary(xml: &[u8]) -> Result<(usize, usize)> {
                     && pml_namespace
                     && element.local_name().as_ref() == b"spTree"
                 {
-                    insertion = Some((start, depth));
+                    insertion = Some((start, depth, reader.decoder()));
                     tree_depth = None;
                 }
                 depth = depth

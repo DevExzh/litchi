@@ -71,12 +71,13 @@ impl TextBoxCache {
                 let next_id = super::next_shape_id(&scene, "text box")?;
                 let (conformance, media) =
                     media_parts::slide_conformance_usage(xml, media_parts::Limits::DEFAULT)?;
-                let (offset, depth) = super::xml::shape_tree_boundary(xml)?;
+                let (offset, depth, decoder) = super::xml::shape_tree_boundary(xml)?;
                 // The last indexed root ending at this boundary proves the
                 // fragment becomes a direct shape in the same scanner state as
                 // a fresh slide's shape tree. More complex owners use readback.
                 let incremental = key.is_some()
                     && depth == 3
+                    && decoder == quick_xml::Reader::from_reader(&[][..]).decoder()
                     && !litchi_ooxml_common::mce::mentions_namespace(xml)
                     && scene
                         .roots()
