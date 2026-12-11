@@ -162,10 +162,10 @@ impl Edit {
     fn set_outline_span(&mut self, start: u32, mark: u32, level: u8) -> Result<bool> {
         use crate::sprm_operations::SPRM_P_OUT_LVL;
         let grpprl = self.untracked_papx(mark)?;
+        let istd = papx_style(&grpprl)?;
         if table_property_pointer(&papx_body_sprms(&grpprl[2..])?)?.is_some() {
             return Err(Error::Refused(Refusal::FormattingDependency));
         }
-        let istd = papx_style(&grpprl)?;
         let sheet = self.editor.stylesheet().map_err(Error::Invalid)?;
         let mut direct = papx_body_without(&grpprl[2..], &[])?;
         let effective = ParagraphProperties::cascade_styles(
