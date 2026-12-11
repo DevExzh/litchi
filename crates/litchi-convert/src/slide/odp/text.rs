@@ -344,29 +344,10 @@ pub(super) fn read(parent: Node<'_, '_>, styles: &Styles<'_>) -> Result<TextBody
         }
         p.consumed();
         let name = p.attribute((TEXTNS, "style-name")).unwrap_or("");
-        let prop = |ns, key| styles.property("paragraph", name, "paragraph-properties", ns, key);
-        let mut para = Paragraph::default();
-        para.props.align = prop(FONS, "text-align").and_then(|v| match v {
-            "left" | "start" => Some(Align::Left),
-            "right" | "end" => Some(Align::Right),
-            "center" => Some(Align::Center),
-            "justify" => Some(Align::Justify),
-            _ => None,
-        });
-        para.props.margin_left = length(prop(FONS, "margin-left"));
-        para.props.indent = length(prop(FONS, "text-indent"));
-        let space = |s: Option<&str>| {
-            let v = s?;
-            if let Some(p) = v.strip_suffix('%') {
-                Some(Spacing::Percent((p.parse::<f64>().ok()? * 1000.) as u32))
-            } else {
-                Some(Spacing::Points((length(Some(v))? as f64 / 127.) as u32))
-            }
+        let mut para = Paragraph {
+            props: paragraph_props(styles, "paragraph", name),
+            ..Default::default()
         };
-        para.props.line_spacing = space(prop(FONS, "line-height"));
-        para.props.space_before = space(prop(FONS, "margin-top"));
-        para.props.space_after = space(prop(FONS, "margin-bottom"));
-        para.props.right_to_left = prop(STYLENS, "writing-mode").map(|s| s == "rl-tb");
         let lists: Vec<_> = p
             .ancestors()
             .take_while(|n| *n != parent)
@@ -391,74 +372,7 @@ pub(super) fn read(parent: Node<'_, '_>, styles: &Styles<'_>) -> Result<TextBody
                         == Some(lists.len())
                 })
             });
-            let level = level
-                .filter(|n| {
-                    n.has_tag_name((TEXTNS, "list-level-style-bullet"))
-                        || n.has_tag_name((TEXTNS, "list-level-style-number"))
-                })
-                .map(Node::consumed);
-            if let Some(props) = level.and_then(|n| child(n, STYLENS, "list-level-properties")) {
-                if let Some(align) = child(props, STYLENS, "list-level-label-alignment") {
-                    if para.props.margin_left.is_none() {
-                        para.props.margin_left = length(align.attribute((FONS, "margin-left")));
-                    }
-                    if para.props.indent.is_none() {
-                        para.props.indent = length(align.attribute((FONS, "text-indent")));
-                    }
-                } else {
-                    let start = length(props.attribute((TEXTNS, "space-before")));
-                    let width = length(props.attribute((TEXTNS, "min-label-width")));
-                    if start.is_some() || width.is_some() {
-                        para.props
-                            .margin_left
-                            .get_or_insert(start.unwrap_or(0).saturating_add(width.unwrap_or(0)));
-                        para.props
-                            .indent
-                            .get_or_insert(width.unwrap_or(0).saturating_neg());
-                    }
-                }
-            }
-            para.props.bullet = if let Some(n) =
-                level.filter(|n| n.has_tag_name((TEXTNS, "list-level-style-number")))
-            {
-                let scheme = match (
-                    n.attribute((STYLENS, "num-format")),
-                    n.attribute((STYLENS, "num-suffix")),
-                ) {
-                    (Some("I"), _) => Numbering::RomanUpperPeriod,
-                    (Some("i"), _) => Numbering::RomanLowerPeriod,
-                    (Some("A"), _) => Numbering::AlphaUpperPeriod,
-                    (Some("a"), Some(")")) => Numbering::AlphaLowerParenRight,
-                    (Some("a"), _) => Numbering::AlphaLowerPeriod,
-                    (_, Some(")")) => Numbering::ArabicParenRight,
-                    _ => Numbering::ArabicPeriod,
-                };
-                Bullet::Number {
-                    scheme,
-                    start_at: n
-                        .attribute((TEXTNS, "start-value"))
-                        .and_then(|v| v.parse().ok())
-                        .unwrap_or(1),
-                }
-            } else {
-                let bullet = level.and_then(|n| child(n, STYLENS, "text-properties"));
-                Bullet::Char {
-                    character: level
-                        .and_then(|n| n.attribute((TEXTNS, "bullet-char")))
-                        .and_then(|s| s.chars().next())
-                        .unwrap_or('•'),
-                    font: bullet
-                        .and_then(|p| {
-                            styles.font_family(
-                                p.attribute((STYLENS, "font-name")),
-                                p.attribute((FONS, "font-family")),
-                            )
-                        })
-                        .map(|f| f.trim_matches(['\'', '"']).to_owned()),
-                    size: None,
-                    color: bullet.and_then(|p| read::rgb(p.attribute((FONS, "color")))),
-                }
-            };
+            apply_level(&mut para.props, level, styles);
         }
         let inherited = parent
             .ancestors()
@@ -590,4 +504,154 @@ fn props(mut p: RunProps, styles: &Styles<'_>, family: &str, name: &str) -> RunP
         p.baseline = Some((v * 1000.) as i32);
     }
     p
+}
+
+fn paragraph_props(styles: &Styles<'_>, family: &str, name: &str) -> ParaProps {
+    let prop = |ns, key| styles.property(family, name, "paragraph-properties", ns, key);
+    let mut result = ParaProps::default();
+    result.align = prop(FONS, "text-align").and_then(|v| match v {
+        "left" | "start" => Some(Align::Left),
+        "right" | "end" => Some(Align::Right),
+        "center" => Some(Align::Center),
+        "justify" => Some(Align::Justify),
+        _ => None,
+    });
+    result.margin_left = length(prop(FONS, "margin-left"));
+    result.indent = length(prop(FONS, "text-indent"));
+    let space = |s: Option<&str>| {
+        let v = s?;
+        if let Some(p) = v.strip_suffix('%') {
+            Some(Spacing::Percent((p.parse::<f64>().ok()? * 1000.) as u32))
+        } else {
+            Some(Spacing::Points((length(Some(v))? as f64 / 127.) as u32))
+        }
+    };
+    result.line_spacing = space(prop(FONS, "line-height"));
+    result.space_before = space(prop(FONS, "margin-top"));
+    result.space_after = space(prop(FONS, "margin-bottom"));
+    result.right_to_left = prop(STYLENS, "writing-mode").map(|s| s == "rl-tb");
+
+    result
+}
+
+fn apply_level(para: &mut ParaProps, level: Option<Node<'_, '_>>, styles: &Styles<'_>) {
+    let level = level
+        .filter(|n| {
+            n.has_tag_name((TEXTNS, "list-level-style-bullet"))
+                || n.has_tag_name((TEXTNS, "list-level-style-number"))
+        })
+        .map(Node::consumed);
+    if let Some(props) = level.and_then(|n| child(n, STYLENS, "list-level-properties")) {
+        if let Some(align) = child(props, STYLENS, "list-level-label-alignment") {
+            if para.margin_left.is_none() {
+                para.margin_left = length(align.attribute((FONS, "margin-left")));
+            }
+            if para.indent.is_none() {
+                para.indent = length(align.attribute((FONS, "text-indent")));
+            }
+        } else {
+            let start = length(props.attribute((TEXTNS, "space-before")));
+            let width = length(props.attribute((TEXTNS, "min-label-width")));
+            if start.is_some() || width.is_some() {
+                para
+                    .margin_left
+                    .get_or_insert(start.unwrap_or(0).saturating_add(width.unwrap_or(0)));
+                para
+                    .indent
+                    .get_or_insert(width.unwrap_or(0).saturating_neg());
+            }
+        }
+    }
+    para.bullet =
+        if let Some(n) = level.filter(|n| n.has_tag_name((TEXTNS, "list-level-style-number"))) {
+            let scheme = match (
+                n.attribute((STYLENS, "num-format")),
+                n.attribute((STYLENS, "num-suffix")),
+            ) {
+                (Some("I"), _) => Numbering::RomanUpperPeriod,
+                (Some("i"), _) => Numbering::RomanLowerPeriod,
+                (Some("A"), _) => Numbering::AlphaUpperPeriod,
+                (Some("a"), Some(")")) => Numbering::AlphaLowerParenRight,
+                (Some("a"), _) => Numbering::AlphaLowerPeriod,
+                (_, Some(")")) => Numbering::ArabicParenRight,
+                _ => Numbering::ArabicPeriod,
+            };
+            Bullet::Number {
+                scheme,
+                start_at: n
+                    .attribute((TEXTNS, "start-value"))
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(1),
+            }
+        } else {
+            let bullet = level.and_then(|n| child(n, STYLENS, "text-properties"));
+            Bullet::Char {
+                character: level
+                    .and_then(|n| n.attribute((TEXTNS, "bullet-char")))
+                    .and_then(|s| s.chars().next())
+                    .unwrap_or('•'),
+                font: bullet
+                    .and_then(|p| {
+                        styles.font_family(
+                            p.attribute((STYLENS, "font-name")),
+                            p.attribute((FONS, "font-family")),
+                        )
+                    })
+                    .map(|f| f.trim_matches(['\'', '"']).to_owned()),
+                size: bullet
+                    .and_then(|p| p.attribute((FONS, "font-size")))
+                    .and_then(|s| s.strip_suffix('%'))
+                    .and_then(|v| v.parse::<u32>().ok())
+                    .and_then(|v| v.checked_mul(1000)),
+                color: bullet.and_then(|p| read::rgb(p.attribute((FONS, "color")))),
+            }
+        };
+}
+
+pub(super) fn master_text(master: Node<'_, '_>, styles: &Styles<'_>, role: &str) -> ListStyle {
+    let mut out = ListStyle::default();
+    let Some(name) = master
+        .children()
+        .find(|n| {
+            n.has_tag_name((DRAWNS, "frame"))
+                && n.raw.attribute((PRESENTATIONNS, "class")) == Some(role)
+        })
+        .and_then(|n| n.attribute((PRESENTATIONNS, "style-name")))
+    else {
+        return out;
+    };
+    let Some(first) = styles.get("presentation", name) else {
+        return out;
+    };
+    let list = child(first, TEXTNS, "list-style");
+    for level in 1..=if role == "title" { 1 } else { 9 } {
+        let next = name
+            .strip_suffix('1')
+            .map(|prefix| format!("{prefix}{level}"));
+        let named = next
+            .as_deref()
+            .filter(|n| styles.get("presentation", n).is_some());
+        let entry = list.and_then(|l| {
+            l.children().find(|n| {
+                n.raw
+                    .attribute((TEXTNS, "level"))
+                    .and_then(|v| v.parse::<usize>().ok())
+                    == Some(level)
+            })
+        });
+        if level > 1 && named.is_none() && entry.is_none() {
+            break;
+        }
+        let style = named.unwrap_or(name);
+        let mut para = paragraph_props(styles, "presentation", style);
+        if let Some(entry) = entry {
+            entry.attribute((TEXTNS, "level"));
+            apply_level(&mut para, Some(entry), styles);
+        }
+        out.levels.push((
+            para,
+            props(RunProps::default(), styles, "presentation", style),
+        ));
+    }
+    out
 }

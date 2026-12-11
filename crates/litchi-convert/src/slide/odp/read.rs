@@ -75,7 +75,18 @@ pub(in crate::slide) fn read(
             let background = reader.fill("drawing-page", style, "drawing-page-properties", loc)?;
             let shapes = reader.shapes(n, ShapeContainer::Master(i))?;
             let hf = header_footer(style, &styles);
+            let title_style = text::master_text(n, &styles, "title");
+            let body_style = text::master_text(n, &styles, "outline");
+            if target == FileFormat::Ppt
+                && (!title_style.levels.is_empty() || !body_style.levels.is_empty())
+            {
+                reader
+                    .rec
+                    .degraded(Category::MastersLayouts, loc, Reason::NotYetSupported)?;
+            }
             deck.masters.push(Master {
+                title_style,
+                body_style,
                 background,
                 shapes,
                 header_footer: hf,
