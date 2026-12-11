@@ -449,6 +449,7 @@
     ],
     "litchi-xlsb": [
       "litchi-core",
+      "litchi-crypto",
       "litchi-drawingml",
       "litchi-ooxml-common",
       "litchi-opc",
