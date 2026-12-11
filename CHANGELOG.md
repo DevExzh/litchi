@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- Generated-input fuzz targets exercise OPC packages, compound workbooks, OpenDocument spreadsheet grids, and RTF groups from open through publication.
 - Added fuzz coverage for Office editing and conversion, encrypted packages, spreadsheet formulas, OpenDocument round trips, iWork framing, and embedded equations.
 - Binary PowerPoint edits can resize the slide canvas, mirror shapes and pictures, and flip text placeholders vertically. PPT-to-PPTX conversion preserves the original embedded Microsoft Graph object and its picture preview when a plot cannot be written as a native chart.
 - DOCX section nodes expose page setup. Floating shapes, picture placement and crop, embedded OLE descriptors, and content-control type and lock are available through the unified API.
@@ -575,6 +576,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- PPTX publication preserves control characters in external hyperlink targets using URI percent escapes.
+- VBA projects can publish designer and name-map identifiers whose ASCII capitalization differs from the module directory.
 - DOC rejects subdocument character counts that exceed the supported position range.
 - Keynote media reads and edits accept small per-entry byte limits. Undo restores chart title framing and retains the preview count for chart axis edits.
 - Source-backed DOCX appends check XML publication limits at each item. A malformed later command preserves the first pending edit error.
