@@ -10,6 +10,7 @@ use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
 use quick_xml::reader::NsReader;
 use quick_xml::{Decoder, XmlVersion};
+use std::borrow::Cow;
 use std::collections::{HashMap, TryReserveError};
 use std::fmt;
 
@@ -250,13 +251,14 @@ impl ContentTypeMap {
     /// source manifest may be reused after a package edit; the caller can
     /// compare the source declaration to the current part directly.
     pub(crate) fn lookup(&self, pack_uri: &PackURI) -> Option<&ContentType> {
-        if let Some((_, content_type)) = self.overrides.get(&pack_uri.as_str().to_ascii_lowercase())
+        if let Some((_, content_type)) = self
+            .overrides
+            .get(lowercase_key(pack_uri.as_str()).as_ref())
         {
             return Some(content_type);
         }
 
-        let extension = pack_uri.ext().to_ascii_lowercase();
-        self.defaults.get(&extension)
+        self.defaults.get(lowercase_key(pack_uri.ext()).as_ref())
     }
 
     /// Return all explicit source overrides, including their original URI
@@ -275,7 +277,7 @@ impl ContentTypeMap {
     /// allowing a new override to supersede a default mapping.
     pub(crate) fn override_for(&self, pack_uri: &PackURI) -> Option<&ContentType> {
         self.overrides
-            .get(&pack_uri.as_str().to_ascii_lowercase())
+            .get(lowercase_key(pack_uri.as_str()).as_ref())
             .map(|(_, content_type)| content_type)
     }
 
@@ -550,6 +552,14 @@ fn admit_extension(
 
 /// Read a mapping's key and `ContentType`, returning the qualified names of
 /// any other non-namespace attributes for the caller to record.
+fn lowercase_key(key: &str) -> Cow<'_, str> {
+    if key.as_bytes().iter().any(u8::is_ascii_uppercase) {
+        Cow::Owned(key.to_ascii_lowercase())
+    } else {
+        Cow::Borrowed(key)
+    }
+}
+
 fn required_attributes(
     element: &BytesStart<'_>,
     decoder: Decoder,
