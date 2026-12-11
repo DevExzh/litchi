@@ -571,6 +571,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- ODS conversion preserves OpenFormula rounding direction and sign errors, keeps repeated row properties compact in XLSX and reports overlapping merges. Repeated ODS comments and links and ODP table text now respect the document expansion limit.
+- ODP to PPTX conversion plays fade, wipe and split animations and reports effects it can only approximate.
 - Source-backed DOCX appends check XML publication limits at each item. A malformed later command preserves the first pending edit error.
 - RTF pictures decode mixed-case hexadecimal payloads in chunks, including byte pairs split across whitespace and token boundaries.
 
