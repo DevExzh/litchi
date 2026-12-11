@@ -578,7 +578,7 @@ fn cfvo_formulas_resolve_workbook_and_relative_cell_references() {
     let out = litchi_convert::sheet::xls_to_xlsx(&book, &Options::new()).unwrap();
     let opc = out.output.into_plain_opc();
     let xml = xml(&opc, "/xl/worksheets/sheet2.xml");
-    for value in ["D4", "'Sheet1'!$B$2"] {
+    for value in ["D4", "Sheet1!$B$2"] {
         assert!(
             xml.contains(&format!("<cfvo type=\"formula\" val=\"{value}\"/>")),
             "{value}"

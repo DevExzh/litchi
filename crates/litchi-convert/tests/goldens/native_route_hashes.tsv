@@ -71,7 +71,7 @@ xls	xlsb	excel-revisions	6499	23b447995c59f6ed
 xls	xlsb	excel-values-formulas-chart	8501	1e5366724721ec86
 xls	xlsb	excel-visual-analytics	8075	5c4e6f0419387dc8
 xls	xlsx	excel-chart-families	63829	6a98db238743e26a
-xls	xlsx	excel-conditional-drawings	7678	ff77cb6626074dfd
+xls	xlsx	excel-conditional-drawings	7853	004bb14df36579f4
 xls	xlsx	excel-connections	5746	2cd6466e8a125281
 xls	xlsx	excel-date1904-breaks	5700	c45540d3c84196ce
 xls	xlsx	excel-encrypted	error	cannot read the Xls source
@@ -119,13 +119,13 @@ xlsb	xlsx	excel-revisions	4149	62bd083e13b699e8
 xlsb	xlsx	excel-values-formulas-chart	5853	4dc62380c53df862
 xlsb	xlsx	excel-visual-analytics	5516	8dd379bfea2859b2
 xlsx	xls	excel-chart-families	18432	2b68e80c003c02a9
-xlsx	xls	excel-conditional-drawings	5632	e6cf03416acfab51
+xlsx	xls	excel-conditional-drawings	5632	1f5e4219c3befdb9
 xlsx	xls	excel-connections	5120	ae4c1c15bd89d0cd
 xlsx	xls	excel-date1904-breaks	5632	c16f3d0c8efbf35b
 xlsx	xls	excel-encrypted	error	the source is encrypted and requires a password or decryption support
 xlsx	xls	excel-form-controls	4608	b8d4a8e384008ce5
 xlsx	xls	excel-formula-owners	11776	cea0c0073268562f
-xlsx	xls	excel-interaction-print	10752	fd0b0c6b67f979f7
+xlsx	xls	excel-interaction-print	10752	1c1035da60143a6e
 xlsx	xls	excel-links-objects	5120	5400a9a306214c1d
 xlsx	xls	excel-metadata	7680	a0e4a34c21bc51db
 xlsx	xls	excel-pivot-controls	7168	7d91eaa2c1507983

@@ -1017,14 +1017,24 @@ impl<'a> Writer<'a> {
 
     /// Encodes a validation or conditional-format formula, which carries no
     /// trailing array data.
-    fn encode_plain(&mut self, formula: &Expr, root: Root) -> Result<Vec<u8>, EncodeError> {
-        formula_expr::encode(formula, root, &mut self.links).and_then(|encoded| {
-            if encoded.extra.is_empty() {
-                Ok(encoded.rgce)
-            } else {
-                Err(EncodeError::Reference)
-            }
-        })
+    fn encode_plain(
+        &mut self,
+        formula: &Expr,
+        root: Root,
+        ranges: &[Range],
+    ) -> Result<Vec<u8>, EncodeError> {
+        let origin = ranges
+            .first()
+            .map(|range| (range.first_row, range.first_column));
+        formula_expr::encode_with_origin(formula, root, &mut self.links, origin).and_then(
+            |encoded| {
+                if encoded.extra.is_empty() {
+                    Ok(encoded.rgce)
+                } else {
+                    Err(EncodeError::Reference)
+                }
+            },
+        )
     }
 
     /// Encodes the validations and conditional formats of every sheet.
@@ -1049,7 +1059,7 @@ impl<'a> Writer<'a> {
                         formula_expr::encode(&Expr::Text(joined), Root::Cell, &mut self.links)
                             .map(|encoded| encoded.rgce)
                     },
-                    Some(formula) => self.encode_plain(formula, root),
+                    Some(formula) => self.encode_plain(formula, root, &validation.ranges),
                 };
                 let formulas = encode(&validation.formula1)
                     .and_then(|first| encode(&validation.formula2).map(|second| (first, second)));
@@ -1083,11 +1093,11 @@ impl<'a> Writer<'a> {
                     FormatRule::CellIs { operator, formulas } => {
                         let first = formulas
                             .first()
-                            .map(|formula| self.encode_plain(formula, Root::Cell))
+                            .map(|formula| self.encode_plain(formula, Root::Cell, &format.ranges))
                             .transpose();
                         let second = formulas
                             .get(1)
-                            .map(|formula| self.encode_plain(formula, Root::Cell))
+                            .map(|formula| self.encode_plain(formula, Root::Cell, &format.ranges))
                             .transpose();
                         match (first, second) {
                             (Ok(first), Ok(second)) => Some(feature::FormatRule::CellIs {
@@ -1098,7 +1108,7 @@ impl<'a> Writer<'a> {
                         }
                     },
                     FormatRule::Expression(formula) => self
-                        .encode_plain(formula, Root::Cell)
+                        .encode_plain(formula, Root::Cell, &format.ranges)
                         .ok()
                         .map(feature::FormatRule::Expression),
                     FormatRule::Top { top, percent, rank } => Some(feature::FormatRule::TopN {

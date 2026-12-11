@@ -137,20 +137,26 @@ pub(crate) fn read(
         let mut has_chart = chart_sheet;
         let mut anchors = Vec::new();
         let mut objects = Vec::new();
+        let worksheet = tab
+            .parsed_worksheet_index()
+            .and_then(|i| reader.xls_worksheet(i).ok());
+        let mut formats = worksheet
+            .filter(|_| target == FileFormat::Xlsx)
+            .map(|ws| ws.visual_rules_with_context(reader, &context))
+            .unwrap_or_default();
+        let mut features = litchi_xls::sheet_features::Features::default();
         if let Some(reader_view) = &features_reader
-            && let Some(ws) = tab
-                .parsed_worksheet_index()
-                .and_then(|i| reader.xls_worksheet(i).ok())
+            && worksheet.is_some()
             && let Ok(records) = reader_view.worksheet(index)
         {
             has_chart |= records.has_chart();
             let selection = if target == FileFormat::Xlsx {
-                F::NOTES | F::HYPERLINKS | F::VALIDATIONS | F::AUTO_FILTER | F::PAGE_BREAKS
+                F::NOTES | F::HYPERLINKS | F::AUTO_FILTER | F::PAGE_BREAKS
             } else {
                 F::ALL
             };
-            let mut features = records.features(selection).unwrap_or_default();
-            let formats = if target == FileFormat::Xlsx {
+            features = records.features(selection).unwrap_or_default();
+            if target == FileFormat::Xlsx {
                 let mut drawing = records.drawing_content();
                 anchors = std::mem::take(&mut drawing.chart_anchors);
                 objects = super::drawings::add(
@@ -162,7 +168,6 @@ pub(crate) fn read(
                     digit,
                     recorder,
                 )?;
-                ws.visual_rules(reader)
             } else {
                 if !features.drawings.is_empty() {
                     recorder.dropped(
@@ -171,15 +176,15 @@ pub(crate) fn read(
                         Reason::NotYetSupported,
                     )?;
                 }
-                std::mem::take(&mut features.formats)
+                formats = std::mem::take(&mut features.formats)
                     .into_iter()
                     .map(|f| (f, Default::default()))
-                    .collect()
-            };
-            read_features(
-                features, formats, target, index, sheet, &mut parts, recorder,
-            )?;
+                    .collect();
+            }
         }
+        read_features(
+            features, formats, target, index, sheet, &mut parts, recorder,
+        )?;
         if has_chart {
             if target == FileFormat::Xlsx {
                 let charts =
@@ -958,6 +963,9 @@ fn read_sheet(
     strings: &mut Vec<RichText>,
     recorder: &mut Recorder<'_>,
 ) -> Result<()> {
+    if target == FileFormat::Xlsx {
+        read_validations(worksheet, context, sheet_index, sheet, recorder)?;
+    }
     for cell in worksheet.stored_cells() {
         let (row, column) = (cell.row(), cell.column());
         let mut value = match cell.value() {
@@ -1352,6 +1360,101 @@ fn rendered(text: Option<&str>) -> Option<crate::sheet::formula::Expr> {
         .map(text::clean_rendered)
 }
 
+/// Decode both DV operands at the first range's top-left cell. A missing
+/// source operand and an operand the target cannot represent are distinct.
+fn read_validations(
+    worksheet: &litchi_xls::Worksheet,
+    context: &Context,
+    sheet_index: usize,
+    sheet: &mut Sheet,
+    recorder: &mut Recorder<'_>,
+) -> Result<()> {
+    use crate::sheet::model::{CompareOp, DvKind, Validation};
+    use litchi_xls::{
+        DataValidationErrorStyle as S, DataValidationKind as K, DataValidationOperator as O,
+    };
+    for rule in worksheet.data_validations() {
+        let ranges: Vec<_> = rule
+            .ranges()
+            .iter()
+            .map(|range| {
+                Range::new(
+                    range.first_row().into(),
+                    range.first_column().into(),
+                    range.last_row().into(),
+                    range.last_column().into(),
+                )
+            })
+            .collect();
+        let origin = ranges
+            .first()
+            .map_or((0, 0), |range| (range.first_row, range.first_column));
+        let decode = |formula: &litchi_xls::DataValidationFormula| {
+            biff8::decode_rule(formula.tokens(), origin, context)
+        };
+        let (Ok(mut formula1), Ok(formula2)) = (
+            rule.formula1().map(decode).transpose(),
+            rule.formula2().map(decode).transpose(),
+        ) else {
+            recorder.dropped(
+                Category::DataValidation,
+                Location::Sheet { sheet: sheet_index },
+                Reason::FormulaNotTranslatable,
+            )?;
+            continue;
+        };
+        if rule.explicit_list()
+            && let Some(crate::sheet::formula::Expr::Text(list)) = &mut formula1
+        {
+            *list = list.replace('\0', ",");
+        }
+        let message = |value: Option<&str>| {
+            value
+                .filter(|value| !value.is_empty() && *value != "\0")
+                .map(str::to_owned)
+        };
+        sheet.validations.push(Validation {
+            ranges,
+            kind: match rule.kind() {
+                K::Any => DvKind::Any,
+                K::Whole => DvKind::Whole,
+                K::Decimal => DvKind::Decimal,
+                K::List => DvKind::List,
+                K::Date => DvKind::Date,
+                K::Time => DvKind::Time,
+                K::TextLength => DvKind::TextLength,
+                K::Custom => DvKind::Custom,
+            },
+            operator: match rule.operator() {
+                O::Between => CompareOp::Between,
+                O::NotBetween => CompareOp::NotBetween,
+                O::Equal => CompareOp::Equal,
+                O::NotEqual => CompareOp::NotEqual,
+                O::GreaterThan => CompareOp::Greater,
+                O::LessThan => CompareOp::Less,
+                O::GreaterOrEqual => CompareOp::GreaterOrEqual,
+                O::LessOrEqual => CompareOp::LessOrEqual,
+            },
+            error_style: match rule.error_style() {
+                S::Stop => 0,
+                S::Warning => 1,
+                S::Information => 2,
+            },
+            allow_blank: rule.allow_blank(),
+            show_dropdown: !rule.suppress_dropdown(),
+            show_input: rule.show_input_message(),
+            show_error: rule.show_error_message(),
+            prompt_title: message(rule.prompt_title()),
+            prompt: message(rule.prompt()),
+            error_title: message(rule.error_title()),
+            error: message(rule.error()),
+            formula1,
+            formula2,
+        });
+    }
+    Ok(())
+}
+
 /// The notes, hyperlinks, data validations, conditional formats, filter
 /// and page breaks of one sheet.
 fn read_features(
@@ -1427,20 +1530,36 @@ fn read_features(
     }
     for (format, details) in formats {
         let Some(rule) = format.rule else {
+            let reason = if target == FileFormat::Xlsx {
+                Reason::FormulaNotTranslatable
+            } else {
+                Reason::UnreadableSource
+            };
+            recorder.dropped(Category::ConditionalFormatting, location, reason)?;
+            continue;
+        };
+        let Some(formulas) = rule
+            .formulas
+            .iter()
+            .map(|formula| rendered(Some(formula)))
+            .collect::<Option<Vec<_>>>()
+        else {
             recorder.dropped(
                 Category::ConditionalFormatting,
                 location,
-                Reason::UnreadableSource,
+                Reason::FormulaNotTranslatable,
             )?;
             continue;
         };
-        let formulas: Vec<_> = rule
-            .formulas
-            .iter()
-            .filter_map(|text| rendered(Some(text)))
-            .collect();
         let model = match rule.rule_type {
-            RuleType::CellIs if formulas.len() == rule.formulas.len() && !formulas.is_empty() => {
+            RuleType::CellIs
+                if formulas.len()
+                    == if matches!(rule.operator, Some(1 | 2)) {
+                        2
+                    } else {
+                        1
+                    } =>
+            {
                 CfRule::CellIs {
                     operator: CompareOp::from_code(rule.operator.unwrap_or(1).saturating_sub(1)),
                     formulas,
@@ -1453,7 +1572,7 @@ fn read_features(
                     .unwrap_or(crate::sheet::formula::Expr::Missing),
             ),
             RuleType::ColorScale | RuleType::DataBar | RuleType::IconSet
-                if target == FileFormat::Xlsx =>
+                if target == FileFormat::Xlsx && formulas.is_empty() =>
             {
                 let visual = match super::visual::rule(&rule, &details) {
                     Ok(visual) => visual,
@@ -1471,7 +1590,7 @@ fn read_features(
                 );
                 continue;
             },
-            RuleType::TopN => CfRule::Top {
+            RuleType::TopN if formulas.is_empty() => CfRule::Top {
                 top: !rule.bottom,
                 percent: rule.percent,
                 rank: rule.parameter,

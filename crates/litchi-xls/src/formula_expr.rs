@@ -106,6 +106,27 @@ pub fn decode(
     origin: (u32, u32),
     context: &dyn DecodeContext,
 ) -> Result<Expr, DecodeError> {
+    decode_with_origin(rgce, extra, origin, context, false)
+}
+
+/// Decode a conditional-format or validation operand relative to the top-left
+/// of its first range. In these records Excel producers can store offsets in
+/// ordinary reference tokens as well as in PtgRefN and PtgAreaN.
+pub fn decode_rule(
+    rgce: &[u8],
+    origin: (u32, u32),
+    context: &dyn DecodeContext,
+) -> Result<Expr, DecodeError> {
+    decode_with_origin(rgce, &[], origin, context, true)
+}
+
+fn decode_with_origin(
+    rgce: &[u8],
+    extra: &[u8],
+    origin: (u32, u32),
+    context: &dyn DecodeContext,
+    rule_offsets: bool,
+) -> Result<Expr, DecodeError> {
     if rgce.len() == 5 && rgce[0] == 0x01 {
         return Err(DecodeError::Exp(
             u16::from_le_bytes([rgce[1], rgce[2]]),
@@ -123,6 +144,7 @@ pub fn decode(
         stack: Vec::new(),
         origin,
         context: Some(context),
+        rule_offsets,
     };
     decoder.run()
 }
@@ -140,6 +162,7 @@ pub(crate) fn decode_pivot(tokens: &[u8], names: &[Option<&str>]) -> Result<Expr
         stack: Vec::new(),
         origin: (0, 0),
         context: None,
+        rule_offsets: false,
     };
     let mut depths = Vec::new();
     while decoder.position < tokens.len() {
@@ -209,6 +232,7 @@ struct Decoder<'a> {
     stack: Vec<Expr>,
     origin: (u32, u32),
     context: Option<&'a dyn DecodeContext>,
+    rule_offsets: bool,
 }
 
 const STACK_LIMIT: usize = 4096;
@@ -411,7 +435,7 @@ impl Decoder<'_> {
         let row_relative = column & 0x8000 != 0;
         let column_relative = column & 0x4000 != 0;
         let raw_column = column & 0x00FF;
-        let (row, column) = if relative_origin {
+        let (row, column) = if relative_origin || self.rule_offsets {
             let row = if row_relative {
                 (self.origin.0 as i64 + i64::from(i16::from_le_bytes(row.to_le_bytes())))
                     .rem_euclid(i64::from(MAX_ROW) + 1)
@@ -763,6 +787,15 @@ pub fn encode(
     root: Root,
     context: &mut dyn EncodeContext,
 ) -> Result<Encoded, EncodeError> {
+    encode_with_origin(expr, root, context, None)
+}
+
+pub(crate) fn encode_with_origin(
+    expr: &Expr,
+    root: Root,
+    context: &mut dyn EncodeContext,
+    rule_origin: Option<(u32, u32)>,
+) -> Result<Encoded, EncodeError> {
     let depth = expr.call_depth();
     if depth > MAX_NESTING {
         return Err(EncodeError::Limit {
@@ -782,6 +815,7 @@ pub fn encode(
     let mut encoder = Encoder {
         out: Encoded::default(),
         context,
+        rule_origin,
     };
     let volatile = is_volatile(expr);
     if volatile {
@@ -819,6 +853,7 @@ fn is_volatile(expr: &Expr) -> bool {
 }
 
 struct Encoder<'a> {
+    rule_origin: Option<(u32, u32)>,
     out: Encoded,
     context: &'a mut dyn EncodeContext,
 }
@@ -860,6 +895,52 @@ fn check_cell(cell: CellRef) -> Result<(), EncodeError> {
         });
     }
     Ok(())
+}
+
+/// Encode a checked reference or area using the supplied operand class
+/// and (for worksheet rules) the first range's origin.
+pub(crate) fn push_reference(
+    out: &mut Vec<u8>,
+    first: CellRef,
+    last: Option<CellRef>,
+    bits: u8,
+    three_d: Option<u16>,
+    origin: Option<(u32, u32)>,
+) {
+    // Store rule-relative axes as offsets from the first range. Use the
+    // explicit N token for a local reference with any relative axis.
+    let relative = |cell: CellRef| !cell.row_absolute || !cell.column_absolute;
+    let offset_token =
+        origin.is_some() && three_d.is_none() && (relative(first) || last.is_some_and(relative));
+    let offset = |mut cell: CellRef| {
+        if let Some((row, column)) = origin {
+            if !cell.row_absolute {
+                cell.row = cell.row.wrapping_sub(row) & MAX_ROW;
+            }
+            if !cell.column_absolute {
+                cell.column = cell.column.wrapping_sub(column) & MAX_COLUMN;
+            }
+        }
+        cell
+    };
+    let first = offset(first);
+    let last = last.map(offset);
+    let opcode = match (three_d.is_some(), last.is_some()) {
+        (false, false) if offset_token => 0x0C,
+        (false, true) if offset_token => 0x0D,
+        (false, false) => 0x04,
+        (false, true) => 0x05,
+        (true, false) => 0x1A,
+        (true, true) => 0x1B,
+    };
+    out.push(opcode | bits);
+    if let Some(ixti) = three_d {
+        out.extend_from_slice(&ixti.to_le_bytes());
+    }
+    match last {
+        None => push_cell_fields(out, [first.row, 0], &[first]),
+        Some(last) => push_cell_fields(out, [first.row, last.row], &[first, last]),
+    }
 }
 
 fn push_cell_fields(out: &mut Vec<u8>, rows: [u32; 2], cells: &[CellRef]) {
@@ -1050,22 +1131,14 @@ impl Encoder<'_> {
         if let Some(last) = last {
             check_cell(last)?;
         }
-        let opcode = match (three_d.is_some(), last.is_some()) {
-            (false, false) => 0x04,
-            (false, true) => 0x05,
-            (true, false) => 0x1A,
-            (true, true) => 0x1B,
-        };
-        self.push(opcode | bits);
-        if let Some(ixti) = three_d {
-            self.out.rgce.extend_from_slice(&ixti.to_le_bytes());
-        }
-        match last {
-            None => push_cell_fields(&mut self.out.rgce, [first.row, 0], &[first]),
-            Some(last) => {
-                push_cell_fields(&mut self.out.rgce, [first.row, last.row], &[first, last])
-            },
-        }
+        push_reference(
+            &mut self.out.rgce,
+            first,
+            last,
+            bits,
+            three_d,
+            self.rule_origin,
+        );
         Ok(())
     }
 
@@ -1646,6 +1719,17 @@ mod tests {
             encode(&text::parse("#SPILL!").unwrap(), Root::Cell, &mut book),
             Err(EncodeError::Reference)
         );
+    }
+
+    #[test]
+    fn conditional_rule_uses_the_first_range_origin_only_for_relative_axes() {
+        let mut book = Book::default();
+        for ptg in [0x44, 0x4c] {
+            let expr = decode_rule(&[ptg, 1, 0, 2, 0x80], (1, 4), &book).unwrap();
+            assert_eq!(text::print(&expr), "$C3");
+            let encoded = encode_with_origin(&expr, Root::Cell, &mut book, Some((1, 4))).unwrap();
+            assert_eq!(encoded.rgce, [0x4c, 1, 0, 2, 0x80]);
+        }
     }
 
     #[test]
