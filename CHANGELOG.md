@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- Binary Word sections support editing page-number starts and formats, reading direction, right-side gutters and column separators. Word conversion preserves section pagination, hyperlink bases and custom timestamps, and reports unsupported custom properties.
 - DOCX section nodes expose page setup. Floating shapes, picture placement and crop, embedded OLE descriptors, and content-control type and lock are available through the unified API.
 - DOCX revision nodes expose IDs and can accept or reject main-story text, paragraph marks, rows, cells, numbering with recoverable history, previous formatting and paired inline moves. Review works with Track Changes enabled and honors enforced document protection.
 - DOCX edits support paragraph borders and shading, content-control locks, text in empty paragraphs, and individual runs in smart tags, insertions and custom XML.
@@ -307,6 +308,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- DOC readers decode single text pieces directly, build compact character-position indexes on demand and share repeated paragraph formatting.
 - The `u32` values of the public `litchi_ppt::writer::spec::SlideLayoutType` enum now match [MS-PPT].
   `Blank` changed from `0x0D` to `0x10`, `VerticalTitleBody` from `0x10` to `0x11`,
   `VerticalTwoRows` from `0x11` to `0x12`, and `TwoColumnsRow` from `0x0C` to `0x0D`.
