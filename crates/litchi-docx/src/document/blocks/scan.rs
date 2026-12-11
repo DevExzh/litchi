@@ -582,6 +582,9 @@ pub(super) fn validate_element(reader: &NsReader<&[u8]>, element: &BytesStart<'_
     ) {
         return Err(Error::Xml("undeclared block element prefix".into()));
     }
+    if element.attributes_raw().is_empty() {
+        return Ok(());
+    }
     for attribute in element.checked_attributes() {
         let attribute = attribute.map_err(|_| Error::Xml("malformed block attribute".into()))?;
         if attribute.value.len() > 1024 * 1024 {
@@ -607,7 +610,14 @@ pub(super) fn validate_element(reader: &NsReader<&[u8]>, element: &BytesStart<'_
 }
 
 pub(super) fn validate_text(text: &str) -> Result<()> {
-    if text.chars().any(|c| !matches!(c, '\u{9}' | '\u{A}' | '\u{D}' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}')) {
+    // A str already excludes surrogates and invalid UTF-8. Above ASCII,
+    // only U+FFFE and U+FFFF fall outside the XML 1.0 Char production.
+    let bytes = text.as_bytes();
+    let invalid_control = bytes.iter().copied().min().is_some_and(|byte| byte < b' ')
+        && bytes
+            .iter()
+            .any(|&byte| byte < b' ' && !matches!(byte, b'\t' | b'\n' | b'\r'));
+    if invalid_control || (bytes.contains(&0xef) && text.contains(['\u{fffe}', '\u{ffff}'])) {
         return Err(Error::Xml("invalid XML character in block text".into()));
     }
     Ok(())

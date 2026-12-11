@@ -219,7 +219,7 @@ where
                     || paragraph_candidate(local)
             },
             Event::Empty(_) => is_word_special_character_name(local) || paragraph_candidate(local),
-            Event::End(_) => text_depth == Some(depth) && local == b"t",
+            Event::End(_) => false,
             _ => false,
         };
         let namespace = resolves.then(|| tracker.resolve_prefix_bytes(prefix));
@@ -329,7 +329,8 @@ where
                 }
             },
             Event::Text(text) if text_depth.is_some() => {
-                append_xml_text_chunks(text.as_ref(), &mut append)?;
+                // The reader delivers references as GeneralRef events.
+                append_xml_text_chunks_without_entities(text.as_ref(), &mut append)?;
             },
             Event::CData(text) if text_depth.is_some() => {
                 append_xml_text_chunks_without_entities(text.as_ref(), &mut append)?;
@@ -344,11 +345,9 @@ where
                 if tabs_depth == Some(depth) {
                     tabs_depth = None;
                 }
-                if text_depth == Some(depth)
-                    && namespace.as_ref().is_some_and(|namespace| {
-                        is_fragment_word_local_name(namespace, local, b"t", &fragment_prefix)
-                    })
-                {
+                // The reader checks end names. At this depth it is closing
+                // exactly the text element that set text_depth.
+                if text_depth == Some(depth) {
                     text_depth = None;
                 }
                 // The end tag at the open paragraph's depth closes it.
@@ -427,6 +426,7 @@ fn decode_word_xml_reference(reference: &quick_xml::events::BytesRef<'_>) -> Res
     decode_xml_reference(reference).map_err(Error::from)
 }
 
+#[cfg(test)]
 fn append_xml_text_chunks<F, E>(raw: &[u8], append: &mut F) -> std::result::Result<(), E>
 where
     F: FnMut(&str) -> std::result::Result<(), E>,
@@ -477,6 +477,9 @@ where
     F: FnMut(&str) -> std::result::Result<(), E>,
     E: From<Error>,
 {
+    if !raw.contains(&b'\r') && !raw.contains(&b'\n') {
+        return append_utf8_chunks(raw, append);
+    }
     let mut cursor = 0usize;
     let mut plain_start = 0usize;
     while cursor < raw.len() {
