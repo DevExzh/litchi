@@ -17,6 +17,7 @@ use crate::parsers::RecordParser;
 use crate::persist::PersistMapping;
 use crate::records::Record;
 use crate::routing_slip::Slip;
+use crate::scoped::Lazy;
 use crate::slide::{ParsedComment, Slide, SlideDirectory, SlideFactory};
 use crate::sound_collection::Collection;
 use crate::view_info::SlideViewInformation;
@@ -27,7 +28,7 @@ use litchi_odraw::image::{File as ImageFile, Id as ImageId, Store as ImageStore}
 use std::borrow::Cow;
 #[cfg(feature = "vba-inspection")]
 use std::io::Cursor;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 #[cfg(feature = "encryption")]
 use crate::encryption::EncryptionProfile;
@@ -44,7 +45,7 @@ pub(super) struct LazyPictures {
     limits: SourceLimits,
     #[cfg(feature = "encryption")]
     crypto: Option<litchi_crypto::rc4::Context>,
-    cache: OnceLock<Vec<u8>>,
+    cache: Lazy<Vec<u8>>,
 }
 
 impl LazyPictures {
@@ -62,7 +63,7 @@ impl LazyPictures {
             limits,
             #[cfg(feature = "encryption")]
             crypto,
-            cache: OnceLock::new(),
+            cache: Lazy::new(),
         }
     }
 
@@ -70,7 +71,7 @@ impl LazyPictures {
         // This check is intentionally before the cache branch: a stale source
         // must not make a previously successful payload appear current.
         self.shared.source_version()?;
-        if self.cache.get().is_none() {
+        let data = self.cache.get_or_try_init(|| -> Result<Vec<u8>> {
             if self.length > self.limits.max_input_bytes {
                 return Err(Error::Limit {
                     kind: crate::SourceLimitKind::EntryBytes,
@@ -105,12 +106,11 @@ impl LazyPictures {
             // Check again after the potentially expensive decode/decrypt and
             // before publishing the cache entry.
             self.shared.source_version()?;
-            let _ = self.cache.set(data);
-        }
-        self.cache
-            .get()
-            .map(Vec::as_slice)
-            .ok_or_else(|| Error::Corrupted("Pictures cache was not published".to_string()))
+            Ok(data)
+        })?;
+        // A caller that waited for the loader must also see a later source change.
+        self.shared.source_version()?;
+        Ok(data)
     }
 }
 
