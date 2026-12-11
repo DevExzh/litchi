@@ -168,90 +168,45 @@ where
             tracker.pop();
             pending_pop = false;
         }
-        let event = reader
-            .read_event()
+        let next = reader.read_event();
+        let event = next
+            .as_ref()
             .map_err(|error| E::from(Error::Xml(error.to_string())))?;
-        // The push for a `Start`/`Empty` runs before the event is
-        // classified, so a namespace error preempts the event exactly where
-        // `read_resolved_event` returned `Err`. A push error is a real
-        // `NamespaceError`, whose `Display` is what
-        // `quick_xml::Error::Namespace` forwards to, so the `Error::Xml`
-        // message is byte-identical to the historical failure.
-        let (prefix, local) = match &event {
-            Event::Start(element) => {
+        match event {
+            Event::Start(element) | Event::Empty(element) => {
+                // As in NsReader, declarations take effect before resolving
+                // this element. The end of an empty element pops on the next read.
                 tracker
                     .push(element)
                     .map_err(|error| E::from(Error::Xml(error.to_string())))?;
-                split_qualified_name(element.name().into_inner())
-            },
-            Event::Empty(element) => {
-                tracker
-                    .push(element)
-                    .map_err(|error| E::from(Error::Xml(error.to_string())))?;
-                // The scope an `Empty` element opens closes immediately:
-                // defer its pop to the top of the next iteration.
-                pending_pop = true;
-                split_qualified_name(element.name().into_inner())
-            },
-            Event::End(element) => {
-                pending_pop = true;
-                split_qualified_name(element.name().into_inner())
-            },
-            _ => (None, &[][..]),
-        };
-
-        // `resolve_event` maps `Start`/`Empty`/`End` to
-        // `resolve(name, use_default = true)`; the `End` name resolves in its
-        // own scope because the pop is deferred to the next read. A name is
-        // resolved when a verdict below reads its namespace: the fragment
-        // prefix, until it is known, reads every start tag's; the `w:t`
-        // match reads it only for the local name `t`, and the special
-        // characters only for their five local names.
-        // With `PARAGRAPHS`, a `w:p` start or empty element outside an open
-        // paragraph is resolved as well.
-        let paragraph_candidate =
-            |local: &[u8]| PARAGRAPHS && local == b"p" && paragraph_depth == 0;
-        let resolves = match &event {
-            Event::Start(_) => {
-                (!ROOT_ONLY || !saw_root) && fragment_prefix.is_none()
-                    || matches!(local, b"t" | b"tabs")
-                    || is_word_special_character_name(local)
-                    || paragraph_candidate(local)
-            },
-            Event::Empty(_) => is_word_special_character_name(local) || paragraph_candidate(local),
-            Event::End(_) => false,
-            _ => false,
-        };
-        let namespace = resolves.then(|| tracker.resolve_prefix_bytes(prefix));
-
-        if (!ROOT_ONLY || !saw_root)
-            && fragment_prefix.is_none()
-            && matches!(event, Event::Start(_))
-            && !matches!(namespace, Some(ResolveResult::Bound(_)))
-        {
-            fragment_prefix = Some(match prefix {
-                Some(prefix) => Some(checked_text_vec_clone(
-                    prefix,
-                    "Word text namespace prefix",
-                )?),
-                None => None,
-            });
-        }
-
-        if matches!(event, Event::Start(_) | Event::Empty(_)) {
-            saw_root = true;
-        }
-
-        // Whether this start or empty element begins a top-level Word
-        // paragraph; always false without `PARAGRAPHS`.
-        let paragraph_starts = || {
-            paragraph_candidate(local)
-                && namespace.as_ref().is_some_and(|namespace| {
-                    is_fragment_word_local_name(namespace, local, b"p", &fragment_prefix)
-                })
-        };
-        match &event {
-            Event::Start(_) => {
+                let empty = matches!(event, Event::Empty(_));
+                pending_pop = empty;
+                let (prefix, local) = split_qualified_name(element.name().into_inner());
+                let paragraph = PARAGRAPHS && paragraph_depth == 0 && local == b"p";
+                let character = word_control_character(local);
+                let discover_prefix =
+                    !empty && (!ROOT_ONLY || !saw_root) && fragment_prefix.is_none();
+                let reads_word = paragraph
+                    || (character.is_some() && tabs_depth.is_none())
+                    || (!empty && matches!(local, b"t" | b"tabs"));
+                let is_word = if discover_prefix || reads_word {
+                    let namespace = tracker.resolve_prefix_bytes(prefix);
+                    if discover_prefix && !matches!(namespace, ResolveResult::Bound(_)) {
+                        fragment_prefix = Some(
+                            prefix
+                                .map(|bytes| {
+                                    checked_text_vec_clone(bytes, "Word text namespace prefix")
+                                })
+                                .transpose()
+                                .map_err(E::from)?,
+                        );
+                    }
+                    reads_word
+                        && is_fragment_word_local_name(&namespace, local, local, &fragment_prefix)
+                } else {
+                    false
+                };
+                saw_root = true;
                 nodes = nodes.checked_add(1).ok_or_else(|| {
                     E::from(Error::InvalidFormat(
                         "Word XML element counter overflow".to_string(),
@@ -262,67 +217,36 @@ where
                         "Word XML exceeds {MAX_TEXT_SCAN_NODES} elements"
                     ))));
                 }
-                depth = depth.checked_add(1).ok_or_else(|| {
-                    E::from(Error::InvalidFormat(
-                        "Word XML nesting is too deep".to_string(),
-                    ))
-                })?;
-                if depth > MAX_TEXT_SCAN_DEPTH {
-                    return Err(E::from(Error::InvalidFormat(format!(
-                        "Word XML nesting exceeds the {MAX_TEXT_SCAN_DEPTH} depth limit"
-                    ))));
+                if !empty {
+                    depth = depth.checked_add(1).ok_or_else(|| {
+                        E::from(Error::InvalidFormat(
+                            "Word XML nesting is too deep".to_string(),
+                        ))
+                    })?;
+                    if depth > MAX_TEXT_SCAN_DEPTH {
+                        return Err(E::from(Error::InvalidFormat(format!(
+                            "Word XML nesting exceeds the {MAX_TEXT_SCAN_DEPTH} depth limit"
+                        ))));
+                    }
                 }
-                if paragraph_starts() {
+                if !is_word {
+                    continue;
+                }
+                if paragraph {
                     if paragraph_seen {
                         append(separator)?;
                     }
                     paragraph_seen = true;
-                    paragraph_depth = depth;
+                    if !empty {
+                        paragraph_depth = depth;
+                    }
                 }
-                if local == b"tabs"
-                    && namespace.as_ref().is_some_and(|namespace| {
-                        is_fragment_word_local_name(namespace, local, b"tabs", &fragment_prefix)
-                    })
-                {
+                if !empty && local == b"tabs" {
                     tabs_depth = Some(depth);
-                }
-                if text_depth.is_none()
-                    && namespace.as_ref().is_some_and(|namespace| {
-                        is_fragment_word_local_name(namespace, local, b"t", &fragment_prefix)
-                    })
-                {
+                } else if !empty && local == b"t" && text_depth.is_none() {
                     text_depth = Some(depth);
                 } else if tabs_depth.is_none()
-                    && let Some(character) = namespace.as_ref().and_then(|namespace| {
-                        word_special_character_local(namespace, local, &fragment_prefix)
-                    })
-                {
-                    let mut encoded = [0_u8; 4];
-                    append(character.encode_utf8(&mut encoded))?;
-                }
-            },
-            Event::Empty(_) => {
-                nodes = nodes.checked_add(1).ok_or_else(|| {
-                    E::from(Error::InvalidFormat(
-                        "Word XML element counter overflow".to_string(),
-                    ))
-                })?;
-                if nodes > MAX_TEXT_SCAN_NODES {
-                    return Err(E::from(Error::InvalidFormat(format!(
-                        "Word XML exceeds {MAX_TEXT_SCAN_NODES} elements"
-                    ))));
-                }
-                // An empty `<w:p/>` is a paragraph with no text.
-                if paragraph_starts() {
-                    if paragraph_seen {
-                        append(separator)?;
-                    }
-                    paragraph_seen = true;
-                }
-                if tabs_depth.is_none()
-                    && let Some(character) = namespace.as_ref().and_then(|namespace| {
-                        word_special_character_local(namespace, local, &fragment_prefix)
-                    })
+                    && let Some(character) = character
                 {
                     let mut encoded = [0_u8; 4];
                     append(character.encode_utf8(&mut encoded))?;
@@ -342,6 +266,7 @@ where
                 }
             },
             Event::End(_) => {
+                pending_pop = true;
                 if tabs_depth == Some(depth) {
                     tabs_depth = None;
                 }
@@ -1537,32 +1462,15 @@ impl SemanticTextParser {
     }
 }
 
-/// Whether `local` is the local name of one of the five run elements
-/// [`word_special_character`] maps to a character.
-fn is_word_special_character_name(local: &[u8]) -> bool {
-    matches!(
-        local,
-        b"tab" | b"br" | b"cr" | b"noBreakHyphen" | b"softHyphen"
-    )
-}
-
-/// [`word_special_character`] for a name already split into its local part.
-///
-/// Checks the local name first and the namespace at most once, for the one
-/// candidate the local name selects.
-fn word_special_character_local(
-    namespace: &ResolveResult<'_>,
-    local: &[u8],
-    fragment_prefix: &Option<Option<Vec<u8>>>,
-) -> Option<char> {
-    let character = match local {
-        b"tab" => '\t',
-        b"br" | b"cr" => '\n',
-        b"noBreakHyphen" => '\u{2011}',
-        b"softHyphen" => '\u{00ad}',
-        _ => return None,
-    };
-    is_fragment_word_local_name(namespace, local, local, fragment_prefix).then_some(character)
+/// Text emitted by a run-control element in the Word namespace.
+fn word_control_character(local: &[u8]) -> Option<char> {
+    match local {
+        b"tab" => Some('\t'),
+        b"br" | b"cr" => Some('\n'),
+        b"noBreakHyphen" => Some('\u{2011}'),
+        b"softHyphen" => Some('\u{00ad}'),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
