@@ -2,7 +2,7 @@
 
 use libfuzzer_sys::fuzz_target;
 
-use litchi::{BatchItem, FileFormat, create, open_bytes, props};
+use litchi::{BatchItem, BatchMode, FileFormat, Key, Props, create, open_bytes, props};
 
 fuzz_target!(|data: &[u8]| {
     let Some((&choice, commands)) = data.split_first() else {
@@ -22,17 +22,32 @@ fuzz_target!(|data: &[u8]| {
     let mut items = Vec::new();
     for &command in commands.iter().take(4) {
         let mut item = BatchItem::new("set");
-        item.path = Some("/metadata".into());
-        let key = if command & 1 == 0 { "title" } else { "subject" };
-        item.props = Some(
-            litchi::Props::from_props(
-                props! { litchi::Key::wire(key) => format!("Text {command}") },
-            )
-            .unwrap(),
-        );
+        let text = format!("Text {command}");
+        let (key, path) = match (command % 3, format) {
+            (0, _) => ("title", "/metadata"),
+            (1, _) => ("subject", "/metadata"),
+            (_, FileFormat::Xls | FileFormat::Xlsx) => ("value", "/sheet[1]/A1"),
+            (_, FileFormat::Doc | FileFormat::Docx) => {
+                item = BatchItem::new("add");
+                item.parent = Some("/body".into());
+                item.kind = Some("paragraph".into());
+                item.props = Some(Props::from_props(props! { Key::wire("text") => text }).unwrap());
+                items.push(item);
+                continue;
+            },
+            _ => {
+                item = BatchItem::new("add");
+                item.parent = Some("/".into());
+                item.kind = Some("slide".into());
+                items.push(item);
+                continue;
+            },
+        };
+        item.path = Some(path.into());
+        item.props = Some(Props::from_props(props! { Key::wire(key) => text }).unwrap());
         items.push(item);
     }
-    if let Ok(commit) = document.batch(items.iter().cloned(), litchi::BatchMode::Atomic) {
+    if let Ok(commit) = document.batch(&items, BatchMode::Atomic) {
         assert_eq!(commit.value().len(), items.len());
         if let Ok(output) = commit.file().to_bytes() {
             assert_eq!(open_bytes(output).unwrap().format(), Some(format));
