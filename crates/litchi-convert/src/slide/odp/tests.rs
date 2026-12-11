@@ -825,3 +825,20 @@ fn rectangle_corner_radius_sets_the_round_rect_adjustment() {
         matches!(&deck.slides[0].shapes[0].geometry,Some(Geometry::Preset{preset:Preset::RoundRect,adjust}) if adjust==&[("adj".into(),25_000)])
     );
 }
+
+#[test]
+fn dashed_table_borders_keep_their_line_pattern() {
+    let styles = r##"<style:style style:name="c" style:family="table-cell"><style:table-cell-properties fo:border="1pt dashed #ff0000"/></style:style>"##;
+    let page = r#"<draw:frame><table:table><table:table-row><table:table-cell table:style-name="c"/></table:table-row></table:table></draw:frame>"#;
+    let (deck, _) = deck_of(&odp(styles, page));
+    let ShapeKind::Table(table) = &deck.slides[0].shapes[0].kind else {
+        panic!("expected table")
+    };
+    assert!(matches!(
+        &table.rows[0].1[0].borders[0],
+        Some(Line::Solid {
+            dash: Dash::Dash,
+            ..
+        })
+    ));
+}

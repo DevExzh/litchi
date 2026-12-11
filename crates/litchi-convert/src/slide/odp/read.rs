@@ -1036,19 +1036,47 @@ impl Reader<'_, '_, '_> {
                     color,
                     alpha: 100_000,
                 });
-                let borders =
-                    ["border-left", "border-top", "border-right", "border-bottom"].map(|key| {
-                        let mut parts = p(key).or_else(|| p("border"))?.split_whitespace();
-                        let width = length(parts.next());
-                        let _ = parts.next()?;
-                        Some(Line::Solid {
-                            color: rgb(parts.next())?,
+                let mut borders: [Option<Line>; 4] = Default::default();
+                for (i, key) in ["border-left", "border-top", "border-right", "border-bottom"]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let Some(value) = p(key).or_else(|| p("border")) else {
+                        continue;
+                    };
+                    if value == "none" {
+                        continue;
+                    }
+                    let mut parts = value.split_whitespace();
+                    let width = length(parts.next());
+                    let dash = match parts.next() {
+                        Some("none" | "hidden") => continue,
+                        Some("solid") => Dash::Solid,
+                        Some("dotted") => Dash::Dot,
+                        Some("dashed") => Dash::Dash,
+                        _ => {
+                            self.rec
+                                .degraded(Category::Tables, loc, Reason::Approximated)?;
+                            Dash::Solid
+                        },
+                    };
+                    if self.target == FileFormat::Ppt || width.is_none() {
+                        self.rec
+                            .degraded(Category::Tables, loc, Reason::Approximated)?;
+                    }
+                    if let Some(color) = rgb(parts.next()) {
+                        borders[i] = Some(Line::Solid {
+                            color,
                             width,
-                            dash: Dash::Solid,
+                            dash,
                             head: None,
                             tail: None,
-                        })
-                    });
+                        });
+                    } else {
+                        self.rec
+                            .degraded(Category::Tables, loc, Reason::NotRepresentable)?;
+                    }
+                }
                 let text = text::read(c, self.styles)?;
                 let copies = repeats * cols - 1;
                 if copies != 0 {
