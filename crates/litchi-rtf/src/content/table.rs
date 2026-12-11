@@ -1269,7 +1269,7 @@ impl<'a> Cell<'a> {
     // descriptors and their positions in the ordered story.
     pub(crate) fn retained_bytes(&self) -> usize {
         size_of::<Self>()
-            .saturating_add(self.text.len())
+            .saturating_add(crate::drawing::retained::text_bytes(&self.text))
             .saturating_add(
                 self.paragraphs
                     .capacity()
@@ -1280,16 +1280,10 @@ impl<'a> Cell<'a> {
                     .capacity()
                     .saturating_mul(size_of::<CellNestedTable<'_>>()),
             )
-            .saturating_add(
-                self.shapes
-                    .capacity()
-                    .saturating_mul(size_of::<crate::Shape<'_>>()),
-            )
-            .saturating_add(
-                self.shape_groups
-                    .capacity()
-                    .saturating_mul(size_of::<crate::ShapeGroup<'_>>()),
-            )
+            .saturating_add(crate::drawing::retained::drawings(
+                &self.shapes,
+                &self.shape_groups,
+            ))
             .saturating_add(
                 self.drawing_order
                     .capacity()
@@ -2376,5 +2370,31 @@ mod tests {
             &[crate::StoryDrawing::Shape(0), crate::StoryDrawing::Shape(1)]
         );
         cell.validate_drawings().unwrap();
+    }
+    #[test]
+    fn cell_table_bytes_include_group_children_and_their_owned_buffers() {
+        let mut cell = Cell::new(Cow::Borrowed(""));
+        let mut group = crate::ShapeGroup::new();
+        group
+            .shapes
+            .push(crate::Shape::new(crate::ShapeType::Rectangle));
+        cell.shape_groups.push(group);
+        let initial = cell.retained_bytes();
+        let group = &mut cell.shape_groups[0];
+        group.shapes[0].name = Cow::Owned(String::with_capacity(4096));
+        group.shapes[0].properties.push(crate::ShapeProperty::new(
+            Cow::Owned("colour".into()),
+            Cow::Owned("blue".into()),
+        ));
+        let expected_growth = 4096
+            + group.shapes[0].properties.capacity() * size_of::<crate::ShapeProperty<'_>>()
+            + 10;
+        assert!(cell.retained_bytes() >= initial + expected_growth);
+        assert!(
+            initial
+                >= size_of::<Cell<'_>>()
+                    + cell.shape_groups.capacity() * size_of::<crate::ShapeGroup<'_>>()
+                    + cell.shape_groups[0].shapes.capacity() * size_of::<crate::Shape<'_>>()
+        );
     }
 }
