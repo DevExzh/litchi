@@ -526,3 +526,25 @@ fn root_theme_reads_and_edits_with_empty_supplemental_typefaces() {
         assert!(theme.contains("script=\"Grek\" typeface=\"\""));
     }
 }
+
+#[test]
+fn setting_the_existing_frame_name_is_a_noop() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/ooxml/pptx/shapes.pptx");
+    let bytes = std::fs::read(path).unwrap();
+    for eager in [false, true] {
+        let file = open(&bytes, eager);
+        let commit = file
+            .edit(|edit| {
+                edit.set(
+                    "/slide[1]/shape[1]",
+                    props! {
+                        litchi_ops::Key::wire("name") => "TextBox 3"
+                    },
+                )
+            })
+            .unwrap();
+        assert!(!commit.diagnostics().changed());
+        assert!(commit.patch().is_noop());
+    }
+}

@@ -1421,6 +1421,36 @@ fn rewrite_properties(
 ) -> Result<Vec<u8>> {
     let node = root(element)?;
     let kids = children(element, &node)?;
+    let children_match = child_changes.iter().all(|change| {
+        let mut matching = kids
+            .iter()
+            .filter(|kid| rank(kid.local(element)) == change.rank);
+        let existing = matching.next().map(|kid| &element[kid.span.clone()]);
+        existing == change.bytes.as_deref() && matching.next().is_none()
+    });
+    if children_match {
+        let start = &element[node.span.start..node.open_end];
+        let mut reader = Reader::from_reader(start);
+        let (Event::Start(tag) | Event::Empty(tag)) = reader
+            .read_event()
+            .map_err(|_| invalid("invalid properties element"))?
+        else {
+            return Err(invalid("missing properties element"));
+        };
+        let mut unchanged = true;
+        for (name, value) in attributes {
+            let old = tag
+                .try_get_attribute(*name)
+                .map_err(|_| invalid("invalid property attribute"))?;
+            if old.as_ref().map(|a| a.value.as_ref()) != *value {
+                unchanged = false;
+                break;
+            }
+        }
+        if unchanged {
+            return Ok(element.to_vec());
+        }
+    }
     let has_new_children = child_changes.iter().any(|change| change.bytes.is_some());
     let remaining = kids
         .iter()
@@ -1564,6 +1594,21 @@ fn rewrite_rpr(element: &[u8], properties: &TextProperties<'_>) -> Result<Vec<u8
                 let bytes = value
                     .map(|face| {
                         if let Some(current) = child(element, &kids, name.as_bytes()) {
+                            let mut reader = Reader::from_reader(&element[current.span.clone()]);
+                            if let Ok(Event::Start(tag) | Event::Empty(tag)) = reader.read_event()
+                                && let Some(attr) = tag
+                                    .try_get_attribute("typeface")
+                                    .map_err(|_| invalid("invalid typeface"))?
+                                && attr
+                                    .decoded_and_normalized_value(
+                                        quick_xml::XmlVersion::Implicit1_0,
+                                        reader.decoder(),
+                                    )
+                                    .map_err(|_| invalid("invalid typeface"))?
+                                    == face
+                            {
+                                return Ok(element[current.span.clone()].to_vec());
+                            }
                             let escaped = escape_attribute(face);
                             rewrite_properties(
                                 &element[current.span.clone()],
@@ -1689,7 +1734,11 @@ pub(super) fn rewrite_run(
                 empty.extend_from_slice(&qualified(&prefix, "rPr"));
                 empty.extend_from_slice(b"/>");
                 let created = rewrite_rpr(&empty, properties)?;
-                splices.insert(node.open_end, created);
+                if created != empty {
+                    splices.insert(node.open_end, created);
+                } else if root(run)?.empty {
+                    return Ok(run.to_vec());
+                }
             },
         }
     }

@@ -78,6 +78,13 @@ impl Commit {
         proof: Proof,
         operations: usize,
     ) -> Self {
+        // A source-backed edit can use an eager native writer. Its empty
+        // patch still compares against the original source owner.
+        let target = if proof.is_noop() {
+            source.clone()
+        } else {
+            target
+        };
         let snapshot_bytes = proof.retained_bytes();
         Self {
             after,
