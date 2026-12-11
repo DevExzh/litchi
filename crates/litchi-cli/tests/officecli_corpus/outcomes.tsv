@@ -4037,7 +4037,7 @@
 129	set	pptx	-	ok	-	tc
 130	set	pptx	-	ok	-	tc
 134	set	pptx	-	ok	-	tc
-135	set	pptx	-	ok	-	tc
+135	set	pptx	-	warned	wrap	tc
 140	set	pptx	-	ok	-	tc
 142	set	pptx	-	ok	-	tc
 148	add	pptx	slide	ok	translated:D4	-
@@ -4314,7 +4314,7 @@
 114	set	pptx	-	ok	-	tc
 115	set	pptx	-	ok	-	tc
 116	set	pptx	-	ok	-	tc
-118	set	pptx	-	ok	-	tc
+118	set	pptx	-	warned	wrap	tc
 119	set	pptx	-	warned	textdirection	tc
 120	set	pptx	-	ok	-	tc
 121	set	pptx	-	warned	merge.down	tc
