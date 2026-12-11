@@ -238,7 +238,7 @@ fn exercise_set(
                 package_bytes(first_target)
             );
             assert!(
-                first_target
+                applied.package()
                     .apply_table_cell_control_format(&second_patch)
                     .is_err()
             );
