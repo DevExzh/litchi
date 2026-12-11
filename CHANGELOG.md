@@ -307,7 +307,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
-- DOCX edits reuse validated body paragraph indexes and group consecutive appends, removals and moves. Native DOC edits reuse paragraph positions across text changes and appends.
+- Separate source-backed DOCX paragraph appends share unchanged XML and paragraph indexes. Atomic edits group consecutive appends, removals and moves. Native DOC edits reuse paragraph positions across text changes and appends.
 - Format detection and opening skip the flat OpenDocument XML probe on inputs with ZIP, compound-file or RTF signatures.
 
 - The `u32` values of the public `litchi_ppt::writer::spec::SlideLayoutType` enum now match [MS-PPT].
@@ -569,6 +569,8 @@ The format is based on [Keep a Changelog], and this project adheres to
   the shared OLE structures; use `legacy` for DOC, PPT and XLS.
 
 ### Fixed
+
+- Byte-identical DOCX moves succeed under read-only protection. DOCX append and operation limits identify the failing item, and native DOC paragraph replacements preserve literal Windows-1252 text that resembles a byte-order mark.
 
 - Reviewing the removal of a whole DOCX paragraph preserves the following paragraph's style, numbering and alignment. Joining paragraphs that both retain content keeps the first paragraph's formatting.
 - DOCX visible text and Markdown no longer emit a tab for each paragraph tab-stop definition; tab characters in runs are kept.
