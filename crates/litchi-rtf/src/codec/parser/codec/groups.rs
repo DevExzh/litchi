@@ -245,6 +245,14 @@ impl<'a> Parser<'a> {
                 ))
             )
         {
+            if matches!(
+                self.tokens.get(self.pos),
+                Some(Token::Control(ControlWord::Field))
+            ) {
+                return Err(crate::Error::UnsupportedContent(
+                    "field in tracked revision text",
+                ));
+            }
             return Err(crate::Error::MalformedDocument(
                 "RTF revision text cannot contain active or external destinations".to_string(),
             ));

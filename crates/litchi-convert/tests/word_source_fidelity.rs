@@ -87,3 +87,9 @@ fn one_sided_wrap_is_reported() {
         }
     }
 }
+#[test]
+fn valid_review_destinations_have_typed_unsupported_refusals() {
+    for input in [br"{\rtf1\ansi Body{\*\atnauthor Lee}\chatn{\*\annotation 27\super th\nosupersub day}}".as_slice(),br"{\rtf1\ansi {\*\revtbl {Lee;}}A{\revised\revauth0 {\field{\*\fldinst AUTHOR}{\fldrslt Lee}}}Z}"] {
+        assert!(matches!(litchi_rtf::Package::from_bytes(input), Err(litchi_rtf::Error::UnsupportedContent(_))));
+    }
+}

@@ -253,9 +253,8 @@ impl Parser<'_> {
                     | ControlWord::AssociatedBaselineUp(_)
                     | ControlWord::AssociatedBaselineDown(_),
                 )) => {
-                    return Err(crate::Error::MalformedDocument(
-                        "RTF annotation character baseline formatting cannot be represented losslessly"
-                            .to_string(),
+                    return Err(crate::Error::UnsupportedContent(
+                        "character baseline formatting in annotation text",
                     ));
                 },
                 Some(Token::Control(_)) => {
