@@ -1,10 +1,10 @@
 //! Classic chart families whose series refer to the embedded local table.
 
+use crate::shared::odf::read::Node;
 use crate::shared::odf::read::{Expansion, child, document, paragraph};
 use crate::{FileFormat, Result};
 use litchi_odf_common::namespace::*;
 use litchi_pptx::authoring::chart::{Kind, Series, Spec, Variant};
-use roxmltree::Node;
 
 pub(super) fn read(xml: &str, expansion: &Expansion) -> Result<Option<Spec>> {
     let doc = document(xml, FileFormat::Odp)?;

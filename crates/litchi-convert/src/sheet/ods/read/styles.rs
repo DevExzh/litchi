@@ -1,11 +1,11 @@
 //! ODF table-cell styles and number styles as Excel format records.
 
 use super::super::formula;
+use crate::shared::odf::read::Node;
 use crate::shared::odf::{read::Styles as OdfStyles, units::parse_length};
 use crate::sheet::model::*;
 use crate::{Category, Location, Reason, Result, report::Recorder};
 use litchi_odf_common::namespace::*;
-use roxmltree::Node;
 use std::collections::{HashMap, HashSet};
 
 pub(super) struct Formats<'a> {
@@ -484,6 +484,9 @@ fn number_format(n: Node<'_, '_>) -> (String, bool) {
     let mut loss = false;
     for p in n.children().filter(Node::is_element) {
         let a = |k| p.attribute((NUMBERNS, k));
+        if p.tag_name().namespace() == Some(NUMBERNS) {
+            p.consumed();
+        }
         let long = a("style") == Some("long");
         let tag = p.tag_name().name();
         match (p.tag_name().namespace(), tag) {

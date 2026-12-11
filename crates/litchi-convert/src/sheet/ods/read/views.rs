@@ -4,7 +4,7 @@ use super::*;
 use std::collections::HashMap;
 
 pub(super) fn read(
-    doc: &roxmltree::Document<'_>,
+    doc: &crate::shared::odf::read::Document<'_>,
     book: &mut Workbook,
     rec: &mut Recorder<'_>,
 ) -> Result<()> {
@@ -14,13 +14,14 @@ pub(super) fn read(
     }) else {
         return Ok(());
     };
+    views.consumed();
     let Some(view) = child(views, CONFIGNS, "config-item-map-entry") else {
         return Ok(());
     };
     if let Some(active) = view
         .children()
         .find(|n| n.attribute((CONFIGNS, "name")) == Some("ActiveTable"))
-        .and_then(|n| n.text())
+        .and_then(|n| n.consumed().text())
         .and_then(|s| book.sheets.iter().position(|t| t.name == s))
     {
         book.active_sheet = active;
@@ -31,6 +32,7 @@ pub(super) fn read(
     }) else {
         return Ok(());
     };
+    tabs.consumed();
     for tab in tabs.children().filter(Node::is_element) {
         let Some((index, s)) = book
             .sheets
@@ -40,9 +42,34 @@ pub(super) fn read(
         else {
             continue;
         };
+        tab.consumed();
         let fields: HashMap<_, _> = tab
             .children()
-            .filter_map(|n| Some((n.attribute((CONFIGNS, "name"))?, n.text()?)))
+            .filter_map(|n| {
+                if !n.has_tag_name((CONFIGNS, "config-item")) {
+                    return None;
+                }
+                let key = n.raw.attribute((CONFIGNS, "name"))?;
+                if !matches!(
+                    key,
+                    "HorizontalSplitMode"
+                        | "VerticalSplitMode"
+                        | "HorizontalSplitPosition"
+                        | "VerticalSplitPosition"
+                        | "PositionBottom"
+                        | "PositionRight"
+                        | "PositionTop"
+                        | "PositionLeft"
+                        | "CursorPositionX"
+                        | "CursorPositionY"
+                        | "ZoomValue"
+                        | "ShowGrid"
+                ) {
+                    return None;
+                }
+                n.attribute((CONFIGNS, "name"));
+                Some((key, n.consumed().text()?))
+            })
             .collect();
         let number = |key| {
             fields

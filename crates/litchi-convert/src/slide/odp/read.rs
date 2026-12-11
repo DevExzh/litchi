@@ -1,6 +1,7 @@
 //! Resolve slide, master and layout styles and read direct drawing children in z order.
 
 use super::*;
+use crate::shared::odf::read::Node;
 use crate::shared::odf::{
     package::Kind,
     read::{Styles, child, document, limit, package, paragraph},
@@ -9,7 +10,6 @@ use crate::{
     Category, Error, FileFormat, Location, Reason, Result, ShapeContainer, report::Recorder,
 };
 use litchi_odf_common::namespace::*;
-use roxmltree::Node;
 use std::collections::HashMap;
 
 const FORMAT: FileFormat = FileFormat::Odp;
@@ -22,7 +22,14 @@ pub(in crate::slide) fn read(
     let pkg = package(input, Kind::Presentation, rec.options())?;
     let content = document(pkg.content_xml(), FORMAT)?;
     let common = pkg.styles_xml().map(|s| document(s, FORMAT)).transpose()?;
-    audit::input(&common.iter().chain([&content]).collect::<Vec<_>>(), rec)?;
+    audit::input(
+        &common
+            .iter()
+            .chain([&content])
+            .map(|d| &d.xml)
+            .collect::<Vec<_>>(),
+        rec,
+    )?;
     let styles = Styles::new(common.iter().chain([&content]));
     let mut reader = Reader {
         target,
@@ -56,6 +63,7 @@ pub(in crate::slide) fn read(
             .descendants()
             .filter(|n| n.has_tag_name((STYLENS, "master-page")))
         {
+            n.consumed();
             let i = deck.masters.len();
             let loc = Location::Master { index: i };
             if let Some(name) = n.attribute((STYLENS, "name")) {
@@ -114,8 +122,10 @@ pub(in crate::slide) fn read(
             litchi_core::Error::InvalidFormat("missing presentation body".into()),
         ));
     };
+    body.consumed();
     let declarations = footer::declarations(body);
     for n in body.children().filter(|n| n.has_tag_name((DRAWNS, "page"))) {
+        n.consumed();
         let i = deck.slides.len();
         let loc = Location::Slide { slide: i };
         if let Some(name) = n.attribute((DRAWNS, "name")) {
@@ -277,6 +287,11 @@ pub(in crate::slide) fn read(
             slides,
         });
     }
+    content.finish("content.xml", FORMAT, reader.rec)?;
+    if let Some(d) = &common {
+        d.finish("styles.xml", FORMAT, reader.rec)?;
+    }
+    crate::shared::odf::read::auxiliary(&pkg, FORMAT, reader.rec, |_, _| Ok(()))?;
     deck.images = reader.images;
     super::super::pptx::count(&deck, reader.rec);
     Ok(deck.into())
@@ -364,6 +379,7 @@ fn drawings<'a>(parent: Node<'a, 'a>, depth: u64) -> Result<Vec<Drawing<'a>>> {
             ));
         }
         if n.has_tag_name((DRAWNS, "a")) {
+            n.consumed();
             stack.push((
                 n.children(),
                 n.attribute((XLINKNS, "href")).or(href),
@@ -453,6 +469,7 @@ impl Reader<'_, '_, '_> {
                 self.rec
                     .degraded(Category::Shapes, loc, Reason::NotRepresentable)?;
             }
+            n.consumed();
             let mut image_fill = None;
             let mut body = None;
             let mut geom = None;
@@ -914,6 +931,7 @@ impl Reader<'_, '_, '_> {
             }
         }
         for col in members("table-column") {
+            col.consumed();
             let repeat = repeat(col, "number-columns-repeated")?;
             let columns = table.columns.len().saturating_add(repeat);
             if columns > 1_048_576 {
@@ -929,6 +947,7 @@ impl Reader<'_, '_, '_> {
         }
         let mut total = 0usize;
         for row in members("table-row") {
+            row.consumed();
             let repeats = repeat(row, "number-rows-repeated")?;
             let h = dimension(row, "table-row", "row-height");
             let mut cells = Vec::new();
@@ -936,6 +955,7 @@ impl Reader<'_, '_, '_> {
                 n.has_tag_name((TABLENS, "table-cell"))
                     || n.has_tag_name((TABLENS, "covered-table-cell"))
             }) {
+                c.consumed();
                 let cols = repeat(c, "number-columns-repeated")?;
                 total = total.saturating_add(repeats.saturating_mul(cols));
                 if total > 1_048_576 {

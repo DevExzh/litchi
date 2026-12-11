@@ -1,8 +1,9 @@
 //! Namespace-aware access to the XML parts exposed by the ODF package facades.
 
+pub(crate) use super::consumption::{Document, Node};
 use crate::{Error, FileFormat, Options, Result};
 use litchi_odf_common::namespace::STYLENS;
-use roxmltree::{Document, Node, ParsingOptions};
+use roxmltree::ParsingOptions;
 use std::{cell::Cell, collections::HashMap};
 
 /// The deepest element nesting accepted in an ODF part. The readers walk
@@ -27,7 +28,7 @@ pub(crate) fn open_options(
 }
 
 pub(crate) fn document(source: &str, format: FileFormat) -> Result<Document<'_>> {
-    let doc = Document::parse_with_options(
+    let doc = roxmltree::Document::parse_with_options(
         source,
         ParsingOptions {
             nodes_limit: 4_000_000,
@@ -37,7 +38,7 @@ pub(crate) fn document(source: &str, format: FileFormat) -> Result<Document<'_>>
     .map_err(|e| Error::read(format, litchi_core::Error::InvalidFormat(e.to_string())))?;
     // Nodes come in document order, so a parent's depth is known first.
     let mut depths = vec![0u16; doc.descendants().count()];
-    for n in doc.descendants().filter(Node::is_element) {
+    for n in doc.descendants().filter(roxmltree::Node::is_element) {
         let parent = n.parent().map_or(0, |p| depths[p.id().get() as usize]);
         let depth = parent + 1;
         if u64::from(depth) > MAX_XML_DEPTH {
@@ -50,7 +51,7 @@ pub(crate) fn document(source: &str, format: FileFormat) -> Result<Document<'_>>
         }
         depths[n.id().get() as usize] = depth;
     }
-    Ok(doc)
+    Ok(Document::new(doc))
 }
 
 pub(crate) fn limit(
@@ -102,7 +103,9 @@ impl Expansion {
 }
 
 pub(crate) fn child<'a>(node: Node<'a, '_>, ns: &str, tag: &str) -> Option<Node<'a, 'a>> {
-    node.children().find(|n| n.has_tag_name((ns, tag)))
+    node.children()
+        .find(|n| n.has_tag_name((ns, tag)))
+        .map(Node::consumed)
 }
 
 /// Content-local automatic styles override common styles of the same family and name.
@@ -120,13 +123,16 @@ impl<'a> Styles<'a> {
             for n in doc.descendants().filter(Node::is_element) {
                 if n.has_tag_name((STYLENS, "style")) || n.has_tag_name((STYLENS, "default-style"))
                 {
-                    if let Some(family) = n.attribute((STYLENS, "family")) {
-                        named.insert((family, n.attribute((STYLENS, "name")).unwrap_or("")), n);
+                    if let Some(family) = n.raw.attribute((STYLENS, "family")) {
+                        named.insert(
+                            (family, n.raw.attribute((STYLENS, "name")).unwrap_or("")),
+                            n,
+                        );
                     }
-                } else if let Some(name) = n
-                    .attribute((STYLENS, "name"))
-                    .or_else(|| n.attribute((litchi_odf_common::namespace::DRAWNS, "name")))
-                {
+                } else if let Some(name) = n.raw.attribute((STYLENS, "name")).or_else(|| {
+                    n.raw
+                        .attribute((litchi_odf_common::namespace::DRAWNS, "name"))
+                }) {
                     named.insert((n.tag_name().name(), name), n);
                 }
             }
@@ -138,7 +144,12 @@ impl<'a> Styles<'a> {
     }
 
     pub(crate) fn get(&self, family: &str, name: &str) -> Option<Node<'a, 'a>> {
-        self.named.get(&(family, name)).copied()
+        self.named.get(&(family, name)).copied().map(|n| {
+            n.attribute((STYLENS, "family"));
+            n.attribute((STYLENS, "name"));
+            n.attribute((litchi_odf_common::namespace::DRAWNS, "name"));
+            n.consumed()
+        })
     }
 
     pub(crate) fn property(
@@ -206,15 +217,19 @@ pub(crate) fn paragraph(
     format: FileFormat,
 ) -> Result<String> {
     use litchi_odf_common::namespace::TEXTNS;
+    node.consumed();
     let mut text = String::new();
     for n in node.descendants() {
         if n.is_text() {
             text.push_str(n.text().unwrap_or_default());
         } else if n.has_tag_name((TEXTNS, "s")) {
+            n.consumed();
             expansion.spaces(&mut text, space_count(n), format)?;
         } else if n.has_tag_name((TEXTNS, "tab")) {
+            n.consumed();
             text.push('\t');
         } else if n.has_tag_name((TEXTNS, "line-break")) {
+            n.consumed();
             text.push('\n');
         }
     }
@@ -226,4 +241,53 @@ pub(crate) fn space_count(n: Node<'_, '_>) -> u64 {
     n.attribute((litchi_odf_common::namespace::TEXTNS, "c"))
         .and_then(|v| v.parse().ok())
         .unwrap_or(1)
+}
+
+/// Visit auxiliary parts through the same bounded parser as content and styles.
+pub(crate) fn auxiliary(
+    pkg: &litchi_odf_common::core::Package,
+    format: FileFormat,
+    rec: &mut crate::report::Recorder<'_>,
+    mut settings: impl FnMut(&Document<'_>, &mut crate::report::Recorder<'_>) -> Result<()>,
+) -> Result<()> {
+    use litchi_odf_common::namespace::{DCNS, METANS, OFFICENS};
+    let source = pkg.package();
+    for part in ["settings.xml", "meta.xml"] {
+        if !source.has_file(part).map_err(|e| Error::read(format, e))? {
+            continue;
+        }
+        let bytes = source.get_file(part).map_err(|e| Error::read(format, e))?;
+        let xml = std::str::from_utf8(&bytes)
+            .map_err(|e| Error::read(format, litchi_core::Error::InvalidFormat(e.to_string())))?;
+        let doc = document(xml, format)?;
+        if part == "settings.xml" {
+            settings(&doc, rec)?;
+        } else if let Some(metadata) = pkg.metadata() {
+            for n in doc.descendants().filter(|n| {
+                n.parent()
+                    .is_some_and(|p| p.has_tag_name((OFFICENS, "meta")))
+            }) {
+                let t = n.text();
+                let mapped = match (n.tag_name().namespace(), n.tag_name().name()) {
+                    (Some(DCNS), "title") => t == metadata.title.as_deref(),
+                    (Some(DCNS), "subject") => t == metadata.subject.as_deref(),
+                    (Some(DCNS), "description") => t == metadata.description.as_deref(),
+                    (Some(DCNS), "creator") => t == metadata.last_modified_by.as_deref(),
+                    (Some(METANS), "initial-creator") => t == metadata.author.as_deref(),
+                    (Some(DCNS), "language") => t == metadata.language.as_deref(),
+                    (Some(METANS), "keyword") => {
+                        t.is_some_and(|v| metadata.keywords.iter().any(|k| k == v))
+                    },
+                    (Some(DCNS), "date") => metadata.modified.is_some(),
+                    (Some(METANS), "creation-date") => metadata.created.is_some(),
+                    _ => false,
+                };
+                if mapped {
+                    n.consumed();
+                }
+            }
+        }
+        doc.finish(part, format, rec)?;
+    }
+    Ok(())
 }

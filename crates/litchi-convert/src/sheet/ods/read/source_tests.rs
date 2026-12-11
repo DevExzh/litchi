@@ -591,3 +591,16 @@ fn backward_relative_named_areas_keep_their_extent_in_one_offset() {
     );
     assert_eq!(report.findings_in(Category::DefinedNames).count(), 1);
 }
+
+#[test]
+fn unknown_cell_attributes_are_reported_even_when_the_value_looks_like_a_default() {
+    let input = ods(
+        r#"<table:table table:name="S"><table:table-row><table:table-cell xmlns:ext="urn:test" ext:visibility="false" office:value-type="float" office:value="7"/></table:table-row></table:table>"#,
+    );
+    let result = convert(
+        &input,
+        FileFormat::Xlsx,
+        &Options::new().on_loss(crate::OnLoss::Fail),
+    );
+    assert!(matches!(result,Err(Error::LossRefused{finding}) if finding.category==Category::Cells));
+}

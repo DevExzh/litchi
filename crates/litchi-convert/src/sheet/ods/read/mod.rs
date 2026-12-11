@@ -3,6 +3,7 @@
 mod styles;
 mod views;
 
+use crate::shared::odf::read::Node;
 use crate::shared::odf::{
     package::Kind,
     read::{Expansion, Styles, child, document, limit, package, paragraph},
@@ -13,7 +14,6 @@ use crate::{Category, Error, FileFormat, Location, Reason, Result, TargetLimit, 
 use chrono::{NaiveDate, Timelike};
 use litchi_odf_common::namespace::*;
 use litchi_sheet::formula::{Expr, Target};
-use roxmltree::Node;
 use styles::Formats;
 
 const FORMAT: FileFormat = FileFormat::Ods;
@@ -49,6 +49,7 @@ pub(in crate::sheet) fn read_for_target(
                 litchi_core::Error::InvalidFormat("missing spreadsheet body".into()),
             )
         })?;
+    body.consumed();
     book.protection.structure = matches!(
         body.attribute((TABLENS, "structure-protected")),
         Some("true" | "1")
@@ -106,6 +107,7 @@ pub(in crate::sheet) fn read_for_target(
         .children()
         .filter(|n| n.has_tag_name((TABLENS, "table")))
     {
+        table.consumed();
         let i = book.sheets.len();
         let loc = Location::Sheet { sheet: i };
         let mut sheet = Sheet::new(table.attribute((TABLENS, "name")).unwrap_or("Sheet"));
@@ -133,6 +135,7 @@ pub(in crate::sheet) fn read_for_target(
             .descendants()
             .filter(|n| n.has_tag_name((TABLENS, "table-column")) && owns(*n, table))
         {
+            col.consumed();
             let count = repeat(col, "number-columns-repeated");
             let end = first
                 .saturating_add(count)
@@ -365,18 +368,11 @@ pub(in crate::sheet) fn read_for_target(
             )?;
         }
     }
-    let src = pkg.package();
-    if src
-        .has_file("settings.xml")
-        .map_err(|e| Error::read(FORMAT, e))?
-    {
-        let bytes = src
-            .get_file("settings.xml")
-            .map_err(|e| Error::read(FORMAT, e))?;
-        let xml = std::str::from_utf8(&bytes)
-            .map_err(|e| Error::read(FORMAT, litchi_core::Error::InvalidFormat(e.to_string())))?;
-        views::read(&document(xml, FORMAT)?, &mut book, rec)?;
+    doc.finish("content.xml", FORMAT, rec)?;
+    if let Some(d) = common {
+        d.finish("styles.xml", FORMAT, rec)?;
     }
+    crate::shared::odf::read::auxiliary(&pkg, FORMAT, rec, |d, r| views::read(d, &mut book, r))?;
     Ok(book)
 }
 
@@ -435,6 +431,7 @@ fn grouping(n: Node<'_, '_>, table: Node<'_, '_>, tag: &str) -> (usize, bool) {
         .take_while(|a| *a != table)
         .filter(|a| a.has_tag_name((TABLENS, tag)))
         .fold((0, false), |(depth, collapsed), g| {
+            g.consumed();
             (
                 depth + 1,
                 collapsed || g.attribute((TABLENS, "display")) == Some("false"),
@@ -595,7 +592,13 @@ fn names(
         .children()
         .filter(|n| n.has_tag_name((TABLENS, "named-expressions")))
     {
+        group.consumed();
         for n in group.children().filter(Node::is_element) {
+            if n.has_tag_name((TABLENS, "named-range"))
+                || n.has_tag_name((TABLENS, "named-expression"))
+            {
+                n.consumed();
+            }
             let loc = Location::DefinedName {
                 index: book.names.len(),
             };
@@ -766,6 +769,7 @@ impl Grid<'_, '_, '_> {
             sheet: self.index,
             row,
         };
+        n.consumed();
         let count = repeat(n, "number-rows-repeated");
         let last = row
             .saturating_add(count)
@@ -804,6 +808,7 @@ impl Grid<'_, '_, '_> {
             c.has_tag_name((TABLENS, "table-cell"))
                 || c.has_tag_name((TABLENS, "covered-table-cell"))
         }) {
+            cell.consumed();
             let columns = repeat(cell, "number-columns-repeated");
             let end = col
                 .saturating_add(columns)

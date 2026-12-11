@@ -3,7 +3,7 @@
 use super::*;
 use crate::{Category, Location, Reason, Result, report::Recorder};
 use litchi_odf_common::namespace::*;
-use roxmltree::Document;
+use roxmltree::{Document, Node};
 use std::collections::{HashMap, HashSet};
 
 /// The names of the styles the document's pages, masters and shapes use,

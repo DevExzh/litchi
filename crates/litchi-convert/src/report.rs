@@ -491,6 +491,15 @@ pub enum ChartFeature {
 #[non_exhaustive]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Reason {
+    /// Source markup without a mapping in the selected ODF conversion.
+    UnmappedOdf {
+        /// The containing package part.
+        part: &'static str,
+        /// Expanded XML name of the element.
+        element: String,
+        /// Expanded XML name when the unmapped item is an attribute.
+        attribute: Option<String>,
+    },
     /// The target format has no equivalent construct.
     NotRepresentable,
     /// Select the `.xlsm` extension or [`Options::xlsm`](crate::Options::xlsm) to preserve this VBA project.

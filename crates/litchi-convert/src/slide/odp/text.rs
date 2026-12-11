@@ -342,6 +342,7 @@ pub(super) fn read(parent: Node<'_, '_>, styles: &Styles<'_>) -> Result<TextBody
         }) {
             continue;
         }
+        p.consumed();
         let name = p.attribute((TEXTNS, "style-name")).unwrap_or("");
         let prop = |ns, key| styles.property("paragraph", name, "paragraph-properties", ns, key);
         let mut para = Paragraph::default();
@@ -435,14 +436,17 @@ pub(super) fn read(parent: Node<'_, '_>, styles: &Styles<'_>) -> Result<TextBody
             let (text, line_break) = if n.is_text() {
                 (n.text().unwrap_or("").to_owned(), false)
             } else if n.has_tag_name((TEXTNS, "s")) {
+                n.consumed();
                 let mut s = String::new();
                 styles
                     .expansion
                     .spaces(&mut s, space_count(n), FileFormat::Odp)?;
                 (s, false)
             } else if n.has_tag_name((TEXTNS, "tab")) {
+                n.consumed();
                 ("\t".into(), false)
             } else if n.has_tag_name((TEXTNS, "line-break")) {
+                n.consumed();
                 (String::new(), true)
             } else {
                 continue;

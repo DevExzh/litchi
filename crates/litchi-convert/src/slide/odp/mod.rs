@@ -13,12 +13,12 @@ pub(super) use read::read;
 pub(super) use write::write;
 
 use super::model::*;
+use crate::shared::odf::read::Node;
 use crate::shared::odf::{
     units::{emu_to_cm, parse_length},
     xml::push_attribute,
 };
 use litchi_odf_common::namespace::SVGNS;
-use roxmltree::Node;
 
 fn attr(out: &mut String, name: &str, value: &str) {
     out.push(' ');
