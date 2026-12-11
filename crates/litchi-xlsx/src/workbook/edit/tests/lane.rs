@@ -416,3 +416,48 @@ fn byte_order_marked_worksheets_edit_exactly_like_unmarked_ones() {
         assert_eq!(marked_cells, plain_cells, "{operations:?}");
     }
 }
+
+#[test]
+fn indexed_scalar_replacements_match_whole_sheet_writes_across_branches() {
+    use std::fmt::Write as _;
+    let mut xml = format!(r#"<worksheet xmlns="{MAIN}"><sheetData>"#);
+    for n in 1..=4_200 {
+        write!(xml, r#"<row r="{n}"><c r="A{n}"><v>{n}</v></c></row>"#).unwrap();
+    }
+    xml.push_str("</sheetData></worksheet>");
+    let source = workbook_with_sheet(&xml);
+    let original = source.to_bytes().unwrap();
+    let fallback = workbook_with_sheet(&xml);
+    // Cache a declined index to exercise the full worksheet codec.
+    fallback.inner.sheets[0].scalar_rows.set(None).unwrap();
+    let replace = |source: &crate::Package, at: &[(&str, &str)]| {
+        let mut edit = source.edit().unwrap();
+        let mut sheet = edit.sheet(0usize).unwrap().unwrap();
+        for &(address, value) in at {
+            sheet.set(address, value).unwrap();
+        }
+        edit.commit().unwrap().into_package()
+    };
+    let edits = [("A1", "first"), ("A1402", "middle"), ("A4200", "last")];
+    let branch = replace(&source, &edits);
+    let full = replace(&fallback, &edits);
+    assert!(branch.inner.sheets[0].scalar_rows.get().unwrap().is_some());
+    assert_eq!(branch.to_bytes().unwrap(), full.to_bytes().unwrap());
+    let next = replace(&branch, &[("A4200", "a longer last value")]);
+    let sibling = replace(&branch, &[("A1", "short")]);
+    for (after, address, value) in [
+        (&next, "A4200", "a longer last value"),
+        (&sibling, "A1", "short"),
+        (&branch, "A1", "first"),
+    ] {
+        let bytes = after.to_bytes().unwrap();
+        let reopened = crate::Package::from_bytes(&bytes).unwrap();
+        for book in [after, &reopened] {
+            let sheet = book.sheet(0usize).unwrap().unwrap();
+            assert!(
+                matches!(sheet.cell(address).unwrap().stored(), Some(crate::Cell::Value(crate::Value::Text(text))) if text.as_str() == value)
+            );
+        }
+    }
+    assert_eq!(source.to_bytes().unwrap(), original);
+}

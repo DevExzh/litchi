@@ -261,19 +261,29 @@ impl RowIndex {
         Some(start..end)
     }
 
-    /// Carry offsets forward only for a single-row replacement that kept
-    /// every coordinate. The caller checks the row grammar on the readback.
-    pub(crate) fn replaced(&self, range: Range<usize>, length: usize) -> Option<Self> {
+    /// Translate row offsets across ordered, nonoverlapping replacements.
+    pub(crate) fn replaced(&self, replacements: &[(Range<usize>, Vec<u8>)]) -> Option<Self> {
         let mut offsets = Vec::new();
         offsets.try_reserve_exact(self.offsets.len()).ok()?;
-        offsets.extend_from_slice(&self.offsets);
-        let first = offsets.partition_point(|(_, at)| (*at as usize) < range.end);
-        for (_, at) in &mut offsets[first..] {
-            *at = u32::try_from(*at as usize - range.len() + length).ok()?;
+        let mut changed = replacements.iter().peekable();
+        let mut removed = 0;
+        let mut added = 0;
+        for &(row, start) in &self.offsets {
+            while let Some((span, bytes)) = changed.next_if(|(span, _)| span.end <= start as usize)
+            {
+                removed += span.len();
+                added += bytes.len();
+            }
+            let new_start = start as usize - removed + added;
+            offsets.push((row, u32::try_from(new_start).ok()?));
+        }
+        for (span, bytes) in changed {
+            removed += span.len();
+            added += bytes.len();
         }
         Some(Self {
             offsets,
-            end: self.end - range.len() + length,
+            end: self.end - removed + added,
         })
     }
 
@@ -285,5 +295,56 @@ impl RowIndex {
         xml.strip_prefix(ROOT)?
             .strip_prefix(DATA)?
             .strip_suffix(END)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn admitted_rows_match_the_namespace_aware_reader() {
+        for decl in [b"".as_slice(), DECL] {
+            for dimension in [b"".as_slice(), br#"<dimension ref="A1:Z20"/>"#] {
+                let rows = br#"<row r="3"><c r="A3"><v>-012</v></c><c r="Z3" t="inlineStr"><is><t>cell text</t></is></c></row><row r="20"><c r="C20" t="inlineStr"><is><t xml:space="preserve">42</t></is></c></row>"#;
+                let xml = [decl, ROOT, dimension, DATA, rows, END].concat();
+                let fast = parse(&xml).unwrap();
+                let reference = super::super::parse_refusing_repairs(&xml, || Ok(None)).unwrap();
+                assert_eq!(format!("{fast:?}"), format!("{reference:?}"));
+                let index = RowIndex::build(&xml).unwrap();
+                assert_eq!(
+                    &xml[index.range(Row::new(19).unwrap()).unwrap()],
+                    &rows[rows
+                        .windows(11)
+                        .position(|s| s == br#"<row r="20""#)
+                        .unwrap()..]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn unsupported_content_cannot_supply_row_offsets() {
+        for body in [
+            r#"<row r="2"><c r="A3"><v>2</v></c></row>"#,
+            r#"<row r="2"><c r="A2"><v>2</v></c><c r="A2"><v>3</v></c></row>"#,
+            r#"<row r="2"></row><row r="1"></row>"#,
+            r#"<row r="1"><c r="A1"><f>1+1</f><v>2</v></c></row>"#,
+            r#"<row r="1"><c r="A1" t="inlineStr"><is><t>_x0041_</t></is></c></row>"#,
+            r#"<row r="1"><c xmlns="other" r="A1"><v>2</v></c></row>"#,
+            r#"<row r="1"><c r="A1" s="1"><v>2</v></c></row>"#,
+        ] {
+            assert!(
+                RowIndex::build(&RowIndex::row_document(body.as_bytes())).is_none(),
+                "{body}"
+            );
+        }
+        let xml = [
+            ROOT,
+            DATA,
+            b"</sheetData><sheetProtection sheet=\"1\"/></worksheet>",
+        ]
+        .concat();
+        assert!(RowIndex::build(&xml).is_none());
     }
 }

@@ -4298,12 +4298,17 @@ impl Edit {
                 base.inner.sheets.get(position).cloned().ok_or_else(|| {
                     invalid(format!("edited sheet position {position} disappeared"))
                 })?;
-            if drawing.is_none() && requested.len() == 1 && requested.cells.len() == 1
+            if drawing.is_none()
+                && requested.len() == requested.cells.len()
                 && let Some(edit) = scalar::replace(&base, &data, &requested.cells)?
             {
                 needs_recalculation |= edit.recalculate;
-                indexed_worksheets.push((edit.part.uri.clone(), Arc::clone(&edit.part.after), edit.index));
-                changes.push(edit.change);
+                indexed_worksheets.push((
+                    edit.part.uri.clone(),
+                    Arc::clone(&edit.part.after),
+                    edit.index,
+                ));
+                changes.extend(edit.changes);
                 parts.push(edit.part);
                 continue;
             }
@@ -5856,7 +5861,11 @@ impl Edit {
         }
         workbook.adopt_validated_worksheet_stores(&base, validated_worksheet_stores)?;
         for (uri, bytes, index) in indexed_worksheets {
-            if let Some(sheet) = workbook.inner.sheets.iter().find(|sheet| sheet.part_uri == uri)
+            if let Some(sheet) = workbook
+                .inner
+                .sheets
+                .iter()
+                .find(|sheet| sheet.part_uri == uri)
                 && Arc::ptr_eq(&bytes, &workbook.inner.package.get_part(&uri)?.blob_arc())
             {
                 let _ = sheet.scalar_rows.set(Some(index));

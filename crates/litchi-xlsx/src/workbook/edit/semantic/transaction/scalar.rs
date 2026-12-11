@@ -1,14 +1,20 @@
-//! Existing scalar cells in a compact worksheet can be edited one row at a time.
+//! Sparse scalar replacements in independently addressed, compact rows.
 
-use super::*;
-use crate::raw::worksheet::scalar::RowIndex as Offsets;
+use super::{
+    Action, Address, BTreeMap, Change, Content, MAX_VALIDATED_STORE_HANDOFF_BYTES,
+    MAX_VALIDATED_STORE_HANDOFF_CELLS, PartChange, Payload, State, Workbook, Worksheet,
+    WorksheetKind, allocation, invalid, raw,
+};
+use crate::Result;
+use crate::raw::worksheet::scalar::RowIndex;
 use crate::workbook::model::SheetData;
+use std::sync::Arc;
 
 pub(super) struct Replacement {
     pub(super) part: PartChange,
-    pub(super) change: Change,
+    pub(super) changes: Vec<Change>,
     pub(super) recalculate: bool,
-    pub(super) index: Offsets,
+    pub(super) index: RowIndex,
 }
 
 pub(super) fn replace(
@@ -16,22 +22,23 @@ pub(super) fn replace(
     data: &Arc<SheetData>,
     cells: &BTreeMap<Address, Action>,
 ) -> Result<Option<Replacement>> {
-    let Some((
-        &address,
-        Action::Update {
-            payload: Some(Payload::Set(Content::Value(_))),
-            style: None,
-        },
-    )) = cells.first_key_value()
-    else {
-        return Ok(None);
-    };
-    if data.kind != WorksheetKind::Worksheet {
+    // Dense edits amortize the ordinary whole-part readback.
+    if cells.is_empty()
+        || cells.len() > 256
+        || data.kind != WorksheetKind::Worksheet
+        || !cells.values().all(|action| {
+            matches!(
+                action,
+                Action::Update {
+                    payload: Some(Payload::Set(Content::Value(_))),
+                    style: None
+                }
+            )
+        })
+    {
         return Ok(None);
     }
     let before = base.inner.package.get_part(&data.part_uri)?.blob_arc();
-    // Small sheets keep the complete validated-store handoff. Bound the
-    // optional row cache by the same byte ceiling used for that handoff.
     if before.len() < 16 * 1024 {
         return Ok(None);
     }
@@ -40,68 +47,100 @@ pub(super) fn replace(
         data: Arc::clone(data),
         policy: None,
     };
-    let store = sheet.store_for_cell(address)?;
+    let Some((&first, _)) = cells.first_key_value() else {
+        return Ok(None);
+    };
+    let store = if cells.len() == 1 {
+        sheet.store_for_cell(first)?
+    } else {
+        sheet.store()?
+    };
     if data.scalar_rows.get().is_none()
         && store.stored_cell_count() <= MAX_VALIDATED_STORE_HANDOFF_CELLS
     {
         return Ok(None);
     }
-    let Some(stored) = store.entry(address) else {
-        return Ok(None);
-    };
-    let Some(index) = data.scalar_rows.get_or_init(|| Offsets::build(&before)) else {
-        return Ok(None);
-    };
-    let Some(range) = index.range(address.row()) else {
-        return Ok(None);
-    };
-    if range.len() > MAX_VALIDATED_STORE_HANDOFF_BYTES {
+    if cells.keys().any(|address| store.entry(*address).is_none()) {
         return Ok(None);
     }
+    let Some(index) = data.scalar_rows.get_or_init(|| RowIndex::build(&before)) else {
+        return Ok(None);
+    };
 
-    // Both envelopes have the same default namespace. Reuse the ordinary
-    // writer and independently parse its output. Only an existing scalar
-    // replacement can preserve the global coordinate and dimension proof.
-    let row = Offsets::row_document(&before[range.clone()]);
-    let rewritten = raw::worksheet::edit::rewrite(&row, &data.name, cells.clone())?;
-    let compact = raw::compact::changed_worksheet(&rewritten, "compact changed worksheet row")?;
-    let (document, _) = compact.into_bytes_and_web()?;
-    let Some(row) = Offsets::row_bytes(&document) else {
-        return Ok(None);
-    };
-    let Some(row_index) = Offsets::build(&document) else {
-        return Ok(None);
-    };
-    if row_index
-        .range(address.row())
-        .is_none_or(|only| only.len() != row.len())
-    {
-        return Ok(None);
+    let mut replacements = Vec::new();
+    let mut changes = Vec::new();
+    let mut recalculate = false;
+    let mut length = before.len();
+    let mut pending = cells.iter().peekable();
+    while let Some((&at, _)) = pending.peek().copied() {
+        let Some(span) = index.range(at.row()) else {
+            return Ok(None);
+        };
+        if span.len() > MAX_VALIDATED_STORE_HANDOFF_BYTES {
+            return Ok(None);
+        }
+        let mut actions = BTreeMap::new();
+        while let Some((&at, action)) = pending.next_if(|(address, _)| address.row() == at.row()) {
+            actions.insert(at, action.clone());
+        }
+        // The fragment has the source row's namespace and exact bytes. Use
+        // the ordinary writer and independently read the published row back.
+        let document = RowIndex::row_document(&before[span.clone()]);
+        let rewritten = raw::worksheet::edit::rewrite(&document, &data.name, actions.clone())?;
+        let compact = raw::compact::changed_worksheet(&rewritten, "compact changed worksheet row")?;
+        let (document, _) = compact.into_bytes_and_web()?;
+        let Some(row) = RowIndex::row_bytes(&document) else {
+            return Ok(None);
+        };
+        let Some(row_index) = RowIndex::build(&document) else {
+            return Ok(None);
+        };
+        if row_index
+            .range(at.row())
+            .is_none_or(|only| only.len() != row.len())
+        {
+            return Ok(None);
+        }
+        let parsed =
+            raw::worksheet::parse_refusing_repairs(&document, || base.inner.shared_strings())?;
+        for (address, action) in &actions {
+            let original = State::read(store.entry(*address), base);
+            let expected = State::after(store.entry(*address), action, base);
+            if State::read(parsed.entry(*address), base) != expected {
+                return Err(invalid(format!(
+                    "worksheet edit verification failed at {}!{address}",
+                    data.name
+                )));
+            }
+            recalculate |=
+                State::calculation_content(&original) != State::calculation_content(&expected);
+            changes.push(Change::Cell {
+                sheet: data.name.as_str().into(),
+                address: *address,
+                before: original,
+                after: expected,
+            });
+        }
+        length = length - span.len() + row.len();
+        replacements.push((span, row.to_vec()));
     }
-    let length = before.len() - range.len() + row.len();
     if length > raw::web::MAX_XML_BYTES {
         return Ok(None);
     }
-
-    let parsed = raw::worksheet::parse_refusing_repairs(&document, || base.inner.shared_strings())?;
-    let original = State::read(Some(stored), base);
-    let expected = State::after(Some(stored), &cells[&address], base);
-    if State::read(parsed.entry(address), base) != expected {
-        return Err(invalid(format!(
-            "worksheet edit verification failed at {}!{address}",
-            data.name
-        )));
-    }
-    let Some(index) = index.replaced(range.clone(), row.len()) else {
+    let Some(index) = index.replaced(&replacements) else {
         return Ok(None);
     };
     let mut bytes = Vec::new();
     bytes
         .try_reserve_exact(length)
         .map_err(|source| allocation("edited worksheet", source))?;
-    bytes.extend_from_slice(&before[..range.start]);
-    bytes.extend_from_slice(row);
-    bytes.extend_from_slice(&before[range.end..]);
+    let mut copied = 0;
+    for (span, row) in replacements {
+        bytes.extend_from_slice(&before[copied..span.start]);
+        bytes.extend_from_slice(&row);
+        copied = span.end;
+    }
+    bytes.extend_from_slice(&before[copied..]);
     Ok(Some(Replacement {
         part: PartChange {
             uri: data.part_uri.clone(),
@@ -110,13 +149,8 @@ pub(super) fn replace(
             before_source: None,
             after_source: None,
         },
-        recalculate: State::calculation_content(&original) != State::calculation_content(&expected),
-        change: Change::Cell {
-            sheet: data.name.as_str().into(),
-            address,
-            before: original,
-            after: expected,
-        },
+        changes,
+        recalculate,
         index,
     }))
 }

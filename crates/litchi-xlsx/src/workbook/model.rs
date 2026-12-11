@@ -1972,6 +1972,7 @@ impl Worksheet {
         if let Some(Some(index)) = self.data.scalar_rows.get() {
             if self.data.scalar_row.get().is_none()
                 && let Some(range) = index.range(address.row())
+                && range.len() <= 1024 * 1024
             {
                 let part = self.owner.package.get_part(&self.data.part_uri)?;
                 let document = raw::worksheet::scalar::RowIndex::row_document(&part.blob()[range]);
@@ -1979,7 +1980,9 @@ impl Worksheet {
                     let _ = self.data.scalar_row.set((address.row(), store));
                 }
             }
-            if let Some((row, store)) = self.data.scalar_row.get() && *row == address.row() {
+            if let Some((row, store)) = self.data.scalar_row.get()
+                && *row == address.row()
+            {
                 return Ok(store);
             }
         }

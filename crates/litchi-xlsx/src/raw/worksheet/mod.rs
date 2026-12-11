@@ -463,7 +463,9 @@ pub(crate) fn parse<'a, F>(content: &[u8], strings: F) -> Result<Store>
 where
     F: FnOnce() -> Result<Option<&'a [Text]>>,
 {
-    if content.len() >= 16 * 1024 && let Some(store) = scalar::parse(content) {
+    if content.len() >= 16 * 1024
+        && let Some(store) = scalar::parse(content)
+    {
         return Ok(store);
     }
     parse_with_repairs(content, strings, Repairs::Apply)
