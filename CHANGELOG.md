@@ -307,6 +307,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- Improved XLSX cell reads and sparse scalar edits in large worksheets, and reduced copying during XLSB cell edits.
+
 - The `u32` values of the public `litchi_ppt::writer::spec::SlideLayoutType` enum now match [MS-PPT].
   `Blank` changed from `0x0D` to `0x10`, `VerticalTitleBody` from `0x10` to `0x11`,
   `VerticalTwoRows` from `0x11` to `0x12`, and `TwoColumnsRow` from `0x0C` to `0x0D`.
