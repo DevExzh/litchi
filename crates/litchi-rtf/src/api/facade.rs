@@ -296,6 +296,25 @@ impl Package {
         self.inner.model.text_provenance().mixed_story_formatting
     }
 
+    /// Whether a parsed note lost paragraph properties or a header/footer
+    /// represents a manual line break as a paragraph boundary.
+    #[must_use]
+    pub fn has_flattened_story_paragraphs(&self) -> bool {
+        self.inner
+            .model
+            .text_provenance()
+            .flattened_story_paragraphs
+    }
+
+    /// Whether a cached field result contained controls outside its text and event model.
+    #[must_use]
+    pub fn has_discarded_field_result_controls(&self) -> bool {
+        self.inner
+            .model
+            .text_provenance()
+            .discarded_field_result_controls
+    }
+
     /// UTF-8 offset in the main text story where the parsed top-level table begins.
     #[must_use]
     pub fn table_body_offset(&self, index: usize) -> Option<usize> {

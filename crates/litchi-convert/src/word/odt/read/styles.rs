@@ -408,11 +408,36 @@ impl<'a> Catalog<'a> {
                     .to_owned()
             };
             let size = || parse_length(v)?.half_points()?.value.try_into().ok();
-            match (a.namespace().unwrap_or(""), a.name()) {
+            let key = (a.namespace().unwrap_or(""), a.name());
+            let approximated = match key {
+                (FONS, "font-weight") | (STYLENS, "font-weight-complex") => {
+                    !matches!(v, "normal" | "bold" | "400" | "700")
+                },
+                (FONS, "font-style") | (STYLENS, "font-style-complex") => v == "oblique",
+                (STYLENS, "text-position") => {
+                    let mut parts = v.split_whitespace();
+                    !matches!(parts.next(), Some("super" | "sub" | "0%"))
+                        || parts.next().is_some_and(|size| size != "100%")
+                },
+                (FONS, "country") => n.attribute((FONS, "language")).is_none() && v != "none",
+                _ => false,
+            };
+            if approximated {
+                rec.degraded(
+                    Category::CharacterFormatting,
+                    Location::Document,
+                    Reason::Approximated,
+                )?;
+            }
+            match key {
                 (FONS, "font-weight") => p.bold = Some(matches!(v, "bold" | "700" | "800" | "900")),
-                (STYLENS, "font-weight-complex") => p.bold_cs = Some(v == "bold"),
+                (STYLENS, "font-weight-complex") => {
+                    p.bold_cs = Some(matches!(v, "bold" | "700" | "800" | "900"))
+                },
                 (FONS, "font-style") => p.italic = Some(matches!(v, "italic" | "oblique")),
-                (STYLENS, "font-style-complex") => p.italic_cs = Some(v == "italic"),
+                (STYLENS, "font-style-complex") => {
+                    p.italic_cs = Some(matches!(v, "italic" | "oblique"))
+                },
                 (FONS, "font-size") | (STYLENS, "font-size-complex") => {
                     if !v.trim().ends_with('%') {
                         let size = size();
@@ -490,6 +515,13 @@ impl<'a> Catalog<'a> {
                             .attribute((FONS, "country"))
                             .map_or_else(|| lang.to_owned(), |c| format!("{lang}-{c}"));
                         p.language.latin = language_id(&tag);
+                        if p.language.latin.is_none() && lang != "none" {
+                            rec.degraded(
+                                Category::CharacterFormatting,
+                                Location::Document,
+                                Reason::NotRepresentable,
+                            )?;
+                        }
                     }
                 },
                 _ => rec.degraded(

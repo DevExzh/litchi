@@ -47,6 +47,8 @@ pub(crate) struct TextProvenance {
     table_starts: Vec<usize>,
     pub(crate) formatted_cell_text: bool,
     pub(crate) mixed_story_formatting: bool,
+    pub(crate) flattened_story_paragraphs: bool,
+    pub(crate) discarded_field_result_controls: bool,
 }
 
 impl TextProvenance {

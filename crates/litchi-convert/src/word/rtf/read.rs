@@ -63,17 +63,17 @@ fn text_items(out: &mut Vec<Inline>, s: &str, p: &RunProps, budget: &mut Budget)
 }
 
 fn plain(s: &str, p: &RunProps, budget: &mut Budget) -> Result<Vec<Block>> {
-    s.split('\n')
-        .map(|t| {
-            budget.charge(size_of::<Block>())?;
-            let mut inlines = Vec::new();
-            text_items(&mut inlines, t, p, budget)?;
-            Ok(Block::Paragraph(Paragraph {
-                inlines,
-                ..Default::default()
-            }))
-        })
-        .collect()
+    let mut blocks = Vec::new();
+    for paragraph in s.split('\n') {
+        budget.reserve(&mut blocks, 1)?;
+        let mut inlines = Vec::new();
+        text_items(&mut inlines, paragraph, p, budget)?;
+        blocks.push(Block::Paragraph(Paragraph {
+            inlines,
+            ..Default::default()
+        }));
+    }
+    Ok(blocks)
 }
 
 fn field(
@@ -194,6 +194,12 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
     }
     if source.has_formatted_cell_text() || source.has_mixed_story_formatting() {
         unsupported(rec, Category::CharacterFormatting)?;
+    }
+    if source.has_discarded_field_result_controls() {
+        unsupported(rec, Category::Fields)?;
+    }
+    if source.has_flattened_story_paragraphs() {
+        unsupported(rec, Category::ParagraphFormatting)?;
     }
     let info = source.info();
     if !raw.user_properties().is_empty()
@@ -343,6 +349,9 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
                 pic.data.to_vec()
             },
         };
+        if pic.shape_properties.is_some() || pic.identity.is_some() {
+            unsupported(rec, Category::Images)?;
+        }
         let (width, height) = super::picture::extent(pic, &image, rec)?;
         if [pic.crop.left, pic.crop.right, pic.crop.top, pic.crop.bottom]
             .into_iter()
@@ -359,7 +368,8 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
             description: None,
             props: p.clone(),
         };
-        budget.charge(size_of::<ImageData>() + image.bytes.capacity())?;
+        budget.reserve(&mut doc.images, 1)?;
+        budget.charge(image.bytes.capacity())?;
         doc.images.push(image);
         push_event(
             &mut events,
@@ -368,7 +378,8 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
         )?;
     }
     for (idx, a) in source.annotations().iter().enumerate() {
-        budget.charge(size_of::<Comment>() + a.author.len() + a.initials.len())?;
+        budget.reserve(&mut doc.comments, 1)?;
+        budget.charge(a.author.len() + a.initials.len())?;
         doc.comments.push(Comment {
             author: a.author.to_string(),
             initials: a.initials.to_string(),
@@ -404,17 +415,21 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
             ),
             budget,
         )?;
-        if !a.story_events.is_empty() || a.parent_id.is_some() {
+        if !a.story_events.is_empty()
+            || a.parent_id.is_some()
+            || a.icon.is_some()
+            || a.time.is_some()
+        {
             unsupported(rec, Category::Comments)?;
         }
     }
-    for note in source.notes() {
-        budget.charge(size_of::<Note>())?;
+    for (note_index, note) in source.notes().iter().enumerate() {
         let (kind, notes) = if note.is_footnote {
             (NoteKind::Footnote, &mut doc.footnotes)
         } else {
             (NoteKind::Endnote, &mut doc.endnotes)
         };
+        budget.reserve(notes, 1)?;
         let index = notes.len();
         let mut blocks = plain(&note.content, &styles.run(&note.formatting, raw), budget)?;
         if let Some(Block::Paragraph(para)) = blocks.first_mut() {
@@ -426,6 +441,9 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
                     props: p.clone(),
                 },
             );
+        }
+        if !raw.note_line_breaks(note_index).is_empty() {
+            unsupported(rec, Category::ParagraphFormatting)?;
         }
         if !note.story_events.is_empty() {
             unsupported(rec, Category::FootnotesEndnotes)?;
@@ -698,6 +716,7 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
                             doc.body
                                 .push(Block::Paragraph(std::mem::take(&mut paragraph)));
                         }
+                        budget.reserve(&mut sections, 1)?;
                         sections.push((doc.body.len(), current_section));
 
                         current_section = next.or(current_section);
@@ -733,6 +752,7 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
                 doc.body.push(Block::Table(t));
             },
             Event::Section(next) => {
+                budget.reserve(&mut sections, 1)?;
                 sections.push((doc.body.len(), current_section));
 
                 current_section = next.or(current_section);
@@ -744,9 +764,11 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
         budget.reserve(&mut doc.body, 1)?;
         doc.body.push(Block::Paragraph(tail));
     }
+    budget.reserve(&mut sections, 1)?;
     sections.push((doc.body.len(), current_section));
     let mut preceding = 0;
     let mut nonempty = Vec::new();
+    budget.reserve(&mut nonempty, sections.len())?;
     for (end, section) in sections {
         if end > preceding || doc.body.is_empty() && nonempty.is_empty() {
             nonempty.push((end, section));
@@ -768,10 +790,8 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
         }
         doc.settings.even_and_odd_headers |=
             section.headers.even.is_some() || section.footers.even.is_some();
-        budget.charge(
-            size_of::<Section>()
-                + section.props.columns.explicit.capacity() * size_of::<(u32, u32)>(),
-        )?;
+        budget.reserve(&mut doc.sections, 1)?;
+        budget.charge(section.props.columns.explicit.capacity() * size_of::<(u32, u32)>())?;
         doc.sections.push(section);
     }
     Ok(doc)
@@ -819,6 +839,7 @@ fn resources(
     let mut defs = HashMap::new();
     for l in source.lists() {
         let mut levels = Vec::new();
+        budget.reserve(&mut levels, l.levels.len())?;
         for item in &l.levels {
             use r::ListLevelType as T;
             let format = match item.level_type {
@@ -879,11 +900,14 @@ fn resources(
                 unsupported(rec, Category::Numbering)?;
             }
         }
-        defs.insert(l.id, doc.numbering.definitions.len());
+        budget.insert(&mut defs, l.id, doc.numbering.definitions.len())?;
+        budget.reserve(&mut doc.numbering.definitions, 1)?;
         budget.charge(
-            size_of::<ListDefinition>()
-                + l.name.len()
-                + levels.iter().map(retained::level_bytes).sum::<usize>(),
+            l.name.len()
+                + levels
+                    .iter()
+                    .map(|level| retained::level_bytes(level) - size_of::<ListLevel>())
+                    .sum::<usize>(),
         )?;
         doc.numbering.definitions.push(ListDefinition {
             id: l.id as u32,
@@ -901,17 +925,19 @@ fn resources(
     }
     for ov in source.list_overrides() {
         if let Some(&definition) = defs.get(&ov.list_id) {
-            let mut starts: Vec<_> = ov
-                .levels
-                .iter()
-                .filter_map(|v| Some((v.level, v.start_at?.try_into().ok()?)))
-                .collect();
-            if let Some(v) = ov.start_at_override {
-                starts.push((0, v.max(0) as u32));
+            let mut starts = Vec::new();
+            for level in &ov.levels {
+                if let Some(start) = level.start_at.and_then(|v| u32::try_from(v).ok()) {
+                    budget.reserve(&mut starts, 1)?;
+                    starts.push((level.level, start));
+                }
             }
-            styles.lists.insert(ov.index, doc.numbering.instances.len());
-            budget
-                .charge(size_of::<ListInstance>() + starts.capacity() * size_of::<(u8, u32)>())?;
+            if let Some(start) = ov.start_at_override {
+                budget.reserve(&mut starts, 1)?;
+                starts.push((0, start.max(0) as u32));
+            }
+            budget.insert(&mut styles.lists, ov.index, doc.numbering.instances.len())?;
+            budget.reserve(&mut doc.numbering.instances, 1)?;
             doc.numbering.instances.push(ListInstance {
                 definition,
                 start_overrides: starts,
@@ -923,10 +949,10 @@ fn resources(
     for (i, s) in source.styles().iter().enumerate() {
         match s.style_type {
             r::StyleType::Paragraph => {
-                styles.paragraphs.insert(s.id, i);
+                budget.insert(&mut styles.paragraphs, s.id, i)?;
             },
             r::StyleType::Character => {
-                styles.characters.insert(s.id, i);
+                budget.insert(&mut styles.characters, s.id, i)?;
             },
             _ => {},
         }
@@ -978,7 +1004,8 @@ fn resources(
                 .unwrap_or_default(),
             table: None,
         };
-        budget.charge(retained::style_bytes(&style))?;
+        budget.reserve(&mut doc.styles, 1)?;
+        budget.charge(retained::style_bytes(&style) - size_of::<Style>())?;
         doc.styles.push(style);
     }
     Ok(())
@@ -1024,6 +1051,30 @@ fn table(
     let mut table = Table::default();
     table.props.bidi_visual = t.direction() == Some(r::TextDirection::RightToLeft);
     for (idx, row) in t.rows().iter().enumerate() {
+        let g = row.geometry();
+        if *row.padding() != Default::default()
+            || *row.spacing() != Default::default()
+            || *row.cell_defaults() != Default::default()
+            || *row.positioning() != Default::default()
+            || *row.borders() != Default::default()
+            || row.shading() != Default::default()
+            || row.banding() != Default::default()
+            || row.autoformat_flags() != Default::default()
+            || row.revision() != Default::default()
+            || row.table_rsid().is_some()
+            || row.layout().keep_with_following
+            || row.layout().alignment.is_some()
+            || g.preferred_width().is_some()
+            || g.leading_invisible_width().is_some()
+            || g.trailing_invisible_width().is_some()
+            || g.indent().is_some()
+            || g.half_gap_twips().is_some_and(|v| v != 0)
+            || g.left_edge_twips().is_some_and(|v| v != 0)
+            || g.auto_fit()
+            || row.direction().is_some_and(|d| Some(d) != t.direction())
+        {
+            unsupported(rec, Category::Tables)?;
+        }
         budget.reserve(&mut table.rows, 1)?;
         let mut output = Row::default();
         budget.reserve(&mut output.cells, row.cells().len())?;
@@ -1042,6 +1093,24 @@ fn table(
         }
         let mut previous = row.geometry().left_edge_twips().unwrap_or(0);
         for c in row.cells() {
+            let shade = c.shading();
+            if *c.padding() != Default::default()
+                || *c.spacing() != Default::default()
+                || c.preferred_width().is_some()
+                || c.revision().is_some()
+                || c.layout().hide_mark
+                || c.layout().text_flow.is_some()
+                || c.borders().upper_left_to_lower_right.is_some()
+                || c.borders().upper_right_to_lower_left.is_some()
+                || shade.amount.is_some()
+                || shade.raw_amount.is_some()
+                || shade.raw_nil
+                || shade.foreground_color.is_some()
+                || shade.pattern.is_some()
+                || shade.pattern_index.is_some()
+            {
+                unsupported(rec, Category::Tables)?;
+            }
             let right = c.right_boundary();
             let width = right.map(|x| x.saturating_sub(previous));
             if let Some(r) = right {
@@ -1056,8 +1125,9 @@ fn table(
             {
                 prev.props.grid_span = prev.props.grid_span.saturating_add(1);
                 if !c.text().is_empty() {
-                    prev.blocks
-                        .extend(plain(c.text(), &RunProps::default(), budget)?);
+                    let continued = plain(c.text(), &RunProps::default(), budget)?;
+                    budget.reserve(&mut prev.blocks, continued.len())?;
+                    prev.blocks.extend(continued);
                     unsupported(rec, Category::Merges)?;
                 }
                 continue;
@@ -1111,8 +1181,8 @@ fn table(
                 no_wrap: layout.no_wrap,
                 ..Default::default()
             };
-            budget.charge(c.paragraphs().len().max(1) * size_of::<Block>())?;
-            let mut blocks = Vec::with_capacity(c.paragraphs().len().max(1));
+            let mut blocks = Vec::new();
+            budget.reserve(&mut blocks, c.paragraphs().len().max(1))?;
             let mut events = Vec::new();
             for e in c.story_events() {
                 match *e {
@@ -1201,8 +1271,17 @@ fn table(
                         },
                         Event::Table(t) => {
                             if !p.inlines.is_empty() {
-                                blocks.push(Block::Paragraph(std::mem::take(&mut p)));
+                                budget.reserve(&mut blocks, 1)?;
+                                let continuation = Paragraph {
+                                    props: p.props.clone(),
+                                    ..Default::default()
+                                };
+                                blocks.push(Block::Paragraph(std::mem::replace(
+                                    &mut p,
+                                    continuation,
+                                )));
                             }
+                            budget.reserve(&mut blocks, 1)?;
                             blocks.push(Block::Table(t));
                         },
                         _ => {},
@@ -1211,6 +1290,7 @@ fn table(
                 if let Some(s) = c.text().get(cursor..range.end) {
                     text_items(&mut p.inlines, s, &RunProps::default(), budget)?;
                 }
+                budget.reserve(&mut blocks, 1)?;
                 blocks.push(Block::Paragraph(p));
             }
             output.cells.push(Cell { props, blocks });
@@ -1232,7 +1312,34 @@ fn section_props(
     if p.note_options != Default::default() {
         unsupported(rec, Category::FootnotesEndnotes)?;
     }
+    let default = r::SectionProperties::default();
+    if p.section_style.is_some()
+        || p.section_rsid.is_some()
+        || p.rendering.is_some()
+        || !p.balance_columns
+        || p.page_number_format != default.page_number_format
+        || p.page_number_restart.is_some()
+        || p.page_number_offset_x.is_some()
+        || p.page_number_offset_y.is_some()
+        || p.page_number_heading != default.page_number_heading
+        || p.document_grid != default.document_grid
+        || p.paper_source != default.paper_source
+        || p.revision != default.revision
+        || p.line_numbering != default.line_numbering
+        || p.page_borders != default.page_borders
+    {
+        unsupported(rec, Category::Sections)?;
+    }
     out.props = SectionProps {
+        page_number_start: (p.page_number_start != default.page_number_start)
+            .then(|| u32::try_from(p.page_number_start).ok())
+            .flatten(),
+        vertical_align: match p.vertical_alignment {
+            r::VerticalAlignment::Top => SectionVerticalAlign::Top,
+            r::VerticalAlignment::Center => SectionVerticalAlign::Center,
+            r::VerticalAlignment::Justify => SectionVerticalAlign::Justify,
+            r::VerticalAlignment::Bottom => SectionVerticalAlign::Bottom,
+        },
         start: match p.break_type {
             r::SectionBreakType::Continuous => SectionStart::Continuous,
             r::SectionBreakType::Column => SectionStart::NewColumn,
@@ -1494,12 +1601,36 @@ fn audit_source(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Result<
             unsupported(rec, Category::Fonts)?;
         }
     }
-    let base = r::Formatting::default();
-    let para = r::Paragraph::default();
-    macro_rules! differs {($one:expr,$base:expr,$($k:ident),+) => {false $(|| $one.$k!=$base.$k)+};}
     for b in t.blocks() {
-        let f = &b.formatting;
-        if differs!(
+        audit_run(&b.formatting, rec)?;
+        audit_paragraph(&b.paragraph, rec)?;
+    }
+    for note in source.notes() {
+        audit_run(&note.formatting, rec)?;
+    }
+    for section in source.sections() {
+        for hf in &section.headers_footers {
+            for p in &hf.paragraphs {
+                audit_run(&p.formatting, rec)?;
+                audit_paragraph(&p.paragraph, rec)?;
+            }
+        }
+    }
+    for s in source.styles().iter() {
+        audit_run(&s.formatting, rec)?;
+        if let Some(p) = &s.paragraph {
+            audit_paragraph(p, rec)?;
+        }
+    }
+    Ok(())
+}
+macro_rules! differs {($one:expr,$base:expr,$($k:ident),+) => {false $(|| $one.$k!=$base.$k)+};}
+
+fn audit_run(f: &r::Formatting, rec: &mut Recorder<'_>) -> Result<()> {
+    let base = r::Formatting::default();
+    if f.underline == r::UnderlineStyle::Hairline
+        || (f.background_color.is_some() && f.highlight_color.is_some())
+        || differs!(
             f,
             base,
             associated,
@@ -1515,28 +1646,31 @@ fn audit_source(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Result<
             insert_rsid,
             delete_rsid,
             char_style_rsid
-        ) {
-            unsupported(rec, Category::CharacterFormatting)?;
-        }
-        let p = &b.paragraph;
-        if differs!(
-            p,
-            para,
-            logical_indentation,
-            spacing_policy,
-            borders,
-            shading,
-            frame,
-            drop_cap,
-            revision,
-            legacy_numbering,
-            side_by_side,
-            no_auto_tab_indent,
-            line_breaking,
-            paragraph_rsid
-        ) {
-            unsupported(rec, Category::ParagraphFormatting)?;
-        }
+        )
+    {
+        unsupported(rec, Category::CharacterFormatting)?;
+    }
+    Ok(())
+}
+fn audit_paragraph(p: &r::Paragraph, rec: &mut Recorder<'_>) -> Result<()> {
+    let para = r::Paragraph::default();
+    if differs!(
+        p,
+        para,
+        logical_indentation,
+        spacing_policy,
+        borders,
+        shading,
+        frame,
+        drop_cap,
+        revision,
+        legacy_numbering,
+        side_by_side,
+        no_auto_tab_indent,
+        line_breaking,
+        paragraph_rsid
+    ) {
+        unsupported(rec, Category::ParagraphFormatting)?;
     }
     Ok(())
 }
@@ -1544,6 +1678,19 @@ fn audit_source(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Result<
 #[cfg(test)]
 mod retained_tests {
     use super::*;
+
+    #[test]
+    fn plain_story_charges_its_paragraph_buffer_capacity() {
+        let mut budget = Budget::new(crate::FileFormat::Rtf);
+        let blocks = plain("Just a note", &RunProps::default(), &mut budget).unwrap();
+        let Block::Paragraph(p) = &blocks[0] else {
+            panic!()
+        };
+        let owned = blocks.capacity() * size_of::<Block>()
+            + p.inlines.capacity() * size_of::<Inline>()
+            + p.inlines.iter().map(retained::inline_heap).sum::<usize>();
+        assert_eq!(budget.used, owned);
+    }
 
     #[test]
     fn formatted_text_charges_each_owned_font_before_adding_a_run() {

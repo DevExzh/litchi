@@ -1110,3 +1110,44 @@ fn rtf_mixed_story_character_spans_have_fidelity_findings() {
         ));
     }
 }
+
+#[test]
+fn unrepresented_story_properties_are_visible_to_strict_conversion() {
+    let textbox = format!(
+        r#"{PREFIX}<o:automatic-styles><s:style s:name="B" s:family="text"><s:text-properties f:font-weight="bold"/></s:style></o:automatic-styles><o:body><o:text><t:p><d:frame t:anchor-type="as-char"><d:text-box><t:p><t:span t:style-name="B">Bold</t:span> plain</t:p></d:text-box></d:frame></t:p></o:text></o:body></o:document>"#
+    );
+    let language = format!(
+        r#"{PREFIX}<o:automatic-styles><s:style s:name="L" s:family="text"><s:text-properties f:language="qaa" f:country="ZZ"/></s:style></o:automatic-styles><o:body><o:text><t:p><t:span t:style-name="L">Review</t:span></t:p></o:text></o:body></o:document>"#
+    );
+    let semibold = language.replace(
+        r#"f:language="qaa" f:country="ZZ""#,
+        r#"f:font-weight="600""#,
+    );
+    for (input, category) in [
+        (textbox.as_bytes(), Category::CharacterFormatting),
+        (semibold.as_bytes(), Category::CharacterFormatting),
+        (language.as_bytes(), Category::CharacterFormatting),
+        (
+            br"{\rtf1\ansi {\field{\*\fldinst AUTHOR}{\fldrslt {\b Bold} plain}}}",
+            Category::Fields,
+        ),
+        (
+            br"{\rtf1\ansi Body{\footnote\pard\qr Right}}",
+            Category::ParagraphFormatting,
+        ),
+        (
+            br"{\rtf1\ansi\trowd\clpadl120\clpadfl3\cellx2000\pard\intbl Pad\cell\row}",
+            Category::Tables,
+        ),
+    ] {
+        let output = convert(input, F::Docx, &Options::new()).unwrap();
+        assert!(
+            output.report.findings_in(category).next().is_some(),
+            "{category:?}"
+        );
+        assert!(matches!(
+            convert(input, F::Docx, &Options::new().on_loss(OnLoss::Fail)),
+            Err(Error::LossRefused { .. })
+        ));
+    }
+}

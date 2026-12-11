@@ -83,6 +83,17 @@ impl<'a> Reader<'a, '_, '_> {
                     text.push('\n');
                 }
                 if let Block::Paragraph(p) = b {
+                    if p.props != ParaProps::default() {
+                        self.loss(Category::ParagraphFormatting)?;
+                    }
+                    if p.mark != RunProps::default()
+                        || p.inlines
+                            .iter()
+                            .filter_map(crate::word::inline_props)
+                            .any(|run| *run != RunProps::default())
+                    {
+                        self.loss(Category::CharacterFormatting)?;
+                    }
                     for item in &p.inlines {
                         match item {
                             Inline::Text { text: s, .. } => {

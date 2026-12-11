@@ -375,6 +375,8 @@ impl Parser<'_> {
                                     self.pos += 1;
                                 },
                                 Token::Control(_) | Token::Binary(_) => {
+                                    self.text_provenance.discarded_field_result_controls |=
+                                        in_result;
                                     self.pos += 1;
                                 },
                             }

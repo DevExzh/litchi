@@ -66,7 +66,6 @@ impl Budget {
         Ok(())
     }
 
-    #[cfg(feature = "odt")]
     pub(super) fn insert<K: Eq + std::hash::Hash, V>(
         &mut self,
         map: &mut std::collections::HashMap<K, V>,

@@ -52,6 +52,11 @@ impl Styles {
             emboss: f.emboss.then_some(true),
             imprint: f.imprint.then_some(true),
             no_proof: f.no_proof.then_some(true),
+            position: match f.character_positioning.baseline {
+                r::CharacterBaseline::RaisedHalfPoints(n) => i16::try_from(n).ok(),
+                r::CharacterBaseline::LoweredHalfPoints(n) => i16::try_from(n).ok().map(|v| -v),
+                _ => None,
+            },
             vertical: if f.superscript {
                 Some(VerticalAlign::Superscript)
             } else if f.subscript {
@@ -68,9 +73,11 @@ impl Styles {
             color: Some(color(f.color_ref)),
             underline_color: f.underline_color.and_then(color),
             shading,
-            spacing: (f.char_spacing != 0)
-                .then(|| i16::try_from(f.char_spacing).ok())
-                .flatten(),
+            spacing: match f.character_positioning.expansion {
+                r::CharacterExpansion::QuarterPoints(n) => n.checked_mul(5),
+                r::CharacterExpansion::Twips(n) => Some(n),
+                r::CharacterExpansion::None => None,
+            },
             kerning: (f.kerning > 0)
                 .then(|| u16::try_from(f.kerning).ok())
                 .flatten(),

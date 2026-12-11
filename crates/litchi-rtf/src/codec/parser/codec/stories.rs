@@ -104,6 +104,7 @@ impl<'a> Parser<'a> {
                 },
                 Token::Control(control @ (ControlWord::Par | ControlWord::Line)) => {
                     let paragraph_break = matches!(control, ControlWord::Par);
+                    self.text_provenance.flattened_story_paragraphs |= !paragraph_break;
                     inert_section_format = false;
                     self.pos += 1;
                     if pending_paragraph_break {
@@ -388,6 +389,7 @@ impl<'a> Parser<'a> {
                 },
                 Some(Token::Control(control @ (ControlWord::Par | ControlWord::Line))) => {
                     let paragraph_break = matches!(control, ControlWord::Par);
+                    self.text_provenance.flattened_story_paragraphs |= !paragraph_break;
                     self.pos += 1;
                     if *pending_paragraph_break {
                         self.current_hf_story_offset =
