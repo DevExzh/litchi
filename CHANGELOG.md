@@ -310,6 +310,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Changed
 
 - DOC readers decode single text pieces directly, build compact character-position indexes on demand and share repeated paragraph formatting.
+- DOC Markdown compacts stray control characters in place across embedded images. DOC-to-DOCX text checks reuse source paragraphs already decoded for tables.
 - Separate source-backed DOCX paragraph appends share unchanged XML and paragraph indexes. Atomic edits group consecutive appends, removals and moves. Native DOC edits reuse paragraph positions across text changes and appends.
 - Format detection and opening skip the flat OpenDocument XML probe on inputs with ZIP, compound-file or RTF signatures.
 
