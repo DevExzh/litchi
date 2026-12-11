@@ -249,6 +249,39 @@ fn section_values(props: &Props<'_>) -> Result<Vec<SectionValue>> {
                     .ok_or_else(|| invalid("a DOC section has 1 through 45 columns", key))?,
             ),
             "columnSpace" => SectionValue::ColumnSpace(unsigned_twips(value, key)?),
+            "columns.separator" => SectionValue::ColumnSeparator(boolean(value, key)?),
+            "direction" => SectionValue::RightToLeft(
+                token(value, ValueType::Token(&super::spec::DIRECTION), key)? == "rtl",
+            ),
+            "rtlGutter" => SectionValue::RightToLeftGutter(boolean(value, key)?),
+            "pageNumFmt" => {
+                let name = text(value, key)?;
+                let format = (0..=u8::MAX)
+                    .filter_map(|code| {
+                        litchi_doc::parts::numbering::NumberFormat::try_from(code).ok()
+                    })
+                    .find(|&format| super::parts::number_format(format).eq_ignore_ascii_case(name))
+                    .ok_or_else(|| invalid("unknown DOC page number format", key))?;
+                SectionValue::PageNumberFormat(format)
+            },
+            "pageStart" => {
+                let clear = value.is_null()
+                    || value.as_text().is_some_and(|v| {
+                        v.eq_ignore_ascii_case("none") || v.eq_ignore_ascii_case("off")
+                    });
+                SectionValue::PageNumberStart(if clear {
+                    None
+                } else {
+                    Some(
+                        u32::try_from(int(value, key)?)
+                            .ok()
+                            .filter(|&n| n <= 2_147_483_646)
+                            .ok_or_else(|| {
+                                invalid("DOC page start must be between 0 and 2147483646", key)
+                            })?,
+                    )
+                })
+            },
             "titlePage" => SectionValue::TitlePage(boolean(value, key)?),
             "vAlign" => SectionValue::VerticalAlignment(
                 match token(value, ValueType::Token(&super::spec::SECTION_VALIGN), key)? {

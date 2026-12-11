@@ -13,6 +13,7 @@ use super::{
     text_revision_intersects,
 };
 use crate::package::Error as PackageError;
+use crate::parts::numbering::NumberFormat;
 use crate::parts::pap::{ParagraphProperties, TabAlignment, TabLeader, TabStop};
 use crate::parts::styles::StyleKind;
 use crate::section::{BreakKind, VerticalJustification};
@@ -20,7 +21,8 @@ use crate::sprm_operations::{
     SPRM_C_CV, SPRM_C_F_OBJ, SPRM_C_F_OLE2, SPRM_C_F_RMARK, SPRM_C_F_RMARK_DEL, SPRM_C_F_SPEC,
     SPRM_C_ICO, SPRM_C_ISTD, SPRM_C_KUL, SPRM_C_PIC_LOCATION, SPRM_P_CHG_TABS,
     SPRM_P_CHG_TABS_PAPX, SPRM_P_PROP_RMARK, SPRM_P_PROP_RMARK_CURRENT, SPRM_P_PROP_RMARK90,
-    SPRM_S_C_COLUMNS, SPRM_S_DXA_COL_SPACING, SPRM_S_DXA_COL_WIDTH, SPRM_S_F_EVENLY_SPACED,
+    SPRM_S_C_COLUMNS, SPRM_S_DXA_COL_SPACING, SPRM_S_DXA_COL_WIDTH, SPRM_S_F_BIDI,
+    SPRM_S_F_EVENLY_SPACED, SPRM_S_L_BETWEEN,
 };
 use crate::tracked_revision::BookmarkRange;
 
@@ -72,12 +74,27 @@ pub enum SectionValue {
     Columns(u16),
     /// `sprmSDxaColumns`: the space between even columns in twips.
     ColumnSpace(u16),
+    /// Draw a vertical separator between section columns.
+    ColumnSeparator(bool),
+    /// Lay out the section from right to left.
+    RightToLeft(bool),
+    /// Place the binding gutter on the right.
+    RightToLeftGutter(bool),
+    /// Number format of the section's page numbers.
+    PageNumberFormat(NumberFormat),
+    /// Restart page numbering at this value, or continue from the preceding section.
+    PageNumberStart(Option<u32>),
     /// `sprmSFTitlePage`: a distinct first-page header and footer.
     TitlePage(bool),
     /// `sprmSVjc`: vertical alignment of the page content.
     VerticalAlignment(VerticalJustification),
 }
 
+const SPRM_S_NFC_PGN: u16 = 0x300E;
+const SPRM_S_F_PGN_RESTART: u16 = 0x3011;
+const SPRM_S_PGN_START97: u16 = 0x501C;
+const SPRM_S_PGN_START: u16 = 0x7044;
+const SPRM_S_F_RTL_GUTTER: u16 = 0x322A;
 const SPRM_S_BKC: u16 = 0x3009;
 const SPRM_S_F_TITLE_PAGE: u16 = 0x300A;
 const SPRM_S_CCOLUMNS: u16 = 0x500B;
@@ -98,10 +115,10 @@ const SPRM_S_DZA_GUTTER: u16 = 0xB025;
 const FLT_HYPERLINK: u8 = 0x58;
 
 impl SectionValue {
-    /// The SPRM that stores the value, and its encoded operand.
-    fn sprm(self) -> Result<(u16, Vec<u8>)> {
+    /// Append the SEPX properties required by this assignment.
+    fn encode(self, encoded: &mut Vec<(u16, Vec<u8>)>) -> Result<()> {
         let word = |value: u16| value.to_le_bytes().to_vec();
-        Ok(match self {
+        let property = match self {
             Self::Break(kind) => (
                 SPRM_S_BKC,
                 vec![match kind {
@@ -134,6 +151,24 @@ impl SectionValue {
                 }
                 (SPRM_S_DXA_COLUMNS, word(value))
             },
+            Self::ColumnSeparator(value) => (SPRM_S_L_BETWEEN, vec![u8::from(value)]),
+            Self::RightToLeft(value) => (SPRM_S_F_BIDI, vec![u8::from(value)]),
+            Self::RightToLeftGutter(value) => (SPRM_S_F_RTL_GUTTER, vec![u8::from(value)]),
+            Self::PageNumberFormat(format) => (SPRM_S_NFC_PGN, vec![format as u8]),
+            Self::PageNumberStart(start) => {
+                match start {
+                    // Word 97 readers use the two-byte operand.
+                    Some(value @ 0..=32_766) => {
+                        encoded.push((SPRM_S_PGN_START97, word(value as u16)))
+                    },
+                    Some(value @ 32_767..=2_147_483_646) => {
+                        encoded.push((SPRM_S_PGN_START, value.to_le_bytes().to_vec()))
+                    },
+                    Some(_) => return Err(Error::Refused(Refusal::InvalidProperty)),
+                    None => {},
+                }
+                (SPRM_S_F_PGN_RESTART, vec![u8::from(start.is_some())])
+            },
             Self::TitlePage(value) => (SPRM_S_F_TITLE_PAGE, vec![u8::from(value)]),
             Self::VerticalAlignment(value) => (
                 SPRM_S_VJC,
@@ -144,7 +179,9 @@ impl SectionValue {
                     VerticalJustification::Bottom => 3,
                 }],
             ),
-        })
+        };
+        encoded.push(property);
+        Ok(())
     }
 }
 
@@ -1063,9 +1100,35 @@ impl Edit {
 
 fn encoded_section_values(before: &[u8], values: &[SectionValue]) -> Result<Option<Vec<u8>>> {
     let mut encoded = Vec::with_capacity(values.len());
-    for value in values {
-        encoded.push(value.sprm()?);
+    let mut replace_start = false;
+    for &value in values {
+        if let SectionValue::PageNumberStart(start) = value {
+            if replace_start {
+                encoded.retain(|(op, _)| {
+                    !matches!(
+                        *op,
+                        SPRM_S_PGN_START | SPRM_S_PGN_START97 | SPRM_S_F_PGN_RESTART
+                    )
+                });
+                replace_start = false;
+            }
+            if start == section_page_start(before)? {
+                continue;
+            }
+            replace_start = true;
+        }
+        value.encode(&mut encoded)?;
     }
+    // Omitted flags and the page-number format all have a zero default.
+    // Keep the original representation when assigning that default.
+    let stored = crate::sprm::Grpprl::parse(before).map_err(|_| invalid("malformed SEPX"))?;
+    encoded.retain(|(op, operand)| {
+        !matches!(
+            *op,
+            SPRM_S_L_BETWEEN | SPRM_S_F_BIDI | SPRM_S_F_RTL_GUTTER | SPRM_S_NFC_PGN
+        ) || operand != &[0]
+            || stored.iter().any(|sprm| sprm.opcode == *op)
+    });
     let requested_columns = encoded
         .iter()
         .find(|(opcode, _)| *opcode == SPRM_S_C_COLUMNS)
@@ -1080,6 +1143,11 @@ fn encoded_section_values(before: &[u8], values: &[SectionValue]) -> Result<Opti
         .iter()
         .map(|(opcode, _)| *opcode)
         .collect::<Vec<_>>();
+    if replace_start {
+        // The short and long operands set the same property. Remove both so
+        // a producer's existing operand cannot override the new start.
+        opcodes.extend([SPRM_S_PGN_START97, SPRM_S_PGN_START]);
+    }
     if requested_columns.is_some() && !columns_changed {
         // Keep the producer's original column records, including an
         // implicit one-column default and unequal geometry. This makes a
@@ -1106,6 +1174,24 @@ fn encoded_section_values(before: &[u8], values: &[SectionValue]) -> Result<Opti
         return Ok(None);
     }
     Ok(Some(after))
+}
+
+/// The active page restart, applying either width of the start operand in source order.
+fn section_page_start(grpprl: &[u8]) -> Result<Option<u32>> {
+    let mut restart = false;
+    let mut start = 0;
+    for sprm in crate::sprm::Grpprl::parse(grpprl)
+        .map_err(|_| invalid("malformed SEPX"))?
+        .iter()
+    {
+        match sprm.opcode {
+            SPRM_S_F_PGN_RESTART => restart = sprm.operand_byte().is_some_and(|value| value != 0),
+            SPRM_S_PGN_START97 => start = u32::from(sprm.operand_word().unwrap_or_default()),
+            SPRM_S_PGN_START => start = sprm.operand_dword().unwrap_or_default(),
+            _ => {},
+        }
+    }
+    Ok(restart.then_some(start))
 }
 
 /// The effective column count in one stored SEPX, where an omitted

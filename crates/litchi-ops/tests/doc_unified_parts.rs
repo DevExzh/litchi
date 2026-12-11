@@ -503,6 +503,11 @@ fn sections_read_and_set_page_setup() {
                     litchi_ops::Key::wire("marginLeft") => "2cm",
                     litchi_ops::Key::wire("columns") => 2,
                     litchi_ops::Key::wire("titlePage") => true,
+                    litchi_ops::Key::wire("pageStart") => 17,
+                    litchi_ops::Key::wire("pageNumFmt") => "upperRoman",
+                    litchi_ops::Key::wire("direction") => "rtl",
+                    litchi_ops::Key::wire("rtlGutter") => true,
+                    litchi_ops::Key::wire("columns.separator") => true,
                 },
             )
             .unwrap(),
@@ -515,6 +520,11 @@ fn sections_read_and_set_page_setup() {
         ("marginLeft", "56.7pt"),
         ("columns", "2"),
         ("titlePage", "true"),
+        ("pageStart", "17"),
+        ("pageNumFmt", "upperRoman"),
+        ("direction", "rtl"),
+        ("rtlGutter", "true"),
+        ("columns.separator", "true"),
     ] {
         assert_eq!(
             prop(&set, "/section[1]", key).as_deref(),
@@ -534,13 +544,55 @@ fn sections_read_and_set_page_setup() {
         )
         .unwrap();
     assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
+    let same = set
+        .set(
+            "/section[1]",
+            props! { litchi_ops::Key::wire("pageStart") => 17 },
+        )
+        .unwrap();
+    assert_eq!(same.to_bytes().unwrap(), set.to_bytes().unwrap());
+    let high = reopen(
+        &set.set(
+            "/section[1]",
+            props! { litchi_ops::Key::wire("pageStart") => 40000 },
+        )
+        .unwrap(),
+    );
+    assert_eq!(
+        prop(&high, "/section[1]", "pageStart").as_deref(),
+        Some("40000")
+    );
+    let cleared = reopen(
+        &high
+            .set(
+                "/section[1]",
+                props! { litchi_ops::Key::wire("pageStart") => "off" },
+            )
+            .unwrap(),
+    );
+    assert!(prop(&cleared, "/section[1]", "pageStart").is_none());
+    assert_eq!(
+        prop(&cleared, "/section[1]", "pageNumFmt").as_deref(),
+        Some("upperRoman")
+    );
     assert_eq!(
         code(file.set(
             "/section[1]",
-            props! { litchi_ops::Key::wire("pageNumFmt") => "upperRoman" }
+            props! { litchi_ops::Key::wire("pageNumFmt") => "bogus" }
         )),
-        Code::UnsupportedCapability
+        Code::InvalidValue
     );
+    assert_eq!(
+        code(file.set(
+            "/section[1]",
+            props! {
+                litchi_ops::Key::wire("rtlGutter") => true,
+                litchi_ops::Key::wire("pageStart") => -1,
+            }
+        )),
+        Code::InvalidValue
+    );
+    assert!(prop(&file, "/section[1]", "rtlGutter").is_none());
     assert_eq!(
         code(file.set(
             "/section[1]",
