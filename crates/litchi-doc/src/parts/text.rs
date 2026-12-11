@@ -136,15 +136,17 @@ impl TextExtractor {
         word_document: &[u8],
         table_stream: &[u8],
     ) -> Result<Self> {
-        // Extract text using the piece table
-        let utf16 = Self::extract_text_from_pieces(fib, word_document, table_stream)?;
-        Ok(Self::from_units(&utf16))
+        Self::extract_text_from_pieces(fib, word_document, table_stream)
     }
 
     fn from_units(units: &[u16]) -> Self {
+        Self::from_text(String::from_utf16_lossy(units), units.len())
+    }
+
+    fn from_text(text: String, units: usize) -> Self {
         Self {
-            text: Arc::new(String::from_utf16_lossy(units)),
-            units: units.len(),
+            text: Arc::new(text),
+            units,
             cp_to_byte: OnceLock::new(),
         }
     }
@@ -234,7 +236,7 @@ impl TextExtractor {
         fib: &FileInformationBlock,
         word_document: &[u8],
         table_stream: &[u8],
-    ) -> Result<Vec<u16>> {
+    ) -> Result<Self> {
         // Get the CLX (piece table) location from FIB
         // CLX is at FibRgFcLcb index 33 (fcClx, lcbClx) according to Apache POI's FIBFieldHandler
         let (clx_offset, clx_length) = fib
@@ -244,7 +246,7 @@ impl TextExtractor {
         if clx_length == 0 {
             // No piece table means text starts at offset 0x200 or 0x800
             // This is a simplified doc or Word 6.0 format
-            return Self::extract_text_simple(word_document);
+            return Ok(Self::extract_text_simple(word_document));
         }
 
         // Extract the CLX from the table stream
@@ -272,10 +274,10 @@ impl TextExtractor {
 
         // Try to parse the piece table from CLX
         match Self::parse_piece_table(clx_data, word_document) {
-            Ok(text) if !text.is_empty() => Ok(text),
+            Ok(text) if text.units != 0 => Ok(text),
             _ => {
                 // If CLX parsing fails or returns empty, fall back to simple text extraction
-                Self::extract_text_simple(word_document)
+                Ok(Self::extract_text_simple(word_document))
             },
         }
     }
@@ -287,7 +289,7 @@ impl TextExtractor {
     /// - `TEXT_PIECE_TABLE_TYPE` marker (0x02)
     /// - 4-byte size of the piece table data
     /// - The piece table data itself (`PlexOfCps` structure)
-    fn parse_piece_table(clx_data: &[u8], word_document: &[u8]) -> Result<Vec<u16>> {
+    fn parse_piece_table(clx_data: &[u8], word_document: &[u8]) -> Result<Self> {
         let mut offset = 0;
 
         // Skip GRPPR L sections (type 0x01) until we find the piece table
@@ -336,7 +338,7 @@ impl TextExtractor {
                     let pieces = Self::parse_plex_of_cps(piece_table_data)?;
 
                     // Extract text from the parsed pieces
-                    return Self::extract_text_from_piece_descriptors(&pieces, word_document);
+                    return Self::decode_pieces(&pieces, word_document);
                 },
                 0x14 => {
                     // Document Properties Descriptor - contains document-wide properties
@@ -365,7 +367,25 @@ impl TextExtractor {
 
         // If we reach here, no piece table was found in the CLX
         // Return empty string to trigger fallback
-        Ok(Vec::new())
+        Ok(Self::from_text(String::new(), 0))
+    }
+
+    fn decode_pieces(pieces: &[PieceDescriptor], word_document: &[u8]) -> Result<Self> {
+        if let [piece] = pieces
+            && let Some((bytes, ansi)) = Self::piece_run(piece, word_document)
+        {
+            let (encoding, units) = if ansi {
+                (encoding_rs::WINDOWS_1252, bytes.len())
+            } else {
+                (encoding_rs::UTF_16LE, bytes.len() / UTF16_CODE_UNIT_BYTES)
+            };
+            let (text, _) = encoding.decode_without_bom_handling(bytes);
+            return Ok(Self::from_text(text.into_owned(), units));
+        }
+        // A surrogate pair can cross a piece boundary. Decode the combined
+        // code units once when assembling multiple pieces.
+        let units = Self::extract_text_from_piece_descriptors(pieces, word_document)?;
+        Ok(Self::from_units(&units))
     }
 
     /// Parse a `PlexOfCps` structure (Property List with Character Positions).
@@ -538,24 +558,14 @@ impl TextExtractor {
     ///
     /// In older or simplified DOC files, text may start at a fixed offset
     /// without a piece table.
-    fn extract_text_simple(word_document: &[u8]) -> Result<Vec<u16>> {
-        // Text typically starts at 0x200 (512) or 0x800 (2048)
-        let start_offset = 0x200;
-
-        if word_document.len() <= start_offset {
-            return Ok(Vec::new());
-        }
-
-        // Try to extract as Windows-1252, stopping at the null terminator
-        let tail = &word_document[start_offset..];
+    fn extract_text_simple(word_document: &[u8]) -> Self {
+        let tail = word_document.get(0x200..).unwrap_or_default();
         let run = &tail[..tail
             .iter()
             .position(|&byte| byte == 0)
             .unwrap_or(tail.len())];
-        let mut text = Vec::with_capacity(run.len());
-        text.extend(run.iter().map(|&byte| WINDOWS_1252_TO_UTF16[byte as usize]));
-
-        Ok(text)
+        let (text, _) = encoding_rs::WINDOWS_1252.decode_without_bom_handling(run);
+        Self::from_text(text.into_owned(), run.len())
     }
 }
 
@@ -696,6 +706,28 @@ mod tests {
                 TextExtractor::build_cp_to_byte_map(extractor.text())
             );
             assert_eq!(offsets.relative.is_empty(), extractor.text().is_ascii());
+        }
+    }
+
+    #[test]
+    fn single_piece_decoding_preserves_code_units_and_leading_boms() {
+        let compressed: Vec<_> = [0xef, 0xbb, 0xbf].into_iter().chain(0..=u8::MAX).collect();
+        let unicode: Vec<_> = [0xfeffu16, 0xd800, 65, 0xd83d, 0xde00, 0xdc00]
+            .into_iter()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        for (bytes, ansi) in [(compressed, true), (unicode, false)] {
+            let pieces = [PieceDescriptor {
+                cp_start: 0,
+                cp_end: u32::MAX,
+                file_pos: 0,
+                is_ansi: ansi,
+            }];
+            let units =
+                TextExtractor::extract_text_from_piece_descriptors(&pieces, &bytes).unwrap();
+            let decoded = TextExtractor::decode_pieces(&pieces, &bytes).unwrap();
+            assert_eq!(decoded.units, units.len());
+            assert_eq!(decoded.text(), String::from_utf16_lossy(&units));
         }
     }
 
