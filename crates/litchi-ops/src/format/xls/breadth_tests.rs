@@ -307,16 +307,25 @@ fn cell_protection_round_trips_through_the_facade() {
     builder.write_number(sheet, 0, 0, 1.0).unwrap();
     builder.write_number(sheet, 0, 1, 2.0).unwrap();
     let source = open_bytes(builder.build().unwrap().to_bytes().unwrap()).unwrap();
-    let set = source
-        .set(
-            "/sheet[1]/A1",
-            props! {
-                Key::wire("protection.locked") => false,
-                Key::wire("protection.hidden") => true
-            },
-        )
+    let target = "/sheet[1]/A1";
+    let protection = || {
+        props! {
+            Key::wire("protection.locked") => false,
+            Key::wire("protection.hidden") => true
+        }
+    };
+    let saved = source
+        .set(target, protection())
+        .unwrap()
+        .to_bytes()
         .unwrap();
-    let saved = set.to_bytes().unwrap();
+    let transaction = source.edit(|edit| edit.set(target, protection())).unwrap();
+    assert_eq!(transaction.file().to_bytes().unwrap(), saved);
+    let mut item = crate::BatchItem::new("set");
+    item.path = Some(target.into());
+    item.props = Some(protection());
+    let batch = source.batch([item], crate::BatchMode::Atomic).unwrap();
+    assert_eq!(batch.file().to_bytes().unwrap(), saved);
     let reopened = open_bytes(saved.clone()).unwrap();
     assert_eq!(
         property(&reopened, "/sheet[1]/A1", "protection.locked").as_deref(),
