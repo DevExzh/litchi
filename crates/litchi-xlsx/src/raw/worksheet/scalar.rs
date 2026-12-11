@@ -69,14 +69,16 @@ impl<'a> Envelope<'a> {
 }
 
 enum Scalar<'a> {
-    Integer(&'a str),
+    Number(&'a str),
+    Bool(bool),
     Text(&'a str),
 }
 
 impl Scalar<'_> {
     fn stored(self, address: Address) -> Option<Stored> {
         let value = match self {
-            Self::Integer(text) => Value::Number(Number::new(text).ok()?),
+            Self::Number(text) => Value::Number(Number::new(text).ok()?),
+            Self::Bool(value) => Value::Bool(value),
             Self::Text(text) => Value::text(text),
         };
         Some(Stored {
@@ -120,14 +122,26 @@ fn scan_row(
             return None;
         }
         previous = Some(c);
-        let scalar = if take(rest, b"><v>").is_some() {
+        let scalar = if take(rest, b"><v>").is_some() || take(rest, br#" t="n"><v>"#).is_some() {
             let value = until(rest, b'<')?;
-            let digits = value.strip_prefix('-').unwrap_or(value).as_bytes();
-            if digits.is_empty() || digits.len() > 18 || !digits.iter().all(u8::is_ascii_digit) {
+            if value.len() > super::model::MAX_CELL_CHARACTERS
+                || !value
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || b"+-.Ee".contains(&b))
+                || Number::validate_lexical(value).is_err()
+            {
                 return None;
             }
             take(rest, b"/v></c>")?;
-            Scalar::Integer(value)
+            Scalar::Number(value)
+        } else if take(rest, br#" t="b"><v>"#).is_some() {
+            let value = match until(rest, b'<')? {
+                "1" => true,
+                "0" => false,
+                _ => return None,
+            };
+            take(rest, b"/v></c>")?;
+            Scalar::Bool(value)
         } else {
             take(rest, br#" t="inlineStr"><is>"#)?;
             if take(rest, b"<t>").is_none() {
@@ -136,11 +150,11 @@ fn scan_row(
             let value = until(rest, b'<')?;
             if value.is_empty()
                 || value.len() > super::model::MAX_CELL_CHARACTERS
-                || !value
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b" .,-".contains(&b))
-                || value.starts_with(' ')
-                || value.ends_with(' ')
+                || value.trim() != value
+                // References and SpreadsheetML escapes require a separate
+                // decoding pass. The narrow grammar accepts literal XML text.
+                || value.chars().any(|ch| ch.is_control()
+                    || matches!(ch, '&' | '<' | '>' | '_' | '\u{fffe}' | '\u{ffff}'))
             {
                 return None;
             }
@@ -335,7 +349,7 @@ mod tests {
     fn admitted_rows_match_the_namespace_aware_reader() {
         for decl in [b"".as_slice(), DECL] {
             for dimension in [b"".as_slice(), br#"<dimension ref="A1:Z20"/>"#] {
-                let rows = br#"<row r="3"><c r="A3"><v>-012</v></c><c r="Z3" t="inlineStr"><is><t>cell text</t></is></c></row><row r="20"><c r="C20" t="inlineStr"><is><t xml:space="preserve">42</t></is></c></row>"#;
+                let rows = br#"<row r="3"><c r="A3"><v>-012</v></c><c r="B3" t="n"><v>-2.5E+3</v></c><c r="C3" t="b"><v>1</v></c><c r="Z3" t="inlineStr"><is><t>cell text (10%)</t></is></c></row><row r="20"><c r="C20" t="inlineStr"><is><t xml:space="preserve">42</t></is></c></row>"#;
                 let xml = [decl, ROOT, dimension, DATA, rows, END].concat();
                 let fast = parse(&xml).unwrap();
                 let reference = super::super::parse_refusing_repairs(&xml, || Ok(None)).unwrap();
