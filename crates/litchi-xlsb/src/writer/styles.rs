@@ -474,7 +474,7 @@ impl StylesWriter {
         temp_writer.write_u8(0)?; // trot
         temp_writer.write_u8(0)?; // indent
         temp_writer.write_u8(0)?; // flags
-        temp_writer.write_u8(0)?; // flags
+        temp_writer.write_u8(0x10)?; // fLocked: the default sheet protection locks cells
         temp_writer.write_u8(0)?; // xfGrbitAtr
         temp_writer.write_u8(0)?; // reserved
 
@@ -497,7 +497,8 @@ impl StylesWriter {
         let vertical = (alignment.vertical as u8) << 3;
         temp.write_u8(horizontal | vertical | if alignment.wrap_text { 0x40 } else { 0 })?;
         temp.write_u8(
-            (alignment.text_direction & 0x03) << 2 | if alignment.shrink_to_fit { 0x01 } else { 0 },
+            0x10 | (alignment.text_direction & 0x03) << 2
+                | if alignment.shrink_to_fit { 0x01 } else { 0 },
         )?;
         temp.write_u8(0)?;
         temp.write_u8(0)?;
@@ -650,6 +651,26 @@ mod tests {
     use super::*;
     use crate::package::styles::BorderStyle;
     use crate::package::styles_table::StylesTable;
+
+    #[test]
+    fn default_style_and_cell_formats_lock_protected_cells() {
+        for parent in [0xffff, 0] {
+            let mut bytes = Vec::new();
+            StylesWriter::write_xf_record(
+                &mut Encoder::new(&mut bytes, crate::raw::Limits::DEFAULT),
+                parent,
+            )
+            .unwrap();
+            assert_ne!(bytes[bytes.len() - 3] & 0x10, 0);
+        }
+        let mut bytes = Vec::new();
+        StylesWriter::write_cell_xf_record(
+            &mut Encoder::new(&mut bytes, crate::raw::Limits::DEFAULT),
+            &CellFormat::default(),
+        )
+        .unwrap();
+        assert_ne!(bytes[bytes.len() - 3] & 0x10, 0);
+    }
 
     #[test]
     fn test_styles_writer_new() {
