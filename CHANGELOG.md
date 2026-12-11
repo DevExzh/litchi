@@ -576,6 +576,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Binary Word edits preserve tracked formatting history, apply properties after resets and round-trip underline patterns and proofing languages. Formatting accepts surrogate pairs split across pieces and reports unsupported field-result or page-number assignments before saving.
 - Source-backed DOCX appends check XML publication limits at each item. A malformed later command preserves the first pending edit error.
 - RTF pictures decode mixed-case hexadecimal payloads in chunks, including byte pairs split across whitespace and token boundaries.
 
