@@ -1304,6 +1304,7 @@ pub mod tc {
     pub use super::Align;
     pub use super::Direction;
     pub use super::Strike;
+    pub use super::TextDirection;
     pub use super::Underline;
     pub use super::VAlign;
 }

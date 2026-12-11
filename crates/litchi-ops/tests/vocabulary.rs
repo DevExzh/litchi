@@ -645,6 +645,12 @@ fn render_keys(registry: &Registry) -> String {
                 scoped_key_type(element, name, property, property_enum.get(name)),
             );
             let last = name.rsplit('.').next().unwrap();
+            // Cell padding already publishes TOP, LEFT, BOTTOM and RIGHT.
+            let ident = if element == "tc" && name.starts_with("border.") {
+                format!("BORDER_{}", screaming(last))
+            } else {
+                screaming(last)
+            };
             let types: Vec<&str> = property.types.iter().map(String::as_str).collect();
             let formats: Vec<&str> = property.formats.iter().map(String::as_str).collect();
             let mut item = String::new();
@@ -659,10 +665,10 @@ fn render_keys(registry: &Registry) -> String {
             writeln!(
                 item,
                 "pub const {}: PropKey<{ty}> = PropKey::new(\"{name}\");",
-                screaming(last)
+                ident
             )
             .unwrap();
-            namespace.push_item(screaming(last), item);
+            namespace.push_item(ident, item);
         }
     }
     let mut out = String::from(HEADER);
@@ -839,4 +845,17 @@ fn the_deprecated_line_width_key_keeps_its_type() {
         litchi_ops::keys::chart::LINE_WIDTH.name(),
         litchi_ops::keys::LINE_WIDTH.name()
     );
+}
+
+#[test]
+fn cell_padding_keys_keep_their_published_meanings() {
+    use litchi_ops::keys::tc;
+    for (key, wire) in [
+        (tc::TOP, "padding.top"),
+        (tc::BOTTOM, "padding.bottom"),
+        (tc::LEFT, "padding.left"),
+        (tc::RIGHT, "padding.right"),
+    ] {
+        assert_eq!(key.name(), wire);
+    }
 }
