@@ -791,3 +791,23 @@ fn named_font_faces_resolve_their_declared_svg_family() {
     let xf = &book.styles.cell_xfs[book.sheets[0].cells[0].xf as usize];
     assert_eq!(book.styles.fonts[xf.font as usize].name, "Actual Font");
 }
+
+#[test]
+fn calc_workbook_display_flags_and_table_overrides_reach_the_sheet_view() {
+    use crate::shared::odf::package::{self, StylesXml};
+    let body = r#"<table:table table:name="S"/>"#;
+    let settings = r#"<office:document-settings xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:config="urn:oasis:names:tc:opendocument:xmlns:config:1.0"><office:settings><config:config-item-set config:name="ooo:configuration-settings"><config:config-item config:name="ShowZeroValues" config:type="boolean">false</config:config-item><config:config-item config:name="HasColumnRowHeaders" config:type="boolean">false</config:config-item><config:config-item config:name="ShowFormulas" config:type="boolean">true</config:config-item></config:config-item-set></office:settings></office:document-settings>"#;
+    let opts = Options::new();
+    let input = package::write(Kind::Spreadsheet, &opts, |p| {
+        p.add_xml(
+            "content.xml",
+            package::content_xml(Kind::Spreadsheet, "", "", body).as_bytes(),
+        )?;
+        p.add_xml("styles.xml", StylesXml::default().to_xml().as_bytes())?;
+        p.add_xml("settings.xml", settings.as_bytes())
+    })
+    .unwrap();
+    let book = read(&input, &mut Recorder::new(&opts)).unwrap();
+    let view = &book.sheets[0].view;
+    assert!(!view.headers && !view.zeros && view.formulas);
+}

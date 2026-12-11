@@ -227,7 +227,7 @@ pub(super) fn mapped(a: Attribute<'_, '_>) -> bool {
                 | "vertical"
         ),
         (Some(SMILNS), "mode") => matches!(v, "in" | "out"),
-        (Some(XMLNS), "id") | (Some(XLINKNS), "href") | (Some(CONFIGNS), "name") => true,
+        (Some(XMLNS), "id") | (Some(XLINKNS), "href") | (Some(CONFIGNS), "name" | "type") => true,
         _ => false,
     }
 }
