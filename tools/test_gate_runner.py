@@ -1,6 +1,7 @@
 """Tests for the coordinator gate runner (tools/gate)."""
 from __future__ import annotations
 
+from importlib.util import find_spec
 import os
 from pathlib import Path
 import subprocess
@@ -12,6 +13,9 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "tools/gate/run_gate.sh"
 SHIM = ROOT / "tools/gate/bin/cargo"
+requires_venv_bootstrap = unittest.skipUnless(
+    find_spec("venv") and find_spec("ensurepip"), "wheel installation needs venv and ensurepip"
+)
 
 
 def list_rows(env: dict[str, str] | None = None) -> list[str]:
@@ -52,6 +56,7 @@ class GateRunnerTests(unittest.TestCase):
         # A systemd scope may start with no HOME and a minimal PATH.
         self.assertEqual(len(list_rows(env={})), 54)
 
+    @requires_venv_bootstrap
     def test_typecheck_installs_fresh_wheel_with_same_version_as_tools(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
             root = Path(scratch)
