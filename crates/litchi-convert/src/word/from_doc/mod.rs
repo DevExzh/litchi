@@ -40,7 +40,8 @@ pub(crate) fn read(package: &litchi_doc::Package, recorder: &mut Recorder<'_>) -
             .clone();
     }
     if unreadable != Some("\u{5}DocumentSummaryInformation") {
-        reader.model.custom_props = custom_properties(package, reader.recorder)?;
+        reader.model.custom_props =
+            custom_properties(package, &mut reader.model.metadata, reader.recorder)?;
     }
     reader.read_numbering()?;
     reader.read_styles()?;
@@ -110,6 +111,7 @@ fn vba_payload(package: &litchi_doc::Package) -> Result<Option<Vec<u8>>> {
 /// editable property-set snapshot would copy the file and reopen its Word streams.
 fn custom_properties(
     package: &litchi_doc::Package,
+    metadata: &mut litchi_core::Metadata,
     recorder: &mut Recorder<'_>,
 ) -> Result<Option<litchi_ooxml_common::custom::Props>> {
     use litchi_ole_common::property_set::{
@@ -139,6 +141,24 @@ fn custom_properties(
     };
     let mut custom = litchi_ooxml_common::custom::Props::new();
     for (name, value) in section.named_properties() {
+        // [MS-OSHARED] 2.3.3.2.3.2 requires readers to ignore this legacy GUID.
+        if name == "_PID_GUID" {
+            continue;
+        }
+        use litchi_ole_common::property_set::user_defined;
+        if name == user_defined::LINK_BASE {
+            match user_defined::Properties::new(section, Default::default())
+                .and_then(|p| p.link_base())
+            {
+                Ok(Some(base)) => metadata.hyperlink_base = Some(base.value().to_owned()),
+                _ => recorder.dropped(
+                    Category::Metadata,
+                    Location::Document,
+                    Reason::UnreadableSource,
+                )?,
+            }
+            continue;
+        }
         if let Some(value) = custom_value(value)
             && !custom.contains(name)
             && custom.insert(name, value).is_ok()

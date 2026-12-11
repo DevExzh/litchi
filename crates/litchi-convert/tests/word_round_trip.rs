@@ -397,6 +397,18 @@ fn doc_custom_timestamps_round_trip_and_binary_properties_report_loss() {
     properties
         .set_user_defined("Attachment", Value::Blob(vec![1, 2, 3]))
         .unwrap();
+    let base = "https://example.invalid/資料/";
+    let blob = base
+        .encode_utf16()
+        .chain([0])
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    properties
+        .set_user_defined("_PID_LINKBASE", Value::Blob(blob))
+        .unwrap();
+    properties
+        .set_user_defined("_PID_GUID", Value::Blob(vec![]))
+        .unwrap();
     let source = builder.build().unwrap().to_bytes().unwrap();
     let docx = convert(&source, FileFormat::Docx, &Options::new()).unwrap();
     let loss = Finding::dropped(
@@ -407,7 +419,9 @@ fn doc_custom_timestamps_round_trip_and_binary_properties_report_loss() {
     assert!(docx.report.findings().contains(&loss));
     let reopened = litchi_docx::Package::from_bytes(&docx.output).unwrap();
     let (model, _) = litchi_docx::compose::read(&reopened).unwrap();
+    assert_eq!(model.metadata.hyperlink_base.as_deref(), Some(base));
     let custom = model.custom_props.unwrap();
+    assert!(!custom.contains("_PID_GUID"));
     assert_eq!(
         custom.get("Reviewed"),
         Some(&litchi_ooxml_common::custom::Value::Time(
@@ -423,6 +437,10 @@ fn doc_custom_timestamps_round_trip_and_binary_properties_report_loss() {
         .user_defined_properties()
         .unwrap()
         .unwrap();
+    let reserved =
+        litchi_ole_common::property_set::user_defined::Properties::new(&custom, Default::default())
+            .unwrap();
+    assert_eq!(reserved.link_base().unwrap().unwrap().value(), base);
     assert_eq!(
         custom.find_named("Reviewed").unwrap().1,
         &Value::Filetime(stamp.raw())

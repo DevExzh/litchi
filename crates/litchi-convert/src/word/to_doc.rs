@@ -81,10 +81,11 @@ fn prepare(
     writer.settings()?;
     // The converted document is authored by litchi, not the source
     // application.
-    let metadata = litchi_core::Metadata {
+    let mut metadata = litchi_core::Metadata {
         application: Some(litchi_core::producer::NAME.to_owned()),
         ..model.metadata.clone()
     };
+    let link_base = metadata.hyperlink_base.take();
     if writer.builder.set_metadata(metadata).is_err() {
         writer.recorder.degraded(
             Category::Metadata,
@@ -95,6 +96,24 @@ fn prepare(
     // Installing the standard metadata replaces the builder's property sets.
     // Add the typed custom properties to that final set.
     writer.custom_properties()?;
+    if let Some(base) = link_base {
+        use litchi_ole_common::property_set::user_defined::{Edit, LinkBase};
+        let result = writer
+            .builder
+            .summary_properties_mut()
+            .edit_user_defined_properties(|section| {
+                Edit::new(section, Default::default())
+                    .and_then(|mut edit| edit.set_link_base(LinkBase::new(base)?))
+                    .map_err(|error| litchi_cfb::OleError::InvalidFormat(error.to_string()))
+            });
+        if result.is_err() {
+            writer.recorder.dropped(
+                Category::Metadata,
+                Location::Document,
+                Reason::NotRepresentable,
+            )?;
+        }
+    }
     let Writer {
         builder,
         pending_equations,
