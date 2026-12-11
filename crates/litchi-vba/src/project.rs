@@ -1449,7 +1449,7 @@ fn parse_project_wm(
         }
         let unicode_bytes = &bytes[unicode_start..cursor - 2];
         let unicode_name = decode_utf16(unicode_bytes, "PROJECTwm Unicode module name")?;
-        if unicode_name != mbcs_name || unicode_name != module.name() {
+        if unicode_name != mbcs_name || !unicode_name.eq_ignore_ascii_case(module.name()) {
             return Err(invalid(format!(
                 "PROJECTwm module name does not match dir module {}",
                 module.name()
@@ -1490,7 +1490,7 @@ fn encode_project_wm(
                 "PROJECTwm map {index} contains an empty module name"
             )));
         }
-        if map.unicode_name() != module.name() {
+        if !map.unicode_name().eq_ignore_ascii_case(module.name()) {
             return Err(invalid(format!(
                 "PROJECTwm map {index} Unicode name does not match dir module {}",
                 module.name()
@@ -2646,6 +2646,24 @@ mod tests {
                 maximum: 0
             })
         ));
+    }
+
+    #[test]
+    fn project_name_map_preserves_case_without_changing_module_identity() {
+        let limits = Limits::default();
+        let payload = crate::build::Project::new("Project")
+            .module(crate::build::Module::standard("Report", "' comment\r\n"))
+            .finish(&limits)
+            .unwrap();
+        let project = Project::read(payload.bytes(), &limits).unwrap();
+        let maps = [NameMap::new("REPORT", "REPORT")];
+        let bytes = project.encode_project_wm(&maps, &limits).unwrap();
+        let decoded = parse_project_wm(&bytes, project.page(), project.modules(), &limits).unwrap();
+        assert_eq!(decoded, maps);
+        let inconsistent = [NameMap::new("Report", "REPORT")];
+        assert!(project.encode_project_wm(&inconsistent, &limits).is_err());
+        let other = [NameMap::new("Other", "Other")];
+        assert!(project.encode_project_wm(&other, &limits).is_err());
     }
 
     #[test]
