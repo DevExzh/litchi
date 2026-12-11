@@ -34,9 +34,43 @@ struct Section {
     color: Option<&'static str>,
     elapsed: bool,
     approximate: bool,
+    number_seen: bool,
+    scientific: bool,
+    incompatible: bool,
 }
 
 impl Section {
+    fn select(&mut self, kind: Kind) {
+        self.incompatible |= match (self.kind, kind) {
+            (Kind::Number, Kind::Currency(_) | Kind::Percentage) => false,
+            (Kind::Number, _) => self.number_seen,
+            (Kind::Currency(_), Kind::Currency(_)) => true,
+            (Kind::Time | Kind::Date, Kind::Time | Kind::Date) => false,
+            (a, b) => a != b,
+        };
+        if !(self.kind == Kind::Date && kind == Kind::Time) {
+            self.kind = kind;
+        }
+    }
+
+    fn number_field(&mut self) {
+        self.incompatible |= self.number_seen
+            || !matches!(
+                self.kind,
+                Kind::Number | Kind::Percentage | Kind::Currency(_)
+            );
+        self.number_seen = true;
+    }
+
+    fn finish(mut self) -> Self {
+        if self.incompatible || (self.scientific && self.kind != Kind::Number) {
+            self.kind = Kind::Number;
+            self.parts = r#"<number:number number:min-integer-digits="1"/>"#.into();
+            self.approximate = true;
+        }
+        self
+    }
+
     fn literal(&mut self, value: &str) {
         let iso = match value {
             "$" | "USD" | "US$" => Some("USD"),
@@ -48,18 +82,25 @@ impl Section {
             _ => None,
         };
         let tag = if let Some(iso) = iso {
-            self.kind = Kind::Currency(iso);
+            self.select(Kind::Currency(iso));
             "currency-symbol"
         } else {
             "text"
         };
-        let _ = write!(self.parts, "<number:{tag}>");
+        if tag == "text" && self.parts.ends_with("</number:text>") {
+            self.parts
+                .truncate(self.parts.len() - "</number:text>".len());
+        } else {
+            let _ = write!(self.parts, "<number:{tag}>");
+        }
         push_text(&mut self.parts, value);
         let _ = write!(self.parts, "</number:{tag}>");
     }
 
     fn decimal(&mut self, pattern: &str) {
+        self.number_field();
         let (mantissa, exponent) = pattern.split_once(['e', 'E']).unwrap_or((pattern, ""));
+        self.scientific |= !exponent.is_empty();
         let unscaled = mantissa.trim_end_matches(',');
         let scale_commas = mantissa.len() - unscaled.len();
         let (integer, decimal) = unscaled.split_once('.').unwrap_or((unscaled, ""));
@@ -130,11 +171,7 @@ impl Section {
             'h' => ("hours", false),
             _ => ("seconds", false),
         };
-        if date {
-            self.kind = Kind::Date;
-        } else if self.kind != Kind::Date {
-            self.kind = Kind::Time;
-        }
+        self.select(if date { Kind::Date } else { Kind::Time });
         let long = match tag {
             "year" => count >= 3,
             "day-of-week" => count >= 4,
@@ -178,6 +215,9 @@ fn section() -> Section {
         parts: String::new(),
         elapsed: false,
         approximate: false,
+        incompatible: false,
+        number_seen: false,
+        scientific: false,
         color: None,
     }
 }
@@ -202,7 +242,7 @@ pub(super) fn data_style(code: &str, name: &str, out: &mut String) -> (Kind, boo
     let mut last_time = None;
     while let Some(c) = chars.next() {
         if c == ';' {
-            sections.push(current);
+            sections.push(current.finish());
             current = section();
             last_time = None;
             continue;
@@ -247,6 +287,7 @@ pub(super) fn data_style(code: &str, name: &str, out: &mut String) -> (Kind, boo
                 .eq("eneral".chars())
         {
             chars.by_ref().nth(5);
+            current.number_field();
             // Omitted decimal attributes select automatic precision.
             current
                 .parts
@@ -259,6 +300,7 @@ pub(super) fn data_style(code: &str, name: &str, out: &mut String) -> (Kind, boo
                 .eq_ignore_ascii_case("m/pm")
         {
             chars.by_ref().nth(3);
+            current.select(Kind::Time);
             current.parts.push_str("<number:am-pm/>");
         } else if "ymdhs".contains(c.to_ascii_lowercase()) {
             let unit = c.to_ascii_lowercase();
@@ -296,17 +338,17 @@ pub(super) fn data_style(code: &str, name: &str, out: &mut String) -> (Kind, boo
             current.approximate |= pattern.contains('?');
             current.decimal(&pattern);
         } else if c == '@' {
-            current.kind = Kind::Text;
+            current.select(Kind::Text);
             current.parts.push_str("<number:text-content/>");
         } else {
             if c == '%' {
-                current.kind = Kind::Percentage;
+                current.select(Kind::Percentage);
             }
             current.approximate |= c.is_ascii_alphabetic();
             current.literal(&c.to_string());
         }
     }
-    sections.push(current);
+    sections.push(current.finish());
     let default = &sections[0];
     let mut maps = String::new();
     for (index, other) in sections.iter().enumerate().skip(1).take(2) {

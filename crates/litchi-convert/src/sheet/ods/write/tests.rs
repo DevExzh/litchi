@@ -1065,6 +1065,21 @@ fn error_cache_uses_standard_string_attributes_and_an_error_formula() {
 }
 
 #[test]
+fn adjacent_number_style_literals_coalesce_and_conflicting_fields_fall_back() {
+    let mut xml = String::new();
+    let (_, loss) = numfmt::data_style("dddd, mmmm dd, yyyy", "N", &mut xml);
+    assert!(!loss);
+    assert!(xml.contains("<number:text>,&#32;</number:text>"));
+    assert!(!xml.contains("</number:text><number:text>"));
+    for code in ["000-00-0000", "0@", "yyyy0", "$0.00E+00", "0.0E+00%"] {
+        xml.clear();
+        let (kind, loss) = numfmt::data_style(code, "N", &mut xml);
+        assert!(loss && kind == numfmt::Kind::Number);
+        assert_eq!(xml.matches("<number:number ").count(), 1);
+    }
+}
+
+#[test]
 fn workbook_names_can_follow_the_calling_sheet() {
     let mut book = Workbook {
         sheets: vec![Sheet::new("First"), Sheet::new("Second")],
