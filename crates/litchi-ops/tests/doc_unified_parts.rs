@@ -604,12 +604,13 @@ fn sections_read_and_set_page_setup() {
 
 #[test]
 fn section_pagination_is_atomic_in_batches_and_transactions() {
-    use litchi_ops::{BatchItem, BatchMode, Key};
+    use litchi_ops::{BatchItem, BatchMode, Key, Props};
 
     let file = open("poi/test-data/document/Bug53453Section.doc");
     let path = "/section[1]";
-    let pagination =
-        props! { Key::wire("pageStart") => 23, Key::wire("pageNumFmt") => "lowerRoman" };
+    let pagination = Props::new()
+        .with(Key::wire("pageStart"), 23)
+        .with(Key::wire("pageNumFmt"), "lowerRoman");
     let item = |props| {
         let mut command = BatchItem::new("set");
         command.path = Some(path.into());
@@ -636,7 +637,7 @@ fn section_pagination_is_atomic_in_batches_and_transactions() {
         );
     }
     let before = file.to_bytes().unwrap();
-    let invalid = props! { Key::wire("pageStart") => -1 };
+    let invalid = Props::new().with(Key::wire("pageStart"), -1);
     assert!(
         file.batch(
             &[item(pagination.clone()), item(invalid.clone())],
