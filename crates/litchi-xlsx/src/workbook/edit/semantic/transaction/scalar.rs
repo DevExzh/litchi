@@ -1,9 +1,8 @@
 //! Sparse scalar replacements in independently addressed, compact rows.
 
 use super::{
-    Action, Address, BTreeMap, Change, Content, MAX_VALIDATED_STORE_HANDOFF_BYTES,
-    MAX_VALIDATED_STORE_HANDOFF_CELLS, PartChange, Payload, State, Workbook, Worksheet,
-    WorksheetKind, allocation, invalid, raw,
+    Action, Address, BTreeMap, Change, Content, MAX_VALIDATED_STORE_HANDOFF_BYTES, PartChange,
+    Payload, State, Workbook, Worksheet, WorksheetKind, allocation, invalid, raw,
 };
 use crate::Result;
 use crate::raw::worksheet::scalar::RowIndex;
@@ -55,15 +54,10 @@ pub(super) fn replace(
     } else {
         sheet.store()?
     };
-    if data.scalar_rows.get().is_none()
-        && store.stored_cell_count() <= MAX_VALIDATED_STORE_HANDOFF_CELLS
-    {
-        return Ok(None);
-    }
     if cells.keys().any(|address| store.entry(*address).is_none()) {
         return Ok(None);
     }
-    let Some(index) = data.scalar_rows.get_or_init(|| RowIndex::build(&before)) else {
+    let Some(index) = data.scalar_index(&before) else {
         return Ok(None);
     };
 

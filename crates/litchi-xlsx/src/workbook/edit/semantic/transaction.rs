@@ -5868,7 +5868,7 @@ impl Edit {
                 .find(|sheet| sheet.part_uri == uri)
                 && Arc::ptr_eq(&bytes, &workbook.inner.package.get_part(&uri)?.blob_arc())
             {
-                let _ = sheet.scalar_rows.set(Some(index));
+                let _ = sheet.scalar_rows.set(Some(Box::new(index)));
             }
         }
         let svg_read_guards = if has_svg_lifecycle {

@@ -115,9 +115,7 @@ pub(super) struct SheetData {
     pub(super) visibility: Visibility,
     pub(super) part_uri: PackURI,
     pub(super) cells: OnceLock<Store>,
-    pub(super) scalar_rows: OnceLock<Option<raw::worksheet::scalar::RowIndex>>,
-    // A direct read of one independently validated row need not warm the whole grid.
-    scalar_row: OnceLock<(litchi_sheet::Row, Store)>,
+    pub(super) scalar_rows: OnceLock<Option<Box<raw::worksheet::scalar::RowIndex>>>,
     pub(super) web_bindings: OnceCell<crate::web::Bindings>,
     /// Exact-source page-break projection identity and bounded cache handle.
     pub(super) page_breaks: Arc<PageBreakProjection>,
@@ -127,6 +125,18 @@ pub(super) struct SheetData {
     )]
     pub(super) native_id: u32,
     pub(super) relationship_id: String,
+}
+
+impl SheetData {
+    pub(super) fn scalar_index(&self, xml: &[u8]) -> Option<&raw::worksheet::scalar::RowIndex> {
+        self.scalar_rows
+            .get_or_init(|| {
+                raw::worksheet::scalar::RowIndex::build(xml)
+                    .filter(|index| index.cells() > MAX_VALIDATED_STORE_HANDOFF_CELLS)
+                    .map(Box::new)
+            })
+            .as_deref()
+    }
 }
 
 const PAGE_BREAK_CACHE_MAX_ENTRIES: usize = 64;
@@ -695,7 +705,6 @@ impl Workbook {
                     part_uri,
                     cells: OnceLock::new(),
                     scalar_rows: OnceLock::new(),
-                    scalar_row: OnceLock::new(),
                     web_bindings: OnceCell::new(),
                     page_breaks,
                     native_id: sheet.sheet_id,
@@ -1982,14 +1991,7 @@ impl Worksheet {
         if part.blob().len() < 16 * 1024 {
             return Ok(false);
         }
-        Ok(self
-            .data
-            .scalar_rows
-            .get_or_init(|| {
-                raw::worksheet::scalar::RowIndex::build(part.blob())
-                    .filter(|index| index.cells() > MAX_VALIDATED_STORE_HANDOFF_CELLS)
-            })
-            .is_some())
+        Ok(self.data.scalar_index(part.blob()).is_some())
     }
 
     pub(super) fn store_for_cell(&self, address: litchi_sheet::Cell) -> Result<&Store> {
@@ -1997,19 +1999,12 @@ impl Worksheet {
             return Ok(store);
         }
         if let Some(Some(index)) = self.data.scalar_rows.get() {
-            if self.data.scalar_row.get().is_none()
-                && let Some(range) = index.range(address.row())
-                && range.len() <= MAX_VALIDATED_STORE_HANDOFF_BYTES
-            {
-                let part = self.owner.package.get_part(&self.data.part_uri)?;
-                let document = raw::worksheet::scalar::RowIndex::row_document(&part.blob()[range]);
-                if let Some(store) = raw::worksheet::scalar::parse(&document) {
-                    let _ = self.data.scalar_row.set((address.row(), store));
-                }
-            }
-            if let Some((row, store)) = self.data.scalar_row.get()
-                && *row == address.row()
-            {
+            let part = self.owner.package.get_part(&self.data.part_uri)?;
+            if let Some(store) = index.row_store(
+                part.blob(),
+                address.row(),
+                MAX_VALIDATED_STORE_HANDOFF_BYTES,
+            ) {
                 return Ok(store);
             }
         }

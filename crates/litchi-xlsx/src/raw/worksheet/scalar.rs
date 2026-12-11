@@ -9,6 +9,7 @@ use crate::cell::{Cell, Number, Store, Stored, Value};
 use crate::{Outline, row};
 use litchi_sheet::{Cell as Address, Rect, Row};
 use std::ops::Range;
+use std::sync::OnceLock;
 
 const DECL: &[u8] = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#;
 const ROOT: &[u8] =
@@ -228,6 +229,7 @@ pub(crate) struct RowIndex {
     offsets: Vec<(Row, u32)>,
     end: usize,
     cells: usize,
+    row: OnceLock<(Row, Store)>,
 }
 
 impl RowIndex {
@@ -251,6 +253,7 @@ impl RowIndex {
             offsets,
             cells,
             end: envelope.start + envelope.rows.len(),
+            row: OnceLock::new(),
         })
     }
 
@@ -269,6 +272,20 @@ impl RowIndex {
             .get(pos + 1)
             .map_or(self.end, |(_, next)| *next as usize);
         Some(start..end)
+    }
+
+    /// A direct read may pin one bounded row of this immutable part.
+    pub(crate) fn row_store(&self, xml: &[u8], row: Row, maximum: usize) -> Option<&Store> {
+        if self.row.get().is_none() {
+            let range = self.range(row)?;
+            if range.len() > maximum {
+                return None;
+            }
+            let store = parse(&Self::row_document(xml.get(range)?))?;
+            let _ = self.row.set((row, store));
+        }
+        let (cached, store) = self.row.get()?;
+        (*cached == row).then_some(store)
     }
 
     /// Translate row offsets across ordered, nonoverlapping replacements.
@@ -295,6 +312,7 @@ impl RowIndex {
             offsets,
             end: self.end - removed + added,
             cells: self.cells,
+            row: OnceLock::new(),
         })
     }
 
