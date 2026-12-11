@@ -169,15 +169,41 @@ fn lossy_inputs_report_findings_and_fail_policy_refuses() {
 
 #[test]
 fn plain_text_converts_losslessly_both_ways() {
+    let mut builder = litchi_doc::Builder::new();
+    builder.add_paragraph("Plain text").unwrap();
+    let bytes = builder.build().unwrap().to_bytes().unwrap();
+    let docx = convert(
+        &bytes,
+        FileFormat::Docx,
+        &Options::new().on_loss(OnLoss::Fail),
+    )
+    .unwrap();
+    let back = convert(&docx.output, FileFormat::Doc, &Options::new()).unwrap();
+    assert_eq!(
+        litchi_doc::Package::from_bytes(&back.output)
+            .unwrap()
+            .document()
+            .text()
+            .unwrap()
+            .trim(),
+        "Plain text"
+    );
+}
+
+#[test]
+fn the_word_hyperlink_directory_reports_its_omission_from_extended_properties() {
     let pair = common::pairs(FileFormat::Doc, FileFormat::Docx)
         .into_iter()
         .find(|pair| pair.stem == "word-text-structure")
-        .expect("text structure fixture");
+        .unwrap();
     let converted = convert(&pair.source_bytes(), FileFormat::Docx, &Options::new()).unwrap();
-    assert!(
-        converted.report.is_lossless(),
-        "{:?}",
-        converted.report.findings()
+    assert_eq!(
+        converted.report.findings(),
+        &[litchi_convert::Finding::dropped(
+            Category::Metadata,
+            litchi_convert::Location::Document,
+            litchi_convert::Reason::NotYetSupported
+        )]
     );
 }
 
@@ -310,6 +336,101 @@ fn docx_to_doc_preserves_multiple_sections() {
     let converted = convert(&pair.source_bytes(), FileFormat::Doc, &Options::new()).unwrap();
     let package = litchi_doc::Package::from_bytes(&converted.output).expect("DOC reopens");
     assert!(package.document().sections().len() >= 2);
+}
+
+#[test]
+fn section_page_numbers_and_direction_survive_docx_round_trip() {
+    use litchi_core::Position;
+    use litchi_doc::body_text::SectionValue;
+    use litchi_doc::parts::numbering::NumberFormat;
+
+    let mut builder = litchi_doc::Builder::new();
+    builder.add_paragraph("First").unwrap();
+    builder.add_paragraph("Second").unwrap();
+    builder.add_section_break_at_cp(6).unwrap();
+    let package = builder.build().unwrap();
+    let mut edit = package.edit().unwrap();
+    edit.set_section_values(
+        Position::new(1),
+        &[
+            SectionValue::PageNumberStart(Some(17)),
+            SectionValue::PageNumberFormat(NumberFormat::UpperRoman),
+            SectionValue::RightToLeft(true),
+        ],
+    )
+    .unwrap();
+    let source = edit.commit().unwrap().into_package().to_bytes().unwrap();
+    let docx = convert(&source, FileFormat::Docx, &Options::new()).unwrap();
+    let reopened = litchi_docx::Package::from_bytes(&docx.output).unwrap();
+    let (model, _) = litchi_docx::compose::read(&reopened).unwrap();
+    assert_eq!(model.sections[1].props.page_number_start, Some(17));
+    assert!(model.sections[1].props.right_to_left);
+    let doc = convert(&docx.output, FileFormat::Doc, &Options::new()).unwrap();
+    let document = litchi_doc::Package::from_bytes(&doc.output)
+        .unwrap()
+        .document();
+    let sections = document.sections();
+    assert_eq!(sections.len(), 2);
+    assert!(!sections[0].page_numbering.restart);
+    assert!(!sections[0].behavior.right_to_left);
+    assert!(sections[1].page_numbering.restart);
+    assert_eq!(sections[1].page_numbering.start_at, 17);
+    assert_eq!(
+        sections[1].page_numbering.number_format,
+        NumberFormat::UpperRoman
+    );
+    assert!(sections[1].behavior.right_to_left);
+}
+
+#[test]
+fn doc_custom_timestamps_round_trip_and_binary_properties_report_loss() {
+    use litchi_convert::{Finding, Location, Reason};
+    use litchi_ole_common::property_set::{Value, summary_information::FileTime};
+
+    let stamp = FileTime::from_raw(132_223_104_001_234_567);
+    let mut builder = litchi_doc::Builder::new();
+    builder.add_paragraph("Text").unwrap();
+    let properties = builder.summary_properties_mut();
+    properties
+        .set_user_defined("Reviewed", Value::Filetime(stamp.raw()))
+        .unwrap();
+    properties
+        .set_user_defined("Attachment", Value::Blob(vec![1, 2, 3]))
+        .unwrap();
+    let source = builder.build().unwrap().to_bytes().unwrap();
+    let docx = convert(&source, FileFormat::Docx, &Options::new()).unwrap();
+    let loss = Finding::dropped(
+        Category::Metadata,
+        Location::Document,
+        Reason::NotRepresentable,
+    );
+    assert!(docx.report.findings().contains(&loss));
+    let reopened = litchi_docx::Package::from_bytes(&docx.output).unwrap();
+    let (model, _) = litchi_docx::compose::read(&reopened).unwrap();
+    let custom = model.custom_props.unwrap();
+    assert_eq!(
+        custom.get("Reviewed"),
+        Some(&litchi_ooxml_common::custom::Value::Time(
+            stamp.date_time().unwrap()
+        ))
+    );
+    assert!(!custom.contains("Attachment"));
+    let doc = convert(&docx.output, FileFormat::Doc, &Options::new()).unwrap();
+    let custom = litchi_doc::Package::from_bytes(&doc.output)
+        .unwrap()
+        .property_sets()
+        .unwrap()
+        .user_defined_properties()
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        custom.find_named("Reviewed").unwrap().1,
+        &Value::Filetime(stamp.raw())
+    );
+    assert!(
+        matches!(convert(&source, FileFormat::Docx, &Options::new().on_loss(OnLoss::Fail)),
+        Err(Error::LossRefused { finding }) if *finding == loss)
+    );
 }
 
 #[test]

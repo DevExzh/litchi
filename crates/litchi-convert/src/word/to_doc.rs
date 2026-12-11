@@ -75,7 +75,6 @@ fn prepare(
     };
     writer.styles()?;
     writer.lists()?;
-    writer.custom_properties()?;
     writer.section_columns()?;
     writer.body()?;
     writer.headers_footers()?;
@@ -93,6 +92,9 @@ fn prepare(
             Reason::NotRepresentable,
         )?;
     }
+    // Installing the standard metadata replaces the builder's property sets.
+    // Add the typed custom properties to that final set.
+    writer.custom_properties()?;
     let Writer {
         builder,
         pending_equations,
@@ -162,7 +164,29 @@ fn apply_sections(
     recorder: &mut Recorder<'_>,
 ) -> Result<litchi_doc::builder::Finalizer> {
     for (index, section) in sections.iter().enumerate() {
-        let values = section_values(section);
+        let mut values = section_values(section);
+        if let Some(start) = section.page_number_start {
+            if start <= 2_147_483_646 {
+                values.push(SectionValue::PageNumberStart(Some(start)));
+            } else {
+                recorder.dropped(
+                    Category::Sections,
+                    Location::Section { index },
+                    Reason::NotRepresentable,
+                )?;
+            }
+        }
+        if let Some(format) = section.page_number_format {
+            if let Ok(format) = litchi_doc::parts::numbering::NumberFormat::try_from(format.0) {
+                values.push(SectionValue::PageNumberFormat(format));
+            } else {
+                recorder.dropped(
+                    Category::Sections,
+                    Location::Section { index },
+                    Reason::NotRepresentable,
+                )?;
+            }
+        }
         edit = match edit.set_section_values(Position::new(index), &values) {
             Ok(edit) => edit,
             Err(error) => {
@@ -204,6 +228,7 @@ fn section_values(props: &SectionProps) -> Vec<SectionValue> {
         SectionValue::FooterDistance(clamp(props.footer_distance)),
         SectionValue::Gutter(clamp(props.gutter)),
         SectionValue::TitlePage(props.title_page),
+        SectionValue::RightToLeft(props.right_to_left),
         SectionValue::VerticalAlignment(match props.vertical_align {
             SectionVerticalAlign::Top => litchi_doc::section::VerticalJustification::Top,
             SectionVerticalAlign::Center => litchi_doc::section::VerticalJustification::Center,
@@ -1961,7 +1986,12 @@ fn custom_property_value(
         Value::F32(value) => Some(OleValue::R8(f64::from(*value))),
         Value::F64(value) => Some(OleValue::R8(*value)),
         Value::Bool(value) => Some(OleValue::Bool(*value)),
-        Value::I64(_) | Value::Time(_) | Value::Empty => None,
+        Value::Time(value) => {
+            litchi_ole_common::property_set::summary_information::FileTime::from_date_time(*value)
+                .ok()
+                .map(|time| OleValue::Filetime(time.raw()))
+        },
+        Value::I64(_) | Value::Empty => None,
     }
 }
 
