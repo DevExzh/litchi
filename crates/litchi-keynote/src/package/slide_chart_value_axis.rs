@@ -1601,7 +1601,11 @@ impl Package {
         Ok(Commit {
             package: candidate,
             patch: patch.clone(),
-            diagnostics: Diagnostics::published(if patch.target_requires_invalidated_previews { patch.preview_count } else { 0 }),
+            diagnostics: Diagnostics::published(if patch.target_requires_invalidated_previews {
+                patch.preview_count
+            } else {
+                0
+            }),
         })
     }
 }
