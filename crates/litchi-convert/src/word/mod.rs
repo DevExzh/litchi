@@ -144,14 +144,22 @@ pub fn docx_to_doc(
 ) -> Result<Converted<litchi_doc::Package>> {
     let mut recorder = Recorder::new(options);
     let mut document = read_docx(source, &mut recorder)?;
-    match source.app_props() {
+    match litchi_ooxml_common::properties::app::read(source.opc_package()) {
         Ok(Some(app)) => document.metadata.hyperlink_base = app.hyperlink_base,
         Ok(None) => {},
-        Err(_) => recorder.dropped(
-            Category::Metadata,
-            Location::Document,
-            Reason::UnreadableSource,
-        )?,
+        Err(litchi_ooxml_common::Error::Xml(_) | litchi_ooxml_common::Error::Invalid(_)) => {
+            recorder.dropped(
+                Category::Metadata,
+                Location::Document,
+                Reason::UnreadableSource,
+            )?;
+        },
+        Err(error) => {
+            return Err(Error::read(
+                FileFormat::Docx,
+                litchi_docx::Error::from(error),
+            ));
+        },
     }
     finish_doc(document, recorder)
 }

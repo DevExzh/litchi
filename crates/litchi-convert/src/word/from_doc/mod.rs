@@ -115,7 +115,7 @@ fn custom_properties(
     recorder: &mut Recorder<'_>,
 ) -> Result<Option<litchi_ooxml_common::custom::Props>> {
     use litchi_ole_common::property_set::{
-        Binding, SharedPropertySetReader, USER_DEFINED_PROPERTIES_FMTID,
+        Binding, SharedPropertySetReader, USER_DEFINED_PROPERTIES_FMTID, user_defined,
     };
     if package.is_flat_file() {
         return Ok(None);
@@ -145,12 +145,14 @@ fn custom_properties(
         if name == "_PID_GUID" {
             continue;
         }
-        use litchi_ole_common::property_set::user_defined;
         if name == user_defined::LINK_BASE {
             match user_defined::Properties::new(section, Default::default())
                 .and_then(|p| p.link_base())
             {
                 Ok(Some(base)) => metadata.hyperlink_base = Some(base.value().to_owned()),
+                Err(error @ litchi_ole_common::Error::Limit { .. }) => {
+                    return Err(read_error(error.into()));
+                },
                 _ => recorder.dropped(
                     Category::Metadata,
                     Location::Document,
