@@ -65,6 +65,7 @@ pub enum Attribute {
 
 /// Local drawing properties, in the namespace scope of the original part.
 #[derive(Default, Clone)]
+#[non_exhaustive]
 pub struct Appearance {
     /// Direct solid fill or no-fill of the shape or slide background.
     pub fill: Option<Paint>,
