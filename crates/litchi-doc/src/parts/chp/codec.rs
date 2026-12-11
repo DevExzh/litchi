@@ -611,7 +611,10 @@ impl CharacterProperties {
             // Operation 0x5E: sprmCFtcBi - Complex-script font.
             0x5E => chp.font_index_bidi = sprm.operand_word(),
             // Operation 0x5F: sprmCLidBi - Complex-script language.
-            0x5F => chp.language_id_bidi = sprm.operand_word(),
+            0x5F => {
+                chp.language_id_bidi = sprm.operand_word();
+                chp.legacy_complex_script_language = sprm.opcode == 0x4a5f;
+            },
             // Operation 0x60: sprmCIcoBi - Complex-script indexed color.
             0x60 => chp.color_index_bidi = sprm.operand_word(),
             // Operation 0x61: sprmCHpsBi - Complex-script size.

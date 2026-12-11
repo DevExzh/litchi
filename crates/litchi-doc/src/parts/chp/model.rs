@@ -111,6 +111,9 @@ pub struct CharacterProperties {
     pub font_index_bidi: Option<u16>,
     /// Complex-script language ID.
     pub language_id_bidi: Option<u16>,
+    /// The effective complex-script language came from the legacy 0x4A5F
+    /// spelling. Word requires sprmCLidBi (0x485F) for a written override.
+    pub legacy_complex_script_language: bool,
     /// Complex-script indexed text color.
     pub color_index_bidi: Option<u16>,
     /// Complex-script font size in half-points.

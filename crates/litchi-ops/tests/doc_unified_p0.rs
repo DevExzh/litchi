@@ -809,3 +809,47 @@ fn corpus_reads_agree_between_paragraphs_and_runs() {
         "too few paragraphs compared: {paragraphs}"
     );
 }
+
+#[test]
+fn assigning_an_equal_bidi_language_repairs_the_old_opcode() {
+    let mut builder = litchi_doc::Builder::new();
+    builder
+        .add_paragraph_runs(
+            vec![(
+                "Hebrew".into(),
+                CharacterFormatting {
+                    complex_script_language: Some(0x040d),
+                    ..Default::default()
+                },
+            )],
+            Default::default(),
+        )
+        .unwrap();
+    let mut bytes = builder.build().unwrap().to_bytes().unwrap();
+    let matches: Vec<_> = bytes
+        .windows(4)
+        .enumerate()
+        .filter_map(|(index, bytes)| (bytes == [0x5f, 0x48, 0x0d, 0x04]).then_some(index))
+        .collect();
+    assert_eq!(matches.len(), 1);
+    bytes[matches[0] + 1] = 0x4a;
+    let file = open_bytes(bytes.clone()).unwrap();
+    let path = "/body/p[1]";
+    let props = props! { litchi_ops::Key::wire("lang.cs") => "he-IL" };
+    let edited = file.set(path, props.clone()).unwrap().to_bytes().unwrap();
+    assert_ne!(edited, bytes);
+    assert!(
+        edited
+            .windows(4)
+            .any(|bytes| bytes == [0x5f, 0x48, 0x0d, 0x04])
+    );
+    assert_eq!(
+        open_bytes(edited.clone())
+            .unwrap()
+            .set(path, props)
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        edited
+    );
+}

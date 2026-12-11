@@ -400,7 +400,9 @@ fn holds_run_value(run: &litchi_doc::Run, value: RunValue) -> bool {
         RunValue::Spacing(v) => p.char_spacing.unwrap_or(0) == v,
         RunValue::LatinLanguage(id) => p.language_id == Some(id),
         RunValue::EastAsianLanguage(id) => p.language_id_fe == Some(id),
-        RunValue::ComplexScriptLanguage(id) => p.language_id_bidi == Some(id),
+        RunValue::ComplexScriptLanguage(id) => {
+            p.language_id_bidi == Some(id) && !p.legacy_complex_script_language
+        },
         RunValue::Hidden(v) => p.is_vanish.or(p.is_hidden).unwrap_or(false) == v,
         RunValue::DoubleStrike(v) => p.is_double_strikethrough.unwrap_or(false) == v,
     }
