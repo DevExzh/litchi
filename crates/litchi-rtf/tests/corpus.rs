@@ -88,3 +88,18 @@ fn mac_japanese_punctuation_uses_the_mac_mapping() {
     .unwrap();
     assert_eq!(doc.text(), "あ、。〜");
 }
+
+#[test]
+fn short_cells_in_a_large_ledger_fit_the_native_memory_budget() {
+    let mut row = String::from(r"\trowd");
+    for column in 1..=20 {
+        row.push_str(&format!(r"\cellx{}", column * 100));
+    }
+    row.push_str(r"\intbl ");
+    row.push_str(&r"x\cell ".repeat(20));
+    row.push_str(r"\row ");
+    let input = format!(r"{{\rtf1\ansi {}}}", row.repeat(5001));
+    let doc = litchi_rtf::Package::from_bytes(input.as_bytes()).unwrap();
+    assert_eq!(doc.tables()[0].rows().len(), 5001);
+    assert_eq!(doc.tables()[0].rows()[5000].cells()[19].text(), "x");
+}

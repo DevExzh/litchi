@@ -18,19 +18,19 @@ pub const MAX_TABLE_NESTING_DEPTH: usize = 32;
 pub const MAX_TABLE_CELLS_PER_ROW: usize = 4_096;
 pub const MAX_TABLE_ROW_INDEX: u16 = u16::MAX;
 
-// Row-local bounds alone allow the retained cell model to grow across
-// thousands of short rows, including rows in nested tables.
-pub(crate) fn count_cell(total: &mut usize) -> crate::Result<()> {
-    const MAX_CELLS: usize = 100_000;
-    *total += 1;
-    if *total > MAX_CELLS {
+// Cap storage retained across the complete document, including nested tables.
+/// Charge storage owned by a table before attaching it to the parse result.
+pub(crate) fn charge_table_bytes(total: usize, bytes: usize) -> crate::Result<usize> {
+    const LIMIT: usize = 128 * 1024 * 1024;
+    let observed = total.saturating_add(bytes);
+    if observed > LIMIT {
         return Err(crate::Error::LimitExceeded {
-            resource: "table cells",
-            observed: *total,
-            limit: MAX_CELLS,
+            resource: "retained table bytes",
+            observed,
+            limit: LIMIT,
         });
     }
-    Ok(())
+    Ok(observed)
 }
 
 /// Paragraph-level frame metadata retained for one table-cell text span.
@@ -1009,6 +1009,11 @@ pub struct Row<'a> {
 }
 
 impl<'a> Row<'a> {
+    // Each populated cell has already been charged at its boundary.
+    pub(crate) fn storage_overhead(&self) -> usize {
+        size_of::<Self>() + (self.cells.capacity() - self.cells.len()) * size_of::<Cell<'_>>()
+    }
+
     /// Create a new row.
     #[must_use]
     pub fn new() -> Self {
@@ -1260,6 +1265,43 @@ pub enum CellStoryEvent {
 }
 
 impl<'a> Cell<'a> {
+    // Children are charged when completed. This cell owns the nested-table
+    // descriptors and their positions in the ordered story.
+    pub(crate) fn retained_bytes(&self) -> usize {
+        size_of::<Self>()
+            .saturating_add(self.text.len())
+            .saturating_add(
+                self.paragraphs
+                    .capacity()
+                    .saturating_mul(size_of::<CellParagraph>()),
+            )
+            .saturating_add(
+                self.nested_tables
+                    .capacity()
+                    .saturating_mul(size_of::<CellNestedTable<'_>>()),
+            )
+            .saturating_add(
+                self.shapes
+                    .capacity()
+                    .saturating_mul(size_of::<crate::Shape<'_>>()),
+            )
+            .saturating_add(
+                self.shape_groups
+                    .capacity()
+                    .saturating_mul(size_of::<crate::ShapeGroup<'_>>()),
+            )
+            .saturating_add(
+                self.drawing_order
+                    .capacity()
+                    .saturating_mul(size_of::<crate::StoryDrawing>()),
+            )
+            .saturating_add(
+                self.story_events
+                    .capacity()
+                    .saturating_mul(size_of::<CellStoryEvent>()),
+            )
+    }
+
     /// Create a new cell.
     #[must_use]
     pub fn new(text: Cow<'a, str>) -> Self {

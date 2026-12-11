@@ -1807,7 +1807,7 @@ pub(crate) struct Parser<'a> {
     /// Arena for temporary allocations
     arena: &'a Bump,
     /// Extracted tables
-    table_cells: usize,
+    table_bytes: usize,
     tables: Vec<super::super::table::Table<'a>>,
     /// Current table being built
     current_table: Option<super::super::table::Table<'a>>,

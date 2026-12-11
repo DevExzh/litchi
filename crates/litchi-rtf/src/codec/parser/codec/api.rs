@@ -75,7 +75,7 @@ impl<'a> Parser<'a> {
             flushed_body_text: false,
             body_block_capacity_hint: 0,
             arena,
-            table_cells: 0,
+            table_bytes: 0,
             tables: Vec::new(),
             current_table: None,
             current_row: None,

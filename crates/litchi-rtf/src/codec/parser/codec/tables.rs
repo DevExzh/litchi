@@ -310,7 +310,7 @@ impl<'a> Parser<'a> {
     pub(super) fn finalize_nested_cell(&mut self, level: u8) -> crate::Result<()> {
         self.drain_nested_to(level)?;
         self.close_revision_at_cell_boundary(level)?;
-        crate::table::count_cell(&mut self.table_cells)?;
+        let previous_bytes = self.table_bytes;
         let paragraphs = self.finish_nested_cell_paragraphs(level)?;
         let arena = self.arena;
         let builder = self.ensure_nested_builder(level)?;
@@ -333,8 +333,10 @@ impl<'a> Parser<'a> {
             drawings.drawing_order,
             events,
         )?;
+        let bytes = crate::table::charge_table_bytes(previous_bytes, cell.retained_bytes())?;
         builder.row.add_cell(cell);
         builder.cell_text.clear();
+        self.table_bytes = bytes;
         Ok(())
     }
 
@@ -356,6 +358,7 @@ impl<'a> Parser<'a> {
         if repaired {
             self.record_table_width_repair(self.token_offset(self.pos.saturating_sub(1)));
         }
+        let previous_bytes = self.table_bytes;
         let builder = self.ensure_nested_builder(level)?;
         if !builder.cell_text.is_empty()
             || !builder.cell_nested.is_empty()
@@ -436,7 +439,10 @@ impl<'a> Parser<'a> {
             .row
             .validate_paragraph_frames()
             .map_err(crate::Error::MalformedDocument)?;
+        let bytes =
+            crate::table::charge_table_bytes(previous_bytes, builder.row.storage_overhead())?;
         builder.table.add_row(std::mem::take(&mut builder.row));
+        self.table_bytes = bytes;
         Ok(())
     }
 
@@ -462,7 +468,6 @@ impl<'a> Parser<'a> {
                     "RTF table row exceeds 4096 cells".to_string(),
                 ));
             }
-            crate::table::count_cell(&mut self.table_cells)?;
             // Convert cell text to string
             let paragraphs = self.finish_table_cell_paragraphs()?;
             if let Ok(text_str) = std::str::from_utf8(&self.current_cell_text) {
@@ -529,6 +534,8 @@ impl<'a> Parser<'a> {
                     events,
                 )?;
 
+                self.table_bytes =
+                    crate::table::charge_table_bytes(self.table_bytes, cell.retained_bytes())?;
                 // Add cell to current row
                 if self.current_row.is_some() {
                     let table = self.tables.len();
@@ -576,6 +583,8 @@ impl<'a> Parser<'a> {
             {
                 return Err(crate::Error::MalformedDocument("RTF positioned-table properties must be identical for all rows in one logical table".to_string()));
             }
+            self.table_bytes =
+                crate::table::charge_table_bytes(self.table_bytes, row.storage_overhead())?;
             table.add_row(row);
         }
 
