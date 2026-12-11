@@ -120,6 +120,21 @@ pub(in crate::sheet) fn read_for_ods(
     recorder: &mut Recorder<'_>,
     record_date: impl FnMut(u32),
 ) -> Result<Workbook> {
+    let source = package.workbook();
+    let policy = source
+        .calculation_metadata()
+        .map_err(|e| Error::read(FileFormat::Xlsx, e))?;
+    if policy.properties().is_some_and(|p| {
+        p.iterative_calculation()
+            || !p.full_precision()
+            || p.calculation_mode() != litchi_xlsx::calculation_properties::Mode::Automatic
+    }) {
+        recorder.degraded(
+            Category::Calculation,
+            Location::Document,
+            Reason::NotRepresentable,
+        )?;
+    }
     read_workbook(
         package,
         recorder,

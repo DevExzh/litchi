@@ -412,6 +412,32 @@ fn relative_names_use_their_declared_base_for_cells_and_expressions() {
 }
 
 #[test]
+fn calc_settings_and_non_excel_epochs_are_reported_before_publication() {
+    for setting in [
+        r#"<table:calculation-settings table:use-regular-expressions="true" table:case-sensitive="true"/>"#,
+        r#"<table:calculation-settings table:use-wildcards="false"/>"#,
+        r#"<table:calculation-settings><table:null-date table:date-value="1900-01-01"/></table:calculation-settings>"#,
+        "",
+    ] {
+        let body = format!(
+            r#"{setting}<table:table table:name="S"><table:table-row><table:table-cell table:formula='of:=COUNTIF([.B1:.B2];"a.*")' office:value-type="float" office:value="1"/></table:table-row></table:table>"#
+        );
+        let (_, report) = workbook(&body);
+        assert!(report.findings_in(Category::Calculation).next().is_some());
+        for target in [FileFormat::Xls, FileFormat::Xlsx, FileFormat::Xlsb] {
+            assert!(matches!(
+                convert(
+                    &ods(&body),
+                    target,
+                    &Options::new().on_loss(crate::OnLoss::Fail)
+                ),
+                Err(Error::LossRefused { .. })
+            ));
+        }
+    }
+}
+
+#[test]
 #[ignore = "requires a LibreOffice Calc installation"]
 fn calc_recalculates_biff_rounding_after_import() {
     let body = r#"<table:table table:name="S"><table:table-row><table:table-cell office:value-type="float" office:value="2.7"/><table:table-cell table:formula="of:=FLOOR([.A1];1)" office:value-type="float" office:value="99"/><table:table-cell table:formula="of:=CEILING([.A1];1;1)" office:value-type="float" office:value="99"/></table:table-row></table:table>"#;
@@ -444,6 +470,13 @@ fn calc_recalculates_biff_rounding_after_import() {
         csv.trim().split(',').skip(1).collect::<Vec<_>>(),
         ["2", "3"]
     );
+}
+
+#[test]
+fn a_custom_epoch_reports_loss_for_plain_date_arithmetic() {
+    let body = r#"<table:calculation-settings><table:null-date table:date-value="1900-01-01"/></table:calculation-settings><table:table table:name="S"><table:table-row><table:table-cell office:value-type="float" office:value="43829" table:formula="of:=DATE(2020;1;1)"/></table:table-row></table:table>"#;
+    let (_, r) = workbook(body);
+    assert_eq!(r.findings_in(Category::Calculation).count(), 1);
 }
 
 #[test]

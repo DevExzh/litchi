@@ -49,11 +49,18 @@ pub(in crate::sheet) fn read_for_target(
                 litchi_core::Error::InvalidFormat("missing spreadsheet body".into()),
             )
         })?;
-    book.date1904 = body
-        .descendants()
-        .find(|n| n.has_tag_name((TABLENS, "null-date")))
-        .and_then(|n| n.attribute((TABLENS, "date-value")))
-        == Some("1904-01-01");
+    let settings = child(body, TABLENS, "calculation-settings");
+    let epoch = settings
+        .and_then(|n| child(n, TABLENS, "null-date"))
+        .and_then(|n| n.attribute((TABLENS, "date-value")));
+    book.date1904 = epoch == Some("1904-01-01");
+    if !matches!(epoch, None | Some("1899-12-30" | "1904-01-01")) {
+        rec.degraded(
+            Category::Calculation,
+            Location::Document,
+            Reason::NotRepresentable,
+        )?;
+    }
     formats.set_default(&mut book, rec)?;
     for d in common.iter().chain([&doc]) {
         for n in d.descendants().filter(Node::is_element) {
@@ -291,6 +298,7 @@ pub(in crate::sheet) fn read_for_target(
         }
     }
     names(body, NameScope::Workbook, &mut book, rec)?;
+    audit_calculation(settings, &book, rec)?;
     for n in body.descendants().filter(Node::is_element) {
         let cat = match (n.tag_name().namespace(), n.tag_name().name()) {
             (Some(TABLENS), "tracked-changes") => Category::TrackedChanges,
@@ -424,6 +432,124 @@ fn repeat(n: Node<'_, '_>, attr: &str) -> u32 {
         .and_then(|s| s.parse::<u64>().ok())
         .map(|v| v.clamp(1, u64::from(u32::MAX)) as u32)
         .unwrap_or(1)
+}
+
+fn audit_calculation(
+    settings: Option<Node<'_, '_>>,
+    book: &Workbook,
+    rec: &mut Recorder<'_>,
+) -> Result<()> {
+    use litchi_sheet::formula::{BinaryOp, Function};
+    let attr = |key| settings.and_then(|n| n.attribute((TABLENS, key)));
+    let boolean = |key, default| match attr(key) {
+        Some("true" | "1") => true,
+        Some("false" | "0") => false,
+        _ => default,
+    };
+    let case_sensitive = boolean("case-sensitive", true);
+    let criteria_differ = !boolean("use-wildcards", false)
+        || boolean("use-regular-expressions", true)
+        || !boolean("search-criteria-must-apply-to-whole-cell", true);
+    let explicit_loss = settings.is_some_and(|n| {
+        n.attributes().any(|a| match a.name() {
+            "precision-as-shown"
+            | "case-sensitive"
+            | "automatic-find-labels"
+            | "use-regular-expressions" => !matches!(a.value(), "false" | "0"),
+            "search-criteria-must-apply-to-whole-cell" | "use-wildcards" => {
+                !matches!(a.value(), "true" | "1")
+            },
+            "null-year" => a.value() != "1930",
+            _ => true,
+        }) || n.children().filter(Node::is_element).any(|c| {
+            !(c.has_tag_name((TABLENS, "null-date"))
+                || (c.has_tag_name((TABLENS, "iteration"))
+                    && c.attribute((TABLENS, "status")) == Some("disable")))
+        })
+    });
+    let sensitive = |expr: &Expr| {
+        let mut affected = false;
+        expr.walk(&mut |node| match node {
+            Expr::Binary(
+                BinaryOp::Eq
+                | BinaryOp::Ne
+                | BinaryOp::Lt
+                | BinaryOp::Le
+                | BinaryOp::Gt
+                | BinaryOp::Ge,
+                a,
+                b,
+            ) if case_sensitive
+                && (formula::constant_number(a).is_none()
+                    || formula::constant_number(b).is_none()) =>
+            {
+                affected = true
+            },
+            Expr::Call(Function::Named(s), _)
+                if (case_sensitive || criteria_differ)
+                    && matches!(
+                        s.as_str(),
+                        "COUNTIF"
+                            | "COUNTIFS"
+                            | "SUMIF"
+                            | "SUMIFS"
+                            | "AVERAGEIF"
+                            | "AVERAGEIFS"
+                            | "_xlfn.MAXIFS"
+                            | "_xlfn.MINIFS"
+                            | "MATCH"
+                            | "LOOKUP"
+                            | "VLOOKUP"
+                            | "HLOOKUP"
+                            | "SEARCH"
+                            | "DCOUNT"
+                            | "DCOUNTA"
+                            | "DSUM"
+                            | "DAVERAGE"
+                            | "DGET"
+                            | "DMAX"
+                            | "DMIN"
+                            | "DPRODUCT"
+                            | "DSTDEV"
+                            | "DSTDEVP"
+                            | "DVAR"
+                            | "DVARP"
+                    ) =>
+            {
+                affected = true
+            },
+            _ => {},
+        });
+        affected
+    };
+    if explicit_loss
+        || ((case_sensitive || criteria_differ)
+            && (book
+                .names
+                .iter()
+                .filter_map(|n| n.formula.as_ref())
+                .any(sensitive)
+                || book.sheets.iter().any(|s| {
+                    s.cells
+                        .iter()
+                        .filter_map(|c| c.formula.as_deref())
+                        .any(|f| sensitive(&f.expr))
+                        || s.conditional_formats.iter().any(|cf| match &cf.rule {
+                            CfRule::Expression(e) => sensitive(e),
+                            CfRule::CellIs { formulas, .. } => {
+                                case_sensitive || formulas.iter().any(sensitive)
+                            },
+                            _ => false,
+                        })
+                })))
+    {
+        rec.degraded(
+            Category::Calculation,
+            Location::Document,
+            Reason::NotRepresentable,
+        )?;
+    }
+    Ok(())
 }
 
 fn names(
