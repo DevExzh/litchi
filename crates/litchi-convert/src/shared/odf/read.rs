@@ -69,7 +69,7 @@ pub(crate) fn limit(
     )
 }
 
-/// The whitespace one document's `text:s` elements have expanded to so far.
+/// Bytes materialised by whitespace expansion and repeated content in one document.
 #[derive(Debug, Default)]
 pub(crate) struct Expansion(Cell<u64>);
 
@@ -77,6 +77,13 @@ impl Expansion {
     /// Appends `count` spaces to `out`, charging them to the document's
     /// allowance before allocating.
     pub(crate) fn spaces(&self, out: &mut String, count: u64, format: FileFormat) -> Result<()> {
+        self.charge(count, format)?;
+        out.extend(std::iter::repeat_n(' ', count as usize));
+        Ok(())
+    }
+
+    /// Reserve the additional storage before copying a repeated value.
+    pub(crate) fn charge(&self, count: u64, format: FileFormat) -> Result<()> {
         let maximum = litchi_odf_common::SemanticLimits::default()
             .max_content_bytes()
             .min(MAX_EXPANDED_SPACES);
@@ -90,7 +97,6 @@ impl Expansion {
             ));
         }
         self.0.set(observed);
-        out.extend(std::iter::repeat_n(' ', count as usize));
         Ok(())
     }
 }

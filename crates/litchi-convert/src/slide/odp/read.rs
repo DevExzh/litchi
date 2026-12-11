@@ -863,9 +863,18 @@ impl Reader<'_, '_, '_> {
                             tail: None,
                         })
                     });
+                let text = text::read(c, self.styles)?;
+                let copies = repeats * cols - 1;
+                if copies != 0 {
+                    let bytes = size_of::<Cell>() + text::heap_bytes(&text);
+                    self.styles.expansion.charge(
+                        (bytes as u64).saturating_mul(copies as u64),
+                        FileFormat::Odp,
+                    )?;
+                }
                 cells.extend(std::iter::repeat_n(
                     Cell {
-                        text: text::read(c, self.styles)?,
+                        text,
                         grid_span: span("number-columns-spanned"),
                         row_span: span("number-rows-spanned"),
                         fill,

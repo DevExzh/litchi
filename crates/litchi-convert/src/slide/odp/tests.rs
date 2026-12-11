@@ -288,6 +288,12 @@ fn deep_groups_and_space_runs_are_refused_without_exhausting_the_process() {
 }
 
 #[test]
+fn repeated_table_text_uses_the_document_allowance() {
+    let frame = r#"<draw:frame><table:table><table:table-row table:number-rows-repeated="17"><table:table-cell table:number-columns-repeated="16"><text:p><text:s text:c="65536"/></text:p></table:table-cell></table:table-row></table:table></draw:frame>"#;
+    assert!(refusal(&odp("", frame)).contains("ContentBytes"));
+}
+
+#[test]
 fn lines_keep_their_direction_and_shapes_their_mirroring() {
     let page = concat!(
         r#"<draw:line svg:x1="20cm" svg:y1="2cm" svg:x2="14cm" svg:y2="8cm"/>"#,

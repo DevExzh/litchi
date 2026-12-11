@@ -8,7 +8,7 @@ use crate::shared::odf::{
 };
 use crate::{Category, FileFormat, Location, Reason, Result, report::Recorder};
 use litchi_odf_common::namespace::*;
-use std::fmt::Write as _;
+use std::{fmt::Write as _, mem::size_of_val};
 
 pub(super) fn write(
     out: &mut String,
@@ -292,6 +292,39 @@ fn content_text(out: &mut String, s: &str) -> bool {
         }
     }
     invalid
+}
+
+/// Heap storage cloned with a table cell, including empty formatted paragraphs.
+pub(super) fn heap_bytes(body: &TextBody) -> usize {
+    fn props_bytes(props: &RunProps) -> usize {
+        let fonts = [
+            &props.latin,
+            &props.east_asian,
+            &props.complex,
+            &props.symbol,
+        ];
+        let link = match &props.link {
+            Some(Link::Url(url)) => url.len(),
+            _ => 0,
+        };
+        link + fonts.into_iter().flatten().map(String::len).sum::<usize>()
+    }
+
+    let mut bytes = size_of_val(body.paragraphs.as_slice());
+    for p in &body.paragraphs {
+        bytes += size_of_val(p.runs.as_slice());
+        bytes += p.end_props.as_ref().map_or(0, props_bytes);
+        if let Bullet::Char {
+            font: Some(font), ..
+        } = &p.props.bullet
+        {
+            bytes += font.len();
+        }
+        for run in &p.runs {
+            bytes += run.text.len() + props_bytes(&run.props);
+        }
+    }
+    bytes
 }
 
 pub(super) fn read(parent: Node<'_, '_>, styles: &Styles<'_>) -> Result<TextBody> {

@@ -67,6 +67,22 @@ fn expanded_spaces_share_one_document_allowance() {
 }
 
 #[test]
+fn repeated_comments_and_links_use_the_document_allowance() {
+    let text = "x".repeat(65_536);
+    for content in [
+        format!("<office:annotation><text:p>{text}</text:p></office:annotation>"),
+        format!(
+            r#"<text:p><text:a xlink:href="https://example.org/{text}">link</text:a></text:p>"#
+        ),
+    ] {
+        let body = format!(
+            r#"<table:table table:name="S"><table:table-row table:number-rows-repeated="17"><table:table-cell table:number-columns-repeated="16">{content}</table:table-cell></table:table-row></table:table>"#
+        );
+        assert!(limit(&body).contains("ContentBytes"));
+    }
+}
+
+#[test]
 fn deep_nesting_is_refused() {
     let mut x = String::from("x");
     for _ in 0..2000 {

@@ -639,6 +639,16 @@ impl Grid<'_, '_, '_> {
             b.consume(litchi_core::Resource::Objects, cells)
                 .map_err(Error::Budget)?;
         }
+        if cells > 1 {
+            let bytes = link.map_or(0, str::len)
+                + annotation
+                    .as_ref()
+                    .map_or(0, |(author, text)| author.len() + text.len());
+            self.formats
+                .styles
+                .expansion
+                .charge((bytes as u64).saturating_mul(cells - 1), FORMAT)?;
+        }
         for row in r..=range.last_row {
             for column in c..=range.last_column {
                 let xf = explicit
