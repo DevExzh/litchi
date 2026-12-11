@@ -26,36 +26,30 @@ fn effective_story_baseline(formatting: Formatting) -> StoryBaseline {
     }
 }
 
-/// Note the character baseline of text read into a header/footer, note, or
-/// shape-text paragraph.
-///
-/// The read model holds one baseline per such paragraph. When a later run
-/// differs, the first baseline is kept and `offset` is queued in `mixed` for
-/// a [`crate::leniency::DestinationDefect::MixedStoryBaseline`] record.
-fn observe_story_baseline(
-    observed: &mut Option<StoryBaseline>,
+/// A story paragraph or note stores one character format. Keep the first
+/// visible run and record when its formatting cannot describe later text.
+fn observe_story_formatting(
+    first: &mut Option<Formatting>,
     formatting: Formatting,
-    mixed: &std::cell::RefCell<Vec<usize>>,
+    mixed_baselines: &std::cell::RefCell<Vec<usize>>,
     offset: usize,
-) {
-    let baseline = effective_story_baseline(formatting);
-    match observed {
-        Some(existing) if *existing != baseline => mixed.borrow_mut().push(offset),
-        Some(_) => {},
-        None => *observed = Some(baseline),
+) -> bool {
+    let initial = first.get_or_insert(formatting);
+    if *initial == formatting {
+        return false;
     }
+    if effective_story_baseline(*initial) != effective_story_baseline(formatting) {
+        mixed_baselines.borrow_mut().push(offset);
+    }
+    true
 }
 
-fn retain_story_baseline(
-    mut formatting: Formatting,
-    observed: Option<StoryBaseline>,
-) -> Formatting {
-    if let Some(baseline) = observed {
-        formatting.character_positioning.baseline = baseline.ordinary;
-        formatting.superscript = matches!(baseline.ordinary, crate::CharacterBaseline::Superscript);
-        formatting.subscript = matches!(baseline.ordinary, crate::CharacterBaseline::Subscript);
-        formatting.associated.baseline = baseline.associated;
-    }
+fn story_formatting(fallback: Formatting, first: Option<Formatting>) -> Formatting {
+    let mut formatting = first.unwrap_or(fallback);
+    let baseline = effective_story_baseline(formatting);
+    formatting.character_positioning.baseline = baseline.ordinary;
+    formatting.superscript = matches!(baseline.ordinary, crate::CharacterBaseline::Superscript);
+    formatting.subscript = matches!(baseline.ordinary, crate::CharacterBaseline::Subscript);
     formatting
 }
 
@@ -73,7 +67,7 @@ impl<'a> Parser<'a> {
         self.current_hf_story_events.clear();
         self.current_hf_story_offset = 0;
         let mut text_buffer = SmallVec::<[u8; 256]>::new();
-        let mut paragraph_baseline = None;
+        let mut first_formatting = None;
         let mut pending_paragraph_break = false;
         let default_state = State::default();
         let mut inert_section_format = false;
@@ -89,7 +83,7 @@ impl<'a> Parser<'a> {
                             let text_alloc = self.arena.alloc_str(text);
                             let para = super::super::super::section::HeaderFooterParagraph::new(
                                 Cow::Borrowed(text_alloc),
-                                retain_story_baseline(state.formatting, paragraph_baseline),
+                                story_formatting(state.formatting, first_formatting),
                                 state.paragraph,
                             );
                             hf.add_paragraph(para);
@@ -105,7 +99,7 @@ impl<'a> Parser<'a> {
                         &mut hf,
                         &mut text_buffer,
                         &mut pending_paragraph_break,
-                        &mut paragraph_baseline,
+                        &mut first_formatting,
                     )?;
                 },
                 Token::Control(control @ (ControlWord::Par | ControlWord::Line)) => {
@@ -126,12 +120,12 @@ impl<'a> Parser<'a> {
                     let text_alloc = self.arena.alloc_str(text);
                     hf.add_paragraph(super::super::super::section::HeaderFooterParagraph::new(
                         Cow::Borrowed(text_alloc),
-                        retain_story_baseline(state.formatting, paragraph_baseline),
+                        story_formatting(state.formatting, first_formatting),
                         state.paragraph,
                     ));
                     text_buffer.clear();
                     if paragraph_break {
-                        paragraph_baseline = None;
+                        first_formatting = None;
                     }
                     pending_paragraph_break = true;
                 },
@@ -156,8 +150,8 @@ impl<'a> Parser<'a> {
                             self.current_hf_story_offset.saturating_add(1);
                         pending_paragraph_break = false;
                     }
-                    observe_story_baseline(
-                        &mut paragraph_baseline,
+                    self.text_provenance.mixed_story_formatting |= observe_story_formatting(
+                        &mut first_formatting,
                         self.current_state()
                             .ok()
                             .unwrap_or(&default_state)
@@ -179,8 +173,8 @@ impl<'a> Parser<'a> {
                     let decoded =
                         self.parse_destination_unicode_sequence_for_current_font(*code)?;
                     if !decoded.is_empty() {
-                        observe_story_baseline(
-                            &mut paragraph_baseline,
+                        self.text_provenance.mixed_story_formatting |= observe_story_formatting(
+                            &mut first_formatting,
                             self.current_state()
                                 .ok()
                                 .unwrap_or(&default_state)
@@ -204,8 +198,8 @@ impl<'a> Parser<'a> {
                     }
                     let value = control_symbol_text(control).unwrap_or_default();
                     if !value.is_empty() {
-                        observe_story_baseline(
-                            &mut paragraph_baseline,
+                        self.text_provenance.mixed_story_formatting |= observe_story_formatting(
+                            &mut first_formatting,
                             self.current_state()
                                 .ok()
                                 .unwrap_or(&default_state)
@@ -250,8 +244,8 @@ impl<'a> Parser<'a> {
                                 self.current_hf_story_offset.saturating_add(1);
                             pending_paragraph_break = false;
                         }
-                        observe_story_baseline(
-                            &mut paragraph_baseline,
+                        self.text_provenance.mixed_story_formatting |= observe_story_formatting(
+                            &mut first_formatting,
                             self.current_state()
                                 .ok()
                                 .unwrap_or(&default_state)
@@ -317,7 +311,7 @@ impl<'a> Parser<'a> {
         hf: &mut super::super::super::section::HeaderFooter<'a>,
         text_buffer: &mut SmallVec<[u8; 256]>,
         pending_paragraph_break: &mut bool,
-        paragraph_baseline: &mut Option<StoryBaseline>,
+        first_formatting: &mut Option<Formatting>,
     ) -> crate::Result<()> {
         self.reject_non_body_custom_xml_markup_group()?;
         if self.is_root_drawing_group() {
@@ -372,7 +366,7 @@ impl<'a> Parser<'a> {
                         hf,
                         text_buffer,
                         pending_paragraph_break,
-                        paragraph_baseline,
+                        first_formatting,
                     )?;
                 },
                 Some(Token::Control(ControlWord::Tab)) => {
@@ -382,8 +376,8 @@ impl<'a> Parser<'a> {
                             self.current_hf_story_offset.saturating_add(1);
                         *pending_paragraph_break = false;
                     }
-                    observe_story_baseline(
-                        paragraph_baseline,
+                    self.text_provenance.mixed_story_formatting |= observe_story_formatting(
+                        first_formatting,
                         self.current_state()?.formatting,
                         &self.mixed_story_baselines,
                         self.token_offset(self.pos),
@@ -409,12 +403,12 @@ impl<'a> Parser<'a> {
                     let text_alloc = self.arena.alloc_str(text);
                     hf.add_paragraph(super::super::super::section::HeaderFooterParagraph::new(
                         Cow::Borrowed(text_alloc),
-                        retain_story_baseline(state.formatting, *paragraph_baseline),
+                        story_formatting(state.formatting, *first_formatting),
                         state.paragraph,
                     ));
                     text_buffer.clear();
                     if paragraph_break {
-                        *paragraph_baseline = None;
+                        *first_formatting = None;
                     }
                     *pending_paragraph_break = true;
                 },
@@ -440,8 +434,8 @@ impl<'a> Parser<'a> {
                     let code = *code;
                     let decoded = self.parse_destination_unicode_sequence_for_current_font(code)?;
                     if !decoded.is_empty() {
-                        observe_story_baseline(
-                            paragraph_baseline,
+                        self.text_provenance.mixed_story_formatting |= observe_story_formatting(
+                            first_formatting,
                             self.current_state()?.formatting,
                             &self.mixed_story_baselines,
                             self.token_offset(self.pos),
@@ -459,8 +453,8 @@ impl<'a> Parser<'a> {
                     }
                     let value = control_symbol_text(control).unwrap_or_default();
                     if !value.is_empty() {
-                        observe_story_baseline(
-                            paragraph_baseline,
+                        self.text_provenance.mixed_story_formatting |= observe_story_formatting(
+                            first_formatting,
                             self.current_state()?.formatting,
                             &self.mixed_story_baselines,
                             self.token_offset(self.pos),
@@ -490,8 +484,8 @@ impl<'a> Parser<'a> {
                         *pending_paragraph_break = false;
                     }
                     if !decoded.is_empty() {
-                        observe_story_baseline(
-                            paragraph_baseline,
+                        self.text_provenance.mixed_story_formatting |= observe_story_formatting(
+                            first_formatting,
                             self.current_state()?.formatting,
                             &self.mixed_story_baselines,
                             self.token_offset(self.pos),
@@ -649,7 +643,7 @@ impl<'a> Parser<'a> {
         self.current_note_shape_groups.clear();
         self.current_note_drawing_order.clear();
         self.current_note_story_events.clear();
-        let mut note_baseline = None;
+        let mut first_formatting = None;
         let mut line_breaks = Vec::new();
         let mut reference = String::from(if is_footnote { "1" } else { "i" });
         let mut explicit_reference = false;
@@ -666,7 +660,7 @@ impl<'a> Parser<'a> {
                     break;
                 },
                 Token::OpenBrace => {
-                    self.parse_note_group(&mut note_baseline, &mut line_breaks)?;
+                    self.parse_note_group(&mut first_formatting, &mut line_breaks)?;
                 },
                 Token::Control(ControlWord::FootnoteNumber(n)) => {
                     self.pos += 1;
@@ -675,8 +669,8 @@ impl<'a> Parser<'a> {
                 },
                 Token::Control(ControlWord::Tab) => {
                     self.pos += 1;
-                    observe_story_baseline(
-                        &mut note_baseline,
+                    self.text_provenance.mixed_story_formatting |= observe_story_formatting(
+                        &mut first_formatting,
                         self.current_state()?.formatting,
                         &self.mixed_story_baselines,
                         self.token_offset(self.pos),
@@ -702,8 +696,8 @@ impl<'a> Parser<'a> {
                     let decoded =
                         self.parse_destination_unicode_sequence_for_current_font(*code)?;
                     if !decoded.is_empty() {
-                        observe_story_baseline(
-                            &mut note_baseline,
+                        self.text_provenance.mixed_story_formatting |= observe_story_formatting(
+                            &mut first_formatting,
                             self.current_state()?.formatting,
                             &self.mixed_story_baselines,
                             self.token_offset(self.pos),
@@ -716,8 +710,8 @@ impl<'a> Parser<'a> {
                     self.pos += 1;
                     let value = control_symbol_text(control).unwrap_or_default();
                     if !value.is_empty() {
-                        observe_story_baseline(
-                            &mut note_baseline,
+                        self.text_provenance.mixed_story_formatting |= observe_story_formatting(
+                            &mut first_formatting,
                             self.current_state()?.formatting,
                             &self.mixed_story_baselines,
                             self.token_offset(self.pos),
@@ -743,8 +737,8 @@ impl<'a> Parser<'a> {
                     let decoded = self.decode_transport_text_for_current_font(text)?;
                     self.pos += 1;
                     if !decoded.is_empty() {
-                        observe_story_baseline(
-                            &mut note_baseline,
+                        self.text_provenance.mixed_story_formatting |= observe_story_formatting(
+                            &mut first_formatting,
                             self.current_state()?.formatting,
                             &self.mixed_story_baselines,
                             self.token_offset(self.pos),
@@ -792,7 +786,7 @@ impl<'a> Parser<'a> {
         note.story_events = std::mem::take(&mut self.current_note_story_events);
 
         if let Ok(state) = self.current_state() {
-            note.formatting = retain_story_baseline(state.formatting, note_baseline);
+            note.formatting = story_formatting(state.formatting, first_formatting);
         }
 
         let aggregate = note.text_bytes().and_then(|initial| {
@@ -825,7 +819,7 @@ impl<'a> Parser<'a> {
 
     pub(super) fn parse_note_group(
         &mut self,
-        note_baseline: &mut Option<StoryBaseline>,
+        first_formatting: &mut Option<Formatting>,
         line_breaks: &mut Vec<usize>,
     ) -> crate::Result<()> {
         self.reject_non_body_custom_xml_markup_group()?;
@@ -867,11 +861,11 @@ impl<'a> Parser<'a> {
                     self.states.pop();
                     return Ok(());
                 },
-                Some(Token::OpenBrace) => self.parse_note_group(note_baseline, line_breaks)?,
+                Some(Token::OpenBrace) => self.parse_note_group(first_formatting, line_breaks)?,
                 Some(Token::Control(ControlWord::Tab)) => {
                     self.pos += 1;
-                    observe_story_baseline(
-                        note_baseline,
+                    self.text_provenance.mixed_story_formatting |= observe_story_formatting(
+                        first_formatting,
                         self.current_state()?.formatting,
                         &self.mixed_story_baselines,
                         self.token_offset(self.pos),
@@ -897,8 +891,8 @@ impl<'a> Parser<'a> {
                     let code = *code;
                     let decoded = self.parse_destination_unicode_sequence_for_current_font(code)?;
                     if !decoded.is_empty() {
-                        observe_story_baseline(
-                            note_baseline,
+                        self.text_provenance.mixed_story_formatting |= observe_story_formatting(
+                            first_formatting,
                             self.current_state()?.formatting,
                             &self.mixed_story_baselines,
                             self.token_offset(self.pos),
@@ -910,8 +904,8 @@ impl<'a> Parser<'a> {
                 Some(Token::Control(control)) if control_symbol_text(control).is_some() => {
                     let value = control_symbol_text(control).unwrap_or_default();
                     if !value.is_empty() {
-                        observe_story_baseline(
-                            note_baseline,
+                        self.text_provenance.mixed_story_formatting |= observe_story_formatting(
+                            first_formatting,
                             self.current_state()?.formatting,
                             &self.mixed_story_baselines,
                             self.token_offset(self.pos),
@@ -940,8 +934,8 @@ impl<'a> Parser<'a> {
                     let decoded = self.decode_transport_text_for_current_font(text)?;
                     self.pos += 1;
                     if !decoded.is_empty() {
-                        observe_story_baseline(
-                            note_baseline,
+                        self.text_provenance.mixed_story_formatting |= observe_story_formatting(
+                            first_formatting,
                             self.current_state()?.formatting,
                             &self.mixed_story_baselines,
                             self.token_offset(self.pos),

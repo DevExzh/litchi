@@ -46,6 +46,7 @@ pub(crate) struct TextProvenance {
     /// Main-story UTF-8 offsets of top-level tables, in table order.
     table_starts: Vec<usize>,
     pub(crate) formatted_cell_text: bool,
+    pub(crate) mixed_story_formatting: bool,
 }
 
 impl TextProvenance {

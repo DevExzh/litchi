@@ -1083,3 +1083,30 @@ fn rtf_cell_paragraph_alignment_survives_publication() {
     };
     assert_eq!(p.props.alignment, None);
 }
+
+#[test]
+fn rtf_mixed_story_character_spans_have_fidelity_findings() {
+    for story in [
+        r"{\header {\b Bold} plain}",
+        r"{\footer {\b Bold} plain}",
+        r"{\footnote {\b Bold} plain}",
+    ] {
+        let input = format!(r"{{\rtf1\ansi Body{story}}}");
+        let out = convert(input.as_bytes(), F::Docx, &Options::new()).unwrap();
+        assert!(
+            out.report
+                .findings_in(Category::CharacterFormatting)
+                .next()
+                .is_some(),
+            "{story}"
+        );
+        assert!(matches!(
+            convert(
+                input.as_bytes(),
+                F::Docx,
+                &Options::new().on_loss(OnLoss::Fail)
+            ),
+            Err(Error::LossRefused { .. })
+        ));
+    }
+}

@@ -289,6 +289,13 @@ impl Package {
         self.inner.model.text_provenance().formatted_cell_text
     }
 
+    /// Whether a header, footer or note contained multiple character formats
+    /// within text represented by a single format in the read model.
+    #[must_use]
+    pub fn has_mixed_story_formatting(&self) -> bool {
+        self.inner.model.text_provenance().mixed_story_formatting
+    }
+
     /// UTF-8 offset in the main text story where the parsed top-level table begins.
     #[must_use]
     pub fn table_body_offset(&self, index: usize) -> Option<usize> {

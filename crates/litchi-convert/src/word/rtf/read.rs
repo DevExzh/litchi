@@ -192,7 +192,7 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
             },
         ));
     }
-    if source.has_formatted_cell_text() {
+    if source.has_formatted_cell_text() || source.has_mixed_story_formatting() {
         unsupported(rec, Category::CharacterFormatting)?;
     }
     let info = source.info();
