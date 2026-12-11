@@ -5,7 +5,7 @@ use std::io::Cursor;
 use std::ops::ControlFlow;
 use std::sync::Arc;
 
-use calamine::{Data, Reader, SheetType, Xlsb};
+use calamine::{DataRef, Reader, SheetType, Xlsb};
 use litchi::common::OwnedSource;
 use litchi::common::sheet::CellValue;
 use litchi::xlsb::{Builder, SourceBackedWorkbook, builder::Worksheet};
@@ -64,27 +64,24 @@ fn calamine_values(bytes: Vec<u8>) -> Result<Vec<Values>> {
         if sheet.typ != SheetType::WorkSheet {
             continue;
         }
-        let range = book.worksheet_range(&sheet.name)?;
-        let origin = range.start().unwrap_or_default();
+        let mut reader = book.worksheet_cells_reader(&sheet.name)?;
         let mut cells = Vec::new();
-        for (row, column, value) in range.used_cells() {
-            let value = match value {
-                Data::Empty => continue,
-                Data::Float(number) => Scalar::Number(*number),
-                Data::Int(number) => Scalar::Number(*number as f64),
-                Data::DateTime(date) => Scalar::Number(date.as_f64()),
-                Data::Bool(bit) => Scalar::Bool(*bit),
-                Data::String(text) => Scalar::Text(text.clone()),
-                Data::Error(error) => Scalar::Error(error.to_string()),
-                Data::DateTimeIso(_) | Data::DurationIso(_) => {
+        while let Some(cell) = reader.next_cell()? {
+            let (row, column) = cell.get_position();
+            let value = match cell.get_value() {
+                DataRef::Empty => continue,
+                DataRef::Float(number) => Scalar::Number(*number),
+                DataRef::Int(number) => Scalar::Number(*number as f64),
+                DataRef::DateTime(date) => Scalar::Number(date.as_f64()),
+                DataRef::Bool(bit) => Scalar::Bool(*bit),
+                DataRef::String(text) => Scalar::Text(text.clone()),
+                DataRef::SharedString(text) => Scalar::Text((*text).to_owned()),
+                DataRef::Error(error) => Scalar::Error(error.to_string()),
+                DataRef::DateTimeIso(_) | DataRef::DurationIso(_) => {
                     return Err("unexpected ISO date in XLSB".into());
                 },
             };
-            cells.push((
-                origin.0 + u32::try_from(row)?,
-                origin.1 + u32::try_from(column)?,
-                value,
-            ));
+            cells.push((row, column, value));
         }
         result.push(Values {
             sheet: sheet.name,
