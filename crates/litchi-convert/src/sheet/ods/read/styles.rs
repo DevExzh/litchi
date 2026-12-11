@@ -2,7 +2,10 @@
 
 use super::super::formula;
 use crate::shared::odf::read::Node;
-use crate::shared::odf::{read::Styles as OdfStyles, units::parse_length};
+use crate::shared::odf::{
+    read::{Styles as OdfStyles, child},
+    units::parse_length,
+};
 use crate::sheet::model::*;
 use crate::{Category, FileFormat, Location, Reason, Result, report::Recorder};
 use litchi_odf_common::namespace::*;
@@ -159,11 +162,12 @@ impl<'a> Formats<'a> {
             .map(|s| s.name.to_lowercase())
             .collect::<HashSet<_>>();
         for doc in docs {
-            for n in doc.descendants().filter(|n| {
+            let Some(common) = child(doc.root(), OFFICENS, "styles") else {
+                continue;
+            };
+            for n in common.children().filter(|n| {
                 n.has_tag_name((STYLENS, "style"))
                     && n.raw.attribute((STYLENS, "family")) == Some("table-cell")
-                    && n.parent()
-                        .is_some_and(|p| p.has_tag_name((OFFICENS, "styles")))
             }) {
                 let Some(name) = n.attribute((STYLENS, "name")) else {
                     continue;

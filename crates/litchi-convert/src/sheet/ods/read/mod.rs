@@ -84,23 +84,6 @@ pub(in crate::sheet) fn read_for_target(
     }
     formats.set_default(&mut book, rec)?;
     formats.named_styles(common.iter().chain([&doc]), &mut book, target, rec)?;
-    for d in common.iter().chain([&doc]) {
-        for n in d.descendants().filter(Node::is_element) {
-            let category = match (n.tag_name().namespace(), n.tag_name().name()) {
-                (Some(OFFICENS), "forms") => Category::Controls,
-                (Some(OFFICENS), "scripts") if n.children().any(|v| v.is_element()) => {
-                    Category::Macros
-                },
-                (Some(TABLENS), "table-template") => Category::CellStyles,
-                (Some(STYLENS), "page-layout-properties" | "header" | "footer") => {
-                    Category::PrintSettings
-                },
-                (Some(TABLENS), "consolidation" | "label-ranges") => Category::Calculation,
-                _ => continue,
-            };
-            rec.dropped(category, Location::Document, Reason::NotYetSupported)?;
-        }
-    }
     let mut retained = 0u64;
     // Row properties stay runs until every sheet has been counted.
     let mut row_runs = Vec::<(usize, u32, u32, RowInfo)>::new();
@@ -134,10 +117,7 @@ pub(in crate::sheet) fn read_for_target(
         }
         let mut titles = print::Titles::default();
         let mut first = 0u32;
-        for col in table
-            .descendants()
-            .filter(|n| n.has_tag_name((TABLENS, "table-column")) && owns(*n, table))
-        {
+        for col in members(table, "table-column") {
             col.consumed();
             let count = repeat(col, "number-columns-repeated");
             let end = first
@@ -181,17 +161,12 @@ pub(in crate::sheet) fn read_for_target(
             }
             first = end;
         }
-        let rows = || {
-            table
-                .descendants()
-                .filter(|n| n.has_tag_name((TABLENS, "table-row")) && owns(*n, table))
-        };
         // A default applies beyond the last used cell, so only switch defaults
         // when we know the properties of every row through the grid edge.
         let mut covered = 0;
         let mut hidden_rows = 0;
         let mut heights = std::collections::BTreeMap::new();
-        for row in rows() {
+        for row in members(table, "table-row") {
             let count = repeat(row, "number-rows-repeated")
                 .min(litchi_sheet::formula::MAX_ROW + 1 - covered);
             covered += count;
@@ -234,10 +209,7 @@ pub(in crate::sheet) fn read_for_target(
         };
         let mut row = 0u32;
         let mut folded = 0;
-        for n in table
-            .descendants()
-            .filter(|n| n.has_tag_name((TABLENS, "table-row")) && owns(*n, table))
-        {
+        for n in members(table, "table-row") {
             let (outline, collapsed) = grouping(n, table, "table-row-group");
             if outline > 7 {
                 grid.rec
@@ -457,11 +429,35 @@ fn grouping(n: Node<'_, '_>, table: Node<'_, '_>, tag: &str) -> (usize, bool) {
         })
 }
 
-fn owns(n: Node<'_, '_>, table: Node<'_, '_>) -> bool {
-    n.ancestors()
-        .skip(1)
-        .find(|n| n.has_tag_name((TABLENS, "table")))
-        == Some(table)
+/// Walk structural table wrappers without scanning the contents of every cell.
+fn members<'a>(table: Node<'a, 'a>, tag: &'static str) -> impl Iterator<Item = Node<'a, 'a>> {
+    let mut stack = vec![table.children()];
+    std::iter::from_fn(move || {
+        loop {
+            let siblings = stack.last_mut()?;
+            let Some(n) = siblings.next() else {
+                stack.pop();
+                continue;
+            };
+            if n.has_tag_name((TABLENS, tag)) {
+                return Some(n);
+            }
+            if n.tag_name().namespace() == Some(TABLENS)
+                && matches!(
+                    n.tag_name().name(),
+                    "table-header-rows"
+                        | "table-header-columns"
+                        | "table-rows"
+                        | "table-columns"
+                        | "table-row-group"
+                        | "table-column-group"
+                )
+            {
+                n.consumed();
+                stack.push(n.children());
+            }
+        }
+    })
 }
 
 fn repeat(n: Node<'_, '_>, attr: &str) -> u32 {

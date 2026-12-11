@@ -15,26 +15,50 @@ pub(crate) struct Document<'input> {
 }
 
 impl<'input> Document<'input> {
-    pub(super) fn new(xml: Xml<'input>) -> Self {
+    pub(super) fn checked(xml: Xml<'input>, format: FileFormat) -> Result<Self> {
         let mut count = 0;
-        let starts = xml
-            .descendants()
-            .map(|n| {
-                let start = count;
-                // roxmltree limits the document and its attribute table to u32 indices.
-                count += 1 + n.attributes().len();
-                start as u32
-            })
-            .collect();
-        Self {
+        let mut starts = Vec::with_capacity(xml.descendants().len());
+        // Subtree boundaries are contiguous in roxmltree. The depth stack
+        // needs one entry per open element, independent of the part size.
+        let mut ends = Vec::new();
+        for n in xml.descendants() {
+            starts.push(count as u32);
+            count += 1 + n.attributes().len();
+            if !n.is_element() {
+                continue;
+            }
+            while ends.last().is_some_and(|&end| end < n.id().get()) {
+                ends.pop();
+            }
+            let depth = ends.len() as u64 + 1;
+            if depth > super::read::MAX_XML_DEPTH {
+                return Err(super::read::limit(
+                    format,
+                    litchi_odf_common::SemanticLimitKind::Depth,
+                    depth,
+                    super::read::MAX_XML_DEPTH,
+                ));
+            }
+            if n.has_children()
+                && let Some(last) = n.descendants().next_back()
+            {
+                ends.push(last.id().get());
+            }
+        }
+        Ok(Self {
             xml,
-            unused_automatic: Default::default(),
-            discarded: Default::default(),
             starts,
             bits: vec![Cell::new(0); count.div_ceil(64)],
+            unused_automatic: Default::default(),
+            discarded: Default::default(),
+        })
+    }
+    pub(crate) fn root(&self) -> Node<'_, 'input> {
+        Node {
+            raw: self.xml.root_element(),
+            doc: self,
         }
     }
-
     fn bit(&self, n: XmlNode<'_, '_>, field: usize) -> (&Cell<u64>, u64) {
         let i = self.starts[n.id().get() as usize] as usize + field;
         (&self.bits[i / 64], 1 << (i % 64))
@@ -209,7 +233,7 @@ impl<'a, 'input> Node<'a, 'input> {
             .raw
             .attributes()
             .enumerate()
-            .find(|(_, a)| a.namespace() == Some(ns) && a.name() == key)?;
+            .find(|(_, a)| a.name() == key && a.namespace() == Some(ns))?;
         self.mark(i + 1);
         Some(a.value())
     }
@@ -342,13 +366,19 @@ fn category(n: XmlNode<'_, '_>, part: &str, format: FileFormat) -> Category {
             (Some(CONFIGNS), _) => Category::Settings,
             (Some(PRESENTATIONNS), "notes") => Category::SpeakerNotes,
             (Some(OFFICENS), "annotation") => Category::Comments,
-            (Some(TABLENS), "calculation-settings" | "iteration" | "null-date") => {
-                Category::Calculation
-            },
+            (Some(TABLENS), "table-template") => Category::CellStyles,
+            (
+                Some(TABLENS),
+                "calculation-settings"
+                | "iteration"
+                | "null-date"
+                | "consolidation"
+                | "label-ranges",
+            ) => Category::Calculation,
             (Some(TABLENS), "named-expressions" | "named-range" | "named-expression") => {
                 Category::DefinedNames
             },
-            (Some(STYLENS), "page-layout" | "page-layout-properties")
+            (Some(STYLENS), "page-layout" | "page-layout-properties" | "header" | "footer")
                 if format == FileFormat::Ods =>
             {
                 Category::PrintSettings

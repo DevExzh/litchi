@@ -36,22 +36,7 @@ pub(crate) fn document(source: &str, format: FileFormat) -> Result<Document<'_>>
         },
     )
     .map_err(|e| Error::read(format, litchi_core::Error::InvalidFormat(e.to_string())))?;
-    // Nodes come in document order, so a parent's depth is known first.
-    let mut depths = vec![0u16; doc.descendants().count()];
-    for n in doc.descendants().filter(roxmltree::Node::is_element) {
-        let parent = n.parent().map_or(0, |p| depths[p.id().get() as usize]);
-        let depth = parent + 1;
-        if u64::from(depth) > MAX_XML_DEPTH {
-            return Err(limit(
-                format,
-                litchi_odf_common::SemanticLimitKind::Depth,
-                u64::from(depth),
-                MAX_XML_DEPTH,
-            ));
-        }
-        depths[n.id().get() as usize] = depth;
-    }
-    Ok(Document::new(doc))
+    Document::checked(doc, format)
 }
 
 pub(crate) fn limit(

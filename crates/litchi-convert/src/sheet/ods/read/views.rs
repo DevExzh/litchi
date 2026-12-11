@@ -104,6 +104,12 @@ pub(super) fn read(
     }) && let Some(view) = child(views, CONFIGNS, "config-item-map-entry")
     {
         views.consumed().attribute((CONFIGNS, "name"));
+        if let Some(set) = views.parent().filter(|p| {
+            p.has_tag_name((CONFIGNS, "config-item-set"))
+                && p.raw.attribute((CONFIGNS, "name")) == Some("ooo:view-settings")
+        }) {
+            set.consumed().attribute((CONFIGNS, "name"));
+        }
         let fields = Fields::new(view);
         fields.display(&mut book.sheets);
         if let Some(active) = fields.field("ActiveTable", &["string"])
