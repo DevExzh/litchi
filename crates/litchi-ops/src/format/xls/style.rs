@@ -172,8 +172,14 @@ pub(crate) fn value(styles: &Styles<'_>, xf: u16, key: CellKey) -> Option<Value<
             (alignment.indent() > 0).then_some(Value::Int(i64::from(alignment.indent())))
         },
         CellKey::ShrinkToFit => alignment.shrinks_to_fit().then_some(Value::Bool(true)),
-        CellKey::Locked => (!format.locked()).then_some(Value::Bool(false)),
-        CellKey::FormulaHidden => format.hidden().then_some(Value::Bool(true)),
+        CellKey::Locked => (!formatting
+            .effective_extended_format(format.index())?
+            .locked())
+        .then_some(Value::Bool(false)),
+        CellKey::FormulaHidden => formatting
+            .effective_extended_format(format.index())?
+            .hidden()
+            .then_some(Value::Bool(true)),
         CellKey::NumFmtId => {
             let id = format.number_format_id();
             (id != 0).then_some(Value::Int(i64::from(id)))

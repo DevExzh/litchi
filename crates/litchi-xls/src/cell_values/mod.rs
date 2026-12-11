@@ -3462,7 +3462,11 @@ impl Edit {
         } else {
             crate::Palette::default()
         };
-        let target = format::apply(&payload, change, &palette)?;
+        let target = format::apply(&payload, change, &palette, |parent| {
+            self.effective_xf_payload(StyleIndex(parent))?
+                .get(4)
+                .copied()
+        })?;
         if target == payload {
             return Ok(());
         }
@@ -3527,10 +3531,8 @@ impl Edit {
 
     /// Authors one validated BIFF8 XF payload as the next workbook resource.
     ///
-    /// The payload is the exact 20-byte body of an XF record. Its six-byte
-    /// font, number-format, protection, kind, and parent-style dependency prefix
-    /// must match an effective XF; the remaining formatting bytes are retained
-    /// exactly.
+    /// The payload is the exact 20-byte body of an XF record. Its font, number format, XF kind, quote prefix and parent style
+    /// must match an effective XF.
     ///
     /// # Errors
     ///
@@ -3769,22 +3771,25 @@ impl Edit {
     }
 
     fn has_xf_dependency(&self, payload: &[u8]) -> bool {
-        let Some(prefix) = payload.get(..6) else {
+        // fLocked and fHidden are values, not references to workbook resources.
+        fn dependencies(payload: &[u8]) -> Option<[u8; 6]> {
+            let mut fields = <[u8; 6]>::try_from(payload.get(..6)?).ok()?;
+            fields[4] &= !3;
+            Some(fields)
+        }
+        let Some(expected) = dependencies(payload) else {
             return false;
         };
         self.source
             .inner
             .xf_records
             .iter()
-            .any(|candidate| candidate.get(..6) == Some(prefix))
-            || self.resource_changes.iter().any(|candidate| {
+            .any(|xf| dependencies(xf) == Some(expected))
+            || self.resource_changes.iter().any(|change| {
                 matches!(
-                    candidate,
-                    ResourceChange::ExtendedFormat {
-                        payload: existing,
-                        insert: true,
-                        ..
-                    } if existing.get(..6) == Some(prefix)
+                    change,
+                    ResourceChange::ExtendedFormat { payload, insert: true, .. }
+                        if dependencies(payload) == Some(expected)
                 )
             })
     }

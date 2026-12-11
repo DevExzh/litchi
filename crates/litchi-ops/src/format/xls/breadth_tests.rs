@@ -299,3 +299,44 @@ fn renaming_a_name_updates_its_comment_and_keeps_builtin_slots() {
         Some(builtin)
     );
 }
+
+#[test]
+fn cell_protection_round_trips_through_the_facade() {
+    let mut builder = litchi_xls::Builder::new();
+    let sheet = builder.add_worksheet("Data").unwrap();
+    builder.write_number(sheet, 0, 0, 1.0).unwrap();
+    builder.write_number(sheet, 0, 1, 2.0).unwrap();
+    let source = open_bytes(builder.build().unwrap().to_bytes().unwrap()).unwrap();
+    let set = source
+        .set(
+            "/sheet[1]/A1",
+            props! {
+                Key::wire("protection.locked") => false,
+                Key::wire("protection.hidden") => true
+            },
+        )
+        .unwrap();
+    let saved = set.to_bytes().unwrap();
+    let reopened = open_bytes(saved.clone()).unwrap();
+    assert_eq!(
+        property(&reopened, "/sheet[1]/A1", "protection.locked").as_deref(),
+        Some("false")
+    );
+    assert_eq!(
+        property(&reopened, "/sheet[1]/A1", "protection.hidden").as_deref(),
+        Some("true")
+    );
+    assert_eq!(
+        property(&reopened, "/sheet[1]/B1", "protection.hidden"),
+        None
+    );
+    let invalid = reopened.set(
+        "/sheet[1]/A1",
+        props! {
+            Key::wire("protection.locked") => true,
+            Key::wire("protection.hidden") => "invalid"
+        },
+    );
+    assert!(invalid.is_err());
+    assert_eq!(reopened.to_bytes().unwrap(), saved);
+}

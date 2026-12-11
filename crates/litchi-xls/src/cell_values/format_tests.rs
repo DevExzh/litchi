@@ -20,6 +20,8 @@ fn alignment_border_and_fill_changes_author_one_shared_xf() {
     let source = Snapshot::from_bytes(bytes.clone(), Limits::default()).unwrap();
     let xf_count = source.inner.xf_records.len();
     let change = FormatChange {
+        locked: Some(false),
+        formula_hidden: Some(true),
         horizontal: Some(HorizontalAlignment::Center),
         vertical: Some(VerticalAlignment::Top),
         wrap_text: Some(true),
@@ -58,6 +60,8 @@ fn alignment_border_and_fill_changes_author_one_shared_xf() {
         let format = worksheet.format_for_cell(row, column).unwrap();
         assert_eq!(format.alignment().horizontal(), HorizontalAlignment::Center);
         assert_eq!(format.alignment().vertical(), VerticalAlignment::Top);
+        assert!(!format.locked());
+        assert!(format.hidden());
         assert!(format.alignment().wraps_text());
         assert_eq!(format.alignment().indent(), 2);
         assert_eq!(format.borders().bottom().style(), BorderStyle::Thin);
@@ -155,4 +159,33 @@ fn ineffective_and_invalid_format_changes() {
         Err(Error::UnsupportedFeature(_))
     ));
     assert!(edit.structural_changes.is_empty() && edit.resource_changes.is_empty());
+}
+
+#[test]
+fn setting_one_protection_flag_preserves_the_other_inherited_flag() {
+    let mut cell = [0_u8; 20];
+    // Cell XF with parent 3 and local protection disabled.
+    cell[4] = 0x30;
+    let change = FormatChange {
+        locked: Some(true),
+        ..FormatChange::default()
+    };
+    let changed = format::apply(&cell, &change, &crate::Palette::default(), |index| {
+        assert_eq!(index, 3);
+        Some(2)
+    })
+    .unwrap();
+    assert_eq!(changed[4], 0x33);
+    assert_eq!(changed[9], 0x80);
+    let unchanged = format::apply(&changed, &change, &crate::Palette::default(), |_| {
+        panic!("local protection")
+    })
+    .unwrap();
+    assert_eq!(unchanged, changed);
+    // An extension cannot be copied into a newly authored XF.
+    cell[17] = 2;
+    assert!(matches!(
+        format::apply(&cell, &change, &crate::Palette::default(), |_| Some(0)),
+        Err(Error::UnsupportedFeature(_))
+    ));
 }
