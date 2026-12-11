@@ -2165,7 +2165,7 @@ fn coordinate_pair(
         let value = attribute
             .decoded_and_normalized_value(XmlVersion::Explicit1_0, decoder)
             .map_err(|e| Error::Xml(e.to_string()))?;
-        *slot = Some(litchi_drawingml::coordinate::Coordinate::parse_emu(&value).ok());
+        *slot = Some(crate::shape::transform_coordinate(key, &value).ok());
     }
     Ok(x.flatten().zip(y.flatten()))
 }

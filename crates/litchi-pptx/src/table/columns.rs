@@ -143,7 +143,7 @@ impl Dimension {
         else {
             return Ok(None);
         };
-        let value = litchi_drawingml::coordinate::Coordinate::parse_emu(&decoded).ok();
+        let value = crate::shape::transform_coordinate(name, &decoded).ok();
         let relative =
             attribute_value(raw, name).ok_or_else(|| invalid("missing coordinate value span"))?;
         Ok(Some(Self {
@@ -670,6 +670,9 @@ pub(crate) fn change(
     change: Change<'_>,
 ) -> Result<Option<Vec<u8>>> {
     let grid = read_grid(xml, frame)?;
+    for extent in [&grid.extent, &grid.extent_height].into_iter().flatten() {
+        extent.emu()?;
+    }
     if grid.grid.is_none() {
         return Err(invalid("the graphic frame has no table grid"));
     }

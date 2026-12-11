@@ -520,20 +520,18 @@ fn required_extent(
 ) -> Result<Extent> {
     let value = unqualified_attribute_value(element, name, decoder)?
         .ok_or_else(|| invalid(format!("DrawingML transform {description} is missing")))?;
-    Coordinate::parse_emu(&value)
-        .and_then(Extent::emu)
-        .map_err(|error| match error {
-            crate::coordinate::ParseError::Limit {
-                kind,
-                observed,
-                maximum,
-            } => Error::Limit {
-                kind,
-                observed,
-                maximum,
-            },
-            _ => invalid(format!("invalid transform {description}")),
-        })
+    Extent::parse(&value).map_err(|error| match error {
+        crate::coordinate::ParseError::Limit {
+            kind,
+            observed,
+            maximum,
+        } => Error::Limit {
+            kind,
+            observed,
+            maximum,
+        },
+        _ => invalid(format!("invalid transform {description}")),
+    })
 }
 
 fn child_order(local: &[u8]) -> Option<u8> {
@@ -790,5 +788,17 @@ mod envelope_tests {
                 )
             },
         );
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn physical_units_are_invalid_on_transform_extents() {
+    let mut reader = Reader::from_str(r#"<a:ext cx="1in" cy="-0.00001pt"/>"#);
+    let Event::Empty(tag) = reader.read_event().unwrap() else {
+        unreachable!()
+    };
+    for name in [b"cx", b"cy"] {
+        assert!(required_extent(&tag, name, reader.decoder(), "extent").is_err());
     }
 }
