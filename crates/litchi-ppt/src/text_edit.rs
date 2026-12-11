@@ -1493,12 +1493,8 @@ fn resolve_source_target_owned(
     }
     // Shared so the selected slide's record payloads span this buffer instead
     // of being copied out of it; every reader below still sees `&[u8]`.
-    let document = Arc::new(read_bounded_stream(
-        shared,
-        document_path,
-        limits,
-        "PowerPoint Document",
-    )?);
+    let document: Arc<crate::records::DocumentStream> =
+        Arc::new(read_bounded_stream(shared, document_path, limits, "PowerPoint Document")?.into());
     let current_user = read_bounded_stream(shared, current_user_path, limits, "Current User")?;
     let current = crate::CurrentUser::parse_with_limits(&current_user, limits)?;
     if current.is_encrypted() {
