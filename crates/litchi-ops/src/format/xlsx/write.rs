@@ -609,8 +609,8 @@ fn direct_scalar_sheet(package: &xlsx::Package, target: &TargetArg<'_>) -> bool 
     }
     let candidate = if sheet.name().eq_ignore_ascii_case("sheet") {
         match sheet.index() {
-            Some(position) => package.sheet(position.get()),
-            None if sheet.predicates().is_empty() => package.sheet(0usize),
+            Some(position) => package.workbook_ref().sheet(position.get()),
+            None if sheet.predicates().is_empty() => package.workbook_ref().sheet(0usize),
             None => return false,
         }
     } else if sheet.predicates().is_empty()
@@ -618,7 +618,7 @@ fn direct_scalar_sheet(package: &xlsx::Package, target: &TargetArg<'_>) -> bool 
             .canonical(sheet.name())
             .is_none()
     {
-        package.sheet(sheet.name())
+        package.workbook_ref().sheet(sheet.name())
     } else {
         return false;
     };
