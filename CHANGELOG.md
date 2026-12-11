@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- XLS cell edits support `protection.locked` and `protection.hidden`, including inherited protection flags.
+- XLS cell edits support `protection.locked` and `protection.hidden`. Changing either flag preserves the other even when a cell differs from its parent style. Combine both changes in one native format edit.
 - DOCX section nodes expose page setup. Floating shapes, picture placement and crop, embedded OLE descriptors, and content-control type and lock are available through the unified API.
 - DOCX revision nodes expose IDs and can accept or reject main-story text, paragraph marks, rows, cells, numbering with recoverable history, previous formatting and paired inline moves. Review works with Track Changes enabled and honors enforced document protection.
 - DOCX edits support paragraph borders and shading, content-control locks, text in empty paragraphs, and individual runs in smart tags, insertions and custom XML.
@@ -308,7 +308,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
-- XLS reads retain long runs of formatting-only blanks in packed form. XLS-to-XLSX and XLS-to-XLSB conversions rename user-defined names with reserved built-in spellings, preserve references to them and report each rename.
+- XLS reads retain long runs of formatting-only blanks in packed form. XLS-to-XLSX conversion remaps reserved user names in cell, conditional-format and validation formulas. XLSB conversion writes native built-in print areas and reports cell formulas that depend on sheet-local names, retaining their cached values when available. Both routes report renamed names.
 - Separate source-backed DOCX paragraph appends share unchanged XML and paragraph indexes. Atomic edits group consecutive appends, removals and moves. Native DOC edits reuse paragraph positions across text changes and appends.
 - Format detection and opening skip the flat OpenDocument XML probe on inputs with ZIP, compound-file or RTF signatures.
 
