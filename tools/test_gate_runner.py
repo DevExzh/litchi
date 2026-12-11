@@ -1,7 +1,6 @@
 """Tests for the coordinator gate runner (tools/gate)."""
 from __future__ import annotations
 
-from importlib.util import find_spec
 import os
 from pathlib import Path
 import subprocess
@@ -13,9 +12,6 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "tools/gate/run_gate.sh"
 SHIM = ROOT / "tools/gate/bin/cargo"
-requires_venv_bootstrap = unittest.skipUnless(
-    find_spec("venv") and find_spec("ensurepip"), "wheel installation needs venv and ensurepip"
-)
 
 
 def site_packages(python: Path) -> Path:
@@ -56,6 +52,13 @@ def list_rows(env: dict[str, str] | None = None) -> list[str]:
 
 
 class GateRunnerTests(unittest.TestCase):
+    def require_venv_bootstrap(self, python: str | Path) -> None:
+        probe = subprocess.run(
+            [python, "-I", "-c", "import ensurepip, venv; ensurepip.version()"], capture_output=True,
+        )
+        if probe.returncode:
+            self.skipTest(f"wheel installation needs venv and ensurepip in {python}")
+
     def test_row_table_has_54_unique_rows_at_stable_indices(self) -> None:
         rows = list_rows()
         self.assertEqual(len(rows), 54)
@@ -86,8 +89,8 @@ class GateRunnerTests(unittest.TestCase):
         # A systemd scope may start with no HOME and a minimal PATH.
         self.assertEqual(len(list_rows(env={})), 54)
 
-    @requires_venv_bootstrap
     def test_typecheck_installs_fresh_wheel_with_same_version_as_tools(self) -> None:
+        self.require_venv_bootstrap(sys.executable)
         with tempfile.TemporaryDirectory() as scratch:
             root = Path(scratch)
             tools, env = root / "tools", root / "typecheck"
@@ -126,13 +129,13 @@ class GateRunnerTests(unittest.TestCase):
             self.assertNotEqual(reused.returncode, 0)
             self.assertIn("Expected an empty wheel installation directory", reused.stderr)
 
-    @requires_venv_bootstrap
     @unittest.skipUnless(os.environ.get("GATE_PY_VENV"), "client regression needs mypy and Pyright")
     def test_client_checkers_reject_wheel_missing_typing_files(self) -> None:
+        checkers = Path(os.environ["GATE_PY_VENV"]) / "bin/python"
+        self.require_venv_bootstrap(checkers)
         with tempfile.TemporaryDirectory() as scratch:
             root = Path(scratch)
             tools = root / "tools"
-            checkers = Path(os.environ["GATE_PY_VENV"]) / "bin/python"
             subprocess.run([checkers, "-m", "venv", "--without-pip", tools], check=True)
             tools_site = site_packages(tools / "bin/python")
             (tools_site / "checkers.pth").write_bytes(subprocess.check_output(
