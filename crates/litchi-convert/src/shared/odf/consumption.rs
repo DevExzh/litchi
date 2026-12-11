@@ -177,7 +177,7 @@ impl<'input> Document<'input> {
 
 type Name<'a> = (Option<&'a str>, &'a str);
 
-#[derive(Clone, Copy, Eq, PartialEq, Hash)]
+#[derive(Clone, Copy, Eq, PartialEq)]
 struct Field<'a> {
     category: Category,
     element: Name<'a>,
@@ -185,21 +185,73 @@ struct Field<'a> {
     setting: Option<&'a str>,
 }
 
+impl std::hash::Hash for Field<'_> {
+    fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+        // Avoid rehashing the same long standard namespace URI for every
+        // occurrence. Extension URIs retain their full keyed string hash.
+        fn namespace<H: std::hash::Hasher>(ns: Option<&str>, h: &mut H) -> u8 {
+            match ns {
+                None => 0,
+                Some(OFFICENS) => 1,
+                Some(STYLENS) => 2,
+                Some(TEXTNS) => 3,
+                Some(TABLENS) => 4,
+                Some(DRAWNS) => 5,
+                Some(FONS) => 6,
+                Some(SVGNS) => 7,
+                Some(PRESENTATIONNS) => 8,
+                Some(CONFIGNS) => 9,
+                Some(NUMBERNS) => 10,
+                Some(METANS) => 11,
+                Some(DCNS) => 12,
+                Some(ANIMNS) => 13,
+                Some(SMILNS) => 14,
+                Some(XLINKNS) => 15,
+                Some(CALCEXTNS) => 16,
+                Some(uri) => {
+                    std::hash::Hash::hash(uri, h);
+                    255
+                },
+            }
+        }
+        self.category.hash(h);
+        let elem = namespace(self.element.0, h);
+        let attr = self.attribute.map(|a| namespace(a.0, h)).unwrap_or(254);
+        h.write_u16(u16::from_le_bytes([elem, attr]));
+        self.element.1.hash(h);
+        if let Some(a) = self.attribute {
+            a.1.hash(h);
+        }
+        if let Some(s) = self.setting {
+            s.hash(h);
+        }
+    }
+}
+
+fn diagnostic_name((ns, local): Name<'_>) -> String {
+    let bounded = |s: &str| s.floor_char_boundary(s.len().min(160));
+    let ns = ns.unwrap_or("");
+    let (ns, local) = (&ns[..bounded(ns)], &local[..bounded(local)]);
+    let mut name = String::with_capacity(ns.len() + local.len() + 2);
+    name.push('{');
+    name.push_str(ns);
+    name.push('}');
+    name.push_str(local);
+    name
+}
+
 impl Field<'_> {
     fn report(self, part: &'static str, occurrences: u64, rec: &mut Recorder<'_>) -> Result<()> {
-        let name = |(ns, local): Name<'_>| {
-            // Names in diagnostics are bounded independently of the XML allowance.
-            let uri = ns.unwrap_or("").chars().take(160).collect::<String>();
-            format!("{{{uri}}}{}", local.chars().take(160).collect::<String>())
-        };
         rec.dropped(
             self.category,
             Location::Document,
             Reason::UnmappedOdf {
                 part,
-                element: name(self.element),
-                attribute: self.attribute.map(name),
-                setting: self.setting.map(|v| v.chars().take(160).collect()),
+                element: diagnostic_name(self.element),
+                attribute: self.attribute.map(diagnostic_name),
+                setting: self
+                    .setting
+                    .map(|v| v[..v.floor_char_boundary(v.len().min(160))].to_owned()),
                 occurrences,
             },
         )
@@ -246,6 +298,7 @@ impl<'a, 'input> Node<'a, 'input> {
     pub(crate) fn has_tag_name(self, name: (&str, &str)) -> bool {
         self.raw.has_tag_name(name)
     }
+    #[inline]
     pub(crate) fn attribute(self, (ns, key): (&str, &str)) -> Option<&'a str> {
         let (i, a) = self
             .raw

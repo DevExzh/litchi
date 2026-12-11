@@ -97,8 +97,34 @@ pub(crate) fn child<'a>(node: Node<'a, '_>, ns: &str, tag: &str) -> Option<Node<
 /// It also carries the document's whitespace allowance, since every text
 /// reader of the document receives it.
 pub(crate) struct Styles<'a> {
-    named: HashMap<(&'a str, &'a str), Node<'a, 'a>>,
+    named: HashMap<(&'a str, &'a str), Definition<'a>>,
     pub(crate) expansion: Expansion,
+}
+
+/// Names are indexed without claiming them. Reading the same named style
+/// many times accounts for its identifying attributes only once.
+struct Definition<'a> {
+    node: Node<'a, 'a>,
+    used: Cell<bool>,
+}
+
+impl<'a> Definition<'a> {
+    fn new(node: Node<'a, 'a>) -> Self {
+        Self {
+            node,
+            used: Cell::new(false),
+        }
+    }
+    fn read(&self) -> Node<'a, 'a> {
+        let n = self.node;
+        if !self.used.replace(true) {
+            n.attribute((STYLENS, "family"));
+            n.attribute((STYLENS, "name"));
+            n.attribute((litchi_odf_common::namespace::DRAWNS, "name"));
+            n.consumed();
+        }
+        n
+    }
 }
 
 impl<'a> Styles<'a> {
@@ -152,7 +178,7 @@ impl<'a> Styles<'a> {
                             {
                                 automatic.push((name, n));
                             }
-                            named.insert((family, name), n);
+                            named.insert((family, name), Definition::new(n));
                         },
                         (
                             Some(NUMBERNS),
@@ -168,12 +194,12 @@ impl<'a> Styles<'a> {
                             | "master-page",
                         ) => {
                             if let Some(name) = n.raw.attribute((STYLENS, "name")) {
-                                named.insert((tag.name(), name), n);
+                                named.insert((tag.name(), name), Definition::new(n));
                             }
                         },
                         (Some(DRAWNS), "gradient" | "fill-image") => {
                             if let Some(name) = n.raw.attribute((DRAWNS, "name")) {
-                                named.insert((tag.name(), name), n);
+                                named.insert((tag.name(), name), Definition::new(n));
                             }
                         },
                         _ => {},
@@ -237,12 +263,7 @@ impl<'a> Styles<'a> {
     }
 
     pub(crate) fn get(&self, family: &str, name: &str) -> Option<Node<'a, 'a>> {
-        self.named.get(&(family, name)).copied().map(|n| {
-            n.attribute((STYLENS, "family"));
-            n.attribute((STYLENS, "name"));
-            n.attribute((litchi_odf_common::namespace::DRAWNS, "name"));
-            n.consumed()
-        })
+        self.named.get(&(family, name)).map(Definition::read)
     }
 
     /// ODF font-name values identify font-face declarations and can differ
@@ -372,6 +393,15 @@ pub(crate) fn auxiliary(
         } else if target != FileFormat::Xlsb
             && let Some(metadata) = pkg.metadata()
         {
+            let keywords = if litchi_core::metadata::keywords::join(&metadata.keywords).is_ok() {
+                metadata
+                    .keywords
+                    .iter()
+                    .map(String::as_str)
+                    .collect::<std::collections::HashSet<_>>()
+            } else {
+                Default::default()
+            };
             for n in doc.descendants().filter(|n| {
                 n.parent()
                     .is_some_and(|p| p.has_tag_name((OFFICENS, "meta")))
@@ -384,10 +414,7 @@ pub(crate) fn auxiliary(
                     (Some(DCNS), "creator") => t == metadata.last_modified_by.as_deref(),
                     (Some(METANS), "initial-creator") => t == metadata.author.as_deref(),
                     (Some(DCNS), "language") => t == metadata.language.as_deref(),
-                    (Some(METANS), "keyword") => {
-                        t.is_some_and(|v| metadata.keywords.iter().any(|k| k == v))
-                            && litchi_core::metadata::keywords::join(&metadata.keywords).is_ok()
-                    },
+                    (Some(METANS), "keyword") => t.is_some_and(|v| keywords.contains(v)),
                     (Some(DCNS), "date") => t
                         .and_then(|v| v.parse().ok())
                         .is_some_and(|time| Some(time) == metadata.modified),
