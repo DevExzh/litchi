@@ -714,6 +714,33 @@ fn slide_comments_produce_a_loss_instead_of_invalid_page_children() {
 }
 
 #[test]
+fn negative_shape_padding_is_clamped_and_reported() {
+    let mut t = TextBody::plain("Box");
+    t.props.insets = Some([-360000, 360000, 0, 0]);
+    let mut s = Shape::new(4, ShapeKind::Shape { text_box: true });
+    s.text = Some(t);
+    let deck = Deck {
+        slides: vec![Slide {
+            shapes: vec![s],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let opts = Options::new();
+    let mut rec = Recorder::new(&opts);
+    let xml = content(&write(deck.into(), &mut rec).unwrap());
+    assert!(xml.contains(r#"fo:padding-left="0cm""#));
+    assert!(xml.contains(r#"fo:padding-top="1cm""#));
+    assert!(
+        rec.finish(())
+            .report
+            .findings_in(crate::Category::Shapes)
+            .next()
+            .is_some()
+    );
+}
+
+#[test]
 fn named_odp_shapes_report_their_missing_names_on_the_legacy_slide_route() {
     let page = BOX.replace(
         "<draw:custom-shape ",

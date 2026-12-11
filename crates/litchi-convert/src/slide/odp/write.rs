@@ -540,6 +540,10 @@ impl Renderer<'_, '_, '_> {
             }
             if let Some(t) = &s.text {
                 if let Some(ins) = t.props.insets {
+                    if ins.iter().any(|&v| v < 0) {
+                        self.rec
+                            .degraded(Category::Shapes, loc, Reason::Approximated)?;
+                    }
                     for (k, v) in [
                         "fo:padding-left",
                         "fo:padding-top",
@@ -549,7 +553,7 @@ impl Renderer<'_, '_, '_> {
                     .into_iter()
                     .zip(ins)
                     {
-                        attr(&mut graphic, k, &emu_to_cm(v));
+                        attr(&mut graphic, k, &emu_to_cm(v.max(0)));
                     }
                 }
                 if let Some(a) = t.props.anchor {
