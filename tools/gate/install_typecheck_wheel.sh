@@ -9,11 +9,16 @@ if (( ${#contents[@]} )); then
     echo "Expected an empty wheel installation directory: $env" >&2
     exit 1
 fi
-"$tools/bin/python" -m venv "$env"
-# pip skips a wheel if it can already see the same version in the tools venv.
-"$env/bin/python" -I -m pip install -q --no-index --no-deps "$@"
-purelib() { "$1" -c 'import sysconfig; print(sysconfig.get_path("purelib"))'; }
-purelib "$tools/bin/python" > "$(purelib "$env/bin/python")/gate-tools.pth"
+"$tools/bin/python" -m venv --without-pip "$env"
+site=$("$env/bin/python" -I -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
+# Reuse the binding's runtime dependency offline without adding the tools site to sys.path.
+runtime_site=$("$tools/bin/python" -I -c 'from importlib.metadata import distribution; print(distribution("typing-extensions").locate_file(""))')
+cp -R "$runtime_site/typing_extensions.py" "$runtime_site"/typing_extensions-*.dist-info "$site/"
+
+installer=$(mktemp -d)
+trap 'rm -rf -- "$installer"' EXIT
+"$tools/bin/python" -m venv "$installer"
+"$installer/bin/python" -I -m pip --python "$env/bin/python" install -q --no-index "$@"
 
 "$env/bin/python" - <<'PY'
 from pathlib import Path

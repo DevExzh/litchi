@@ -18,6 +18,36 @@ requires_venv_bootstrap = unittest.skipUnless(
 )
 
 
+def site_packages(python: Path) -> Path:
+    return Path(subprocess.check_output(
+        [python, "-I", "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
+        text=True,
+    ).strip())
+
+
+def write_wheel(root: Path, *, typed: bool) -> Path:
+    dist_info = "litchi_py-1.0.dist-info"
+    files = {
+        "litchi_py/__init__.py": "",
+        "litchi_py/_native.py": 'build = "fresh"\ndef identity(value): return value\n',
+        f"{dist_info}/METADATA": (
+            "Metadata-Version: 2.1\nName: litchi-py\nVersion: 1.0\n"
+            "Requires-Dist: typing-extensions>=4.7\n"
+        ),
+        f"{dist_info}/WHEEL": "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+    }
+    if typed:
+        files["litchi_py/py.typed"] = ""
+        files["litchi_py/_native.pyi"] = "build: str\ndef identity(value: str) -> str: ...\n"
+    record = f"{dist_info}/RECORD"
+    files[record] = "".join(f"{name},,\n" for name in [*files, record])
+    wheel = root / "litchi_py-1.0-py3-none-any.whl"
+    with zipfile.ZipFile(wheel, "w") as archive:
+        for name, data in files.items():
+            archive.writestr(name, data)
+    return wheel
+
+
 def list_rows(env: dict[str, str] | None = None) -> list[str]:
     output = subprocess.check_output(
         ["/bin/bash", str(RUNNER), "--list"], cwd="/", env=env, text=True
@@ -62,42 +92,75 @@ class GateRunnerTests(unittest.TestCase):
             root = Path(scratch)
             tools, env = root / "tools", root / "typecheck"
             subprocess.run([sys.executable, "-m", "venv", "--without-pip", tools], check=True)
-            tools_site = Path(subprocess.check_output(
-                [tools / "bin/python", "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
-                text=True,
-            ).strip())
-            dist_info = "litchi_py-1.0.dist-info"
-            files = {
-                "litchi_py/__init__.py": "",
-                "litchi_py/_native.py": 'build = "fresh"\n',
-                f"{dist_info}/METADATA": "Metadata-Version: 2.1\nName: litchi-py\nVersion: 1.0\n",
-                f"{dist_info}/WHEEL": "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
-            }
-            record = f"{dist_info}/RECORD"
-            files[record] = "".join(f"{name},,\n" for name in [*files, record])
-            wheel = root / "litchi_py-1.0-py3-none-any.whl"
-            with zipfile.ZipFile(wheel, "w") as archive:
-                for name, data in files.items():
-                    archive.writestr(name, data)
+            tools_site = site_packages(tools / "bin/python")
+            (tools_site / "typing_extensions.py").touch()
+            dist = tools_site / "typing_extensions-4.7.dist-info"
+            dist.mkdir()
+            (dist / "METADATA").write_text(
+                "Metadata-Version: 2.1\nName: typing-extensions\nVersion: 4.7\n"
+            )
+            wheel = write_wheel(root, typed=True)
+            with zipfile.ZipFile(wheel) as archive:
                 archive.extractall(tools_site)
             (tools_site / "litchi_py/_native.py").write_text('build = "stale"\n')
-            (tools_site / "shared_tool.py").touch()
 
             subprocess.run(
                 ["bash", RUNNER.with_name("install_typecheck_wheel.sh"), tools, env, wheel],
                 check=True,
             )
             output = subprocess.check_output(
-                [env / "bin/python", "-c", "import shared_tool; from litchi_py import _native; print(_native.build)"],
+                [env / "bin/python", "-c", "from litchi_py import _native; print(_native.build)"],
                 text=True,
             )
             self.assertEqual(output.strip(), "fresh")
+            distributions = subprocess.check_output(
+                [env / "bin/python", "-I", "-c",
+                 "import importlib.metadata as m; print(*(d.metadata['Name'] for d in m.distributions()), sep='\\n')"],
+                text=True,
+            )
+            self.assertCountEqual(distributions.splitlines(), ["litchi-py", "typing-extensions"])
             reused = subprocess.run(
                 ["bash", RUNNER.with_name("install_typecheck_wheel.sh"), tools, env, wheel],
                 capture_output=True, text=True,
             )
             self.assertNotEqual(reused.returncode, 0)
             self.assertIn("Expected an empty wheel installation directory", reused.stderr)
+
+    @requires_venv_bootstrap
+    @unittest.skipUnless(os.environ.get("GATE_PY_VENV"), "client regression needs mypy and Pyright")
+    def test_client_checkers_reject_wheel_missing_typing_files(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            tools = root / "tools"
+            checkers = Path(os.environ["GATE_PY_VENV"]) / "bin/python"
+            subprocess.run([checkers, "-m", "venv", "--without-pip", tools], check=True)
+            tools_site = site_packages(tools / "bin/python")
+            (tools_site / "checkers.pth").write_text(f"{site_packages(checkers)}\n")
+            with zipfile.ZipFile(write_wheel(root, typed=True)) as archive:
+                archive.extractall(tools_site)
+
+            client = root / "client.py"
+            client.write_text(
+                '# pyright: strict\nfrom litchi_py._native import identity\n'
+                'assert identity("wheel") == "wheel"\n'
+            )
+            for typed in (True, False):
+                with self.subTest(typed=typed):
+                    env = root / ("complete" if typed else "incomplete")
+                    subprocess.run(
+                        ["bash", RUNNER.with_name("install_typecheck_wheel.sh"), tools, env,
+                         write_wheel(root, typed=typed)], check=True,
+                    )
+                    result = subprocess.run(
+                        ["bash", RUNNER.with_name("check_typecheck_client.sh"), tools, env, client],
+                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                    )
+                    if typed:
+                        self.assertEqual(result.returncode, 0, result.stdout)
+                    else:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn("[import-untyped]", result.stdout)
+                        self.assertIn("reportUnknownVariableType", result.stdout)
 
     def test_every_fuzz_workspace_has_a_tracked_lock(self) -> None:
         tracked = set(

@@ -71,8 +71,7 @@ python3 -m unittest tools.test_publish_crates
 python3 tools/publish_crates.py order
 python3 tools/publish_crates.py check --ci'
 # The type checks of the Python binding CI workflow, against a wheel built
-# into the result directory and installed into a throwaway environment that
-# also sees the tools of $GATE_PY_VENV.
+# into the result directory and installed into a throwaway client environment.
 PYTYPES='set -e
 tools=${GATE_PY_VENV:-}
 for t in python maturin mypy pyright; do
@@ -81,21 +80,19 @@ for t in python maturin mypy pyright; do
         exit 77
     fi
 done
+tools=$(cd "$tools" && pwd)
 wheels="$GATE_RESULTS/wheel" env="$TMPDIR/python-typecheck"
 rm -rf "$wheels" "$env"
 "$tools/bin/maturin" build --manifest-path crates/pyo3-litchi/Cargo.toml --out "$wheels"
 bash tools/gate/install_typecheck_wheel.sh "$tools" "$env" "$wheels"/*.whl
-export PATH="$env/bin:$PATH" VIRTUAL_ENV="$env"
-(cd crates/pyo3-litchi && python -m mypy && python -m pyright && python -m mypy.stubtest litchi_py --allowlist stubtest-allowlist.txt --mypy-config-file pyproject.toml)
-python crates/pyo3-litchi/scripts/generate_vocabulary.py --check
-mkdir "$env/client" && cp crates/pyo3-litchi/tests/typing/client.py "$env/client/" && cd "$env/client"
-python -m mypy --strict --python-version 3.10 client.py
-# The client lives one level below the venv whose installed types it checks.
-cat > pyrightconfig.json <<EOF
-{"venvPath": "..", "venv": "."}
-EOF
-python -m pyright --pythonversion 3.10 client.py
-python client.py'
+site=$("$env/bin/python" -I -c "import sysconfig; print(sysconfig.get_path(\"purelib\"))")
+(export PYTHONPATH="$site"
+ cd crates/pyo3-litchi
+ "$tools/bin/python" -m mypy
+ "$tools/bin/python" -m pyright
+ "$tools/bin/python" -m mypy.stubtest litchi_py --allowlist stubtest-allowlist.txt --mypy-config-file pyproject.toml)
+"$env/bin/python" crates/pyo3-litchi/scripts/generate_vocabulary.py --check
+bash tools/gate/check_typecheck_client.sh "$tools" "$env" crates/pyo3-litchi/tests/typing/client.py'
 
 ROWS=()   # "name<TAB>command" (command is run with bash -c)
 row() { ROWS+=("$1"$'\t'"$2"); }
