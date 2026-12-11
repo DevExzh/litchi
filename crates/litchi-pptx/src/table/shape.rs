@@ -2444,3 +2444,11 @@ fn table_style_comparison_uses_decoded_character_data() {
     assert_eq!(style.as_deref(), Some("{123}"));
     assert_eq!(style, table.layout().unwrap().properties.unwrap().style_id);
 }
+
+#[cfg(test)]
+#[test]
+fn ragged_rows_have_no_uniform_interior_dividers() {
+    let xml = br#"<a:tbl xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:tr/><a:tr><a:tc><a:tcPr><a:lnT w="100"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:lnT></a:tcPr></a:tc></a:tr></a:tbl>"#;
+    let table = Table::from_xml(xml).unwrap();
+    assert_eq!(table.inner_borders().unwrap(), [None, None]);
+}

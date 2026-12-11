@@ -57,6 +57,7 @@ struct Projection {
     style: String,
     heights: Option<Option<i64>>,
     row_cells: usize,
+    ragged: bool,
     pending_bottom: Option<Option<CellBorder>>,
     pending_right: Option<Option<CellBorder>>,
     dividers: [Option<Option<CellBorder>>; 2],
@@ -173,6 +174,7 @@ impl Projection {
                 }
             },
             Node::Row if self.layout.rows == 1 => self.layout.first_row_cells = self.row_cells,
+            Node::Row if self.layout.first_row_cells != self.row_cells => self.ragged = true,
             _ => {},
         }
         Ok(())
@@ -232,6 +234,8 @@ pub(super) fn read(xml: &[u8], scope: Option<NamespaceResolver>) -> Result<Layou
         }
     }
     p.layout.uniform_height = p.heights.flatten();
-    p.layout.inner_borders = p.dividers.map(Option::flatten);
+    if !p.ragged {
+        p.layout.inner_borders = p.dividers.map(Option::flatten);
+    }
     Ok(p.layout)
 }
