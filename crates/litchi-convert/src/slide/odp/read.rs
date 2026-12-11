@@ -813,6 +813,13 @@ impl Reader<'_, '_, '_> {
             .filter(|n| n.has_tag_name((TABLENS, "table-column")))
         {
             let repeat = repeat(col, "number-columns-repeated")?;
+            let columns = table.columns.len().saturating_add(repeat);
+            if columns > 1_048_576 {
+                return Err(table_limit(columns));
+            }
+            self.styles
+                .expansion
+                .charge((repeat * size_of::<i64>()) as u64, FORMAT)?;
             table.columns.extend(std::iter::repeat_n(
                 dimension(col, "table-column", "column-width"),
                 repeat,
@@ -894,6 +901,10 @@ impl Reader<'_, '_, '_> {
         }
         let cols = table.rows.iter().map(|(_, r)| r.len()).max().unwrap_or(0);
         if cols > table.columns.len() {
+            self.styles.expansion.charge(
+                ((cols - table.columns.len()) * size_of::<i64>()) as u64,
+                FORMAT,
+            )?;
             table.columns.resize(cols, 0);
         }
         // ODF uses the same covered-cell tag to continue a merge horizontally

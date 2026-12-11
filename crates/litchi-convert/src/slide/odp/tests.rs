@@ -578,3 +578,14 @@ fn hidden_shapes_sit_on_a_hidden_layer() {
     let (back, _) = deck_of(&bytes);
     assert!(back.slides[0].shapes[0].hidden);
 }
+
+#[test]
+fn column_bands_share_the_document_expansion_allowance() {
+    let spaces = crate::shared::odf::read::MAX_EXPANDED_SPACES.saturating_sub(24);
+    let page = format!(
+        r#"<draw:frame><draw:text-box><text:p><text:s text:c="{spaces}"/></text:p></draw:text-box></draw:frame><draw:frame><table:table><table:table-column table:number-columns-repeated="2"/><table:table-column table:number-columns-repeated="2"/></table:table></draw:frame>"#
+    );
+    assert!(refusal(&odp("", &page)).contains("ContentBytes"));
+}
+
+

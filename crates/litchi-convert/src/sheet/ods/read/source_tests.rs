@@ -364,3 +364,14 @@ fn intersecting_merges_are_reported_and_disjoint_merges_survive() {
         ));
     }
 }
+
+#[test]
+fn repeated_formulas_share_the_text_expansion_allowance() {
+    let spaces = crate::shared::odf::read::MAX_EXPANDED_SPACES.saturating_sub(16);
+    let body = format!(
+        r#"<table:table table:name="S"><table:table-row><table:table-cell office:value-type="string"><text:p><text:s text:c="{spaces}"/></text:p></table:table-cell></table:table-row><table:table-row table:number-rows-repeated="2"><table:table-cell table:number-columns-repeated="2" table:formula='of:=LEN("region")'/></table:table-row></table:table>"#
+    );
+    assert!(limit(&body).contains("ContentBytes"));
+}
+
+

@@ -791,7 +791,8 @@ impl Grid<'_, '_, '_> {
                 .map_err(Error::Budget)?;
         }
         if cells > 1 {
-            let bytes = link.map_or(0, str::len)
+            let bytes = formula.as_ref().map_or(0, formula_copy_bytes)
+                + link.map_or(0, str::len)
                 + annotation
                     .as_ref()
                     .map_or(0, |(author, text)| author.len() + text.len());
@@ -1005,6 +1006,50 @@ fn date_serial(text: &str, date1904: bool) -> Option<f64> {
                     / 86400.
             }),
     )
+}
+
+/// Storage allocated for one cloned formula, including strings inside references and arrays.
+fn formula_copy_bytes(expr: &Expr) -> usize {
+    use litchi_sheet::formula::{Constant, Function, SheetScope};
+    fn scope_bytes(scope: &SheetScope) -> usize {
+        match scope {
+            SheetScope::Sheet(name) => name.len(),
+            SheetScope::Span(first, last) => first.len() + last.len(),
+            SheetScope::External { first, last, .. } => {
+                first.as_ref().map_or(0, String::len) + last.as_ref().map_or(0, String::len)
+            },
+            SheetScope::Local | SheetScope::Deleted => 0,
+        }
+    }
+    let mut bytes = size_of::<Formula>() - size_of::<Expr>();
+    expr.walk(&mut |node| {
+        bytes += size_of::<Expr>()
+            + match node {
+                Expr::Text(s) | Expr::Structured(s) | Expr::Call(Function::Named(s), _) => s.len(),
+                Expr::Name(n) | Expr::Call(Function::Custom(n), _) => {
+                    n.name.len() + scope_bytes(&n.scope)
+                },
+                Expr::Reference(r) => scope_bytes(&r.scope),
+                Expr::Array(rows) => {
+                    size_of_val(rows.as_slice())
+                        + rows
+                            .iter()
+                            .map(|row| {
+                                size_of_val(row.as_slice())
+                                    + row
+                                        .iter()
+                                        .map(|v| match v {
+                                            Constant::Text(s) => s.len(),
+                                            _ => 0,
+                                        })
+                                        .sum::<usize>()
+                            })
+                            .sum::<usize>()
+                },
+                _ => 0,
+            };
+    });
+    bytes
 }
 
 fn shift(expr: &mut Expr, dr: u32, dc: u32) {
