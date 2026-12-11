@@ -799,3 +799,18 @@ fn distinct_notes_masters_report_their_unrepresented_content() {
             .is_some()
     );
 }
+
+#[test]
+fn shape_rotations_accumulate_and_rotate_prior_translations() {
+    let page = r#"<draw:rect draw:transform="rotate(0.5) rotate(0.5)" svg:width="3cm" svg:height="1cm"/><draw:rect draw:transform="translate(4cm 2cm) rotate(0.5)" svg:width="3cm" svg:height="1cm"/><draw:rect draw:transform="rotate(0.5) translate(4cm 2cm)" svg:width="3cm" svg:height="1cm"/>"#;
+    let (deck, _) = deck_of(&odp("", page));
+    let shapes = &deck.slides[0].shapes;
+    assert_eq!(
+        shapes[0].xfrm.unwrap().rotation,
+        (-1f64.to_degrees() * 60000.).round() as i32
+    );
+    let (a, b) = (shapes[1].xfrm.unwrap(), shapes[2].xfrm.unwrap());
+    let (sin, cos) = 0.5_f64.sin_cos();
+    assert!((a.x - b.x - ((cos - 1.) * 1_440_000. + sin * 720_000.).round() as i64).abs() <= 1);
+    assert!((a.y - b.y - ((cos - 1.) * 720_000. - sin * 1_440_000.).round() as i64).abs() <= 1);
+}

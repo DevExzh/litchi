@@ -1113,25 +1113,35 @@ fn read_transform(s: &str, mut x: Xfrm) -> Option<Xfrm> {
     let mut theta = 0.;
     let mut tx = x.x as f64;
     let mut ty = x.y as f64;
-    for cmd in s.split(')').map(str::trim).filter(|s| !s.is_empty()) {
-        let (k, v) = cmd.split_once('(')?;
+    let commands = s.trim().strip_suffix(')')?;
+    for cmd in commands.split(')') {
+        let (k, v) = cmd.trim().split_once('(')?;
         let mut vs = v
             .split(|c: char| c == ',' || c.is_whitespace())
             .filter(|s| !s.is_empty());
         match k.trim() {
             "rotate" => {
-                theta = vs.next()?.parse::<f64>().ok()?;
+                let angle = vs.next()?.parse::<f64>().ok()?;
+                let (sin, cos) = angle.sin_cos();
+                (tx, ty) = (cos * tx + sin * ty, -sin * tx + cos * ty);
+                theta += angle;
             },
             "translate" => {
                 tx += length(vs.next())? as f64;
-                ty += vs.next().and_then(|v| length(Some(v))).unwrap_or(0) as f64;
+                if let Some(y) = vs.next() {
+                    ty += length(Some(y))? as f64;
+                }
             },
             _ => return None,
         }
+        if vs.next().is_some() {
+            return None;
+        }
     }
-    if !theta.is_finite() {
+    if !theta.is_finite() || !tx.is_finite() || !ty.is_finite() {
         return None;
     }
+    theta %= std::f64::consts::TAU;
     let (cx, cy) = (x.cx as f64 / 2., x.cy as f64 / 2.);
     x.x = (tx - cx + cx * theta.cos() + cy * theta.sin()).round() as i64;
     x.y = (ty - cy - cx * theta.sin() + cy * theta.cos()).round() as i64;
