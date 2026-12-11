@@ -1258,6 +1258,46 @@ mod tests {
         );
     }
 
+    #[test]
+    fn compressed_paragraph_prefix_is_literal_document_text() {
+        let source =
+            include_bytes!("../../../../test-data/poi/test-data/hpsf/TestGermanWord90.doc");
+        let mut cfb = ObjectPackage::open_with_options(
+            source.to_vec(),
+            ObjectOpenOptions::new().limits(RevisionLimits::default()),
+        )
+        .unwrap()
+        .edit()
+        .unwrap();
+        let path = ["WordDocument".to_owned()];
+        let mut word = cfb.stream(&path).unwrap().to_vec();
+        let text = b"This is the second paragraph of this HPSF test document.";
+        let at = word
+            .windows(text.len())
+            .position(|bytes| bytes == text)
+            .unwrap();
+        word[at..at + 3].copy_from_slice(b"\xef\xbb\xbf");
+        cfb.put_stream(&path, word).unwrap();
+        let source = crate::package::object_edit_bytes(&cfb).unwrap();
+        let package = crate::Package::from_bytes(&source).unwrap();
+        let pos = Position::new(2);
+        for replacement in [
+            "ï»¿s is the second paragraph of this HPSF test document.",
+            "Changed text",
+        ] {
+            let mut indexed = package.edit().unwrap();
+            let mut reference = package.edit().unwrap();
+            indexed.replace_paragraph(pos, replacement).unwrap();
+            reference
+                .replace_text(TextTarget::body_paragraph(pos), replacement)
+                .unwrap();
+            assert_eq!(
+                indexed.commit().unwrap().patch().after_bytes(),
+                reference.commit().unwrap().patch().after_bytes()
+            );
+        }
+    }
+
     fn protected_package_bytes() -> Vec<u8> {
         let mut builder = Builder::new();
         builder.add_paragraph("before").expect("fixture paragraph");

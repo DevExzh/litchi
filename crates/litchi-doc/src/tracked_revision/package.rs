@@ -1457,7 +1457,8 @@ impl RevisionEditor {
                     .word
                     .get(offset..offset + byte_count)
                     .ok_or_else(|| corrupted("compressed piece exceeds WordDocument"))?;
-                let (decoded, _, had_errors) = encoding_rs::WINDOWS_1252.decode(bytes);
+                let (decoded, had_errors) =
+                    encoding_rs::WINDOWS_1252.decode_without_bom_handling(bytes);
                 if had_errors || decoded.encode_utf16().count() != bytes.len() {
                     return Err(corrupted("compressed piece cannot be decoded losslessly"));
                 }
