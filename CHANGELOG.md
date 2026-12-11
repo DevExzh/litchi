@@ -309,7 +309,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Changed
 
 - XLSX opens and reads small workbooks faster and applies sparse cell edits across rows with Excel view and layout metadata. XLSB cell edits copy less data.
-- XLSX sparse edits now support shared-string cells. Text replacements reuse or append plain strings, and cell and sheet edits update the workbook’s shared-string counts.
+- XLSX sparse edits preserve validated cell styles and shared strings. Text stays inline when appending an item could change an unresolved reference. Effective shared-string edits correct stale counts using resolved cell values.
+- Repeated DOCX text extraction uses bounded ZIP reads for larger in-memory documents.
 - ODT Markdown checks hyperlink, footnote and image placement together. XLSX-to-XLS conversion uses less peak memory.
 - Improved DOC Markdown extraction, PPT slide text extraction, RTF control-word parsing, XLS formula reads with repeated numeric operands and ODF manifest and worksheet parsing.
 - PPT opens and text reads reuse parsed records. Presentations can borrow a contiguous document stream from sealed input when the retained buffer capacity is at most twice the document size. Retained in-memory PPT files share one deferred picture load across concurrent image queries. Native callers can opt in with `litchi_ppt::OpenOptions::defer_pictures`.
