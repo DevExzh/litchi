@@ -1425,13 +1425,37 @@ impl SourceBackedWorksheet {
                     .min(self.inner.raw_limits.string_units()),
             );
             let part = self.inner.package.part(self.physical_partname()?)?;
-            preflight_indexed_part(
+            let size = preflight_indexed_part(
                 &part,
                 limits.source_bytes,
                 crate::binary_index::LimitKind::WorksheetBytes.into(),
             )?;
-            let data = part.data()?;
-            self.inner.scan_values(data.as_bytes(), limits, visit)
+            // Managed reads retain their PartData reservation. For an ordinary
+            // sequential scan, release each decoded sheet before the next one
+            // and leave the package cache available for shared tables.
+            if self.inner.package.execution_context().is_some()
+                || u64::try_from(size).unwrap_or(u64::MAX)
+                    > self.inner.package.read_limits().max_part_bytes()
+            {
+                let data = part.data()?;
+                return self.inner.scan_values(data.as_bytes(), limits, visit);
+            }
+            let mut bytes = Vec::new();
+            bytes
+                .try_reserve_exact(size)
+                .map_err(|source| Error::Allocation {
+                    resource: "worksheet scalar scan",
+                    source,
+                })?;
+            bytes.resize(size, 0);
+            let mut destination = bytes.as_mut_slice();
+            part.stream_to(&mut destination)?;
+            if !destination.is_empty() {
+                return Err(Error::InvalidFormat(
+                    "worksheet stream is shorter than its declared size",
+                ));
+            }
+            self.inner.scan_values(&bytes, limits, visit)
         })();
         postflight_package(&self.inner.package)?;
         let (flow, report) = result?;
@@ -2605,7 +2629,7 @@ fn preflight_indexed_part(
     part: &PartView<'_>,
     maximum: usize,
     kind: crate::package::LimitKind,
-) -> Result<()> {
+) -> Result<usize> {
     let actual = usize::try_from(part.declared_uncompressed_size()?).map_err(|_error| {
         Error::CapacityOverflow {
             resource: "indexed part size",
@@ -2614,7 +2638,7 @@ fn preflight_indexed_part(
     if actual > maximum {
         return Err(Error::limit(kind, actual, maximum));
     }
-    Ok(())
+    Ok(actual)
 }
 
 /// Classify a failure to plan a document-property revision over the source.
