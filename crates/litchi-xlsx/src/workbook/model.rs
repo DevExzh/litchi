@@ -102,6 +102,10 @@ impl Visibility {
     }
 }
 
+// Keep larger semantic grids cold in newly published snapshots.
+pub(super) const MAX_VALIDATED_STORE_HANDOFF_CELLS: usize = 4_096;
+pub(super) const MAX_VALIDATED_STORE_HANDOFF_BYTES: usize = 1_048_576;
+
 #[derive(Debug)]
 pub(super) struct SheetData {
     pub(super) position: usize,
@@ -1965,6 +1969,29 @@ impl Worksheet {
         Ok(self.store()?.tolerance_report())
     }
 
+    /// Whether a direct cell lookup can reuse this promoted worksheet's
+    /// validated scalar rows. The unified setter uses this proof only after
+    /// promotion from the same source. Other worksheet markup keeps the
+    /// source reader's dependency checks, repair reporting and error order.
+    #[doc(hidden)]
+    pub fn has_independent_scalar_rows(&self) -> Result<bool> {
+        if self.data.kind != WorksheetKind::Worksheet {
+            return Ok(false);
+        }
+        let part = self.owner.package.get_part(&self.data.part_uri)?;
+        if part.blob().len() < 16 * 1024 {
+            return Ok(false);
+        }
+        Ok(self
+            .data
+            .scalar_rows
+            .get_or_init(|| {
+                raw::worksheet::scalar::RowIndex::build(part.blob())
+                    .filter(|index| index.cells() > MAX_VALIDATED_STORE_HANDOFF_CELLS)
+            })
+            .is_some())
+    }
+
     pub(super) fn store_for_cell(&self, address: litchi_sheet::Cell) -> Result<&Store> {
         if let Some(store) = self.data.cells.get() {
             return Ok(store);
@@ -1972,7 +1999,7 @@ impl Worksheet {
         if let Some(Some(index)) = self.data.scalar_rows.get() {
             if self.data.scalar_row.get().is_none()
                 && let Some(range) = index.range(address.row())
-                && range.len() <= 1024 * 1024
+                && range.len() <= MAX_VALIDATED_STORE_HANDOFF_BYTES
             {
                 let part = self.owner.package.get_part(&self.data.part_uri)?;
                 let document = raw::worksheet::scalar::RowIndex::row_document(&part.blob()[range]);

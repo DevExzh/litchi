@@ -17,7 +17,9 @@ use litchi_sheet::{
     Area, At, Cell as Address, Column as ColumnIndex, ColumnAt, Rect, Row as RowIndex, RowAt,
 };
 
-use super::super::super::model::ValidatedWorksheetStore;
+use super::super::super::model::{
+    MAX_VALIDATED_STORE_HANDOFF_BYTES, MAX_VALIDATED_STORE_HANDOFF_CELLS, ValidatedWorksheetStore,
+};
 use super::super::super::{Selector, Visibility, Workbook, Worksheet, WorksheetKind};
 use crate::Style;
 use crate::cell::{Cell, Content};
@@ -82,8 +84,6 @@ const MAX_STYLE_CELL_XFS: usize = 65_430;
 const BORDER_STAGED_COPY_HEADROOM: usize = 3;
 const BORDER_STAGED_NODE_BYTES: usize = 64;
 const MAX_CELL_DEPENDENCY_SCAN: usize = 1_048_576;
-const MAX_VALIDATED_STORE_HANDOFF_CELLS: usize = 4_096;
-const MAX_VALIDATED_STORE_HANDOFF_BYTES: usize = 1_048_576;
 
 /// The post-write readback that verifies one changed worksheet.
 #[derive(Debug)]

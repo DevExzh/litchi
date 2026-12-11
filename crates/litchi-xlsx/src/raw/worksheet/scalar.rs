@@ -227,15 +227,20 @@ pub(crate) fn parse(xml: &[u8]) -> Option<Store> {
 pub(crate) struct RowIndex {
     offsets: Vec<(Row, u32)>,
     end: usize,
+    cells: usize,
 }
 
 impl RowIndex {
     pub(crate) fn build(xml: &[u8]) -> Option<Self> {
         let envelope = Envelope::read(xml)?;
         let mut offsets = Vec::new();
+        let mut cells = 0;
         scan(
             &envelope,
-            |_, _| Some(()),
+            |_, _| {
+                cells += 1;
+                Some(())
+            },
             |row, start| {
                 offsets.try_reserve(1).ok()?;
                 offsets.push((row, u32::try_from(start).ok()?));
@@ -244,8 +249,13 @@ impl RowIndex {
         )?;
         Some(Self {
             offsets,
+            cells,
             end: envelope.start + envelope.rows.len(),
         })
+    }
+
+    pub(crate) fn cells(&self) -> usize {
+        self.cells
     }
 
     pub(crate) fn range(&self, row: Row) -> Option<Range<usize>> {
@@ -284,6 +294,7 @@ impl RowIndex {
         Some(Self {
             offsets,
             end: self.end - removed + added,
+            cells: self.cells,
         })
     }
 
@@ -315,7 +326,7 @@ mod tests {
                 assert_eq!(
                     &xml[index.range(Row::new(19).unwrap()).unwrap()],
                     &rows[rows
-                        .windows(11)
+                        .windows(br#"<row r="20""#.len())
                         .position(|s| s == br#"<row r="20""#)
                         .unwrap()..]
                 );

@@ -434,12 +434,7 @@ impl Xlsx {
         // does, so lookup and staging share a single worksheet parse.
         let promoted = matches!(self.0.owner, super::XlsxOwner::Source(_))
             && self.signature() == super::Signature::Unsigned
-            && target.path().is_some_and(|path| {
-                path.path()
-                    .steps()
-                    .last()
-                    .is_some_and(|step| step.cell_ref().is_some())
-            });
+            && direct_scalar_sheet(&source, &target);
         let resolved = promoted.then(|| self.adopt_workbook(source.clone()));
         let cells = PreparedCells::new(resolved.as_ref().unwrap_or(self), &target, &props, limits)?;
         let mut edit = edit_with_snapshot_limit(&source, limits.max_snapshot_bytes())?;
@@ -599,6 +594,38 @@ fn admit_targets(
         .with_format(FileFormat::Xlsx));
     }
     Ok(targets)
+}
+
+// A declined probe leaves lookup and its errors with the original source.
+fn direct_scalar_sheet(package: &xlsx::Package, target: &TargetArg<'_>) -> bool {
+    let Some(path) = target.path() else {
+        return false;
+    };
+    let [sheet, cell] = path.path().steps() else {
+        return false;
+    };
+    if cell.cell_ref().is_none() {
+        return false;
+    }
+    let candidate = if sheet.name().eq_ignore_ascii_case("sheet") {
+        match sheet.index() {
+            Some(position) => package.sheet(position.get()),
+            None if sheet.predicates().is_empty() => package.sheet(0usize),
+            None => return false,
+        }
+    } else if sheet.predicates().is_empty()
+        && crate::path::vocabulary::WORKBOOK
+            .canonical(sheet.name())
+            .is_none()
+    {
+        package.sheet(sheet.name())
+    } else {
+        return false;
+    };
+    candidate
+        .ok()
+        .flatten()
+        .is_some_and(|sheet| sheet.has_independent_scalar_rows().unwrap_or(false))
 }
 
 fn preflight_direct_range(
