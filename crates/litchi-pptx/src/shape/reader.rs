@@ -2144,15 +2144,14 @@ fn is_diagram(namespace: &ResolveResult<'_>, local_name: &[u8], local: &[u8]) ->
         && matches!(namespace, ResolveResult::Bound(Namespace(value)) if *value == DIAGRAM || *value == STRICT_DIAGRAM)
 }
 
-/// Read one `a:off`/`a:ext` coordinate, or `None` when it is absent or not
-/// an `i64` lexical (`ST_Coordinate`/`ST_PositiveCoordinate`).
+/// Read one `a:off`/`a:ext` coordinate, or `None` when absent or outside the EMU domain.
 fn parse_coordinate(
     element: &BytesStart<'_>,
     name: &[u8],
     decoder: quick_xml::encoding::Decoder,
 ) -> Result<Option<i64>> {
     Ok(unqualified_attribute_value(element, name, decoder)?
-        .and_then(|value| value.parse::<i64>().ok()))
+        .and_then(|value| litchi_drawingml::coordinate::Coordinate::parse_emu(&value).ok()))
 }
 
 /// The attributes of a `p:ext` owner (`CT_Extension`).

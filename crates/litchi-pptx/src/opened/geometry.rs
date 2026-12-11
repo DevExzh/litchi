@@ -780,8 +780,8 @@ fn parse_coordinate(
                 .decoded_and_normalized_value(XmlVersion::Explicit1_0, decoder)
                 .map_err(|_| malformed_geometry_xml())?
                 .into_owned();
-            let parsed = value.parse::<i64>().map_err(|_| {
-                Error::Invalid("opened-presentation geometry coordinate is not an i64".into())
+            let parsed = Coordinate::parse_emu(&value).map_err(|_| {
+                Error::Invalid("invalid opened-presentation geometry coordinate".into())
             })?;
             decoded = Some(parsed);
         }

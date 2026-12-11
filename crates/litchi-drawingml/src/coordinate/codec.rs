@@ -139,6 +139,76 @@ impl Coordinate {
         Self::parse_owned(value.to_owned())
     }
 
+    /// Parse an XML coordinate and project it onto the integer EMU grid.
+    /// Physical measures are rounded to the nearest EMU, with ties to even.
+    ///
+    /// # Errors
+    ///
+    /// Returns a lexical or range error if the measure cannot be represented.
+    pub fn parse_emu(value: &str) -> Result<i64, ParseError> {
+        if value.len() <= MAX_BYTES
+            && let Ok(n) = value.trim_matches(xsd_whitespace).parse::<i64>()
+        {
+            return Self::emu(n).map(|_| n);
+        }
+        Self::parse(value)?.rounded_emu()
+    }
+
+    /// Project this coordinate onto the integer EMU grid, rounding ties to even.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the physical measure exceeds the coordinate domain.
+    pub fn rounded_emu(&self) -> Result<i64, ParseError> {
+        let Repr::Measure {
+            lexical,
+            number_len,
+            unit,
+        } = &self.0
+        else {
+            return self.as_emu().ok_or(ParseError::InvalidNumber);
+        };
+        use litchi_core::unit::{EMUS_PER_CM, EMUS_PER_INCH, EMUS_PER_MM, EMUS_PER_PT};
+        let scale = match unit {
+            Unit::Mm => EMUS_PER_MM,
+            Unit::Cm => EMUS_PER_CM,
+            Unit::Inch => EMUS_PER_INCH,
+            Unit::Pt => EMUS_PER_PT,
+            Unit::Pc | Unit::Pi => 12 * EMUS_PER_PT,
+        };
+        let number = &lexical[..*number_len];
+        let magnitude = number.trim_start_matches('-');
+        let (whole, fraction) = magnitude.split_once('.').unwrap_or((magnitude, ""));
+        // Carry the fractional product from right to left. This also handles
+        // a decimal longer than any machine integer without truncating ties.
+        let mut carry = 0;
+        let mut tenths = 0;
+        let mut tail = false;
+        for digit in fraction.bytes().rev() {
+            let product = i64::from(digit - b'0') * scale + carry;
+            tail |= tenths != 0;
+            tenths = product % 10;
+            carry = product / 10;
+        }
+        let overflow = ParseError::OutOfRange {
+            value: if number.starts_with('-') {
+                i64::MIN
+            } else {
+                i64::MAX
+            },
+        };
+        let emu = whole
+            .parse::<i64>()
+            .ok()
+            .and_then(|n| n.checked_mul(scale))
+            .and_then(|n| n.checked_add(carry))
+            .ok_or(overflow)?;
+        let increment = tenths > 5 || (tenths == 5 && (tail || emu % 2 != 0));
+        let emu = emu.checked_add(i64::from(increment)).ok_or(overflow)?;
+        let signed = if number.starts_with('-') { -emu } else { emu };
+        Self::emu(signed).map(|_| signed)
+    }
+
     fn parse_owned(mut value: String) -> Result<Self, ParseError> {
         if value.is_empty() {
             return Err(ParseError::Empty);

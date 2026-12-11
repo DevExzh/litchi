@@ -128,3 +128,21 @@ fn extents_accept_only_the_exact_integer_lexical_space() {
         assert!(Extent::parse(invalid).is_err(), "accepted {invalid:?}");
     }
 }
+
+#[test]
+fn physical_measure_projection_rounds_exact_decimal_products() {
+    for (s, n) in [
+        ("1mm", 36_000),
+        ("1cm", 360_000),
+        ("1in", 914_400),
+        ("1pt", 12_700),
+        ("1pc", 152_400),
+        ("1pi", 152_400),
+        ("-0.005pt", -64),
+        ("0.015pt", 190),
+        ("0.015000000000000000000000000000000001pt", 191),
+    ] {
+        assert_eq!(Coordinate::parse_emu(s).unwrap(), n, "{s}");
+    }
+    assert!(Coordinate::parse_emu("9999999999999999999999in").is_err());
+}

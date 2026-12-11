@@ -520,18 +520,20 @@ fn required_extent(
 ) -> Result<Extent> {
     let value = unqualified_attribute_value(element, name, decoder)?
         .ok_or_else(|| invalid(format!("DrawingML transform {description} is missing")))?;
-    Extent::parse(&value).map_err(|error| match error {
-        crate::coordinate::ParseError::Limit {
-            kind,
-            observed,
-            maximum,
-        } => Error::Limit {
-            kind,
-            observed,
-            maximum,
-        },
-        _ => invalid(format!("invalid transform {description}")),
-    })
+    Coordinate::parse_emu(&value)
+        .and_then(Extent::emu)
+        .map_err(|error| match error {
+            crate::coordinate::ParseError::Limit {
+                kind,
+                observed,
+                maximum,
+            } => Error::Limit {
+                kind,
+                observed,
+                maximum,
+            },
+            _ => invalid(format!("invalid transform {description}")),
+        })
 }
 
 fn child_order(local: &[u8]) -> Option<u8> {

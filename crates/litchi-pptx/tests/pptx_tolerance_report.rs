@@ -422,11 +422,28 @@ fn malformed_transform_degrades_only_its_shape_and_is_recorded() {
 }
 
 #[test]
-fn non_numeric_transform_coordinate_is_degraded_not_fatal() {
+fn physical_transform_coordinate_keeps_geometry_without_a_defect() {
     let slide = patched_part(SLIDE1, |xml| {
         xml.replace(
             r#"<a:off x="595961" y="2674961"/>"#,
             r#"<a:off x="12pt" y="2674961"/>"#,
+        )
+    });
+    let package = deck_with_slide(slide);
+    let presentation = package.presentation().unwrap();
+    let slides = presentation.slides().unwrap();
+    let scene = slides[0].shapes().unwrap();
+    let shape = scene.iter().find(|shape| shape.id() == Some(7)).unwrap();
+    assert_eq!(shape.bounds().unwrap().x(), 152_400);
+    assert_clean(scene.tolerance_report());
+}
+
+#[test]
+fn unknown_transform_coordinate_unit_is_degraded_not_fatal() {
+    let slide = patched_part(SLIDE1, |xml| {
+        xml.replace(
+            r#"<a:off x="595961" y="2674961"/>"#,
+            r#"<a:off x="12px" y="2674961"/>"#,
         )
     });
     let package = deck_with_slide(slide);

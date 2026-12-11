@@ -95,10 +95,7 @@ fn attribute(key: &str, a: &Attribute) -> Option<Value<'static>> {
         ("margin", Attribute::Insets(sides)) => {
             let mut lengths = Vec::with_capacity(4);
             for side in sides {
-                let length = match side.as_emu() {
-                    Some(emu) => Length::from_emu(i64::from(emu)),
-                    None => Length::parse(&side.to_string()).ok()?,
-                };
+                let length = Length::from_emu(side.as_coordinate().rounded_emu().ok()?);
                 lengths.push(length.to_string());
             }
             let value = if lengths.iter().all(|v| v == &lengths[0]) {

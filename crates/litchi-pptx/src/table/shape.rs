@@ -480,7 +480,7 @@ impl<'a> Table<'a> {
     /// # Errors
     ///
     /// Returns an error for a malformed grid or a column without a
-    /// non-negative integer width.
+    /// nonnegative DrawingML width.
     pub fn grid_columns(self) -> Result<Vec<i64>> {
         let table = self.xml()?;
         match self.context {
@@ -1277,7 +1277,7 @@ impl<'a> Row<'a> {
     /// # Errors
     ///
     /// Returns an error for malformed row XML or a height that is not a
-    /// non-negative integer.
+    /// nonnegative DrawingML coordinate.
     pub fn height(self) -> Result<Option<i64>> {
         let xml = self.xml()?;
         let mut reader = quick_xml::Reader::from_reader(xml);
@@ -1287,21 +1287,9 @@ impl<'a> Row<'a> {
                 .map_err(|_| invalid("malformed table row XML"))?
             {
                 Event::Start(start) | Event::Empty(start) => {
-                    for attribute in start.checked_attributes() {
-                        let attribute =
-                            attribute.map_err(|_| invalid("malformed table row XML"))?;
-                        if attribute.key.as_ref() == b"h" {
-                            return std::str::from_utf8(&attribute.value)
-                                .ok()
-                                .and_then(|value| value.trim().parse::<i64>().ok())
-                                .filter(|value| *value >= 0)
-                                .map(Some)
-                                .ok_or_else(|| {
-                                    invalid("a table row height is not a non-negative integer")
-                                });
-                        }
-                    }
-                    return Ok(None);
+                    return unqualified_attribute_value(&start, b"h", reader.decoder())?
+                        .map(|s| positive_coordinate(&s))
+                        .transpose();
                 },
                 Event::Eof => return Ok(None),
                 _ => {},
@@ -1525,10 +1513,12 @@ impl<'a> Cell<'a> {
                             properties.margins[index] = Some(
                                 std::str::from_utf8(&margin)
                                     .ok()
-                                    .and_then(|value| value.trim().parse::<i64>().ok())
-                                    .ok_or_else(|| {
-                                        invalid("a table cell inset is not an integer")
-                                    })?,
+                                    .and_then(|value| {
+                                        litchi_drawingml::coordinate::Coordinate::parse_emu(value)
+                                            .ok()
+                                    })
+                                    .filter(|n| i32::try_from(*n).is_ok())
+                                    .ok_or_else(|| invalid("invalid table cell inset"))?,
                             );
                         }
                     }
@@ -1659,6 +1649,13 @@ pub struct CellProperties {
     pub anchor: Option<litchi_drawingml::text::Anchor>,
     /// The insets in EMU, in `marL`, `marR`, `marT`, `marB` order.
     pub margins: [Option<i64>; 4],
+}
+
+fn positive_coordinate(value: &str) -> Result<i64> {
+    litchi_drawingml::coordinate::Coordinate::parse_emu(value)
+        .ok()
+        .filter(|n| *n >= 0)
+        .ok_or_else(|| invalid("invalid positive DrawingML coordinate"))
 }
 
 fn parse_rgb(value: &[u8]) -> Result<[u8; 3]> {

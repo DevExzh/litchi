@@ -112,11 +112,45 @@ impl CellInfo {
     }
 }
 
+/// Keep the source byte range for splicing and the decoded EMU value for
+/// comparison. A bad dimension is reported when that axis is requested.
+struct Dimension {
+    span: Range<usize>,
+    value: Option<i64>,
+}
+impl Dimension {
+    fn read(
+        tag: &quick_xml::events::BytesStart<'_>,
+        raw: &[u8],
+        start: usize,
+        name: &[u8],
+    ) -> Result<Option<Self>> {
+        let Some(decoded) =
+            litchi_ooxml_common::xml::unqualified_attribute_value(tag, name, tag.decoder())?
+        else {
+            return Ok(None);
+        };
+        let value = litchi_drawingml::coordinate::Coordinate::parse_emu(&decoded)
+            .ok()
+            .filter(|n| *n >= 0);
+        let relative =
+            attribute_value(raw, name).ok_or_else(|| invalid("missing coordinate value span"))?;
+        Ok(Some(Self {
+            span: start + relative.start..start + relative.end,
+            value,
+        }))
+    }
+    fn emu(&self) -> Result<i64> {
+        self.value
+            .ok_or_else(|| invalid("invalid nonnegative DrawingML table dimension"))
+    }
+}
+
 /// One `a:tr`: its element span, the value span of its `h`, its cells and
 /// the start of its end tag.
 struct RowInfo {
     span: Range<usize>,
-    height: Option<Range<usize>>,
+    height: Option<Dimension>,
     cells: Vec<CellInfo>,
     end: usize,
 }
@@ -127,15 +161,15 @@ struct Grid {
     /// empty, the start of its end tag.
     grid: Option<(Range<usize>, Option<usize>)>,
     /// `(element span, w value span)` of each `a:gridCol`.
-    columns: Vec<(Range<usize>, Option<Range<usize>>)>,
+    columns: Vec<(Range<usize>, Option<Dimension>)>,
     /// The table's direct rows.
     rows: Vec<RowInfo>,
     /// The start of the `a:tbl` end tag, where an appended row goes.
     table_end: Option<usize>,
     /// The frame's `p:xfrm/a:ext` `cx` value span.
-    extent: Option<Range<usize>>,
+    extent: Option<Dimension>,
     /// The frame's `p:xfrm/a:ext` `cy` value span.
-    extent_height: Option<Range<usize>>,
+    extent_height: Option<Dimension>,
     /// The DrawingML prefix the table spells (`a`), empty for a default
     /// namespace.
     prefix: Option<Vec<u8>>,
@@ -425,10 +459,10 @@ fn read_grid_with_fragment_fallback(
                 }
                 match kind {
                     GridNode::Extent => {
-                        grid.extent = attribute_value(&xml[tag.clone()], b"cx")
-                            .map(|value| value.start + tag.start..value.end + tag.start);
-                        grid.extent_height = attribute_value(&xml[tag.clone()], b"cy")
-                            .map(|value| value.start + tag.start..value.end + tag.start);
+                        grid.extent =
+                            Dimension::read(element, &xml[tag.clone()], tag.start, b"cx")?;
+                        grid.extent_height =
+                            Dimension::read(element, &xml[tag.clone()], tag.start, b"cy")?;
                     },
                     GridNode::Grid => {
                         if grid.grid.is_some() {
@@ -437,13 +471,11 @@ fn read_grid_with_fragment_fallback(
                         grid.grid = Some((tag.clone(), None));
                     },
                     GridNode::Column => {
-                        let width = attribute_value(&xml[tag.clone()], b"w")
-                            .map(|value| value.start + tag.start..value.end + tag.start);
+                        let width = Dimension::read(element, &xml[tag.clone()], tag.start, b"w")?;
                         grid.columns.push((tag.start..tag.end, width));
                     },
                     GridNode::Row => {
-                        let height = attribute_value(&xml[tag.clone()], b"h")
-                            .map(|value| value.start + tag.start..value.end + tag.start);
+                        let height = Dimension::read(element, &xml[tag.clone()], tag.start, b"h")?;
                         let empty = matches!(event, Event::Empty(_));
                         grid.rows.push(RowInfo {
                             span: tag.clone(),
@@ -521,30 +553,25 @@ fn span_value(span: u32) -> Option<String> {
     (span > 1).then(|| span.to_string())
 }
 
-/// Every row's height (`a:tr@h`, zero when absent).
-fn row_heights(xml: &[u8], grid: &Grid) -> Result<Vec<i64>> {
+/// Every row's height, with zero for a missing height.
+fn row_heights(grid: &Grid) -> Result<Vec<i64>> {
     grid.rows
         .iter()
-        .map(|row| match &row.height {
-            Some(range) => std::str::from_utf8(&xml[range.clone()])
-                .ok()
-                .and_then(|value| value.trim().parse::<i64>().ok())
-                .filter(|value| *value >= 0)
-                .ok_or_else(|| invalid("a row height is not a non-negative integer")),
-            None => Ok(0),
+        .map(|row| {
+            row.height
+                .as_ref()
+                .map(Dimension::emu)
+                .transpose()
+                .map(Option::unwrap_or_default)
         })
         .collect()
 }
 
-fn parse_width(xml: &[u8], range: &Option<Range<usize>>) -> Result<i64> {
-    let range = range
-        .clone()
-        .ok_or_else(|| invalid("a grid column has no width"))?;
-    std::str::from_utf8(&xml[range])
-        .ok()
-        .and_then(|value| value.trim().parse::<i64>().ok())
-        .filter(|value| *value >= 0)
-        .ok_or_else(|| invalid("a grid column width is not a non-negative integer"))
+fn parse_width(width: &Option<Dimension>) -> Result<i64> {
+    width
+        .as_ref()
+        .ok_or_else(|| invalid("a grid column has no width"))?
+        .emu()
 }
 
 fn escape(text: &str) -> String {
@@ -593,7 +620,7 @@ pub(crate) fn change(
     let widths = grid
         .columns
         .iter()
-        .map(|(_, width)| parse_width(xml, width))
+        .map(|(_, width)| parse_width(width))
         .collect::<Result<Vec<_>>>()?;
     let prefix = String::from_utf8(grid.prefix.clone().unwrap_or_default())
         .map_err(|_| invalid("the DrawingML prefix is not UTF-8"))?;
@@ -639,9 +666,9 @@ pub(crate) fn change(
                 if current != width {
                     let range = column
                         .1
-                        .clone()
+                        .as_ref()
                         .ok_or_else(|| invalid("a grid column has no width"))?;
-                    edits.push((range, width.to_string().into_bytes()));
+                    edits.push((range.span.clone(), width.to_string().into_bytes()));
                 }
             }
             next_widths.copy_from_slice(requested);
@@ -656,7 +683,7 @@ pub(crate) fn change(
             if widths[column] == width {
                 return Ok(None);
             }
-            edits.push((range.clone(), width.to_string().into_bytes()));
+            edits.push((range.span.clone(), width.to_string().into_bytes()));
             next_widths[column] = width;
         },
         Change::Insert {
@@ -823,7 +850,7 @@ pub(crate) fn change(
                     "the position cuts through cells merged across rows",
                 ));
             }
-            let mut heights = row_heights(xml, &grid)?;
+            let mut heights = row_heights(&grid)?;
             let height = match height {
                 Some(height) => height,
                 None => heights.first().copied().unwrap_or(370_840),
@@ -878,14 +905,16 @@ pub(crate) fn change(
                 }
                 0..grid.rows.len()
             };
-            let mut heights = row_heights(xml, &grid)?;
+            let mut heights = row_heights(&grid)?;
             for row in rows {
                 let target = &grid.rows[row];
                 if heights[row] == height && target.height.is_some() {
                     continue;
                 }
                 match &target.height {
-                    Some(range) => edits.push((range.clone(), height.to_string().into_bytes())),
+                    Some(range) => {
+                        edits.push((range.span.clone(), height.to_string().into_bytes()))
+                    },
                     None => {
                         let tag_end = xml[target.span.start..]
                             .iter()
@@ -919,7 +948,7 @@ pub(crate) fn change(
                     "a table keeps at least one row",
                 ));
             }
-            let mut heights = row_heights(xml, &grid)?;
+            let mut heights = row_heights(&grid)?;
             for (column, cell) in removed.cells.iter().enumerate() {
                 if cell.v_merge && !cell.h_merge {
                     // A covered cell: its merge's first cell spans one row
@@ -980,11 +1009,9 @@ pub(crate) fn change(
                 .ok()
                 .filter(|total| *total <= MAX_COLUMN_WIDTH)
                 .ok_or_else(|| invalid("the table height is out of range"))?;
-            let current = std::str::from_utf8(&xml[extent.clone()])
-                .ok()
-                .and_then(|value| value.trim().parse::<i64>().ok());
-            if current != Some(total) {
-                edits.push((extent.clone(), total.to_string().into_bytes()));
+            let current = extent.emu()?;
+            if current != total {
+                edits.push((extent.span.clone(), total.to_string().into_bytes()));
             }
         }
     } else if let Some(extent) = &grid.extent {
@@ -993,11 +1020,9 @@ pub(crate) fn change(
             .ok()
             .filter(|total| *total <= MAX_COLUMN_WIDTH)
             .ok_or_else(|| invalid("the table width is out of range"))?;
-        let current = std::str::from_utf8(&xml[extent.clone()])
-            .ok()
-            .and_then(|value| value.trim().parse::<i64>().ok());
-        if current != Some(total) {
-            edits.push((extent.clone(), total.to_string().into_bytes()));
+        let current = extent.emu()?;
+        if current != total {
+            edits.push((extent.span.clone(), total.to_string().into_bytes()));
         }
     }
     edits.sort_by_key(|(range, _)| (range.start, range.end));
@@ -1025,7 +1050,7 @@ pub(crate) fn widths(
     let grid = read_grid_with_fragment_fallback(xml, table, allow_fragment_fallback)?;
     grid.columns
         .iter()
-        .map(|(_, width)| parse_width(xml, width))
+        .map(|(_, width)| parse_width(width))
         .collect()
 }
 
@@ -1043,6 +1068,24 @@ mod tests {
         assert!(output.contains(extension));
         assert!(output.contains(r#"cx="500" cy="50""#));
         assert!(apply(&xml, Change::Widths(&[1, 2, 3, 4])).is_err());
+    }
+
+    #[test]
+    fn physical_grid_dimensions_read_and_edit_in_emu() {
+        let xml = FRAME
+            .replace(r#"w="100""#, r#"w="1in""#)
+            .replace(r#"h="50""#, r#"h="48pt""#);
+        let table = crate::table::Table::from_graphic_frame(xml.as_bytes()).unwrap();
+        assert_eq!(table.grid_columns().unwrap(), [914_400, 914_400]);
+        assert_eq!(table.rows().unwrap()[0].height().unwrap(), Some(609_600));
+        let wide = apply(&xml, Change::Widths(&[360_000, 914_400])).unwrap();
+        assert!(wide.contains(r#"w="1in""#));
+        assert!(wide.contains(r#"cx="1274400""#));
+        assert!(
+            apply(&wide, Change::UniformRowHeight(381_000))
+                .unwrap()
+                .contains(r#"cy="381000""#)
+        );
     }
 
     const FRAME: &str = concat!(

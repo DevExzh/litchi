@@ -1965,8 +1965,8 @@ impl<'a> TreeProps<'a> {
         let offset = transform.offset();
         let extent = transform.extent();
         [
-            offset.and_then(|offset| offset.x().as_emu()),
-            offset.and_then(|offset| offset.y().as_emu()),
+            offset.and_then(|offset| offset.x().rounded_emu().ok()),
+            offset.and_then(|offset| offset.y().rounded_emu().ok()),
             extent.map(|extent| extent.width().as_emu()),
             extent.map(|extent| extent.height().as_emu()),
         ]
@@ -2255,8 +2255,8 @@ fn child_space(group: &Handle) -> Option<GroupSpace> {
             let offset = transform.offset()?;
             let extent = transform.extent()?;
             [
-                offset.x().as_emu()?,
-                offset.y().as_emu()?,
+                offset.x().rounded_emu().ok()?,
+                offset.y().rounded_emu().ok()?,
                 extent.width().as_emu(),
                 extent.height().as_emu(),
             ]
@@ -2265,8 +2265,8 @@ fn child_space(group: &Handle) -> Option<GroupSpace> {
     Some(GroupSpace::of_group(
         own,
         [
-            child_offset.x().as_emu()?,
-            child_offset.y().as_emu()?,
+            child_offset.x().rounded_emu().ok()?,
+            child_offset.y().rounded_emu().ok()?,
             child_extent.width().as_emu(),
             child_extent.height().as_emu(),
         ],
