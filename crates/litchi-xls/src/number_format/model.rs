@@ -326,6 +326,8 @@ pub struct Formatting {
     pub(super) differential_formats: Vec<crate::differential_format::DifferentialFormat>,
     pub(super) xf_extensions: Vec<crate::xf_ext::XfExt>,
     pub(super) format_by_id: HashMap<u16, usize>,
+    /// Date classification of each cell XF reference after applying read repairs.
+    pub(super) date_time_by_xf: Vec<bool>,
 }
 
 impl Formatting {
@@ -396,6 +398,19 @@ impl Formatting {
         Some(EffectiveExtendedFormat { direct, parent })
     }
 
+    pub(crate) fn is_date_time_xf(&self, index: u16) -> bool {
+        self.date_time_by_xf
+            .get(usize::from(index))
+            .copied()
+            .unwrap_or_else(|| self.classify_date_time_xf(index))
+    }
+
+    pub(super) fn classify_date_time_xf(&self, index: u16) -> bool {
+        self.cell_format(index)
+            .is_some_and(|xf| self.is_date_time_format(xf.number_format_id()))
+    }
+
+    #[must_use]
     pub fn is_date_time_format(&self, id: u16) -> bool {
         self.number_format(id)
             .map_or_else(|| is_builtin_date_time(id), NumberFormat::is_date_time)

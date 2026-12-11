@@ -964,10 +964,8 @@ impl Worksheet {
 
     #[must_use]
     pub fn is_date_time_formatted(&self, row: u32, col: u32) -> bool {
-        self.format_for_cell(row, col).is_some_and(|format| {
-            self.formatting
-                .is_date_time_format(format.number_format_id())
-        })
+        self.get_cell(row, col)
+            .is_some_and(|cell| self.formatting.is_date_time_xf(cell.xf_index()))
     }
 }
 
