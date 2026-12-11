@@ -724,3 +724,241 @@ fn a_dual_format_presentation_promotes_shape_text_on_both_owners() {
         assert_eq!(file.to_bytes().unwrap(), source);
     });
 }
+
+#[test]
+fn slide_dimensions_reopen_without_moving_shapes_or_changing_the_other_axis() {
+    let bytes = fixture();
+    each_owner(&bytes, |file| {
+        let original_height = length(&file, "/", "slideHeight");
+        let original_x = length(&file, FIRST, "x");
+        let wider = file
+            .set(
+                "/",
+                props! { litchi_ops::Key::wire("slideWidth") => "12in" },
+            )
+            .unwrap();
+        let reopened = eager(&wider.to_bytes().unwrap());
+        assert_eq!(length(&reopened, "/", "slideWidth"), 12 * 914_400);
+        assert_eq!(length(&reopened, "/", "slideHeight"), original_height);
+        assert_eq!(length(&reopened, FIRST, "x"), original_x);
+        let resized = reopened
+            .set(
+                "/",
+                props! {
+                    litchi_ops::Key::wire("slideWidth") => "11in",
+                    litchi_ops::Key::wire("slideHeight") => "8in",
+                },
+            )
+            .unwrap();
+        let resized_bytes = resized.to_bytes().unwrap();
+        let package = litchi_ppt::Package::from_bytes(&resized_bytes).unwrap();
+        let atom = package
+            .presentation()
+            .unwrap()
+            .document_atom()
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            atom.slide_size,
+            litchi_ppt::DocumentDimensions::new(11 * 576, 8 * 576).unwrap()
+        );
+        assert_eq!(atom.slide_size_type, litchi_ppt::SlideSizeType::Custom);
+        let unchanged = resized
+            .set(
+                "/",
+                props! { litchi_ops::Key::wire("slideHeight") => "8in" },
+            )
+            .unwrap();
+        assert_eq!(unchanged.to_bytes().unwrap(), resized_bytes);
+        let err = file
+            .set(
+                "/",
+                props! {
+                    litchi_ops::Key::wire("slideWidth") => "11in",
+                    litchi_ops::Key::wire("slideHeight") => "57in",
+                },
+            )
+            .unwrap_err();
+        assert_eq!(err.code(), Code::InvalidValue);
+        assert_eq!(file.to_bytes().unwrap(), bytes);
+    });
+}
+
+#[test]
+fn mirror_flags_compose_with_text_and_preserve_the_unassigned_axis() {
+    let source = eager(&fixture());
+    let commit = source.edit(|edit| {
+        edit.set(FIRST, props! { litchi_ops::Key::wire("flipH") => true, litchi_ops::Key::wire("text") => "mirrored" })?;
+        edit.set(FIRST, props! { litchi_ops::Key::wire("flipV") => true })?;
+        edit.set(FIRST, props! { litchi_ops::Key::wire("flipH") => false })
+    }).unwrap();
+    let reopened = eager(&commit.file().to_bytes().unwrap());
+    assert_eq!(property(&reopened, FIRST, "flipV").as_deref(), Some("true"));
+    assert_eq!(property(&reopened, FIRST, "flipH"), None);
+    assert_eq!(property(&source, FIRST, "flipV"), None);
+    assert_eq!(text(&reopened, FIRST), "mirrored");
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(&reopened)
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        source.to_bytes().unwrap()
+    );
+    let result = source.set(
+        FIRST,
+        props! {
+            litchi_ops::Key::wire("flipV") => true,
+            litchi_ops::Key::wire("flipH") => "sideways",
+        },
+    );
+    assert_eq!(result.unwrap_err().code(), Code::InvalidValue);
+    assert_eq!(property(&source, FIRST, "flipV"), None);
+}
+
+#[test]
+fn a_mirrored_picture_keeps_its_frame_and_ignores_repeated_assignments() {
+    let input = include_bytes!("../../../test-data/ole/ppt/ppt_with_png.ppt");
+    let picture = "/slide[1]/picture[1]";
+    each_owner(input, |source| {
+        let x = length(&source, picture, "x");
+        let value = property(&source, picture, "flipH").is_none();
+        let set = source
+            .set(picture, props! { litchi_ops::Key::wire("flipH") => value })
+            .unwrap();
+        let bytes = set.to_bytes().unwrap();
+        let reopened = eager(&bytes);
+        assert_eq!(property(&reopened, picture, "flipH").is_some(), value);
+        assert_eq!(length(&reopened, picture, "x"), x);
+        assert_eq!(
+            reopened
+                .set(picture, props! { litchi_ops::Key::wire("flipH") => value })
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+    });
+}
+
+#[test]
+fn mirroring_an_embedded_object_frame_is_refused_before_publication() {
+    let input = include_bytes!("../../../test-data/ole/ppt/graph-freeform.ppt");
+    let file = eager(input);
+    let picture = "/slide[1]/picture[1]";
+    assert_eq!(
+        property(&file, picture, "frameKind").as_deref(),
+        Some("OleObject")
+    );
+    let new_value = property(&file, picture, "flipH").is_none();
+    let error = file
+        .set(
+            picture,
+            props! { litchi_ops::Key::wire("flipH") => new_value },
+        )
+        .unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedCapability);
+    assert_eq!(file.to_bytes().unwrap(), input);
+}
+
+#[test]
+fn horizontal_title_placeholder_mirrors_are_refused_and_vertical_mirrors_reopen() {
+    let bytes = include_bytes!("../../../test-data/ole/ppt/SampleShow.ppt");
+    let native = litchi_ppt::Package::from_bytes(bytes).unwrap();
+    let mut edit = native.edit().unwrap();
+    let target = litchi_ppt::text_edit::Target::new(
+        litchi_core::Position::new(0),
+        litchi_core::Position::new(0),
+    );
+    edit.set_shape_flip(target, Some(false), None).unwrap();
+    assert!(edit.set_shape_flip(target, Some(true), Some(true)).is_err());
+    assert_eq!(
+        edit.commit().unwrap().into_package().to_bytes().unwrap(),
+        bytes
+    );
+    let title = "/slide[1]/placeholder[1]";
+    each_owner(bytes, |file| {
+        for path in [title, "/slide[1]/shape[1]", "/slide[1]/placeholder[2]"] {
+            assert_eq!(
+                file.set(path, props! { litchi_ops::Key::wire("flipH") => true })
+                    .unwrap_err()
+                    .code(),
+                Code::UnsupportedProperty
+            );
+        }
+        let rotated = file
+            .set(title, props! { litchi_ops::Key::wire("flipV") => true })
+            .unwrap();
+        assert_eq!(
+            property(&eager(&rotated.to_bytes().unwrap()), title, "flipV").as_deref(),
+            Some("true")
+        );
+    });
+}
+
+#[cfg(all(feature = "conversion", feature = "pptx"))]
+#[test]
+fn a_converted_graph_frame_keeps_its_sibling_textbox_editable() {
+    use litchi_ppt::embedded::object::{ExternalObject, ObjectSubtype};
+
+    // Place the real Graph storage and its embedded preview beside a single textbox.
+    let source = litchi_ppt::Package::from_bytes(include_bytes!(
+        "../../../test-data/poi/test-data/slideshow/42520.ppt"
+    ))
+    .unwrap();
+    let presentation = source.presentation().unwrap();
+    let objects = presentation.ole_objects().unwrap().unwrap();
+    let graph = objects
+        .objects
+        .iter()
+        .find(|obj| matches!(obj, ExternalObject::Object(d) if d.object.subtype == ObjectSubtype::Graph))
+        .unwrap();
+    let payload = presentation
+        .ole_storage(graph.persist_id())
+        .unwrap()
+        .unwrap()
+        .decompressed_bytes(presentation.source_limits().max_entry_bytes())
+        .unwrap();
+    let mut builder = Builder::new();
+    let slide = builder.add_slide().unwrap();
+    builder
+        .add_textbox(slide, 10, 10, 100, 20, "Sibling")
+        .unwrap();
+    builder
+        .add_ole_object(
+            slide,
+            10,
+            40,
+            100,
+            80,
+            payload,
+            ObjectSubtype::Graph,
+            "MSGraph.Chart.8",
+            "Microsoft Graph Chart",
+        )
+        .unwrap();
+
+    let input = builder.build().unwrap().to_bytes().unwrap();
+    let converted = eager(&input)
+        .convert_to(litchi_core::FileFormat::Pptx)
+        .unwrap();
+    let file = litchi_ops::open_bytes(converted.output).unwrap();
+    assert_eq!(text(&file, FIRST), "Sibling");
+    let moved = file
+        .set(FIRST, props! { litchi_ops::Key::wire("x") => "70pt" })
+        .unwrap();
+    let filled = moved
+        .set(FIRST, props! { litchi_ops::Key::wire("fill") => "#804040" })
+        .unwrap();
+    let bytes = filled.to_bytes().unwrap();
+    let reread = eager(&bytes);
+    assert_eq!(length(&reread, FIRST, "x"), 70 * 12_700);
+    assert_eq!(property(&reread, FIRST, "fill").as_deref(), Some("#804040"));
+    let pkg = litchi_pptx::Package::from_bytes(&bytes).unwrap();
+    let deck = pkg.presentation().unwrap();
+    let slides = deck.slides().unwrap();
+    let xml = std::str::from_utf8(slides[0].part().part().blob()).unwrap();
+    assert!(xml.contains("MSGraph.Chart.8") && xml.contains("<a:blip r:embed="));
+}

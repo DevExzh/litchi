@@ -337,7 +337,7 @@ fn checked_picture_segment(
     Ok(())
 }
 pub(super) fn decrypt_powerpoint_document(
-    document: &mut Vec<u8>,
+    document: &mut crate::records::DocumentStream,
     current_user_data: Option<&[u8]>,
     password: Option<&str>,
     limits: SourceLimits,
@@ -549,7 +549,7 @@ pub(super) fn decrypt_powerpoint_document(
         office_rc4::apply(&crypto, persist_id, &mut decrypted[start..end])
             .map_err(map_crypto_error)?;
     }
-    *document = decrypted;
+    *document = decrypted.into();
 
     let mut live_offsets = Vec::new();
     live_offsets
@@ -889,7 +889,10 @@ mod tests {
             litchi_cfb::OleFileLimits::default(),
         )
         .unwrap();
-        let mut document = encrypted_ole.open_stream(&["PowerPoint Document"]).unwrap();
+        let mut document = encrypted_ole
+            .open_stream(&["PowerPoint Document"])
+            .unwrap()
+            .into();
         let current_user = encrypted_ole.open_stream(&["Current User"]).unwrap();
         let state = decrypt_powerpoint_document(
             &mut document,

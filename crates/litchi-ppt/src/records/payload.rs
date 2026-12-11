@@ -10,6 +10,35 @@ use std::fmt;
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
+/// The document stream backing every shared record. Offsets are always
+/// relative to the start of the logical stream.
+pub(crate) enum DocumentStream {
+    Owned(Vec<u8>),
+    Contiguous(litchi_cfb::ContiguousStream),
+}
+
+impl DocumentStream {
+    pub(crate) fn as_slice(&self) -> &[u8] {
+        match self {
+            Self::Owned(bytes) => bytes,
+            Self::Contiguous(bytes) => bytes.as_ref(),
+        }
+    }
+}
+
+impl From<Vec<u8>> for DocumentStream {
+    fn from(bytes: Vec<u8>) -> Self {
+        Self::Owned(bytes)
+    }
+}
+
+impl Deref for DocumentStream {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        self.as_slice()
+    }
+}
+
 /// The payload bytes of one PPT record.
 ///
 /// Records parsed from a shared stream buffer borrow their bytes from it; every
@@ -29,7 +58,7 @@ enum Storage {
     /// A `start..end` span of a shared stream buffer.
     Shared {
         /// The stream the span indexes.
-        buffer: Arc<Vec<u8>>,
+        buffer: Arc<DocumentStream>,
         /// Inclusive span start within `buffer`.
         start: usize,
         /// Exclusive span end within `buffer`.
@@ -56,6 +85,14 @@ impl RecordPayload {
         match &self.storage {
             Storage::Owned(bytes) => bytes.as_slice(),
             Storage::Shared { buffer, start, end } => buffer.get(*start..*end).unwrap_or(&[][..]),
+        }
+    }
+
+    /// Stream offset of a payload parsed from the presentation's shared buffer.
+    pub(crate) fn stream_start(&self) -> Option<usize> {
+        match self.storage {
+            Storage::Shared { start, .. } => Some(start),
+            Storage::Owned(_) => None,
         }
     }
 
@@ -99,7 +136,7 @@ impl RecordPayload {
     ///
     /// The span is validated by the record parser before this is called; a span
     /// outside `buffer` reads as empty rather than panicking.
-    pub(crate) fn shared(buffer: &Arc<Vec<u8>>, start: usize, end: usize) -> Self {
+    pub(crate) fn shared(buffer: &Arc<DocumentStream>, start: usize, end: usize) -> Self {
         Self {
             storage: Storage::Shared {
                 buffer: Arc::clone(buffer),
@@ -240,7 +277,7 @@ mod tests {
 
     #[test]
     fn shared_and_owned_payloads_are_value_identical() {
-        let buffer = Arc::new(vec![1u8, 2, 3, 4, 5]);
+        let buffer = Arc::new(super::DocumentStream::Owned(vec![1u8, 2, 3, 4, 5]));
         let shared = RecordPayload::shared(&buffer, 1, 4);
         let owned = RecordPayload::from(vec![2u8, 3, 4]);
         assert_eq!(shared, owned);
@@ -252,7 +289,7 @@ mod tests {
 
     #[test]
     fn to_mut_copies_a_shared_span_before_editing() {
-        let buffer = Arc::new(vec![1u8, 2, 3]);
+        let buffer = Arc::new(super::DocumentStream::Owned(vec![1u8, 2, 3]));
         let mut payload = RecordPayload::shared(&buffer, 0, 3);
         payload.to_mut().push(4);
         assert_eq!(payload.as_slice(), &[1, 2, 3, 4]);
@@ -261,7 +298,7 @@ mod tests {
 
     #[test]
     fn an_out_of_range_span_reads_as_empty() {
-        let buffer = Arc::new(vec![1u8, 2, 3]);
+        let buffer = Arc::new(super::DocumentStream::Owned(vec![1u8, 2, 3]));
         let payload = RecordPayload::shared(&buffer, 2, 9);
         assert!(payload.is_empty());
     }
@@ -277,7 +314,7 @@ mod tests {
     fn into_vec_reuses_an_owned_buffer() {
         let payload = RecordPayload::from(vec![7u8; 4]);
         assert_eq!(payload.into_vec(), vec![7u8; 4]);
-        let buffer = Arc::new(vec![9u8; 4]);
+        let buffer = Arc::new(super::DocumentStream::Owned(vec![9u8; 4]));
         assert_eq!(RecordPayload::shared(&buffer, 1, 3).into_vec(), vec![9, 9]);
     }
 }

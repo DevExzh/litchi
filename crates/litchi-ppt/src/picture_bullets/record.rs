@@ -1701,7 +1701,10 @@ impl crate::Presentation {
         mut limits: PictureBulletLimits,
     ) -> Result<Option<PictureBulletCollection>> {
         limits.records = limits.records.constrained_by(self.inner.source_limits);
-        PictureBulletCollection::parse_from_with_limits(&self.live_document_record()?, limits)
+        PictureBulletCollection::parse_from_with_limits(
+            self.live_document_record()?.as_ref(),
+            limits,
+        )
     }
 }
 

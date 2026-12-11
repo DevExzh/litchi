@@ -486,10 +486,10 @@ pub const FLIP: PropKey<Text> = PropKey::new("flip");
 /// `flipBoth` (bool): picture, shape in ods, xls, xlsb, xlsx.
 pub const FLIP_BOTH: PropKey<bool> = PropKey::new("flipBoth");
 
-/// `flipH` (bool): audio, chart, connector, group, media, ole, picture, placeholder, shape, video in ods, pptx, xls, xlsb, xlsx.
+/// `flipH` (bool): audio, chart, connector, group, media, ole, picture, placeholder, shape, video in ods, ppt, pptx, xls, xlsb, xlsx.
 pub const FLIP_H: PropKey<bool> = PropKey::new("flipH");
 
-/// `flipV` (bool): audio, chart, connector, group, media, ole, picture, placeholder, shape, video in ods, pptx, xls, xlsb, xlsx.
+/// `flipV` (bool): audio, chart, connector, group, media, ole, picture, placeholder, shape, video in ods, ppt, pptx, xls, xlsb, xlsx.
 pub const FLIP_V: PropKey<bool> = PropKey::new("flipV");
 
 /// `floating` (bool, read only): picture, shape in doc, docx.
@@ -1212,13 +1212,13 @@ pub const SIZE: PropKey<Length> = PropKey::new("size");
 /// `slideCount` (int, read only): presentation, section in keynote, odp, ppt, pptx.
 pub const SLIDE_COUNT: PropKey<i64> = PropKey::new("slideCount");
 
-/// `slideHeight` (length, read only): presentation in pptx.
+/// `slideHeight` (length): presentation in ppt, pptx.
 pub const SLIDE_HEIGHT: PropKey<Length> = PropKey::new("slideHeight");
 
 /// `slideNumber` (int, read only): slide in odp, ppt.
 pub const SLIDE_NUMBER: PropKey<i64> = PropKey::new("slideNumber");
 
-/// `slideWidth` (length, read only): presentation in pptx.
+/// `slideWidth` (length): presentation in ppt, pptx.
 pub const SLIDE_WIDTH: PropKey<Length> = PropKey::new("slideWidth");
 
 /// `slot` (int, read only): footer, header in pages.
@@ -5272,11 +5272,11 @@ pub mod picture {
     pub const FLIP_BOTH: PropKey<bool> = PropKey::new("flipBoth");
 
     /// `flipH` (bool), scoped to the `picture` element.
-    /// Declared by ods, pptx, xls, xlsb, xlsx.
+    /// Declared by ods, ppt, pptx, xls, xlsb, xlsx.
     pub const FLIP_H: PropKey<bool> = PropKey::new("flipH");
 
     /// `flipV` (bool), scoped to the `picture` element.
-    /// Declared by ods, pptx, xls, xlsb, xlsx.
+    /// Declared by ods, ppt, pptx, xls, xlsb, xlsx.
     pub const FLIP_V: PropKey<bool> = PropKey::new("flipV");
 
     /// `floating` (bool, read only), scoped to the `picture` element.
@@ -5474,11 +5474,11 @@ pub mod placeholder {
     pub const FILL: PropKey<Text> = PropKey::new("fill");
 
     /// `flipH` (bool, read only), scoped to the `placeholder` element.
-    /// Declared by pptx.
+    /// Declared by ppt, pptx.
     pub const FLIP_H: PropKey<bool> = PropKey::new("flipH");
 
-    /// `flipV` (bool, read only), scoped to the `placeholder` element.
-    /// Declared by pptx.
+    /// `flipV` (bool), scoped to the `placeholder` element.
+    /// Declared by ppt, pptx.
     pub const FLIP_V: PropKey<bool> = PropKey::new("flipV");
 
     /// `font` (string), scoped to the `placeholder` element.
@@ -5670,16 +5670,16 @@ pub mod presentation {
     /// Declared by keynote, odp, ppt.
     pub const SLIDE_COUNT: PropKey<i64> = PropKey::new("slideCount");
 
-    /// `slideHeight` (length, read only), scoped to the `presentation` element.
-    /// Declared by pptx.
+    /// `slideHeight` (length), scoped to the `presentation` element.
+    /// Declared by ppt, pptx.
     pub const SLIDE_HEIGHT: PropKey<Length> = PropKey::new("slideHeight");
 
     /// `slideSize` (enum, read only), scoped to the `presentation` element.
     /// Declared by pptx.
     pub const SLIDE_SIZE: PropKey<tokens::presentation::SlideSize> = PropKey::new("slideSize");
 
-    /// `slideWidth` (length, read only), scoped to the `presentation` element.
-    /// Declared by pptx.
+    /// `slideWidth` (length), scoped to the `presentation` element.
+    /// Declared by ppt, pptx.
     pub const SLIDE_WIDTH: PropKey<Length> = PropKey::new("slideWidth");
 
     /// `subject` (string), scoped to the `presentation` element.
@@ -6849,11 +6849,11 @@ pub mod shape {
     pub const FLIP_BOTH: PropKey<bool> = PropKey::new("flipBoth");
 
     /// `flipH` (bool), scoped to the `shape` element.
-    /// Declared by ods, pptx, xls, xlsb, xlsx.
+    /// Declared by ods, ppt, pptx, xls, xlsb, xlsx.
     pub const FLIP_H: PropKey<bool> = PropKey::new("flipH");
 
     /// `flipV` (bool), scoped to the `shape` element.
-    /// Declared by ods, pptx, xls, xlsb, xlsx.
+    /// Declared by ods, ppt, pptx, xls, xlsb, xlsx.
     pub const FLIP_V: PropKey<bool> = PropKey::new("flipV");
 
     /// `floating` (bool, read only), scoped to the `shape` element.

@@ -20,6 +20,7 @@
 | CFB streams, storages, and property sets | ✅ | ✅ | ✅ |
 | PowerPoint document stream and persist mapping | ✅ | ✅ | ✅ |
 | Slide list, ordering, IDs, and visibility | ✅ | ✅ | ✅ |
+| Slide canvas dimensions | ✅ | ✅ | ✅ |
 | Main masters and master text styles | ✅ | ✅ | ✅ |
 | Title, notes, and handout master records | 🟡 | ✅ | 🟡 |
 | Presentation metadata and summary information | ✅ | ✅ | ✅ |
@@ -36,6 +37,7 @@
 | Text extensions and outline metadata | ✅ | ✅ | ✅ |
 | Picture bullets | ✅ | ✅ | ✅ |
 | OfficeArt shapes and groups | ✅ | ✅ | ✅ |
+| Horizontal and vertical mirroring of top-level shapes and pictures | ✅ | ✅ | ✅ |
 | Shape-scoped OfficeArtClientData | 🟡 | ✅ | ✅ |
 | Placeholders and inherited layout hints | ✅ | ✅ | ✅ |
 | Pictures and BLIP resources | ✅ | ✅ | ✅ |

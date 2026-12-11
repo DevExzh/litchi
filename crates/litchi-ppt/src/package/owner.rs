@@ -209,8 +209,14 @@ impl Package {
     /// second container parse or a byte copy.
     pub fn from_ole_file(ole: OleFile<Cursor<Vec<u8>>>, options: OpenOptions<'_>) -> Result<Self> {
         let mut reader = crate::raw::Reader::from_ole_file_with_options(ole, options)?;
-        let presentation = reader.presentation_with_options(options)?;
+        if options.defer_pictures
+            && Presentation::has_plain_root_edit(reader.ole_file(), options.source_limits_value())
+        {
+            return Self::from_sealed_reader(reader, options);
+        }
+        let parsed = Presentation::read_owned_ole(reader.ole_file(), options)?;
         let shared = seal_ole_file(reader.into_ole_file())?;
+        let presentation = parsed.seal(&shared);
         Ok(Self::from_parts(shared, presentation, options))
     }
 
@@ -224,7 +230,12 @@ impl Package {
         options: OpenOptions<'_>,
     ) -> Result<std::result::Result<Self, OleFile<Cursor<Vec<u8>>>>> {
         let mut reader = crate::raw::Reader::from_ole_file_with_options(ole, options)?;
-        let presentation = match reader.presentation_with_options(options) {
+        if options.defer_pictures
+            && Presentation::has_plain_root_edit(reader.ole_file(), options.source_limits_value())
+        {
+            return Self::from_sealed_reader(reader, options).map(Ok);
+        }
+        let parsed = match Presentation::read_owned_ole(reader.ole_file(), options) {
             Ok(presentation) => presentation,
             Err(Error::PasswordRequired) => return Ok(Err(reader.into_ole_file())),
             #[cfg(not(feature = "encryption"))]
@@ -234,6 +245,7 @@ impl Package {
             Err(error) => return Err(error),
         };
         let shared = seal_ole_file(reader.into_ole_file())?;
+        let presentation = parsed.seal(&shared);
         Ok(Ok(Self::from_parts(shared, presentation, options)))
     }
 
@@ -285,8 +297,27 @@ impl Package {
 
     fn from_owned_bytes(bytes: Vec<u8>, options: OpenOptions<'_>) -> Result<Self> {
         let mut reader = crate::raw::Reader::from_reader_with_options(Cursor::new(bytes), options)?;
-        let presentation = reader.presentation_with_options(options)?;
+        if options.defer_pictures
+            && Presentation::has_plain_root_edit(reader.ole_file(), options.source_limits_value())
+        {
+            return Self::from_sealed_reader(reader, options);
+        }
+        let parsed = Presentation::read_owned_ole(reader.ole_file(), options)?;
         let shared = seal_ole_file(reader.into_ole_file())?;
+        let presentation = parsed.seal(&shared);
+        Ok(Self::from_parts(shared, presentation, options))
+    }
+
+    fn from_sealed_reader(
+        reader: crate::raw::Reader<Cursor<Vec<u8>>>,
+        options: OpenOptions<'_>,
+    ) -> Result<Self> {
+        let shared = seal_ole_file(reader.into_ole_file())?;
+        let presentation = Presentation::from_shared_with_options(
+            Arc::clone(&shared),
+            options,
+            options.source_limits_value(),
+        )?;
         Ok(Self::from_parts(shared, presentation, options))
     }
 

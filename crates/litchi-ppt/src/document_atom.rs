@@ -91,6 +91,19 @@ impl DocumentDimensions {
         Ok(dimensions)
     }
 
+    /// The dimensions of the document's unique, complete slide-size owner.
+    pub(crate) fn from_document(document: &Record) -> Option<Self> {
+        let mut atoms = document
+            .children
+            .iter()
+            .filter(|r| r.record_type == RecordType::DocumentAtom);
+        let atom = atoms.next()?;
+        if atoms.next().is_some() || !DocumentAtom::valid_header(atom) {
+            return None;
+        }
+        Self::new(read_i32(&atom.data, 0), read_i32(&atom.data, 4)).ok()
+    }
+
     fn validate(self) -> Result<()> {
         for dimension in [self.width, self.height] {
             if !(MIN_MASTER_DIMENSION..=MAX_MASTER_DIMENSION).contains(&dimension) {
@@ -171,12 +184,7 @@ impl DocumentAtom {
     /// Returns an error if the record header is malformed, the payload has the
     /// wrong size, or any field violates its MS-PPT constraints.
     pub fn parse(record: &Record) -> Result<Self> {
-        if record.version != DOCUMENT_ATOM_VERSION
-            || record.instance != 0
-            || record.record_type_raw != RecordType::DocumentAtom.as_u16()
-            || record.data.len() != DOCUMENT_ATOM_PAYLOAD_LEN
-            || record.data_length != DOCUMENT_ATOM_PAYLOAD_LEN as u32
-        {
+        if !Self::valid_header(record) {
             return corrupted("DocumentAtom has an invalid record header or size");
         }
         let data = &record.data;
@@ -243,6 +251,14 @@ impl DocumentAtom {
         bytes[46] = u8::from(self.right_to_left);
         bytes[47] = u8::from(self.show_comments);
         Ok(bytes)
+    }
+
+    fn valid_header(record: &Record) -> bool {
+        record.version == DOCUMENT_ATOM_VERSION
+            && record.instance == 0
+            && record.record_type_raw == RecordType::DocumentAtom.as_u16()
+            && record.data.len() == DOCUMENT_ATOM_PAYLOAD_LEN
+            && record.data_length == DOCUMENT_ATOM_PAYLOAD_LEN as u32
     }
 
     fn validate(&self) -> Result<()> {
