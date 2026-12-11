@@ -14,6 +14,11 @@ impl<'a> Reader<'a, '_, '_> {
             .and_then(|name| self.styles.node(n, "graphic", name))
             .and_then(|s| child(s, STYLENS, "graphic-properties"));
         let attr = |name| style.and_then(|s| s.attribute((STYLENS, name)));
+        if matches!(attr("wrap"), Some("left" | "right" | "dynamic"))
+            && n.attribute((TEXTNS, "anchor-type")) != Some("as-char")
+        {
+            self.loss(Category::Shapes)?;
+        }
         let floating = match n.attribute((TEXTNS, "anchor-type")) {
             Some("as-char") => None,
             anchor => Some(Floating {

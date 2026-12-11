@@ -75,3 +75,15 @@ fn doc_bookmarks_outside_main_paragraphs_have_a_finding() {
         );
     }
 }
+#[test]
+fn one_sided_wrap_is_reported() {
+    for side in ["left", "right"] {
+        let styles = format!(
+            r#"<o:automatic-styles><s:style s:name="G" s:family="graphic"><s:graphic-properties s:wrap="{side}"/></s:style></o:automatic-styles>"#
+        );
+        let input = image(&styles, r#"t:anchor-type="paragraph" d:style-name="G""#, "");
+        for target in [F::Doc, F::Docx] {
+            loss(&input, target, Category::Shapes);
+        }
+    }
+}
