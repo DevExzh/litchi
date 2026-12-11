@@ -554,14 +554,26 @@ fn sections_read_and_set_page_setup() {
     let high = reopen(
         &set.set(
             "/section[1]",
-            props! { litchi_ops::Key::wire("pageStart") => 40000 },
+            props! { litchi_ops::Key::wire("pageStart") => 32766 },
         )
         .unwrap(),
     );
     assert_eq!(
         prop(&high, "/section[1]", "pageStart").as_deref(),
-        Some("40000")
+        Some("32766")
     );
+    for rejected in [32_767, 70_000, 2_147_483_646] {
+        assert_eq!(
+            code(set.set(
+                "/section[1]",
+                props! {
+                    litchi_ops::Key::wire("pageStart") => rejected,
+                    litchi_ops::Key::wire("rtlGutter") => false,
+                }
+            )),
+            Code::InvalidValue
+        );
+    }
     let cleared = reopen(
         &high
             .set(

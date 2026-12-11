@@ -185,7 +185,7 @@ fn apply_sections(
     for (index, section) in sections.iter().enumerate() {
         let mut values = section_values(section);
         if let Some(start) = section.page_number_start {
-            if start <= 2_147_483_646 {
+            if start <= SectionValue::MAX_PAGE_START {
                 values.push(SectionValue::PageNumberStart(Some(start)));
             } else {
                 recorder.dropped(

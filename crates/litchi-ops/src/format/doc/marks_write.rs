@@ -275,9 +275,9 @@ fn section_values(props: &Props<'_>) -> Result<Vec<SectionValue>> {
                     Some(
                         u32::try_from(int(value, key)?)
                             .ok()
-                            .filter(|&n| n <= 2_147_483_646)
+                            .filter(|&n| n <= SectionValue::MAX_PAGE_START)
                             .ok_or_else(|| {
-                                invalid("DOC page start must be between 0 and 2147483646", key)
+                                invalid("DOC page start must be between 0 and 32766", key)
                             })?,
                     )
                 })

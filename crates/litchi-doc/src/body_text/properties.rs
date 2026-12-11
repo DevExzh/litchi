@@ -117,6 +117,12 @@ const SPRM_S_DZA_GUTTER: u16 = 0xB025;
 const FLT_HYPERLINK: u8 = 0x58;
 
 impl SectionValue {
+    /// Largest interoperable page restart for a Word 97–2003 section.
+    /// [MS-DOC] 2.6.4 specifies a 16-bit sprmSPgnStart97 operand and
+    /// recommends values through 32766. The later 32-bit sprmSPgnStart
+    /// alone is insufficient for readers that use the Word 97 operand.
+    pub const MAX_PAGE_START: u32 = 32_766;
+
     /// Append the SEPX properties required by this assignment.
     fn encode(self, encoded: &mut Vec<(u16, Vec<u8>)>) -> Result<()> {
         let word = |value: u16| value.to_le_bytes().to_vec();
@@ -160,11 +166,8 @@ impl SectionValue {
             Self::PageNumberStart(start) => {
                 match start {
                     // Word 97 readers use the two-byte operand.
-                    Some(value @ 0..=32_766) => {
+                    Some(value @ 0..=Self::MAX_PAGE_START) => {
                         encoded.push((SPRM_S_PGN_START97, value.to_le_bytes()[..2].to_vec()))
-                    },
-                    Some(value @ 32_767..=2_147_483_646) => {
-                        encoded.push((SPRM_S_PGN_START, value.to_le_bytes().to_vec()))
                     },
                     Some(_) => return Err(Error::Refused(Refusal::InvalidProperty)),
                     None => {},
@@ -1118,7 +1121,10 @@ fn encoded_section_values(before: &[u8], values: &[SectionValue]) -> Result<Opti
                 });
                 replace_start = false;
             }
-            if start == section_page_start(before)? {
+            if start.is_some_and(|n| n > SectionValue::MAX_PAGE_START) {
+                return Err(Error::Refused(Refusal::InvalidProperty));
+            }
+            if section_page_starts(before)? == (start, start) {
                 continue;
             }
             replace_start = true;
@@ -1184,7 +1190,8 @@ fn encoded_section_values(before: &[u8], values: &[SectionValue]) -> Result<Opti
 }
 
 /// The active page restart, applying either width of the start operand in source order.
-fn section_page_start(grpprl: &[u8]) -> Result<Option<u32>> {
+fn section_page_starts(grpprl: &[u8]) -> Result<(Option<u32>, Option<u32>)> {
+    let mut short = 0;
     let mut restart = false;
     let mut start = 0;
     for sprm in crate::sprm::Grpprl::parse(grpprl)
@@ -1193,12 +1200,15 @@ fn section_page_start(grpprl: &[u8]) -> Result<Option<u32>> {
     {
         match sprm.opcode {
             SPRM_S_F_PGN_RESTART => restart = sprm.operand_byte().is_some_and(|value| value != 0),
-            SPRM_S_PGN_START97 => start = u32::from(sprm.operand_word().unwrap_or_default()),
+            SPRM_S_PGN_START97 => {
+                short = u32::from(sprm.operand_word().unwrap_or_default());
+                start = short;
+            },
             SPRM_S_PGN_START => start = sprm.operand_dword().unwrap_or_default(),
             _ => {},
         }
     }
-    Ok(restart.then_some(start))
+    Ok((restart.then_some(start), restart.then_some(short)))
 }
 
 /// The effective column count in one stored SEPX, where an omitted

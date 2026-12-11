@@ -919,6 +919,33 @@ mod tests {
     }
 
     #[test]
+    fn a_page_restart_beyond_word97_is_a_section_finding() {
+        let mut model = model::Document::default();
+        model.sections.push(model::Section {
+            end: 0,
+            props: model::SectionProps {
+                page_number_start: Some(32_767),
+                ..Default::default()
+            },
+            headers: Default::default(),
+            footers: Default::default(),
+        });
+        let source = litchi_docx::compose::write(&model).unwrap().package;
+        let converted = docx_to_doc(&source, &Options::new()).unwrap();
+        assert!(
+            converted
+                .report
+                .findings()
+                .iter()
+                .any(|f| f.category == Category::Sections && f.reason == Reason::NotRepresentable)
+        );
+        assert!(matches!(
+            docx_to_doc(&source, &Options::new().on_loss(crate::OnLoss::Fail)),
+            Err(Error::LossRefused { .. })
+        ));
+    }
+
+    #[test]
     fn empty_docx_converts_to_doc() {
         let source = litchi_docx::Package::new().unwrap();
         let converted = docx_to_doc(&source, &Options::new()).unwrap();
