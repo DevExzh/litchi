@@ -875,7 +875,7 @@ fn list_levels_preserve_the_label_width_and_bullet_font() {
 #[test]
 fn referenced_master_outline_selects_level_font_and_bullet_properties() {
     use crate::shared::odf::package::{self, Kind, StylesXml};
-    let styles=StylesXml{styles:r#"<style:style style:family="presentation" style:name="M-outline1"><text:list-style><text:list-level-style-bullet text:level="1" text:bullet-char="*"><style:text-properties fo:font-size="75%"/></text:list-level-style-bullet></text:list-style><style:text-properties fo:font-weight="bold"/></style:style>"#.into(),master_styles:r#"<style:master-page style:name="M"><draw:frame presentation:class="outline" presentation:style-name="M-outline1"><draw:text-box/></draw:frame></style:master-page>"#.into(),..Default::default()};
+    let styles=StylesXml{styles:r#"<style:style style:family="presentation" style:name="M-outline1"><style:graphic-properties><text:list-style><text:list-level-style-bullet text:level="1" text:bullet-char="*"><style:text-properties fo:font-size="75%"/></text:list-level-style-bullet></text:list-style></style:graphic-properties><style:text-properties fo:font-weight="bold"/></style:style>"#.into(),master_styles:r#"<style:master-page style:name="M"><draw:frame presentation:class="outline" presentation:style-name="M-outline1"><draw:text-box/></draw:frame></style:master-page>"#.into(),..Default::default()};
     let options = Options::new();
     let input = package::write(Kind::Presentation, &options, |p| {
         p.add_xml("styles.xml", styles.to_xml().as_bytes())?;

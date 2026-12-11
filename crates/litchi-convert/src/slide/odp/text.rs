@@ -364,7 +364,19 @@ pub(super) fn read(parent: Node<'_, '_>, styles: &Styles<'_>) -> Result<TextBody
             para.props.level = (lists.len() - 1).min(8) as u8;
             let def = lists
                 .iter()
-                .find_map(|l| styles.get("list-style", l.attribute((TEXTNS, "style-name"))?));
+                .find_map(|l| styles.get("list-style", l.attribute((TEXTNS, "style-name"))?))
+                .or_else(|| {
+                    parent.ancestors().find_map(|n| {
+                        if n.tag_name().namespace() != Some(DRAWNS) {
+                            return None;
+                        }
+                        if let Some(name) = n.attribute((PRESENTATIONNS, "style-name")) {
+                            drawing_list(styles, "presentation", name)
+                        } else {
+                            drawing_list(styles, "graphic", n.attribute((DRAWNS, "style-name"))?)
+                        }
+                    })
+                });
             let level = def.and_then(|d| {
                 d.children().find(|n| {
                     n.attribute((TEXTNS, "level"))
@@ -607,6 +619,23 @@ fn apply_level(para: &mut ParaProps, level: Option<Node<'_, '_>>, styles: &Style
         };
 }
 
+/// List formatting in an Impress style is a child of its graphic properties.
+fn drawing_list<'a>(styles: &Styles<'a>, family: &str, name: &str) -> Option<Node<'a, 'a>> {
+    let mut current = styles.get(family, name);
+    for _ in 0..64 {
+        let style = current?;
+        if let Some(list) =
+            child(style, STYLENS, "graphic-properties").and_then(|p| child(p, TEXTNS, "list-style"))
+        {
+            return Some(list);
+        }
+        current = style
+            .attribute((STYLENS, "parent-style-name"))
+            .and_then(|p| styles.get(family, p));
+    }
+    None
+}
+
 pub(super) fn master_text(master: Node<'_, '_>, styles: &Styles<'_>, role: &str) -> ListStyle {
     let mut out = ListStyle::default();
     let Some(name) = master
@@ -619,10 +648,10 @@ pub(super) fn master_text(master: Node<'_, '_>, styles: &Styles<'_>, role: &str)
     else {
         return out;
     };
-    let Some(first) = styles.get("presentation", name) else {
+    if styles.get("presentation", name).is_none() {
         return out;
-    };
-    let list = child(first, TEXTNS, "list-style");
+    }
+    let list = drawing_list(styles, "presentation", name);
     for level in 1..=if role == "title" { 1 } else { 9 } {
         let next = name
             .strip_suffix('1')
@@ -630,7 +659,10 @@ pub(super) fn master_text(master: Node<'_, '_>, styles: &Styles<'_>, role: &str)
         let named = next
             .as_deref()
             .filter(|n| styles.get("presentation", n).is_some());
-        let entry = list.and_then(|l| {
+        let per_level = named
+            .and_then(|s| drawing_list(styles, "presentation", s))
+            .or(list);
+        let entry = per_level.and_then(|l| {
             l.children().find(|n| {
                 n.raw
                     .attribute((TEXTNS, "level"))
