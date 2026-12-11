@@ -710,3 +710,42 @@ fn chart_sheet_properties_without_the_reserved_tail_retain_the_chart() {
         assert_eq!(book.to_bytes().unwrap(), *input.get_ref());
     }
 }
+
+#[test]
+fn builtins_keep_their_formula_spelling_through_xlsb() {
+    let source = std::fs::read(fixture("biff8/workbook-builtins.xlsx")).unwrap();
+    let strict = Options::new().on_loss(litchi_convert::OnLoss::Fail);
+    let binary = convert(&source, FileFormat::Xlsb, &strict).unwrap();
+    let native = litchi_xlsb::workbook::Workbook::new(Cursor::new(&binary.output)).unwrap();
+    let entries = native.defined_name_entries().unwrap();
+    assert_eq!(entries.len(), 14);
+    for (name, entry) in native.defined_names().iter().zip(&entries) {
+        assert!(entry.built_in);
+        assert_eq!(*name, entry.name);
+        assert!(!name.starts_with("_xlnm."));
+    }
+    let restored = convert(&binary.output, FileFormat::Xlsx, &strict).unwrap();
+    let package = open(&restored.output);
+    let sheet = xml(&package, "/xl/worksheets/sheet1.xml");
+    for name in [
+        "Consolidate_Area",
+        "Auto_Open",
+        "Auto_Close",
+        "Extract",
+        "Database",
+        "Criteria",
+        "Print_Area",
+        "Print_Titles",
+        "Recorder",
+        "Data_Form",
+        "Auto_Activate",
+        "Auto_Deactivate",
+        "Sheet_Title",
+        "_FilterDatabase",
+    ] {
+        assert!(
+            sheet.contains(&format!("ROWS(_xlnm.{name})")),
+            "{name}: {sheet}"
+        );
+    }
+}

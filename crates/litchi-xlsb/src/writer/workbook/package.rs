@@ -567,6 +567,7 @@ impl Builder {
                 external_sheets: external_sheets.into(),
                 external_books: Vec::new().into(),
                 defined_names: context_defined_names.into(),
+                builtin_name_indices: Vec::new().into(),
                 tables: Vec::new().into(),
                 pivot_views: Vec::new().into(),
                 pivot_name_scopes: Vec::new().into(),

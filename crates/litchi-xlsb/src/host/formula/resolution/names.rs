@@ -18,12 +18,17 @@ impl Context {
             .ok_or(Error::InvalidFormula(
                 "PtgName index is one-based and cannot be zero",
             ))?;
-        self.defined_names
+        let raw = self
+            .defined_names
             .get(index)
-            .cloned()
             .ok_or(Error::UnresolvedDependency(
                 "PtgName index exceeds workbook names",
-            ))
+            ))?;
+        if self.builtin_name_indices.binary_search(&index).is_ok() {
+            Ok(format!("_xlnm.{raw}"))
+        } else {
+            Ok(raw.clone())
+        }
     }
 
     pub(super) fn resolve_external_name(&self, xti_index: u16, name_index: u32) -> Result<String> {

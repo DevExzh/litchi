@@ -47,7 +47,7 @@ pub(crate) fn parse_with(
     details(data, ordinal, tolerance, limits).map(|(definition, _, _)| definition)
 }
 
-pub(super) fn details(
+pub(crate) fn details(
     data: &[u8],
     ordinal: u32,
     mut tolerance: Tolerance<'_>,

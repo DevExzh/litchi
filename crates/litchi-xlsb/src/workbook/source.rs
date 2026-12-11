@@ -790,6 +790,7 @@ impl SourceBackedWorkbook {
             external_sheets: info.external_sheets.into(),
             external_books: Vec::new().into(),
             defined_names: info.defined_names.into(),
+            builtin_name_indices: info.builtin_name_indices.into(),
             tables: Vec::new().into(),
             pivot_views: Vec::new().into(),
             pivot_name_scopes: Vec::new().into(),

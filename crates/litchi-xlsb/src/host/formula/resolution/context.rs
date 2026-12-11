@@ -70,6 +70,9 @@ pub struct Context {
     pub(crate) external_sheets: Arc<[ExternalSheet]>,
     pub(crate) external_books: Arc<[ExternalBook]>,
     pub(crate) defined_names: Arc<[String]>,
+    /// Sorted zero-based BrtName ordinals carrying fBuiltin. The catalog
+    /// exposes the stored names, while PtgName needs formula spellings.
+    pub(crate) builtin_name_indices: Arc<[usize]>,
     pub(crate) tables: Arc<[Definition]>,
     pub(crate) pivot_views: Arc<[View]>,
     pub(crate) pivot_name_scopes: Arc<[Scope]>,

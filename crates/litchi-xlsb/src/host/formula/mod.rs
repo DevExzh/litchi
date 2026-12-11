@@ -698,6 +698,7 @@ mod tests {
             .into(),
             external_books: Vec::new().into(),
             defined_names: vec!["Rate".to_string()].into(),
+            builtin_name_indices: Vec::new().into(),
             tables: Vec::new().into(),
             pivot_views: Vec::new().into(),
             pivot_name_scopes: Vec::new().into(),
@@ -742,6 +743,7 @@ mod tests {
             external_sheets: Vec::new().into(),
             external_books: Vec::new().into(),
             defined_names: Vec::new().into(),
+            builtin_name_indices: Vec::new().into(),
             tables: Vec::new().into(),
             pivot_views: Vec::new().into(),
             pivot_name_scopes: Vec::new().into(),
@@ -810,6 +812,7 @@ mod tests {
             .into(),
             external_books: Vec::new().into(),
             defined_names: Vec::new().into(),
+            builtin_name_indices: Vec::new().into(),
             tables: Vec::new().into(),
             pivot_views: Vec::new().into(),
             pivot_name_scopes: Vec::new().into(),
@@ -847,6 +850,7 @@ mod tests {
             }]
             .into(),
             defined_names: Vec::new().into(),
+            builtin_name_indices: Vec::new().into(),
             tables: Vec::new().into(),
             pivot_views: Vec::new().into(),
             pivot_name_scopes: Vec::new().into(),
@@ -1254,6 +1258,7 @@ mod tests {
             .into(),
             external_books: Vec::new().into(),
             defined_names: Vec::new().into(),
+            builtin_name_indices: Vec::new().into(),
             tables: vec![
                 Definition::try_new(
                     7,
@@ -1333,6 +1338,7 @@ mod tests {
             }]
             .into(),
             defined_names: Vec::new().into(),
+            builtin_name_indices: Vec::new().into(),
             tables: Vec::new().into(),
             pivot_views: Vec::new().into(),
             pivot_name_scopes: Vec::new().into(),
@@ -1542,6 +1548,7 @@ mod structured_reference_compiler_tests {
             external_sheets: external_sheets.clone().into(),
             external_books: external_books.clone().into(),
             defined_names: Vec::new().into(),
+            builtin_name_indices: Vec::new().into(),
             tables: tables.clone().into(),
             pivot_views: Vec::new().into(),
             pivot_name_scopes: Vec::new().into(),
@@ -1678,6 +1685,7 @@ mod pivot_name_resolution_tests {
             external_sheets: Vec::new().into(),
             external_books: Vec::new().into(),
             defined_names: Vec::new().into(),
+            builtin_name_indices: Vec::new().into(),
             tables: Vec::new().into(),
             pivot_views: vec![View::try_new(7, 1, "Sales Pivot".to_string()).unwrap()].into(),
             pivot_name_scopes: vec![scope()].into(),

@@ -12,7 +12,6 @@ use std::collections::HashSet;
 use super::super::model::Workbook;
 use crate::calc::{self, Props};
 use crate::leniency::{Tolerance, ToleranceReport};
-use crate::named_ranges::Definition;
 use crate::package::error::Result;
 use crate::package::formula::{
     ExternalSheet, SupportingLink, View, table::Definition as TableDefinition,
@@ -56,6 +55,7 @@ pub(in crate::workbook) struct ParsedWorkbookInfo {
     pub(in crate::workbook) external_sheets: Vec<ExternalSheet>,
     pub(in crate::workbook) external_link_rel_ids: Vec<String>,
     pub(in crate::workbook) defined_names: Vec<String>,
+    pub(in crate::workbook) builtin_name_indices: Vec<usize>,
     pub(in crate::workbook) is_1904: bool,
     pub(in crate::workbook) calc: Option<Props>,
 }
@@ -286,7 +286,7 @@ impl Workbook {
                     Self::parse_extern_sheet(record.payload(), external_sheets)?;
                 },
                 kind::NAME => {
-                    let named_range = Definition::parse_with(
+                    let (named_range, _, flags) = crate::named_ranges::details(
                         record.payload(),
                         u32::try_from(defined_names.len()).unwrap_or(u32::MAX),
                         Tolerance::recording(report),
@@ -299,6 +299,9 @@ impl Workbook {
                         return Err(crate::package::error::Error::InvalidFormula(
                             "BrtName has invalid sheet scope",
                         ));
+                    }
+                    if flags & 0x20 != 0 {
+                        info.builtin_name_indices.push(defined_names.len());
                     }
                     defined_names.push(named_range.name);
                 },
