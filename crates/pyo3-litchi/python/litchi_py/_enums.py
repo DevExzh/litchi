@@ -274,6 +274,7 @@ class ChartFeature(enum.Enum):
 class ReasonKind(enum.Enum):
     """The reason a conversion finding was emitted."""
 
+    UnmappedOdf = "unmapped_odf"
     RequiresXlsm = "requires_xlsm"
     ChartFeature = "chart_feature"
     ThreadedConversation = "threaded_conversation"

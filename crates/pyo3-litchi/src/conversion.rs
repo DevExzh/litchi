@@ -264,6 +264,16 @@ impl ConversionLocation {
 pub struct ConversionReason {
     /// The reason variant.
     kind: ReasonKind,
+    /// Source XML part for an unmapped OpenDocument field.
+    part: Option<String>,
+    /// Expanded element name for an unmapped OpenDocument field.
+    element: Option<String>,
+    /// Expanded attribute name when the field is an attribute.
+    attribute: Option<String>,
+    /// Configuration key when the field belongs to a setting.
+    setting: Option<String>,
+    /// Occurrences of the unmapped field in the part.
+    occurrences: Option<u64>,
     /// Filename extension that can carry the source feature.
     extension: Option<String>,
     /// Unmapped BIFF chart content.
@@ -294,6 +304,11 @@ impl ConversionReason {
         let kind = ReasonKind::from_core(reason);
         let mut result = Self {
             kind,
+            part: None,
+            element: None,
+            attribute: None,
+            setting: None,
+            occurrences: None,
             extension: None,
             chart_feature: None,
             limit: None,
@@ -307,6 +322,19 @@ impl ConversionReason {
             detail: None,
         };
         match reason {
+            Core::UnmappedOdf {
+                part,
+                element,
+                attribute,
+                setting,
+                occurrences,
+            } => {
+                result.part = Some((*part).to_owned());
+                result.element = Some(element.clone());
+                result.attribute = attribute.clone();
+                result.setting = setting.clone();
+                result.occurrences = Some(*occurrences);
+            },
             Core::RequiresXlsm { extension } => result.extension = Some((*extension).to_owned()),
             Core::ChartFeature { feature } => {
                 result.chart_feature = Some(ChartFeature::from_core(*feature))

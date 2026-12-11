@@ -503,6 +503,7 @@ impl ChartFeature {
 py_enum! {
     /// `litchi_py.ReasonKind`: the reason a conversion finding was emitted.
     pub(crate) enum ReasonKind = "ReasonKind" {
+        UnmappedOdf => "unmapped_odf",
         RequiresXlsm => "requires_xlsm",
         ChartFeature => "chart_feature",
         ThreadedConversation => "threaded_conversation",
@@ -537,6 +538,7 @@ impl ReasonKind {
     /// Convert a core reason, retaining an explicit value for future variants.
     pub(crate) const fn from_core(reason: &litchi_convert::Reason) -> Self {
         match reason {
+            litchi_convert::Reason::UnmappedOdf { .. } => Self::UnmappedOdf,
             litchi_convert::Reason::RequiresXlsm { .. } => Self::RequiresXlsm,
             litchi_convert::Reason::ChartFeature { .. } => Self::ChartFeature,
             litchi_convert::Reason::ThreadedConversation => Self::ThreadedConversation,
