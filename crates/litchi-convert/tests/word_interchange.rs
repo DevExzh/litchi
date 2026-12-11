@@ -958,3 +958,24 @@ fn odt_unsupported_case_transforms_report_character_formatting() {
         );
     }
 }
+
+#[test]
+fn rtf_note_options_refuse_strict_loss() {
+    let input = include_bytes!(
+        "../../../test-data/libreoffice-core/sw/qa/writerfilter/rtftok/data/endnote-at-section-end.rtf"
+    );
+    for target in [F::Docx, F::Doc] {
+        let output = convert(input, target, &Options::new()).unwrap();
+        assert!(
+            output
+                .report
+                .findings_in(Category::FootnotesEndnotes)
+                .next()
+                .is_some()
+        );
+        assert!(matches!(
+            convert(input, target, &Options::new().on_loss(OnLoss::Fail)),
+            Err(Error::LossRefused { .. })
+        ));
+    }
+}

@@ -1194,6 +1194,9 @@ fn section_props(
     budget: &mut Budget,
 ) -> Result<()> {
     let p = &s.properties;
+    if p.note_options != Default::default() {
+        unsupported(rec, Category::FootnotesEndnotes)?;
+    }
     out.props = SectionProps {
         start: match p.break_type {
             r::SectionBreakType::Continuous => SectionStart::Continuous,
@@ -1433,6 +1436,7 @@ fn audit_source(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Result<
         compatibility_policy,
         word_2003_compatibility
     );
+    nondefault!(Category::FootnotesEndnotes, note_options);
     nondefault!(Category::Protection, write_reservations);
     nondefault!(Category::ExternalLinks, external_references);
     for (present, category) in [
