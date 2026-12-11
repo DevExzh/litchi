@@ -946,3 +946,51 @@ fn map_reader_error(error: quick_xml::Error) -> Error {
 fn invalid_xml(offset: u64, message: impl Into<String>) -> Error {
     Error::from(super::stream_xml::invalid_xml(offset, message))
 }
+
+#[cfg(test)]
+mod limit_tests {
+    use super::{Error, Event, LimitKind, RawXmlLimitKind, ResolvedReader, XmlStreamLimits};
+
+    #[test]
+    fn each_reference_and_eof_consumes_an_event() {
+        let xml = "<r>&amp;&#65;</r>";
+        let open = |events| {
+            ResolvedReader::from_xml_document(
+                xml,
+                XmlStreamLimits::new(xml.len() as u64, 1, events, 1, 8).unwrap(),
+            )
+            .unwrap()
+        };
+        let mut reader = open(5);
+        assert!(matches!(
+            reader.read_resolved_event().unwrap().1,
+            Event::Start(_)
+        ));
+        for spelling in [b"amp".as_slice(), b"#65"] {
+            assert!(matches!(reader.read_resolved_event().unwrap().1,
+                Event::GeneralRef(reference) if reference.as_ref() == spelling));
+        }
+        assert!(matches!(
+            reader.read_resolved_event().unwrap().1,
+            Event::End(_)
+        ));
+        assert!(matches!(
+            reader.read_resolved_event().unwrap().1,
+            Event::Eof
+        ));
+        assert_eq!(reader.event_count(), 5);
+
+        let mut reader = open(4);
+        for _ in 0..4 {
+            reader.read_resolved_event().unwrap();
+        }
+        assert!(matches!(
+            reader.read_resolved_event(),
+            Err(Error::Limit {
+                kind: LimitKind::RawXml(RawXmlLimitKind::Events),
+                observed: 5,
+                maximum: 4
+            })
+        ));
+    }
+}
