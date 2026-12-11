@@ -438,6 +438,30 @@ fn calc_settings_and_non_excel_epochs_are_reported_before_publication() {
 }
 
 #[test]
+fn extension_functions_require_their_excel_argument_lists() {
+    assert_eq!(
+        formula("of:=COM.MICROSOFT.BAHTTEXT(1)").unwrap(),
+        "BAHTTEXT(1)"
+    );
+    for bad in [
+        "NORM.DIST(1)",
+        "XLOOKUP(1)",
+        "IFS(1;2;3)",
+        "MAXIFS(1;2;3;4)",
+        "COUNTIFS(1;2;3)",
+    ] {
+        assert_eq!(
+            formula(&format!("of:=COM.MICROSOFT.{bad}")),
+            Err(Reason::FormulaNotTranslatable)
+        );
+    }
+    assert_eq!(
+        formula("of:=COM.MICROSOFT.XLOOKUP(1;[.A1];[.B1])").unwrap(),
+        "_xlfn.XLOOKUP(1,A1,B1)"
+    );
+}
+
+#[test]
 #[ignore = "requires a LibreOffice Calc installation"]
 fn calc_recalculates_biff_rounding_after_import() {
     let body = r#"<table:table table:name="S"><table:table-row><table:table-cell office:value-type="float" office:value="2.7"/><table:table-cell table:formula="of:=FLOOR([.A1];1)" office:value-type="float" office:value="99"/><table:table-cell table:formula="of:=CEILING([.A1];1;1)" office:value-type="float" office:value="99"/></table:table-row></table:table>"#;

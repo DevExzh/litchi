@@ -264,12 +264,16 @@ fn function(upper: &str, args: &mut Vec<Expr>) -> Translated<String> {
             .or_else(|| s.strip_prefix("COM.MICROSOFT."))
             .unwrap_or(s),
     };
+    if (name == "COUNTIFS" && !count.is_multiple_of(2))
+        || (matches!(name, "SUMIFS" | "AVERAGEIFS") && count.is_multiple_of(2))
+    {
+        return Err(Reason::FormulaNotTranslatable);
+    }
     let arity = litchi_sheet::formula::functions::biff8_by_name(name)
         // BIFF8 stops variable argument lists at 30; Excel 2007 at 255.
         .map(|f| (f.min, if f.max == 30 { 255 } else { f.max }))
         .or_else(|| {
-            EXCEL_2007
-                .contains(&name)
+            (EXCEL_2007.contains(&name) || upper.starts_with("COM.MICROSOFT."))
                 .then(|| litchi_sheet::formula::functions::biff12_by_name(name))
                 .flatten()
                 .map(|(_, min, max)| (min, max))
@@ -281,13 +285,45 @@ fn function(upper: &str, args: &mut Vec<Expr>) -> Translated<String> {
             Err(Reason::FormulaNotTranslatable)
         };
     }
-    if upper.starts_with("COM.MICROSOFT.")
-        && super::print::formula(&Expr::Call(Function::Named(name.into()), vec![])).is_ok()
-    {
-        Ok(format!("_xlfn.{name}"))
-    } else {
-        Err(Reason::FunctionNotAvailable)
+    if !upper.starts_with("COM.MICROSOFT.") {
+        return Err(Reason::FunctionNotAvailable);
     }
+    let (min, max) = match name {
+        "DAYS" => (2, 2),
+        "XLOOKUP" => (3, 6),
+        "XMATCH" => (2, 4),
+        "CEILING.MATH" | "FLOOR.MATH" => (1, 3),
+        "CEILING.PRECISE" | "FLOOR.PRECISE" | "ISO.CEILING" => (1, 2),
+        "NORM.DIST" | "BINOM.DIST" | "GAMMA.DIST" | "LOGNORM.DIST" | "NEGBINOM.DIST"
+        | "WEIBULL.DIST" | "F.DIST" => (4, 4),
+        "NORM.INV" | "GAMMA.INV" | "LOGNORM.INV" | "BINOM.INV" | "CONFIDENCE.NORM"
+        | "CONFIDENCE.T" | "EXPON.DIST" | "F.DIST.RT" | "F.INV" | "F.INV.RT"
+        | "FORECAST.LINEAR" | "POISSON.DIST" | "T.DIST" => (3, 3),
+        "NORM.S.DIST" | "CHISQ.DIST.RT" | "CHISQ.INV" | "CHISQ.INV.RT" | "CHISQ.TEST"
+        | "COVARIANCE.P" | "COVARIANCE.S" | "F.TEST" | "PERCENTILE.EXC" | "PERCENTILE.INC"
+        | "QUARTILE.EXC" | "QUARTILE.INC" | "T.DIST.2T" | "T.DIST.RT" | "T.INV" | "T.INV.2T" => {
+            (2, 2)
+        },
+        "NORM.S.INV" | "GAMMALN.PRECISE" | "ERF.PRECISE" | "ERFC.PRECISE" | "FORMULATEXT" => (1, 1),
+        "CHISQ.DIST" => (3, 3),
+        "BETA.DIST" => (4, 6),
+        "BETA.INV" => (3, 5),
+        "HYPGEOM.DIST" => (5, 5),
+        "T.TEST" => (4, 4),
+        "PERCENTRANK.EXC" | "PERCENTRANK.INC" | "RANK.AVG" | "RANK.EQ" | "Z.TEST" => (2, 3),
+        "CONCAT" | "MODE.MULT" | "MODE.SNGL" | "STDEV.P" | "STDEV.S" | "VAR.P" | "VAR.S"
+        | "SKEW.P" => (1, 255),
+        "TEXTJOIN" | "AGGREGATE" => (3, 255),
+        "IFS" if count.is_multiple_of(2) => (2, 254),
+        "MINIFS" | "MAXIFS" if count % 2 == 1 => (3, 253),
+        "IFS" | "MINIFS" | "MAXIFS" => return Err(Reason::FormulaNotTranslatable),
+        "SWITCH" => (3, 254),
+        "WORKDAY.INTL" | "NETWORKDAYS.INTL" => (2, 4),
+        "FORECAST.ETS" | "FORECAST.ETS.STAT" => (3, 6),
+        "FORECAST.ETS.CONFINT" => (3, 7),
+        _ => return Err(Reason::FunctionNotAvailable),
+    };
+    future(name, min, max)
 }
 
 pub(in crate::sheet::ods) fn address(text: &str) -> Translated<Reference> {
