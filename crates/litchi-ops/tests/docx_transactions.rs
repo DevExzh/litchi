@@ -87,6 +87,22 @@ fn conflict(error: litchi_ops::Error) {
 }
 
 #[test]
+fn edit_handles_and_results_remain_shareable() {
+    fn shared<T: Send + Sync + Unpin>() {}
+    shared::<File>();
+    shared::<litchi_ops::transaction::Edit>();
+    shared::<litchi_ops::transaction::Patch>();
+    shared::<litchi_ops::transaction::Commit<()>>();
+    shared::<litchi_ops::BatchCommit>();
+    shared::<litchi_ops::ItemResult>();
+    #[cfg(feature = "doc")]
+    {
+        shared::<litchi_doc::Package>();
+        shared::<litchi_doc::Edit<'static>>();
+    }
+}
+
+#[test]
 fn sequential_addressing_and_all_five_verbs_match_single_operation_oracle() {
     for eager in [false, true] {
         let file = open(eager);

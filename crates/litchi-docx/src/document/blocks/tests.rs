@@ -788,3 +788,27 @@ fn edited_body_indexes_agree_with_scans_and_decline_unproved_content() {
         }
     }
 }
+
+#[test]
+fn block_views_retain_thread_and_unwind_safety() {
+    fn view<T: Send + Sync + Unpin + std::panic::UnwindSafe + std::panic::RefUnwindSafe>() {}
+    view::<Blocks>();
+    view::<IndexedBlock>();
+    view::<BlockContentControl>();
+    view::<BlockKind>();
+
+    fn shared<T: Send + Sync + Unpin>() {}
+    shared::<Snapshot>();
+    shared::<crate::document::Edit>();
+    shared::<crate::document::Patch>();
+    shared::<crate::document::Commit>();
+    shared::<crate::document::Edit<crate::source_backed::Package>>();
+    shared::<crate::document::ParagraphAppends>();
+    shared::<crate::document::ParagraphAppends<crate::source_backed::Package>>();
+    shared::<crate::Package>();
+    shared::<crate::source_backed::Package>();
+    shared::<litchi_opc::PreparedPartView>();
+    shared::<litchi_opc::PreparedPartData>();
+    shared::<litchi_opc::PreparedTopology>();
+    shared::<litchi_opc::SourceBackedPackage>();
+}

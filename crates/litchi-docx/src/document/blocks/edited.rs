@@ -7,7 +7,7 @@ use litchi_ooxml_common::mce::mentions_namespace;
 use std::sync::{Arc, OnceLock};
 
 pub(super) struct ParagraphBody {
-    pub(super) snapshot: Snapshot,
+    pub(super) ranges: Arc<[crate::document::transaction::Range]>,
     pub(super) scope: NamespaceBindings,
     pub(super) section: Option<BlockEntry>,
     pub(super) para_ids: OnceLock<Box<[(u32, u32)]>>,
@@ -15,14 +15,14 @@ pub(super) struct ParagraphBody {
 
 impl ParagraphBody {
     pub(super) fn get(&self, index: usize) -> Option<BlockEntry> {
-        if index == self.snapshot.paragraph_count() {
+        if index == self.ranges.len() {
             return self.section.clone();
         }
-        let (start, length) = self.snapshot.paragraph_span(Position::new(index))?;
+        let range = self.ranges.get(index)?;
         let ordinal = u32::try_from(index).ok()?;
         Some(BlockEntry {
-            start,
-            length,
+            start: range.start,
+            length: range.length,
             ordinal,
             direct: ordinal,
             kind: BlockKind::Paragraph,
@@ -112,7 +112,7 @@ impl Blocks {
         Some(Self {
             source: target.shared_xml().ok()?,
             index: Index::Paragraphs(Arc::new(ParagraphBody {
-                snapshot: target.clone(),
+                ranges: Arc::clone(&target.paragraphs),
                 scope: Arc::clone(scope),
                 section,
                 para_ids: OnceLock::new(),

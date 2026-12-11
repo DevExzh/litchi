@@ -1145,7 +1145,7 @@ impl XmlStorage {
 #[derive(Clone)]
 pub struct Snapshot {
     xml: XmlStorage,
-    paragraphs: Arc<[Range]>,
+    pub(super) paragraphs: Arc<[Range]>,
     paragraph_namespaces: Arc<[NamespaceBindings]>,
     tables: Arc<[Range]>,
     block_controls: Arc<[Range]>,
@@ -7347,9 +7347,9 @@ fn managed_operation_memory_bytes(operation_count: usize) -> Result<usize> {
 }
 
 #[derive(Debug, Clone, Copy)]
-struct Range {
-    start: u32,
-    length: u32,
+pub(super) struct Range {
+    pub(super) start: u32,
+    pub(super) length: u32,
 }
 
 /// One accepted rewrite of a whole direct-body paragraph.
