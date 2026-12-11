@@ -419,7 +419,15 @@ fn doc_custom_timestamps_round_trip_and_binary_properties_report_loss() {
     assert!(docx.report.findings().contains(&loss));
     let reopened = litchi_docx::Package::from_bytes(&docx.output).unwrap();
     let (model, _) = litchi_docx::compose::read(&reopened).unwrap();
-    assert_eq!(model.metadata.hyperlink_base.as_deref(), Some(base));
+    assert_eq!(
+        reopened
+            .app_props()
+            .unwrap()
+            .unwrap()
+            .hyperlink_base
+            .as_deref(),
+        Some(base)
+    );
     let custom = model.custom_props.unwrap();
     assert!(!custom.contains("_PID_GUID"));
     assert_eq!(

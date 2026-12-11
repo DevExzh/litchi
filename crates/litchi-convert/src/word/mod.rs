@@ -143,7 +143,16 @@ pub fn docx_to_doc(
     options: &Options,
 ) -> Result<Converted<litchi_doc::Package>> {
     let mut recorder = Recorder::new(options);
-    let document = read_docx(source, &mut recorder)?;
+    let mut document = read_docx(source, &mut recorder)?;
+    match source.app_props() {
+        Ok(Some(app)) => document.metadata.hyperlink_base = app.hyperlink_base,
+        Ok(None) => {},
+        Err(_) => recorder.dropped(
+            Category::Metadata,
+            Location::Document,
+            Reason::UnreadableSource,
+        )?,
+    }
     finish_doc(document, recorder)
 }
 
