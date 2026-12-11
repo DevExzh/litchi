@@ -325,3 +325,42 @@ fn every_drawing_object_is_reported() {
         6
     );
 }
+
+#[test]
+fn intersecting_merges_are_reported_and_disjoint_merges_survive() {
+    let body = r#"<table:table table:name="S">
+        <table:table-row table:number-rows-repeated="3"><table:table-cell table:number-rows-spanned="2"/><table:table-cell table:number-columns-spanned="2"/></table:table-row>
+        <table:table-row><table:table-cell/><table:table-cell table:number-columns-spanned="2"/></table:table-row>
+        </table:table>"#;
+    let (book, report) = workbook(body);
+    assert_eq!(
+        book.sheets[0]
+            .merges
+            .iter()
+            .map(Range::text)
+            .collect::<Vec<_>>(),
+        ["A1:A2", "B1:C1", "B2:C2", "A3:A4", "B3:C3", "B4:C4"]
+    );
+    assert!(
+        report
+            .findings()
+            .iter()
+            .any(|f| f.category == Category::Merges
+                && f.location
+                    == Location::Cell {
+                        sheet: 0,
+                        row: 1,
+                        column: 0
+                    })
+    );
+    for target in [FileFormat::Xlsx, FileFormat::Xlsb, FileFormat::Xls] {
+        assert!(matches!(
+            convert(
+                &ods(body),
+                target,
+                &Options::new().on_loss(crate::OnLoss::Fail)
+            ),
+            Err(Error::LossRefused { .. })
+        ));
+    }
+}

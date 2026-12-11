@@ -277,6 +277,7 @@ pub(in crate::sheet) fn read_for_target(
                 formats.conditional(&mut sheet, &mut book, rule, ranges.clone(), loc, rec)?;
             }
         }
+        disjoint_merges(&mut sheet.merges, i, rec)?;
         names(table, NameScope::Sheet(i), &mut book, rec)?;
         book.sheets.push(sheet);
     }
@@ -347,6 +348,54 @@ pub(in crate::sheet) fn read_for_target(
         views::read(&document(xml, FORMAT)?, &mut book, rec)?;
     }
     Ok(book)
+}
+
+/// Keep the first merge in reading order. At any row the accepted rectangles
+/// crossing it have disjoint column intervals.
+fn disjoint_merges(merges: &mut Vec<Range>, sheet: usize, rec: &mut Recorder<'_>) -> Result<()> {
+    use std::{
+        cmp::Reverse,
+        collections::{BTreeMap, BinaryHeap},
+    };
+    if merges.len() < 2 {
+        return Ok(());
+    }
+    merges.sort_unstable_by_key(|r| (r.first_row, r.first_column));
+    let mut columns = BTreeMap::new();
+    let mut ends = BinaryHeap::new();
+    let mut kept = 0;
+    for i in 0..merges.len() {
+        let range = merges[i];
+        while let Some(&Reverse((row, column))) = ends.peek() {
+            if row >= range.first_row {
+                break;
+            }
+            ends.pop();
+            columns.remove(&column);
+        }
+        if columns
+            .range(..=range.last_column)
+            .next_back()
+            .is_some_and(|(_, &end)| end >= range.first_column)
+        {
+            rec.dropped(
+                Category::Merges,
+                Location::Cell {
+                    sheet,
+                    row: range.first_row,
+                    column: range.first_column,
+                },
+                Reason::UnreadableSource,
+            )?;
+            continue;
+        }
+        ends.push(Reverse((range.last_row, range.first_column)));
+        columns.insert(range.first_column, range.last_column);
+        merges[kept] = range;
+        kept += 1;
+    }
+    merges.truncate(kept);
+    Ok(())
 }
 
 /// How many `tag` groups of `table` enclose `n`, and whether one is collapsed.
