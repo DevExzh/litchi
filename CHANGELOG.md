@@ -570,6 +570,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Source-backed DOCX appends check XML publication limits at each item. A malformed later command preserves the first pending edit error.
+- RTF pictures decode mixed-case hexadecimal payloads in chunks, including byte pairs split across whitespace and token boundaries.
+
 - Byte-identical DOCX moves succeed under read-only protection. DOCX append and operation limits identify the failing item, and native DOC paragraph replacements preserve literal Windows-1252 text that resembles a byte-order mark.
 
 - Reviewing the removal of a whole DOCX paragraph preserves the following paragraph's style, numbering and alignment. Joining paragraphs that both retain content keeps the first paragraph's formatting.
