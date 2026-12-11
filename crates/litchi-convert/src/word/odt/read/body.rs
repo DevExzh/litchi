@@ -515,10 +515,11 @@ impl<'a> Reader<'a, '_, '_> {
                 + value(n, DCNS, "creator").len()
                 + value(n, METANS, "creator-initials").len(),
         )?;
+        let date = self.review_date(value(n, DCNS, "date"), Category::Comments)?;
         self.doc.comments.push(Comment {
             author: value(n, DCNS, "creator").into(),
             initials: value(n, METANS, "creator-initials").into(),
-            date: date(value(n, DCNS, "date")),
+            date,
             blocks: Vec::new(),
         });
         self.doc.comments[index].blocks = self.substory(n, Story::Comment)?;
@@ -567,7 +568,10 @@ impl<'a> Reader<'a, '_, '_> {
         let revision = Revision {
             kind,
             author: info.map_or("", |n| value(n, DCNS, "creator")).to_owned(),
-            date: info.and_then(|n| date(value(n, DCNS, "date"))),
+            date: self.review_date(
+                info.map_or("", |n| value(n, DCNS, "date")),
+                Category::TrackedChanges,
+            )?,
         };
         if self
             .active_changes
@@ -608,18 +612,41 @@ impl<'a> Reader<'a, '_, '_> {
         }
         Ok(())
     }
+    fn review_date(&mut self, s: &str, category: Category) -> Result<Option<CommentDate>> {
+        if s.is_empty() {
+            return Ok(None);
+        }
+        let Ok(stamp) = litchi_core::metadata::Timestamp::parse(s) else {
+            self.loss(category)?;
+            return Ok(None);
+        };
+        let normalized = stamp.to_string();
+        let date = date_components(&normalized);
+        if date.is_none() || stamp.unzoned().is_some() {
+            self.loss(category)?;
+        }
+        let time = stamp.naive().and_utc();
+        if time.timestamp().rem_euclid(60) != 0 || time.timestamp_subsec_nanos() != 0 {
+            self.rec
+                .degraded(category, self.location(), Reason::Rounded)?;
+        }
+        Ok(date)
+    }
 }
 
 fn value<'a>(n: Element<'a>, ns: &str, local: &str) -> &'a str {
     child(n, ns, local).and_then(|v| v.text()).unwrap_or("")
 }
 
-fn date(s: &str) -> Option<CommentDate> {
+fn date_components(s: &str) -> Option<CommentDate> {
+    if s.get(4..5) != Some("-") {
+        return None;
+    }
     Some(CommentDate {
         year: s.get(..4)?.parse().ok()?,
         month: s.get(5..7)?.parse().ok()?,
         day: s.get(8..10)?.parse().ok()?,
-        hour: s.get(11..13).and_then(|v| v.parse().ok()).unwrap_or(0),
-        minute: s.get(14..16).and_then(|v| v.parse().ok()).unwrap_or(0),
+        hour: s.get(11..13)?.parse().ok()?,
+        minute: s.get(14..16)?.parse().ok()?,
     })
 }

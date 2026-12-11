@@ -992,3 +992,40 @@ fn rtf_picture_crop_is_reported_before_publication() {
         ));
     }
 }
+
+#[test]
+fn odt_review_dates_normalize_offsets_and_report_minute_precision() {
+    for (date, loss) in [
+        ("2020-05-17T01:45:00+02:00", false),
+        ("2020-05-17T01:45:53+02:00", true),
+    ] {
+        let info = format!("<dc:creator>Ada</dc:creator><dc:date>{date}</dc:date>");
+        let xml = format!(
+            r#"{PREFIX}<o:body><o:text><t:tracked-changes><t:changed-region t:id="r"><t:insertion><o:change-info>{info}</o:change-info></t:insertion></t:changed-region></t:tracked-changes><t:p><t:change-start t:change-id="r"/>New<t:change-end t:change-id="r"/><o:annotation>{info}<t:p>Hi</t:p></o:annotation></t:p></o:text></o:body></o:document>"#
+        );
+        let out = convert(xml.as_bytes(), F::Docx, &Options::new()).unwrap();
+        let doc = reopen(&out.output);
+        let Block::Paragraph(p) = &doc.body[0] else {
+            panic!()
+        };
+        let rev = p
+            .inlines
+            .iter()
+            .find_map(|i| match i {
+                Inline::Text { props, .. } => props.revision.as_ref(),
+                _ => None,
+            })
+            .unwrap();
+        for (category, stamp) in [
+            (Category::Comments, doc.comments[0].date),
+            (Category::TrackedChanges, rev.date),
+        ] {
+            let d = stamp.unwrap();
+            assert_eq!(
+                (d.year, d.month, d.day, d.hour, d.minute),
+                (2020, 5, 16, 23, 45)
+            );
+            assert_eq!(out.report.findings_in(category).next().is_some(), loss);
+        }
+    }
+}
