@@ -1493,7 +1493,7 @@ fn read_validations(
         DataValidationErrorStyle as S, DataValidationKind as K, DataValidationOperator as O,
     };
     for rule in worksheet.data_validations() {
-        let ranges: Vec<_> = rule
+        let mut ranges: Vec<_> = rule
             .ranges()
             .iter()
             .map(|range| {
@@ -1505,11 +1505,16 @@ fn read_validations(
                 )
             })
             .collect();
-        let origin = ranges
-            .first()
-            .map_or((0, 0), |range| (range.first_row, range.first_column));
+        let origin = |ranges: &[Range]| {
+            ranges
+                .first()
+                .map_or((0, 0), |range| (range.first_row, range.first_column))
+        };
+        let source = origin(&ranges);
+        ranges.sort_by_key(|r| (r.first_column, r.first_row, r.last_column, r.last_row));
+        let target = origin(&ranges);
         let decode = |formula: &litchi_xls::DataValidationFormula| {
-            biff8::decode_rule(formula.tokens(), origin, context)
+            biff8::decode_rebased_rule(formula.tokens(), source, target, context)
         };
         let (Ok(mut formula1), Ok(formula2)) = (
             rule.formula1().map(decode).transpose(),

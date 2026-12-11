@@ -989,7 +989,9 @@ impl crate::Worksheet {
 
     /// Projects conditional rules and visual thresholds using the supplied
     /// workbook name and external-sheet indices. A missing rule indicates
-    /// a formula the projection could not represent.
+    /// a formula the projection could not represent. Range lists are ordered
+    /// by position and relative operands use the top-left cell of the first
+    /// output range.
     pub fn visual_rules_with_context<R: std::io::Read + std::io::Seek>(
         &self,
         workbook: &crate::raw::Reader<R>,
@@ -1009,12 +1011,23 @@ impl crate::Worksheet {
         let origin = |ranges: &[crate::ConditionalFormatRange]| {
             let mut origin = FormulaOrigin::new(Some(workbook.cf_formula_context()), ranges);
             origin.decode = context;
+            if context.is_some()
+                && let Some(first) = ranges
+                    .iter()
+                    .min_by_key(|r| (r.first_column(), r.first_row()))
+            {
+                origin.output = (first.first_row(), first.first_column());
+            }
             origin
         };
         let mut add = |ranges: &[crate::ConditionalFormatRange], future, (rule, details)| {
+            let mut ranges: Vec<_> = ranges.iter().map(area_of).collect();
+            if context.is_some() {
+                ranges.sort_by_key(|r| (r.first_column, r.first_row, r.last_column, r.last_row));
+            }
             formats.push((
                 ConditionalFormat {
-                    ranges: ranges.iter().map(area_of).collect(),
+                    ranges,
                     future,
                     rule_count: 1,
                     rule,
@@ -1309,6 +1322,7 @@ struct FormulaOrigin<'a> {
     context: Option<&'a FormulaContext>,
     row: u16,
     column: u8,
+    output: (u16, u8),
 }
 
 impl<'a> FormulaOrigin<'a> {
@@ -1321,14 +1335,16 @@ impl<'a> FormulaOrigin<'a> {
             context,
             row,
             column,
+            output: (row, column),
         }
     }
 
     fn render(self, tokens: &[u8]) -> Option<String> {
         if let Some(context) = self.decode {
-            let expr = crate::formula_expr::decode_rule(
+            let expr = crate::formula_expr::decode_rebased_rule(
                 tokens,
                 (self.row.into(), self.column.into()),
+                (self.output.0.into(), self.output.1.into()),
                 context,
             )
             .ok()?;

@@ -807,3 +807,45 @@ fn indexed_workbook_and_builtin_names_keep_their_bindings_in_xlsx() {
     let sheet = xml(&package, "/xl/worksheets/sheet1.xml");
     assert!(sheet.contains("_xlnm.Criteria+1</f>"), "{sheet}");
 }
+
+#[test]
+fn disjoint_ranges_use_the_same_origin_for_rule_data_and_formulas() {
+    let result = convert(
+        &std::fs::read(fixture("biff8/unordered-rule-ranges.xls")).unwrap(),
+        FileFormat::Xlsx,
+        &Options::new().on_loss(litchi_convert::OnLoss::Fail),
+    )
+    .unwrap();
+    let package = open(&result.output);
+    let sheet = xml(&package, "/xl/worksheets/sheet1.xml");
+    for item in [
+        "sqref=\"B3:B4 D6:E8\"",
+        "<formula>A2&gt;Rate",
+        "<formula>$B3&lt;19",
+        "<formula1>A2+Rate",
+        "<formula2>$B3+25",
+    ] {
+        assert!(sheet.contains(item), "{item} in {sheet}");
+    }
+}
+
+#[test]
+fn crossed_rule_ranges_keep_their_biff_grid_reference() {
+    let input = std::fs::read(fixture("biff8/crossed-rule-ranges.xls")).unwrap();
+    let result = convert(
+        &input,
+        FileFormat::Xlsx,
+        &Options::new().on_loss(litchi_convert::OnLoss::Fail),
+    )
+    .unwrap();
+    let package = open(&result.output);
+    let sheet = xml(&package, "/xl/worksheets/sheet1.xml");
+    for item in [
+        "sqref=\"A6:B8 D3:D4\"",
+        "<formula>IV5&gt;Rate",
+        "<formula1>IV5+Rate",
+        "<formula2>$B6+25",
+    ] {
+        assert!(sheet.contains(item), "{item} in {sheet}");
+    }
+}

@@ -120,6 +120,63 @@ pub fn decode_rule(
     decode_with_origin(rgce, &[], origin, context, true)
 }
 
+/// Decode a BIFF worksheet rule at its source range, then place its relative
+/// references at an output range in the wider SpreadsheetML grid. Resolving
+/// the BIFF coordinates first preserves references that wrap at column IV.
+pub fn decode_rebased_rule(
+    rgce: &[u8],
+    source: (u32, u32),
+    target: (u32, u32),
+    context: &dyn DecodeContext,
+) -> Result<Expr, DecodeError> {
+    let mut expr = decode_rule(rgce, source, context)?;
+    if source == target {
+        return Ok(expr);
+    }
+    let shift = |value: &mut u32, from, to, max| {
+        let Some(new) = value
+            .checked_add(to)
+            .and_then(|n| n.checked_sub(from))
+            .filter(|n| *n <= max)
+        else {
+            return false;
+        };
+        *value = new;
+        true
+    };
+    let mut valid = true;
+    expr.walk_mut(&mut |node| {
+        if let Expr::Reference(reference) = node {
+            let (cells, rows, columns) = match &mut reference.target {
+                Target::Cell(a) => ([Some(a), None], true, true),
+                Target::Area(a, b) => ([Some(a), Some(b)], true, true),
+                Target::Rows(a, b) => ([Some(a), Some(b)], true, false),
+                Target::Columns(a, b) => ([Some(a), Some(b)], false, true),
+                Target::Error => return,
+            };
+            for cell in cells.into_iter().flatten() {
+                if rows && !cell.row_absolute {
+                    valid &= shift(
+                        &mut cell.row,
+                        source.0,
+                        target.0,
+                        litchi_sheet::formula::MAX_ROW,
+                    );
+                }
+                if columns && !cell.column_absolute {
+                    valid &= shift(
+                        &mut cell.column,
+                        source.1,
+                        target.1,
+                        litchi_sheet::formula::MAX_COLUMN,
+                    );
+                }
+            }
+        }
+    });
+    valid.then_some(expr).ok_or(DecodeError::Invalid)
+}
+
 fn decode_with_origin(
     rgce: &[u8],
     extra: &[u8],
