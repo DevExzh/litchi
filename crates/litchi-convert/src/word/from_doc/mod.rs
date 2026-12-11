@@ -165,7 +165,7 @@ fn custom_properties(
         {
             continue;
         }
-        let reason = if name == litchi_ole_common::property_set::user_defined::HYPERLINKS {
+        let reason = if name == user_defined::HYPERLINKS {
             // The binary hyperlink directory belongs in the extended HLinks
             // vector. A scalar custom property cannot represent it.
             Reason::NotYetSupported
