@@ -297,13 +297,29 @@ struct Xti {
     last: i16,
 }
 
+#[derive(Clone, Copy)]
+enum Binding {
+    Workbook,
+    Worksheet(usize),
+    /// A hidden name on a sheet where the workbook spelling is unambiguous.
+    Alias(usize),
+    Unavailable,
+}
+
+struct IndexedName {
+    declaration: String,
+    reference: String,
+    binding: Binding,
+}
+
 /// Resolves sheet, name and external references of the source workbook.
 struct Context {
     sheet_names: Vec<String>,
     sup_books: Vec<SupBook>,
     xti: Vec<Xti>,
     /// Defined names by one-based NAME index.
-    names: Vec<(String, Option<usize>)>,
+    names: Vec<IndexedName>,
+    qualify_names: bool,
     extern_names: Vec<Vec<String>>,
     /// The model external book (one-based) of each external SUPBOOK.
     book_of: Vec<Option<u32>>,
@@ -316,17 +332,8 @@ impl Context {
             sheet_names: sheet_names.to_vec(),
             sup_books: Vec::new(),
             xti: Vec::new(),
-            names: converted_names(reader.defined_name_records(), target)
-                .into_iter()
-                .zip(reader.defined_name_records())
-                .map(|(text, name)| {
-                    let scope = match name.scope {
-                        litchi_xls::NameScope::Workbook => None,
-                        litchi_xls::NameScope::Worksheet(index) => Some(index),
-                    };
-                    (text, scope)
-                })
-                .collect(),
+            names: indexed_names(reader, target),
+            qualify_names: matches!(target, FileFormat::Xlsx | FileFormat::Xlsb),
             extern_names: Vec::new(),
             book_of: Vec::new(),
             books: Vec::new(),
@@ -390,12 +397,105 @@ impl Context {
         context
     }
 
+    fn indexed_name(&self, index: u16, qualify: bool) -> Option<NameTarget> {
+        let name = self.names.get(usize::from(index).checked_sub(1)?)?;
+        let scope = match name.binding {
+            Binding::Unavailable => return None,
+            Binding::Alias(sheet) | Binding::Worksheet(sheet) if qualify => {
+                SheetScope::Sheet(self.sheet_names.get(sheet)?.clone())
+            },
+            _ => SheetScope::Local,
+        };
+        Some(name_target(&name.reference, scope))
+    }
+
     fn sheet_name(&self, index: i16) -> Option<String> {
         usize::try_from(index)
             .ok()
             .and_then(|index| self.sheet_names.get(index))
             .cloned()
     }
+}
+
+/// BIFF selects a name by index. SpreadsheetML resolves a spelling in the
+/// caller's scope. Place a live alias on a worksheet without a local shadow
+/// so its formula still follows edits to the original workbook definition.
+fn indexed_names(reader: &Reader, target: FileFormat) -> Vec<IndexedName> {
+    let names = reader.defined_name_records();
+    let excel = matches!(target, FileFormat::Xlsx | FileFormat::Xlsb);
+    let mut indexed: Vec<_> = converted_names(names, target)
+        .into_iter()
+        .zip(names)
+        .map(|(declaration, name)| {
+            let reference = if excel && matches!(name.kind, litchi_xls::DefinedNameKind::BuiltIn(_))
+            {
+                format!("_xlnm.{declaration}")
+            } else {
+                declaration.clone()
+            };
+            let binding = match name.scope {
+                litchi_xls::NameScope::Workbook => Binding::Workbook,
+                litchi_xls::NameScope::Worksheet(index) => Binding::Worksheet(index),
+            };
+            IndexedName {
+                declaration,
+                reference,
+                binding,
+            }
+        })
+        .collect();
+    if !excel {
+        return indexed;
+    }
+    let mut taken: std::collections::HashSet<_> =
+        indexed.iter().map(|n| n.reference.to_lowercase()).collect();
+    let mut locals = HashMap::<String, std::collections::HashSet<usize>>::new();
+    for n in &indexed {
+        if let Binding::Worksheet(sheet) = n.binding {
+            locals
+                .entry(n.reference.to_lowercase())
+                .or_default()
+                .insert(sheet);
+        }
+    }
+    let sheets: Vec<_> = reader
+        .sheets()
+        .iter()
+        .enumerate()
+        .filter_map(|(i, s)| s.parsed_worksheet_index().map(|_| i))
+        .collect();
+    let mut ordinal = 0;
+    for (n, source) in indexed.iter_mut().zip(names) {
+        if !matches!(n.binding, Binding::Workbook) {
+            continue;
+        }
+        let Some(shadows) = locals.get(&n.reference.to_lowercase()) else {
+            continue;
+        };
+        let free_sheet = sheets.iter().find(|i| !shadows.contains(i));
+        if free_sheet.is_none() && matches!(source.kind, litchi_xls::DefinedNameKind::BuiltIn(_)) {
+            // Renaming a built-in changes its Excel identity. Its consumers
+            // must report the untranslatable binding.
+            n.binding = Binding::Unavailable;
+            continue;
+        }
+        loop {
+            ordinal += 1;
+            let spelling = format!("_Workbook_Name{ordinal}");
+            if taken.insert(spelling.to_lowercase()) {
+                n.reference = spelling;
+                break;
+            }
+        }
+        if let Some(&sheet) = free_sheet {
+            n.binding = Binding::Alias(sheet);
+        } else {
+            // Every worksheet shadows this user name. Give the original
+            // workbook definition a unique spelling and report its rename.
+            n.declaration.clone_from(&n.reference);
+        }
+    }
+    indexed
 }
 
 /// Resolve target spellings by BIFF name index before decoding formulas.
@@ -549,22 +649,14 @@ impl DecodeContext for Context {
     }
 
     fn name(&self, index: u16) -> Option<NameTarget> {
-        let (name, _) = self.names.get(usize::from(index).checked_sub(1)?)?;
-        Some(name_target(name, SheetScope::Local))
+        self.indexed_name(index, self.qualify_names)
     }
 
     fn extern_name(&self, ixti: u16, index: u16) -> Option<NameTarget> {
         let xti = self.xti.get(usize::from(ixti))?;
         let sup_book = usize::from(xti.sup_book);
         match self.sup_books.get(sup_book)? {
-            SupBook::Internal => {
-                let (name, scope) = self.names.get(usize::from(index).checked_sub(1)?)?;
-                let scope = match scope {
-                    Some(sheet) => SheetScope::Sheet(self.sheet_names.get(*sheet)?.clone()),
-                    None => SheetScope::Local,
-                };
-                Some(name_target(name, scope))
-            },
+            SupBook::Internal => self.indexed_name(index, true),
             SupBook::AddIn => {
                 let name = self
                     .extern_names
@@ -1255,7 +1347,7 @@ fn read_formula(
         if (range.first_row, range.first_column) != (row, column) {
             return FormulaRead::ArrayMember;
         }
-        if let Some(expr) = cell.formula().and_then(|text| text::parse(text).ok()) {
+        if let Some(expr) = cell.formula().and_then(unindexed_formula) {
             return FormulaRead::Formula(Formula {
                 expr,
                 kind: FormulaKind::Array(range),
@@ -1263,13 +1355,23 @@ fn read_formula(
         }
         return FormulaRead::Unreadable;
     }
-    match cell.formula().and_then(|text| text::parse(text).ok()) {
+    match cell.formula().and_then(unindexed_formula) {
         Some(expr) => FormulaRead::Formula(Formula {
             expr: text::clean_rendered(expr),
             kind: FormulaKind::Normal,
         }),
         None => FormulaRead::Unreadable,
     }
+}
+
+/// Rendered fallback text has no BIFF name ordinals. If it mentions a name,
+/// the caller must report the unreadable formula rather than guess its scope.
+fn unindexed_formula(source: &str) -> Option<crate::sheet::formula::Expr> {
+    use crate::sheet::formula::Expr;
+    let expr = text::parse(source).ok()?;
+    let mut has_name = false;
+    expr.walk(&mut |n| has_name |= matches!(n, Expr::Name(_) | Expr::Call(Function::Custom(_), _)));
+    (!has_name).then_some(expr)
 }
 
 fn read_names(
@@ -1287,10 +1389,8 @@ fn read_names(
             litchi_xls::DefinedNameKind::BuiltIn(builtin) => Some(builtin_from_leaf(builtin)),
             litchi_xls::DefinedNameKind::User => None,
         };
-        let display = context
-            .names
-            .get(index)
-            .map_or_else(|| display_name(name), |(text, _)| text.clone());
+        let indexed = &context.names[index];
+        let display = indexed.declaration.clone();
         // A hidden procedure with a #NAME? body binds a formula token. A
         // workbook definition with the same prefix still belongs in the model.
         if name.hidden
@@ -1313,7 +1413,7 @@ fn read_names(
                 .or_else(|| {
                     name.formula
                         .as_deref()
-                        .and_then(|text| text::parse(text).ok())
+                        .and_then(unindexed_formula)
                         .map(text::clean_rendered)
                 })
         };
@@ -1332,7 +1432,7 @@ fn read_names(
                 Reason::Approximated,
             )?;
         }
-        workbook.names.push(DefinedName {
+        let definition = DefinedName {
             name: display,
             builtin,
             scope,
@@ -1340,7 +1440,26 @@ fn read_names(
             function: name.function,
             comment: name.comment.clone(),
             formula,
-        });
+        };
+        if let Binding::Alias(sheet) = indexed.binding {
+            let name = builtin.map_or_else(
+                || definition.name.clone(),
+                |b| format!("_xlnm.{}", b.name()),
+            );
+            workbook.names.push(DefinedName {
+                name: indexed.reference.clone(),
+                builtin: None,
+                scope: NameScope::Sheet(sheet),
+                hidden: true,
+                function: false,
+                comment: None,
+                formula: Some(crate::sheet::formula::Expr::Name(NameRef {
+                    scope: SheetScope::Local,
+                    name,
+                })),
+            });
+        }
+        workbook.names.push(definition);
     }
     let _ = Function::Named(String::new());
     Ok(())

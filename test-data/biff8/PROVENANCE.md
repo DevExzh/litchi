@@ -1,3 +1,5 @@
 - `inline-rich.xls` is a BIFF8 workbook with an inline RString cell. Source project: Litchi. Upstream path: this directory. License: Apache-2.0.
 - `surrogate-sst.xls` is a BIFF8 workbook with an unpaired UTF-16 surrogate in a shared string. Source project: Litchi. Upstream path: this directory. License: Apache-2.0.
 - `workbook-builtins.xlsx` contains formulas referencing the fourteen built-in Excel names. Source project: Litchi. Upstream path: this directory. License: Apache-2.0.
+- `shadowed-workbook-name.xls` uses a shadowed workbook name in a cell and two worksheet rules. Source project: Litchi. Upstream path: this directory. License: Apache-2.0.
+- `builtin-and-user-name.xls` contains indexed references to a built-in and a user name with the same spelling. Source project: Litchi. Upstream path: this directory. License: Apache-2.0.

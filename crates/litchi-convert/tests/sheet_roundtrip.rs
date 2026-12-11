@@ -211,7 +211,7 @@ fn xls_user_name_with_a_builtin_spelling_keeps_its_formula_references() {
         let cell = &names.sheets[0].cells[&(0, 0)];
         assert_eq!(cell.value, "7");
         if target == FileFormat::Xlsx {
-            assert_eq!(cell.formula.as_deref(), Some("_USER_PRINT_AREA_2+1"));
+            assert_eq!(cell.formula.as_deref(), Some("DATA!_USER_PRINT_AREA_2+1"));
         } else {
             assert_eq!(cell.formula, None);
             assert!(
@@ -935,13 +935,13 @@ fn xls_conditional_and_validation_formulas_follow_renamed_names_by_index() {
     let output = litchi_xlsx::Package::from_bytes(&converted.output).unwrap();
     let sheet = output.workbook_ref().sheet("Data").unwrap().unwrap();
     let cf = sheet.conditional_formattings().unwrap();
-    assert_eq!(cf[0].rules[0].formulas[0], "A2>_User_Print_Area");
+    assert_eq!(cf[0].rules[0].formulas[0], "A2>Data!_User_Print_Area");
     let rules = sheet.data_validations().unwrap();
     let dv = &rules[0].validations()[0];
     assert!(
-        matches!(dv.formula1(), Some(litchi_xlsx::data_validation::ListSource::Formula(f)) if f.as_str()=="_User_Print_Area")
+        matches!(dv.formula1(), Some(litchi_xlsx::data_validation::ListSource::Formula(f)) if f.as_str()=="Data!_User_Print_Area")
     );
-    assert_eq!(dv.formula2().unwrap().as_str(), "_User_Print_Area+10");
+    assert_eq!(dv.formula2().unwrap().as_str(), "Data!_User_Print_Area+10");
 }
 
 #[test]

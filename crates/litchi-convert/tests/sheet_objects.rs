@@ -749,3 +749,61 @@ fn builtins_keep_their_formula_spelling_through_xlsb() {
         );
     }
 }
+
+#[test]
+fn indexed_workbook_and_builtin_names_keep_their_bindings_in_xlsx() {
+    let strict = Options::new().on_loss(litchi_convert::OnLoss::Fail);
+    let result = convert(
+        &std::fs::read(fixture("biff8/shadowed-workbook-name.xls")).unwrap(),
+        FileFormat::Xlsx,
+        &strict,
+    )
+    .unwrap();
+    let package = open(&result.output);
+    let book = xml(&package, "/xl/workbook.xml");
+    let sheet = xml(&package, "/xl/worksheets/sheet1.xml");
+    assert!(book.contains("name=\"SalesProjectionX\" localSheetId=\"0\">6"));
+    assert!(book.contains("name=\"SalesProjectionX\">13"));
+    assert!(book.contains(
+        "name=\"_Workbook_Name1\" localSheetId=\"1\" hidden=\"1\">SalesProjectionX</definedName>"
+    ));
+    for expr in [
+        "Other!_Workbook_Name1+1</f>",
+        "&gt;Other!_Workbook_Name1</formula>",
+        ">Other!_Workbook_Name1</formula1>",
+    ] {
+        assert!(sheet.contains(expr), "{sheet}");
+    }
+    // A live alias needs a sheet on which the global spelling is visible.
+    let source = std::fs::read(fixture("biff8/shadowed-workbook-name.xls")).unwrap();
+    let package = litchi_xls::Package::from_bytes(&source).unwrap();
+    let mut edit = package.edit_sheet_features().unwrap();
+    edit.add_defined_name("SalesProjectionX", "25", Some(1))
+        .unwrap();
+    let all_shadowed = edit.commit().unwrap().into_package().to_bytes().unwrap();
+    let renamed = convert(&all_shadowed, FileFormat::Xlsx, &Options::new()).unwrap();
+    assert!(
+        renamed
+            .report
+            .findings()
+            .iter()
+            .any(|f| f.category == Category::DefinedNames && f.reason == Reason::Approximated)
+    );
+    let package = open(&renamed.output);
+    assert!(
+        xml(&package, "/xl/workbook.xml").contains("name=\"_Workbook_Name1\">13</definedName>")
+    );
+    assert!(xml(&package, "/xl/worksheets/sheet1.xml").contains("<f>_Workbook_Name1+1</f>"));
+    assert!(matches!(convert(&all_shadowed, FileFormat::Xlsx, &strict),
+        Err(litchi_convert::Error::LossRefused { finding }) if finding.category == Category::DefinedNames));
+
+    let result = convert(
+        &std::fs::read(fixture("biff8/builtin-and-user-name.xls")).unwrap(),
+        FileFormat::Xlsx,
+        &strict,
+    )
+    .unwrap();
+    let package = open(&result.output);
+    let sheet = xml(&package, "/xl/worksheets/sheet1.xml");
+    assert!(sheet.contains("_xlnm.Criteria+1</f>"), "{sheet}");
+}
