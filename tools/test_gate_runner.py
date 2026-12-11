@@ -87,6 +87,12 @@ class GateRunnerTests(unittest.TestCase):
                 text=True,
             )
             self.assertEqual(output.strip(), "fresh")
+            reused = subprocess.run(
+                ["bash", RUNNER.with_name("install_typecheck_wheel.sh"), tools, env, wheel],
+                capture_output=True, text=True,
+            )
+            self.assertNotEqual(reused.returncode, 0)
+            self.assertIn("Expected an empty wheel installation directory", reused.stderr)
 
     def test_every_fuzz_workspace_has_a_tracked_lock(self) -> None:
         tracked = set(

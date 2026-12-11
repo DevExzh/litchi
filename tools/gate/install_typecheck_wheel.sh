@@ -3,6 +3,12 @@ set -eu
 tools=$1 env=$2
 shift 2
 
+shopt -s dotglob nullglob
+contents=("$env"/*)
+if (( ${#contents[@]} )); then
+    echo "Expected an empty wheel installation directory: $env" >&2
+    exit 1
+fi
 "$tools/bin/python" -m venv "$env"
 # pip skips a wheel if it can already see the same version in the tools venv.
 "$env/bin/python" -I -m pip install -q --no-index --no-deps "$@"
