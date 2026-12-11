@@ -154,8 +154,6 @@ pub(super) struct SourceInner {
 
 struct SourceCatalog {
     presentation: SourcePart,
-    package_relationships: Box<[RelationshipBinding]>,
-    presentation_binding: PartBinding,
     slides: Box<[Arc<SourceSlideData>]>,
 }
 
@@ -1737,20 +1735,16 @@ impl SourceBackedPresentation {
         let package = &self.inner.package;
         package.check_execution()?;
         package.source_version()?;
-        if !self.inner.strict_slide_list {
+        let strict_catalog = if !self.inner.strict_slide_list {
             // The lenient open repaired the slide list; the editor refuses
             // such a list. Rebuild the strict catalog over the same indexed
             // package so the refusal (or, defensively, the strict graph) is
             // exactly the editor's own.
             let catalog = source_catalog(package, None)?;
-            package.check_execution()?;
-            package.source_version()?;
-            return Ok(EditorSeed {
-                package_relationships: Arc::from(catalog.package_relationships),
-                presentation_binding: Arc::new(catalog.presentation_binding),
-                strict_catalog: Some((catalog.presentation, catalog.slides)),
-            });
-        }
+            Some((catalog.presentation, catalog.slides))
+        } else {
+            None
+        };
         let package_relationships = Arc::from(relationship_bindings(package, package.rels())?);
         let view = package.main_document_part()?;
         let presentation_binding = Arc::new(part_binding(package, &view)?);
@@ -1759,7 +1753,7 @@ impl SourceBackedPresentation {
         Ok(EditorSeed {
             package_relationships,
             presentation_binding,
-            strict_catalog: None,
+            strict_catalog,
         })
     }
 
@@ -2110,8 +2104,9 @@ impl SourceBackedPresentationEditor {
         // The lossless editor keeps the strict slide-list contract.
         let catalog = source_catalog(&package, None)?;
         package.check_execution()?;
-        let package_relationships = Arc::from(catalog.package_relationships);
-        let presentation_binding = Arc::new(catalog.presentation_binding);
+        let package_relationships = Arc::from(relationship_bindings(&package, package.rels())?);
+        let presentation_binding =
+            Arc::new(part_binding(&package, &package.main_document_part()?)?);
         Ok(Self {
             admission: Arc::default(),
             text_boxes: Arc::default(),
@@ -6327,7 +6322,7 @@ fn validate_slide_graph(
         slides.push(Arc::new(SourceSlideData {
             position,
             slide_id: reference.id(),
-            part_uri: part_uri.clone(),
+            part_uri,
             binding: Arc::new(SlideBinding {
                 slide_reference_id: clone_relationship_text(
                     reference.relationship_id(),
@@ -6365,7 +6360,6 @@ fn source_catalog(
     let view = package.main_document_part()?;
     let presentation = SourcePart::from_view(&view, view.data()?)?;
     package.check_execution()?;
-    let presentation_binding = part_binding(package, &view)?;
     let main = PresentationPart::from_part(&presentation)?;
     let references = match tolerance {
         Some(tolerance) => main.slide_references_with_tolerance(tolerance)?,
@@ -6376,8 +6370,6 @@ fn source_catalog(
     package.check_execution()?;
     Ok(SourceCatalog {
         presentation,
-        package_relationships: relationship_bindings(package, package.rels())?,
-        presentation_binding,
         slides,
     })
 }
