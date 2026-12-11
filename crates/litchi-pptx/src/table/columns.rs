@@ -166,14 +166,12 @@ impl Dimension {
     }
 }
 
-/// One `a:tr`: its element span, the value span of its `h`, its cells and
-/// the start of its end tag.
+/// The row element and opening tag, its height and its direct cells.
 struct RowInfo {
     span: Range<usize>,
     tag: Range<usize>,
     height: Option<Dimension>,
     cells: Vec<CellInfo>,
-    end: usize,
 }
 
 #[derive(Default)]
@@ -494,14 +492,11 @@ fn read_grid_with_fragment_fallback(
                     },
                     GridNode::Row => {
                         let height = Dimension::read(element, &xml[tag.clone()], tag.start, b"h")?;
-                        let empty = matches!(event, Event::Empty(_));
                         grid.rows.push(RowInfo {
                             tag: tag.clone(),
                             span: tag.clone(),
                             height,
                             cells: Vec::new(),
-                            // An empty row has no end tag to insert before.
-                            end: if empty { usize::MAX } else { 0 },
                         });
                     },
                     GridNode::Cell => {
@@ -547,7 +542,6 @@ fn read_grid_with_fragment_fallback(
                     if let Some(row) = grid.rows.last_mut()
                         && row.span.start == start
                     {
-                        row.end = before;
                         row.span.end = after;
                     }
                 } else if kind == GridNode::Table {
@@ -780,14 +774,14 @@ pub(crate) fn change(
                 let row_name = tag_name(tag)?;
                 let row_prefix = row_name.rsplit_once(':').map_or("", |(p, _)| p);
                 let cell = new_cell(row_prefix, text);
-                if row.end == usize::MAX {
+                if tag.ends_with(b"/>") {
                     edits.push((row.tag.clone(), expanded(tag, &cell)?));
                     continue;
                 }
-                let at = row
-                    .cells
-                    .get(position)
-                    .map_or(row.end, |cell| cell.span.start);
+                let at = row.cells.get(position).map_or_else(
+                    || row.cells.last().map_or(row.tag.end, |cell| cell.span.end),
+                    |cell| cell.span.start,
+                );
                 if row.cells.len() < position {
                     return Err(invalid("a row has fewer cells than the column position"));
                 }
@@ -1413,5 +1407,36 @@ mod tests {
         let set = apply(&bare, Change::RowHeight { row: 0, height: 60 }).unwrap();
         assert!(set.contains(r#"<a:tr h="60">"#), "{set}");
         assert!(apply(FRAME, Change::RowHeight { row: 3, height: 1 }).is_err());
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn appended_column_precedes_the_row_extension() {
+    for (grid, cells, position) in [
+        ("<a:tblGrid/>", "", 0),
+        (
+            r#"<a:tblGrid><a:gridCol w="1"><a:extLst/></a:gridCol></a:tblGrid>"#,
+            "<a:tc/>",
+            1,
+        ),
+    ] {
+        let xml = format!(
+            r#"<a:tbl xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">{grid}<a:tr h="1">{cells}<a:extLst/></a:tr></a:tbl>"#
+        );
+        let edited = change(
+            xml.as_bytes(),
+            0..xml.len(),
+            Change::Insert {
+                position,
+                width: Some(2),
+                text: "",
+            },
+        )
+        .unwrap()
+        .unwrap();
+        let text = std::str::from_utf8(&edited).unwrap();
+        assert!(text.contains(r#"<a:gridCol w="2"/>"#));
+        assert!(text.contains("</a:tc><a:extLst/></a:tr>"));
     }
 }
