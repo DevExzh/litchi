@@ -123,7 +123,7 @@ pub(in crate::sheet) fn read_for_target(
             let end = first
                 .saturating_add(count)
                 .min(litchi_sheet::formula::MAX_COLUMN + 1);
-            titles.include(col, table, first, end, false, rec, loc)?;
+            titles.include(col, table, first..end, false, rec, loc)?;
             let (outline, collapsed) = grouping(col, table, "table-column-group");
             if outline > 7 {
                 rec.degraded(Category::Dimensions, loc, Reason::NotRepresentable)?;
@@ -274,8 +274,7 @@ pub(in crate::sheet) fn read_for_target(
             titles.include(
                 n,
                 table,
-                row,
-                end.min(litchi_sheet::formula::MAX_ROW + 1),
+                row..end.min(litchi_sheet::formula::MAX_ROW + 1),
                 true,
                 grid.rec,
                 loc,

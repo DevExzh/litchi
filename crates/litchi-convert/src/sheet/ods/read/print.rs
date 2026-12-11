@@ -14,8 +14,7 @@ impl Titles {
         &mut self,
         node: Node<'_, '_>,
         table: Node<'_, '_>,
-        first: u32,
-        end: u32,
+        range: std::ops::Range<u32>,
         rows: bool,
         rec: &mut Recorder<'_>,
         loc: Location,
@@ -25,7 +24,8 @@ impl Titles {
         } else {
             "table-header-columns"
         };
-        if first >= end {
+        let (first, end) = (range.start, range.end);
+        if first >= end || node.parent() == Some(table) {
             return Ok(());
         }
         let Some(header) = node
