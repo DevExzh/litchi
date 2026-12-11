@@ -937,21 +937,39 @@ impl ParagraphCopy {
 
 /// The current edit domain starts after the active revision wall. Historical
 /// SPRMs are opaque bytes to an ordinary formatting assignment.
-fn character_edit_start(sprms: &[crate::sprm::Sprm]) -> Result<usize> {
-    let mut start = 0;
-    for sprm in sprms.iter().filter(|s| s.opcode == SPRM_C_WALL) {
-        start = match sprm.operand_byte() {
-            Some(1) => sprm.offset + sprm.size,
-            Some(0) => 0,
-            _ => return Err(corrupted("invalid character revision wall")),
-        };
+fn character_edit_start(sprms: &[crate::sprm::Sprm], opcodes: &[u16]) -> Result<usize> {
+    use crate::sprm_operations::{SPRM_C_HPS, SPRM_C_ISTD, SPRM_C_RG_FTC0};
+    let mut wall = 0;
+    let mut modifiers = 0;
+    for sprm in sprms {
+        let end = sprm.offset + sprm.size;
+        if sprm.opcode == SPRM_C_WALL {
+            wall = match sprm.operand_byte() {
+                Some(1) => end,
+                Some(0) => 0,
+                _ => return Err(corrupted("invalid character revision wall")),
+            };
+        } else if (sprm.opcode >> 10) & 7 == 2 {
+            // Resets and style selection can change an earlier assignment.
+            // Relative sizes also consume the preceding size, so retain it.
+            let op = sprm.opcode & 0x1ff;
+            if matches!(op, 0x32 | 0x33 | 0x47 | 0x4c)
+                || (op == 0x30 && !opcodes.contains(&SPRM_C_ISTD))
+                || op == 0x31
+                || (opcodes.contains(&SPRM_C_HPS)
+                    && matches!(op, 0x40 | 0x44 | 0x46 | 0x49 | 0x4a | 0x4d))
+                || (opcodes.contains(&SPRM_C_RG_FTC0) && op == 0x3d)
+            {
+                modifiers = end;
+            }
+        }
     }
-    Ok(start)
+    Ok(wall.max(modifiers))
 }
 
 fn select_sprms(group: &[u8], opcodes: &[u16]) -> Result<Vec<u8>> {
     let sprms = strict_sprms(group)?;
-    let start = character_edit_start(&sprms)?;
+    let start = character_edit_start(&sprms, opcodes)?;
     let mut output = Vec::new();
     for sprm in sprms {
         if sprm.offset >= start && opcodes.contains(&sprm.opcode) {
@@ -963,7 +981,7 @@ fn select_sprms(group: &[u8], opcodes: &[u16]) -> Result<Vec<u8>> {
 
 fn replace_character_sprms(group: &[u8], opcodes: &[u16], fragment: &[u8]) -> Result<Vec<u8>> {
     let sprms = strict_sprms(group)?;
-    let start = character_edit_start(&sprms)?;
+    let start = character_edit_start(&sprms, opcodes)?;
     let mut output = Vec::with_capacity(group.len());
     for sprm in sprms {
         if sprm.offset < start || !opcodes.contains(&sprm.opcode) {
@@ -1607,7 +1625,7 @@ impl RevisionEditor {
         let mut uniform = None;
         for group in groups {
             let sprms = strict_sprms(group)?;
-            let active = character_edit_start(&sprms)?;
+            let active = character_edit_start(&sprms, &[opcode])?;
             let value = sprms
                 .iter()
                 .rev()
