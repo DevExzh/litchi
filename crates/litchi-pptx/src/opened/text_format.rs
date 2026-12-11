@@ -2638,7 +2638,7 @@ mod property_rewrite_tests {
     }
 
     #[test]
-    fn a_character_bullet_pins_a_unicode_bullet_font() {
+    fn character_bullets_and_numbering_replace_a_symbol_font() {
         let ppr = br#"<a:pPr><a:buFont typeface="Wingdings"/><a:buChar char="&#167;"/></a:pPr>"#;
         let format = ParagraphFormat {
             list: Some(Some(ListStyle::Character('\u{2022}'))),
@@ -2658,10 +2658,9 @@ mod property_rewrite_tests {
         };
         let rewritten =
             super::paragraph_format::rewrite(ppr, b"a", None, &numbered, false).unwrap();
-        assert!(
-            std::str::from_utf8(&rewritten)
-                .unwrap()
-                .contains("Wingdings")
+        assert_eq!(
+            std::str::from_utf8(&rewritten).unwrap(),
+            r#"<a:pPr><a:buFont typeface="+mj-lt"/><a:buAutoNum type="arabicPeriod"/></a:pPr>"#
         );
     }
 }

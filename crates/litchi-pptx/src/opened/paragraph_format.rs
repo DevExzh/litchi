@@ -159,13 +159,16 @@ pub(super) fn rewrite(
         }
     }
     if let Some(list) = format.list {
-        if let Some(ListStyle::Character(_)) = list {
-            // A character bullet is a Unicode code point. An inherited or
-            // local symbol font such as Wingdings would draw a different
-            // glyph, so the bullet font is pinned to a Unicode font.
+        // Replace any local or inherited symbol font when switching list styles.
+        let typeface = match list {
+            Some(ListStyle::Character(_)) => Some("Arial"),
+            Some(ListStyle::Numbered(_)) => Some("+mj-lt"),
+            Some(ListStyle::None) | None => None,
+        };
+        if let Some(typeface) = typeface {
             changes.push(ChildChange {
                 rank: 5,
-                bytes: Some(format!(r#"<{prefix}buFont typeface="Arial"/>"#).into_bytes()),
+                bytes: Some(format!(r#"<{prefix}buFont typeface="{typeface}"/>"#).into_bytes()),
             });
         }
         changes.push(ChildChange {
