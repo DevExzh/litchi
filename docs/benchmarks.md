@@ -11,6 +11,10 @@ The repository contains benchmarks in two workspace packages.
   paragraphs, XLSX worksheet cells and PPTX text boxes at 1,000, 10,000 and
   100,000 elements. Each worksheet holds up to 10,000 cells and each slide
   holds up to 1,000 shapes. The presentation edit spans up to ten slides.
+  For PPTX, the suite also measures full text extraction, one text-box add,
+  100 text-box adds to the first slide through separate calls and an atomic
+  batch, and saving and reopening an edited deck. Use the Criterion filter
+  `large/pptx/` to select these workloads.
   DOCX also measures 100 successive paragraph appends through separate
   `File::add` calls. Input generation happens outside the timed operations.
 - `litchi-bench` compares the facade and independent readers on the same
