@@ -56,6 +56,72 @@ pub struct Edit<P = Package> {
     compaction: CompactionPolicy,
 }
 
+/// Consecutive direct-body paragraph appends in a package edit. Each push
+/// validates the authored paragraph and returns its projected position. Finish
+/// the run to read or edit its result, or drop it to discard the entire edit.
+pub struct ParagraphAppends<P = Package> {
+    edit: Edit<P>,
+    tail: transaction::ParagraphTail,
+    published: Option<P>,
+}
+
+impl<P: Clone> ParagraphAppends<P> {
+    /// Append one paragraph immediately before the final section properties.
+    ///
+    /// # Errors
+    /// Returns a typed text, property or resource error without staging the paragraph.
+    pub fn push(&mut self, paragraph: &super::NewParagraph) -> Result<Position> {
+        let position = self.tail.push(self.edit.inner_mut()?, paragraph)?;
+        self.published = None;
+        Ok(position)
+    }
+
+    /// Complete the XML splice and return the edit with its reversible native operations.
+    ///
+    /// # Errors
+    /// Returns validation, readback or allocation failures without changing the package.
+    pub fn finish(mut self) -> Result<Edit<P>> {
+        self.tail.finish(self.edit.inner_mut()?)?;
+        Ok(self.edit)
+    }
+}
+
+impl ParagraphAppends<crate::source_backed::Package> {
+    /// Append and verify one paragraph against the last admitted package revision.
+    /// Pass the visible body of the original package to start the run. The
+    /// snapshot budget covers the original main XML and the proposed final XML.
+    /// Returns `Ok(None)` without staging when individual publication is needed.
+    ///
+    /// # Errors
+    /// Returns paragraph, budget, source or publication errors without staging the item.
+    pub fn try_push_indexed(
+        &mut self,
+        blocks: Option<&crate::Blocks>,
+        paragraph: &super::NewParagraph,
+    ) -> Result<Option<Position>> {
+        let package = match self.published.as_ref() {
+            Some(previous) => previous,
+            None if self.tail.starts_at_source() => &self.edit.package,
+            None => return Ok(None),
+        };
+        // OPC and the XML audit see the latest revision. The native edit owns
+        // the original snapshot and applies the same charge as an eager push.
+        let Some((next, position)) =
+            package.try_append_indexed_paragraph_if(blocks, paragraph, &|_, after| {
+                self.edit
+                    .inner_ref(|edit| edit.admit_snapshot_xml(after))??;
+                Ok(true)
+            })?
+        else {
+            return Ok(None);
+        };
+        let staged = self.tail.push(self.edit.inner_mut()?, paragraph)?;
+        debug_assert_eq!(staged, position);
+        self.published = Some(next);
+        Ok(Some(staged))
+    }
+}
+
 fn deferred_error(operation: &'static str) -> transaction::Error {
     transaction::Error::Document(crate::Error::internal(
         operation,
@@ -220,6 +286,20 @@ impl<P: Clone> Edit<P> {
     ) -> Result<&mut Self> {
         self.inner_mut()?.format_paragraph(paragraph, change)?;
         Ok(self)
+    }
+
+    /// Start appending paragraphs to the body. The run retains the insertions
+    /// as separate native operations and materializes the main XML once.
+    ///
+    /// # Errors
+    /// Returns the source, XML or managed-owner refusals of a formatted insertion.
+    pub fn append_paragraphs(mut self) -> Result<ParagraphAppends<P>> {
+        let tail = transaction::ParagraphTail::new(self.inner_mut()?)?;
+        Ok(ParagraphAppends {
+            edit: self,
+            tail,
+            published: None,
+        })
     }
 
     /// Insert a paragraph with typed direct properties at a body anchor.

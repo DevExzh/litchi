@@ -148,6 +148,9 @@ impl Pptx {
         // The native text target counts every shape in pre-order; the new
         // box is appended after all of them.
         let scene_index = Position::new(scene.len());
+        // The native editor validates its own before and after scenes. Release
+        // this detached path lookup and its reservations before staging them.
+        drop(scene);
         let preset = format.take_geometry();
         let properties = format.properties();
         let body = [litchi_pptx::opened::TextAssignment::new(

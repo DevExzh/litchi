@@ -2332,6 +2332,7 @@ impl Edit {
     /// Returns a typed [`Refusal`] for every operation outside the proven
     /// bounded dependency closure and [`Error::Invalid`] for a failed package
     /// update.
+    #[cfg(test)]
     pub(crate) fn replace_paragraph(
         &mut self,
         position: Position,
@@ -2356,19 +2357,51 @@ impl Edit {
         self.replace_span(target, span, replacement)
     }
 
-    pub(crate) fn replace_displayed_paragraph(
+    pub(crate) fn replace_indexed_paragraph(
         &mut self,
+        index: &mut Option<ParagraphPositions>,
         position: Position,
         replacement: &str,
+        displayed: bool,
     ) -> Result<()> {
+        let index = match index {
+            Some(index) => index,
+            None => index.insert(ParagraphPositions::new(&self.editor)?),
+        };
         let target = TextTarget::body_paragraph(position);
-        let span = resolve_target(&self.editor, target)?;
-        if span.text.chars().any(segments::anchor) && !replacement.chars().any(segments::anchor) {
+        let (start_cp, end_cp) =
+            index
+                .range(position.get())
+                .ok_or(Error::Refused(if displayed {
+                    Refusal::TargetNotFound
+                } else {
+                    Refusal::ParagraphNotFound
+                }))?;
+        let text = self
+            .editor
+            .decode_text_range(start_cp, end_cp)
+            .map_err(Error::Invalid)?;
+        let span = SourceSpan {
+            target,
+            start_cp,
+            end_cp,
+            text,
+        };
+        let before = self.editor.main_story_cp_len();
+        if displayed
+            && span.text.chars().any(segments::anchor)
+            && !replacement.chars().any(segments::anchor)
+        {
             let raw = segments::with_displayed_text(&span.text, replacement)?;
-            self.replace_span(target, span, &raw)
+            self.replace_span(target, span, &raw)?;
         } else {
-            self.replace_span(target, span, replacement)
+            self.replace_span(target, span, replacement)?;
         }
+        index.shift(
+            position.get(),
+            i64::from(self.editor.main_story_cp_len()) - i64::from(before),
+        );
+        Ok(())
     }
 
     fn replace_span(
@@ -2688,25 +2721,33 @@ impl Edit {
     ///
     /// Returns a typed refusal for a position past the end, structural text,
     /// a tracked neighbour mark, unmodeled CP-indexed tables, or a limit.
-    pub(crate) fn insert_paragraph(&mut self, position: Position, text: &str) -> Result<()> {
+    pub(crate) fn insert_indexed_paragraph(
+        &mut self,
+        positions: &mut Option<ParagraphPositions>,
+        position: Position,
+        text: &str,
+    ) -> Result<()> {
         if has_structural_content(text) {
             return Err(Error::Refused(
                 Refusal::ReplacementContainsStructuralContent,
             ));
         }
-        let paragraphs = source_paragraphs(&self.editor)?;
-        let template = paragraphs
-            .get(position.get())
-            .or_else(|| {
-                (position.get() == paragraphs.len())
-                    .then(|| paragraphs.last())
-                    .flatten()
-            })
+        let index = match positions {
+            Some(index) => index,
+            None => positions.insert(ParagraphPositions::new(&self.editor)?),
+        };
+        let at_end = position.get() == index.ranges.len();
+        let template = if at_end {
+            position.get().checked_sub(1)
+        } else {
+            Some(position.get())
+        };
+        let (start, mark) = template
+            .and_then(|i| index.range(i))
             .ok_or(Error::Refused(Refusal::ParagraphNotFound))?;
         let mut units = text.encode_utf16().collect::<Vec<_>>();
         self.ensure_replacement_capacity(units.len())?;
         self.ensure_structural_capacity()?;
-        let mark = template.end_cp;
         let mark_end = mark.checked_add(1).ok_or_else(cp_overflow)?;
         if text_revision_intersects(&self.editor, mark, mark_end)? {
             return Err(Error::Refused(Refusal::TrackedText));
@@ -2716,13 +2757,16 @@ impl Edit {
             .editor
             .template_paragraph(mark, units)
             .map_err(Error::Invalid)?;
-        let at = match paragraphs.get(position.get()) {
-            Some(paragraph) => paragraph.start_cp,
-            None => mark_end,
-        };
+        let at = if at_end { mark_end } else { start };
         self.editor
             .insert_paragraph_copy(at, &copy)
             .map_err(Error::Invalid)?;
+        // The inserted mark inherits the checked ordinary neighbour's PAPX.
+        // Appending leaves all indexed CP ranges intact. A middle insertion
+        // changes ordinal addressing, so the next operation rebuilds it.
+        if !at_end || !index.append(at, copy.len()) {
+            *positions = None;
+        }
         self.replacement_units = self.replacement_units.saturating_add(copy.len());
         self.changes.push(Change::Paragraph {
             position,
@@ -6011,9 +6055,11 @@ fn cp_overflow() -> Error {
     ))
 }
 
-fn source_paragraphs(editor: &RevisionEditor) -> Result<Vec<SourceParagraph>> {
+fn visit_source_paragraphs(
+    editor: &RevisionEditor,
+    mut visit: impl FnMut(u32, u32, &str),
+) -> Result<()> {
     let text = editor.main_story_text().map_err(Error::Invalid)?;
-    let mut output = Vec::new();
     let mut start_cp = 0u32;
     let mut start_byte = 0usize;
     let mut cp = 0u32;
@@ -6026,11 +6072,7 @@ fn source_paragraphs(editor: &RevisionEditor) -> Result<Vec<SourceParagraph>> {
         })?;
         if character == '\r' {
             if !editor.is_in_table_at_cp(cp).map_err(Error::Invalid)? {
-                output.push(SourceParagraph {
-                    start_cp,
-                    end_cp: cp,
-                    text: text[start_byte..byte].to_string(),
-                });
+                visit(start_cp, cp, &text[start_byte..byte]);
             }
             start_cp = next_cp;
             start_byte = byte + character.len_utf8();
@@ -6046,7 +6088,82 @@ fn source_paragraphs(editor: &RevisionEditor) -> Result<Vec<SourceParagraph>> {
             "decoded main story has an inconsistent CP length".to_string(),
         )));
     }
-    Ok(output)
+    Ok(())
+}
+
+fn source_paragraphs(editor: &RevisionEditor) -> Result<Vec<SourceParagraph>> {
+    let mut paragraphs = Vec::new();
+    visit_source_paragraphs(editor, |start_cp, end_cp, text| {
+        paragraphs.push(SourceParagraph {
+            start_cp,
+            end_cp,
+            text: text.to_owned(),
+        });
+    })?;
+    Ok(paragraphs)
+}
+
+/// Original ordinary-paragraph CP ranges and a Fenwick tree of UTF-16
+/// length changes. Text edits preserve paragraph and cell marks. All other
+/// package operations discard the index before accessing the mutable editor.
+pub(crate) struct ParagraphPositions {
+    ranges: Vec<(u32, u32)>,
+    shifts: Vec<i64>,
+}
+
+impl ParagraphPositions {
+    fn new(editor: &RevisionEditor) -> Result<Self> {
+        let mut ranges = Vec::new();
+        visit_source_paragraphs(editor, |start, end, _| ranges.push((start, end)))?;
+        Ok(Self {
+            shifts: vec![0; ranges.len() + 1],
+            ranges,
+        })
+    }
+    fn prefix(&self, mut count: usize) -> i64 {
+        let mut sum = 0;
+        while count > 0 {
+            sum += self.shifts[count];
+            count &= count - 1;
+        }
+        sum
+    }
+    fn range(&self, index: usize) -> Option<(u32, u32)> {
+        let &(start, end) = self.ranges.get(index)?;
+        Some((
+            u32::try_from(i64::from(start) + self.prefix(index)).ok()?,
+            u32::try_from(i64::from(end) + self.prefix(index + 1)).ok()?,
+        ))
+    }
+    fn append(&mut self, at: u32, units: usize) -> bool {
+        let count = self.ranges.len();
+        let prior_shift = self.prefix(count);
+        let Ok(start) = u32::try_from(i64::from(at) - prior_shift) else {
+            return false;
+        };
+        let Some(end) = u32::try_from(units)
+            .ok()
+            .and_then(|units| units.checked_sub(1))
+            .and_then(|length| start.checked_add(length))
+        else {
+            return false;
+        };
+        let slot = count + 1;
+        // The new tree slot also covers the preceding length changes up to
+        // the lowest set bit of its one-based position.
+        let start_of_group = slot & (slot - 1);
+        self.shifts.push(prior_shift - self.prefix(start_of_group));
+        self.ranges.push((start, end));
+        true
+    }
+
+    fn shift(&mut self, index: usize, delta: i64) {
+        let mut slot = index + 1;
+        while slot < self.shifts.len() {
+            self.shifts[slot] += delta;
+            slot += slot & slot.wrapping_neg();
+        }
+    }
 }
 
 fn projected_paragraphs(editor: &RevisionEditor, projection: Projection) -> Result<Vec<Paragraph>> {

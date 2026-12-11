@@ -159,10 +159,11 @@ fn convert_in_format(view: &DocumentView<'_>, options: &MarkdownOptions) -> Resu
         content
     };
 
-    // Combine metadata and content
-    let mut markdown = String::with_capacity(metadata_md.len().saturating_add(content_md.len()));
-    markdown.push_str(&metadata_md);
-    markdown.push_str(&content_md);
+    let mut markdown = content_md;
+    if !metadata_md.is_empty() {
+        markdown.reserve_exact(metadata_md.len());
+        markdown.insert_str(0, &metadata_md);
+    }
     #[cfg(feature = "docx")]
     if let Some(bundle) = docx_bundle {
         markdown.push_str(&bundle.render_note_definitions(options)?);

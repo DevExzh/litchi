@@ -96,10 +96,14 @@ impl PreparedTopology {
                             .package
                             .read_part_with_session(index, &mut session, None)
                             .and_then(|data| data.into_arc())
-                            .unwrap_or_else(|_| unequal_to(bytes));
+                            .unwrap_or_else(|_| unequal_to(bytes.as_slice()));
                         originals.push((partname.clone(), original));
                     }
-                    Arc::clone(bytes)
+                    match bytes {
+                        ChangedOverlayPayload::Shared(bytes) => Arc::clone(bytes),
+                        ChangedOverlayPayload::Insertion(insert) => Arc::clone(insert.bytes()),
+                        ChangedOverlayPayload::Owned(bytes) => Arc::new(bytes.clone()),
+                    }
                 },
                 None => {
                     let index = effective.source_index.ok_or_else(|| {

@@ -7,11 +7,13 @@ mod durable;
 #[cfg(test)]
 mod element_tests;
 mod formatting;
+mod paragraph_index;
 pub(crate) use formatting::{
     ChartMarkup, FontHint, PictureMarkup, PictureRewrite, SmartArtMarkup, object_numbers,
 };
 #[cfg(feature = "equation")]
 pub(crate) use formatting::{ObjectMarkup, ObjectRewrite};
+pub(super) use paragraph_index::ParagraphIndex;
 pub(crate) mod fields;
 #[cfg(test)]
 mod formatting_tests;
@@ -46,6 +48,7 @@ use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 
 pub(crate) use durable::durable_transfer_operations;
 pub use durable::{Composition, History, JoinError, Prepared, ThreeWayError, ThreeWayPlan};
+pub(crate) use formatting::{AppendLayout, ParagraphTail};
 pub use formatting::{
     BodyAnchor, BodyBlock, ElementAnchor, ElementPath, ElementStep, MAX_NEW_TABLE_DIMENSION,
     NewCell, NewParagraph, NewRun, NewTable, ParagraphEquation, RunAnchor,
@@ -1144,10 +1147,12 @@ impl XmlStorage {
 #[derive(Clone)]
 pub struct Snapshot {
     xml: XmlStorage,
-    paragraphs: Arc<[Range]>,
-    paragraph_namespaces: Arc<[NamespaceBindings]>,
+    pub(super) paragraphs: ParagraphIndex<Range>,
+    paragraph_namespaces: ParagraphIndex<NamespaceBindings>,
     tables: Arc<[Range]>,
     block_controls: Arc<[Range]>,
+    pub(super) paragraph_body: bool,
+    elements: usize,
     content_end: u32,
     conformance: Conformance,
     admission: Option<Arc<ManagedAdmission>>,
@@ -1181,6 +1186,8 @@ impl Snapshot {
             paragraph_namespaces: layout.paragraph_namespaces.into(),
             tables: layout.tables.into(),
             block_controls: layout.block_controls.into(),
+            elements: layout.elements,
+            paragraph_body: layout.paragraph_body,
             content_end: layout.content_end,
             conformance: layout.conformance,
             admission: None,
@@ -1203,6 +1210,8 @@ impl Snapshot {
             paragraph_namespaces: layout.paragraph_namespaces.into(),
             tables: layout.tables.into(),
             block_controls: layout.block_controls.into(),
+            elements: layout.elements,
+            paragraph_body: layout.paragraph_body,
             content_end: layout.content_end,
             conformance: layout.conformance,
             admission: None,
@@ -1257,7 +1266,7 @@ impl Snapshot {
     /// same structural shape, so the new layout is the old one with those
     /// paragraphs resized and everything after them shifted, and every
     /// whole-document verdict the scanner reaches is unchanged (see
-    /// [`preserves_body_child_shape`]). Anything the proof does not establish
+    /// the shape checks). Anything the proof does not establish
     /// falls back to the full rescan, so the incremental path is never the only
     /// thing between unproven bytes and a snapshot.
     fn with_spliced_paragraphs(
@@ -1314,6 +1323,7 @@ impl Snapshot {
                 source,
             })?;
         let mut previous_end = 0usize;
+        let mut elements = self.elements;
         for splice in splices {
             if splice.start < previous_end || splice.start > splice.end {
                 return Ok(None);
@@ -1321,9 +1331,10 @@ impl Snapshot {
             let Some(before) = source.get(splice.start..splice.end) else {
                 return Ok(None);
             };
-            if !policy.admits(before, splice.replacement, xml_len) {
+            let Some(count) = policy.updated_elements(before, splice.replacement, elements) else {
                 return Ok(None);
-            }
+            };
+            elements = count;
             // Each paragraph's inherited-namespace snapshot is carried over
             // unchanged, which is exact only while neither side of a splice
             // declares a namespace; any declaration takes the full rescan.
@@ -1377,7 +1388,7 @@ impl Snapshot {
                 }),
             }
         }
-        if index != bounds.len() {
+        if index != bounds.len() || elements > MAX_DOCUMENT_NODES {
             return Ok(None);
         }
 
@@ -1405,9 +1416,10 @@ impl Snapshot {
         }
         Ok(Some(SplicedLayout {
             paragraphs: paragraphs.into(),
-            paragraph_namespaces: Arc::clone(&self.paragraph_namespaces),
+            paragraph_namespaces: self.paragraph_namespaces.clone(),
             tables,
             block_controls,
+            elements,
             content_end,
         }))
     }
@@ -1440,10 +1452,10 @@ impl Snapshot {
     /// `None` when it is not proven, which routes the caller to the rescan.
     ///
     /// The scanner's verdicts about the new child are those of
-    /// [`grows_body_child_within_limits`]: the fragment must be one balanced
+    /// the element-count and depth checks: the fragment must be one balanced
     /// element without declarations, processing instructions or a `body`
-    /// name, within the depth limit, in a part small enough that the element
-    /// limit cannot be reached. Its classification must be a
+    /// name, within the depth limit, within the scanned document
+    /// element budget. Its classification must be a
     /// WordprocessingML `p`: its root's prefix must resolve to a
     /// WordprocessingML namespace in the body's scope, which a neighbouring
     /// direct-body paragraph without declarations of its own records, and the
@@ -1463,7 +1475,6 @@ impl Snapshot {
             return Ok(None);
         };
         if xml_len > MAX_DOCUMENT_XML_BYTES
-            || xml_len / 4 > MAX_DOCUMENT_NODES
             || contains_namespace_declaration_marker(fragment)
             || !owned.iter().all(u8::is_ascii_whitespace)
         {
@@ -1472,7 +1483,11 @@ impl Snapshot {
         let Some(shape) = body_child_shape(paragraph) else {
             return Ok(None);
         };
-        if shape.names_body
+        let Some(elements) = self.elements.checked_add(shape.nodes) else {
+            return Ok(None);
+        };
+        if elements > MAX_DOCUMENT_NODES
+            || shape.names_body
             || shape
                 .max_depth
                 .checked_add(2)
@@ -1574,6 +1589,19 @@ impl Snapshot {
         ) else {
             return Ok(None);
         };
+        if position == self.paragraphs.len() {
+            return Ok(Some(SplicedLayout {
+                paragraphs: self.paragraphs.appended(vec![Range {
+                    start: at,
+                    length: paragraph_length,
+                }]),
+                paragraph_namespaces: self.paragraph_namespaces.appended(vec![Arc::clone(scope)]),
+                tables,
+                block_controls,
+                elements,
+                content_end,
+            }));
+        }
         let mut paragraphs = Vec::new();
         let mut namespaces = Vec::new();
         paragraphs
@@ -1609,18 +1637,12 @@ impl Snapshot {
             });
             namespaces.push(Arc::clone(scope_of));
         }
-        if position == self.paragraphs.len() {
-            paragraphs.push(Range {
-                start: at,
-                length: paragraph_length,
-            });
-            namespaces.push(Arc::clone(scope));
-        }
         Ok(Some(SplicedLayout {
             paragraphs: paragraphs.into(),
             paragraph_namespaces: namespaces.into(),
             tables,
             block_controls,
+            elements,
             content_end,
         }))
     }
@@ -1674,6 +1696,17 @@ impl Snapshot {
         {
             return Ok(None);
         }
+        let start = paragraph.start as usize;
+        let Some(shape) = self
+            .xml_bytes()
+            .get(start..start + paragraph.length as usize)
+            .and_then(body_child_shape)
+        else {
+            return Ok(None);
+        };
+        let Some(elements) = self.elements.checked_sub(shape.nodes) else {
+            return Ok(None);
+        };
         let shift = |ranges: &Arc<[Range]>| -> Option<Arc<[Range]>> {
             let mut shifted = Vec::with_capacity(ranges.len());
             for range in ranges.iter() {
@@ -1730,6 +1763,7 @@ impl Snapshot {
             paragraph_namespaces: namespaces.into(),
             tables,
             block_controls,
+            elements,
             content_end,
         }))
     }
@@ -1753,8 +1787,10 @@ impl Snapshot {
             paragraph_namespaces: layout.paragraph_namespaces,
             tables: layout.tables,
             block_controls: layout.block_controls,
+            elements: layout.elements,
             content_end: layout.content_end,
             conformance: self.conformance,
+            paragraph_body: self.paragraph_body,
             admission: None,
             publication: None,
         }
@@ -1794,6 +1830,8 @@ impl Snapshot {
             paragraph_namespaces: layout.paragraph_namespaces.into(),
             tables: layout.tables.into(),
             block_controls: layout.block_controls.into(),
+            elements: layout.elements,
+            paragraph_body: layout.paragraph_body,
             content_end: layout.content_end,
             conformance: layout.conformance,
             admission: Some(admission),
@@ -1835,6 +1873,8 @@ impl Snapshot {
             paragraph_namespaces: layout.paragraph_namespaces.into(),
             tables: layout.tables.into(),
             block_controls: layout.block_controls.into(),
+            elements: layout.elements,
+            paragraph_body: layout.paragraph_body,
             content_end: layout.content_end,
             conformance: layout.conformance,
             admission: Some(admission),
@@ -1873,6 +1913,8 @@ impl Snapshot {
             paragraph_namespaces: layout.paragraph_namespaces.into(),
             tables: layout.tables.into(),
             block_controls: layout.block_controls.into(),
+            elements: layout.elements,
+            paragraph_body: layout.paragraph_body,
             content_end: layout.content_end,
             conformance: layout.conformance,
             admission: Some(admission),
@@ -1922,6 +1964,12 @@ impl Snapshot {
                 )))
             },
         }
+    }
+
+    pub(super) fn paragraph_span(&self, position: Position) -> Option<(u32, u32)> {
+        self.paragraphs
+            .get(position.get())
+            .map(|range| (range.start, range.length))
     }
 
     /// End of ordinary body content, before the final section or the body end tag.
@@ -6722,7 +6770,7 @@ impl Edit {
         self.projected.range(position)
     }
 
-    fn admit_snapshot_xml(&self, projected_bytes: usize) -> Result<()> {
+    pub(super) fn admit_snapshot_xml(&self, projected_bytes: usize) -> Result<()> {
         let Some(maximum) = self.snapshot_budget else {
             return Ok(());
         };
@@ -7307,9 +7355,9 @@ fn managed_operation_memory_bytes(operation_count: usize) -> Result<usize> {
 }
 
 #[derive(Debug, Clone, Copy)]
-struct Range {
-    start: u32,
-    length: u32,
+pub(super) struct Range {
+    pub(super) start: u32,
+    pub(super) length: u32,
 }
 
 /// One accepted rewrite of a whole direct-body paragraph.
@@ -7344,12 +7392,13 @@ impl SpliceBound {
 /// A layout derived from an existing one by resizing rewritten paragraphs and
 /// shifting every later direct-body range.
 struct SplicedLayout {
-    paragraphs: Arc<[Range]>,
+    paragraphs: ParagraphIndex<Range>,
     /// The source snapshot's per-paragraph inherited declarations, still exact
     /// because no splice adds or removes a namespace declaration.
-    paragraph_namespaces: Arc<[NamespaceBindings]>,
+    paragraph_namespaces: ParagraphIndex<NamespaceBindings>,
     tables: Arc<[Range]>,
     block_controls: Arc<[Range]>,
+    elements: usize,
     content_end: u32,
 }
 
@@ -7369,56 +7418,33 @@ struct BodyChildShape {
 #[derive(Clone, Copy)]
 enum SplicePolicy {
     /// Only replacements that add no element and no nesting
-    /// ([`preserves_body_child_shape`]): the text operations.
+    /// (the shape checks): the text operations.
     SameShape,
     /// Also replacements that grow within proven document bounds
-    /// ([`grows_body_child_within_limits`]): the formatting and run
+    /// (using the scanned element count and depth): the formatting and run
     /// operations, which add property elements and runs.
     BoundedGrowth,
 }
 
 impl SplicePolicy {
-    fn admits(self, before: &[u8], after: &[u8], xml_len: usize) -> bool {
-        preserves_body_child_shape(before, after)
-            || (matches!(self, Self::BoundedGrowth)
-                && grows_body_child_within_limits(before, after, xml_len))
+    /// Replacing a whole paragraph preserves its classification when its
+    /// root tag and namespace scope stay identical. Count the removed and
+    /// inserted elements against the original scan, including across a batch.
+    fn updated_elements(self, before: &[u8], after: &[u8], elements: usize) -> Option<usize> {
+        let previous = body_child_shape(before)?;
+        let next = body_child_shape(after)?;
+        if next.names_body || before[..previous.root_tag_len] != after[..next.root_tag_len] {
+            return None;
+        }
+        let fits = match self {
+            Self::SameShape => next.nodes <= previous.nodes && next.max_depth <= previous.max_depth,
+            Self::BoundedGrowth => next.max_depth + 2 <= MAX_DOCUMENT_DEPTH,
+        };
+        fits.then_some(())?;
+        elements
+            .checked_sub(previous.nodes)?
+            .checked_add(next.nodes)
     }
-}
-
-/// Whether splicing `after` in place of `before` into a document of
-/// `xml_len` bytes leaves every verdict of [`scan_document`] unchanged even
-/// though `after` may hold more elements or deeper nesting.
-///
-/// [`preserves_body_child_shape`] lists the four kinds of conclusion the
-/// scanner reaches about the inside of a direct body child. With identical
-/// root start tags and no namespace declaration on either side (the caller
-/// checks that), the child is classified identically. Two of the others are
-/// proven here instead of by "no growth":
-///
-/// - **Depth.** A direct body child starts at depth 3 (`w:document` is 1 and
-///   `w:body`, which the scanner requires there, is 2), so its deepest element
-///   is at most `2 + max_depth`; at most `MAX_DOCUMENT_DEPTH` cannot fail.
-/// - **Elements.** Every counted element takes at least four bytes (`<a/>`,
-///   or `<a>` with `</a>`), so a document of `xml_len` bytes holds at most
-///   `xml_len / 4` of them; when that is at most `MAX_DOCUMENT_NODES`, the
-///   count cannot exceed the limit.
-///
-/// The remaining verdicts — declarations, processing instructions and
-/// unbalanced nesting — are refused by [`body_child_shape`] itself. The
-/// scanner also refuses a WordprocessingML `body` element anywhere but under
-/// the root, so a fragment naming `body` takes the rescan.
-fn grows_body_child_within_limits(before: &[u8], after: &[u8], xml_len: usize) -> bool {
-    let (Some(previous), Some(next)) = (body_child_shape(before), body_child_shape(after)) else {
-        return false;
-    };
-    next.root_tag_len == previous.root_tag_len
-        && before.get(..previous.root_tag_len) == after.get(..next.root_tag_len)
-        && !next.names_body
-        && next
-            .max_depth
-            .checked_add(2)
-            .is_some_and(|depth| depth <= MAX_DOCUMENT_DEPTH)
-        && xml_len / 4 <= MAX_DOCUMENT_NODES
 }
 
 /// Shift direct-body sibling ranges across the accepted paragraph splices.
@@ -7791,7 +7817,7 @@ fn paragraph_slice(xml: &[u8], range: Range) -> Option<&[u8]> {
 /// bytes.
 fn inherits_xml_space(snapshot: &Snapshot) -> bool {
     let prologue_end = [
-        snapshot.paragraphs.first().map(|range| range.start),
+        snapshot.paragraphs.get(0).map(|range| range.start),
         snapshot.tables.first().map(|range| range.start),
         snapshot.block_controls.first().map(|range| range.start),
         Some(snapshot.content_end),
@@ -7830,15 +7856,11 @@ fn inherits_xml_space(snapshot: &Snapshot) -> bool {
 /// around the splice are untouched, so the namespace bindings in scope at the
 /// root are the same on both sides and the identical start tag therefore
 /// resolves identically.
+#[cfg(test)]
 fn preserves_body_child_shape(before: &[u8], after: &[u8]) -> bool {
-    let (Some(previous), Some(next)) = (body_child_shape(before), body_child_shape(after)) else {
-        return false;
-    };
-    next.nodes <= previous.nodes
-        && next.max_depth <= previous.max_depth
-        && next.root_tag_len == previous.root_tag_len
-        && before.get(..previous.root_tag_len) == after.get(..next.root_tag_len)
-        && !next.names_body
+    SplicePolicy::SameShape
+        .updated_elements(before, after, MAX_DOCUMENT_NODES)
+        .is_some()
 }
 
 /// Where [`body_child_shape`] is relative to the single root of the fragment.
@@ -7949,6 +7971,8 @@ struct Layout {
     paragraph_namespaces: Vec<NamespaceBindings>,
     tables: Vec<Range>,
     block_controls: Vec<Range>,
+    paragraph_body: bool,
+    elements: usize,
     content_end: u32,
     conformance: Conformance,
 }
@@ -8650,6 +8674,21 @@ fn scan_document_with_context(xml: &[u8], context: Option<&ExecutionContext>) ->
     // paragraphs share one snapshot while their scope is unchanged.
     let mut paragraph_namespaces = Vec::new();
     let mut namespace_capture = NamespaceCapture::default();
+    // Consecutive direct paragraphs without local declarations inherit the
+    // same body scope. A local declaration resumes the full capture, including
+    // its aggregate admission charge when the scope changes back.
+    let mut body_scope: Option<NamespaceBindings> = None;
+    let mut paragraph_scope = |element: &quick_xml::events::BytesStart<'_>,
+                               tracker: &BindingTracker|
+     -> Result<NamespaceBindings> {
+        let inherited = !contains_namespace_declaration_marker(element.attributes_raw());
+        if inherited && let Some(scope) = &body_scope {
+            return Ok(Arc::clone(scope));
+        }
+        let scope = namespace_capture.capture_tracker(tracker)?;
+        body_scope = inherited.then(|| Arc::clone(&scope));
+        Ok(scope)
+    };
     let mut tables = Vec::new();
     let mut block_controls = Vec::new();
     let mut body_depth = None;
@@ -8659,6 +8698,7 @@ fn scan_document_with_context(xml: &[u8], context: Option<&ExecutionContext>) ->
     let mut conformance = None;
     let mut saw_document = false;
     let mut depth = 0usize;
+    let mut paragraph_body = true;
     let mut nodes = 0usize;
     // Namespace accounting is only needed for the managed work charge. Keep
     // this state out of ordinary/unmanaged layout scans so they retain their
@@ -8811,6 +8851,7 @@ fn scan_document_with_context(xml: &[u8], context: Option<&ExecutionContext>) ->
                     let is_table = is_word && local == b"tbl";
                     let is_control = is_word && local == b"sdt";
                     let is_section = is_word && local == b"sectPr";
+                    paragraph_body &= is_paragraph || is_section;
                     // A child after the body-final section properties is
                     // refused only when it is body content; producers write
                     // `w:altChunk` imports there, which stay an untouched tail
@@ -8824,7 +8865,7 @@ fn scan_document_with_context(xml: &[u8], context: Option<&ExecutionContext>) ->
                         .into());
                     }
                     let namespaces = if is_paragraph {
-                        Some(namespace_capture.capture_tracker(&tracker)?)
+                        Some(paragraph_scope(&element, &tracker)?)
                     } else {
                         None
                     };
@@ -8846,6 +8887,7 @@ fn scan_document_with_context(xml: &[u8], context: Option<&ExecutionContext>) ->
                     let (prefix, local) = split_qualified_name(element.name().into_inner());
                     let is_word = is_classified_body_child(local)
                         && is_wordprocessing_namespace(&tracker.resolve_prefix_bytes(prefix));
+                    paragraph_body &= is_word && matches!(local, b"p" | b"sectPr");
                     if final_section_start.is_some() && is_word {
                         return Err(crate::Error::InvalidFormat(
                             "body-final section properties are not the final body child".into(),
@@ -8854,7 +8896,7 @@ fn scan_document_with_context(xml: &[u8], context: Option<&ExecutionContext>) ->
                     }
                     if is_word && local == b"p" {
                         paragraphs.push(checked_range(event_start, event_end)?);
-                        paragraph_namespaces.push(namespace_capture.capture_tracker(&tracker)?);
+                        paragraph_namespaces.push(paragraph_scope(&element, &tracker)?);
                     }
                     if is_word && local == b"tbl" {
                         tables.push(checked_range(event_start, event_end)?);
@@ -8962,6 +9004,8 @@ fn scan_document_with_context(xml: &[u8], context: Option<&ExecutionContext>) ->
         tables,
         block_controls,
         content_end,
+        elements: nodes,
+        paragraph_body,
         conformance: document_conformance,
     })
 }
@@ -9001,6 +9045,7 @@ fn scan_document_with_context_nsreader_oracle(
     let mut saw_document = false;
     let mut namespace_capture = NamespaceCapture::default();
     let mut depth = 0usize;
+    let mut paragraph_body = true;
     let mut nodes = 0usize;
     // Namespace accounting is only needed for the managed work charge. Keep
     // this state out of ordinary/unmanaged layout scans so they retain their
@@ -9126,6 +9171,7 @@ fn scan_document_with_context_nsreader_oracle(
                     let is_table = is_word && local.as_ref() == b"tbl";
                     let is_control = is_word && local.as_ref() == b"sdt";
                     let is_section = is_word && local.as_ref() == b"sectPr";
+                    paragraph_body &= is_paragraph || is_section;
                     if final_section_start.is_some()
                         && (is_paragraph || is_table || is_control || is_section)
                     {
@@ -9151,6 +9197,7 @@ fn scan_document_with_context_nsreader_oracle(
                 if body_depth.is_some_and(|body| child_depth == body + 1) {
                     let is_word = is_wordprocessing_namespace(&namespace);
                     let local = element.local_name();
+                    paragraph_body &= is_word && matches!(local.as_ref(), b"p" | b"sectPr");
                     if final_section_start.is_some()
                         && is_word
                         && is_classified_body_child(local.as_ref())
@@ -9265,6 +9312,8 @@ fn scan_document_with_context_nsreader_oracle(
         tables,
         block_controls,
         content_end,
+        elements: nodes,
+        paragraph_body,
         conformance: document_conformance,
     })
 }
@@ -13747,8 +13796,10 @@ mod tests {
         let Ok(layout) = scan_document(snapshot.xml_bytes()) else {
             return false;
         };
-        ranges_equal(&snapshot.paragraphs, &layout.paragraphs)
-            && ranges_equal(&snapshot.tables, &layout.tables)
+        ranges_equal(
+            &snapshot.paragraphs.iter().copied().collect::<Vec<_>>(),
+            &layout.paragraphs,
+        ) && ranges_equal(&snapshot.tables, &layout.tables)
             && ranges_equal(&snapshot.block_controls, &layout.block_controls)
             && snapshot.content_end == layout.content_end
             && snapshot.conformance.namespace() == layout.conformance.namespace()
