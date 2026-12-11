@@ -37,6 +37,41 @@ impl<'a> Formats<'a> {
         let Some(root) = root.filter(|n| self.audited.insert(*n)) else {
             return Ok(());
         };
+        let typography = |ns, key| {
+            self.styles
+                .property(family, name, "text-properties", ns, key)
+        };
+        if typography(FONS, "font-weight")
+            .is_some_and(|v| !matches!(v, "normal" | "bold" | "400" | "700"))
+            || typography(FONS, "font-style").is_some_and(|v| !matches!(v, "normal" | "italic"))
+            || typography(STYLENS, "text-underline-style")
+                .is_some_and(|v| !matches!(v, "solid" | "none"))
+            || typography(STYLENS, "text-line-through-style")
+                .is_some_and(|v| !matches!(v, "solid" | "none"))
+        {
+            rec.degraded(Category::CharacterFormatting, loc, Reason::Approximated)?;
+        }
+        if [
+            "border",
+            "border-left",
+            "border-right",
+            "border-top",
+            "border-bottom",
+        ]
+        .iter()
+        .any(|key| {
+            self.styles
+                .property(family, name, "table-cell-properties", FONS, key)
+                .is_some_and(|v| {
+                    v != "none"
+                        && !matches!(
+                            v.split_whitespace().nth(1),
+                            Some("solid" | "double" | "dashed" | "dotted" | "none")
+                        )
+                })
+        }) {
+            rec.degraded(Category::CellStyles, loc, Reason::Approximated)?;
+        }
         let mut chain = std::iter::successors(Some(root), |n| {
             n.attribute((STYLENS, "parent-style-name"))
                 .and_then(|p| self.styles.get(family, p))
@@ -282,10 +317,10 @@ impl<'a> Formats<'a> {
             font.height = u16::try_from(t.value).unwrap_or(font.height);
         }
         if let Some(v) = a(FONS, "font-weight") {
-            font.bold = v == "bold";
+            font.bold = v == "bold" || v.parse::<u16>().is_ok_and(|w| w >= 600);
         }
         if let Some(v) = a(FONS, "font-style") {
-            font.italic = v == "italic";
+            font.italic = matches!(v, "italic" | "oblique");
         }
         if let Some(v) = a(STYLENS, "text-line-through-style") {
             font.strike = v != "none";

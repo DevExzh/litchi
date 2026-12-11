@@ -627,3 +627,27 @@ fn hidden_protected_values_report_the_display_loss() {
         );
     }
 }
+
+#[test]
+fn numeric_bold_and_approximated_cell_typography_are_distinguished() {
+    let props = r##"<style:style style:name="S" style:family="table-cell"><style:text-properties fo:font-weight="700" fo:font-style="oblique" style:text-underline-style="dotted"/><style:table-cell-properties fo:border="1pt groove #ff0000"/></style:style>"##;
+    let input = sample(
+        Kind::Spreadsheet,
+        props,
+        r#"<table:table table:name="T"><table:table-row><table:table-cell table:style-name="S" office:value-type="float" office:value="1"/></table:table-row></table:table>"#,
+    );
+    let opts = Options::new();
+    let mut rec = Recorder::new(&opts);
+    let book = read(&input, &mut rec).unwrap();
+    let xf = &book.styles.cell_xfs[book.sheets[0].cells[0].xf as usize];
+    let font = &book.styles.fonts[xf.font as usize];
+    assert!(font.bold && font.italic);
+    let report = rec.finish(()).report;
+    assert!(
+        report
+            .findings_in(Category::CharacterFormatting)
+            .next()
+            .is_some()
+    );
+    assert!(report.findings_in(Category::CellStyles).next().is_some());
+}
