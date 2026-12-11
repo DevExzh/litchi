@@ -230,6 +230,40 @@ mod tests {
     }
 
     #[test]
+    fn appended_events_do_not_reuse_the_original_physical_admission() {
+        let source = slide();
+        let usage = media_parts::fragment_usage(&source).unwrap();
+        let physical = litchi_opc::SourceLimits::builder()
+            .max_events(usage.events)
+            .unwrap()
+            .build()
+            .unwrap();
+        crate::source_limits::validate_xml_limits(&source, physical).unwrap();
+        let cache = TextBoxCache::default();
+        let (after, _) = cache
+            .append(
+                &source,
+                Some(Arc::clone(&source)),
+                None,
+                "extra",
+                (0, 0, 3, 4),
+                1 << 20,
+                Limits::DEFAULT,
+                physical,
+            )
+            .unwrap();
+        assert!(cache.counts(&after).is_some());
+        assert!(!cache.admitted_xml(&after));
+        assert!(matches!(
+            crate::source_limits::validate_xml_limits(&after, physical),
+            Err(Error::Opc(litchi_opc::OpcError::Limit {
+                kind: litchi_opc::SourceLimitKind::Events,
+                ..
+            }))
+        ));
+    }
+
+    #[test]
     fn indexed_and_full_appends_agree_across_revisions_and_shape_limits() {
         let cache = TextBoxCache::default();
         let mut source = slide();
