@@ -325,6 +325,10 @@ mod value_axis {
         assert!(commit.diagnostics().changed());
         assert!(commit.diagnostics().full_reparse_performed());
         assert_eq!(commit.diagnostics().deleted_previews(), PREVIEWS.len());
+        let inverse = commit.patch().inverse();
+        assert_eq!(inverse.inverse(), *commit.patch());
+        let restored = commit.package().apply_slide_chart_value_axis_settings(&inverse)?;
+        assert_eq!(restored.diagnostics().deleted_previews(), 0);
         assert!(commit.diagnostics().touched_components() >= 1);
         assert_locality(&source, &exact_bytes(commit.package())?)?;
         Ok(())

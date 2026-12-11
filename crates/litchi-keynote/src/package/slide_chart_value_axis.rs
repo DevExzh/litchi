@@ -1236,7 +1236,7 @@ impl<'a> Edit<'a> {
                     after: self.after,
                     before_message: None,
                     after_message: None,
-                    deleted_previews: 0,
+                    preview_count: 0,
                     target_requires_invalidated_previews: false,
                 },
                 diagnostics: Diagnostics::unchanged(),
@@ -1291,7 +1291,7 @@ impl<'a> Edit<'a> {
                 after: self.after,
                 before_message: Some(before_message),
                 after_message: Some(after_message),
-                deleted_previews,
+                preview_count: deleted_previews,
                 target_requires_invalidated_previews: true,
             },
             diagnostics: Diagnostics::published(deleted_previews),
@@ -1317,7 +1317,7 @@ pub struct Patch {
     // authorize only the deterministic selected message it was built for.
     before_message: Option<Arc<[u8]>>,
     after_message: Option<Arc<[u8]>>,
-    deleted_previews: usize,
+    preview_count: usize,
     target_requires_invalidated_previews: bool,
 }
 
@@ -1392,7 +1392,7 @@ impl Patch {
             after: self.before,
             before_message: self.after_message.clone(),
             after_message: self.before_message.clone(),
-            deleted_previews: 0,
+            preview_count: self.preview_count,
             target_requires_invalidated_previews: !self.artifacts.is_byte_noop()
                 && !self.target_requires_invalidated_previews,
         }
@@ -1601,7 +1601,7 @@ impl Package {
         Ok(Commit {
             package: candidate,
             patch: patch.clone(),
-            diagnostics: Diagnostics::published(patch.deleted_previews),
+            diagnostics: Diagnostics::published(if patch.target_requires_invalidated_previews { patch.preview_count } else { 0 }),
         })
     }
 }
