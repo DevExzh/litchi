@@ -109,6 +109,7 @@ fn map_text_output_error<E: Into<Error>>(
 #[doc(hidden)]
 #[path = "docx/support.rs"]
 pub mod __unified;
+pub(crate) mod append;
 mod chart;
 mod children;
 mod column;
@@ -132,6 +133,7 @@ mod picture;
 mod props;
 mod publish;
 pub(crate) mod refresh;
+pub(crate) mod reorder;
 mod review;
 mod section;
 pub(crate) mod setters;

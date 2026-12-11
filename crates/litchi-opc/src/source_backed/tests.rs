@@ -1619,6 +1619,127 @@ fn a_remembered_original_proves_insertions_from_its_boundaries() {
 }
 
 #[test]
+fn editing_an_audited_overlay_reuses_physical_bytes_beyond_the_payload_cache() {
+    let bytes = archive_bytes(root_relationships(), b"<original/>", false);
+    let source = Arc::new(CountingSource::new(bytes));
+    let package = SourceBackedPackage::from_read_at(
+        source.clone(),
+        SourceLimits::default(),
+        SourceCacheLimits::new(1, 1).unwrap(),
+        SourceReadPolicy::default(),
+        None,
+    )
+    .unwrap();
+    let name = PackURI::new("/word/document.xml").unwrap();
+    let first = package
+        .prepare_topology(SourceTopologyPlan::new())
+        .unwrap()
+        .apply_xml_bytes(&name, b"<original/>", Arc::new(b"<first/>".to_vec()))
+        .unwrap();
+    let before = source.reads.load(Ordering::SeqCst);
+    let second = first
+        .apply_xml_bytes(&name, b"<first/>", Arc::new(b"<second/>".to_vec()))
+        .unwrap();
+    assert_eq!(source.reads.load(Ordering::SeqCst), before);
+    assert_eq!(
+        first.part(&name).unwrap().data().unwrap().as_bytes(),
+        b"<first/>"
+    );
+    assert_eq!(
+        second.part(&name).unwrap().data().unwrap().as_bytes(),
+        b"<second/>"
+    );
+    let restored = second
+        .apply_xml_bytes(&name, b"<second/>", Arc::new(b"<original/>".to_vec()))
+        .unwrap();
+    assert!(restored.is_noop());
+    source.changed();
+    assert!(matches!(
+        first.apply_xml_bytes(&name, b"<first/>", Arc::new(b"<later/>".to_vec())),
+        Err(OpcError::SourceChanged { .. })
+    ));
+}
+
+#[test]
+fn indexed_xml_insertions_enforce_effective_package_limits_at_publication() {
+    let original = b"<doc/>";
+    let archive = archive_bytes(root_relationships(), original, false);
+    let open = |limits| {
+        SourceBackedPackage::from_vec(archive.clone(), limits, SourceCacheLimits::default(), None)
+            .unwrap()
+    };
+    let name = PackURI::new("/word/document.xml").unwrap();
+    let first = Arc::new(format!("<doc>{}<p/></doc>", "x".repeat(1024)).into_bytes());
+    let fragment = Arc::new(b"<p/>".to_vec());
+    let offset = first.len() - b"</doc>".len();
+    let size = (first.len() + fragment.len()) as u64;
+    let total_parts = size + b"<orphan/>".len() as u64;
+    let aggregate =
+        source_archive_total(&open(SourceLimits::default())) - original.len() as u64 + size;
+    let builder = SourceLimits::builder();
+    for (kind, maximum, limits) in [
+        (
+            SourceLimitKind::PartBytes,
+            size,
+            builder.max_part_bytes(size),
+        ),
+        (
+            SourceLimitKind::EntryBytes,
+            size,
+            builder.max_entry_bytes(size),
+        ),
+        (
+            SourceLimitKind::TotalPartBytes,
+            total_parts,
+            builder.max_total_part_bytes(total_parts),
+        ),
+        (
+            SourceLimitKind::AggregateBytes,
+            aggregate,
+            builder.max_aggregate_bytes(aggregate),
+        ),
+    ] {
+        let graph = open(limits.unwrap().build().unwrap())
+            .prepare_topology(SourceTopologyPlan::new())
+            .unwrap();
+        let proof = xml_minifier::audit::VerifiedSource::verify_indexed(
+            first.clone(),
+            xml_minifier::audit::Limits::default(),
+            xml_minifier::audit::IndexDepth::CHILDREN,
+        )
+        .unwrap();
+        let source = graph
+            .apply_verified_xml_bytes(&name, original, proof)
+            .unwrap();
+        let exact = source
+            .try_insert_xml(&name, offset, fragment.clone())
+            .unwrap()
+            .unwrap();
+        let too_large = exact.try_insert_xml(&name, offset + fragment.len(), fragment.clone());
+        assert!(
+            matches!(too_large, Err(OpcError::Limit { kind: actual, observed, maximum: limit })
+            if actual == kind && observed == maximum + fragment.len() as u64 && limit == maximum)
+        );
+        assert_eq!(
+            source
+                .part(&name)
+                .unwrap()
+                .declared_uncompressed_size()
+                .unwrap(),
+            first.len() as u64
+        );
+        assert_eq!(
+            exact
+                .part(&name)
+                .unwrap()
+                .declared_uncompressed_size()
+                .unwrap(),
+            size
+        );
+    }
+}
+
+#[test]
 fn physical_replacement_audit_remembers_only_passing_originals() {
     // The remembered original verdict and the plan's proof.
     let partname = PackURI::new("/word/document.xml").unwrap();

@@ -237,12 +237,56 @@ struct BodyChild {
 struct Body {
     /// Offset of `</w:body>`.
     body_end: usize,
-    children: Vec<BodyChild>,
+    children: BodyChildren,
     /// Index of the body-final section properties in `children`.
     section: Option<usize>,
     /// A prefix bound to the document's WordprocessingML namespace where the
     /// body's children are, if any is.
     prefix: Option<Vec<u8>>,
+}
+
+/// A paragraph-only body can address children directly through the layout
+/// validated by the document scanner. Mixed bodies also retain unknown slots.
+enum BodyChildren {
+    Paragraphs {
+        ranges: super::ParagraphIndex<super::Range>,
+        section: Option<BodyChild>,
+    },
+    Mixed(Vec<BodyChild>),
+}
+
+impl BodyChildren {
+    fn iter(&self) -> impl Iterator<Item = BodyChild> + '_ {
+        (0..self.len()).filter_map(|i| self.get(i))
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Self::Paragraphs { ranges, section } => ranges.len() + usize::from(section.is_some()),
+            Self::Mixed(children) => children.len(),
+        }
+    }
+
+    fn get(&self, index: usize) -> Option<BodyChild> {
+        match self {
+            Self::Paragraphs { ranges, section } if index == ranges.len() => *section,
+            Self::Paragraphs { ranges, .. } => ranges.get(index).map(|range| BodyChild {
+                start: range.start as usize,
+                end: (range.start + range.length) as usize,
+                kind: ChildKind::Paragraph(index),
+            }),
+            Self::Mixed(children) => children.get(index).copied(),
+        }
+    }
+    fn find(&self, wanted: ChildKind) -> Option<usize> {
+        match self {
+            Self::Paragraphs { ranges, .. } => match wanted {
+                ChildKind::Paragraph(index) if index < ranges.len() => Some(index),
+                _ => None,
+            },
+            Self::Mixed(children) => children.iter().position(|child| child.kind == wanted),
+        }
+    }
 }
 
 impl Body {
@@ -256,13 +300,10 @@ impl Body {
                     (ChildKind::ContentControl(position.get()), position)
                 },
             };
-            self.children
-                .iter()
-                .position(|child| child.kind == wanted)
-                .ok_or(Error::Refused {
-                    position: position.get(),
-                    reason: Refusal::BlockNotFound,
-                })
+            self.children.find(wanted).ok_or(Error::Refused {
+                position: position.get(),
+                reason: Refusal::BlockNotFound,
+            })
         };
         match anchor {
             BodyAnchor::Before(block) => find(block),
@@ -291,18 +332,19 @@ impl Body {
 
     /// The number of direct paragraphs before child index `child`.
     fn paragraphs_before(&self, child: usize) -> usize {
-        self.children
-            .iter()
-            .take(child)
-            .filter(|found| matches!(found.kind, ChildKind::Paragraph(_)))
-            .count()
+        match &self.children {
+            BodyChildren::Paragraphs { ranges, .. } => ranges.len().min(child),
+            BodyChildren::Mixed(children) => children
+                .iter()
+                .take(child)
+                .filter(|found| matches!(found.kind, ChildKind::Paragraph(_)))
+                .count(),
+        }
     }
 
     /// The child index of direct paragraph `position`.
     fn paragraph_child(&self, position: usize) -> Option<usize> {
-        self.children
-            .iter()
-            .position(|child| child.kind == ChildKind::Paragraph(position))
+        self.children.find(ChildKind::Paragraph(position))
     }
 
     /// The bytes child `child` owns: from its start to the next child's start
@@ -315,6 +357,320 @@ impl Body {
             .get(child + 1)
             .map_or(self.body_end, |next| next.start);
         Some((found.start, next))
+    }
+}
+
+/// Admission state for standalone appends to an already published direct
+/// paragraph body. The package binds it to its own immutable effective part.
+#[derive(Clone)]
+pub(crate) struct AppendLayout {
+    pub(crate) offset: usize,
+    ranges: super::ParagraphIndex<super::Range>,
+    namespaces: super::ParagraphIndex<crate::namespace::NamespaceBindings>,
+    len: usize,
+    elements: usize,
+    prefix: Vec<u8>,
+    conformance: Conformance,
+}
+
+impl AppendLayout {
+    pub(crate) fn from_body(
+        source: &super::Snapshot,
+        blocks: &crate::Blocks,
+    ) -> Result<Option<Self>> {
+        if !blocks.has_direct_paragraph_layout(source) || !source.paragraph_body {
+            return Ok(None);
+        }
+        let body = body_of_snapshot(source)?;
+        let Some(prefix) = body.prefix else {
+            return Ok(None);
+        };
+        if source.paragraph_count() == 0
+            || !source.tables.is_empty()
+            || !source.block_controls.is_empty()
+        {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            offset: source.body_content_end(),
+            ranges: source.paragraphs.clone(),
+            namespaces: source.paragraph_namespaces.clone(),
+            len: source.xml_bytes().len(),
+            elements: source.elements,
+            prefix,
+            conformance: source.conformance,
+        }))
+    }
+
+    pub(crate) fn count(&self) -> usize {
+        self.ranges.len()
+    }
+
+    pub(crate) fn materialize(
+        &self,
+        proof: xml_minifier::audit::VerifiedSource,
+        lineage: super::SourceLineage,
+        version: super::SourceVersion,
+        partname: &super::PackURI,
+    ) -> Result<super::Snapshot> {
+        if self.len != proof.bytes().len() {
+            return Err(Error::SemanticPrecondition);
+        }
+        Ok(super::Snapshot {
+            xml: super::XmlStorage::OwnedWithIdentity {
+                xml: proof.bytes().clone(),
+                identity: Arc::new(super::SourceIdentity {
+                    lineage,
+                    version,
+                    partname: partname.clone(),
+                }),
+            },
+            paragraphs: self.ranges.clone(),
+            paragraph_namespaces: self.namespaces.clone(),
+            tables: Arc::default(),
+            block_controls: Arc::default(),
+            paragraph_body: true,
+            elements: self.elements,
+            content_end: u32::try_from(self.offset).map_err(|_| Error::SemanticPrecondition)?,
+            conformance: self.conformance,
+            admission: None,
+            publication: Some(proof),
+        })
+    }
+
+    pub(crate) fn append(
+        &self,
+        paragraph: &NewParagraph,
+        admit_size: &dyn Fn(usize, usize) -> Result<bool>,
+    ) -> Result<Option<(Self, Arc<Vec<u8>>)>> {
+        let position = Position::new(self.count());
+        let xml = Arc::new(
+            paragraph_markup(
+                Some(&self.prefix),
+                self.conformance,
+                paragraph,
+                matches!(self.conformance, Conformance::Strict),
+            )
+            .map_err(spliced(position))?,
+        );
+        if litchi_ooxml_common::mce::mentions_namespace(&xml)
+            || super::contains_namespace_declaration_marker(&xml)
+        {
+            return Ok(None);
+        }
+        let Some(shape) = super::body_child_shape(&xml) else {
+            return Ok(None);
+        };
+        let len = self.len.saturating_add(xml.len());
+        let elements = self.elements.saturating_add(shape.nodes);
+        if len > super::MAX_DOCUMENT_XML_BYTES
+            || xml.len() > super::MAX_REPLACEMENT_TEXT_BYTES
+            || elements > super::MAX_DOCUMENT_NODES
+            || shape.max_depth + 2 > super::MAX_DOCUMENT_DEPTH
+            || !admit_size(self.len, len)?
+        {
+            return Ok(None);
+        }
+        let fragment_len = u32::try_from(xml.len()).map_err(|_| Error::SemanticPrecondition)?;
+        let scope = &self.namespaces[self.count() - 1];
+        crate::Paragraph::from_arc_range_with_context(xml.clone(), 0, fragment_len, scope.clone())
+            .direct_properties()?;
+        Ok(Some((
+            Self {
+                ranges: self.ranges.appended(vec![super::checked_range(
+                    self.offset,
+                    self.offset + xml.len(),
+                )?]),
+                namespaces: self.namespaces.appended(vec![scope.clone()]),
+                offset: self.offset + xml.len(),
+                len,
+                elements,
+                ..self.clone()
+            },
+            xml,
+        )))
+    }
+}
+
+/// A consecutive suffix of native insert operations at a single body boundary.
+/// Only the enclosing append session can access the edit until `finish`.
+pub(crate) struct ParagraphTail {
+    first_operation: usize,
+    first_child: usize,
+    first_paragraph: usize,
+    offset: usize,
+    prefix: Option<Vec<u8>>,
+    bytes: usize,
+    nodes: usize,
+}
+
+impl ParagraphTail {
+    pub(crate) fn new(edit: &Edit) -> Result<Self> {
+        edit.ensure_unmanaged("insert_formatted_paragraph")?;
+        let body = body(edit)?;
+        let child = body.insertion_limit();
+        let offset = body
+            .insertion_offset(child)
+            .ok_or(Error::SemanticPrecondition)?;
+        Ok(Self {
+            first_operation: edit.operations.len(),
+            first_child: child,
+            first_paragraph: body.paragraphs_before(child),
+            offset,
+            prefix: body.prefix,
+            bytes: 0,
+            nodes: 0,
+        })
+    }
+
+    pub(crate) fn starts_at_source(&self) -> bool {
+        self.first_operation == 0 && self.bytes == 0
+    }
+
+    pub(crate) fn push(&mut self, edit: &mut Edit, paragraph: &NewParagraph) -> Result<Position> {
+        let index = edit.operations.len() - self.first_operation;
+        let position = Position::new(self.first_paragraph + index);
+        let conformance = edit.projected.conformance;
+        let xml = paragraph_markup(
+            self.prefix.as_deref(),
+            conformance,
+            paragraph,
+            matches!(conformance, Conformance::Strict),
+        )
+        .map_err(spliced(position))?;
+        edit.reserve_operation()?;
+        let text_bytes = edit.checked_text_total(xml.len())?;
+        let bytes = self.bytes.saturating_add(xml.len());
+        let size = edit.projected.xml_bytes().len().saturating_add(bytes);
+        if size > super::MAX_DOCUMENT_XML_BYTES {
+            return Err(Error::Limit {
+                kind: super::super::LimitKind::ProjectedXmlBytes,
+                observed: size,
+                maximum: super::MAX_DOCUMENT_XML_BYTES,
+            });
+        }
+        edit.admit_snapshot_xml(size)?;
+        let shape = super::body_child_shape(&xml)
+            .ok_or_else(|| invalid("invalid authored paragraph fragment"))?;
+        if shape.max_depth + 2 > super::MAX_DOCUMENT_DEPTH {
+            return Err(Error::Limit {
+                kind: super::super::LimitKind::XmlDepth,
+                maximum: super::MAX_DOCUMENT_DEPTH,
+                observed: super::MAX_DOCUMENT_DEPTH + 1,
+            });
+        }
+        let nodes = self.nodes + shape.nodes;
+        if edit.projected.elements + nodes > super::MAX_DOCUMENT_NODES {
+            return Err(Error::Limit {
+                kind: super::super::LimitKind::XmlElements,
+                maximum: super::MAX_DOCUMENT_NODES,
+                observed: super::MAX_DOCUMENT_NODES + 1,
+            });
+        }
+        edit.operations.push(Operation::InsertParagraphFragment {
+            child: Position::new(self.first_child + index),
+            position,
+            xml: Arc::new(xml),
+        });
+        edit.replacement_text_bytes = text_bytes;
+        self.bytes = bytes;
+        self.nodes = nodes;
+        Ok(position)
+    }
+
+    pub(crate) fn finish(self, edit: &mut Edit) -> Result<()> {
+        if self.bytes == 0 {
+            return Ok(());
+        }
+        let source = edit.projected.xml_bytes();
+        let mut xml = Vec::new();
+        xml.try_reserve_exact(source.len() + self.bytes)
+            .map_err(|source| crate::Error::Allocation {
+                resource: "document transaction XML",
+                source,
+            })?;
+        xml.extend_from_slice(&source[..self.offset]);
+        let operations = &edit.operations[self.first_operation..];
+        for operation in operations {
+            let Operation::InsertParagraphFragment { xml: fragment, .. } = operation else {
+                return Err(Error::SemanticPrecondition);
+            };
+            xml.extend_from_slice(fragment);
+        }
+        xml.extend_from_slice(&source[self.offset..]);
+        let source = &edit.projected;
+        let first = operations
+            .first()
+            .and_then(|op| match op {
+                Operation::InsertParagraphFragment { xml, .. } => Some(xml),
+                _ => None,
+            })
+            .ok_or(Error::SemanticPrecondition)?;
+        // The same serializer wrote every fragment in the same body scope.
+        // Derive the appended suffix from the first checked insertion when
+        // every new paragraph inherits that scope without redeclaring it.
+        let layout = if operations.iter().all(|op| {
+            matches!(op, Operation::InsertParagraphFragment { xml, .. }
+            if !super::contains_namespace_declaration_marker(xml))
+        }) {
+            source.inserted_layout(
+                xml.len(),
+                self.offset,
+                self.first_paragraph,
+                first,
+                first.len(),
+            )?
+        } else {
+            None
+        };
+        let next = if let Some(mut layout) = layout {
+            let mut ranges = Vec::new();
+            let mut scopes = Vec::new();
+            let scope = layout
+                .paragraph_namespaces
+                .get(self.first_paragraph)
+                .ok_or(Error::SemanticPrecondition)?;
+            let mut offset = self.offset + first.len();
+            ranges
+                .try_reserve_exact(operations.len() - 1)
+                .and_then(|()| scopes.try_reserve_exact(operations.len() - 1))
+                .map_err(|source| crate::Error::Allocation {
+                    resource: "appended document paragraph ranges",
+                    source,
+                })?;
+            for op in &operations[1..] {
+                let Operation::InsertParagraphFragment { xml, .. } = op else {
+                    return Err(Error::SemanticPrecondition);
+                };
+                ranges.push(super::checked_range(offset, offset + xml.len())?);
+                scopes.push(Arc::clone(scope));
+                offset += xml.len();
+            }
+            layout.paragraphs = layout.paragraphs.appended(ranges);
+            layout.paragraph_namespaces = layout.paragraph_namespaces.appended(scopes);
+            layout.content_end = u32::try_from(offset).map_err(|_| Error::SemanticPrecondition)?;
+            layout.elements = source.elements + self.nodes;
+            source.with_spliced_layout(xml, layout)
+        } else {
+            source.with_rewritten_xml(xml)?
+        };
+        if next.paragraph_count() != edit.projected.paragraph_count() + operations.len() {
+            return Err(invalid("paragraph insertion failed exact readback"));
+        }
+        for operation in operations {
+            let Operation::InsertParagraphFragment { position, xml, .. } = operation else {
+                return Err(Error::SemanticPrecondition);
+            };
+            let inserted = next
+                .paragraph(*position)
+                .ok_or(Error::SemanticPrecondition)?;
+            inserted.direct_properties()?;
+            if inserted.xml_bytes() != xml.as_slice() {
+                return Err(invalid("paragraph insertion failed exact readback"));
+            }
+        }
+        edit.projected = next;
+        Ok(())
     }
 }
 
@@ -683,7 +1039,7 @@ impl Edit {
             strict,
         )
         .map_err(spliced(position))?;
-        self.insert_paragraph_fragment(Position::new(child), position, &Arc::new(xml))?;
+        self.insert_paragraph_in(&body, Position::new(child), position, &Arc::new(xml))?;
         Ok(position)
     }
 
@@ -718,7 +1074,7 @@ impl Edit {
             .extent(child)
             .ok_or_else(|| invalid("direct paragraph is missing from the body"))?;
         let xml = Arc::new(self.projected.xml_bytes()[from..to].to_vec());
-        self.remove_paragraph_fragment(Position::new(child), position, &xml)?;
+        self.remove_paragraph_in(&body, Position::new(child), position, &xml)?;
         Ok(self)
     }
 
@@ -758,8 +1114,8 @@ impl Edit {
         }
         let destination = if target > from { target - 1 } else { target };
         let mut candidate = self.try_clone()?;
-        candidate.remove_paragraph_fragment(Position::new(from), position, &xml)?;
-        let moved = Position::new(body_of(&candidate)?.paragraphs_before(destination));
+        candidate.remove_paragraph_in(&body, Position::new(from), position, &xml)?;
+        let moved = Position::new(body.paragraphs_before(target) - usize::from(from < target));
         candidate.insert_paragraph_fragment(Position::new(destination), moved, &xml)?;
         *self = candidate;
         Ok(moved)
@@ -1521,10 +1877,21 @@ impl Edit {
         xml: &Arc<Vec<u8>>,
     ) -> Result<&mut Self> {
         self.ensure_unmanaged("insert_formatted_paragraph")?;
+        let body = body(self)?;
+        self.insert_paragraph_in(&body, child, position, xml)
+    }
+
+    fn insert_paragraph_in(
+        &mut self,
+        body: &Body,
+        child: Position,
+        position: Position,
+        xml: &Arc<Vec<u8>>,
+    ) -> Result<&mut Self> {
+        self.ensure_unmanaged("insert_formatted_paragraph")?;
         self.reserve_operation()?;
         let replacement_text_bytes = self.checked_text_total(xml.len())?;
         ensure_utf8(xml)?;
-        let body = body(self)?;
         let offset = body
             .insertion_offset(child.get())
             .ok_or(Error::SemanticPrecondition)?;
@@ -1568,8 +1935,19 @@ impl Edit {
         xml: &Arc<Vec<u8>>,
     ) -> Result<&mut Self> {
         self.ensure_unmanaged("remove_paragraph")?;
-        self.reserve_operation()?;
         let body = body(self)?;
+        self.remove_paragraph_in(&body, child, position, xml)
+    }
+
+    fn remove_paragraph_in(
+        &mut self,
+        body: &Body,
+        child: Position,
+        position: Position,
+        xml: &Arc<Vec<u8>>,
+    ) -> Result<&mut Self> {
+        self.ensure_unmanaged("remove_paragraph")?;
+        self.reserve_operation()?;
         let (from, to) = body
             .children
             .get(child.get())
@@ -2263,11 +2641,41 @@ fn body_of_snapshot(snapshot: &super::Snapshot) -> Result<Body> {
     let (content_start, prefix) = body_start(xml, snapshot.conformance)?;
     let to_usize =
         |value: u32| usize::try_from(value).map_err(|_| invalid("body offset does not fit usize"));
+    let content_end = to_usize(snapshot.content_end)?;
+    let (section_child, body_end) = if xml.get(content_end..content_end + 2) == Some(b"</") {
+        (None, content_end)
+    } else {
+        let mut tail = Vec::new();
+        let end = gap_children(xml, content_end, xml.len(), &mut tail)?;
+        let section = tail
+            .first()
+            .copied()
+            .ok_or_else(|| invalid("body-final section properties are missing"))?;
+        (Some(section), end)
+    };
+    if snapshot.paragraph_body {
+        return Ok(Body {
+            body_end,
+            section: section_child.map(|_| snapshot.paragraph_count()),
+            prefix,
+            children: BodyChildren::Paragraphs {
+                ranges: snapshot.paragraphs.clone(),
+                section: section_child,
+            },
+        });
+    }
     let mut known = Vec::with_capacity(
         snapshot.paragraphs.len() + snapshot.tables.len() + snapshot.block_controls.len(),
     );
-    let families: [(&[super::Range], fn(usize) -> ChildKind); 3] = [
-        (&snapshot.paragraphs, ChildKind::Paragraph),
+    for (index, range) in snapshot.paragraphs.iter().enumerate() {
+        let start = to_usize(range.start)?;
+        known.push(BodyChild {
+            start,
+            end: start + to_usize(range.length)?,
+            kind: ChildKind::Paragraph(index),
+        });
+    }
+    let families: [(&[super::Range], fn(usize) -> ChildKind); 2] = [
         (&snapshot.tables, ChildKind::Table),
         (&snapshot.block_controls, ChildKind::ContentControl),
     ];
@@ -2289,23 +2697,14 @@ fn body_of_snapshot(snapshot: &super::Snapshot) -> Result<Body> {
         cursor = child.end;
         children.push(child);
     }
-    let content_end = to_usize(snapshot.content_end)?;
     gap_children(xml, cursor, content_end, &mut children)?;
-    let (section, body_end) = if xml.get(content_end..content_end + 2) == Some(b"</") {
-        (None, content_end)
-    } else {
-        let mut tail = Vec::new();
-        let end = gap_children(xml, content_end, xml.len(), &mut tail)?;
-        let section = tail
-            .first()
-            .copied()
-            .ok_or_else(|| invalid("body-final section properties are missing"))?;
-        children.push(section);
-        (Some(children.len() - 1), end)
-    };
+    let section = section_child.map(|child| {
+        children.push(child);
+        children.len() - 1
+    });
     Ok(Body {
         body_end,
-        children,
+        children: BodyChildren::Mixed(children),
         section,
         prefix,
     })
@@ -2380,6 +2779,9 @@ fn gap_children(
     let slice = xml
         .get(start..end)
         .ok_or_else(|| invalid("body gap is outside the document"))?;
+    if slice.is_empty() {
+        return Ok(end);
+    }
     let mut reader = Reader::from_reader(slice);
     // The slice ends inside `w:body`: its closing tag is the first end tag
     // the slice does not open, which this scan reports instead of refusing.

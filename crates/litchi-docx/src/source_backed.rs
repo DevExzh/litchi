@@ -115,6 +115,7 @@ pub struct Package {
     /// identity matches and its bytes equal the current payload, so one
     /// revision is scanned once, not once per edit and again per commit.
     main_snapshot: Arc<Mutex<Option<Snapshot>>>,
+    append_layout: Option<Arc<crate::document::AppendLayout>>,
     /// The pending output of a committed package; its physical source is the
     /// materialized output.
     deferred: Option<Arc<deferred::Deferred>>,
@@ -436,6 +437,7 @@ impl Package {
             properties_recorded: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             main_admission: Arc::new(Mutex::new(None)),
             main_snapshot: Arc::new(Mutex::new(None)),
+            append_layout: None,
             deferred: None,
             artifact_fingerprint,
         })

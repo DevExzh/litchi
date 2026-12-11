@@ -462,7 +462,10 @@ impl PreparedPartView {
     #[must_use]
     pub fn xml_audit_proof(&self) -> Option<xml_minifier::audit::VerifiedSource> {
         match self.effective() {
-            Some(part) if part.replacement.is_some() => part.xml_proof.clone(),
+            Some(part) if part.replacement.is_some() => match &part.replacement {
+                Some(ChangedOverlayPayload::Insertion(insert)) => Some(insert.verified_source()),
+                _ => part.xml_proof.clone(),
+            },
             Some(part) => part
                 .source_index
                 .and_then(|index| self.topology.package.retained_xml_audit_proof(index)),
