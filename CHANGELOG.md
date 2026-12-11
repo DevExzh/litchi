@@ -308,6 +308,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Changed
 
 - XLSX opens and reads small workbooks faster and applies sparse cell edits across rows with Excel view and layout metadata. XLSB cell edits copy less data.
+- XLSX sparse edits now support shared-string cells. Text replacements reuse or append plain strings, and cell and sheet edits update the workbook’s shared-string counts.
+- ODT Markdown checks hyperlink, footnote and image placement together. XLSX-to-XLS conversion uses less peak memory.
 - Improved DOC Markdown extraction, PPT slide text extraction, RTF control-word parsing, XLS formula reads with repeated numeric operands and ODF manifest and worksheet parsing.
 - Separate source-backed DOCX paragraph appends share unchanged XML and paragraph indexes. Atomic edits group consecutive appends, removals and moves. Native DOC edits reuse paragraph positions across text changes and appends.
 - Format detection and opening skip the flat OpenDocument XML probe on inputs with ZIP, compound-file or RTF signatures.
