@@ -76,8 +76,8 @@ impl ParsedOlePresentation {
 /// A record can outlive both the presentation and package. Share their full
 /// CFB allocation only if this keeps at most twice the logical document size
 /// alive. Image-dominated files retain their smaller document allocation.
-fn share_document(stream_len: u64, package_len: u64) -> bool {
-    stream_len >= package_len.div_ceil(2)
+fn share_document(stream_len: u64, buffer_capacity: usize) -> bool {
+    stream_len >= buffer_capacity.div_ceil(2) as u64
 }
 
 impl Presentation {
@@ -102,7 +102,7 @@ impl Presentation {
         if ole.exists(DOCUMENT_PATHS[0])
             || !ole
                 .stream_len(ROOT_DOCUMENT)
-                .is_ok_and(|len| share_document(len, ole.file_size()))
+                .is_ok_and(|len| share_document(len, ole.get_ref().get_ref().capacity()))
         {
             return false;
         }
@@ -437,8 +437,9 @@ impl Presentation {
             });
         }
 
-        let span = if shared.is_owned_immutable()
-            && share_document(document.1 as u64, shared.file_size())
+        let span = if shared
+            .owned_buffer_capacity()
+            .is_some_and(|capacity| share_document(document.1 as u64, capacity))
         {
             shared.contiguous_stream(document.0)?
         } else {

@@ -84,6 +84,36 @@ fn retained_plain_input_shares_the_contiguous_document_with_records() {
     );
 }
 
+#[test]
+fn detached_record_releases_an_overallocated_sealed_input() {
+    use litchi_cfb::{SharedOleFile, SharedOleFileLimits};
+    use litchi_core::SourceVersion;
+    use std::sync::Arc;
+
+    let bytes = include_bytes!("../../../../test-data/ole/ppt/graph-freeform.ppt");
+    let mut buffer = Vec::with_capacity(32 * 1024 * 1024);
+    buffer.extend_from_slice(bytes);
+    let buffer = Arc::new(buffer);
+    let weak = Arc::downgrade(&buffer);
+    let ole = SharedOleFile::open_owned_vec(
+        buffer,
+        SourceVersion::new(1, 0),
+        SharedOleFileLimits::default(),
+    )
+    .unwrap();
+    let package = crate::SourceBackedPackage::from_shared_if_powerpoint(ole)
+        .unwrap()
+        .unwrap();
+    let presentation = package.presentation().unwrap();
+    let record = presentation.live_document_ref().unwrap().data.clone();
+    let expected = record.as_slice().to_vec();
+    drop(presentation);
+    drop(package);
+    assert!(weak.upgrade().is_none());
+    assert!(!record.is_empty());
+    assert_eq!(record.as_slice(), expected);
+}
+
 #[cfg(feature = "vba-inspection")]
 fn presentation_with_vba_storage() -> Presentation {
     let mut atom_data = Vec::new();

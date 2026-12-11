@@ -865,6 +865,16 @@ impl SharedOleFile {
         self.sealed.is_some()
     }
 
+    /// Bytes retained by the sealed input buffer, including unused vector capacity.
+    /// Caller-supplied positional sources have no owned buffer.
+    #[must_use]
+    pub fn owned_buffer_capacity(&self) -> Option<usize> {
+        self.sealed.as_ref().map(|bytes| match bytes {
+            SealedBytes::Slice(slice) => slice.len(),
+            SealedBytes::Vec(vec) => vec.capacity(),
+        })
+    }
+
     fn open_sealed_with_limits(
         bytes: SealedBytes,
         version: SourceVersion,
@@ -4445,6 +4455,7 @@ mod tests {
             SharedOleFileLimits::default(),
         )
         .unwrap();
+        assert_eq!(file.owned_buffer_capacity(), Some(bytes.capacity()));
         let stream = file.contiguous_stream(&["Large"]).unwrap().unwrap();
         let sector = file.find_entry(&["Large"]).unwrap().start_sector as usize;
         let start = (sector + 1) * file.index.sector_size;
@@ -4463,9 +4474,14 @@ mod tests {
             SharedOleFileLimits::default(),
         )
         .unwrap();
+        assert_eq!(
+            file.owned_buffer_capacity(),
+            Some(file.file_size() as usize)
+        );
         assert!(file.contiguous_stream(&["Large"]).unwrap().is_none());
         assert_eq!(file.open_stream(&["Large"]).unwrap(), fragmented_payload());
         let unsealed = shared(Arc::new(TestSource::new(sample_bytes())));
+        assert_eq!(unsealed.owned_buffer_capacity(), None);
         assert!(unsealed.contiguous_stream(&["Large"]).unwrap().is_none());
     }
 
