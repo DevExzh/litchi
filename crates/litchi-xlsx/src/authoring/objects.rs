@@ -38,8 +38,34 @@ pub(super) enum Format<'a> {
     Visual(&'a VisualFormat),
 }
 
+pub(super) struct FormatGroup<'a> {
+    pub(super) ranges: &'a [Range],
+    pub(super) rules: Vec<(usize, Format<'a>)>,
+}
+
 impl SheetObjects {
-    pub(super) fn formats<'a>(&'a self, sheet: &'a Sheet) -> impl Iterator<Item = Format<'a>> {
+    /// SpreadsheetML puts all rule priorities for an sqref in one element.
+    pub(super) fn format_groups<'a>(&'a self, sheet: &'a Sheet) -> Vec<FormatGroup<'a>> {
+        let mut slots = BTreeMap::new();
+        let mut groups = Vec::new();
+        for (ordinal, format) in self.formats(sheet).enumerate() {
+            let ranges = match format {
+                Format::Classic(rule) => rule.ranges.as_slice(),
+                Format::Visual(rule) => rule.ranges.as_slice(),
+            };
+            let slot = *slots.entry(ranges).or_insert_with(|| {
+                groups.push(FormatGroup {
+                    ranges,
+                    rules: Vec::new(),
+                });
+                groups.len() - 1
+            });
+            groups[slot].rules.push((ordinal + 1, format));
+        }
+        groups
+    }
+
+    fn formats<'a>(&'a self, sheet: &'a Sheet) -> impl Iterator<Item = Format<'a>> {
         (0..=sheet.conditional_formats.len()).flat_map(move |index| {
             self.visuals
                 .get(&index)

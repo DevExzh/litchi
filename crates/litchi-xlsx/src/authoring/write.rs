@@ -1000,7 +1000,8 @@ fn sheet_xml(
         }
         xml.push_str("</mergeCells>");
     }
-    conditional_formats_xml(&mut xml, sheet, extra, index, dxfs);
+    let format_groups = extra.format_groups(sheet);
+    conditional_formats_xml(&mut xml, &format_groups, index, dxfs);
     validations_xml(&mut xml, sheet);
     if !sheet.hyperlinks.is_empty() {
         xml.push_str("<hyperlinks>");
@@ -1043,7 +1044,7 @@ fn sheet_xml(
         });
         let _ = write!(xml, "<legacyDrawing r:id=\"{id}\"/>");
     }
-    super::visual::extensions(&mut xml, sheet, extra, index);
+    super::visual::extensions(&mut xml, &format_groups, index);
     xml.push_str("</worksheet>");
     xml
 }
@@ -1412,62 +1413,63 @@ pub(super) fn sqref(ranges: &[super::model::Range]) -> String {
 
 fn conditional_formats_xml(
     xml: &mut String,
-    sheet: &Sheet,
-    extra: &super::objects::SheetObjects,
+    groups: &[super::objects::FormatGroup<'_>],
     index: usize,
     dxfs: &mut Vec<super::model::Dxf>,
 ) {
     use super::model::CfRule;
-    for (ordinal, format) in extra.formats(sheet).enumerate() {
-        let priority = ordinal + 1;
-        let format = match format {
-            super::objects::Format::Classic(format) => format,
-            super::objects::Format::Visual(format) => {
-                super::visual::core(xml, format, index, priority);
-                continue;
-            },
-        };
-        let dxf = dxfs
-            .iter()
-            .position(|held| *held == format.style)
-            .unwrap_or_else(|| {
-                dxfs.push(format.style.clone());
-                dxfs.len() - 1
-            });
+    for group in groups {
         let _ = write!(
             xml,
-            "<conditionalFormatting sqref=\"{}\"><cfRule dxfId=\"{dxf}\" priority=\"{}\"",
-            sqref(&format.ranges),
-            priority
+            "<conditionalFormatting sqref=\"{}\">",
+            sqref(group.ranges)
         );
-        if format.stop_if_true {
-            xml.push_str(" stopIfTrue=\"1\"");
+        for (priority, format) in &group.rules {
+            let format = match format {
+                super::objects::Format::Classic(format) => format,
+                super::objects::Format::Visual(format) => {
+                    super::visual::core(xml, format, index, *priority);
+                    continue;
+                },
+            };
+            let dxf = dxfs
+                .iter()
+                .position(|held| *held == format.style)
+                .unwrap_or_else(|| {
+                    dxfs.push(format.style.clone());
+                    dxfs.len() - 1
+                });
+            let _ = write!(xml, "<cfRule dxfId=\"{dxf}\" priority=\"{priority}\"");
+            if format.stop_if_true {
+                xml.push_str(" stopIfTrue=\"1\"");
+            }
+            let formulas: Vec<&Expr> = match &format.rule {
+                CfRule::CellIs { operator, formulas } => {
+                    let _ = write!(xml, " type=\"cellIs\" operator=\"{}\">", operator.xml());
+                    formulas.iter().collect()
+                },
+                CfRule::Expression(formula) => {
+                    xml.push_str(" type=\"expression\">");
+                    vec![formula]
+                },
+                CfRule::Top { top, percent, rank } => {
+                    let _ = write!(xml, " type=\"top10\" rank=\"{rank}\"");
+                    if !top {
+                        xml.push_str(" bottom=\"1\"");
+                    }
+                    if *percent {
+                        xml.push_str(" percent=\"1\"");
+                    }
+                    xml.push('>');
+                    Vec::new()
+                },
+            };
+            for formula in formulas {
+                let _ = write!(xml, "<formula>{}</formula>", escape(&text::print(formula)));
+            }
+            xml.push_str("</cfRule>");
         }
-        let formulas: Vec<&Expr> = match &format.rule {
-            CfRule::CellIs { operator, formulas } => {
-                let _ = write!(xml, " type=\"cellIs\" operator=\"{}\">", operator.xml());
-                formulas.iter().collect()
-            },
-            CfRule::Expression(formula) => {
-                xml.push_str(" type=\"expression\">");
-                vec![formula]
-            },
-            CfRule::Top { top, percent, rank } => {
-                let _ = write!(xml, " type=\"top10\" rank=\"{rank}\"");
-                if !top {
-                    xml.push_str(" bottom=\"1\"");
-                }
-                if *percent {
-                    xml.push_str(" percent=\"1\"");
-                }
-                xml.push('>');
-                Vec::new()
-            },
-        };
-        for formula in formulas {
-            let _ = write!(xml, "<formula>{}</formula>", escape(&text::print(formula)));
-        }
-        xml.push_str("</cfRule></conditionalFormatting>");
+        xml.push_str("</conditionalFormatting>");
     }
 }
 

@@ -868,3 +868,25 @@ fn a_comma_inside_an_explicit_list_item_is_a_validation_loss() {
                      Err(litchi_convert::Error::LossRefused { finding }) if finding.category == Category::DataValidation)
     );
 }
+
+#[test]
+fn rules_on_one_range_share_one_conditional_formatting_element() {
+    let result = convert(
+        &std::fs::read(fixture("biff8/shared-conditional-range.xls")).unwrap(),
+        FileFormat::Xlsx,
+        &Options::new().on_loss(litchi_convert::OnLoss::Fail),
+    )
+    .unwrap();
+    let package = open(&result.output);
+    let sheet = xml(&package, "/xl/worksheets/sheet1.xml");
+    assert_eq!(
+        sheet
+            .matches("<conditionalFormatting sqref=\"D6:E8\">")
+            .count(),
+        1
+    );
+    let (_, group) = sheet.split_once("<conditionalFormatting ").unwrap();
+    let (rules, _) = group.split_once("</conditionalFormatting>").unwrap();
+    assert!(rules.contains("priority=\"1\"") && rules.contains("priority=\"2\""));
+    assert!(rules.contains("C5&gt;4") && rules.contains("$B6&lt;19"));
+}
