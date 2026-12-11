@@ -196,26 +196,33 @@ impl<'a> Table<'a> {
         let table = self.xml()?;
         if ![b"lnT", b"lnB", b"lnL", b"lnR"]
             .iter()
-            .any(|name| contains(table, *name))
+            .any(|name| memchr::memmem::find(table, *name).is_some())
         {
             return Ok([None; 2]);
         }
-        let shared = self
-            .context
-            .filter(|_| !contains(table, b"xmlns"))
-            .map(NamespaceContext::resolver)
-            .transpose()?;
-        let rows = self.rows()?;
+        // Index all cells in their owning table scope once. Resolving the
+        // namespace scope independently at each row rescans the slide prefix.
+        let row_counts = self.row_cell_counts()?;
+        let spans = scan_with_context(table, b"tc", self.context)?;
+        if row_counts.iter().sum::<usize>() != spans.len() {
+            // Cell-like extension content has no position in the table grid.
+            return Ok([None; 2]);
+        }
+        let mut spans = spans.into_iter();
         let mut uniform: [Option<Option<CellBorder>>; 2] = [None; 2];
-        for (r, row) in rows.iter().enumerate() {
-            let cells = row.cells_in(shared.as_ref())?;
-            for (c, cell) in cells.iter().enumerate() {
+        for (r, &cols) in row_counts.iter().enumerate() {
+            for (c, span) in spans.by_ref().take(cols).enumerate() {
+                let cell = Cell {
+                    xml: table,
+                    span,
+                    context: None,
+                };
                 let local = cell.properties()?.borders;
                 for (axis, edge, inside) in [
                     (0, CellEdge::Top, r > 0),
-                    (0, CellEdge::Bottom, r + 1 < rows.len()),
+                    (0, CellEdge::Bottom, r + 1 < row_counts.len()),
                     (1, CellEdge::Left, c > 0),
-                    (1, CellEdge::Right, c + 1 < cells.len()),
+                    (1, CellEdge::Right, c + 1 < cols),
                 ] {
                     if inside {
                         let value = local[edge as usize];
@@ -1280,15 +1287,8 @@ impl<'a> Row<'a> {
     ///
     /// Returns an error if the operation fails.
     pub fn cells(self) -> Result<Vec<Cell<'a>>> {
-        self.cells_in(None)
-    }
-
-    fn cells_in(self, shared: Option<&NamespaceResolver>) -> Result<Vec<Cell<'a>>> {
         let row = self.xml()?;
-        let spans = match shared {
-            Some(scope) => scan_with_scope(row, b"tc", Some(scope.clone()), false)?,
-            None => scan_with_context(row, b"tc", self.context)?,
-        };
+        let spans = scan_with_context(row, b"tc", self.context)?;
         if spans.len() > MAX_CELLS {
             return Err(limit(
                 crate::error::CodecLimitKind::TableCells,
