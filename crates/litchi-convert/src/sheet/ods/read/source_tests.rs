@@ -651,3 +651,33 @@ fn numeric_bold_and_approximated_cell_typography_are_distinguished() {
     );
     assert!(report.findings_in(Category::CellStyles).next().is_some());
 }
+
+#[test]
+fn scalar_and_scientific_number_styles_retain_precision_and_exponent_fields() {
+    for (pat, expected) in [
+        (
+            r#"<number:number number:min-integer-digits="1"/>"#,
+            "General",
+        ),
+        (
+            r#"<number:scientific-number number:decimal-places="2" number:min-exponent-digits="5" number:forced-exponent-sign="false"/>"#,
+            "0.00E-00000",
+        ),
+    ] {
+        let styles = format!(
+            r#"<number:number-style style:name="numeric">{pat}</number:number-style><style:style style:family="table-cell" style:name="styled" style:data-style-name="numeric"/>"#
+        );
+        let input = sample(
+            Kind::Spreadsheet,
+            &styles,
+            r#"<table:table table:name="T"><table:table-row><table:table-cell table:style-name="styled" office:value-type="float" office:value="1234.567"/></table:table-row></table:table>"#,
+        );
+        let opts = Options::new();
+        let book = read(&input, &mut Recorder::new(&opts)).unwrap();
+        let xf = &book.styles.cell_xfs[book.sheets[0].cells[0].xf as usize];
+        assert_eq!(
+            book.styles.number_format_code(xf.number_format).as_deref(),
+            Some(expected)
+        );
+    }
+}

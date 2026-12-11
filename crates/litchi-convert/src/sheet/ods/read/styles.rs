@@ -549,6 +549,20 @@ fn number_format(n: Node<'_, '_>) -> (String, bool) {
                 if integer == 0 {
                     out.push('#');
                 }
+                if a("decimal-places").is_none()
+                    && tag == "number"
+                    && !a("grouping").is_some_and(|s| matches!(s, "true" | "1"))
+                    && integer == 1
+                    && out == "0"
+                    && n.children().filter(Node::is_element).count() == 1
+                    && a("display-factor").is_none()
+                {
+                    return ("General".into(), false);
+                }
+                loss |= a("decimal-places").is_none()
+                    || a("decimal-places")
+                        .and_then(|v| v.parse::<usize>().ok())
+                        .is_some_and(|v| v > 30);
                 let places = a("decimal-places")
                     .and_then(|v| v.parse().ok())
                     .unwrap_or(0usize)
@@ -563,7 +577,16 @@ fn number_format(n: Node<'_, '_>) -> (String, bool) {
                     out.push_str(&"#".repeat(places - min));
                 }
                 if tag == "scientific-number" {
-                    out.push_str("E+00");
+                    let width = a("min-exponent-digits")
+                        .and_then(|v| v.parse::<usize>().ok())
+                        .unwrap_or(1);
+                    loss |= !(1..=30).contains(&width);
+                    out.push_str(if matches!(a("forced-exponent-sign"), Some("true" | "1")) {
+                        "E+"
+                    } else {
+                        "E-"
+                    });
+                    out.push_str(&"0".repeat(width.clamp(1, 30)));
                 }
                 loss |= a("display-factor").is_some() || p.children().any(|n| n.is_element());
             },
