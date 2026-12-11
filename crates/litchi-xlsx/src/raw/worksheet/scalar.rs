@@ -21,7 +21,7 @@ const END: &[u8] = b"</sheetData></worksheet>";
 // fixed envelope. Reserve room for the empty declaration/dimension and EOF.
 const MAX_RECORDS: usize = (super::model::MAX_XML_EVENTS - 16) / 9;
 
-fn take<'a>(bytes: &mut &'a [u8], prefix: &[u8]) -> Option<()> {
+fn take(bytes: &mut &[u8], prefix: &[u8]) -> Option<()> {
     *bytes = bytes.strip_prefix(prefix)?;
     Some(())
 }
