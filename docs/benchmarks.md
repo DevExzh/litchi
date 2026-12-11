@@ -36,7 +36,9 @@ Measure whole-workbook XLSB reads in separate processes. Generate an input
 with 10000, 100000 or 1000000 cells, or use a tracked workbook such as
 `test-data/ooxml/xlsb/sample.xlsb`. The check compares worksheet names,
 absolute coordinates and typed nonblank values, including stored formula
-results and raw date serials.
+results and raw date serials. The Litchi worker opens a
+`litchi::xlsb::SourceBackedWorkbook` and calls `visit_cached_values` on
+each worksheet. The Calamine worker uses `Xlsb::worksheet_cells_reader`.
 
 ```sh
 cargo build --release -p litchi-bench --bin matched_xlsb
