@@ -414,6 +414,15 @@ fn irrelevant(n: XmlNode<'_, '_>, a: roxmltree::Attribute<'_, '_>, part: &str) -
         (Some(TABLENS), "null-year") => {
             n.has_tag_name((TABLENS, "calculation-settings")) && a.value() == "1930"
         },
+        (Some(STYLENS), "diagonal-bl-tr" | "diagonal-tl-br" | "rotation-align") => {
+            n.has_tag_name((STYLENS, "table-cell-properties")) && a.value() == "none"
+        },
+        (Some(STYLENS), "repeat-content") => {
+            n.has_tag_name((STYLENS, "table-cell-properties")) && matches!(a.value(), "false" | "0")
+        },
+        (Some(STYLENS), "text-align-source") => {
+            n.has_tag_name((STYLENS, "table-cell-properties")) && a.value() == "value-type"
+        },
         (Some(XLINKNS), "type") => {
             a.value() == "simple" && n.attribute((XLINKNS, "href")).is_some()
         },

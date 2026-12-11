@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 
 pub(super) struct Formats<'a> {
     pub(super) styles: OdfStyles<'a>,
-    resolved: HashMap<(String, u16), u32>,
+    resolved: HashMap<String, Vec<(u16, u32)>>,
     named_xfs: HashMap<String, u32>,
     fallback_formats: HashMap<(u32, u16), u32>,
     audited: HashSet<Node<'a, 'a>>,
@@ -41,9 +41,9 @@ impl<'a> Formats<'a> {
             .styles
             .get(family, name)
             .or_else(|| self.styles.get(family, ""));
-        let Some(root) = root.filter(|n| self.audited.insert(*n)) else {
+        if !root.is_some_and(|n| self.audited.insert(n)) {
             return Ok(());
-        };
+        }
         let typography = |ns, key| {
             self.styles
                 .property(family, name, "text-properties", ns, key)
@@ -79,71 +79,8 @@ impl<'a> Formats<'a> {
         }) {
             rec.degraded(Category::CellStyles, loc, Reason::Approximated)?;
         }
-        let mut chain = std::iter::successors(Some(root), |n| {
-            n.attribute((STYLENS, "parent-style-name"))
-                .and_then(|p| self.styles.get(family, p))
-        })
-        .take(64)
-        .chain(self.styles.get(family, ""));
-        if chain.any(|n| {
-            n.children().filter(Node::is_element).any(|props| {
-                let tag = props.tag_name().name();
-                if !tag.ends_with("-properties") {
-                    return false;
-                }
-                props.attributes().any(|a| {
-                    let ns = a.namespace().unwrap_or("");
-                    if self.styles.property(family, name, tag, ns, a.name()) != Some(a.value()) {
-                        return false;
-                    }
-                    !match (tag, ns, a.name()) {
-                        (
-                            "table-cell-properties",
-                            FONS,
-                            "background-color" | "border" | "border-left" | "border-right"
-                            | "border-top" | "border-bottom" | "wrap-option",
-                        )
-                        | (
-                            "table-cell-properties",
-                            STYLENS,
-                            "shrink-to-fit" | "rotation-angle" | "vertical-align" | "cell-protect",
-                        )
-                        | ("paragraph-properties", FONS, "text-align")
-                        | (
-                            "text-properties",
-                            FONS,
-                            "font-size" | "font-family" | "font-weight" | "font-style" | "color",
-                        )
-                        | (
-                            "text-properties",
-                            STYLENS,
-                            "font-name"
-                            | "text-underline-style"
-                            | "text-underline-type"
-                            | "text-line-through-style"
-                            | "text-position",
-                        ) => true,
-                        ("table-cell-properties", STYLENS, "direction") => {
-                            matches!(a.value(), "ttb" | "ltr")
-                        },
-                        (
-                            "table-cell-properties",
-                            STYLENS,
-                            "rotation-align" | "diagonal-bl-tr" | "diagonal-tl-br",
-                        ) => a.value() == "none",
-                        ("table-cell-properties", STYLENS, "repeat-content") => {
-                            a.value() == "false"
-                        },
-                        ("table-cell-properties", STYLENS, "text-align-source") => {
-                            a.value() == "value-type"
-                        },
-                        _ => false,
-                    }
-                }) || props.children().any(|p| p.is_element())
-            })
-        }) {
-            rec.degraded(Category::CellStyles, loc, Reason::NotRepresentable)?;
-        }
+        // Remaining properties are checked against their actual consumption
+        // after all sheets have resolved the style.
         Ok(())
     }
 
@@ -200,7 +137,7 @@ impl<'a> Formats<'a> {
                     hidden: false,
                 });
                 self.named_xfs.insert(name.to_owned(), idx);
-                self.resolved.remove(&(name.to_owned(), 0));
+                self.resolved.remove(name);
                 images.push((name, idx));
             }
         }
@@ -224,7 +161,7 @@ impl<'a> Formats<'a> {
         };
         let id = self.xf(name, 0, book, Location::Document, rec)? as usize;
         book.styles.cell_xfs[0] = book.styles.cell_xfs[id].clone();
-        self.resolved.insert((name.to_owned(), 0), 0);
+        self.resolved.insert(name.to_owned(), vec![(0, 0)]);
         Ok(())
     }
     pub(super) fn xf(
@@ -235,8 +172,11 @@ impl<'a> Formats<'a> {
         loc: Location,
         rec: &mut Recorder<'_>,
     ) -> Result<u32> {
-        let key = (name.to_owned(), fallback);
-        if let Some(&xf) = self.resolved.get(&key) {
+        if let Some(&(_, xf)) = self
+            .resolved
+            .get(name)
+            .and_then(|ids| ids.iter().find(|(f, _)| *f == fallback))
+        {
             return Ok(xf);
         }
         if !name.is_empty() && self.styles.get("table-cell", name).is_none() {
@@ -384,7 +324,10 @@ impl<'a> Formats<'a> {
             }
         }
         let xf = intern(&mut book.styles.cell_xfs, xf);
-        self.resolved.insert(key, xf);
+        self.resolved
+            .entry(name.to_owned())
+            .or_default()
+            .push((fallback, xf));
         Ok(xf)
     }
 
