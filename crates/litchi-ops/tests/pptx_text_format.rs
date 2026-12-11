@@ -309,10 +309,7 @@ fn paragraph_character_and_frame_properties_survive_reopen() {
             .set(RUN, wire_entries(&["baseline=-12.345%"][..]))
             .unwrap();
         let updated = updated
-            .set(
-                CELL,
-                wire_entries(&["direction=rtl", "spaceAfter=4pt", "wrap=false"][..]),
-            )
+            .set(CELL, wire_entries(&["direction=rtl", "spaceAfter=4pt"][..]))
             .unwrap();
         let reloaded = reopen(&updated, eager);
         for f in [&updated, &reloaded] {
@@ -360,12 +357,17 @@ fn paragraph_character_and_frame_properties_survive_reopen() {
             for (key, expected) in [
                 ("direction", "rtl"),
                 ("spaceAfter", "4pt"),
-                ("wrap", "false"),
+                ("wrap", "true"),
             ] {
                 assert_eq!(prop(f, CELL, key).as_deref(), Some(expected), "{key}");
             }
         }
         let before = file.to_bytes().unwrap();
+        let error = file
+            .set(CELL, wire_entries(&["spaceAfter=4pt", "wrap=false"][..]))
+            .expect_err("table cell wrapping is read-only");
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert_eq!(file.to_bytes().unwrap(), before);
         for bad in [
             &["autoFit=shape", "fontScale=70%"][..],
             &["fontScale=101%"],

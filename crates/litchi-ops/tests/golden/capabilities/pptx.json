@@ -2207,7 +2207,7 @@
         "wrap": {
           "type": "bool",
           "add": false,
-          "set": true,
+          "set": false,
           "get": true
         },
         "lineSpacing": {

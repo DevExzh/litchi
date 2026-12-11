@@ -11,7 +11,7 @@ pub struct TextFrameFormat {
     pub anchor: Option<Option<Anchor>>,
     /// Orientation of the text in its frame.
     pub direction: Option<Option<Direction>>,
-    /// Wrapping inside the frame.
+    /// Wrapping inside a shape text frame. Table cells refuse this setting.
     pub wrap: Option<Option<Wrap>>,
     /// Number of text columns.
     pub columns: Option<Option<Columns>>,

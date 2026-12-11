@@ -839,6 +839,13 @@ const fn shape_position(target: TextTarget) -> Position {
 fn validate(edit: &TextAssignment<'_>) -> Result<()> {
     let properties = &edit.properties;
     properties.drawing.validate()?;
+    if matches!(edit.target, TextTarget::Cell { .. }) && properties.frame.wrap.is_some() {
+        return Err(Error::refused(
+            litchi_core::edit::RefusalKind::UnsupportedProperty,
+            "set_text_properties",
+            "table cells do not apply the text body wrapping setting",
+        ));
+    }
     properties.frame.validate()?;
     if properties.frame != TextFrameFormat::default()
         && !matches!(

@@ -2655,9 +2655,8 @@
         },
         "wrap": {
           "type": "bool",
-          "clearable": true,
           "add": false,
-          "set": true,
+          "set": false,
           "get": true
         },
         "lineSpacing": {

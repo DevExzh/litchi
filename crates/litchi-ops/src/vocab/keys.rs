@@ -8232,7 +8232,7 @@ pub mod tc {
     /// Declared by pptx.
     pub const VMERGE: PropKey<bool> = PropKey::new("vmerge");
 
-    /// `wrap` (bool), scoped to the `tc` element.
+    /// `wrap` (bool, read only), scoped to the `tc` element.
     /// Declared by pptx.
     pub const WRAP: PropKey<bool> = PropKey::new("wrap");
 

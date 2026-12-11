@@ -1030,7 +1030,7 @@ fn pptx_text_format_set(element: &str, property: &str) -> bool {
         "paragraph" if paragraph || property == "lang" => true,
         "tc" if matches!(
             property,
-            "wrap" | "direction" | "lineSpacing" | "spaceBefore" | "spaceAfter"
+            "direction" | "lineSpacing" | "spaceBefore" | "spaceAfter"
         ) =>
         {
             true

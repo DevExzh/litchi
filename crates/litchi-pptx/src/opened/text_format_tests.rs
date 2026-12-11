@@ -97,6 +97,35 @@ fn run_formatting_round_trips() -> Result<()> {
 }
 
 #[test]
+fn table_cells_refuse_text_frame_wrap() -> Result<()> {
+    let package = deck()?;
+    let mut edit = package.edit()?;
+    let target = TextTarget::Cell {
+        shape: at(1),
+        row: at(0),
+        column: at(0),
+    };
+    for wrap in [Some(litchi_drawingml::text::Wrap::None), None] {
+        let properties = TextProperties::default().with_text_frame(super::TextFrameFormat {
+            wrap: Some(wrap),
+            ..Default::default()
+        });
+        let error = edit
+            .set_text_properties(0usize, &[TextAssignment::new(target, properties)])
+            .expect_err("cell wrapping is read-only");
+        assert_eq!(
+            error.refusal().unwrap().kind(),
+            litchi_core::edit::RefusalKind::UnsupportedProperty
+        );
+    }
+    assert_eq!(
+        slide_xml(&edit.commit()?.into_package())?,
+        slide_xml(&package)?
+    );
+    Ok(())
+}
+
+#[test]
 fn paragraph_text_and_alignment() -> Result<()> {
     let package = deck()?;
     let target = TextTarget::Paragraph {

@@ -2138,8 +2138,6 @@ const fn cell_write_entries() -> [crate::registry::Entry<TextSetter>; CELL_WRITE
         CELL_PROPS[CellKey::Direction as usize],
         TextSetter::Direction,
     );
-    entries[CellKey::Wrap as usize] =
-        text_entry(CELL_PROPS[CellKey::Wrap as usize], TextSetter::Wrap);
     entries[CellKey::LineSpacing as usize] = text_entry(
         CELL_PROPS[CellKey::LineSpacing as usize],
         TextSetter::LineSpacing,
