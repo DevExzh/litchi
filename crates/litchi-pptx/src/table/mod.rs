@@ -1,6 +1,6 @@
 //! Typed table capabilities.
 
-mod border;
+pub(crate) mod border;
 pub use border::{CellBorder, CellEdge};
 
 /// Lexical table-column edits.
@@ -85,4 +85,23 @@ impl Merge {
             v_merge: flag(b"vMerge")?,
         })
     }
+}
+
+/// Project a decoded, unqualified XML attribute without allocating a second
+/// string for the common unescaped case.
+pub(super) fn decoded_attribute<T>(
+    tag: &quick_xml::events::BytesStart<'_>,
+    name: &[u8],
+    parse: impl FnOnce(&str) -> T,
+) -> crate::Result<Option<T>> {
+    let attr = tag
+        .try_get_attribute(name)
+        .map_err(|e| crate::Error::Xml(e.to_string()))?;
+    attr.map(|v| {
+        let value = v
+            .decoded_and_normalized_value(quick_xml::XmlVersion::Explicit1_0, tag.decoder())
+            .map_err(|e| crate::Error::Xml(e.to_string()))?;
+        Ok(parse(&value))
+    })
+    .transpose()
 }

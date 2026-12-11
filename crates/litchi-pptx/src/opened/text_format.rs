@@ -2679,9 +2679,15 @@ fn rewrite_cell(cell: &[u8], properties: &TextProperties<'_>) -> Result<Vec<u8>>
             };
             for &(edge, border) in properties.borders {
                 let bytes = if let Some(border) = border {
+                    let existing =
+                        child(cell, &edges, edge.local().as_bytes()).map(|n| &cell[n.span.clone()]);
+                    if let Some(line) = existing
+                        && crate::table::border::read_line(line)? == Some(border)
+                    {
+                        continue;
+                    }
                     let blank = [b"<", qualified(prefix, edge.local()).as_slice(), b"/>"].concat();
-                    let current = child(cell, &edges, edge.local().as_bytes())
-                        .map_or(blank.as_slice(), |n| &cell[n.span.clone()]);
+                    let current = existing.unwrap_or(&blank);
                     let mut line = DrawingFormat::default();
                     match border {
                         CellBorder::NoFill => line.line_fill = Some(ShapeFill::None),
@@ -2946,6 +2952,25 @@ mod property_rewrite_tests {
         }
         assert!(
             super::check_cell_target(br#"<a:tc gridSpan=" +0&#49; " rowSpan="01"/>"#, true).is_ok()
+        );
+    }
+
+    #[test]
+    fn reapplying_a_decoded_rgb_border_preserves_lexical_bytes() {
+        use crate::table::{CellBorder, CellEdge};
+        let cell = br#"<x:tc><x:tcPr><x:lnL w="038100"><x:solidFill><x:srgbClr val="ff0000"/></x:solidFill><x:prstDash val="solid"/></x:lnL></x:tcPr></x:tc>"#;
+        let edges = [(
+            CellEdge::Left,
+            Some(CellBorder::Stroke {
+                width: 38100,
+                dash: litchi_drawingml::line::PresetDash::Solid,
+                color: super::Rgb([255, 0, 0]),
+            }),
+        )];
+        assert_eq!(
+            super::rewrite_cell(cell, &TextProperties::default().with_cell_borders(&edges))
+                .unwrap(),
+            cell
         );
     }
 

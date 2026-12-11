@@ -18,6 +18,7 @@ use quick_xml::reader::NsReader;
 
 use super::{CellBorder, CellEdge, GridNode};
 use crate::{Error, Result};
+#[cfg(test)]
 use litchi_drawingml::line::PresetDash;
 
 const MAX_XML_BYTES: usize = 64 * 1024 * 1024;
@@ -1467,10 +1468,8 @@ impl<'a> Cell<'a> {
         let mut reader = quick_xml::Reader::from_reader(xml);
         reader.config_mut().check_end_names = true;
         let mut properties = CellProperties::default();
-        let mut width = None;
-        let mut dash = Some(PresetDash::Solid);
-        let mut color = None;
-        let mut simple_color = false;
+        use super::border::{Stroke, StrokeNode};
+        let mut line: Option<(CellEdge, Stroke)> = None;
         // Local names below the cell root.
         let mut path: Vec<Vec<u8>> = Vec::new();
         loop {
@@ -1554,37 +1553,20 @@ impl<'a> Cell<'a> {
                 _ => {},
             }
             if path.get(1).is_some_and(|v| v == b"tcPr") {
-                if path.len() == 2 && CellEdge::from_local(&local).is_some() {
-                    width = value(b"w")?
-                        .and_then(|v| std::str::from_utf8(&v).ok()?.parse::<u32>().ok());
-                    dash = Some(PresetDash::Solid);
-                    color = None;
-                    simple_color = false;
-                } else if let Some(edge) = path.get(2).and_then(|v| CellEdge::from_local(v)) {
-                    let projection = &mut properties.borders[edge as usize];
-                    match (path.len(), local.as_slice()) {
-                        (3, b"noFill") => *projection = Some(CellBorder::NoFill),
-                        (3, b"prstDash") => {
-                            dash = value(b"val")?
-                                .and_then(|v| PresetDash::from_token(std::str::from_utf8(&v).ok()?))
-                        },
-                        (3, b"custDash") => dash = None,
-                        (4, b"srgbClr") if path[3] == b"solidFill" => {
-                            color = value(b"val")?
-                                .map(|v| parse_rgb(&v).map(crate::opened::Rgb))
-                                .transpose()?;
-                            simple_color = true;
-                        },
-                        (5, _) if path[4] == b"srgbClr" => simple_color = false,
-                        _ => {},
-                    }
-                    if simple_color {
-                        *projection = width.zip(dash).zip(color).map(|((width, dash), color)| {
-                            CellBorder::Stroke { width, dash, color }
-                        });
-                    } else if matches!(projection, Some(CellBorder::Stroke { .. })) {
-                        *projection = None;
-                    }
+                if path.len() == 2 {
+                    line = match CellEdge::from_local(&local) {
+                        Some(edge) => Some((edge, Stroke::start(start)?)),
+                        None => None,
+                    };
+                } else if let Some((edge, stroke)) = &mut line {
+                    let parent = match path.len() {
+                        3 => StrokeNode::Line,
+                        4 if path[3] == b"solidFill" => StrokeNode::Fill,
+                        5 if path[3] == b"solidFill" && path[4] == b"srgbClr" => StrokeNode::Rgb,
+                        _ => StrokeNode::Other,
+                    };
+                    stroke.child(parent, start)?;
+                    properties.borders[*edge as usize] = stroke.value();
                 }
             }
             if !empty {
@@ -1670,7 +1652,8 @@ fn positive_coordinate(value: &str) -> Result<i64> {
         .ok_or_else(|| invalid("invalid positive DrawingML coordinate"))
 }
 
-fn parse_rgb(value: &[u8]) -> Result<[u8; 3]> {
+pub(super) fn parse_rgb(value: &[u8]) -> Result<[u8; 3]> {
+    let value = value.trim_ascii();
     if value.len() != 6 {
         return Err(invalid("table cell colour is not six hexadecimal digits"));
     }
@@ -1696,7 +1679,7 @@ fn limit(kind: crate::error::CodecLimitKind, observed: usize, maximum: usize) ->
     }
 }
 
-fn is_drawingml(
+pub(super) fn is_drawingml(
     namespace: &ResolveResult<'_>,
     name: QName<'_>,
     local: &[u8],

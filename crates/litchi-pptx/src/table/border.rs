@@ -67,3 +67,120 @@ pub enum CellBorder {
         color: Rgb,
     },
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StrokeNode {
+    Line,
+    Fill,
+    Rgb,
+    Other,
+}
+
+/// The subset of a local line that the cell-border API can read and write.
+pub(crate) struct Stroke {
+    width: Option<u32>,
+    dash: Option<PresetDash>,
+    color: Option<Rgb>,
+    hidden: bool,
+}
+
+impl Stroke {
+    pub(crate) fn start(tag: &quick_xml::events::BytesStart<'_>) -> crate::Result<Self> {
+        Ok(Self {
+            width: super::decoded_attribute(tag, b"w", |s| s.trim().parse().ok())?.flatten(),
+            dash: Some(PresetDash::Solid),
+            color: None,
+            hidden: false,
+        })
+    }
+
+    pub(crate) fn child(
+        &mut self,
+        parent: StrokeNode,
+        tag: &quick_xml::events::BytesStart<'_>,
+    ) -> crate::Result<StrokeNode> {
+        use StrokeNode::*;
+        Ok(match (parent, tag.local_name().as_ref()) {
+            (Line, b"noFill") => {
+                self.hidden = true;
+                Other
+            },
+            (Line, b"solidFill") => Fill,
+            (Line, b"custDash") => {
+                self.dash = None;
+                Other
+            },
+            (Line, b"prstDash") => {
+                self.dash =
+                    super::decoded_attribute(tag, b"val", PresetDash::from_token)?.flatten();
+                Other
+            },
+            (Fill, b"srgbClr") => {
+                self.color = super::decoded_attribute(tag, b"val", |s| {
+                    super::shape::parse_rgb(s.as_bytes())
+                })?
+                .transpose()?
+                .map(crate::opened::Rgb);
+                Rgb
+            },
+            (Rgb, _) => {
+                self.color = None;
+                Other
+            },
+            _ => Other,
+        })
+    }
+
+    pub(crate) fn value(&self) -> Option<CellBorder> {
+        if self.hidden {
+            Some(CellBorder::NoFill)
+        } else {
+            Some(CellBorder::Stroke {
+                width: self.width?,
+                dash: self.dash?,
+                color: self.color?,
+            })
+        }
+    }
+}
+
+/// Decode a line cut from an existing cell. A prefix bound by the owner is
+/// inherited by the fragment, and local bindings still take precedence.
+pub(crate) fn read_line(xml: &[u8]) -> crate::Result<Option<CellBorder>> {
+    use quick_xml::{events::Event, reader::NsReader};
+    let mut reader = NsReader::from_reader(xml);
+    let mut stack = Vec::new();
+    let mut stroke = None;
+    let mut root_prefix = None;
+    loop {
+        let (ns, event) = reader.read_resolved_event()?;
+        let empty = matches!(event, Event::Empty(_));
+        match event {
+            Event::Start(tag) | Event::Empty(tag) => {
+                if stack.is_empty() {
+                    root_prefix = Some(tag.name().prefix().map(|p| p.into_inner().to_vec()));
+                }
+                let local = tag.local_name();
+                let dml =
+                    super::shape::is_drawingml(&ns, tag.name(), local.as_ref(), &root_prefix, true);
+                let node = if stack.is_empty() && dml {
+                    stroke = Some(Stroke::start(&tag)?);
+                    StrokeNode::Line
+                } else if let (Some(s), Some(parent), true) = (&mut stroke, stack.last(), dml) {
+                    s.child(*parent, &tag)?
+                } else {
+                    StrokeNode::Other
+                };
+                if !empty {
+                    stack.push(node);
+                }
+            },
+            Event::End(_) => {
+                stack.pop();
+            },
+            Event::Eof => break,
+            _ => {},
+        }
+    }
+    Ok(stroke.and_then(|s| s.value()))
+}
