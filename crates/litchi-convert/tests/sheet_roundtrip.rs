@@ -192,35 +192,35 @@ fn xls_user_name_with_a_builtin_spelling_keeps_its_formula_references() {
     for target in [FileFormat::Xlsx, FileFormat::Xlsb] {
         let converted = convert(&input, target, &Options::new()).unwrap();
         let names = book(&converted.output, target);
+        assert_eq!(names.names.len(), 3, "{target:?} {:?}", names.names);
+        for (name, body) in [("_User_Print_Area_2", "6"), ("_user_print_area", "8")] {
+            assert!(
+                names
+                    .names
+                    .contains(&(name.to_owned(), Some(0), body.to_owned())),
+                "{target:?} {:?}",
+                names.names
+            );
+        }
         assert!(
             names
                 .names
                 .iter()
-                .any(|(name, scope, body)| name == "_User_Print_Area_2"
-                    && body == "6"
-                    && *scope == Some(0)),
-            "{target:?} {:?}",
-            names.names
-        );
-        assert!(
-            names.names.iter().any(|(name, _, _)| name == "PrintArea"),
-            "{target:?} {:?}",
-            names.names
+                .any(|(name, scope, _)| name == "PrintArea" && *scope == Some(0))
         );
         assert_eq!(
             names.sheets[0].cells[&(0, 0)].formula.as_deref(),
             Some("_USER_PRINT_AREA_2+1")
         );
-        assert!(
-            converted
-                .report
-                .findings()
-                .iter()
-                .any(|f| f.category == Category::DefinedNames && f.reason == Reason::Approximated)
+        let expected = litchi_convert::Finding::degraded(
+            Category::DefinedNames,
+            litchi_convert::Location::DefinedName { index: 0 },
+            Reason::Approximated,
         );
+        assert!(converted.report.findings().contains(&expected));
         assert!(matches!(
             convert(&input, target, &Options::new().on_loss(OnLoss::Fail)),
-            Err(Error::LossRefused { .. })
+            Err(Error::LossRefused { finding }) if *finding == expected
         ));
     }
 }
