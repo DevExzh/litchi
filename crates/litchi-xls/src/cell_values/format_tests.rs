@@ -189,3 +189,39 @@ fn setting_one_protection_flag_preserves_the_other_inherited_flag() {
         Err(Error::UnsupportedFeature(_))
     ));
 }
+
+#[test]
+fn overlapping_format_edit_is_refused_before_comparing_with_original_style() {
+    let bytes = include_bytes!("../../../../test-data/ole/xls/Simple.xls");
+    let source = Snapshot::from_bytes(bytes.to_vec(), Limits::default()).unwrap();
+    let target = Reference::new(0, 0).unwrap();
+    let sheet = Selector::Position(Position::new(0));
+    let mut edit = source.edit();
+    edit.set_cell_format(
+        sheet,
+        target,
+        &FormatChange {
+            locked: Some(false),
+            ..FormatChange::default()
+        },
+    )
+    .unwrap();
+    let second = edit.set_cell_format(
+        sheet,
+        target,
+        &FormatChange {
+            locked: Some(true),
+            ..FormatChange::default()
+        },
+    );
+    assert!(matches!(second, Err(Error::Refused(_))));
+    let (committed, _) = edit.commit().unwrap().into_parts();
+    assert!(
+        !reader(&committed)
+            .xls_worksheet(0)
+            .unwrap()
+            .format_for_cell(0, 0)
+            .unwrap()
+            .locked()
+    );
+}

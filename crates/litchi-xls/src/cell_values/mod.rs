@@ -3440,6 +3440,13 @@ impl Edit {
             return Ok(());
         }
         let sheet = self.require_sheet(selector, "cell format")?;
+        if self.structural_index.cell(sheet, reference).is_some() {
+            return Err(Error::refused(
+                RefusalKind::UnsupportedOperation,
+                "edit cells",
+                "cell formatting overlaps a pending cell edit; combine format fields in one change",
+            ));
+        }
         let current = self.source.inner.sheets[sheet]
             .unique_entry_index(reference)?
             .map(|index| self.source.inner.sheets[sheet].entries[index].cell.style);
