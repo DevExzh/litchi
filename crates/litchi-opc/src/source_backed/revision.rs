@@ -299,6 +299,92 @@ impl PreparedTopology {
         proof: Option<SourceXmlPart>,
         xml_proof: Option<xml_minifier::audit::VerifiedSource>,
     ) -> Result<Self> {
+        let changed = payload.as_slice() != original;
+        let xml_proof = xml_proof.filter(|proof| {
+            !self.package.cache.is_managed()
+                && proof.covers(payload.as_slice(), xml_minifier::audit::Limits::default())
+        });
+        self.replace_payload(
+            index,
+            original.len(),
+            ChangedOverlayPayload::Shared(payload),
+            changed,
+            proof,
+            xml_proof,
+        )
+    }
+
+    /// Insert balanced markup into a previously audited XML replacement.
+    /// Returns `None` when the boundary or revision lacks an insertion proof.
+    /// A successful revision shares the audited prefix and suffix until a read
+    /// or publication needs the contiguous payload.
+    ///
+    /// # Errors
+    /// Returns source, resource and publication errors for the replacement.
+    pub fn try_insert_xml(
+        &self,
+        name: &PackURI,
+        offset: usize,
+        xml: Arc<Vec<u8>>,
+    ) -> Result<Option<Self>> {
+        self.check_source()?;
+        if self.is_noop() || self.is_managed() || self.has_managed_donors() {
+            return Ok(None);
+        }
+        let view = self.part(name)?;
+        let part = &self.state.effective_data().parts[view.index];
+        let Some(physical) = part.source_index else {
+            return Ok(None);
+        };
+        let original = self
+            .package
+            .archive
+            .metadata_for(self.package.catalog.parts[physical].entry_id)?
+            .uncompressed_size();
+        let insertion = match &part.replacement {
+            Some(ChangedOverlayPayload::Insertion(previous)) => previous.insert_markup(offset, xml),
+            Some(ChangedOverlayPayload::Shared(previous)) => part
+                .xml_proof
+                .as_ref()
+                .filter(|proof| proof.covers(previous, xml_minifier::audit::Limits::default()))
+                .and_then(|proof| proof.insert_markup(offset, xml)),
+            _ => None,
+        };
+        let Some(insertion) = insertion else {
+            return Ok(None);
+        };
+        let size = insertion.byte_len() as u64;
+        if size == original {
+            return Ok(None);
+        }
+        self.package.limits.check(
+            SourceLimitKind::PartBytes,
+            size,
+            self.package.limits.max_part_bytes(),
+        )?;
+        let original = usize::try_from(original)
+            .map_err(|_| overlay_unavailable("physical part length exceeds usize"))?;
+        let result = self.replace_payload(
+            view.index,
+            original,
+            ChangedOverlayPayload::Insertion(Arc::new(insertion)),
+            true,
+            None,
+            None,
+        );
+        self.check_source()?;
+        result.map(Some)
+    }
+
+    fn replace_payload(
+        &self,
+        index: usize,
+        original_len: usize,
+        payload: ChangedOverlayPayload,
+        changed_payload: bool,
+        proof: Option<SourceXmlPart>,
+        xml_proof: Option<xml_minifier::audit::VerifiedSource>,
+    ) -> Result<Self> {
         let data = self.state.effective_data();
         let old_part = &data.parts[index];
         let target = old_part
@@ -307,8 +393,8 @@ impl PreparedTopology {
         let old_bytes = old_part
             .replacement
             .as_ref()
-            .map_or(original.len(), |bytes| bytes.len()) as u64;
-        let new_bytes = payload.as_slice().len() as u64;
+            .map_or(original_len, ChangedOverlayPayload::len) as u64;
+        let new_bytes = payload.len() as u64;
         self.package.limits.check(
             SourceLimitKind::EntryBytes,
             new_bytes,
@@ -351,11 +437,7 @@ impl PreparedTopology {
                     .then_some(overlay.replacement.len() as u64)
             })
             .unwrap_or(0);
-        let new_output = if payload.as_slice() == original {
-            0
-        } else {
-            new_bytes
-        };
+        let new_output = if changed_payload { new_bytes } else { 0 };
         let output_bound = old_output
             .checked_mul(2)
             .and_then(|old| previous.output_bound.checked_sub(old))
@@ -435,10 +517,10 @@ impl PreparedTopology {
         changed.extend(self.state.changed.iter().filter(|overlay| {
             !matches!(overlay.target, ChangedOverlayTarget::Part(part) if part == target)
         }).cloned());
-        if payload.as_slice() != original {
+        if changed_payload {
             changed.push(ChangedOverlay {
                 target: ChangedOverlayTarget::Part(target),
-                replacement: ChangedOverlayPayload::Shared(Arc::clone(&payload)),
+                replacement: payload.clone(),
             });
         }
         let mut parts = Vec::new();
@@ -449,15 +531,11 @@ impl PreparedTopology {
                 source,
             })?;
         parts.extend(data.parts.iter().cloned());
-        let xml_proof = xml_proof.filter(|xml_proof| {
-            !self.package.cache.is_managed()
-                && xml_proof.covers(payload.as_slice(), xml_minifier::audit::Limits::default())
-        });
         if xml_proof.is_some() {
             retain_effective_xml_proofs(&mut parts, index);
         }
         let mut part = old_part.as_ref().clone();
-        part.replacement = Some(Arc::clone(&payload));
+        part.replacement = Some(payload);
         part.source_xml = proof;
         part.xml_proof = xml_proof;
         part._metadata_reservation = part_reservation;

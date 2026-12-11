@@ -74,8 +74,8 @@ pub use owned::{
 #[cfg(feature = "equation")]
 pub use owned::{EquationContent, EquationSource};
 pub(crate) use transaction::Edit as TransactionEdit;
-pub(crate) use transaction::MAX_DOCUMENT_XML_BYTES;
 pub(crate) use transaction::validate_paragraph_text;
+pub(crate) use transaction::{AppendLayout, MAX_DOCUMENT_XML_BYTES};
 pub(crate) use transaction::{ManagedAdmission, ManagedNamespaceAdmission, ManagedParserAdmission};
 pub(crate) use transaction::{TransferPart, TransferRelationship, durable_transfer_operations};
 

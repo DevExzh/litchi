@@ -7,7 +7,8 @@ use litchi_ooxml_common::mce::mentions_namespace;
 use std::sync::{Arc, OnceLock};
 
 pub(super) struct ParagraphBody {
-    pub(super) ranges: Arc<[crate::document::transaction::Range]>,
+    pub(super) ranges:
+        crate::document::transaction::ParagraphIndex<crate::document::transaction::Range>,
     pub(super) scope: NamespaceBindings,
     pub(super) section: Option<BlockEntry>,
     pub(super) para_ids: OnceLock<Box<[(u32, u32)]>>,
@@ -112,7 +113,7 @@ impl Blocks {
         Some(Self {
             source: target.shared_xml().ok()?,
             index: Index::Paragraphs(Arc::new(ParagraphBody {
-                ranges: Arc::clone(&target.paragraphs),
+                ranges: target.paragraphs.clone(),
                 scope: Arc::clone(scope),
                 section,
                 para_ids: OnceLock::new(),

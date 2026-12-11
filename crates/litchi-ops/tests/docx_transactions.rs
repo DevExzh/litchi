@@ -1315,3 +1315,48 @@ fn exhausted_operations_precede_malformed_add_and_move_paths() {
         assert_eq!((err.code(), err.item()), (Code::LimitExceeded, Some(1)));
     }
 }
+
+#[test]
+fn separate_appends_branch_and_reopen_with_the_same_bytes_as_atomic_edits() {
+    let file = open(false);
+    let node = |t| NewNode::wire("p").prop(litchi_ops::Key::wire("text"), t);
+    let first = file.add("/body", node("shared")).unwrap().file;
+    let mut left = first.clone();
+    let right = first.add("/body", node("right")).unwrap().file;
+    for _ in 0..12 {
+        left = left.add("/body", node("left & <")).unwrap().file;
+    }
+    let reference = first
+        .edit(|tx| {
+            for _ in 0..12 {
+                tx.add("/body", node("left & <"))?;
+            }
+            Ok(())
+        })
+        .unwrap()
+        .into_file();
+    assert_eq!(left.to_bytes().unwrap(), reference.to_bytes().unwrap());
+    let reopened = litchi_ops::open_bytes(left.to_bytes().unwrap()).unwrap();
+    for f in [&left, &reopened] {
+        assert_eq!(
+            f.get("/body/p[15]")
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .as_deref(),
+            Some("left & <")
+        );
+    }
+    assert_eq!(
+        right
+            .get("/body/p[4]")
+            .unwrap()
+            .view()
+            .text()
+            .unwrap()
+            .as_deref(),
+        Some("right")
+    );
+    assert!(first.find("/body/p[4]").unwrap().is_none());
+}

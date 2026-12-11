@@ -60,6 +60,36 @@ impl Docx {
     /// The returned path is owned because it outlives the input node and the
     /// borrowed path arguments.  Every failure, including an edit admission
     /// failure, is passed through the final source fence.
+    pub(crate) fn add_file<'p, 'n>(
+        &self,
+        parent: PathArg<'p>,
+        node: NewNode<'n>,
+    ) -> Result<(Self, Path<'static>)> {
+        if super::append::Run::accepts(&parent, &node, false)
+            && self.signature() == crate::format::signature::Signature::Unsigned
+            && let super::DocxOwner::Source(package) = self.owner()
+        {
+            let added = self.owner().finish((|| {
+                self.edit_policy()?;
+                let Ok(paragraph) = new_paragraph(node.props()) else {
+                    // The ordinary route resolves the parent before reporting a
+                    // property error, including on malformed source documents.
+                    return Ok(None);
+                };
+                Ok(package.try_append_indexed_paragraph(
+                    self.cached_body(),
+                    &paragraph,
+                    SemanticLimits::default().max_snapshot_bytes(),
+                )?)
+            })())?;
+            if let Some((package, position)) = added {
+                return Ok((self.adopt_source_package(package), paragraph_path(position)));
+            }
+        }
+        let (commit, path) = self.add(parent, node)?;
+        Ok((commit.into_file(), path))
+    }
+
     pub(crate) fn add<'p, 'n>(
         &self,
         parent: PathArg<'p>,

@@ -1857,7 +1857,7 @@ impl<'recipient> ArtifactStreamPolicy<'recipient> {
                 name_bytes,
                 limits.max_archive_member_name_bytes(),
             )?;
-            let bytes = if let Some(payload) = part.replacement.as_deref() {
+            let bytes = if let Some(payload) = part.replacement.as_ref() {
                 payload.len() as u64
             } else {
                 let source_index = part

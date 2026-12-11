@@ -3,7 +3,7 @@
 mod input;
 
 use criterion::{BatchSize, BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
-use litchi::{BatchItem, BatchMode, FileFormat, Props};
+use litchi::{BatchItem, BatchMode, FileFormat, Key, NewNode, Props};
 use std::hint::black_box;
 
 /// Spread the edits through the source, including the last paragraph, cell or shape.
@@ -91,6 +91,17 @@ fn run(c: &mut Criterion) {
                 b.iter(|| black_box(file.batch(&sets, BatchMode::Atomic).unwrap()));
             });
             if format == FileFormat::Docx {
+                group.bench_function(BenchmarkId::new("append_100_separate", count), |b| {
+                    b.iter(|| {
+                        let mut edited = file.clone();
+                        for index in 0..100 {
+                            let node = NewNode::wire("paragraph")
+                                .prop(Key::wire("text"), format!("Inserted paragraph {index}"));
+                            edited = edited.add("/body", node).unwrap().file;
+                        }
+                        black_box(edited)
+                    });
+                });
                 let adds = edits(format, count, true);
                 group.bench_function(BenchmarkId::new("append_100", count), |b| {
                     b.iter(|| black_box(file.batch(&adds, BatchMode::Atomic).unwrap()));

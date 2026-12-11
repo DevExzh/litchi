@@ -3054,6 +3054,7 @@ struct ChangedOverlay {
 #[derive(Debug, Clone)]
 enum ChangedOverlayPayload {
     Shared(Arc<Vec<u8>>),
+    Insertion(Arc<xml_minifier::audit::VerifiedInsertion>),
     Owned(Vec<u8>),
 }
 
@@ -3062,11 +3063,16 @@ impl ChangedOverlayPayload {
         match self {
             Self::Shared(bytes) => bytes.as_slice(),
             Self::Owned(bytes) => bytes.as_slice(),
+            Self::Insertion(insert) => insert.bytes().as_slice(),
         }
     }
 
     fn len(&self) -> usize {
-        self.as_slice().len()
+        match self {
+            Self::Insertion(insert) => insert.byte_len(),
+            Self::Shared(bytes) => bytes.len(),
+            Self::Owned(bytes) => bytes.len(),
+        }
     }
 }
 
@@ -3206,7 +3212,7 @@ struct PreparedPart {
     source_index: Option<usize>,
     partname: Option<PackURI>,
     content_type: Option<ContentType>,
-    replacement: Option<Arc<Vec<u8>>>,
+    replacement: Option<ChangedOverlayPayload>,
     relationships: Option<Arc<Relationships>>,
     source_xml: Option<SourceXmlPart>,
     /// The source XML audit's proof of `replacement`, with the boundaries
@@ -11693,7 +11699,7 @@ impl SourceBackedPackage {
                 source_index: Some(index),
                 partname: None,
                 content_type: None,
-                replacement,
+                replacement: replacement.map(ChangedOverlayPayload::Shared),
                 relationships: relationships.map(Arc::new),
                 source_xml: pending_replacement_indices
                     .get(&index)
@@ -11712,7 +11718,9 @@ impl SourceBackedPackage {
                 source_index: None,
                 partname: Some(addition.partname.clone()),
                 content_type: Some(addition.content_type.clone()),
-                replacement: Some(addition.payload.effective_bytes_arc()),
+                replacement: Some(ChangedOverlayPayload::Shared(
+                    addition.payload.effective_bytes_arc(),
+                )),
                 relationships: Some(Arc::new(relationships)),
                 source_xml: None,
                 xml_proof: None,
@@ -14617,6 +14625,12 @@ impl SourceBackedPackage {
                 let regenerated = match &replacement.replacement {
                     ChangedOverlayPayload::Shared(data) => {
                         soapberry_zip::RegeneratedEntry::new_shared(target_name, Arc::clone(data))
+                    },
+                    ChangedOverlayPayload::Insertion(insert) => {
+                        soapberry_zip::RegeneratedEntry::new_shared(
+                            target_name,
+                            Arc::clone(insert.bytes()),
+                        )
                     },
                     ChangedOverlayPayload::Owned(data) => {
                         regenerated_owned_entry(target_name, data, compression)?

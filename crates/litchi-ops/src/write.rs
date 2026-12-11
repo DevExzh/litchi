@@ -59,9 +59,9 @@ impl File {
         match self {
             #[cfg(feature = "docx")]
             Self::Docx(handle) => {
-                let (handle, path) = handle.add(_parent.into_path()?, _node.into_node()?)?;
+                let (handle, path) = handle.add_file(_parent.into_path()?, _node.into_node()?)?;
                 Ok(Added {
-                    file: Self::Docx(handle.into_file()),
+                    file: Self::Docx(handle),
                     path,
                 })
             },

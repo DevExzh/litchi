@@ -7,11 +7,13 @@ mod durable;
 #[cfg(test)]
 mod element_tests;
 mod formatting;
+mod paragraph_index;
 pub(crate) use formatting::{
     ChartMarkup, FontHint, PictureMarkup, PictureRewrite, SmartArtMarkup, object_numbers,
 };
 #[cfg(feature = "equation")]
 pub(crate) use formatting::{ObjectMarkup, ObjectRewrite};
+pub(super) use paragraph_index::ParagraphIndex;
 pub(crate) mod fields;
 #[cfg(test)]
 mod formatting_tests;
@@ -46,7 +48,7 @@ use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 
 pub(crate) use durable::durable_transfer_operations;
 pub use durable::{Composition, History, JoinError, Prepared, ThreeWayError, ThreeWayPlan};
-pub(crate) use formatting::ParagraphTail;
+pub(crate) use formatting::{AppendLayout, ParagraphTail};
 pub use formatting::{
     BodyAnchor, BodyBlock, ElementAnchor, ElementPath, ElementStep, MAX_NEW_TABLE_DIMENSION,
     NewCell, NewParagraph, NewRun, NewTable, ParagraphEquation, RunAnchor,
@@ -1145,8 +1147,8 @@ impl XmlStorage {
 #[derive(Clone)]
 pub struct Snapshot {
     xml: XmlStorage,
-    pub(super) paragraphs: Arc<[Range]>,
-    paragraph_namespaces: Arc<[NamespaceBindings]>,
+    pub(super) paragraphs: ParagraphIndex<Range>,
+    paragraph_namespaces: ParagraphIndex<NamespaceBindings>,
     tables: Arc<[Range]>,
     block_controls: Arc<[Range]>,
     pub(super) paragraph_body: bool,
@@ -1414,7 +1416,7 @@ impl Snapshot {
         }
         Ok(Some(SplicedLayout {
             paragraphs: paragraphs.into(),
-            paragraph_namespaces: Arc::clone(&self.paragraph_namespaces),
+            paragraph_namespaces: self.paragraph_namespaces.clone(),
             tables,
             block_controls,
             elements,
@@ -1587,6 +1589,19 @@ impl Snapshot {
         ) else {
             return Ok(None);
         };
+        if position == self.paragraphs.len() {
+            return Ok(Some(SplicedLayout {
+                paragraphs: self.paragraphs.appended(vec![Range {
+                    start: at,
+                    length: paragraph_length,
+                }]),
+                paragraph_namespaces: self.paragraph_namespaces.appended(vec![Arc::clone(scope)]),
+                tables,
+                block_controls,
+                elements,
+                content_end,
+            }));
+        }
         let mut paragraphs = Vec::new();
         let mut namespaces = Vec::new();
         paragraphs
@@ -1621,13 +1636,6 @@ impl Snapshot {
                 length: range.length,
             });
             namespaces.push(Arc::clone(scope_of));
-        }
-        if position == self.paragraphs.len() {
-            paragraphs.push(Range {
-                start: at,
-                length: paragraph_length,
-            });
-            namespaces.push(Arc::clone(scope));
         }
         Ok(Some(SplicedLayout {
             paragraphs: paragraphs.into(),
@@ -7384,10 +7392,10 @@ impl SpliceBound {
 /// A layout derived from an existing one by resizing rewritten paragraphs and
 /// shifting every later direct-body range.
 struct SplicedLayout {
-    paragraphs: Arc<[Range]>,
+    paragraphs: ParagraphIndex<Range>,
     /// The source snapshot's per-paragraph inherited declarations, still exact
     /// because no splice adds or removes a namespace declaration.
-    paragraph_namespaces: Arc<[NamespaceBindings]>,
+    paragraph_namespaces: ParagraphIndex<NamespaceBindings>,
     tables: Arc<[Range]>,
     block_controls: Arc<[Range]>,
     elements: usize,
@@ -7809,7 +7817,7 @@ fn paragraph_slice(xml: &[u8], range: Range) -> Option<&[u8]> {
 /// bytes.
 fn inherits_xml_space(snapshot: &Snapshot) -> bool {
     let prologue_end = [
-        snapshot.paragraphs.first().map(|range| range.start),
+        snapshot.paragraphs.get(0).map(|range| range.start),
         snapshot.tables.first().map(|range| range.start),
         snapshot.block_controls.first().map(|range| range.start),
         Some(snapshot.content_end),
@@ -13788,8 +13796,10 @@ mod tests {
         let Ok(layout) = scan_document(snapshot.xml_bytes()) else {
             return false;
         };
-        ranges_equal(&snapshot.paragraphs, &layout.paragraphs)
-            && ranges_equal(&snapshot.tables, &layout.tables)
+        ranges_equal(
+            &snapshot.paragraphs.iter().copied().collect::<Vec<_>>(),
+            &layout.paragraphs,
+        ) && ranges_equal(&snapshot.tables, &layout.tables)
             && ranges_equal(&snapshot.block_controls, &layout.block_controls)
             && snapshot.content_end == layout.content_end
             && snapshot.conformance.namespace() == layout.conformance.namespace()

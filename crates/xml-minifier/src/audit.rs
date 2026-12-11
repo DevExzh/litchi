@@ -19,7 +19,7 @@ mod namespaces;
 mod successor;
 mod wellformed;
 
-pub use successor::IndexDepth;
+pub use successor::{IndexDepth, VerifiedInsertion};
 
 /// Finite resource budgets for one XML document.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
