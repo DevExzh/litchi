@@ -163,7 +163,7 @@ fn poster_owner_list(package: &[u8]) -> TestResult<Vec<(u64, u32)>> {
 
 #[test]
 fn media_edits_accept_a_small_entry_budget() -> TestResult {
-    let source = fixture::with_data_metadata_map(&synthetic_package()?)?;
+    let source = with_data_metadata_map(&synthetic_package()?)?;
     let limits = SourceLimits::builder().max_entry_bytes(1 << 20)?.build()?;
     let package =
         Package::from_bytes_with_options(&source, OpenOptions::new().source_limits(limits))?;
