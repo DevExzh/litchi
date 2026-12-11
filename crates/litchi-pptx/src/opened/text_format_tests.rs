@@ -1194,3 +1194,28 @@ fn outline_uses_drawing_namespace_at_the_insertion_point() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn groups_refuse_outline_and_geometry_assignments_atomically() -> Result<()> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/ooxml/pptx/shapes.pptx");
+    let package = Package::open(path)?;
+    for property in [
+        TextProperties::default().with_drawing_format(super::DrawingFormat {
+            line_width: Some(50_800),
+            ..Default::default()
+        }),
+        TextProperties::default().with_geometry(Preset::Ellipse),
+    ] {
+        let mut edit = package.edit()?;
+        let error = edit
+            .set_text_properties(2usize, &[TextAssignment::new(shape_target(), property)])
+            .expect_err("group shape properties cannot contain outlines or geometry");
+        assert_eq!(
+            error.refusal().unwrap().kind(),
+            litchi_core::edit::RefusalKind::UnsupportedProperty
+        );
+        assert!(edit.commit()?.into_parts().1.is_noop());
+    }
+    Ok(())
+}

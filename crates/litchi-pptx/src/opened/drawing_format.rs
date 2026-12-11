@@ -116,7 +116,15 @@ impl DrawingFormat {
         self.rotation.is_some() || self.flip_h.is_some() || self.flip_v.is_some() || self.has_line()
     }
 
-    fn has_line(&self) -> bool {
+    pub(super) fn has_picture_properties(&self) -> bool {
+        self.crop.iter().any(Option::is_some)
+            || self.opacity.is_some()
+            || self.brightness.is_some()
+            || self.contrast.is_some()
+            || self.compression.is_some()
+    }
+
+    pub(super) fn has_line(&self) -> bool {
         self.line_fill.is_some()
             || self.line_width.is_some()
             || self.dash.is_some()

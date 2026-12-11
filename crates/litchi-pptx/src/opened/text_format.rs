@@ -371,6 +371,33 @@ impl<'a> TextProperties<'a> {
             || self.geometry.is_some()
             || self.drawing != DrawingFormat::default()
     }
+    fn validate_drawing_target(&self, shape: crate::shape::Shape<'_>) -> Result<()> {
+        use crate::shape::Shape;
+        if !self.has_shape_properties() {
+            return Ok(());
+        }
+        let supported = match shape {
+            Shape::Auto(_) => !self.drawing.has_picture_properties(),
+            Shape::Picture(_) => self.shape_fill.is_none(),
+            Shape::Connector(_) | Shape::Group(_) => {
+                self.geometry.is_none()
+                    && self.shape_fill.is_none()
+                    && !self.drawing.has_picture_properties()
+                    && (!matches!(shape, Shape::Group(_)) || !self.drawing.has_line())
+            },
+            _ => false,
+        };
+        if supported {
+            Ok(())
+        } else {
+            Err(Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedProperty,
+                "set_text_properties",
+                "the selected drawing kind does not support these drawing properties",
+            ))
+        }
+    }
+
     fn has_paragraph_properties(&self) -> bool {
         self.align.is_some() || self.paragraph != ParagraphFormat::default()
     }
@@ -591,6 +618,10 @@ fn stage_admitted_text_edits(
     let mut bodies: std::collections::HashMap<usize, ShapeParagraphs> =
         std::collections::HashMap::new();
     let strict = strict_part(xml)?;
+    for edit in edits {
+        let shape = original.at(shape_position(edit.target).get())?;
+        edit.properties.validate_drawing_target(shape)?;
+    }
     let mut changed = 0;
     for original_edit in edits {
         let mut strict_edit;
@@ -924,8 +955,10 @@ fn validate(edit: &TextAssignment<'_>) -> Result<()> {
         }
     }
     if properties.has_shape_properties() && !matches!(edit.target, TextTarget::Shape { .. }) {
-        return Err(Error::Invalid(
-            "shape fill and geometry apply to shape targets only".into(),
+        return Err(Error::refused(
+            litchi_core::edit::RefusalKind::UnsupportedProperty,
+            "set_text_properties",
+            "drawing properties require a drawing target",
         ));
     }
     Ok(())
