@@ -39,8 +39,8 @@ pub use overlay::{
 };
 pub use root_scan::{scan_root_stream_names, scan_root_stream_names_at};
 pub use shared::{
-    BufferedOleStreamCursor, SharedOleFile, SharedOleFileLimits, SharedOleStreamCursor,
-    StreamChainCheckpoint, StreamChainHint,
+    BufferedOleStreamCursor, ContiguousStream, SharedOleFile, SharedOleFileLimits,
+    SharedOleStreamCursor, StreamChainCheckpoint, StreamChainHint,
 };
 pub use shared_bulk::{SharedOleBulkError, SharedOleBulkRead};
 pub use splice::{SameLengthStreamSplice, StreamSpliceLimits};

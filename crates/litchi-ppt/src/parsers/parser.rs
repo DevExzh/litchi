@@ -65,7 +65,7 @@ impl RecordParser {
     /// Returns an error if the input cannot be read or is malformed.
     pub(crate) fn parse_shared_document_with_limits(
         &mut self,
-        data: &Arc<Vec<u8>>,
+        data: &Arc<crate::records::DocumentStream>,
         limits: SourceLimits,
         report: &mut ToleranceReport,
     ) -> Result<()> {
@@ -180,7 +180,7 @@ impl RecordParser {
     #[cfg(feature = "encryption")]
     pub(crate) fn parse_shared_document_at_offsets_with_limits(
         &mut self,
-        data: &Arc<Vec<u8>>,
+        data: &Arc<crate::records::DocumentStream>,
         offsets: &[usize],
         limits: SourceLimits,
     ) -> Result<()> {
@@ -230,6 +230,31 @@ impl RecordParser {
         self.records
             .iter()
             .find(|record| record.record_type == record_type)
+    }
+
+    /// The top-level record admitted at this exact header offset. Both the
+    /// stream walk and the encrypted live-offset walk visit records in order.
+    fn shared_record_at(&self, offset: usize) -> Option<&Record> {
+        let start = offset.checked_add(8)?;
+        let index = self
+            .records
+            .binary_search_by_key(&Some(start), |r| r.data.stream_start())
+            .ok()?;
+        self.records.get(index)
+    }
+
+    /// A persist reference may point inside a skipped or differently framed
+    /// top-level record. In that case parse at its offset with the same limits.
+    pub(crate) fn record_at(
+        &self,
+        stream: &[u8],
+        offset: usize,
+        limits: &SourceLimits,
+    ) -> Result<std::borrow::Cow<'_, Record>> {
+        if let Some(record) = self.shared_record_at(offset) {
+            return Ok(std::borrow::Cow::Borrowed(record));
+        }
+        Record::parse(stream, offset, limits).map(|(r, _)| std::borrow::Cow::Owned(r))
     }
 
     /// Get all records recursively as owned clones.
@@ -356,6 +381,33 @@ mod tests {
     use super::*;
     use crate::leniency::RecordFramingDefect;
 
+    #[test]
+    fn persist_lookup_borrows_the_exact_top_level_record_or_parses_at_the_reference() {
+        use std::borrow::Cow;
+        let atom = header(0, RecordType::EndDocument.as_u16(), 0);
+        let mut document = header(15, RecordType::Document.as_u16(), atom.len() as u32);
+        document.extend_from_slice(&atom);
+        let second = document.len();
+        let stream = Arc::new(crate::records::DocumentStream::Owned(
+            [document.as_slice(), document.as_slice()].concat(),
+        ));
+        let limits = SourceLimits::default();
+        let mut parser = RecordParser::new();
+        parser
+            .parse_shared_document_with_limits(&stream, limits, &mut ToleranceReport::default())
+            .unwrap();
+        for (index, offset) in [(0, 0), (1, second)] {
+            let Cow::Borrowed(record) = parser.record_at(&stream, offset, &limits).unwrap() else {
+                panic!("an admitted top-level record should be borrowed");
+            };
+            assert!(std::ptr::eq(record, &parser.records[index]));
+        }
+        let nested = parser.record_at(&stream, second + 8, &limits).unwrap();
+        assert!(matches!(nested, Cow::Owned(_)));
+        assert_eq!(nested.record_type, RecordType::EndDocument);
+        assert!(parser.record_at(&stream, stream.len(), &limits).is_err());
+    }
+
     /// An 8-byte record header.
     fn header(version_instance: u16, record_type: u16, length: u32) -> Vec<u8> {
         let mut out = version_instance.to_le_bytes().to_vec();
@@ -376,7 +428,7 @@ mod tests {
         let mut report = ToleranceReport::default();
         parser
             .parse_shared_document_with_limits(
-                &Arc::new(stream),
+                &Arc::new(stream.into()),
                 SourceLimits::default(),
                 &mut report,
             )
@@ -531,7 +583,7 @@ mod tests {
         let mut parser = RecordParser::new();
         let error = parser
             .parse_shared_document_with_limits(
-                &Arc::new(stream),
+                &Arc::new(stream.into()),
                 SourceLimits::default(),
                 &mut ToleranceReport::default(),
             )

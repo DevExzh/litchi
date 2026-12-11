@@ -25,7 +25,7 @@ pub(crate) enum PayloadStore<'a> {
     /// Copy every payload into its own allocation.
     Owned(&'a [u8]),
     /// Borrow every payload from this shared stream buffer.
-    Shared(&'a Arc<Vec<u8>>),
+    Shared(&'a Arc<crate::records::DocumentStream>),
 }
 
 impl std::fmt::Debug for PayloadStore<'_> {
@@ -159,7 +159,7 @@ impl Record {
     /// copy of its bytes; the records are otherwise identical to those
     /// [`Self::parse_with_budget`] returns for the same input.
     pub(crate) fn parse_shared_with_budget(
-        buffer: &Arc<Vec<u8>>,
+        buffer: &Arc<crate::records::DocumentStream>,
         offset: usize,
         strict: bool,
         budget: &mut ParseBudget,
@@ -1612,7 +1612,7 @@ mod tests {
             let owned_result = owned.parse_document(&bytes, &limits);
             let mut shared = RecordParser::new();
             let shared_result = shared.parse_shared_document_with_limits(
-                &Arc::new(bytes.clone()),
+                &Arc::new(bytes.clone().into()),
                 limits,
                 &mut crate::leniency::ToleranceReport::default(),
             );
@@ -1657,7 +1657,7 @@ mod tests {
             let owned = RecordParser::new().parse_document(&bytes, &limits).is_ok();
             let shared = RecordParser::new()
                 .parse_shared_document_with_limits(
-                    &Arc::new(bytes.clone()),
+                    &Arc::new(bytes.clone().into()),
                     limits,
                     &mut crate::leniency::ToleranceReport::default(),
                 )
@@ -1672,7 +1672,7 @@ mod tests {
 
     #[test]
     fn editing_a_shared_payload_leaves_the_stream_and_its_siblings_intact() {
-        let bytes = Arc::new(nested_tree());
+        let bytes = Arc::new(crate::records::DocumentStream::Owned(nested_tree()));
         let mut budget = ParseBudget::new(SourceLimits::default(), bytes.len()).unwrap();
         let (mut document, _) =
             Record::parse_shared_with_budget(&bytes, 0, false, &mut budget).unwrap();

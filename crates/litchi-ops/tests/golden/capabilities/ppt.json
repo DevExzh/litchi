@@ -149,7 +149,7 @@
       "element": "presentation",
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": false,
         "remove": false
@@ -182,6 +182,18 @@
           "type": "int",
           "add": false,
           "set": false,
+          "get": true
+        },
+        "slideWidth": {
+          "type": "length",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "slideHeight": {
+          "type": "length",
+          "add": false,
+          "set": true,
           "get": true
         }
       }
@@ -402,6 +414,18 @@
           "set": false,
           "get": true
         },
+        "flipH": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "flipV": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "hidden": {
           "type": "bool",
           "add": false,
@@ -533,6 +557,18 @@
           "set": false,
           "get": true
         },
+        "flipH": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "flipV": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "hidden": {
           "type": "bool",
           "add": false,
@@ -576,7 +612,7 @@
       ],
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -633,6 +669,18 @@
           "type": "number",
           "add": false,
           "set": false,
+          "get": true
+        },
+        "flipH": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "flipV": {
+          "type": "bool",
+          "add": false,
+          "set": true,
           "get": true
         },
         "hidden": {
