@@ -315,5 +315,5 @@ impl Pptx {
 
 /// The number of rows of a table: the cells a column's seed text fills.
 fn text_cells(table: &TreeItem) -> Result<usize> {
-    Ok(super::text::table_shape(&table.handle)?.0.max(1))
+    Ok(table.table_shape()?.0.max(1))
 }

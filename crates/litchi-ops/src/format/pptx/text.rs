@@ -17,7 +17,7 @@ use litchi_drawingml::text::body::{
 };
 use litchi_drawingml::text::{Alignment, Strike, Underline};
 use litchi_pptx::shape::owned::Handle as ShapeHandle;
-use litchi_pptx::table::{Properties as TableProperties, Table};
+use litchi_pptx::table::Table;
 
 use super::node::TableItem;
 use super::spec::{Kind, ParagraphKey, RunKey, ShapeKey};
@@ -57,11 +57,6 @@ pub(crate) fn table_shape(handle: &ShapeHandle) -> Result<(usize, usize)> {
     let rows = table.rows()?;
     let cols = rows.first().map_or(0, |row| row.cell_count());
     Ok((rows.len(), cols))
-}
-
-/// A table's `a:tblPr` switches and style.
-pub(crate) fn table_properties(handle: &ShapeHandle) -> Result<Option<TableProperties>> {
-    Ok(table(handle)?.properties()?)
 }
 
 /// The number of cells in row `row` (zero-based) of a table.

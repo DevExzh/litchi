@@ -1024,11 +1024,8 @@ impl<'a> Scanner<'a> {
             // degrades this shape's geometry instead of failing the scene.
             if !active.seen_offset {
                 active.seen_offset = true;
-                match (
-                    parse_coordinate(element, b"x", decoder)?,
-                    parse_coordinate(element, b"y", decoder)?,
-                ) {
-                    (Some(x), Some(y)) => {
+                match coordinate_pair(element, b"x", b"y", decoder)? {
+                    Some((x, y)) => {
                         active.x = Some(x);
                         active.y = Some(y);
                     },
@@ -1045,11 +1042,8 @@ impl<'a> Scanner<'a> {
                 .ok_or_else(|| Error::Invalid("shape stack became inconsistent".into()))?;
             if !active.seen_extent {
                 active.seen_extent = true;
-                match (
-                    parse_coordinate(element, b"cx", decoder)?,
-                    parse_coordinate(element, b"cy", decoder)?,
-                ) {
-                    (Some(width), Some(height)) if width >= 0 && height >= 0 => {
+                match coordinate_pair(element, b"cx", b"cy", decoder)? {
+                    Some((width, height)) if width >= 0 && height >= 0 => {
                         active.width = Some(width);
                         active.height = Some(height);
                     },
@@ -2144,14 +2138,36 @@ fn is_diagram(namespace: &ResolveResult<'_>, local_name: &[u8], local: &[u8]) ->
         && matches!(namespace, ResolveResult::Bound(Namespace(value)) if *value == DIAGRAM || *value == STRICT_DIAGRAM)
 }
 
-/// Read one `a:off`/`a:ext` coordinate, or `None` when absent or outside the EMU domain.
-fn parse_coordinate(
+/// Read both coordinates from one start tag. Numeric EMUs only borrow the
+/// attribute bytes. Physical units and character references use the same
+/// decoding and conversion as table dimensions.
+fn coordinate_pair(
     element: &BytesStart<'_>,
-    name: &[u8],
+    first: &[u8],
+    second: &[u8],
     decoder: quick_xml::encoding::Decoder,
-) -> Result<Option<i64>> {
-    Ok(unqualified_attribute_value(element, name, decoder)?
-        .and_then(|value| litchi_drawingml::coordinate::Coordinate::parse_emu(&value).ok()))
+) -> Result<Option<(i64, i64)>> {
+    let mut x = None;
+    let mut y = None;
+    for attribute in element.checked_attributes() {
+        let attribute = attribute.map_err(|e| Error::Xml(e.to_string()))?;
+        let key = attribute.key.as_ref();
+        let slot = if key == first {
+            &mut x
+        } else if key == second {
+            &mut y
+        } else {
+            continue;
+        };
+        if slot.is_some() {
+            return Err(Error::Invalid("duplicate transform coordinate".into()));
+        }
+        let value = attribute
+            .decoded_and_normalized_value(XmlVersion::Explicit1_0, decoder)
+            .map_err(|e| Error::Xml(e.to_string()))?;
+        *slot = Some(litchi_drawingml::coordinate::Coordinate::parse_emu(&value).ok());
+    }
+    Ok(x.flatten().zip(y.flatten()))
 }
 
 /// The attributes of a `p:ext` owner (`CT_Extension`).

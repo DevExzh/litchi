@@ -1047,7 +1047,7 @@ fn available_unfenced<'f>(nav: Nav<'f>, parent: &Node<'f>, out: &mut Available) 
             }
         },
         Item::Tree(tree) if tree.kind == Kind::Table => {
-            for _ in 0..text::table_shape(&tree.handle)?.0 {
+            for _ in 0..tree.table_shape()?.0 {
                 note(Kind::Row);
             }
         },

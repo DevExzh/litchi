@@ -24,8 +24,8 @@ use litchi_drawingml::line::PresetDash;
 const MAX_XML_BYTES: usize = 64 * 1024 * 1024;
 const MAX_DEPTH: usize = 256;
 const MAX_NODES: usize = 1_000_000;
-const MAX_ROWS: usize = 100_000;
-const MAX_CELLS: usize = 1_000_000;
+pub(super) const MAX_ROWS: usize = 100_000;
+pub(super) const MAX_CELLS: usize = 1_000_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Span {
@@ -220,51 +220,19 @@ impl<'a> Table<'a> {
     ///
     /// Returns an error for malformed rows or cells.
     pub fn inner_borders(self) -> Result<[Option<CellBorder>; 2]> {
-        let table = self.xml()?;
-        if ![b"lnT", b"lnB", b"lnL", b"lnR"]
-            .iter()
-            .any(|name| memchr::memmem::find(table, *name).is_some())
-        {
-            return Ok([None; 2]);
-        }
-        // Index all cells in their owning table scope once. Resolving the
-        // namespace scope independently at each row rescans the slide prefix.
-        let row_counts = self.row_cell_counts()?;
-        let spans = scan_with_context(table, b"tc", self.context)?;
-        if row_counts.iter().sum::<usize>() != spans.len() {
-            // Cell-like extension content has no position in the table grid.
-            return Ok([None; 2]);
-        }
-        let mut spans = spans.into_iter();
-        let mut uniform: [Option<Option<CellBorder>>; 2] = [None; 2];
-        for (r, &cols) in row_counts.iter().enumerate() {
-            for (c, span) in spans.by_ref().take(cols).enumerate() {
-                let cell = Cell {
-                    xml: table,
-                    span,
-                    context: None,
-                };
-                let local = cell.properties()?.borders;
-                for (axis, edge, inside) in [
-                    (0, CellEdge::Top, r > 0),
-                    (0, CellEdge::Bottom, r + 1 < row_counts.len()),
-                    (1, CellEdge::Left, c > 0),
-                    (1, CellEdge::Right, c + 1 < cols),
-                ] {
-                    if inside {
-                        let value = local[edge as usize];
-                        let first = uniform[axis].get_or_insert(value);
-                        if *first != value {
-                            *first = None;
-                        }
-                    }
-                }
-                if uniform == [Some(None); 2] {
-                    return Ok([None; 2]);
-                }
-            }
-        }
-        Ok(uniform.map(Option::flatten))
+        Ok(self.layout()?.inner_borders)
+    }
+
+    /// Read the grid, row heights, style switches and interior dividers together.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for malformed local table properties or dimensions.
+    pub fn layout(self) -> Result<super::Layout> {
+        super::layout::read(
+            self.xml()?,
+            self.context.map(NamespaceContext::resolver).transpose()?,
+        )
     }
 
     /// Every cell's local properties and text body, by row and position in
@@ -1645,7 +1613,7 @@ pub struct CellProperties {
     pub margins: [Option<i64>; 4],
 }
 
-fn positive_coordinate(value: &str) -> Result<i64> {
+pub(super) fn positive_coordinate(value: &str) -> Result<i64> {
     litchi_drawingml::coordinate::Coordinate::parse_emu(value)
         .ok()
         .filter(|n| *n >= 0)
@@ -1667,11 +1635,11 @@ pub(super) fn parse_rgb(value: &[u8]) -> Result<[u8; 3]> {
     Ok(rgb)
 }
 
-fn invalid(message: impl Into<String>) -> Error {
+pub(super) fn invalid(message: impl Into<String>) -> Error {
     Error::Invalid(message.into())
 }
 
-fn limit(kind: crate::error::CodecLimitKind, observed: usize, maximum: usize) -> Error {
+pub(super) fn limit(kind: crate::error::CodecLimitKind, observed: usize, maximum: usize) -> Error {
     Error::Limit {
         kind: crate::error::LimitKind::Codec(kind),
         observed,
@@ -1809,7 +1777,9 @@ fn scan_with_scope(
                     });
                 }
             },
-            Event::DocType(_) => return Err(invalid("table XML contains forbidden markup")),
+            Event::DocType(_) | Event::PI(_) => {
+                return Err(invalid("table XML contains forbidden markup"));
+            },
             Event::Eof => break,
             _ => {},
         }
@@ -1837,7 +1807,6 @@ fn parse_properties(
     let mut style = String::new();
 
     loop {
-        let decoder = reader.decoder();
         let (namespace, event) = reader
             .read_resolved_event()
             .map_err(|error| Error::Xml(error.to_string()))?;
@@ -1873,15 +1842,7 @@ fn parse_properties(
                     if properties.is_some() {
                         return Err(invalid("table has multiple tblPr elements"));
                     }
-                    properties = Some(Properties {
-                        first_row: on_off(&element, b"firstRow", decoder)?,
-                        first_col: on_off(&element, b"firstCol", decoder)?,
-                        last_row: on_off(&element, b"lastRow", decoder)?,
-                        last_col: on_off(&element, b"lastCol", decoder)?,
-                        band_row: on_off(&element, b"bandRow", decoder)?,
-                        band_col: on_off(&element, b"bandCol", decoder)?,
-                        style_id: None,
-                    });
+                    properties = Some(style_switches(&element)?);
                     property_depth = Some(depth);
                 } else if property_depth == Some(depth - 1)
                     && is_drawingml(
@@ -1927,15 +1888,7 @@ fn parse_properties(
                     if properties.is_some() {
                         return Err(invalid("table has multiple tblPr elements"));
                     }
-                    properties = Some(Properties {
-                        first_row: on_off(&element, b"firstRow", decoder)?,
-                        first_col: on_off(&element, b"firstCol", decoder)?,
-                        last_row: on_off(&element, b"lastRow", decoder)?,
-                        last_col: on_off(&element, b"lastCol", decoder)?,
-                        band_row: on_off(&element, b"bandRow", decoder)?,
-                        band_col: on_off(&element, b"bandCol", decoder)?,
-                        style_id: None,
-                    });
+                    properties = Some(style_switches(&element)?);
                 }
             },
             Event::Text(text) if style_depth.is_some() => {
@@ -1993,6 +1946,19 @@ fn parse_properties(
         return Err(invalid("table XML is unterminated"));
     }
     Ok(properties)
+}
+
+pub(super) fn style_switches(element: &quick_xml::events::BytesStart<'_>) -> Result<Properties> {
+    let decoder = element.decoder();
+    Ok(Properties {
+        first_row: on_off(element, b"firstRow", decoder)?,
+        first_col: on_off(element, b"firstCol", decoder)?,
+        last_row: on_off(element, b"lastRow", decoder)?,
+        last_col: on_off(element, b"lastCol", decoder)?,
+        band_row: on_off(element, b"bandRow", decoder)?,
+        band_col: on_off(element, b"bandCol", decoder)?,
+        style_id: None,
+    })
 }
 
 fn on_off(
@@ -2190,6 +2156,40 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn divider_summary_ignores_extension_cells_and_reads_the_direct_grid() {
+        let stroke = |name: &str| {
+            format!(
+                r#"<d:{name} w="12700"><d:solidFill><d:srgbClr val="00FF00"/></d:solidFill></d:{name}>"#
+            )
+        };
+        let xml = format!(
+            r#"<d:tbl xmlns:d="{DML}"><d:tblPr><d:extLst><d:ext uri="example"><v:cells xmlns:v="urn:example"><d:tc/></v:cells></d:ext></d:extLst></d:tblPr><d:tblGrid><d:gridCol w="100"/><d:gridCol w="100"/></d:tblGrid><d:tr h="50"><d:tc><d:tcPr>{}</d:tcPr></d:tc><d:tc><d:tcPr>{}</d:tcPr></d:tc></d:tr></d:tbl>"#,
+            stroke("lnR"),
+            stroke("lnL")
+        );
+        // The physical inset is valid XML but cannot be projected onto a 32-bit
+        // EMU grid. Reading the dividers does not require a cell's text insets.
+        for xml in [
+            xml.clone(),
+            xml.replace("<d:tc/>", "")
+                .replace("<d:tcPr>", r#"<d:tcPr marL="10000in">"#),
+        ] {
+            let table = Table::from_xml(xml.as_bytes()).unwrap();
+            assert_eq!(
+                table.inner_borders().unwrap(),
+                [
+                    None,
+                    Some(CellBorder::Stroke {
+                        width: 12_700,
+                        dash: PresetDash::Solid,
+                        color: crate::opened::Rgb([0, 255, 0])
+                    })
+                ]
+            );
+        }
+    }
 
     const DML: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
 

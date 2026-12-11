@@ -464,6 +464,13 @@ impl TreeItem {
         }
     }
 
+    /// Reuse the same row index for the preview, child count and navigation.
+    pub(super) fn table_shape(&self) -> Result<(usize, usize)> {
+        Ok(self.table_grid()?.map_or((0, 0), |grid| {
+            (grid.len(), grid.first().copied().unwrap_or(0) as usize)
+        }))
+    }
+
     pub(super) const fn slide_position(&self) -> Option<u32> {
         match self.container {
             TreeContainer::Notes(slide) => Some(slide),
@@ -1227,7 +1234,7 @@ impl<'f> Node<'f> {
             Item::Tree(tree) => match tree.kind {
                 Kind::Shape => tree.body()?.map_or(0, |body| body.paragraphs.len()),
                 Kind::Group => listed_tree(tree.handle.children()),
-                Kind::Table => text::table_shape(&tree.handle)?.0,
+                Kind::Table => tree.table_shape()?.0,
                 Kind::Chart => tree
                     .chart(self.file)?
                     .map_or(0, |chart| chart.series.len() + chart.axes.len()),
@@ -1428,29 +1435,17 @@ impl<'f> Node<'f> {
                     }
                 },
                 Kind::Table => {
-                    let table = tree.handle.table()?;
-                    let rows = table.rows()?;
-                    let cols = rows.first().map_or(0, |r| r.cell_count());
-                    let mut uniform_height =
-                        rows.first().map(|r| r.height()).transpose()?.flatten();
-                    for row in rows.iter().skip(1) {
-                        if uniform_height.is_none() || row.height()? != uniform_height {
-                            uniform_height = None;
-                            break;
-                        }
-                    }
-                    let widths = table.grid_columns()?;
-                    let properties = text::table_properties(&tree.handle)?;
+                    let layout = tree.handle.table()?.layout()?;
                     (
                         TABLE_PROPS,
                         PropKind::Table(Box::new(TableProps {
                             tree: TreeProps::read(tree, false)?,
-                            rows: rows.len(),
-                            cols,
-                            widths,
-                            uniform_height,
-                            inner_borders: table.inner_borders()?,
-                            properties,
+                            rows: layout.rows,
+                            cols: layout.first_row_cells,
+                            widths: layout.widths,
+                            uniform_height: layout.uniform_height,
+                            inner_borders: layout.inner_borders,
+                            properties: layout.properties,
                         })),
                     )
                 },
@@ -1621,7 +1616,7 @@ fn tree_preview(tree: &TreeItem) -> Result<Preview<'_>> {
     }
     let name = element_name(tree);
     if tree.kind == Kind::Table {
-        let (rows, cols) = text::table_shape(&tree.handle)?;
+        let (rows, cols) = tree.table_shape()?;
         return Ok(Preview::Text(Cow::Owned(format!("{name} ({rows}x{cols})"))));
     }
     Ok(Preview::Text(Cow::Borrowed(name)))

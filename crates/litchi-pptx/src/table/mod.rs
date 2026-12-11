@@ -1,7 +1,9 @@
 //! Typed table capabilities.
 
 pub(crate) mod border;
+mod layout;
 pub use border::{CellBorder, CellEdge};
+pub use layout::Layout;
 
 /// Lexical table-column edits.
 pub(crate) mod columns;
