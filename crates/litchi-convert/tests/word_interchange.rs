@@ -927,3 +927,34 @@ fn odt_author_fields_distinguish_current_user_from_creator() {
         .collect();
     assert_eq!(instructions, ["USERNAME", "AUTHOR", "LASTSAVEDBY"]);
 }
+
+#[test]
+fn odt_unsupported_case_transforms_report_character_formatting() {
+    for (transform, loss) in [
+        ("lowercase", true),
+        ("capitalize", true),
+        ("uppercase", false),
+        ("none", false),
+    ] {
+        let xml = format!(
+            r#"{PREFIX}<o:automatic-styles><s:style s:name="Case" s:family="text"><s:text-properties f:text-transform="{transform}"/></s:style></o:automatic-styles><o:body><o:text><t:p><t:span t:style-name="Case">Apples</t:span></t:p></o:text></o:body></o:document>"#
+        );
+        let out = convert(xml.as_bytes(), F::Docx, &Options::new()).unwrap();
+        assert_eq!(
+            out.report
+                .findings_in(Category::CharacterFormatting)
+                .next()
+                .is_some(),
+            loss
+        );
+        assert_eq!(
+            convert(
+                xml.as_bytes(),
+                F::Docx,
+                &Options::new().on_loss(OnLoss::Fail)
+            )
+            .is_err(),
+            loss
+        );
+    }
+}

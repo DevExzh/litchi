@@ -458,7 +458,14 @@ impl<'a> Catalog<'a> {
                 (STYLENS, "text-line-through-style") => p.strike = Some(v != "none"),
                 (STYLENS, "text-line-through-type") => p.double_strike = Some(v == "double"),
                 (FONS, "font-variant") => p.small_caps = Some(v == "small-caps"),
-                (FONS, "text-transform") => p.caps = Some(v == "uppercase"),
+                (FONS, "text-transform") => match v {
+                    "uppercase" | "none" => p.caps = Some(v == "uppercase"),
+                    _ => rec.degraded(
+                        Category::CharacterFormatting,
+                        Location::Document,
+                        Reason::NotRepresentable,
+                    )?,
+                },
                 (TEXTNS, "display") => p.hidden = Some(v == "none"),
                 (STYLENS, "text-outline") => p.outline = Some(v == "true"),
                 (FONS, "text-shadow") => p.shadow = Some(v != "none"),
