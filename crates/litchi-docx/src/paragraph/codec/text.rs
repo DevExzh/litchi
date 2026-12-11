@@ -6,10 +6,6 @@
     clippy::option_option,
     reason = "nested options distinguish omitted, present-empty, and present-valued XML"
 )]
-#![expect(
-    clippy::ref_option,
-    reason = "the public API shape is retained for compatibility"
-)]
 //! Streaming text extraction for paragraph and run content.
 
 use crate::error::{Error, Result};
@@ -1474,6 +1470,10 @@ fn word_control_character(local: &[u8]) -> Option<char> {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::ref_option,
+    reason = "the differential oracle uses the original fragment-prefix representation"
+)]
 fn word_special_character(
     namespace: &ResolveResult<'_>,
     name: QName<'_>,
