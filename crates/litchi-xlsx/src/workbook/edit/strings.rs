@@ -6,6 +6,7 @@ use super::{
     invalid, raw,
 };
 use crate::cell::{Text, Value};
+use crate::raw::strings::edit::References;
 
 use std::collections::HashMap;
 
@@ -47,6 +48,16 @@ impl<'a> SharedStrings<'a> {
                 let index = if let Some(index) = plain.get(text).or_else(|| self.added.get(text)) {
                     *index
                 } else {
+                    let next = self.values.as_ref().map_or(source.len(), Vec::len);
+                    if self
+                        .census(source.len())?
+                        .first_missing
+                        .is_some_and(|index| next >= index)
+                    {
+                        // Keep the plain inline payload. No new table index may
+                        // change a cell outside the requested transaction.
+                        continue;
+                    }
                     let values = if let Some(values) = &mut self.values {
                         values
                     } else {
@@ -105,7 +116,42 @@ impl<'a> SharedStrings<'a> {
         Ok(())
     }
 
-    pub(super) fn publish(&self, parts: &mut Vec<PartChange>) -> Result<Option<usize>> {
+    fn census(&self, table_len: usize) -> Result<&References> {
+        let owner = &self.base.inner;
+        owner.string_references.get_or_try_init(|| {
+            let mut total = References::default();
+            if owner
+                .sheets
+                .iter()
+                .any(|sheet| sheet.kind == crate::WorksheetKind::Unknown)
+            {
+                total.first_missing = Some(table_len);
+            }
+            for sheet in owner.sheets.iter().filter(|s| {
+                matches!(
+                    s.kind,
+                    crate::WorksheetKind::Worksheet
+                        | crate::WorksheetKind::Macro
+                        | crate::WorksheetKind::Dialog
+                )
+            }) {
+                let refs = match sheet.scalar_rows.get().and_then(|r| r.as_deref()) {
+                    Some(index) => References {
+                        count: index.shared_references,
+                        first_missing: None,
+                    },
+                    None => raw::strings::edit::scan_references(
+                        owner.package.get_part(&sheet.part_uri)?.blob(),
+                        table_len,
+                    )?,
+                };
+                total.include(refs)?;
+            }
+            Ok(total)
+        })
+    }
+
+    pub(super) fn publish(&self, parts: &mut Vec<PartChange>) -> Result<Option<References>> {
         if self.reference_delta == 0 && self.added.is_empty() {
             return Ok(self.base.inner.string_references.get().copied());
         }
@@ -114,34 +160,14 @@ impl<'a> SharedStrings<'a> {
             .shared_strings_uri
             .as_ref()
             .ok_or_else(|| invalid("missing shared-string table"))?;
-        let count = owner
-            .string_references
-            .get_or_try_init(|| {
-                let mut total = 0usize;
-                for sheet in owner.sheets.iter().filter(|s| {
-                    matches!(
-                        s.kind,
-                        crate::WorksheetKind::Worksheet
-                            | crate::WorksheetKind::Macro
-                            | crate::WorksheetKind::Dialog
-                    )
-                }) {
-                    let part = owner.package.get_part(&sheet.part_uri)?;
-                    let n = match sheet.scalar_rows.get().and_then(|cached| cached.as_deref()) {
-                        Some(index) => index.shared_references,
-                        None => raw::strings::edit::references(part.blob())?,
-                    };
-                    total = total
-                        .checked_add(n)
-                        .ok_or_else(|| invalid("shared-string reference count overflow"))?;
-                }
-                Ok::<_, crate::Error>(total)
-            })?
-            .checked_add_signed(self.reference_delta)
-            .ok_or_else(|| invalid("invalid shared-string reference count"))?;
         let original = owner
             .shared_strings()?
             .ok_or_else(|| invalid("missing shared-string table"))?;
+        let mut references = *self.census(original.len())?;
+        references.count = references
+            .count
+            .checked_add_signed(self.reference_delta)
+            .ok_or_else(|| invalid("invalid shared-string reference count"))?;
         let values = self.values.as_deref().unwrap_or(original);
         codec::compose_part_optional(parts, self.base, uri, |source| {
             let original_bytes = owner.package.get_part(uri)?.blob();
@@ -152,7 +178,7 @@ impl<'a> SharedStrings<'a> {
                     .is_some_and(crate::leniency::ToleranceReport::is_clean);
             let result = raw::strings::edit::publish(
                 source,
-                count,
+                references.count,
                 values,
                 original.len(),
                 &owner.package.read_limits(),
@@ -160,6 +186,6 @@ impl<'a> SharedStrings<'a> {
             )?;
             Ok(Some(result))
         })?;
-        Ok(Some(count))
+        Ok(Some(references))
     }
 }

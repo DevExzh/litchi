@@ -436,7 +436,7 @@ pub(crate) struct Inner {
     pub(super) shared_strings_uri: Option<PackURI>,
     pub(super) shared_strings: OnceLock<Box<[Text]>>,
     pub(super) plain_shared_strings: OnceCell<HashMap<Text, usize>>,
-    pub(super) string_references: OnceCell<usize>,
+    pub(super) string_references: OnceCell<raw::strings::edit::References>,
     /// Repairs made while the shared-string table was parsed; published
     /// before the table itself (see `crate::leniency`).
     pub(super) shared_strings_tolerance: OnceLock<ToleranceReport>,

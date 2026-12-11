@@ -733,3 +733,108 @@ fn assert_indexed_replacements(xml: &str) {
     }
     assert_eq!(source.to_bytes().unwrap(), original);
 }
+
+#[test]
+fn appending_text_keeps_other_sheets_dangling_references_empty() {
+    let xml = format!(
+        r#"<worksheet xmlns="{MAIN}"><sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1"><v>2</v></c></row></sheetData></worksheet>"#
+    );
+    let base = with_shared_table(&xml);
+    let mut edit = base.edit().unwrap();
+    edit.add("Other").unwrap();
+    let book = edit.commit().unwrap().into_package();
+    let mut opc = book.inner.package.clone();
+    let other = book.inner.sheets.last().unwrap().part_uri.clone();
+    opc.get_part_mut(&other).unwrap().set_blob(format!(r#"<worksheet xmlns="{MAIN}"><sheetData><row r="1"><c r="A1" t="s"><v> <![CDATA[+]]>&#51; </v></c></row></sheetData></worksheet>"#).into_bytes());
+    let base = crate::Package::from_opc(opc).unwrap();
+    let original = base.to_bytes().unwrap();
+    let empty = |book: &crate::Package| {
+        let cell = book
+            .sheet("Other")
+            .unwrap()
+            .unwrap()
+            .owned_cell("A1")
+            .unwrap();
+        assert_eq!(
+            cell.stored(),
+            Some(&crate::Cell::Value(crate::Value::text("")))
+        );
+    };
+    empty(&base);
+    let mut edit = base.edit().unwrap();
+    let mut sheet = edit.sheet(0usize).unwrap().unwrap();
+    sheet
+        .set("A1", "First")
+        .unwrap()
+        .set("B1", "Second")
+        .unwrap();
+    let commit = edit.commit().unwrap();
+    let bytes = commit.package().to_bytes().unwrap();
+    empty(commit.package());
+    empty(&crate::Package::from_bytes(&bytes).unwrap());
+    assert_eq!(
+        commit
+            .package()
+            .inner
+            .package
+            .get_part(&other)
+            .unwrap()
+            .blob(),
+        base.inner.package.get_part(&other).unwrap().blob()
+    );
+    assert_eq!(
+        base.apply(commit.patch())
+            .unwrap()
+            .into_package()
+            .to_bytes()
+            .unwrap(),
+        bytes
+    );
+    assert_eq!(
+        commit
+            .package()
+            .apply(&commit.patch().inverse())
+            .unwrap()
+            .into_package()
+            .to_bytes()
+            .unwrap(),
+        original
+    );
+    for (at, text) in [("A1", "First"), ("B1", "Second")] {
+        assert_eq!(
+            commit
+                .package()
+                .sheet(0usize)
+                .unwrap()
+                .unwrap()
+                .owned_cell(at)
+                .unwrap()
+                .stored(),
+            Some(&crate::Cell::Value(crate::Value::text(text)))
+        );
+    }
+    let mut remove = commit.package().edit().unwrap();
+    remove.remove("Other").unwrap().unwrap();
+    let safe = remove.commit().unwrap().into_package();
+    let mut edit = safe.edit().unwrap();
+    edit.sheet(0usize)
+        .unwrap()
+        .unwrap()
+        .set("C1", "Now safe")
+        .unwrap();
+    let appended = edit.commit().unwrap();
+    assert!(
+        appended
+            .patch()
+            .changes()
+            .iter()
+            .filter_map(|c| c.cell())
+            .any(|(_, _, state)| matches!(
+                state,
+                crate::State::Cell {
+                    shared_string: Some(_),
+                    ..
+                }
+            ))
+    );
+}

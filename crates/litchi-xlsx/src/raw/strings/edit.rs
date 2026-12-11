@@ -67,13 +67,49 @@ pub(crate) fn plain_index(xml: &[u8], values: &[Text]) -> Result<HashMap<Text, u
     Ok(index)
 }
 
+/// Reference statistics for an immutable table.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct References {
+    pub(crate) count: usize,
+    /// First index that cannot be assigned safely, including an unproven
+    /// dependency inside discarded compatibility markup.
+    pub(crate) first_missing: Option<usize>,
+}
+
+impl References {
+    pub(crate) fn include(&mut self, other: Self) -> Result<()> {
+        self.count = self
+            .count
+            .checked_add(other.count)
+            .ok_or_else(|| invalid("shared-string reference count overflow"))?;
+        if let Some(index) = other.first_missing {
+            self.first_missing = Some(self.first_missing.map_or(index, |old| old.min(index)));
+        }
+        Ok(())
+    }
+}
+
 pub(crate) fn references(xml: &[u8]) -> Result<usize> {
-    let semantic = litchi_ooxml_common::mce::process_ooxml(xml)?;
-    let mut reader = NsReader::from_reader(semantic.as_ref());
+    Ok(scan_references(xml, usize::MAX)?.count)
+}
+
+pub(crate) fn scan_references(xml: &[u8], table_len: usize) -> Result<References> {
+    let semantic = litchi_ooxml_common::mce::process_markup_compatibility(
+        xml,
+        &Default::default(),
+        &Default::default(),
+    )?;
+    let mut reader = NsReader::from_reader(semantic.xml.as_ref());
     let mut depth = 0usize;
     let mut path = 0usize;
-    let names: [&[u8]; 4] = [b"worksheet", b"sheetData", b"row", b"c"];
-    let mut count = 0;
+    let names: [&[u8]; 5] = [b"worksheet", b"sheetData", b"row", b"c", b"v"];
+    let mut result = References::default();
+    // A different consumer may select the discarded cells. Keep new text
+    // inline when their dependencies cannot be proved from this projection.
+    if semantic.report.alternate_content_count != 0 || semantic.report.ignored_elements != 0 {
+        result.first_missing = Some(table_len);
+    }
+    let mut value = String::new();
     loop {
         let decoder = reader.decoder();
         let (ns, event) = reader
@@ -92,24 +128,51 @@ pub(crate) fn references(xml: &[u8]) -> Result<usize> {
                         .is_some_and(|name| is_spreadsheetml_name(&ns, tag.name(), name))
                 };
                 if depth == path && matches_path {
-                    if depth == 3
-                        && litchi_ooxml_common::xml::unqualified_attribute_value(
+                    let shared = depth != 3
+                        || litchi_ooxml_common::xml::unqualified_attribute_value(
                             tag, b"t", decoder,
                         )?
                         .as_deref()
-                            == Some("s")
-                    {
-                        count += 1;
-                    }
-                    if matches!(event, Event::Start(_)) {
-                        path += 1;
+                            == Some("s");
+                    if shared {
+                        if depth == 3 {
+                            result.count += 1;
+                        }
+                        if depth == 4 {
+                            value.clear();
+                        }
+                        if matches!(event, Event::Start(_)) {
+                            path += 1;
+                        }
                     }
                 }
                 if matches!(event, Event::Start(_)) {
                     depth += 1;
                 }
             },
+            Event::Text(text) if depth == 5 && path == 5 => append_index_text(
+                &mut value,
+                &text.decode().map_err(|e| invalid(e.to_string()))?,
+            )?,
+            Event::CData(text) if depth == 5 && path == 5 => append_index_text(
+                &mut value,
+                &text.decode().map_err(|e| invalid(e.to_string()))?,
+            )?,
+            Event::GeneralRef(reference) if depth == 5 && path == 5 => append_index_text(
+                &mut value,
+                &litchi_ooxml_common::xml::decode_xml_reference(reference)?,
+            )?,
             Event::End(_) => {
+                if depth == 5 && path == 5 && !value.trim().is_empty() {
+                    let index = value
+                        .trim()
+                        .parse::<usize>()
+                        .map_err(|_| invalid("invalid shared-string reference index"))?;
+                    if index >= table_len {
+                        result.first_missing =
+                            Some(result.first_missing.map_or(index, |old| old.min(index)));
+                    }
+                }
                 depth = depth
                     .checked_sub(1)
                     .ok_or_else(|| invalid("invalid worksheet depth"))?;
@@ -119,7 +182,20 @@ pub(crate) fn references(xml: &[u8]) -> Result<usize> {
             _ => {},
         }
     }
-    Ok(count)
+    Ok(result)
+}
+
+fn append_index_text(value: &mut String, text: &str) -> Result<()> {
+    if value.len().saturating_add(text.len()) > super::MAX_ENCODED_TEXT_BYTES {
+        return Err(invalid(
+            "shared-string reference exceeds the worksheet value limit",
+        ));
+    }
+    value
+        .try_reserve(text.len())
+        .map_err(|e| allocation("shared-string reference", e))?;
+    value.push_str(text);
+    Ok(())
 }
 
 /// Reuse complete plain items from the exact original whose values the
