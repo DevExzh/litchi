@@ -12,3 +12,8 @@
 !/corpus/convert_office/sample.pptx
 !/corpus/convert_office/simpletable.odt
 !/corpus/convert_office/word-rtf-minimal.rtf
+!/corpus/package_limits/stored-attachment.seed
+!/corpus/package_limits/zip64-deflate.seed
+!/corpus/compound_workbook/mixed-streams.seed
+!/corpus/odf_grid_limits/repeated-grid.seed
+!/corpus/rtf_group_limits/styled-paragraphs.seed
