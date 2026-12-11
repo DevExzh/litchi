@@ -1029,3 +1029,23 @@ fn odt_review_dates_normalize_offsets_and_report_minute_precision() {
         }
     }
 }
+
+#[test]
+fn odt_collapsed_space_keeps_the_originating_run() {
+    let xml = format!(
+        r#"{PREFIX}<o:automatic-styles><s:style s:name="Bold" s:family="text"><s:text-properties f:font-weight="bold"/></s:style></o:automatic-styles><o:body><o:text><t:p>Just <t:span t:style-name="Bold">  bold </t:span> plain </t:p></o:text></o:body></o:document>"#
+    );
+    let doc = reopen(&convert_as(xml.as_bytes(), F::Docx));
+    let Block::Paragraph(p) = &doc.body[0] else {
+        panic!()
+    };
+    let runs: Vec<_> = p
+        .inlines
+        .iter()
+        .filter_map(|i| match i {
+            Inline::Text { text, props } => Some((text.as_str(), props.bold == Some(true))),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(runs, [("Just ", false), ("bold ", true), ("plain", false)]);
+}

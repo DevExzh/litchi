@@ -5,14 +5,15 @@ use super::*;
 #[derive(Default)]
 pub(super) struct Line {
     pub(super) inlines: Vec<Inline>,
-    pending: bool,
+    pending: Option<RunProps>,
     visible: bool,
 }
 
 impl Line {
-    fn flush(&mut self, p: &RunProps, budget: &mut Budget) -> Result<()> {
-        if std::mem::take(&mut self.pending) && self.visible {
-            self.text(" ", p, budget)?;
+    fn flush(&mut self, budget: &mut Budget) -> Result<()> {
+        if let Some(p) = self.pending.take() {
+            budget.used -= retained::run_heap(&p);
+            self.text(" ", &p, budget)?;
         }
         Ok(())
     }
@@ -24,13 +25,24 @@ impl Line {
     }
 
     fn ordinary(&mut self, s: &str, p: &RunProps, budget: &mut Budget) -> Result<()> {
+        let mut space_in_run = false;
         for part in s.split_inclusive([' ', '\t', '\r', '\n']) {
             let word = part.trim_end_matches([' ', '\t', '\r', '\n']);
             if !word.is_empty() {
-                self.flush(p, budget)?;
+                if self.pending.is_some() {
+                    self.flush(budget)?;
+                } else if space_in_run && self.visible {
+                    self.text(" ", p, budget)?;
+                }
                 self.text(word, p, budget)?;
+                space_in_run = false;
             }
-            self.pending |= word.len() != part.len();
+            space_in_run |= word.len() != part.len();
+        }
+        // Only trailing whitespace can cross a run or element boundary.
+        if space_in_run && self.visible && self.pending.is_none() {
+            budget.charge(retained::run_heap(p))?;
+            self.pending = Some(p.clone());
         }
         Ok(())
     }
@@ -255,12 +267,12 @@ impl<'a> Reader<'a, '_, '_> {
                     SemanticLimits::DEFAULT
                         .check_usize(SemanticLimitKind::TextBytes, self.spaces)
                         .map_err(read_error)?;
-                    line.flush(&props, &mut self.budget)?;
+                    line.flush(&mut self.budget)?;
                     self.budget.spaces(&mut line.inlines, count, &props)?;
                     line.visible |= count != 0;
                 },
                 (TEXTNS, "tab" | "line-break") => {
-                    line.flush(&props, &mut self.budget)?;
+                    line.flush(&mut self.budget)?;
                     line.visible = true;
                     self.budget.push_inline(
                         &mut line.inlines,
@@ -293,7 +305,7 @@ impl<'a> Reader<'a, '_, '_> {
                             self.loss(Category::Bookmarks)?;
                         }
                     } else {
-                        line.flush(&props, &mut self.budget)?;
+                        line.flush(&mut self.budget)?;
                         let id = self.next_bookmark;
                         self.next_bookmark += 1;
                         self.budget.push_inline(
@@ -312,7 +324,7 @@ impl<'a> Reader<'a, '_, '_> {
                     }
                 },
                 (OFFICENS, "annotation") => {
-                    line.flush(&props, &mut self.budget)?;
+                    line.flush(&mut self.budget)?;
                     self.comment(n, &props, line)?;
                 },
                 (OFFICENS, "annotation-end") => {
@@ -335,13 +347,13 @@ impl<'a> Reader<'a, '_, '_> {
                     self.change(n, &props, line)?
                 },
                 (DRAWNS, "frame") => {
-                    line.flush(&props, &mut self.budget)?;
+                    line.flush(&mut self.budget)?;
                     self.frame(n, &props, line)?;
                     line.visible = true;
                 },
                 (DRAWNS, "control") => self.loss(Category::Controls)?,
                 (MATHNS, "math") => {
-                    line.flush(&props, &mut self.budget)?;
+                    line.flush(&mut self.budget)?;
                     self.equation(n, &props, line)?;
                     line.visible = true;
                 },
@@ -395,7 +407,7 @@ impl<'a> Reader<'a, '_, '_> {
                         _ => None,
                     };
                     if let Some(code) = code {
-                        line.flush(&props, &mut self.budget)?;
+                        line.flush(&mut self.budget)?;
                         for item in [
                             Inline::FieldBegin(props.clone()),
                             Inline::FieldCode {
@@ -446,7 +458,7 @@ impl<'a> Reader<'a, '_, '_> {
             let blocks = self.substory(body, self.story)?;
             let text =
                 crate::word::compose_blocks_content(&blocks, false, crate::word::Form::Written);
-            line.flush(props, &mut self.budget)?;
+            line.flush(&mut self.budget)?;
             line.text(
                 &text.trim_end_matches('\r').replace('\r', " "),
                 props,
@@ -486,7 +498,7 @@ impl<'a> Reader<'a, '_, '_> {
             props: props.clone(),
         };
         if self.story == Story::Main {
-            line.flush(props, &mut self.budget)?;
+            line.flush(&mut self.budget)?;
             self.budget.push_inline(&mut line.inlines, anchor)?;
             self.budget.reserve(&mut line.inlines, nested.len())?;
             line.inlines.extend(nested);
