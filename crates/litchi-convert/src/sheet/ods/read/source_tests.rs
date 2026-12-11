@@ -908,3 +908,28 @@ fn binary_cells_with_explicit_unlocked_protection_report_the_lock_difference() {
         .report;
     assert!(report.findings_in(Category::Protection).next().is_some());
 }
+
+#[test]
+fn binary_builtin_cell_formats_survive_beyond_the_individual_edit_limit() {
+    let styles = r##"<style:style style:name="Blue" style:family="table-cell"><style:table-cell-properties fo:background-color="#5678ff"/></style:style>"##;
+    let input = sample(
+        Kind::Spreadsheet,
+        styles,
+        r#"<table:table table:name="S"><table:table-row table:number-rows-repeated="201"><table:table-cell table:style-name="Blue" table:number-columns-repeated="100" office:value-type="float" office:value="1"/></table:table-row></table:table>"#,
+    );
+    let result = convert(&input, FileFormat::Xlsb, &Options::new()).unwrap();
+    assert!(!result.report.findings().iter().any(|f| matches!(
+        f.reason,
+        Reason::ExceedsTargetLimit {
+            limit: TargetLimit::CellFormats,
+            ..
+        }
+    )));
+    let options = Options::new();
+    let package = litchi_xlsb::Package::from_bytes(&result.output).unwrap();
+    let back =
+        crate::sheet::xlsb::read::read(&package, FileFormat::Xlsx, &mut Recorder::new(&options))
+            .unwrap();
+    let last = back.sheets[0].cells.last().unwrap();
+    assert_ne!(back.styles.cell_xfs[last.xf as usize].fill, 0);
+}

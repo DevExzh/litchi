@@ -210,7 +210,7 @@ fn write(
             )
         }),
         FileFormat::Xlsb => {
-            let package = xlsb::write::write(&workbook, &mut recorder)?;
+            let package = xlsb::write::write(&workbook, source, &mut recorder)?;
             recorder.finish(package).try_map(|output| {
                 write_limited(
                     options,

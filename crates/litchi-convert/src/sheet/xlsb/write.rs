@@ -166,6 +166,7 @@ fn format(workbook: &Workbook, xf: &Xf) -> (Format, bool) {
 
 fn register_styles(
     workbook: &Workbook,
+    source: FileFormat,
     builder: &mut Builder,
     recorder: &mut Recorder<'_>,
 ) -> Result<Vec<u32>> {
@@ -184,6 +185,25 @@ fn register_styles(
     }
     let mut references = BTreeMap::new();
     for (sheet, value) in workbook.sheets.iter().enumerate() {
+        // ODF repeats can cover entire columns. Emit their built-in formats
+        // alongside the values in the initial stream.
+        if source == FileFormat::Ods {
+            for cell in &value.cells {
+                if cell.xf != 0
+                    && workbook
+                        .styles
+                        .cell_xfs
+                        .get(cell.xf as usize)
+                        .is_some_and(|xf| xf.number_format < 164)
+                {
+                    references.entry(cell.xf).or_insert(Location::Cell {
+                        sheet,
+                        row: cell.row,
+                        column: cell.column,
+                    });
+                }
+            }
+        }
         for column in &value.columns {
             if let Some(xf) = column.xf {
                 references.entry(xf).or_insert(Location::Column {
@@ -302,7 +322,11 @@ fn cell_value(workbook: &Workbook, value: &Value) -> CellValue {
 }
 
 /// Writes `workbook` as an XLSB package.
-pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<Package> {
+pub(crate) fn write(
+    workbook: &Workbook,
+    source: FileFormat,
+    recorder: &mut Recorder<'_>,
+) -> Result<Package> {
     let names: Vec<String> = workbook
         .sheets
         .iter()
@@ -310,7 +334,7 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
         .collect();
     let mut context = BuilderContext::new(names);
     let mut builder = Builder::new();
-    let style_indexes = register_styles(workbook, &mut builder, recorder)?;
+    let style_indexes = register_styles(workbook, source, &mut builder, recorder)?;
     builder.set_date_system(workbook.date1904);
     // Names first: the builder's name table order is the compile context.
     let mut definitions = Vec::new();
@@ -370,6 +394,21 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
                 row: cell.row,
                 column: cell.column,
             };
+            let index = if source == FileFormat::Ods
+                && workbook
+                    .styles
+                    .cell_xfs
+                    .get(cell.xf as usize)
+                    .is_some_and(|xf| xf.number_format < 164)
+                && !cell
+                    .formula
+                    .as_ref()
+                    .is_some_and(|f| matches!(f.kind, FormulaKind::Array(_)))
+            {
+                style_indexes.get(cell.xf as usize).copied().unwrap_or(0)
+            } else {
+                0
+            };
             let plain = cell_value(workbook, &cell.value);
             if let Some(formula) = &cell.formula {
                 let text = xlsb_text(&formula.expr);
@@ -379,10 +418,10 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
                         location,
                         Reason::FormulaNotTranslatable,
                     )?;
-                    target.set_cell(cell.row, cell.column, plain);
+                    target.set_cell_with_style(cell.row, cell.column, plain, index);
                 } else {
                     match &formula.kind {
-                        FormulaKind::Normal => target.set_cell(
+                        FormulaKind::Normal => target.set_cell_with_style(
                             cell.row,
                             cell.column,
                             CellValue::Formula {
@@ -392,6 +431,7 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
                                 is_array: false,
                                 array_range: None,
                             },
+                            index,
                         ),
                         FormulaKind::Array(range) => {
                             if !matches!(cell.value, Value::Blank | Value::Number(0.0)) {
@@ -418,7 +458,7 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
                                     location,
                                     Reason::FormulaNotTranslatable,
                                 )?;
-                                target.set_cell(cell.row, cell.column, plain);
+                                target.set_cell_with_style(cell.row, cell.column, plain, index);
                             }
                         },
                     }
@@ -437,11 +477,11 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
                         Reason::NotYetSupported,
                     )?;
                 }
-                target.set_cell(cell.row, cell.column, plain);
+                target.set_cell_with_style(cell.row, cell.column, plain, index);
             } else if cell.xf != 0 {
-                target.set_cell(cell.row, cell.column, CellValue::Empty);
+                target.set_cell_with_style(cell.row, cell.column, CellValue::Empty, index);
             }
-            if cell.xf != 0 {
+            if cell.xf != 0 && index == 0 {
                 cells_styled.push((cell.row, cell.column, cell.xf));
             }
         }
@@ -625,8 +665,8 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
     }
     builder.set_active_tab(workbook.active_sheet);
     let mut package = builder.build().map_err(write_error)?;
-    // Cell formats. The package edit applies one cell at a time; past a
-    // ceiling the formats are reported instead of applied.
+    // Custom number formats and array anchors require package edits. Bound
+    // these individually materialised changes after the direct writes.
     for (sheet_index, cells) in styled.iter().enumerate() {
         if cells.is_empty() {
             continue;
