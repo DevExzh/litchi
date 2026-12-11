@@ -85,6 +85,19 @@ fn run(c: &mut Criterion) {
                     black_box(matched)
                 });
             });
+            if format == FileFormat::Docx {
+                group.bench_function(BenchmarkId::new("text", count), |b| {
+                    b.iter(|| black_box(file.text().unwrap()));
+                });
+                group.bench_function(BenchmarkId::new("metadata", count), |b| {
+                    b.iter(|| black_box(file.metadata().unwrap()));
+                });
+                #[cfg(feature = "markdown")]
+                group.bench_function(BenchmarkId::new("markdown", count), |b| {
+                    use litchi::markdown::ToMarkdown as _;
+                    b.iter(|| black_box(file.to_markdown().unwrap()));
+                });
+            }
             let sets = edits(format, count, false);
             group.throughput(Throughput::Elements(sets.len() as u64));
             group.bench_function(BenchmarkId::new("set_100", count), |b| {

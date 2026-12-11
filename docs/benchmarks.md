@@ -32,6 +32,21 @@ cargo bench -p litchi-bench --bench matched_xlsx -- \
   --sample-size 10 --warm-up-time 0.1 --measurement-time 0.1
 ```
 
+Measure whole-workbook XLSB reads in separate processes. Generate an input
+with 10000, 100000 or 1000000 cells, or use a tracked workbook such as
+`test-data/ooxml/xlsb/Simple.xlsb`. The check compares worksheet names,
+absolute coordinates and typed nonblank values, including stored formula
+results and raw date serials.
+
+```sh
+cargo build --release -p litchi-bench --bin matched_xlsb
+bench="${CARGO_TARGET_DIR:-target}/release/matched_xlsb"
+"$bench" generate 100000 book.xlsb
+"$bench" check book.xlsb
+/usr/bin/time -v "$bench" litchi book.xlsb
+/usr/bin/time -v "$bench" calamine book.xlsb
+```
+
 Run the generated workload suite for selected formats.
 
 ```sh
@@ -41,10 +56,11 @@ LITCHI_BENCH_OPS=1000 cargo bench -p litchi --features docx,xlsx \
 ```
 
 Run the large-document suite, or append a Criterion filter such as
-`-- large/docx/append_100` to select one workload.
+`-- large/docx/append_100` to select one workload. DOCX read filters include `open`, `query`, `text`,
+`metadata` and, with the `markdown` feature, `markdown`.
 
 ```sh
-cargo bench -p litchi --features docx,xlsx,pptx --bench large_ooxml
+cargo bench -p litchi --features docx,xlsx,pptx,markdown --bench large_ooxml
 ```
 
 The tables and plots below are pinned local runs. The process was pinned to
