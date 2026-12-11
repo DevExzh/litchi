@@ -45,16 +45,8 @@ name = "numbers_edit_image_adjustments"
 path = "examples/edit_image_adjustments.rs"
 
 [[example]]
-name = "edit_names"
-path = "examples/edit_names.rs"
-
-[[example]]
 name = "edit_sheet_chart_data"
 path = "examples/edit_sheet_chart_data.rs"
-
-[[example]]
-name = "edit_sheet_order"
-path = "examples/edit_sheet_order.rs"
 
 [[example]]
 name = "edit_table_cell_currency_format"
@@ -97,28 +89,8 @@ name = "edit_table_cells"
 path = "examples/edit_table_cells.rs"
 
 [[example]]
-name = "edit_table_dimension"
-path = "examples/edit_table_dimension.rs"
-
-[[example]]
-name = "edit_table_headers"
-path = "examples/edit_table_headers.rs"
-
-[[example]]
-name = "edit_table_lock"
-path = "examples/edit_table_lock.rs"
-
-[[example]]
 name = "edit_table_sort_order"
 path = "examples/edit_table_sort_order.rs"
-
-[[example]]
-name = "edit_table_title"
-path = "examples/edit_table_title.rs"
-
-[[example]]
-name = "extract_structured"
-path = "examples/extract_structured.rs"
 
 [[example]]
 name = "move_table"
@@ -133,48 +105,12 @@ name = "numbers_save_package"
 path = "examples/save_package.rs"
 
 [[example]]
-name = "create_numbers_table_hidden_axes"
-path = "examples/create_numbers_table_hidden_axes.rs"
-
-[[example]]
-name = "edit_numbers_hidden_table_topology"
-path = "examples/edit_numbers_hidden_table_topology.rs"
-
-[[example]]
 name = "edit_sheet_drawable_comment"
 path = "examples/edit_sheet_drawable_comment.rs"
 
 [[example]]
-name = "create_numbers_sparse_table"
-path = "examples/create_numbers_sparse_table.rs"
-
-[[example]]
-name = "add_numbers_table"
-path = "examples/add_numbers_table.rs"
-
-[[example]]
-name = "duplicate_numbers_table"
-path = "examples/duplicate_numbers_table.rs"
-
-[[example]]
-name = "resize_numbers_table"
-path = "examples/resize_numbers_table.rs"
-
-[[example]]
-name = "remove_numbers_table"
-path = "examples/remove_numbers_table.rs"
-
-[[example]]
 name = "add_numbers_sheet"
 path = "examples/add_numbers_sheet.rs"
-
-[[example]]
-name = "duplicate_numbers_sheet"
-path = "examples/duplicate_numbers_sheet.rs"
-
-[[example]]
-name = "remove_numbers_sheet"
-path = "examples/remove_numbers_sheet.rs"
 
 [lints]
 workspace = true

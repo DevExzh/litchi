@@ -56,18 +56,6 @@ name = "keynote_edit_slide_drawables"
 path = "examples/edit_slide_drawables.rs"
 
 [[example]]
-name = "edit_chart_caption"
-path = "examples/edit_chart_caption.rs"
-
-[[example]]
-name = "edit_chart_legend_visibility"
-path = "examples/edit_chart_legend_visibility.rs"
-
-[[example]]
-name = "edit_chart_title"
-path = "examples/edit_chart_title.rs"
-
-[[example]]
 name = "keynote_edit_image_adjustments"
 path = "examples/edit_image_adjustments.rs"
 
@@ -78,10 +66,6 @@ path = "examples/edit_show_settings.rs"
 [[example]]
 name = "edit_slide_chart_data"
 path = "examples/edit_slide_chart_data.rs"
-
-[[example]]
-name = "edit_slide_chart_value_axis"
-path = "examples/edit_slide_chart_value_axis.rs"
 
 [[example]]
 name = "edit_slide_media_data"
@@ -120,10 +104,6 @@ name = "keynote_edit_table_cell_number_format"
 path = "examples/edit_table_cell_number_format.rs"
 
 [[example]]
-name = "execute_slide_table_sort"
-path = "examples/execute_slide_table_sort.rs"
-
-[[example]]
 name = "inspect_text"
 path = "examples/inspect_text.rs"
 
@@ -142,10 +122,6 @@ path = "examples/new_presentation.rs"
 [[example]]
 name = "keynote_save_package"
 path = "examples/save_package.rs"
-
-[[example]]
-name = "set_slide_skipped"
-path = "examples/set_slide_skipped.rs"
 
 [lints]
 workspace = true
