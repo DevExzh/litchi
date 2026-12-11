@@ -652,8 +652,26 @@ fn semantic_event_bytes(event: &Event<'_>) -> usize {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static ATTRIBUTE_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn validate_semantic_attributes(element: &quick_xml::events::BytesStart<'_>) -> Result<()> {
+    validate_semantic_attributes_in(element, None)
+}
+
+fn validate_semantic_attributes_in(
+    element: &quick_xml::events::BytesStart<'_>,
+    reader: Option<&NsReader<&[u8]>>,
+) -> Result<()> {
+    if element.attributes_raw().is_empty() {
+        return Ok(());
+    }
+    let mut invalid_name = None;
     let mut total = 0usize;
+    #[cfg(test)]
+    ATTRIBUTE_SCANS.with(|n| n.set(n.get() + 1));
     for attribute in element.checked_attributes() {
         let attribute = attribute.map_err(|error| Error::Xml(error.to_string()))?;
         let attribute_bytes = attribute
@@ -674,33 +692,55 @@ fn validate_semantic_attributes(element: &quick_xml::events::BytesStart<'_>) -> 
                 maximum: MAX_SEMANTIC_TEXT_EVENT_BYTES,
             });
         }
+        if let Some(reader) = reader
+            && invalid_name.is_none()
+        {
+            invalid_name = semantic_attribute_name_error(reader, attribute.key);
+        }
+        // A printable ASCII literal has neither character references to expand
+        // nor whitespace to normalize. All its characters are valid in XML 1.0.
+        if attribute
+            .value
+            .iter()
+            .all(|&b| (0x20..0x7f).contains(&b) && b != b'&' && b != b'<')
+        {
+            continue;
+        }
         let value = attribute
             .normalized_value(quick_xml::XmlVersion::Implicit1_0)
             .map_err(|error| Error::Xml(error.to_string()))?;
         validate_xml_characters(&value)?;
     }
-    Ok(())
+    // Raw XML value and duplicate errors precede unresolved names.
+    invalid_name.map_or(Ok(()), Err)
 }
 
 fn validate_semantic_attribute_names(
     reader: &NsReader<&[u8]>,
     element: &quick_xml::events::BytesStart<'_>,
 ) -> Result<()> {
+    #[cfg(test)]
+    ATTRIBUTE_SCANS.with(|n| n.set(n.get() + 1));
     for attribute in element.checked_attributes() {
         let attribute = attribute.map_err(|error| Error::Xml(error.to_string()))?;
-        let name = attribute.key.as_ref();
-        if name == b"xmlns" || name.starts_with(b"xmlns:") {
-            continue;
-        }
-        if let ResolveResult::Unknown(prefix) = reader.resolver().resolve_attribute(attribute.key).0
-        {
-            return Err(invalid(format!(
-                "unresolved semantic slide attribute namespace prefix '{}'",
-                String::from_utf8_lossy(prefix.as_ref())
-            )));
+        if let Some(error) = semantic_attribute_name_error(reader, attribute.key) {
+            return Err(error);
         }
     }
     Ok(())
+}
+
+fn semantic_attribute_name_error(reader: &NsReader<&[u8]>, name: QName<'_>) -> Option<Error> {
+    let prefix = name.prefix()?;
+    if prefix.as_ref() != b"xmlns"
+        && let ResolveResult::Unknown(prefix) = reader.resolver().resolve_attribute(name).0
+    {
+        return Some(invalid(format!(
+            "unresolved semantic slide attribute namespace prefix '{}'",
+            String::from_utf8_lossy(prefix.as_ref())
+        )));
+    }
+    None
 }
 
 fn validate_semantic_element_namespace(namespace: &ResolveResult<'_>) -> Result<()> {
@@ -818,8 +858,7 @@ impl RawTextScan {
         self.budget.observe_event(semantic_event_bytes(event))?;
         match event {
             Event::Start(element) => {
-                validate_semantic_attributes(element)?;
-                validate_semantic_attribute_names(reader, element)?;
+                validate_semantic_attributes_in(element, Some(reader))?;
                 validate_semantic_element_namespace(namespace)?;
                 if self.budget.depth == 0 {
                     if self.phase == RawRootPhase::Rooted {
@@ -830,8 +869,7 @@ impl RawTextScan {
                 self.budget.start()?;
             },
             Event::Empty(element) => {
-                validate_semantic_attributes(element)?;
-                validate_semantic_attribute_names(reader, element)?;
+                validate_semantic_attributes_in(element, Some(reader))?;
                 validate_semantic_element_namespace(namespace)?;
                 if self.budget.depth == 0 {
                     if self.phase == RawRootPhase::Rooted {
@@ -3394,4 +3432,19 @@ mod envelope_tests {
             },
         );
     }
+}
+
+#[cfg(test)]
+#[test]
+fn raw_text_attributes_are_validated_in_one_traversal() {
+    ATTRIBUTE_SCANS.with(|n| n.set(0));
+    scan_raw_semantic_text_xml(br#"<root xmlns:n="urn:test" plain="value" n:key="&#x21;"/>"#)
+        .unwrap();
+    assert_eq!(ATTRIBUTE_SCANS.with(std::cell::Cell::get), 1);
+    let error = scan_raw_semantic_text_xml(br#"<root n:key="1" value="&#0;"/>"#).unwrap_err();
+    assert!(
+        !error
+            .to_string()
+            .contains("unresolved semantic slide attribute")
+    );
 }
