@@ -341,24 +341,26 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
         context.add_defined_name(display.clone(), *sheet);
     }
     for (index, display, sheet, formula, hidden) in &definitions {
-        match context.compile(&xlsb_text(formula), sheet.unwrap_or(0)) {
-            Ok(parsed) if parsed.rgcb.is_empty() => builder.add_named_range(
-                litchi_xlsb::named_ranges::Definition::new(display.clone(), *sheet)
-                    .with_formula(parsed.rgce)
-                    .with_hidden(*hidden),
-            ),
+        let tokens = match context.compile(&xlsb_text(formula), sheet.unwrap_or(0)) {
+            Ok(parsed) if parsed.rgcb.is_empty() => parsed.rgce,
             _ => {
                 recorder.dropped(
                     Category::DefinedNames,
                     Location::DefinedName { index: *index },
                     Reason::FormulaNotTranslatable,
                 )?;
-                builder.add_named_range(
-                    litchi_xlsb::named_ranges::Definition::new(display.clone(), *sheet)
-                        .with_formula(vec![0x1C, 0x17])
-                        .with_hidden(*hidden),
-                );
+                vec![0x1C, 0x17]
             },
+        };
+        let builtin = workbook.names[*index].builtin;
+        let wire_name = builtin.map_or(display.as_str(), |name| name.name());
+        let definition = litchi_xlsb::named_ranges::Definition::new(wire_name.to_owned(), *sheet)
+            .with_formula(tokens)
+            .with_hidden(*hidden);
+        if builtin.is_some() {
+            builder.add_builtin_named_range(definition);
+        } else {
+            builder.add_named_range(definition);
         }
     }
     let mut styled: Vec<Vec<(u32, u32, u32)>> = Vec::new();

@@ -852,3 +852,38 @@ fn xlsb_reports_a_cell_whose_local_name_binding_cannot_be_carried() {
         Err(Error::LossRefused { finding }) if *finding == expected)
     );
 }
+
+#[test]
+fn xls_print_area_becomes_a_native_xlsb_builtin() {
+    use litchi_xls::writer::book::{Book, DefinedName, Formula, NameScope, Sheet};
+    let input = litchi_xls::writer::book::write(&Book {
+        sheets: vec![Sheet::new("Data")],
+        names: vec![DefinedName {
+            name: "Print_Area".into(),
+            builtin: Some(litchi_xls::BuiltInName::PrintArea),
+            scope: NameScope::Sheet(0),
+            hidden: false,
+            function: false,
+            formula: Some(Formula::parse("Data!$B$2:$D$9").unwrap().expr),
+        }],
+        ..Book::default()
+    })
+    .unwrap()
+    .package
+    .to_bytes()
+    .unwrap();
+    let converted = convert(
+        &input,
+        FileFormat::Xlsb,
+        &Options::new().on_loss(OnLoss::Fail),
+    )
+    .unwrap();
+    let output =
+        litchi_xlsb::workbook::Workbook::new(std::io::Cursor::new(converted.output)).unwrap();
+    let names = output.defined_name_entries().unwrap();
+    assert_eq!(names.len(), 1);
+    assert!(names[0].built_in);
+    assert_eq!(names[0].name, "Print_Area");
+    assert_eq!(names[0].scope, Some(0));
+    assert_eq!(names[0].formula.as_deref(), Some("Data!$B$2:$D$9"));
+}

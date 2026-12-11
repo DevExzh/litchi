@@ -46,7 +46,7 @@ pub struct Builder {
     pub(super) worksheets: Vec<Worksheet>,
     pub(super) chart_sheets: Vec<ChartSheet>,
     pub(super) sheet_order: Vec<SheetSlot>,
-    pub(super) named_ranges: Vec<Definition>,
+    pub(super) named_ranges: Vec<WriterName>,
     pub(super) shared_strings: SharedStringsWriter,
     pub(super) styles: StylesWriter,
     pub(super) calc: Props,
@@ -65,6 +65,21 @@ pub struct Builder {
     pub(super) active_tab: Option<usize>,
     #[cfg(feature = "vba-inspection")]
     pub(super) vba: Option<Arc<Vec<u8>>>,
+}
+
+pub(super) struct WriterName {
+    pub(super) definition: Definition,
+    pub(super) built_in: bool,
+}
+
+impl WriterName {
+    pub(super) fn formula_name(&self) -> std::borrow::Cow<'_, str> {
+        if self.built_in {
+            format!("_xlnm.{}", self.definition.name).into()
+        } else {
+            self.definition.name.as_str().into()
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -226,7 +241,19 @@ impl Builder {
 
     /// Add a named range (defined name) to the workbook.
     pub fn add_named_range(&mut self, named_range: Definition) {
-        self.named_ranges.push(named_range);
+        self.named_ranges.push(WriterName {
+            definition: named_range,
+            built_in: false,
+        });
+    }
+
+    /// Adds a built-in BrtName, such as a sheet's print area. Supply its bare
+    /// BIFF name (e.g. `Print_Area`); formulas use the `_xlnm.` spelling.
+    pub fn add_builtin_named_range(&mut self, named_range: Definition) {
+        self.named_ranges.push(WriterName {
+            definition: named_range,
+            built_in: true,
+        });
     }
 
     /// Attach an External Data Connections part (MS-XLSB 2.1.7.24) to the
@@ -429,7 +456,8 @@ impl Builder {
         for chart_sheet in &self.chart_sheets {
             chart_sheet.validate()?;
         }
-        for (index, named_range) in self.named_ranges.iter().enumerate() {
+        for (index, entry) in self.named_ranges.iter().enumerate() {
+            let named_range = &entry.definition;
             if named_range.function {
                 return Err(Error::refused(
                     litchi_core::edit::RefusalKind::UnsupportedContent,
@@ -451,8 +479,8 @@ impl Builder {
                 ));
             }
             if self.named_ranges[..index].iter().any(|existing| {
-                existing.sheet_id == named_range.sheet_id
-                    && excel_name_eq(&existing.name, &named_range.name)
+                existing.definition.sheet_id == named_range.sheet_id
+                    && excel_name_eq(&existing.formula_name(), &entry.formula_name())
             }) {
                 return Err(Error::InvalidFormula("duplicate defined name in scope"));
             }

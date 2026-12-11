@@ -465,8 +465,8 @@ impl Builder {
             .named_ranges
             .iter()
             .map(|named_range| DefinedName {
-                name: named_range.name.clone(),
-                sheet_id: named_range.sheet_id,
+                name: named_range.formula_name().into_owned(),
+                sheet_id: named_range.definition.sheet_id,
             })
             .collect::<Vec<_>>();
         let formula_sheet_ranges = std::cell::RefCell::new(Vec::new());
