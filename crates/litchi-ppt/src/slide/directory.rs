@@ -117,6 +117,7 @@ impl SlideDirectory {
         let current_user = CurrentUser::parse_with_limits(current_user_data, limits)?;
         Self::build_from_head(
             document_data,
+            &crate::parsers::RecordParser::new(),
             current_user.current_edit_offset(),
             persist_mapping,
             limits,
@@ -129,6 +130,7 @@ impl SlideDirectory {
     /// non-structural slide-list defects into `report`.
     pub(crate) fn build_from_head(
         document_data: &[u8],
+        parser: &crate::parsers::RecordParser,
         user_edit_offset: u32,
         persist_mapping: &PersistMapping,
         limits: SourceLimits,
@@ -193,7 +195,7 @@ impl SlideDirectory {
         let document_offset_usize = usize::try_from(document_offset).map_err(|_err| {
             Error::Corrupted("document persist offset does not fit usize".to_string())
         })?;
-        let (document, _) = Record::parse(document_data, document_offset_usize, &limits)?;
+        let document = parser.record_at(document_data, document_offset_usize, &limits)?;
         if document.record_type != RecordType::Document
             || document.version != 0x0f
             || document.instance != 0
@@ -228,20 +230,25 @@ impl SlideDirectory {
         let mut by_slide_id = HashMap::new();
         let mut by_persist_id = HashMap::new();
         if let Some(slide_list_container) = slide_list {
+            let slide_count = slide_list_container
+                .children
+                .iter()
+                .filter(|child| child.record_type == RecordType::SlidePersistAtom)
+                .count();
             entries
-                .try_reserve(slide_list_container.children.len())
+                .try_reserve(slide_count)
                 .map_err(|_err| Error::AllocationFailed("PPT slide directory"))?;
             by_slide_id
-                .try_reserve(slide_list_container.children.len())
+                .try_reserve(slide_count)
                 .map_err(|_err| Error::AllocationFailed("PPT slide ID index"))?;
             by_persist_id
-                .try_reserve(slide_list_container.children.len())
+                .try_reserve(slide_count)
                 .map_err(|_err| Error::AllocationFailed("PPT slide persist index"))?;
             // The entry index each SlidePersistAtom produced, in order;
             // `None` for a dropped entry, whose text records are skipped.
             let mut atom_entries: Vec<Option<usize>> = Vec::new();
             atom_entries
-                .try_reserve(slide_list_container.children.len())
+                .try_reserve(slide_count)
                 .map_err(|_err| Error::AllocationFailed("PPT slide directory"))?;
             let mut current = None;
             for child in &slide_list_container.children {

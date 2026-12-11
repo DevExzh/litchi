@@ -67,7 +67,7 @@ impl<'doc> SlideFactory<'doc> {
     /// are parsed with the same budget and the same limits, and only the
     /// payload storage differs.
     pub(crate) fn new_shared_with_limits(
-        document: &'doc Arc<Vec<u8>>,
+        document: &'doc Arc<crate::records::DocumentStream>,
         persist_mapping: &'doc PersistMapping,
         slide_directory: &'doc SlideDirectory,
         source_limits: SourceLimits,
