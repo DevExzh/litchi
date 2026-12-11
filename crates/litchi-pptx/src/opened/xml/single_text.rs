@@ -308,6 +308,7 @@ mod tests {
         let mut current = Arc::new(xml.into_bytes());
         let cache = SingleTextCache::default();
         let limits = Limits::DEFAULT;
+        let mut original_spans = None;
         for (i, index) in [5, 8, 2, 0, 5, 7, 4, 6].into_iter().enumerate() {
             let text = format!("edited {i} {}", "X".repeat(i * 11));
             let replacement = ShapeTextReplacement::at(index, &text);
@@ -320,6 +321,14 @@ mod tests {
             assert_eq!(actual.as_deref(), expected.0.as_ref());
             assert_eq!(changed, expected.1);
             current = actual.unwrap();
+            let entries = cache.0.lock().unwrap();
+            let (_, slot) = entries[1].as_ref().unwrap();
+            let spans = &slot.roots.as_ref().unwrap().spans;
+            if let Some(previous) = &original_spans {
+                assert!(Arc::ptr_eq(previous, spans));
+            } else {
+                original_spans = Some(Arc::clone(spans));
+            }
         }
     }
 
