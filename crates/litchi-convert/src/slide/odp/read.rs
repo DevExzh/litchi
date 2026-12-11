@@ -323,7 +323,7 @@ pub(in crate::slide) fn read(
     if let Some(d) = &common {
         d.finish("styles.xml", FORMAT, reader.rec)?;
     }
-    crate::shared::odf::read::auxiliary(&pkg, FORMAT, reader.rec, |_, _| Ok(()))?;
+    crate::shared::odf::read::auxiliary(&pkg, FORMAT, target, reader.rec, |_, _| Ok(()))?;
     deck.images = reader.images;
     super::super::pptx::count(&deck, reader.rec);
     Ok(deck.into())

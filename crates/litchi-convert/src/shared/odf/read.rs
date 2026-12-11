@@ -282,6 +282,7 @@ pub(crate) fn space_count(n: Node<'_, '_>) -> u64 {
 pub(crate) fn auxiliary(
     pkg: &litchi_odf_common::core::Package,
     format: FileFormat,
+    target: FileFormat,
     rec: &mut crate::report::Recorder<'_>,
     mut settings: impl FnMut(&Document<'_>, &mut crate::report::Recorder<'_>) -> Result<()>,
 ) -> Result<()> {
@@ -297,7 +298,9 @@ pub(crate) fn auxiliary(
         let doc = document(xml, format)?;
         if part == "settings.xml" {
             settings(&doc, rec)?;
-        } else if let Some(metadata) = pkg.metadata() {
+        } else if target != FileFormat::Xlsb
+            && let Some(metadata) = pkg.metadata()
+        {
             for n in doc.descendants().filter(|n| {
                 n.parent()
                     .is_some_and(|p| p.has_tag_name((OFFICENS, "meta")))
@@ -312,9 +315,14 @@ pub(crate) fn auxiliary(
                     (Some(DCNS), "language") => t == metadata.language.as_deref(),
                     (Some(METANS), "keyword") => {
                         t.is_some_and(|v| metadata.keywords.iter().any(|k| k == v))
+                            && litchi_core::metadata::keywords::join(&metadata.keywords).is_ok()
                     },
-                    (Some(DCNS), "date") => metadata.modified.is_some(),
-                    (Some(METANS), "creation-date") => metadata.created.is_some(),
+                    (Some(DCNS), "date") => t
+                        .and_then(|v| v.parse().ok())
+                        .is_some_and(|time| Some(time) == metadata.modified),
+                    (Some(METANS), "creation-date") => t
+                        .and_then(|v| v.parse().ok())
+                        .is_some_and(|time| Some(time) == metadata.created),
                     _ => false,
                 };
                 if mapped {

@@ -157,24 +157,22 @@ pub(super) fn core_xml(metadata: &litchi_core::Metadata) -> String {
     element("dc:title", metadata.title.as_deref());
     element("dc:subject", metadata.subject.as_deref());
     element("dc:creator", metadata.author.as_deref());
-    let keywords = metadata.keywords.join(" ");
+    element("dc:language", metadata.language.as_deref());
+    let keywords = metadata.keywords.join(", ");
     element("cp:keywords", Some(&keywords));
     element("dc:description", metadata.description.as_deref());
     element("cp:lastModifiedBy", metadata.last_modified_by.as_deref());
     element("cp:category", metadata.category.as_deref());
-    let stamp = |time: &litchi_core::metadata::Timestamp| {
-        time.naive().format("%Y-%m-%dT%H:%M:%SZ").to_string()
-    };
     if let Some(created) = &metadata.created {
         xml.push_str(&format!(
             "<dcterms:created xsi:type=\"dcterms:W3CDTF\">{}</dcterms:created>",
-            stamp(created)
+            created
         ));
     }
     if let Some(modified) = &metadata.modified {
         xml.push_str(&format!(
             "<dcterms:modified xsi:type=\"dcterms:W3CDTF\">{}</dcterms:modified>",
-            stamp(modified)
+            modified
         ));
     }
     xml.push_str("</cp:coreProperties>");

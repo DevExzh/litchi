@@ -388,7 +388,7 @@ pub(in crate::sheet) fn read_for_target(
     if let Some(d) = common {
         d.finish("styles.xml", FORMAT, rec)?;
     }
-    crate::shared::odf::read::auxiliary(&pkg, FORMAT, rec, |d, r| {
+    crate::shared::odf::read::auxiliary(&pkg, FORMAT, target, rec, |d, r| {
         views::read(d, &mut book, target, r)
     })?;
     Ok(book)

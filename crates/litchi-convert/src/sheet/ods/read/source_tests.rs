@@ -837,3 +837,37 @@ fn named_cell_styles_remain_named_and_linked_to_the_cell_format() {
     assert_eq!(xf.parent, Some(named.xf));
     assert_ne!(book.styles.style_xfs[named.xf as usize].fill, 0);
 }
+
+#[test]
+fn odf_metadata_claims_follow_the_selected_workbook_writer() {
+    use crate::shared::odf::package::{self, StylesXml};
+    let options = Options::new();
+    let meta = r#"<office:document-meta xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:dc="http://purl.org/dc/elements/1.1/"><office:meta><dc:title>Sheet title</dc:title><dc:language>fi</dc:language></office:meta></office:document-meta>"#;
+    let input = package::write(Kind::Spreadsheet, &options, |p| {
+        p.add_xml(
+            "content.xml",
+            package::content_xml(
+                Kind::Spreadsheet,
+                "",
+                "",
+                r#"<table:table table:name="S"/>"#,
+            )
+            .as_bytes(),
+        )?;
+        p.add_xml("styles.xml", StylesXml::default().to_xml().as_bytes())?;
+        p.add_xml("meta.xml", meta.as_bytes())
+    })
+    .unwrap();
+    let data = convert(
+        &input,
+        FileFormat::Xlsx,
+        &Options::new().on_loss(crate::OnLoss::Fail),
+    )
+    .unwrap()
+    .output;
+    let pkg = litchi_xlsx::Package::from_bytes(&data).unwrap();
+    assert_eq!(pkg.metadata().unwrap().language.as_deref(), Some("fi"));
+    assert!(
+        matches!(convert(&input,FileFormat::Xlsb,&Options::new().on_loss(crate::OnLoss::Fail)),Err(Error::LossRefused{finding}) if finding.category==Category::Metadata)
+    );
+}
