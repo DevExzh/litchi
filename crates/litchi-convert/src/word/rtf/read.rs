@@ -166,6 +166,9 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
             },
         ));
     }
+    if source.has_formatted_cell_text() {
+        unsupported(rec, Category::CharacterFormatting)?;
+    }
     let info = source.info();
     let metadata = Metadata {
         title: info.title.as_deref().map(str::to_owned),

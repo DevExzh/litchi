@@ -47,6 +47,12 @@ impl<'a> Parser<'a> {
     }
 
     pub(super) fn append_table_text(&mut self, text: &[u8], raw_level: u8) -> crate::Result<()> {
+        if !text.is_empty()
+            && !self.text_provenance.formatted_cell_text
+            && self.current_state()?.formatting != Default::default()
+        {
+            self.text_provenance.formatted_cell_text = true;
+        }
         let level = if raw_level >= 2 { raw_level } else { 1 };
         if level == 1 {
             self.observe_cell_text();

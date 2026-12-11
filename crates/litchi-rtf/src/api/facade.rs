@@ -283,6 +283,12 @@ impl Package {
         self.inner.model.tables()
     }
 
+    /// Whether the parsed table text includes character formatting outside the cell text projection.
+    #[must_use]
+    pub fn has_formatted_cell_text(&self) -> bool {
+        self.inner.model.text_provenance().formatted_cell_text
+    }
+
     /// UTF-8 offset in the main text story where the parsed top-level table begins.
     #[must_use]
     pub fn table_body_offset(&self, index: usize) -> Option<usize> {

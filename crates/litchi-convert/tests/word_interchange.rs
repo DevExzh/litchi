@@ -784,3 +784,31 @@ fn large_word_tables_publish_and_reopen() {
     }
     assert!(errors.is_empty(), "{errors:#?}");
 }
+
+#[test]
+fn table_cell_emphasis_is_preserved_or_reported() {
+    let input = br"{\rtf1\ansi\trowd\cellx1440\pard\intbl {\b Bold} plain\cell\row\pard\par}";
+    let output = convert(input, F::Docx, &Options::new()).unwrap();
+    let d = reopen(&output.output);
+    let Block::Table(t) = &d.body[0] else {
+        panic!()
+    };
+    let Block::Paragraph(p) = &t.rows[0].cells[0].blocks[0] else {
+        panic!()
+    };
+    let preserved=p.inlines.iter().any(|v| matches!(v,Inline::Text{text,props} if text=="Bold" && props.bold==Some(true)))
+        && p.inlines.iter().any(|v| matches!(v,Inline::Text{text,props} if text.contains("plain") && props.bold!=Some(true)));
+    if !preserved {
+        assert!(
+            output
+                .report
+                .findings_in(Category::CharacterFormatting)
+                .next()
+                .is_some()
+        );
+        assert!(matches!(
+            convert(input, F::Docx, &Options::new().on_loss(OnLoss::Fail)),
+            Err(Error::LossRefused { .. })
+        ));
+    }
+}
