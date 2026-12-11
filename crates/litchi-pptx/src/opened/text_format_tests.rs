@@ -1396,3 +1396,37 @@ fn cell_edits_skip_foreign_table_rows_and_cells() -> Result<()> {
     assert!(contains(&after, "inserted"));
     Ok(())
 }
+
+#[test]
+fn aliased_border_modifier_is_resolved_from_the_slide() -> Result<()> {
+    use crate::table::{CellBorder, CellEdge};
+    let xml = String::from_utf8(slide_xml(&deck()?)?).unwrap()
+        .replacen("<p:sld ", r#"<p:sld xmlns:q="http://schemas.openxmlformats.org/drawingml/2006/main" "#, 1)
+        .replacen("<a:tcPr/>", r#"<a:tcPr><a:lnL w="38100"><a:solidFill><a:srgbClr val="FF0000"><q:shade val="0%"/></a:srgbClr></a:solidFill><a:prstDash val="solid"/></a:lnL></a:tcPr>"#, 1);
+    let edges = [(
+        CellEdge::Left,
+        Some(CellBorder::Stroke {
+            width: 38100,
+            dash: litchi_drawingml::line::PresetDash::Solid,
+            color: Rgb([255, 0, 0]),
+        }),
+    )];
+    let edit = TextAssignment::new(
+        TextTarget::Cell {
+            shape: at(1),
+            row: at(0),
+            column: at(0),
+        },
+        TextProperties::default().with_cell_borders(&edges),
+    );
+    let (after, changed) = super::text_format::stage_text_properties_with_limits(
+        xml.as_bytes(),
+        &[edit],
+        4096,
+        1 << 22,
+        Default::default(),
+    )?;
+    assert_eq!(changed, 1);
+    assert!(!contains(&after.unwrap(), "q:shade"));
+    Ok(())
+}

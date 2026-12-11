@@ -146,9 +146,15 @@ impl Stroke {
 
 /// Decode a line cut from an existing cell. A prefix bound by the owner is
 /// inherited by the fragment, and local bindings still take precedence.
-pub(crate) fn read_line(xml: &[u8]) -> crate::Result<Option<CellBorder>> {
+pub(crate) fn read_line(
+    xml: &[u8],
+    scope: Option<&quick_xml::name::NamespaceResolver>,
+) -> crate::Result<Option<CellBorder>> {
     use quick_xml::{events::Event, reader::NsReader};
     let mut reader = NsReader::from_reader(xml);
+    if let Some(scope) = scope {
+        *reader.resolver_mut() = scope.clone();
+    }
     let mut stack = Vec::new();
     let mut stroke = None;
     let mut root_prefix = None;
@@ -161,8 +167,13 @@ pub(crate) fn read_line(xml: &[u8]) -> crate::Result<Option<CellBorder>> {
                     root_prefix = Some(tag.name().prefix().map(|p| p.into_inner().to_vec()));
                 }
                 let local = tag.local_name();
-                let dml =
-                    super::shape::is_drawingml(&ns, tag.name(), local.as_ref(), &root_prefix, true);
+                let dml = super::shape::is_drawingml(
+                    &ns,
+                    tag.name(),
+                    local.as_ref(),
+                    &root_prefix,
+                    scope.is_none(),
+                );
                 let node = if stack.is_empty() && dml {
                     stroke = Some(Stroke::start(&tag)?);
                     StrokeNode::Line

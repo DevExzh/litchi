@@ -729,7 +729,17 @@ fn stage_admitted_text_edits(
                         Some(start..end),
                         &edit.properties,
                     ),
-                    _ => rewrite_cell(current, &edit.properties),
+                    _ => {
+                        let scope = if edit.properties.borders.is_empty() {
+                            None
+                        } else {
+                            Some(crate::table::shape::inherited_scope(
+                                xml,
+                                elements[slot].1.start + cells.spans[row][column].start,
+                            )?)
+                        };
+                        rewrite_scoped_cell(current, &edit.properties, scope)
+                    },
                 }?;
                 if rewritten.as_slice() != current {
                     cells.rewritten.insert((row, column), rewritten);
@@ -2600,7 +2610,16 @@ fn check_cell_target(cell: &[u8], borders: bool) -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
 fn rewrite_cell(cell: &[u8], properties: &TextProperties<'_>) -> Result<Vec<u8>> {
+    rewrite_scoped_cell(cell, properties, None)
+}
+
+fn rewrite_scoped_cell(
+    cell: &[u8],
+    properties: &TextProperties<'_>,
+    scope: Option<quick_xml::name::NamespaceResolver>,
+) -> Result<Vec<u8>> {
     let mut properties = *properties;
     let frame = std::mem::take(&mut properties.frame);
     properties.anchor = properties.anchor.or(frame.anchor);
@@ -2635,12 +2654,21 @@ fn rewrite_cell(cell: &[u8], properties: &TextProperties<'_>) -> Result<Vec<u8>>
                 Some(n) => children(cell, n)?,
                 None => Vec::new(),
             };
+            let mut scope = scope;
+            if let (Some(scope), Some(tcpr)) = (&mut scope, tcpr) {
+                for parent in [&node, tcpr] {
+                    let mut reader = Reader::from_reader(&cell[parent.span.clone()]);
+                    if let Event::Start(tag) | Event::Empty(tag) = reader.read_event()? {
+                        scope.push(&tag).map_err(|e| Error::Xml(e.to_string()))?;
+                    }
+                }
+            }
             for &(edge, border) in properties.borders {
                 let bytes = if let Some(border) = border {
                     let existing =
                         child(cell, &edges, edge.local().as_bytes()).map(|n| &cell[n.span.clone()]);
                     if let Some(line) = existing
-                        && crate::table::border::read_line(line)? == Some(border)
+                        && crate::table::border::read_line(line, scope.as_ref())? == Some(border)
                     {
                         continue;
                     }

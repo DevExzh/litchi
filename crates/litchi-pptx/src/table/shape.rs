@@ -54,6 +54,10 @@ struct NamespaceContext<'a> {
     offset: usize,
 }
 
+pub(crate) fn inherited_scope(owner: &[u8], offset: usize) -> Result<NamespaceResolver> {
+    NamespaceContext { owner, offset }.resolver()
+}
+
 impl NamespaceContext<'_> {
     fn resolver(self) -> Result<NamespaceResolver> {
         let scope = InScopeNamespaces::at_offset(self.owner, self.offset, &MceLimits::default())?;
