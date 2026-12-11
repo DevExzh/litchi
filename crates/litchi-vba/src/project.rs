@@ -1618,7 +1618,7 @@ fn parse_vbframe(
     if module_name.is_empty() {
         return Err(invalid("VBFrame Begin record is missing its module name"));
     }
-    if !valid_project_guid(class_id) || module_name != expected_module_name {
+    if !valid_project_guid(class_id) || !module_name.eq_ignore_ascii_case(&expected_module_name) {
         return Err(invalid("VBFrame Begin record has invalid identity fields"));
     }
     let mut properties = Vec::new();
@@ -2646,6 +2646,24 @@ mod tests {
                 maximum: 0
             })
         ));
+    }
+
+    #[test]
+    fn designer_name_matches_the_module_ignoring_ascii_case() {
+        let source =
+            b"VERSION 5.00\r\nBegin {00000000-0000-0000-0000-000000000000} MyForm\r\nEnd\r\n";
+        let parse = |name| {
+            DesignerFrame::from_raw(
+                name,
+                source.to_vec(),
+                Mbcs::WINDOWS_1252,
+                &Limits::default(),
+            )
+        };
+        let frame = parse("myForm").unwrap();
+        assert_eq!(frame.module_name(), "myForm");
+        assert_eq!(frame.source().raw(), source);
+        assert!(parse("OtherForm").is_err());
     }
 
     #[test]
