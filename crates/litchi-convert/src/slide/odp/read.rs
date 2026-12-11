@@ -25,6 +25,7 @@ pub(in crate::slide) fn read(
     audit::input(&common.iter().chain([&content]).collect::<Vec<_>>(), rec)?;
     let styles = Styles::new(common.iter().chain([&content]));
     let mut reader = Reader {
+        target,
         pkg: &pkg,
         styles: &styles,
         rec,
@@ -32,7 +33,6 @@ pub(in crate::slide) fn read(
         paths: HashMap::new(),
         ids: HashMap::new(),
         next: 2,
-        depth: 0,
         hidden_layers: common
             .iter()
             .chain([&content])
@@ -321,6 +321,7 @@ fn header_footer(style: &str, styles: &Styles<'_>) -> Option<HeaderFooter> {
 }
 
 struct Reader<'a, 's, 'o> {
+    target: FileFormat,
     pkg: &'a litchi_odf_common::core::Package,
     styles: &'a Styles<'s>,
     rec: &'a mut Recorder<'o>,
@@ -328,8 +329,6 @@ struct Reader<'a, 's, 'o> {
     paths: HashMap<String, ImageRef>,
     ids: HashMap<String, u32>,
     next: u32,
-    /// The groups and links enclosing the shapes being read.
-    depth: u64,
     /// The layers the document does not display.
     hidden_layers: Vec<&'s str>,
 }
@@ -337,27 +336,91 @@ struct Reader<'a, 's, 'o> {
 /// The deepest nesting of groups and shape links read from a page.
 const MAX_GROUP_DEPTH: u64 = 128;
 
-impl Reader<'_, '_, '_> {
-    /// Reads the shapes of a group or link, refusing nesting deeper than
-    /// [`MAX_GROUP_DEPTH`] so the recursion stays bounded.
-    fn nested(&mut self, parent: Node<'_, '_>, container: ShapeContainer) -> Result<Vec<Shape>> {
-        if self.depth >= MAX_GROUP_DEPTH {
+struct Drawing<'a> {
+    node: Node<'a, 'a>,
+    href: Option<&'a str>,
+    z: i64,
+    depth: u64,
+}
+
+/// Gather this stacking context in paint order. Shape links do not start a new context.
+fn drawings<'a>(parent: Node<'a, 'a>, depth: u64) -> Result<Vec<Drawing<'a>>> {
+    let mut stack = vec![(parent.children(), None, depth)];
+    let mut nodes = Vec::new();
+    while let Some((children, href, depth)) = stack.last_mut() {
+        let Some(n) = children.find(Node::is_element) else {
+            stack.pop();
+            continue;
+        };
+        let (href, depth) = (*href, *depth);
+        if depth >= MAX_GROUP_DEPTH
+            && (n.has_tag_name((DRAWNS, "a")) || n.has_tag_name((DRAWNS, "g")))
+        {
             return Err(limit(
                 FORMAT,
                 litchi_odf_common::SemanticLimitKind::Depth,
-                self.depth + 1,
+                depth + 1,
                 MAX_GROUP_DEPTH,
             ));
         }
-        self.depth += 1;
-        let shapes = self.shapes(parent, container);
-        self.depth -= 1;
-        shapes
+        if n.has_tag_name((DRAWNS, "a")) {
+            stack.push((
+                n.children(),
+                n.attribute((XLINKNS, "href")).or(href),
+                depth + 1,
+            ));
+        } else {
+            let z = n
+                .attribute((DRAWNS, "z-index"))
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(nodes.len() as i64);
+            nodes.push(Drawing {
+                node: n,
+                href,
+                z,
+                depth,
+            });
+        }
     }
+    if !nodes.is_sorted_by_key(|item| item.z) {
+        nodes.sort_by_key(|item| item.z);
+    }
+    Ok(nodes)
+}
 
+impl Reader<'_, '_, '_> {
     fn shapes(&mut self, parent: Node<'_, '_>, container: ShapeContainer) -> Result<Vec<Shape>> {
+        // Build groups bottom up so the input depth does not consume the Rust stack.
+        let mut pending = vec![(parent, 0)];
+        let mut groups = Vec::new();
+        while let Some((node, depth)) = pending.pop() {
+            let items = drawings(node, depth)?;
+            pending.extend(
+                items
+                    .iter()
+                    .filter(|i| i.node.has_tag_name((DRAWNS, "g")))
+                    .map(|i| (i.node, i.depth + 1)),
+            );
+            groups.push((node.id(), items));
+        }
+        let mut children = HashMap::new();
+        while let Some((id, items)) = groups.pop() {
+            let shapes = self.shape_layer(items, container, &mut children)?;
+            if id == parent.id() {
+                return Ok(shapes);
+            }
+            children.insert(id, shapes);
+        }
+        Ok(Vec::new())
+    }
+    fn shape_layer(
+        &mut self,
+        nodes: Vec<Drawing<'_>>,
+        container: ShapeContainer,
+        groups: &mut HashMap<roxmltree::NodeId, Vec<Shape>>,
+    ) -> Result<Vec<Shape>> {
         let mut shapes = Vec::new();
-        for n in parent.children().filter(Node::is_element) {
+        for Drawing { node: n, href, .. } in nodes {
             let loc = Location::Shape {
                 container,
                 index: shapes.len(),
@@ -369,15 +432,11 @@ impl Reader<'_, '_, '_> {
                 }
                 continue;
             }
-            if n.has_tag_name((DRAWNS, "a")) {
-                let mut linked = self.nested(n, container)?;
-                for s in &mut linked {
-                    s.click = n
-                        .attribute((XLINKNS, "href"))
-                        .map(|s| Link::Url(s.to_owned()));
-                }
-                shapes.extend(linked);
-                continue;
+            if n.attribute((DRAWNS, "z-index"))
+                .is_some_and(|s| s.parse::<i64>().is_err())
+            {
+                self.rec
+                    .degraded(Category::Shapes, loc, Reason::UnreadableSource)?;
             }
             let id = self.next;
             self.next += 1;
@@ -393,7 +452,9 @@ impl Reader<'_, '_, '_> {
             let mut geom = None;
             let kind = match n.tag_name().name() {
                 "g" => {
-                    let children = self.nested(n, container)?;
+                    let children = groups
+                        .remove(&n.id())
+                        .expect("child groups were built first");
                     let mut bounds = None::<(i64, i64, i64, i64)>;
                     for x in children.iter().filter_map(|s| s.xfrm) {
                         let rect = (x.x, x.y, x.x.saturating_add(x.cx), x.y.saturating_add(x.cy));
@@ -518,6 +579,12 @@ impl Reader<'_, '_, '_> {
                 }
             }
             s.name = n.attribute((DRAWNS, "name")).map(str::to_owned);
+            if self.target == FileFormat::Ppt
+                && s.name.as_ref().is_some_and(|name| !name.is_empty())
+            {
+                self.rec
+                    .degraded(Category::Shapes, loc, Reason::NotYetSupported)?;
+            }
             s.description = child(n, SVGNS, "desc")
                 .and_then(|v| v.text())
                 .map(str::to_owned);
@@ -591,6 +658,9 @@ impl Reader<'_, '_, '_> {
                     cy: 720_000,
                     ..Default::default()
                 });
+            }
+            if let Some(href) = href {
+                s.click = Some(Link::Url(href.to_owned()));
             }
             shapes.push(s);
         }

@@ -588,4 +588,33 @@ fn column_bands_share_the_document_expansion_allowance() {
     assert!(refusal(&odp("", &page)).contains("ContentBytes"));
 }
 
+#[test]
+fn stacking_respects_links_groups_and_stable_ties() {
+    let page = r#"<draw:rect draw:name="front" draw:z-index="3"/><draw:a xlink:href="https://example.org/"><draw:rect draw:name="back" draw:z-index="0"/></draw:a><draw:g draw:z-index="2"><draw:rect draw:name="one" draw:z-index="1"/><draw:rect draw:name="zero" draw:z-index="0"/><draw:rect draw:name="two" draw:z-index="1"/></draw:g>"#;
+    let (deck, _) = deck_of(&odp("", page));
+    let shapes = &deck.slides[0].shapes;
+    assert_eq!(shapes[0].name.as_deref(), Some("back"));
+    assert!(shapes[0].click.is_some());
+    let ShapeKind::Group { children, .. } = &shapes[1].kind else {
+        panic!("expected the middle group")
+    };
+    assert_eq!(
+        children
+            .iter()
+            .map(|s| s.name.as_deref().unwrap())
+            .collect::<Vec<_>>(),
+        ["zero", "one", "two"]
+    );
+}
 
+#[test]
+fn named_odp_shapes_report_their_missing_names_on_the_legacy_slide_route() {
+    let page = BOX.replace(
+        "<draw:custom-shape ",
+        r#"<draw:custom-shape draw:name="Named rectangle" "#,
+    );
+    let src = odp("", &page);
+    assert!(
+        matches!(convert(&src, FileFormat::Ppt, &Options::new().on_loss(crate::OnLoss::Fail)),Err(crate::Error::LossRefused{finding}) if finding.category==crate::Category::Shapes)
+    );
+}
