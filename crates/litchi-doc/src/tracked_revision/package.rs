@@ -8,7 +8,7 @@ use super::codec::{
     delete_piece_range, encode_revision, fib_pair, infer_moves, insert_piece, kind_order,
     merge_adjacent, metadata_from_sprms, parse_authors, parse_chpx, parse_clx, parse_cp_table,
     parse_papx, property_metadata, put_fib_pair, put_u32, read_units, replace_papx_revision_sprms,
-    replace_revision_sprms, restore_before_wall, retain_sprms, revision_opcodes, serialize_authors,
+    replace_revision_sprms, restore_before_wall, revision_opcodes, serialize_authors,
     serialize_clx, slice, split_transform_chpx, split_transform_papx, strict_sprms, u16_at, u32_at,
     undefined_table_char_cache, validate_metadata, validate_range,
 };
@@ -43,6 +43,9 @@ use smallvec::SmallVec;
 use std::collections::HashSet;
 use std::io::Cursor;
 use std::sync::Arc;
+
+#[cfg(test)]
+mod ordered_tests;
 
 mod advisory;
 mod equation;
@@ -932,13 +935,44 @@ impl ParagraphCopy {
     }
 }
 
-/// The SPRMs of `grpprl` whose opcode is one of `opcodes`, in stored order.
-fn select_sprms(grpprl: &[u8], opcodes: &[u16]) -> Result<Vec<u8>> {
+/// The current edit domain starts after the active revision wall. Historical
+/// SPRMs are opaque bytes to an ordinary formatting assignment.
+fn character_edit_start(sprms: &[crate::sprm::Sprm]) -> Result<usize> {
+    let mut start = 0;
+    for sprm in sprms.iter().filter(|s| s.opcode == SPRM_C_WALL) {
+        start = match sprm.operand_byte() {
+            Some(1) => sprm.offset + sprm.size,
+            Some(0) => 0,
+            _ => return Err(corrupted("invalid character revision wall")),
+        };
+    }
+    Ok(start)
+}
+
+fn select_sprms(group: &[u8], opcodes: &[u16]) -> Result<Vec<u8>> {
+    let sprms = strict_sprms(group)?;
+    let start = character_edit_start(&sprms)?;
     let mut output = Vec::new();
-    for sprm in strict_sprms(grpprl)? {
-        if opcodes.contains(&sprm.opcode) {
-            output.extend_from_slice(&grpprl[sprm.offset..sprm.offset + sprm.size]);
+    for sprm in sprms {
+        if sprm.offset >= start && opcodes.contains(&sprm.opcode) {
+            output.extend_from_slice(&group[sprm.offset..sprm.offset + sprm.size]);
         }
+    }
+    Ok(output)
+}
+
+fn replace_character_sprms(group: &[u8], opcodes: &[u16], fragment: &[u8]) -> Result<Vec<u8>> {
+    let sprms = strict_sprms(group)?;
+    let start = character_edit_start(&sprms)?;
+    let mut output = Vec::with_capacity(group.len());
+    for sprm in sprms {
+        if sprm.offset < start || !opcodes.contains(&sprm.opcode) {
+            output.extend_from_slice(&group[sprm.offset..sprm.offset + sprm.size]);
+        }
+    }
+    output.extend_from_slice(fragment);
+    if output.len() > 255 {
+        return Err(corrupted("edited CHPX exceeds one-byte FKP limit"));
     }
     Ok(output)
 }
@@ -1572,10 +1606,12 @@ impl RevisionEditor {
         let groups = self.character_groups(start, end)?;
         let mut uniform = None;
         for group in groups {
-            let value = strict_sprms(group)?
+            let sprms = strict_sprms(group)?;
+            let active = character_edit_start(&sprms)?;
+            let value = sprms
                 .iter()
                 .rev()
-                .find(|sprm| sprm.opcode == opcode)
+                .find(|sprm| sprm.offset >= active && sprm.opcode == opcode)
                 .and_then(super::super::sprm::Sprm::operand_byte);
             let value = match value {
                 Some(0) => Some(false),
@@ -1796,16 +1832,11 @@ impl RevisionEditor {
         // operation's atomicity when a transformed group would exceed the
         // one-byte FKP limit without cloning the complete DOC owner.
         let mut chpx = self.chpx.clone();
+        let [lo, hi] = opcode.to_le_bytes();
+        let encoded = [lo, hi, u8::from(value.unwrap_or(false))];
+        let fragment = if value.is_some() { &encoded[..] } else { &[] };
         split_transform_chpx(&mut chpx, &intervals, |group| {
-            let mut output = retain_sprms(group, &[opcode])?;
-            if let Some(enabled) = value {
-                output.extend_from_slice(&opcode.to_le_bytes());
-                output.push(u8::from(enabled));
-            }
-            if output.len() > 255 {
-                return Err(corrupted("edited CHPX exceeds one-byte FKP limit"));
-            }
-            Ok(output)
+            replace_character_sprms(group, &[opcode], fragment)
         })?;
         self.chpx = chpx;
         self.chpx_dirty = true;
@@ -1860,12 +1891,7 @@ impl RevisionEditor {
         let intervals = self.fc_intervals(start, end)?;
         let mut candidate = self.clone();
         split_transform_chpx(&mut candidate.chpx, &intervals, |group| {
-            let mut output = retain_sprms(group, opcodes)?;
-            output.extend_from_slice(fragment);
-            if output.len() > 255 {
-                return Err(corrupted("edited CHPX exceeds one-byte FKP limit"));
-            }
-            Ok(output)
+            replace_character_sprms(group, opcodes, fragment)
         })?;
         candidate.rewrite_chpx()?;
         candidate.commit()?;
