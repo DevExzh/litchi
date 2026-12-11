@@ -172,7 +172,7 @@ fn scan(
     envelope: &Envelope<'_>,
     mut visit_cell: impl FnMut(Address, Scalar<'_>) -> Option<()>,
     mut visit_row: impl FnMut(Row, usize) -> Option<()>,
-) -> Option<()> {
+) -> Option<usize> {
     let mut rest = envelope.rows;
     let mut previous = None;
     let mut rows = 0;
@@ -196,20 +196,18 @@ fn scan(
         }
         visit_row(row, offset)?;
     }
-    Some(())
+    Some(cells)
 }
 
 pub(crate) fn parse(xml: &[u8]) -> Option<Store> {
     let envelope = Envelope::read(xml)?;
     let mut rows = Vec::new();
-    let mut cells = Vec::new();
-    scan(
+    // Count only admitted records before allocating the large cell array.
+    // Geometric growth otherwise pins spare capacity alongside earlier
+    // sheets' cached grids while reading a workbook.
+    let count = scan(
         &envelope,
-        |at, value| {
-            cells.try_reserve(1).ok()?;
-            cells.push(value.stored(at)?);
-            Some(())
-        },
+        |_, _| Some(()),
         |row, _| {
             rows.try_reserve(1).ok()?;
             rows.push(row::Stored::new(
@@ -225,6 +223,16 @@ pub(crate) fn parse(xml: &[u8]) -> Option<Store> {
             Some(())
         },
     )?;
+    let mut cells = Vec::new();
+    cells.try_reserve_exact(count).ok()?;
+    scan(
+        &envelope,
+        |at, value| {
+            cells.push(value.stored(at)?);
+            Some(())
+        },
+        |_, _| Some(()),
+    )?;
     Store::from_unsorted(
         cells,
         rows,
@@ -237,7 +245,7 @@ pub(crate) fn parse(xml: &[u8]) -> Option<Store> {
 }
 
 /// Offsets in one immutable worksheet part. Every row has an explicit,
-/// increasing index; the compact bytes outside a replaced row copy verbatim.
+/// increasing index. Replacing a row preserves the surrounding bytes.
 #[derive(Debug)]
 pub(crate) struct RowIndex {
     offsets: Vec<(Row, u32)>,
@@ -250,13 +258,9 @@ impl RowIndex {
     pub(crate) fn build(xml: &[u8]) -> Option<Self> {
         let envelope = Envelope::read(xml)?;
         let mut offsets = Vec::new();
-        let mut cells = 0;
-        scan(
+        let cells = scan(
             &envelope,
-            |_, _| {
-                cells += 1;
-                Some(())
-            },
+            |_, _| Some(()),
             |row, start| {
                 offsets.try_reserve(1).ok()?;
                 offsets.push((row, u32::try_from(start).ok()?));
