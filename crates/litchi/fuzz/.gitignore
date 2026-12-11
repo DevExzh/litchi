@@ -3,3 +3,12 @@
 /coverage/
 /corpus/**
 !/corpus/**/
+!/corpus/convert_office/Simple.xls
+!/corpus/convert_office/Simple.xlsb
+!/corpus/convert_office/SimpleNormal.xlsx
+!/corpus/convert_office/documentProperties.doc
+!/corpus/convert_office/documentProperties.docx
+!/corpus/convert_office/empty.ppt
+!/corpus/convert_office/sample.pptx
+!/corpus/convert_office/simpletable.odt
+!/corpus/convert_office/word-rtf-minimal.rtf
