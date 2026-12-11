@@ -7,4 +7,5 @@
 - `unordered-rule-ranges.xls` contains conditional and validation rules on two disjoint ranges. Source project: Litchi. Upstream path: this directory. License: Apache-2.0.
 - `comma-list-item.xls` stores a literal comma inside a validation list item. Source project: Litchi. Upstream path: this directory. License: Apache-2.0.
 - `shared-conditional-range.xls` has two conditional expressions with the same target range. Source project: Litchi. Upstream path: this directory. License: Apache-2.0.
+- `ordinary-validation-operands.xls` encodes relative validation operands with ordinary BIFF cell references. Source project: Litchi. Upstream path: this directory. License: Apache-2.0.
 - `crossed-rule-ranges.xls` has disjoint rule ranges whose leftmost range starts on a later row. Source project: Litchi. Upstream path: this directory. License: Apache-2.0.

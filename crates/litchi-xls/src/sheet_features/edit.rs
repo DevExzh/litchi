@@ -574,7 +574,7 @@ impl Edit {
     pub fn add_validation(&mut self, sheet: usize, spec: &ValidationSpec) -> Result<usize> {
         self.ensure_ready()?;
         self.step()?;
-        let bytes = encode::validation(spec).map_err(|_| {
+        let bytes = encode::validation(spec, None).map_err(|_| {
             refused(
                 RefusalKind::InvalidValue,
                 "the validation cannot be encoded",
@@ -613,18 +613,19 @@ impl Edit {
     ) -> Result<()> {
         self.ensure_ready()?;
         self.step()?;
-        let bytes = encode::validation(spec).map_err(|_| {
-            refused(
-                RefusalKind::InvalidValue,
-                "the validation cannot be encoded",
-            )
-        })?;
         let (_, layout) = self.sheet(sheet)?;
         let (_, rules) = Self::validation_records(&layout);
         let at = *rules.get(index).ok_or(refused(
             RefusalKind::NotFound,
             "the validation does not exist",
         ))?;
+        let bytes = encode::validation(spec, Some(layout.records[at].payload(&self.stream)))
+            .map_err(|_| {
+                refused(
+                    RefusalKind::InvalidValue,
+                    "the validation cannot be encoded",
+                )
+            })?;
         self.replace(&layout, at, at + 1, &bytes)
     }
 

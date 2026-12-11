@@ -810,3 +810,52 @@ fn fixture_features_read_and_keep_their_records() {
         .unwrap();
     assert_eq!(stream(&changed), before);
 }
+
+#[test]
+fn changing_a_validation_prompt_preserves_operand_tokens() {
+    let input = include_bytes!("../../../test-data/biff8/ordinary-validation-operands.xls");
+    let file = litchi_ops::open_bytes(input.to_vec()).unwrap();
+    let edited = file
+        .set(
+            "/Data/validation[1]",
+            props! { litchi_ops::Key::wire("prompt") => "Enter the amount" },
+        )
+        .unwrap();
+    let tokens = |bytes: &[u8]| {
+        let package = litchi_xls::Package::from_bytes(bytes).unwrap();
+        let rule = &package
+            .reader_ref()
+            .unwrap()
+            .xls_worksheet(0)
+            .unwrap()
+            .data_validations()[0];
+        (
+            rule.formula1().unwrap().tokens().to_vec(),
+            rule.formula2().unwrap().tokens().to_vec(),
+        )
+    };
+    let (lower, upper) = tokens(input);
+    assert_eq!(
+        tokens(&edited.to_bytes().unwrap()),
+        (lower.clone(), upper.clone())
+    );
+    let fields = [
+        [0xa5, 0x73].as_slice(),
+        lower.as_slice(),
+        &[9, 0, 0x12, 0x34],
+        upper.as_slice(),
+    ]
+    .concat();
+    assert!(
+        stream(&edited)
+            .windows(fields.len())
+            .any(|window| window == fields)
+    );
+    let edited = edited
+        .set(
+            "/Data/validation[1]",
+            props! { litchi_ops::Key::wire("formula1") => "C5+18" },
+        )
+        .unwrap();
+    assert_eq!(tokens(&edited.to_bytes().unwrap()).1, tokens(input).1);
+}

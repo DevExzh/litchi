@@ -2570,23 +2570,42 @@ impl DvState {
         Ok(())
     }
 
-    fn leaf(&self) -> Result<ValidationSpec> {
+    fn leaf(
+        &self,
+        source: Option<(&sf::Validation, &litchi_xls::DataValidationRule)>,
+    ) -> Result<ValidationSpec> {
         let origin = *self
             .ranges
             .first()
             .ok_or_else(|| invalid("ref", "a validation needs a target range"))?;
         let list = self.kind == 3;
-        let (formula1, string_list) = match &self.formula1 {
-            Some(formula) => validation_formula("formula1", formula, list, origin)?,
-            None if self.kind == 0 => (Vec::new(), false),
-            None => return Err(missing("formula1", "a typed validation needs formula1")),
-        };
-        let formula2 = match &self.formula2 {
-            Some(formula) if !matches!(self.kind, 3 | 7) => {
-                validation_formula("formula2", formula, false, origin)?.0
-            },
-            _ => Vec::new(),
-        };
+        let source = source.filter(|(old, _)| old.kind == self.kind);
+        let (formula1, string_list) =
+            if let Some((_, rule)) = source.filter(|(old, _)| self.formula1 == old.formula1) {
+                (
+                    rule.formula1()
+                        .map_or_else(Vec::new, |f| f.tokens().to_vec()),
+                    rule.explicit_list(),
+                )
+            } else {
+                match &self.formula1 {
+                    Some(formula) => validation_formula("formula1", formula, list, origin)?,
+                    None if self.kind == 0 => (Vec::new(), false),
+                    None => return Err(missing("formula1", "a typed validation needs formula1")),
+                }
+            };
+        let formula2 =
+            if let Some((_, rule)) = source.filter(|(old, _)| self.formula2 == old.formula2) {
+                rule.formula2()
+                    .map_or_else(Vec::new, |f| f.tokens().to_vec())
+            } else {
+                match &self.formula2 {
+                    Some(formula) if !matches!(self.kind, 3 | 7) => {
+                        validation_formula("formula2", formula, false, origin)?.0
+                    },
+                    _ => Vec::new(),
+                }
+            };
         Ok(ValidationSpec {
             ranges: self.ranges.clone(),
             kind: self.kind,
@@ -2656,7 +2675,7 @@ impl Xls {
             )
             .with_property_wire("ref"));
         }
-        let spec = state.leaf()?;
+        let spec = state.leaf(None)?;
         let (commit, index) = publish!(self, limits, |edit| edit
             .add_validation(parent.sheet, &spec)
             .map_err(native)?);
@@ -2696,7 +2715,14 @@ impl Xls {
             )
             .with_property_wire("ref"));
         }
-        let spec = state.leaf()?;
+        let handle = super::owner::SheetHandle::at(self, sheet)?
+            .ok_or_else(|| error(Code::PathNotFound, "the worksheet is missing"))?;
+        let rule = handle
+            .eager_worksheet()?
+            .data_validations()
+            .get(index)
+            .ok_or_else(|| error(Code::PathNotFound, "the validation is missing"))?;
+        let spec = state.leaf(Some((current, rule)))?;
         let (commit, ()) = publish!(self, limits, |edit| edit
             .set_validation(sheet, index, &spec)
             .map_err(native)?);
