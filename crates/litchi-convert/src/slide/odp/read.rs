@@ -58,6 +58,7 @@ pub(in crate::slide) fn read(
         ..Default::default()
     };
     let mut master_ids = HashMap::new();
+    let mut first_notes_master = None;
     if let Some(doc) = &common {
         for n in doc
             .descendants()
@@ -89,12 +90,21 @@ pub(in crate::slide) fn read(
                 ..Default::default()
             });
             if let Some(notes) = child(n, PRESENTATIONNS, "notes") {
-                if deck.notes_master.is_none() {
-                    deck.notes_size = size(notes, &styles);
+                let source = &doc.xml.input_text()[notes.raw.range()];
+                if first_notes_master.is_some_and(|first| first != source) {
+                    reader
+                        .rec
+                        .degraded(Category::SpeakerNotes, loc, Reason::NotRepresentable)?;
+                }
+                let shapes = reader.shapes(notes, ShapeContainer::Master(i))?;
+                let dimensions = size(notes, &styles);
+                if first_notes_master.is_none() {
+                    deck.notes_size = dimensions;
                     deck.notes_master = Some(PrintMaster {
-                        shapes: reader.shapes(notes, ShapeContainer::Master(i))?,
+                        shapes,
                         ..Default::default()
                     });
+                    first_notes_master = Some(source);
                 }
             }
         }
@@ -213,13 +223,32 @@ pub(in crate::slide) fn read(
         slide.timing = timing::read(n, &reader.ids, i, target, reader.rec)?;
         if let Some(notes) = child(n, PRESENTATIONNS, "notes") {
             let mut b = TextBody::default();
-            for frame in notes.children().filter(|n| {
-                n.has_tag_name((DRAWNS, "frame"))
-                    && n.attribute((PRESENTATIONNS, "class"))
+            for drawing in notes.children().filter(Node::is_element) {
+                if drawing.has_tag_name((DRAWNS, "frame"))
+                    && drawing
+                        .attribute((PRESENTATIONNS, "class"))
                         .is_none_or(|s| s == "notes")
-            }) {
-                if let Some(t) = child(frame, DRAWNS, "text-box") {
+                    && let Some(t) = child(drawing, DRAWNS, "text-box")
+                {
+                    drawing.consumed();
                     b.paragraphs.extend(text::read(t, &styles)?.paragraphs);
+                    continue;
+                }
+                // The slide model has one notes text body. Retain text from
+                // additional drawing objects in document order and report their layout.
+                reader
+                    .rec
+                    .degraded(Category::SpeakerNotes, loc, Reason::NotRepresentable)?;
+                for owner in drawing.descendants().filter(|n| {
+                    n.children().any(|c| {
+                        c.has_tag_name((TEXTNS, "p"))
+                            || c.has_tag_name((TEXTNS, "h"))
+                            || c.has_tag_name((TEXTNS, "list"))
+                    })
+                }) {
+                    if owner.tag_name().namespace() != Some(TEXTNS) {
+                        b.paragraphs.extend(text::read(owner, &styles)?.paragraphs);
+                    }
                 }
             }
             if !b.is_empty() {

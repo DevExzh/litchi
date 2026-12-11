@@ -751,3 +751,51 @@ fn named_odp_shapes_report_their_missing_names_on_the_legacy_slide_route() {
         matches!(convert(&src, FileFormat::Ppt, &Options::new().on_loss(crate::OnLoss::Fail)),Err(crate::Error::LossRefused{finding}) if finding.category==crate::Category::Shapes)
     );
 }
+
+#[test]
+fn notes_page_drawings_keep_cue_text_and_report_their_layout() {
+    let page = r#"<presentation:notes><draw:rect><text:p>Cue</text:p></draw:rect><draw:g><draw:rect><text:p>Runbook</text:p></draw:rect></draw:g><draw:frame><table:table><table:table-row><table:table-cell><text:p>Prompt</text:p></table:table-cell></table:table-row></table:table></draw:frame></presentation:notes>"#;
+    let (deck, report) = deck_of(&odp("", page));
+    assert_eq!(
+        deck.slides[0].notes.as_ref().unwrap().text(),
+        "Cue\nRunbook\nPrompt"
+    );
+    assert!(
+        report
+            .findings_in(crate::Category::SpeakerNotes)
+            .next()
+            .is_some()
+    );
+}
+
+#[test]
+fn distinct_notes_masters_report_their_unrepresented_content() {
+    use crate::shared::odf::package::{self, Kind, StylesXml};
+    let masters=["First","Second"].map(|name|format!(r#"<style:master-page style:name="{name}"><presentation:notes><draw:rect><text:p>{name}</text:p></draw:rect></presentation:notes></style:master-page>"#)).join("");
+    let content = package::content_xml(
+        Kind::Presentation,
+        "",
+        "",
+        r#"<draw:page draw:name="A" draw:master-page-name="First"/><draw:page draw:name="B" draw:master-page-name="Second"/>"#,
+    );
+    let input = package::write(Kind::Presentation, &Options::new(), |p| {
+        p.add_xml("content.xml", content.as_bytes())?;
+        p.add_xml(
+            "styles.xml",
+            StylesXml {
+                master_styles: masters,
+                ..Default::default()
+            }
+            .to_xml()
+            .as_bytes(),
+        )
+    })
+    .unwrap();
+    let (_, report) = deck_of(&input);
+    assert!(
+        report
+            .findings_in(crate::Category::SpeakerNotes)
+            .next()
+            .is_some()
+    );
+}
