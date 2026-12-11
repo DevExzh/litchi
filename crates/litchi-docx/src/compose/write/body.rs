@@ -420,6 +420,7 @@ impl StoryWriter<'_, '_, '_> {
         }
         xml.close("w:tblGrid");
         for row in &table.rows {
+            self.writer.table_cells = self.writer.table_cells.saturating_add(row.cells.len());
             xml.open("w:tr", &[]);
             props::row(xml, &row.props);
             if row.cells.is_empty() {

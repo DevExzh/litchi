@@ -88,14 +88,7 @@ pub fn write(model: &Document) -> Result<Written> {
 /// XML budget can use this entry point without weakening the default.
 pub fn write_with_options(model: &Document, options: Options) -> Result<Written> {
     let mut recorder = Recorder::default();
-    let audit_limits = xml_minifier::audit::Limits::builder()
-        .attributes(options.xml_attribute_limit())
-        .map_err(|error| crate::Error::ComposeOptionLimit {
-            actual: error.requested(),
-            maximum: error.ceiling(),
-        })?
-        .build();
-    let package = write_package(model, &mut recorder, audit_limits)?;
+    let package = write_package(model, &mut recorder, options)?;
     Ok(Written {
         package,
         notices: recorder.notices,
@@ -114,18 +107,34 @@ impl std::fmt::Debug for Written {
 fn write_package(
     model: &Document,
     recorder: &mut Recorder,
-    audit_limits: xml_minifier::audit::Limits,
+    options: Options,
 ) -> Result<crate::Package> {
     let mut writer = Writer {
         model,
         recorder: &mut *recorder,
         parts: Vec::new(),
         media: vec![None; model.images.len()],
+        table_cells: 0,
         drawing_id: 0,
         headers: 0,
         footers: 0,
     };
     writer.write_parts()?;
+    // A cell produces paragraph and run markup in addition to the cell and
+    // its properties. Allow the generated structure while preserving the
+    // hard per-part ceiling and the caller's independent attribute budget.
+    let events = xml_minifier::audit::Limits::default()
+        .max_events()
+        .saturating_add(writer.table_cells.saturating_mul(20))
+        .min(xml_minifier::audit::Limits::EVENT_CEILING);
+    let audit_limits = xml_minifier::audit::Limits::builder()
+        .attributes(options.xml_attribute_limit())
+        .and_then(|b| b.events(events))
+        .map_err(|e| crate::Error::ComposeOptionLimit {
+            maximum: e.ceiling(),
+            actual: e.requested(),
+        })?
+        .build();
     let package = writer.assemble(audit_limits.max_attributes())?;
     let mut package =
         crate::Package::from_opc_package(package.with_xml_audit_limits(audit_limits))?;
@@ -254,6 +263,7 @@ struct PendingPart {
 }
 
 pub(super) struct Writer<'m, 'r> {
+    table_cells: usize,
     pub(super) model: &'m Document,
     pub(super) recorder: &'r mut Recorder,
     parts: Vec<PendingPart>,

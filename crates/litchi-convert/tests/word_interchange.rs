@@ -719,3 +719,68 @@ fn bookmark_references_preserve_refresh_semantics() {
     );
     assert_eq!(texts(&reopen(&converted.output).body), ["3"]);
 }
+
+#[test]
+fn large_word_tables_publish_and_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let flat = format!(
+        r#"{PREFIX}<o:body><o:text><c:table><c:table-row c:number-rows-repeated="5000"><c:table-cell c:number-columns-repeated="20"><t:p>x</t:p></c:table-cell></c:table-row></c:table></o:text></o:body></o:document>"#
+    );
+    let mut row = String::from(r"\trowd");
+    for col in 1..=20 {
+        row.push_str(&format!(r"\cellx{}", col * 200));
+    }
+    row.push_str(r"\intbl ");
+    row.push_str(&r"x\cell ".repeat(20));
+    row.push_str(r"\row ");
+    let rtf = format!(r"{{\rtf1\ansi {}}}", row.repeat(5000));
+    let mut errors = Vec::new();
+    let odt = litchi_odt::flat::Document::from_bytes(flat.as_bytes())
+        .unwrap()
+        .to_package()
+        .unwrap();
+    for (name, source) in [
+        ("ledger.odt", odt.as_bytes()),
+        ("ledger.rtf", rtf.as_bytes()),
+    ] {
+        let input = dir.path().join(name);
+        std::fs::write(&input, source).unwrap();
+        for ext in ["docx", "doc"] {
+            let path = dir.path().join(format!("{name}.{ext}"));
+            if let Err(e) = convert_file(&input, &path, &Options::new()) {
+                errors.push(format!("{name} -> {ext}: {e:?}"));
+                continue;
+            }
+            let bytes = std::fs::read(path).unwrap();
+            let text = if ext == "doc" {
+                litchi_doc::Package::from_bytes(&bytes)
+                    .unwrap()
+                    .document()
+                    .text()
+                    .unwrap()
+            } else {
+                let pkg = Package::from_bytes(&bytes).unwrap();
+                let text = pkg
+                    .document()
+                    .unwrap()
+                    .text_with_paragraph_separator("\n")
+                    .unwrap();
+                assert_eq!(text.matches('x').count(), 100_000);
+                let d = compose::read(&pkg).unwrap().0;
+                let table = d
+                    .body
+                    .iter()
+                    .find_map(|b| match b {
+                        Block::Table(t) => Some(t),
+                        _ => None,
+                    })
+                    .unwrap();
+                assert_eq!(table.rows.len(), 5000);
+                assert!(table.rows.iter().all(|r| r.cells.len() == 20));
+                texts(&d.body).join("")
+            };
+            assert_eq!(text.matches('x').count(), 100_000);
+        }
+    }
+    assert!(errors.is_empty(), "{errors:#?}");
+}
