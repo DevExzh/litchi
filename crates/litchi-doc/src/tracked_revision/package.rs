@@ -1401,7 +1401,7 @@ impl RevisionEditor {
         self.decode_text_range(start, end).map(|text| (start, text))
     }
 
-    fn decode_text_range(&self, range_start: u32, range_end: u32) -> Result<String> {
+    pub(crate) fn decode_text_range(&self, range_start: u32, range_end: u32) -> Result<String> {
         let mut output = String::new();
         let mut covered = 0u32;
         for piece in &self.pieces {
@@ -1457,7 +1457,8 @@ impl RevisionEditor {
                     .word
                     .get(offset..offset + byte_count)
                     .ok_or_else(|| corrupted("compressed piece exceeds WordDocument"))?;
-                let (decoded, _, had_errors) = encoding_rs::WINDOWS_1252.decode(bytes);
+                let (decoded, had_errors) =
+                    encoding_rs::WINDOWS_1252.decode_without_bom_handling(bytes);
                 if had_errors || decoded.encode_utf16().count() != bytes.len() {
                     return Err(corrupted("compressed piece cannot be decoded losslessly"));
                 }
@@ -4130,9 +4131,15 @@ impl RevisionEditor {
             .put_streams_shared(replacements)
             .map_err(PackageError::from)?;
         if self.retained_render_limit != 0 {
-            let rendered = crate::package::object_edit_bytes(&self.package)?;
-            if rendered.capacity() <= self.retained_render_limit {
-                self.retained_render.0 = Some(rendered);
+            let commit = self.package.clone().commit().map_err(PackageError::from)?;
+            let published = commit.package().source_shared();
+            // The OLE edit already rendered and validated this exact artifact.
+            // Copy it into the movable handoff only if it can fit the ceiling.
+            if published.len() <= self.retained_render_limit {
+                let rendered = published.as_ref().clone();
+                if rendered.capacity() <= self.retained_render_limit {
+                    self.retained_render.0 = Some(rendered);
+                }
             }
         }
         self.changed = true;
