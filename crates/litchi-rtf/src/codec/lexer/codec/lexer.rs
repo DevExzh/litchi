@@ -27,6 +27,7 @@ pub(crate) struct Lexer<'a> {
     pub(super) limits: SourceLimits,
     /// Aggregate bytes claimed by accepted `binN` payloads.
     pub(super) total_binary_bytes: usize,
+    root_table_cells: usize,
     /// Destination markers for open groups.  Keeping this small and bounded
     /// lets the lexer reject a destination payload before copying it into the
     /// arena while preserving the ordinary generic binary ceiling elsewhere.
@@ -57,6 +58,7 @@ impl<'a> Lexer<'a> {
             arena,
             limits,
             total_binary_bytes: 0,
+            root_table_cells: 0,
             binary_destinations: Vec::with_capacity(crate::codec::parser::MAX_GROUP_NESTING_DEPTH),
             tolerance: crate::leniency::ToleranceReport::default(),
             leniency: crate::leniency::Leniency::Strict,
@@ -139,6 +141,14 @@ impl<'a> Lexer<'a> {
             },
             Token::CloseBrace => {
                 self.binary_destinations.pop();
+            },
+            // Root-level cell terminators belong to the body. Check these
+            // before collecting the token stream; the parser accounts for
+            // grouped, nested and implicit cells when they are materialized.
+            Token::Control(crate::codec::lexer::ControlWord::TableCell)
+                if self.document && self.binary_destinations.len() == 1 =>
+            {
+                crate::table::count_cell(&mut self.root_table_cells)?;
             },
             Token::Control(crate::codec::lexer::ControlWord::Picture) => {
                 if let Some(destination) = self.binary_destinations.last_mut() {

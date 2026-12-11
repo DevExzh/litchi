@@ -310,6 +310,7 @@ impl<'a> Parser<'a> {
     pub(super) fn finalize_nested_cell(&mut self, level: u8) -> crate::Result<()> {
         self.drain_nested_to(level)?;
         self.close_revision_at_cell_boundary(level)?;
+        crate::table::count_cell(&mut self.table_cells)?;
         let paragraphs = self.finish_nested_cell_paragraphs(level)?;
         let arena = self.arena;
         let builder = self.ensure_nested_builder(level)?;
@@ -461,6 +462,7 @@ impl<'a> Parser<'a> {
                     "RTF table row exceeds 4096 cells".to_string(),
                 ));
             }
+            crate::table::count_cell(&mut self.table_cells)?;
             // Convert cell text to string
             let paragraphs = self.finish_table_cell_paragraphs()?;
             if let Ok(text_str) = std::str::from_utf8(&self.current_cell_text) {

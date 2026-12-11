@@ -173,6 +173,7 @@ struct Reader<'a, 'r, 'o> {
     section_starts: Vec<(usize, Option<Element<'a>>, Option<Element<'a>>)>,
     retained: usize,
     spaces: usize,
+    grid_columns: usize,
     story: Story,
     paragraph: usize,
 }
@@ -209,6 +210,7 @@ fn lower<'a>(
         section_starts: Vec::new(),
         retained: 0,
         spaces: 0,
+        grid_columns: 0,
         story: Story::Main,
         paragraph: 0,
     };

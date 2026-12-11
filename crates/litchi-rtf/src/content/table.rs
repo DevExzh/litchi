@@ -18,6 +18,21 @@ pub const MAX_TABLE_NESTING_DEPTH: usize = 32;
 pub const MAX_TABLE_CELLS_PER_ROW: usize = 4_096;
 pub const MAX_TABLE_ROW_INDEX: u16 = u16::MAX;
 
+// Row-local bounds alone allow the retained cell model to grow across
+// thousands of short rows, including rows in nested tables.
+pub(crate) fn count_cell(total: &mut usize) -> crate::Result<()> {
+    const MAX_CELLS: usize = 100_000;
+    *total += 1;
+    if *total > MAX_CELLS {
+        return Err(crate::Error::LimitExceeded {
+            resource: "table cells",
+            observed: *total,
+            limit: MAX_CELLS,
+        });
+    }
+    Ok(())
+}
+
 /// Paragraph-level frame metadata retained for one table-cell text span.
 ///
 /// Cell text remains a flat string for compatibility with the existing table

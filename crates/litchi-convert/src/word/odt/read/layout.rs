@@ -356,6 +356,21 @@ impl<'a> Reader<'a, '_, '_> {
         Ok(cols)
     }
 
+    // Measure the second occurrence: the first can load shared image data
+    // which subsequent cells reference by index.
+    fn check_copies(&self, before: (usize, usize), remaining: usize) -> Result<()> {
+        for (kind, current, initial) in [
+            (SemanticLimitKind::ContentBytes, self.retained, before.0),
+            (SemanticLimitKind::TextBytes, self.spaces, before.1),
+        ] {
+            let needed = current.saturating_add((current - initial).saturating_mul(remaining));
+            SemanticLimits::DEFAULT
+                .check_usize(kind, needed)
+                .map_err(read_error)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn table(&mut self, t: Element<'a>) -> Result<Table> {
         let mut table = Table::default();
         if let Some(style) = self.table_style(t, "table") {
@@ -380,6 +395,10 @@ impl<'a> Reader<'a, '_, '_> {
         }) {
             if n.has_tag_name((TABLENS, "table-column")) {
                 let count = repeat(n, "number-columns-repeated")?;
+                self.grid_columns = self.grid_columns.saturating_add(count);
+                SemanticLimits::DEFAULT
+                    .check_usize(SemanticLimitKind::Units, self.grid_columns)
+                    .map_err(read_error)?;
                 self.charge(count.saturating_mul(size_of::<i32>()))?;
                 let width = self
                     .table_style(n, "table-column")
@@ -390,7 +409,8 @@ impl<'a> Reader<'a, '_, '_> {
             } else if n.has_tag_name((TABLENS, "table-row")) {
                 let repeat_rows = repeat(n, "number-rows-repeated")?;
                 self.charge(repeat_rows.saturating_mul(size_of::<Row>()))?;
-                for _ in 0..repeat_rows {
+                for row_index in 0..repeat_rows {
+                    let before_row = (self.retained, self.spaces);
                     let mut row = Row::default();
                     row.props.header = n
                         .ancestors()
@@ -414,7 +434,8 @@ impl<'a> Reader<'a, '_, '_> {
                         let count = repeat(c, "number-columns-repeated")?;
                         // Every cell, covered or empty, holds at least one paragraph.
                         self.charge(count.saturating_mul(size_of::<Cell>() + size_of::<Block>()))?;
-                        for _ in 0..count {
+                        for cell_index in 0..count {
+                            let before_cell = (self.retained, self.spaces);
                             if c.has_tag_name((TABLENS, "covered-table-cell")) {
                                 if let Some(&(last, span)) = vertical.get(&column)
                                     && last >= table.rows.len()
@@ -463,8 +484,14 @@ impl<'a> Reader<'a, '_, '_> {
                             } else {
                                 self.loss(Category::Tables)?;
                             }
+                            if cell_index == 1 && count > 2 {
+                                self.check_copies(before_cell, count - 2)?;
+                            }
                             column += 1;
                         }
+                    }
+                    if row_index == 1 && repeat_rows > 2 {
+                        self.check_copies(before_row, repeat_rows - 2)?;
                     }
                     table.rows.push(row);
                 }

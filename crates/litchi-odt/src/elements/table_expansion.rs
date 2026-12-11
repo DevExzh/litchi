@@ -5,9 +5,36 @@
 //! their full representation.
 
 use super::table::{Table, TableCell, TableRow};
-use litchi_core::{Error, Result};
+use litchi_core::{Error, Resource, ResourceLimit, Result};
+use litchi_odf_common::{SemanticLimitKind, SemanticLimits};
 
 const MAX_EXPANDED_ITEMS: usize = 1_000_000;
+
+#[derive(Default)]
+struct ExpansionBudget {
+    items: usize,
+    text_bytes: usize,
+    model_bytes: usize,
+}
+
+impl ExpansionBudget {
+    fn charge(&mut self, count: usize, text: usize, model: usize) -> Result<()> {
+        self.items = self.items.saturating_add(count);
+        if self.items > MAX_EXPANDED_ITEMS {
+            return Err(ResourceLimit {
+                resource: Resource::Objects,
+                observed: self.items as u64,
+                limit: MAX_EXPANDED_ITEMS as u64,
+                scope: "ODT expanded table rows and cells".into(),
+            }
+            .into());
+        }
+        self.text_bytes = self.text_bytes.saturating_add(count.saturating_mul(text));
+        self.model_bytes = self.model_bytes.saturating_add(count.saturating_mul(model));
+        SemanticLimits::DEFAULT.check_core(SemanticLimitKind::TextBytes, self.text_bytes)?;
+        SemanticLimits::DEFAULT.check_core(SemanticLimitKind::ContentBytes, self.model_bytes)
+    }
+}
 
 /// Utilities for expanding repeated table elements
 pub struct TableExpander;
@@ -39,6 +66,10 @@ impl TableExpander {
     /// let expanded = TableExpander::expand_table(&table).unwrap();
     /// ```
     pub fn expand_table(table: &Table) -> Result<Table> {
+        Self::expand(table, &mut ExpansionBudget::default())
+    }
+
+    fn expand(table: &Table, budget: &mut ExpansionBudget) -> Result<Table> {
         let mut expanded_table = Table::try_new()?;
 
         // Copy table metadata
@@ -49,89 +80,48 @@ impl TableExpander {
             expanded_table.try_set_style_name(style)?;
         }
 
-        // Expand all rows
-        let mut expanded_rows = 0usize;
         for row in table.rows()? {
-            // Check for row repetition
-            let row_repeat_count = Self::get_row_repeat_count(&row)?;
-            expanded_rows = expanded_rows.checked_add(row_repeat_count).ok_or_else(|| {
-                Error::InvalidFormat("ODT expanded table row count overflow".to_string())
-            })?;
-            if expanded_rows > MAX_EXPANDED_ITEMS {
-                return Err(Error::InvalidFormat(
-                    "ODT expanded table exceeds 1000000 rows".to_string(),
-                ));
+            let rows = Self::repeat(row.try_repeat_count()?)?;
+            budget.charge(
+                rows,
+                row.style_name().map_or(0, str::len),
+                size_of::<TableRow>(),
+            )?;
+            let mut cells = Vec::new();
+            for cell in row.cells()? {
+                let columns = Self::repeat(cell.try_repeat_count()?)?;
+                let text = cell.text()?;
+                let bytes = text
+                    .len()
+                    .saturating_add(cell.style_name().map_or(0, str::len))
+                    .saturating_add(cell.formula().map_or(0, str::len));
+                budget.charge(rows.saturating_mul(columns), bytes, size_of::<TableCell>())?;
+                cells.try_reserve(1).map_err(|source| Error::Allocation {
+                    resource: "ODT expanded row plan",
+                    source,
+                })?;
+                cells.push((cell, columns, text));
             }
-
-            for _ in 0..row_repeat_count {
-                let expanded_row = Self::expand_row(&row)?;
+            for _ in 0..rows {
+                let mut expanded_row = TableRow::try_new()?;
+                if let Some(style) = row.style_name() {
+                    expanded_row.try_set_style_name(style)?;
+                }
+                for (cell, columns, text) in &cells {
+                    for _ in 0..*columns {
+                        expanded_row.try_add_cell(Self::clone_cell(cell, text)?)?;
+                    }
+                }
                 expanded_table.try_add_row(expanded_row)?;
             }
         }
-
         Ok(expanded_table)
     }
 
-    /// Expand a single row by resolving all repeated cells.
-    ///
-    /// # Arguments
-    ///
-    /// * `row` - The row to expand
-    ///
-    /// # Returns
-    ///
-    /// A new `TableRow` with all repeated cells expanded
-    fn expand_row(row: &TableRow) -> Result<TableRow> {
-        let mut expanded_row = TableRow::try_new()?;
-
-        // Copy row metadata
-        if let Some(style) = row.style_name() {
-            expanded_row.try_set_style_name(style)?;
-        }
-
-        // Expand all cells
-        let mut expanded_cells = 0usize;
-        for cell in row.cells()? {
-            let repeat_count = Self::get_cell_repeat_count(&cell)?;
-            expanded_cells = expanded_cells.checked_add(repeat_count).ok_or_else(|| {
-                Error::InvalidFormat("ODT expanded table cell count overflow".to_string())
-            })?;
-            if expanded_cells > MAX_EXPANDED_ITEMS {
-                return Err(Error::InvalidFormat(
-                    "ODT expanded table row exceeds 1000000 cells".to_string(),
-                ));
-            }
-
-            for _ in 0..repeat_count {
-                let expanded_cell = Self::clone_cell(&cell)?;
-                expanded_row.try_add_cell(expanded_cell)?;
-            }
-        }
-
-        Ok(expanded_row)
-    }
-
-    /// Get the number of times a row should be repeated.
-    ///
-    /// Returns 1 if no repetition is specified.
-    fn get_row_repeat_count(row: &TableRow) -> Result<usize> {
-        let count = row.try_repeat_count()?;
-        if count == 0 || count > MAX_EXPANDED_ITEMS {
+    fn repeat(count: usize) -> Result<usize> {
+        if count == 0 {
             return Err(Error::InvalidFormat(
-                "ODT table row repetition must be between 1 and 1000000".to_string(),
-            ));
-        }
-        Ok(count)
-    }
-
-    /// Get the number of times a cell should be repeated.
-    ///
-    /// Returns 1 if no repetition is specified.
-    fn get_cell_repeat_count(cell: &TableCell) -> Result<usize> {
-        let count = cell.try_repeat_count()?;
-        if count == 0 || count > MAX_EXPANDED_ITEMS {
-            return Err(Error::InvalidFormat(
-                "ODT table cell repetition must be between 1 and 1000000".to_string(),
+                "ODT table repetition must be positive".into(),
             ));
         }
         Ok(count)
@@ -146,11 +136,11 @@ impl TableExpander {
     /// # Returns
     ///
     /// A new `TableCell` with the same properties
-    fn clone_cell(cell: &TableCell) -> Result<TableCell> {
+    fn clone_cell(cell: &TableCell, text: &str) -> Result<TableCell> {
         let mut new_cell = TableCell::try_new()?;
 
         // Copy text content
-        new_cell.try_set_text(&cell.text()?)?;
+        new_cell.try_set_text(text)?;
 
         // Copy formula
         if let Some(formula) = cell.formula() {
@@ -193,8 +183,9 @@ impl TableExpander {
                 source,
             })?;
 
+        let mut budget = ExpansionBudget::default();
         for table in tables {
-            expanded_tables.push(Self::expand_table(&table)?);
+            expanded_tables.push(Self::expand(&table, &mut budget)?);
         }
 
         Ok(expanded_tables)
@@ -211,5 +202,26 @@ pub trait TableExpansionExt {
 impl TableExpansionExt for Table {
     fn expand(&self) -> Result<Table> {
         TableExpander::expand_table(self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repeated_row_and_column_counts_charge_each_copy_of_cell_text() {
+        let mut table = Table::new();
+        let mut row = TableRow::new();
+        let mut cell = TableCell::new();
+        cell.set_text(&"a".repeat(4096));
+        cell.set_repeat_count(65);
+        row.add_cell(cell);
+        row.set_repeat_count(65);
+        table.add_row(row);
+        assert!(matches!(
+            TableExpander::expand_table(&table),
+            Err(Error::ResourceLimit(_))
+        ));
     }
 }
