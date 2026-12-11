@@ -152,6 +152,79 @@ fn explicit_reserved_workbook_names_survive_excel_round_trips() {
     }
 }
 
+#[test]
+fn xls_user_name_with_a_builtin_spelling_keeps_its_formula_references() {
+    use litchi_xls::writer::book::{Book, Cell, DefinedName, Formula, NameScope, Sheet, Value};
+    let mut sheet = Sheet::new("Data");
+    sheet.cells.push(Cell {
+        row: 0,
+        column: 0,
+        xf: 0,
+        value: Value::Number(7.0),
+        formula: Some(Box::new(Formula::parse("_xlnm.Print_Area+1").unwrap())),
+    });
+    let declaration = |name: &str, builtin, body: &str| DefinedName {
+        name: name.to_owned(),
+        builtin,
+        scope: NameScope::Sheet(0),
+        hidden: false,
+        function: false,
+        formula: Some(Formula::parse(body).unwrap().expr),
+    };
+    let source = Book {
+        sheets: vec![sheet],
+        names: vec![
+            declaration("_xlnm.Print_Area", None, "6"),
+            declaration(
+                "Print_Area",
+                Some(litchi_xls::BuiltInName::PrintArea),
+                "Data!$A$1",
+            ),
+            declaration("_user_print_area", None, "8"),
+        ],
+        ..Book::default()
+    };
+    let input = litchi_xls::writer::book::write(&source)
+        .unwrap()
+        .package
+        .to_bytes()
+        .unwrap();
+    for target in [FileFormat::Xlsx, FileFormat::Xlsb] {
+        let converted = convert(&input, target, &Options::new()).unwrap();
+        let names = book(&converted.output, target);
+        assert!(
+            names
+                .names
+                .iter()
+                .any(|(name, scope, body)| name == "_User_Print_Area_2"
+                    && body == "6"
+                    && *scope == Some(0)),
+            "{target:?} {:?}",
+            names.names
+        );
+        assert!(
+            names.names.iter().any(|(name, _, _)| name == "PrintArea"),
+            "{target:?} {:?}",
+            names.names
+        );
+        assert_eq!(
+            names.sheets[0].cells[&(0, 0)].formula.as_deref(),
+            Some("_USER_PRINT_AREA_2+1")
+        );
+        assert!(
+            converted
+                .report
+                .findings()
+                .iter()
+                .any(|f| f.category == Category::DefinedNames && f.reason == Reason::Approximated)
+        );
+        assert!(matches!(
+            convert(&input, target, &Options::new().on_loss(OnLoss::Fail)),
+            Err(Error::LossRefused { .. })
+        ));
+    }
+}
+
 /// Native fixtures of `format` (one per stem).
 fn fixtures(format: FileFormat) -> Vec<common::Pair> {
     let twin = if format == FileFormat::Xlsx {

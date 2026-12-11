@@ -41,7 +41,7 @@ pub(crate) fn read(
     let mut parts = litchi_xlsx::authoring::ObjectParts::default();
     let tabs = reader.sheets();
     let sheet_names: Vec<String> = tabs.iter().map(|tab| tab.name().to_owned()).collect();
-    let context = Context::new(reader, &sheet_names);
+    let context = Context::new(reader, &sheet_names, target);
 
     workbook.date1904 = matches!(reader.date_system(), litchi_xls::DateSystem::Excel1904);
     if let Some(window) = reader.workbook_view().primary_window() {
@@ -306,12 +306,12 @@ struct Context {
 }
 
 impl Context {
-    fn new(reader: &Reader, sheet_names: &[String]) -> Self {
+    fn new(reader: &Reader, sheet_names: &[String], target: FileFormat) -> Self {
         let mut context = Self {
             sheet_names: sheet_names.to_vec(),
             sup_books: Vec::new(),
             xti: Vec::new(),
-            names: converted_names(reader.defined_name_records())
+            names: converted_names(reader.defined_name_records(), target)
                 .into_iter()
                 .zip(reader.defined_name_records())
                 .map(|(text, name)| {
@@ -393,12 +393,8 @@ impl Context {
     }
 }
 
-/// The name of a defined name as the model keeps it.
-/// The name each defined name converts under: its display name, or for a
-/// user name stored empty, which no target holds, the first free
-/// `_EmptyName{n}` (unique case-insensitively among all the names), so the
-/// formulas that refer to it keep a name to refer to.
-fn converted_names(names: &[litchi_xls::DefinedName]) -> Vec<String> {
+/// Resolve target spellings by BIFF name index before decoding formulas.
+fn converted_names(names: &[litchi_xls::DefinedName], target: FileFormat) -> Vec<String> {
     let mut taken: std::collections::HashSet<String> = names
         .iter()
         .map(|name| display_name(name).to_lowercase())
@@ -407,16 +403,36 @@ fn converted_names(names: &[litchi_xls::DefinedName]) -> Vec<String> {
     names
         .iter()
         .map(|name| {
-            if !is_empty_user_name(name) {
-                return display_name(name);
-            }
-            loop {
-                let candidate = format!("_EmptyName{next}");
-                next += 1;
-                if taken.insert(candidate.to_lowercase()) {
-                    return candidate;
+            if is_empty_user_name(name) {
+                loop {
+                    let candidate = format!("_EmptyName{next}");
+                    next += 1;
+                    if taken.insert(candidate.to_lowercase()) {
+                        return candidate;
+                    }
                 }
             }
+            // A user Lbl and a built-in Lbl are distinct even when the user
+            // wrote the spelling reserved for the built-in by the target.
+            // Both target writers use the _xlnm. spelling for built-ins.
+            if matches!(target, FileFormat::Xlsx | FileFormat::Xlsb)
+                && matches!(name.kind, litchi_xls::DefinedNameKind::User)
+                && let Some((prefix, bare)) = name.name.split_once('.')
+                && prefix.eq_ignore_ascii_case("_xlnm")
+                && BuiltinName::ALL
+                    .iter()
+                    .any(|builtin| builtin.name().eq_ignore_ascii_case(bare))
+            {
+                let stem = format!("_User_{bare}");
+                let mut candidate = stem.clone();
+                let mut suffix = 2;
+                while !taken.insert(candidate.to_lowercase()) {
+                    candidate = format!("{stem}_{suffix}");
+                    suffix += 1;
+                }
+                return candidate;
+            }
+            display_name(name)
         })
         .collect()
 }
@@ -1301,7 +1317,7 @@ fn read_names(
             )?;
             continue;
         }
-        if is_empty_user_name(name) {
+        if matches!(name.kind, litchi_xls::DefinedNameKind::User) && display != name.name {
             recorder.degraded(
                 Category::DefinedNames,
                 Location::DefinedName { index },
