@@ -1604,8 +1604,23 @@ fn read_semantic_text(
         MAX_SEMANTIC_TEXT_PROCESSED_XML_BYTES >= MAX_SEMANTIC_TEXT_RAW_XML_BYTES,
         "the single-pass semantic text route relies on the processed ceiling covering the raw one"
     );
-    if let Ok(output) = &processed
-        && let Cow::Borrowed(unchanged) = &output.xml
+    let processed = match processed {
+        Ok(output) => output.xml,
+        Err(error) => {
+            scan_raw_semantic_text_xml(raw)?;
+            return Err(error.into());
+        },
+    };
+    extract_processed_text(raw, &processed, paragraph_separator, line_breaks)
+}
+
+fn extract_processed_text(
+    raw: &[u8],
+    processed: &Cow<'_, [u8]>,
+    paragraph_separator: &str,
+    line_breaks: Option<&mut Vec<std::ops::Range<usize>>>,
+) -> Result<(String, ToleranceReport)> {
+    if let Cow::Borrowed(unchanged) = processed
         && std::ptr::eq(*unchanged, raw)
     {
         // A marker-free slide: the processed bytes are the raw bytes, which
@@ -1614,15 +1629,14 @@ fn read_semantic_text(
         return semantic_text_single_pass(raw, paragraph_separator, line_breaks);
     }
     scan_raw_semantic_text_xml(raw)?;
-    let processed = processed?;
-    if processed.xml.len() > MAX_SEMANTIC_TEXT_PROCESSED_XML_BYTES {
+    if processed.len() > MAX_SEMANTIC_TEXT_PROCESSED_XML_BYTES {
         return Err(Error::Limit {
             kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::XmlBytes),
-            observed: processed.xml.len(),
+            observed: processed.len(),
             maximum: MAX_SEMANTIC_TEXT_PROCESSED_XML_BYTES,
         });
     }
-    parse_semantic_text(processed.xml.as_ref(), paragraph_separator, line_breaks)
+    parse_semantic_text(processed.as_ref(), paragraph_separator, line_breaks)
 }
 
 /// The semantic pass over already-scanned, MCE-processed slide XML.
@@ -1947,6 +1961,58 @@ impl<'a> SlidePart<'a> {
         let mut line_breaks = Vec::new();
         let (text, _) = read_semantic_text(self.part.blob(), "\n", Some(&mut line_breaks))?;
         let name = c_sld_name(self.part)?.unwrap_or_else(|| self.part.partname().to_string());
+        Ok(SlideText {
+            text,
+            name,
+            line_breaks,
+        })
+    }
+
+    /// Read the root, optional name, and text with one MCE projection. A
+    /// successful semantic projection uses the same namespace capabilities
+    /// and stricter byte and depth limits than the general part reader.
+    pub(crate) fn read_text_projection(
+        part: &dyn Part,
+        with_name: bool,
+        with_breaks: bool,
+        tolerance: &mut ToleranceReport,
+    ) -> Result<SlideText> {
+        validate_content_type(part, ct::PML_SLIDE)?;
+        let raw = raw_xml(part)?;
+        let processed = match process_markup_compatibility(
+            raw,
+            &Capabilities::ooxml_baseline(),
+            &semantic_mce_limits(),
+        ) {
+            Ok(output) => output.xml,
+            Err(error) => {
+                // The caller formerly opened the part before extracting text.
+                // Retain its root error and the raw scan's precedence on failure.
+                SlidePart::from_part(part)?;
+                check_semantic_text_raw_len(raw)?;
+                scan_raw_semantic_text_xml(raw)?;
+                return Err(error.into());
+            },
+        };
+        if root_name_from_xml(processed.as_ref())? != "sld" {
+            return Err(invalid("slide part does not have a p:sld root"));
+        }
+        let mut line_breaks = Vec::new();
+        let (text, mut repairs) = extract_processed_text(
+            raw,
+            &processed,
+            "\n",
+            with_breaks.then_some(&mut line_breaks),
+        )?;
+        let name = if with_name {
+            c_sld_name_from_xml(processed.as_ref())?.unwrap_or_else(|| part.partname().to_string())
+        } else {
+            String::new()
+        };
+        if !repairs.is_clean() {
+            repairs.locate_in_part(part.partname().as_str());
+            tolerance.append(&repairs);
+        }
         Ok(SlideText {
             text,
             name,
@@ -2635,6 +2701,25 @@ mod tests {
             accepted += usize::from(expected.is_ok());
         }
         (2, accepted)
+    }
+
+    #[test]
+    fn combined_slide_projection_matches_open_then_read() {
+        for xml in text_seeds() {
+            let part = slide_part(&xml);
+            let expected =
+                SlidePart::from_part(&part).and_then(|slide| slide.text_with_line_breaks());
+            let actual = SlidePart::read_text_projection(
+                &part,
+                true,
+                true,
+                &mut crate::leniency::ToleranceReport::default(),
+            );
+            assert_eq!(
+                actual.map_err(|e| format!("{e:?}")),
+                expected.map_err(|e| format!("{e:?}"))
+            );
+        }
     }
 
     fn text_seeds() -> Vec<Vec<u8>> {

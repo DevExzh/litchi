@@ -4463,11 +4463,15 @@ impl SourceSlide {
     pub fn text_and_name(&self) -> Result<(String, String)> {
         self.owner.package.check_execution()?;
         let part = self.part()?;
-        let slide = SlidePart::from_part(&part)?;
-        let (text, name) = slide.text_and_name()?;
+        let text = SlidePart::read_text_projection(
+            &part,
+            true,
+            false,
+            &mut crate::leniency::ToleranceReport::default(),
+        )?;
         self.owner.package.check_execution()?;
         self.owner.package.source_version()?;
-        Ok((text, name))
+        Ok((text.text, text.name))
     }
 
     /// Read the selected slide's text, name and explicit line breaks in one part load.
@@ -4478,7 +4482,12 @@ impl SourceSlide {
     pub fn text_with_line_breaks(&self) -> Result<crate::parts::SlideText> {
         self.owner.package.check_execution()?;
         let part = self.part()?;
-        let text = SlidePart::from_part(&part)?.text_with_line_breaks()?;
+        let text = SlidePart::read_text_projection(
+            &part,
+            true,
+            true,
+            &mut crate::leniency::ToleranceReport::default(),
+        )?;
         self.owner.package.check_execution()?;
         self.owner.package.source_version()?;
         Ok(text)
@@ -4530,7 +4539,7 @@ impl SourceSlide {
         self.owner.package.check_execution()?;
         let part = self.part()?;
         let mut repairs = crate::leniency::ToleranceReport::default();
-        let text = SlidePart::from_part(&part)?.text_with_tolerance(&mut repairs)?;
+        let text = SlidePart::read_text_projection(&part, false, false, &mut repairs)?.text;
         self.owner.package.check_execution()?;
         self.owner.package.source_version()?;
         tolerance.append(&repairs);
