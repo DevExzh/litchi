@@ -93,6 +93,15 @@ impl Transaction {
             .ok_or(Error::Refused(Refusal::ElementNotFound {
                 element: "shape",
             }))?;
+        let supports_flip = match shape {
+            crate::shapes::ShapeEnum::Picture(picture) => {
+                picture.frame_kind() == crate::shapes::PictureFrameKind::Picture
+            },
+            crate::shapes::ShapeEnum::AutoShape(_)
+            | crate::shapes::ShapeEnum::TextBox(_)
+            | crate::shapes::ShapeEnum::Placeholder(_) => true,
+            _ => false,
+        };
         let shape_id = crate::text_edit::native_shape_id(shape);
         self.stage_records(Some(position), false, |view| {
             let original = view.slide.ok_or_else(missing_record)?.bytes;
@@ -100,6 +109,12 @@ impl Transaction {
                 crate::hyperlink::edit::rewrite_slide_shape(original, shape_id, &mut |shape| {
                     set_fsp_flip(shape, horizontal, vertical)
                 })?;
+            if !supports_flip && updated != original {
+                return Err(Error::Refused(Refusal::UnsupportedElement {
+                    element: "shape",
+                    reason: "only pictures, text boxes, AutoShapes and placeholders support this mirror edit",
+                }));
+            }
             Ok(Replacement {
                 slide: (updated != original).then_some(updated),
                 document: None,

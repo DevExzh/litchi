@@ -842,3 +842,23 @@ fn a_mirrored_picture_keeps_its_frame_and_ignores_repeated_assignments() {
         );
     });
 }
+
+#[test]
+fn mirroring_an_embedded_object_frame_is_refused_before_publication() {
+    let input = include_bytes!("../../../test-data/ole/ppt/graph-freeform.ppt");
+    let file = eager(input);
+    let picture = "/slide[1]/picture[1]";
+    assert_eq!(
+        property(&file, picture, "frameKind").as_deref(),
+        Some("OleObject")
+    );
+    let new_value = property(&file, picture, "flipH").is_none();
+    let error = file
+        .set(
+            picture,
+            props! { litchi_ops::Key::wire("flipH") => new_value },
+        )
+        .unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedCapability);
+    assert_eq!(file.to_bytes().unwrap(), input);
+}
