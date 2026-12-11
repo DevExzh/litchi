@@ -682,6 +682,23 @@ fn validate_semantic_attributes(element: &quick_xml::events::BytesStart<'_>) -> 
     Ok(())
 }
 
+fn validate_raw_attributes(
+    reader: &NsReader<&[u8]>,
+    element: &quick_xml::events::BytesStart<'_>,
+) -> Result<()> {
+    let raw = element.attributes_raw();
+    if raw.is_empty() {
+        return Ok(());
+    }
+    validate_semantic_attributes(element)?;
+    // Attribute syntax and duplicates have already been checked. Only a
+    // qualified name can require a namespace lookup.
+    if memchr::memchr(b':', raw).is_some() {
+        validate_semantic_attribute_names(reader, element)?;
+    }
+    Ok(())
+}
+
 fn validate_semantic_attribute_names(
     reader: &NsReader<&[u8]>,
     element: &quick_xml::events::BytesStart<'_>,
@@ -818,8 +835,7 @@ impl RawTextScan {
         self.budget.observe_event(semantic_event_bytes(event))?;
         match event {
             Event::Start(element) => {
-                validate_semantic_attributes(element)?;
-                validate_semantic_attribute_names(reader, element)?;
+                validate_raw_attributes(reader, element)?;
                 validate_semantic_element_namespace(namespace)?;
                 if self.budget.depth == 0 {
                     if self.phase == RawRootPhase::Rooted {
@@ -830,8 +846,7 @@ impl RawTextScan {
                 self.budget.start()?;
             },
             Event::Empty(element) => {
-                validate_semantic_attributes(element)?;
-                validate_semantic_attribute_names(reader, element)?;
+                validate_raw_attributes(reader, element)?;
                 validate_semantic_element_namespace(namespace)?;
                 if self.budget.depth == 0 {
                     if self.phase == RawRootPhase::Rooted {
@@ -959,10 +974,7 @@ fn scan_raw_semantic_text_xml(xml: &[u8]) -> Result<()> {
     }
 }
 
-fn is_drawingml_element(namespace: &ResolveResult<'_>, name: QName<'_>, local_name: &[u8]) -> bool {
-    if name.local_name().as_ref() != local_name {
-        return false;
-    }
+fn is_drawingml_namespace(namespace: &ResolveResult<'_>) -> bool {
     matches!(
         namespace,
         ResolveResult::Bound(Namespace(value))
@@ -1204,8 +1216,9 @@ impl<'a> SemanticTextParser<'a> {
         if self.foreign_text_depth.is_some() {
             return Ok(());
         }
-        if element.name().local_name().as_ref() == b"t" {
-            if !is_drawingml_element(namespace, element.name(), b"t") {
+        let local = element.name().local_name();
+        if local.as_ref() == b"t" {
+            if !is_drawingml_namespace(namespace) {
                 self.skip_foreign_text();
                 self.foreign_text_depth = Some(self.budget.depth);
                 return Ok(());
@@ -1221,14 +1234,16 @@ impl<'a> SemanticTextParser<'a> {
             self.active_text_depth = Some(self.budget.depth);
             self.text_has_payload = false;
         } else if self.line_breaks.is_some()
-            && is_drawingml_element(namespace, element.name(), b"p")
+            && local.as_ref() == b"p"
+            && is_drawingml_namespace(namespace)
         {
             self.leading_breaks = self.line_breaks.as_ref().map(|breaks| breaks.len());
         } else if self.line_breaks.is_some()
-            && is_drawingml_element(namespace, element.name(), b"br")
+            && local.as_ref() == b"br"
+            && is_drawingml_namespace(namespace)
         {
             self.record_line_break()?;
-        } else if is_drawingml_element(namespace, element.name(), b"r") {
+        } else if local.as_ref() == b"r" && is_drawingml_namespace(namespace) {
             Self::increment(
                 &mut self.runs,
                 MAX_SEMANTIC_TEXT_RUNS,
@@ -1247,8 +1262,9 @@ impl<'a> SemanticTextParser<'a> {
         if self.foreign_text_depth.is_some() {
             return Ok(());
         }
-        if element.name().local_name().as_ref() == b"t" {
-            if !is_drawingml_element(namespace, element.name(), b"t") {
+        let local = element.name().local_name();
+        if local.as_ref() == b"t" {
+            if !is_drawingml_namespace(namespace) {
                 self.skip_foreign_text();
                 return Ok(());
             }
@@ -1262,10 +1278,11 @@ impl<'a> SemanticTextParser<'a> {
             )?;
             self.begin_text()?;
         } else if self.line_breaks.is_some()
-            && is_drawingml_element(namespace, element.name(), b"br")
+            && local.as_ref() == b"br"
+            && is_drawingml_namespace(namespace)
         {
             self.record_line_break()?;
-        } else if is_drawingml_element(namespace, element.name(), b"r") {
+        } else if local.as_ref() == b"r" && is_drawingml_namespace(namespace) {
             Self::increment(
                 &mut self.runs,
                 MAX_SEMANTIC_TEXT_RUNS,
@@ -1286,8 +1303,9 @@ impl<'a> SemanticTextParser<'a> {
             }
             return Ok(());
         }
-        if element.name().local_name().as_ref() == b"t" {
-            if !is_drawingml_element(namespace, element.name(), b"t") {
+        let local = element.name().local_name();
+        if local.as_ref() == b"t" {
+            if !is_drawingml_namespace(namespace) {
                 return Err(invalid(
                     "foreign text element is not a DrawingML a:t element",
                 ));
@@ -1297,7 +1315,8 @@ impl<'a> SemanticTextParser<'a> {
             }
             self.finish_text()?
         } else if self.line_breaks.is_some()
-            && is_drawingml_element(namespace, element.name(), b"p")
+            && local.as_ref() == b"p"
+            && is_drawingml_namespace(namespace)
         {
             self.after_line_break = false;
             self.leading_breaks = None;
@@ -1383,25 +1402,20 @@ impl<'a> SemanticTextParser<'a> {
         &mut self,
         reader: &NsReader<&[u8]>,
         namespace: ResolveResult<'_>,
-        event: Event<'_>,
+        event: &Event<'_>,
     ) -> Result<bool> {
-        match event {
-            Event::Start(element) => {
-                self.validate_attribute_names(reader, &element)?;
-                self.consume(namespace, Event::Start(element))
-            },
-            Event::Empty(element) => {
-                self.validate_attribute_names(reader, &element)?;
-                self.consume(namespace, Event::Empty(element))
-            },
-            event => self.consume(namespace, event),
+        if let Event::Start(element) | Event::Empty(element) = event {
+            self.validate_attribute_names(reader, element)?;
         }
+        self.consume(namespace, event)
     }
 
-    fn consume(&mut self, namespace: ResolveResult<'_>, event: Event<'_>) -> Result<bool> {
-        self.budget.observe_event(semantic_event_bytes(&event))?;
+    fn consume(&mut self, namespace: ResolveResult<'_>, event: &Event<'_>) -> Result<bool> {
+        if !self.raw_validated {
+            self.budget.observe_event(semantic_event_bytes(event))?;
+        }
         let declaration_is_first = self.phase == SemanticRootPhase::Start;
-        if declaration_is_first && !matches!(&event, Event::Eof) {
+        if declaration_is_first && !matches!(event, Event::Eof) {
             self.phase = SemanticRootPhase::Prolog;
         }
         match event {
@@ -1416,7 +1430,7 @@ impl<'a> SemanticTextParser<'a> {
                     self.phase = SemanticRootPhase::Rooted;
                 }
                 self.budget.start()?;
-                self.start_element(&namespace, &element)?;
+                self.start_element(&namespace, element)?;
             },
             Event::Empty(element) => {
                 validate_semantic_element_namespace(&namespace)?;
@@ -1428,22 +1442,23 @@ impl<'a> SemanticTextParser<'a> {
                     }
                     self.phase = SemanticRootPhase::Rooted;
                 }
-                self.empty_element(&namespace, &element)?;
+                self.empty_element(&namespace, element)?;
             },
             Event::End(element) => {
                 validate_semantic_element_namespace(&namespace)?;
-                self.end_element(&namespace, &element)?;
+                self.end_element(&namespace, element)?;
                 self.budget.end()?;
             },
             Event::Text(text) if self.reading_text() => {
-                self.text_event(&text)?;
+                self.text_event(text)?;
             },
             Event::CData(text) if self.reading_text() => {
-                self.cdata_event(&text)?;
+                self.cdata_event(text)?;
             },
             Event::GeneralRef(reference) if self.reading_text() => {
-                self.reference_event(&reference)?;
+                self.reference_event(reference)?;
             },
+            Event::Text(_) | Event::CData(_) | Event::Comment(_) if self.raw_validated => {},
             Event::Decl(_) => {
                 if !declaration_is_first {
                     return Err(invalid("XML declarations must be the first document event"));
@@ -1517,7 +1532,7 @@ impl<'a> SemanticTextParser<'a> {
                         maximum: MAX_SEMANTIC_TEXT_REFERENCE_BYTES,
                     });
                 }
-                let decoded = litchi_ooxml_common::xml::decode_xml_reference(&reference)
+                let decoded = litchi_ooxml_common::xml::decode_xml_reference(reference)
                     .map_err(|error| Error::Xml(error.to_string()))?;
                 validate_xml_characters(&decoded)?;
             },
@@ -1656,7 +1671,7 @@ fn parse_semantic_text(
         // lets the namespace borrow the reader shared, so the element's
         // attribute names can be resolved while it is held.
         let (namespace, event) = reader.resolver().resolve_event(event);
-        if parser.consume_event(&reader, namespace, event)? {
+        if parser.consume_event(&reader, namespace, &event)? {
             return Ok((parser.output, parser.tolerance));
         }
     }
@@ -1693,7 +1708,7 @@ fn semantic_text_single_pass(
         let (namespace, event) = reader.resolver().resolve_event(event);
         let complete = scan.observe(&reader, &namespace, &event)?;
         if deferred.is_none() {
-            match parser.consume_event(&reader, namespace, event) {
+            match parser.consume_event(&reader, namespace, &event) {
                 Ok(finished) => debug_assert_eq!(
                     finished, complete,
                     "the semantic pass finished on a different event from the raw scan"
@@ -2530,15 +2545,15 @@ mod tests {
                     let _ = namespace;
                     validate_semantic_attribute_names(&reader, &element)?;
                     let namespace = reader.resolver().resolve_element(element.name()).0;
-                    parser.consume(namespace, Event::Start(element))?
+                    parser.consume(namespace, &Event::Start(element))?
                 },
                 Event::Empty(element) => {
                     let _ = namespace;
                     validate_semantic_attribute_names(&reader, &element)?;
                     let namespace = reader.resolver().resolve_element(element.name()).0;
-                    parser.consume(namespace, Event::Empty(element))?
+                    parser.consume(namespace, &Event::Empty(element))?
                 },
-                event => parser.consume(namespace, event)?,
+                event => parser.consume(namespace, &event)?,
             };
             if finished {
                 return Ok(parser.output);
