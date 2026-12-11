@@ -811,6 +811,8 @@ impl ParagraphBorderSide {
 
 #[derive(Debug, Clone, Copy)]
 enum ParsedBodyStoryEvent {
+    TableStart(usize),
+    DirectPicture(usize),
     Resolved(crate::BodyStoryEvent),
     AnnotationStart(i32),
     AnnotationEnd(i32),

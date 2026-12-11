@@ -433,8 +433,20 @@ impl Parser<'_> {
             .map(|(index, annotation)| (annotation.id, index))
             .collect();
         let mut output = Vec::with_capacity(self.body_story_events.len());
-        for event in self.body_story_events.drain(..) {
+        for (ordinal, event) in self.body_story_events.drain(..).enumerate() {
             let resolved = match event {
+                ParsedBodyStoryEvent::TableStart(index) => {
+                    self.text_provenance
+                        .table_order
+                        .insert(index, (output.len(), ordinal));
+                    continue;
+                },
+                ParsedBodyStoryEvent::DirectPicture(index) => {
+                    self.text_provenance
+                        .picture_order
+                        .insert(index, (output.len(), ordinal));
+                    continue;
+                },
                 ParsedBodyStoryEvent::Resolved(resolved_event) => resolved_event,
                 ParsedBodyStoryEvent::AnnotationStart(reference) => {
                     crate::BodyStoryEvent::AnnotationStart(

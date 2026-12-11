@@ -45,6 +45,8 @@ pub(crate) struct TextProvenance {
     pictures: Vec<(usize, usize)>,
     /// Main-story UTF-8 offsets of top-level tables, in table order.
     table_starts: Vec<usize>,
+    pub(crate) table_order: std::collections::BTreeMap<usize, (usize, usize)>,
+    pub(crate) picture_order: std::collections::BTreeMap<usize, (usize, usize)>,
     deleted_formats: Vec<(usize, usize, crate::Formatting)>,
     pub(crate) formatted_cell_text: bool,
     pub(crate) mixed_story_formatting: bool,

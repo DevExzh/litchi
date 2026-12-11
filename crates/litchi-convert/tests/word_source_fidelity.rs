@@ -162,3 +162,34 @@ fn deleted_rtf_text_keeps_italics() {
         .unwrap();
     assert!(run.descendants().any(|n| n.tag_name().name() == "i"));
 }
+#[test]
+fn equal_offset_rtf_events_preserve_their_source_order() {
+    let field = r"{\field{\*\fldinst AUTHOR}{\fldrslt Lee}}";
+    let note = r"{\footnote Note}";
+    for (items, expected) in [
+        (
+            format!(r"{{\*\bkmkstart Fruit}}{field}{{\*\bkmkend Fruit}}"),
+            vec!["bookmarkStart", "instrText", "bookmarkEnd"],
+        ),
+        (
+            format!("{field}{note}"),
+            vec!["instrText", "footnoteReference"],
+        ),
+        (
+            format!("{note}{field}"),
+            vec!["footnoteReference", "instrText"],
+        ),
+    ] {
+        let input = format!(r"{{\rtf1\ansi A{items}Z}}");
+        let doc = xml(input.as_bytes(), "/word/document.xml");
+        let dom = roxmltree::Document::parse(&doc).unwrap();
+        let order: Vec<_> = dom
+            .descendants()
+            .filter_map(|n| {
+                let key = n.tag_name().name();
+                expected.contains(&key).then_some(key)
+            })
+            .collect();
+        assert_eq!(order, expected);
+    }
+}

@@ -27,9 +27,9 @@ enum Event {
     Revision(Option<Revision>),
 }
 
-fn push_event(
-    events: &mut Vec<(usize, Event)>,
-    entry: (usize, Event),
+fn push_event<K>(
+    events: &mut Vec<(K, Event)>,
+    entry: (K, Event),
     budget: &mut Budget,
 ) -> Result<()> {
     let heap = match &entry.1 {
@@ -295,7 +295,55 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
     budget.charge(
         retained::run_heap(&doc.defaults.run) + retained::para_heap(&doc.defaults.paragraph),
     )?;
-    let mut events: Vec<(usize, Event)> = Vec::new();
+    // Family-specific model tables own the payloads; the story event list
+    // supplies their relative order, including events of zero text width.
+    use r::BodyStoryEvent as E;
+    #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+    enum Anchor {
+        Field,
+        Note,
+        CommentStart,
+        CommentEnd,
+        BookmarkStart,
+        BookmarkEnd,
+        Shape,
+        TextBox,
+        Picture,
+        RevisionStart,
+        RevisionEnd,
+        Deletion,
+    }
+    let mut orders = HashMap::new();
+    for (ordinal, event) in raw.body_story_events().iter().enumerate() {
+        let key = match *event {
+            E::Field(i) => (Anchor::Field, i),
+            E::Note(i) => (Anchor::Note, i),
+            E::AnnotationStart(i) => (Anchor::CommentStart, i),
+            E::AnnotationEnd(i) => (Anchor::CommentEnd, i),
+            E::BookmarkStart(i) => (Anchor::BookmarkStart, i),
+            E::BookmarkEnd(i) => (Anchor::BookmarkEnd, i),
+            E::Drawing(r::StoryDrawing::Shape(i)) => (Anchor::Shape, i),
+            E::LegacyTextBox(i) => (Anchor::TextBox, i),
+            E::PictureCompatibility(i) => {
+                let Some(record) = raw.picture_compatibility_records().get(i) else {
+                    continue;
+                };
+                (Anchor::Picture, record.picture_index)
+            },
+            E::RevisionStart(i) => (Anchor::RevisionStart, i),
+            E::RevisionEnd(i) => (Anchor::RevisionEnd, i),
+            E::RevisionDeletion(i) => (Anchor::Deletion, i),
+            _ => continue,
+        };
+        budget.insert(&mut orders, key, (ordinal, usize::MAX))?;
+    }
+    let order = |key, index| {
+        orders
+            .get(&(key, index))
+            .copied()
+            .unwrap_or((usize::MAX, usize::MAX))
+    };
+    let mut events = Vec::new();
     audit_source(source, rec)?;
     let p = RunProps::default();
     // An explicit left alignment is needed only if the Word paragraph would
@@ -312,7 +360,7 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
         push_event(
             &mut events,
             (
-                at,
+                (at, source.table_body_order(i).unwrap_or_default()),
                 Event::Table(table(t, source, explicit_left, rec, budget)?),
             ),
             budget,
@@ -374,7 +422,15 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
         doc.images.push(image);
         push_event(
             &mut events,
-            (at, Event::Inline(Inline::Picture(picture))),
+            (
+                (
+                    at,
+                    source
+                        .picture_body_order(i)
+                        .unwrap_or_else(|| order(Anchor::Picture, i)),
+                ),
+                Event::Inline(Inline::Picture(picture)),
+            ),
             budget,
         )?;
     }
@@ -391,7 +447,7 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
             push_event(
                 &mut events,
                 (
-                    a.position,
+                    (a.position, order(Anchor::CommentStart, idx)),
                     Event::Inline(Inline::CommentStart { index: idx }),
                 ),
                 budget,
@@ -399,7 +455,7 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
             push_event(
                 &mut events,
                 (
-                    a.range_end,
+                    (a.range_end, order(Anchor::CommentEnd, idx)),
                     Event::Inline(Inline::CommentEnd { index: idx }),
                 ),
                 budget,
@@ -408,7 +464,7 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
         push_event(
             &mut events,
             (
-                a.range_end,
+                (a.range_end, order(Anchor::CommentEnd, idx)),
                 Event::Inline(Inline::CommentReference {
                     index: idx,
                     props: p.clone(),
@@ -453,7 +509,7 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
         push_event(
             &mut events,
             (
-                note.position,
+                (note.position, order(Anchor::Note, note_index)),
                 Event::Inline(Inline::NoteReference {
                     kind,
                     index,
@@ -467,7 +523,7 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
         push_event(
             &mut events,
             (
-                b.position,
+                (b.position, order(Anchor::BookmarkStart, id)),
                 Event::Inline(Inline::BookmarkStart {
                     id: id as u32,
                     name: b.name.to_string(),
@@ -478,29 +534,33 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
         push_event(
             &mut events,
             (
-                b.position.saturating_add(b.content.len()),
+                (
+                    b.position.saturating_add(b.content.len()),
+                    order(Anchor::BookmarkEnd, id),
+                ),
                 Event::Inline(Inline::BookmarkEnd { id: id as u32 }),
             ),
             budget,
         )?;
     }
-    for f in source
+    for (index, f) in source
         .fields()
         .iter()
-        .filter(|f| f.owner == r::FieldOwner::Body)
+        .enumerate()
+        .filter(|(_, f)| f.owner == r::FieldOwner::Body)
     {
         for i in field(f, source.fields(), &p, rec, 0, budget)? {
             budget.reserve(&mut events, 1)?;
-            events.push((f.position, Event::Inline(i)));
+            events.push(((f.position, order(Anchor::Field, index)), Event::Inline(i)));
         }
     }
-    for shape in source.shapes() {
+    for (shape_index, shape) in source.shapes().iter().enumerate() {
         unsupported(rec, Category::Shapes)?;
         if !shape.text.is_empty() {
             push_event(
                 &mut events,
                 (
-                    shape.position,
+                    (shape.position, order(Anchor::Shape, shape_index)),
                     Event::Inline(Inline::TextBox {
                         text: shape.text.to_string(),
                         floating: None,
@@ -511,12 +571,12 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
             )?;
         }
     }
-    for shape in raw.legacy_text_boxes() {
+    for (shape_index, shape) in raw.legacy_text_boxes().iter().enumerate() {
         unsupported(rec, Category::Shapes)?;
         push_event(
             &mut events,
             (
-                shape.position,
+                (shape.position, order(Anchor::TextBox, shape_index)),
                 Event::Inline(Inline::TextBox {
                     text: shape.text.to_string(),
                     floating: None,
@@ -553,7 +613,7 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
                     push_event(
                         &mut events,
                         (
-                            change.position,
+                            (change.position, order(Anchor::Deletion, index)),
                             Event::Inline(Inline::Text {
                                 text: text.to_owned(),
                                 props: std::mem::take(&mut props),
@@ -571,23 +631,29 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
         } else {
             push_event(
                 &mut events,
-                (change.position, Event::Revision(Some(revision))),
+                (
+                    (change.position, order(Anchor::RevisionStart, index)),
+                    Event::Revision(Some(revision)),
+                ),
                 budget,
             )?;
             push_event(
                 &mut events,
-                (change.range_end, Event::Revision(None)),
+                (
+                    (change.range_end, order(Anchor::RevisionEnd, index)),
+                    Event::Revision(None),
+                ),
                 budget,
             )?;
         }
     }
-    for e in raw.body_story_events() {
-        use r::BodyStoryEvent as E;
+    for (ordinal, e) in raw.body_story_events().iter().enumerate() {
+        let rank = (ordinal, usize::MAX);
         match e {
             E::PageBreak(b) => push_event(
                 &mut events,
                 (
-                    b.position,
+                    (b.position, rank),
                     Event::Inline(Inline::Break {
                         kind: BreakKind::Page,
                         props: p.clone(),
@@ -598,7 +664,7 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
             E::ColumnBreak(b) => push_event(
                 &mut events,
                 (
-                    b.position,
+                    (b.position, rank),
                     Event::Inline(Inline::Break {
                         kind: BreakKind::Column,
                         props: p.clone(),
@@ -608,7 +674,7 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
             )?,
             E::SectionBreak(b) => push_event(
                 &mut events,
-                (b.position, Event::Section(b.next_section)),
+                ((b.position, rank), Event::Section(b.next_section)),
                 budget,
             )?,
             E::Object(_) => rec.dropped(
@@ -640,7 +706,11 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
                         },
                         Inline::FieldSeparator(p.clone()),
                     ] {
-                        push_event(&mut events, (f.position, Event::Inline(inline)), budget)?;
+                        push_event(
+                            &mut events,
+                            ((f.position, rank), Event::Inline(inline)),
+                            budget,
+                        )?;
                     }
                 }
             },
@@ -648,7 +718,10 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
                 if let Some(f) = raw.form_fields().get(*i) {
                     push_event(
                         &mut events,
-                        (f.range_end, Event::Inline(Inline::FieldEnd(p.clone()))),
+                        (
+                            (f.range_end, rank),
+                            Event::Inline(Inline::FieldEnd(p.clone())),
+                        ),
                         budget,
                     )?;
                 }
@@ -697,8 +770,8 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
             );
             let end = position + s.len();
             let mut from = 0;
-            while events.front().is_some_and(|v| v.0 <= end) {
-                let Some((at, event)) = events.pop_front() else {
+            while events.front().is_some_and(|((at, _), _)| *at <= end) {
+                let Some(((at, _), event)) = events.pop_front() else {
                     break;
                 };
                 let to = at.saturating_sub(position);

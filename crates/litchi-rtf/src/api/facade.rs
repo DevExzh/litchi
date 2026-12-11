@@ -327,6 +327,31 @@ impl Package {
             .discarded_field_result_controls
     }
 
+    /// Source order of a body table relative to the semantic body events.
+    /// The pair gives the number of preceding events and the original ordinal
+    /// for objects between the same two events.
+    #[must_use]
+    pub fn table_body_order(&self, index: usize) -> Option<(usize, usize)> {
+        self.inner
+            .model
+            .text_provenance()
+            .table_order
+            .get(&index)
+            .copied()
+    }
+
+    /// Source order of a direct picture, with the same coordinates as
+    /// [`Self::table_body_order`].
+    #[must_use]
+    pub fn picture_body_order(&self, index: usize) -> Option<(usize, usize)> {
+        self.inner
+            .model
+            .text_provenance()
+            .picture_order
+            .get(&index)
+            .copied()
+    }
+
     /// UTF-8 offset in the main text story where the parsed top-level table begins.
     #[must_use]
     pub fn table_body_offset(&self, index: usize) -> Option<usize> {

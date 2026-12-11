@@ -1474,6 +1474,8 @@ impl Parser<'_> {
                     }
                     self.parse_picture()?;
                     if body_anchor && self.pictures.len() == picture_index + 1 {
+                        self.body_story_events
+                            .push(ParsedBodyStoryEvent::DirectPicture(picture_index));
                         self.text_provenance
                             .push_picture(picture_index, self.body_text_len);
                     }

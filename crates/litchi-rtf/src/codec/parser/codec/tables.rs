@@ -8,6 +8,8 @@ impl<'a> Parser<'a> {
     pub(super) fn start_table_if_needed(&mut self) {
         if self.current_table.is_none() {
             // A paragraph mark can still be buffered when the row starts.
+            self.body_story_events
+                .push(super::ParsedBodyStoryEvent::TableStart(self.tables.len()));
             self.text_provenance.set_table_start(
                 self.tables.len(),
                 self.body_text_len.max(self.body_after_last_paragraph_break),
