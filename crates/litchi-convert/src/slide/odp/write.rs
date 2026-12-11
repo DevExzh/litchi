@@ -237,29 +237,10 @@ pub(in crate::slide) fn write(source: SourceDeck, rec: &mut Recorder<'_>) -> Res
                 )?;
                 body.push_str("</draw:text-box></draw:frame></presentation:notes>");
             }
-            // Comments close the page, after its animations and notes.
-            for c in &s.comments {
-                let _ = write!(
-                    body,
-                    r#"<office:annotation svg:x="{}" svg:y="{}"><dc:creator>{}</dc:creator>"#,
-                    emu_to_cm(c.x),
-                    emu_to_cm(c.y),
-                    escaped(&c.author)
-                );
-                if let Some((y, m, d, h, min, sec)) = c.date {
-                    let _ = write!(
-                        body,
-                        "<dc:date>{y:04}-{m:02}-{d:02}T{h:02}:{min:02}:{sec:02}</dc:date>"
-                    );
-                }
-                text::write(
-                    &mut body,
-                    &TextBody::plain(&c.text),
-                    &mut styles,
-                    loc,
-                    renderer.rec,
-                )?;
-                body.push_str("</office:annotation>");
+            for _ in &s.comments {
+                renderer
+                    .rec
+                    .dropped(Category::Comments, loc, Reason::NotRepresentable)?;
             }
             body.push_str("</draw:page>");
         }

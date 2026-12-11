@@ -117,6 +117,11 @@ pub(super) fn input(docs: &[&Document<'_>], rec: &mut Recorder<'_>) -> Result<()
             (Some(PRESENTATIONNS), "event-listener" | "sound") => Category::Actions,
             (Some(OFFICENS), "forms") => Category::Controls,
             (Some(OFFICENS), "scripts") if n.children().any(|c| c.is_element()) => Category::Macros,
+            (Some(OFFICENS), "annotation")
+                if n.parent().is_none_or(|p| !p.has_tag_name((DRAWNS, "page"))) =>
+            {
+                Category::Comments
+            },
             (Some(OFFICENS), "annotation-end") => Category::Comments,
             (Some(DRAWNS), "plugin" | "floating-frame" | "applet") => Category::Media,
             (Some(TEXTNS), "ruby" | "meta" | "bookmark" | "bookmark-start" | "bookmark-end") => {

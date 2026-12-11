@@ -685,6 +685,35 @@ fn emitted_shape_ids_are_unique_and_only_unambiguous_targets_are_animated() {
 }
 
 #[test]
+fn slide_comments_produce_a_loss_instead_of_invalid_page_children() {
+    let deck = Deck {
+        slides: vec![Slide {
+            comments: vec![Comment {
+                author: "A".into(),
+                initials: "A".into(),
+                text: "note".into(),
+                x: 0,
+                y: 0,
+                date: None,
+            }],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let opts = Options::new();
+    let mut rec = Recorder::new(&opts);
+    let xml = content(&write(deck.into(), &mut rec).unwrap());
+    assert!(!xml.contains("<office:annotation"));
+    assert_eq!(
+        rec.finish(())
+            .report
+            .findings_in(crate::Category::Comments)
+            .count(),
+        1
+    );
+}
+
+#[test]
 fn named_odp_shapes_report_their_missing_names_on_the_legacy_slide_route() {
     let page = BOX.replace(
         "<draw:custom-shape ",
