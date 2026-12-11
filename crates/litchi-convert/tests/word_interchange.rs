@@ -979,3 +979,16 @@ fn rtf_note_options_refuse_strict_loss() {
         ));
     }
 }
+
+#[test]
+fn rtf_picture_crop_is_reported_before_publication() {
+    let input=br"{\rtf1\ansi {\pict\pngblip\picw1\pich1\picwgoal1440\pichgoal1440\piccropl360 89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de0000000c49444154789c63606060000000040001f61738550000000049454e44ae426082}}";
+    for target in [F::Docx, F::Doc] {
+        let out = convert(input, target, &Options::new()).unwrap();
+        assert!(out.report.findings_in(Category::Images).next().is_some());
+        assert!(matches!(
+            convert(input, target, &Options::new().on_loss(OnLoss::Fail)),
+            Err(Error::LossRefused { .. })
+        ));
+    }
+}

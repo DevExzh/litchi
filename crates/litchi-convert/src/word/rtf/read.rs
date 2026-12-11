@@ -332,6 +332,13 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
             },
         };
         let (width, height) = super::picture::extent(pic, &image, rec)?;
+        if [pic.crop.left, pic.crop.right, pic.crop.top, pic.crop.bottom]
+            .into_iter()
+            .flatten()
+            .any(|edge| edge != 0)
+        {
+            unsupported(rec, Category::Images)?;
+        }
         let picture = Picture {
             image: doc.images.len(),
             width,
