@@ -181,6 +181,61 @@ fn word_interchange_reopens_and_compares_stories() {
 }
 
 #[test]
+fn doc_and_docx_round_trip_through_odt_and_rtf_in_both_directions() {
+    let flat = format!(
+        "{PREFIX}<o:body><o:text><t:p>First</t:p><t:p>Second</t:p></o:text></o:body></o:document>"
+    );
+    let original = convert_as(flat.as_bytes(), F::Docx);
+    for word in [F::Doc, F::Docx] {
+        for interchange in [F::Odt, F::Rtf] {
+            for (source, through) in [(word, interchange), (interchange, word)] {
+                let start = if source == F::Docx {
+                    original.clone()
+                } else {
+                    convert_as(&original, source)
+                };
+                let middle = convert_as(&start, through);
+                let round_trip = convert_as(&middle, source);
+                let docx = if source == F::Docx {
+                    round_trip
+                } else {
+                    convert_as(&round_trip, F::Docx)
+                };
+                assert_eq!(
+                    texts(&reopen(&docx).body),
+                    ["First", "Second"],
+                    "{source:?} through {through:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn rtf_field_state_and_variables_are_reported_before_replacing_a_file() {
+    let temp = tempfile::tempdir().unwrap();
+    let dest = temp.path().join("existing.docx");
+    let input = temp.path().join("source.rtf");
+    for source in [
+        include_bytes!("../../../test-data/rtf/typed_hyperlinks_and_references.rtf").as_slice(),
+        include_bytes!(
+            "../../../test-data/libreoffice-core/sw/qa/extras/rtfimport/data/tdf169298.rtf"
+        )
+        .as_slice(),
+    ] {
+        let output = convert(source, F::Docx, &Options::new()).unwrap();
+        assert!(output.report.findings_in(Category::Fields).next().is_some());
+        std::fs::write(&input, source).unwrap();
+        std::fs::write(&dest, b"existing contents").unwrap();
+        assert!(matches!(
+            convert_file(&input, &dest, &Options::new().on_loss(OnLoss::Fail)),
+            Err(Error::LossRefused { .. })
+        ));
+        assert_eq!(std::fs::read(&dest).unwrap(), b"existing contents");
+    }
+}
+
+#[test]
 fn strict_conversion_refuses_each_new_pair_before_publication() {
     let temp = tempfile::tempdir().unwrap();
     let flat = format!(

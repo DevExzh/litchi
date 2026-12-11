@@ -70,6 +70,9 @@ fn field(
     depth: usize,
 ) -> Result<Vec<Inline>> {
     let xml_character = |c: char| matches!(c,'\t'|'\r'|'\n'|' '..='\u{d7ff}'|'\u{e000}'..='\u{fffd}'|'\u{10000}'..='\u{10ffff}');
+    if f.status != Default::default() {
+        unsupported(rec, Category::Fields)?;
+    }
     if f.shape_field().is_some() {
         rec.degraded(
             Category::Shapes,
@@ -1206,6 +1209,7 @@ fn audit_source(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Result<
         (t.latent_styles().is_some(), Category::Styles),
         (t.file_table().is_some(), Category::ExternalLinks),
         (t.mail_merge().is_some(), Category::Fields),
+        (!t.document_variables().is_empty(), Category::Fields),
         (t.math_properties().is_some(), Category::Equations),
         (t.data_store().is_some(), Category::CustomXml),
     ] {

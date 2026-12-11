@@ -43,11 +43,22 @@ impl<'a> Reader<'a, '_, '_> {
             }),
         };
         if let Some(object) = child(n, DRAWNS, "object") {
+            // An equation keeps its mathematical content, but the inline
+            // equation model has no frame size or floating position.
+            let equation_frame = |reader: &mut Self, math, line: &mut Line| {
+                if floating.is_some()
+                    || n.attribute((SVGNS, "width")).is_some()
+                    || n.attribute((SVGNS, "height")).is_some()
+                {
+                    reader.loss(Category::Shapes)?;
+                }
+                reader.equation(math, props, line)
+            };
             if let Some(math) = object
                 .descendants()
                 .find(|v| v.has_tag_name((MATHNS, "math")))
             {
-                return self.equation(math, props, line);
+                return equation_frame(self, math, line);
             }
             if let Some(path) = object.attribute((XLINKNS, "href")).and_then(local_path)
                 && let Some(package) = self.package
@@ -58,7 +69,7 @@ impl<'a> Reader<'a, '_, '_> {
             {
                 let dom = parse(xml)?;
                 if let Some(math) = dom.descendants().find(|v| v.has_tag_name((MATHNS, "math"))) {
-                    return self.equation(math, props, line);
+                    return equation_frame(self, math, line);
                 }
             }
             self.loss(Category::EmbeddedObjects)?;

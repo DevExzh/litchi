@@ -335,6 +335,7 @@ impl<'a> Reader<'a, '_, '_> {
                     self.frame(n, &props, line)?;
                     line.visible = true;
                 },
+                (DRAWNS, "control") => self.loss(Category::Controls)?,
                 (MATHNS, "math") => {
                     line.flush(&props);
                     self.equation(n, &props, line)?;
