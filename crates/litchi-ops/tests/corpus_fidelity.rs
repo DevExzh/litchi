@@ -949,8 +949,8 @@ const NOT_OPENED: &[(&str, &str, Refusal, &str)] = &[
     ),
     (
         "libreoffice-core/sc/qa/unit/data/functions/mathematical/fods/aggregate.fods",
-        "corrupt_file",
-        Refusal::Invalid,
+        "limit_exceeded",
+        Refusal::Limit,
         "Sheet2 declares 1,048,578 logical rows, two past the 1,048,576-row grid",
     ),
     (
