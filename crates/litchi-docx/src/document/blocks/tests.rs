@@ -48,9 +48,9 @@ fn block_index_restores_bindings_after_nested_and_empty_elements() {
         kinds(&body(xml.as_bytes())),
         [
             BlockKind::Paragraph,
-            BlockKind::Other,
+            BlockKind::Unknown,
             BlockKind::Paragraph,
-            BlockKind::Other,
+            BlockKind::Unknown,
             BlockKind::Paragraph
         ]
     );
