@@ -90,7 +90,11 @@ export PATH="$env/bin:$PATH" VIRTUAL_ENV="$env"
 python crates/pyo3-litchi/scripts/generate_vocabulary.py --check
 mkdir "$env/client" && cp crates/pyo3-litchi/tests/typing/client.py "$env/client/" && cd "$env/client"
 python -m mypy --strict --python-version 3.10 client.py
-python -m pyright --pythonpath "$(command -v python)" --pythonversion 3.10 client.py
+# The client lives one level below the venv whose installed types it checks.
+cat > pyrightconfig.json <<EOF
+{"venvPath": "..", "venv": "."}
+EOF
+python -m pyright --pythonversion 3.10 client.py
 python client.py'
 
 ROWS=()   # "name<TAB>command" (command is run with bash -c)
