@@ -447,6 +447,12 @@ impl Reader<'_, '_, '_> {
                 self.ids.insert(key.to_owned(), id);
             }
             let x = transform(n);
+            if matches!(n.tag_name().name(), "circle" | "ellipse")
+                && (x.is_none() || n.attribute((DRAWNS, "kind")).is_some_and(|k| k != "full"))
+            {
+                self.rec
+                    .degraded(Category::Shapes, loc, Reason::NotRepresentable)?;
+            }
             let mut image_fill = None;
             let mut body = None;
             let mut geom = None;

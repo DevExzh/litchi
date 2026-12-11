@@ -608,6 +608,22 @@ fn stacking_respects_links_groups_and_stable_ties() {
 }
 
 #[test]
+fn circle_and_ellipse_radii_determine_their_bounding_boxes() {
+    let (deck, _) = deck_of(&odp(
+        "",
+        r#"<draw:circle svg:cx="6cm" svg:cy="4cm" svg:r="2cm"/><draw:ellipse svg:cx="10cm" svg:cy="8cm" svg:rx="3cm" svg:ry="1cm"/>"#,
+    ));
+    for (shape, xywh) in deck.slides[0]
+        .shapes
+        .iter()
+        .zip([[4, 2, 4, 4], [7, 7, 6, 2]])
+    {
+        let x = shape.xfrm.unwrap();
+        assert_eq!([x.x, x.y, x.cx, x.cy], xywh.map(|cm| cm * 360000));
+    }
+}
+
+#[test]
 fn named_odp_shapes_report_their_missing_names_on_the_legacy_slide_route() {
     let page = BOX.replace(
         "<draw:custom-shape ",

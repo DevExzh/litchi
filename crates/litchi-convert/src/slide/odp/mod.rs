@@ -44,6 +44,28 @@ fn length(v: Option<&str>) -> Option<i64> {
 
 fn transform(n: Node<'_, '_>) -> Option<Xfrm> {
     let coord = |s| length(n.attribute((SVGNS, s)));
+    if matches!(n.tag_name().name(), "circle" | "ellipse")
+        && ["r", "rx", "ry", "cx", "cy"]
+            .iter()
+            .any(|k| n.attribute((SVGNS, *k)).is_some())
+    {
+        let (rx, ry) = if n.tag_name().name() == "circle" {
+            let r = coord("r")?;
+            (r, r)
+        } else {
+            (coord("rx")?, coord("ry")?)
+        };
+        if rx < 0 || ry < 0 {
+            return None;
+        }
+        return Some(Xfrm {
+            x: coord("cx")?.checked_sub(rx)?,
+            y: coord("cy")?.checked_sub(ry)?,
+            cx: rx.checked_mul(2)?,
+            cy: ry.checked_mul(2)?,
+            ..Default::default()
+        });
+    }
     let (x, y, w, h) = (coord("x"), coord("y"), coord("width"), coord("height"));
     if [x, y, w, h].iter().all(Option::is_none) {
         return None;
