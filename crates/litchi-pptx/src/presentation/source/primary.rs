@@ -196,6 +196,7 @@ impl Package {
         let owner = SourceBackedPresentationEditor {
             admission: Arc::default(),
             text_boxes: Arc::default(),
+            single_text: Arc::default(),
             signature_infrastructure: OnceLock::new(),
             package: inner.package.clone(),
             _presentation: root,
@@ -701,7 +702,14 @@ impl Package {
                 snapshot.max_output_bytes,
             ));
         }
-        crate::source_limits::validate_xml_limits(snapshot.xml.as_bytes(), self.owner.limits)?;
+        let admitted = snapshot.context.is_none()
+            && snapshot.xml.unmanaged_bytes().is_some_and(|xml| {
+                self.owner.text_boxes.admitted_xml(&xml)
+                    || self.owner.single_text.admitted_xml(&xml)
+            });
+        if !admitted {
+            crate::source_limits::validate_xml_limits(snapshot.xml.as_bytes(), self.owner.limits)?;
+        }
         let original = self.owner.slide_snapshot(snapshot.position)?;
         let changed = !snapshot.same_source(&original);
         if changed && self.owner.has_signature_infrastructure() {
@@ -1775,7 +1783,13 @@ impl Edit {
             self.local_after_budget(&target_key, before_len, self.shape_removals)?
         };
         let mut edit = snapshot.edit_checked_with_max_patch_bytes(output_limit)?;
-        let shape_id = edit.add_text_shape(&self.working.owner.text_boxes, preset, text, bounds)?;
+        let shape_id = edit.add_text_shape(
+            &self.working.owner.text_boxes,
+            self.working.owner.limits,
+            preset,
+            text,
+            bounds,
+        )?;
         let after = edit.commit_checked()?.snapshot;
         if after.xml.as_bytes().len() > output_limit {
             return Err(limit(
@@ -2475,6 +2489,9 @@ impl Edit {
         // final exact envelope admission.
         let reservation = reserve(&self.working, &snapshot)?;
         let mut edit = snapshot.edit_checked_with_max_patch_bytes(output_limit)?;
+        if snapshot.context.is_none() {
+            edit.single_text = Some(Arc::clone(&self.working.owner.single_text));
+        }
         let changed = stage(&mut edit)?;
         if changed == 0 {
             self.working.check()?;

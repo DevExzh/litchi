@@ -1282,6 +1282,7 @@ pub(crate) struct SourceBackedPresentationEditor {
     // A weak payload key lets the OPC cache evict the last edited slide.
     admission: Arc<Mutex<Option<SlideAdmission>>>,
     text_boxes: Arc<crate::opened::TextBoxCache>,
+    single_text: Arc<crate::opened::SingleTextCache>,
     signature_infrastructure: OnceLock<bool>,
     pub(super) package: SourceBackedPackage,
     // Retain the catalog validated at open so each selected slide does not
@@ -1331,6 +1332,7 @@ pub(crate) struct SourceBackedSlideSnapshot {
 
 /// An isolated focused edit of one exact-source slide snapshot.
 pub(crate) struct SourceBackedSlideEdit {
+    single_text: Option<Arc<crate::opened::SingleTextCache>>,
     source: SourceBackedSlideSnapshot,
     working: SourcePayload,
     operation_used: bool,
@@ -1717,6 +1719,7 @@ impl SourceBackedPresentation {
         Ok(SourceBackedPresentationEditor {
             admission: Arc::default(),
             text_boxes: Arc::default(),
+            single_text: Arc::default(),
             signature_infrastructure: OnceLock::new(),
             package,
             _presentation: presentation,
@@ -2112,6 +2115,7 @@ impl SourceBackedPresentationEditor {
         Ok(Self {
             admission: Arc::default(),
             text_boxes: Arc::default(),
+            single_text: Arc::default(),
             signature_infrastructure: OnceLock::new(),
             package,
             _presentation: catalog.presentation,
@@ -2792,6 +2796,7 @@ impl SourceBackedSlideSnapshot {
     #[must_use]
     pub(crate) fn edit(&self) -> SourceBackedSlideEdit {
         SourceBackedSlideEdit {
+            single_text: None,
             source: self.clone(),
             working: self.xml.clone(),
             operation_used: false,
@@ -3117,6 +3122,11 @@ impl SourceBackedSlideEdit {
                 "source-backed slide edits support one atomic shape text operation",
             ));
         }
+        if let [replacement] = replacements
+            && let Some(changed) = self.set_single_text(*replacement)?
+        {
+            return Ok(changed);
+        }
         let (xml, changed) = crate::opened::stage_shape_texts_with_limits(
             self.working.as_bytes(),
             replacements,
@@ -3181,6 +3191,12 @@ impl SourceBackedSlideEdit {
             admission,
             self.source.max_output_bytes,
         )?;
+        if let [chunk] = chunks
+            && let [replacement] = **chunk
+            && let Some(changed) = self.set_single_text(replacement)?
+        {
+            return Ok(changed);
+        }
         let (xml, changed) = crate::opened::stage_shape_text_chunks_admitted_with_limits(
             self.working.as_bytes(),
             chunks,
@@ -3199,6 +3215,31 @@ impl SourceBackedSlideEdit {
         }
         self.operation_used = true;
         Ok(changed)
+    }
+
+    fn set_single_text(
+        &mut self,
+        replacement: crate::opened::ShapeTextReplacement<'_>,
+    ) -> Result<Option<usize>> {
+        let Some(cache) = &self.single_text else {
+            return Ok(None);
+        };
+        let Some(bytes) = self.working.unmanaged_bytes() else {
+            return Ok(None);
+        };
+        let (candidate, changed) = cache.replace(
+            &bytes,
+            replacement,
+            crate::opened::Limits::default().max_text_bytes(),
+            self.source.max_output_bytes,
+            crate::open_options::selected(self.source.semantic_limits.as_ref()).shape(),
+        )?;
+        self.check_execution()?;
+        if let Some(bytes) = candidate {
+            self.working = SourcePayload::Edited(bytes);
+        }
+        self.operation_used = true;
+        Ok(Some(changed))
     }
 
     /// Atomically update text and bounds on selected shapes of this slide.
@@ -3439,6 +3480,7 @@ impl SourceBackedSlideEdit {
     pub(crate) fn add_text_shape(
         &mut self,
         cache: &crate::opened::TextBoxCache,
+        physical: SourceLimits,
         preset: Option<litchi_drawingml::geom::Preset>,
         text: impl AsRef<str>,
         bounds: (i64, i64, i64, i64),
@@ -3474,6 +3516,7 @@ impl SourceBackedSlideEdit {
             bounds,
             self.source.max_output_bytes,
             crate::open_options::selected(self.source.semantic_limits.as_ref()).shape(),
+            physical,
         )?;
         self.check_execution()?;
         self.working = match reservation {

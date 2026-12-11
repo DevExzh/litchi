@@ -116,6 +116,7 @@ pub(crate) fn stage_shape_text_chunks_admitted_with_limits<'a>(
         MAX_SELECTIONS,
         max_output_bytes,
         shape_limits,
+        None,
     )
 }
 

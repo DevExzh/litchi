@@ -468,6 +468,7 @@ fn parse_document(xml: &[u8], limits: Limits) -> Result<Node> {
 
 #[derive(Clone, Copy)]
 pub(crate) struct XmlUsage {
+    pub(crate) events: usize,
     pub(crate) nodes: usize,
     pub(crate) strings: usize,
 }
@@ -504,6 +505,7 @@ fn read_document<const TREE: bool>(xml: &[u8], limits: Limits) -> Result<(Node, 
     reader.config_mut().trim_text(false);
     let mut stack: Vec<Node> = Vec::new();
     let mut root = None;
+    let mut events = 0usize;
     let mut nodes = 0usize;
     let mut strings = 0usize;
     let base_namespace_context = Arc::new(NamespaceContext::default());
@@ -610,13 +612,18 @@ fn read_document<const TREE: bool>(xml: &[u8], limits: Limits) -> Result<(Node, 
             Event::Decl(_) | Event::Comment(_) => {},
             Event::Eof => break,
         }
+        events += 1;
     }
     if !stack.is_empty() {
         return Err(invalid("unterminated slide XML"));
     }
     Ok((
         root.ok_or_else(|| invalid("missing slide root"))?,
-        XmlUsage { nodes, strings },
+        XmlUsage {
+            events,
+            nodes,
+            strings,
+        },
     ))
 }
 

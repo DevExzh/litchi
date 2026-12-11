@@ -1,7 +1,9 @@
 //! Namespace-aware, range-preserving XML edits for the transaction root.
 
 mod empty_slides;
+mod single_text;
 use super::text_format::paragraphs;
+pub(crate) use single_text::SingleTextCache;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
@@ -10,6 +12,7 @@ use litchi_core::xml::ReaderOrigin;
 use litchi_ooxml_common::xml::{DRAWINGML_NAMESPACE, STRICT_DRAWINGML_NAMESPACE};
 use quick_xml::Reader;
 use quick_xml::encoding::Decoder;
+
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, NamespaceResolver, ResolveResult};
 use quick_xml::reader::NsReader;
@@ -1340,6 +1343,7 @@ pub(crate) fn rewrite_shape_text_with_limits(
         max_text_bytes,
         shape_limits.output_bytes(),
         refusals,
+        None,
     )?
     .ok_or_else(|| invalid("opened-presentation shape text rewrite disappeared"))
 }
@@ -1710,6 +1714,7 @@ pub(crate) fn stage_shape_texts_with_limits(
         super::MAX_SHAPE_TEXT_REPLACEMENTS,
         max_text_bytes,
         shape_limits,
+        None,
     )
 }
 
@@ -1721,6 +1726,7 @@ pub(super) fn stage_shape_texts_admitted_with_limits(
     selection_limit: usize,
     aggregate_text_limit: usize,
     shape_limits: crate::shape::Limits,
+    slot: Option<&mut Option<single_text::Slot>>,
 ) -> Result<(Option<Vec<u8>>, usize)> {
     if replacements.is_empty() {
         return Ok((None, 0));
@@ -1745,7 +1751,7 @@ pub(super) fn stage_shape_texts_admitted_with_limits(
         });
     }
 
-    let scene = crate::shape::Scene::read(xml, shape_limits)?;
+    let (scene, text_usage) = crate::shape::Scene::read_with_text_usage(xml, shape_limits)?;
     if replacements.len() > scene.len() {
         return Err(Error::Limit {
             kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::TextReplacements),
@@ -1812,12 +1818,14 @@ pub(super) fn stage_shape_texts_admitted_with_limits(
         }
     }
     let changed = edits.iter().filter(|edit| edit.changed).count();
+    let mut range = None;
     let staged = rewrite_shape_texts(
         xml,
         &edits,
         max_text_bytes,
         max_output_bytes,
         TextRefusals::SHAPE,
+        slot.is_some().then_some(&mut range),
     )?;
     let Some(candidate) = staged.as_deref() else {
         return Ok((None, 0));
@@ -1835,6 +1843,9 @@ pub(super) fn stage_shape_texts_admitted_with_limits(
             ));
         }
     }
+    if let (Some(slot), Some(range), [edit]) = (slot, range, edits.as_slice()) {
+        *slot = single_text::Slot::audited(edit.index, range, &scene, text_usage, edit.text);
+    }
     Ok((staged, changed))
 }
 
@@ -1844,6 +1855,7 @@ fn rewrite_shape_texts(
     max_text_bytes: usize,
     max_output_bytes: usize,
     refusals: TextRefusals,
+    mut single_slot: Option<&mut Option<Range<usize>>>,
 ) -> Result<Option<Vec<u8>>> {
     for edit in edits {
         if edit.text.len() > max_text_bytes {
@@ -1900,6 +1912,11 @@ fn rewrite_shape_texts(
             && !layout.slots.is_empty()
             && !edit.text.contains(['\n', '\u{b}'])
         {
+            if let (Some(found), [slot]) = (single_slot.take(), layout.slots.as_slice())
+                && slot.empty_name.is_none()
+            {
+                *found = Some(slot.span.clone());
+            }
             let escaped = escape_character_data(edit.text, max_output_bytes)?;
             for (i, slot) in layout.slots.iter().enumerate() {
                 output.append(text_span_bytes(xml, cursor..slot.span.start)?)?;

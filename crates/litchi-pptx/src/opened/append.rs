@@ -18,6 +18,7 @@ struct Index {
     shapes: usize,
     direct_auto_shapes: usize,
     clean: bool,
+    physical_ok: bool,
     text_usage: usize,
 }
 
@@ -37,6 +38,11 @@ impl TextBoxCache {
             .find_map(|(bytes, index)| bytes.ptr_eq(key).then_some(*index))
     }
 
+    pub(crate) fn admitted_xml(&self, key: &Arc<Vec<u8>>) -> bool {
+        self.get(&Arc::downgrade(key))
+            .is_some_and(|index| index.physical_ok)
+    }
+
     pub(crate) fn counts(&self, key: &Arc<Vec<u8>>) -> Option<(usize, usize)> {
         let index = self.get(&Arc::downgrade(key))?;
         index
@@ -53,6 +59,7 @@ impl TextBoxCache {
         bounds: (i64, i64, i64, i64),
         output_limit: usize,
         limits: Limits,
+        physical: litchi_opc::SourceLimits,
     ) -> Result<(Arc<Vec<u8>>, u32)> {
         super::text_box_output_bound(xml.len(), text.len(), output_limit)?;
         let key = key.as_ref().map(Arc::downgrade);
@@ -88,6 +95,7 @@ impl TextBoxCache {
                             .filter(|shape| matches!(shape, crate::shape::Shape::Auto(_)))
                             .count(),
                         clean: scene.tolerance_report().is_clean(),
+                        physical_ok: true,
                         text_usage,
                     },
                     incremental,
@@ -112,7 +120,7 @@ impl TextBoxCache {
                 maximum: output_limit,
             })?;
         let after = if incremental {
-            index.advance(&fragment, output_len, limits)?
+            index.advance(&fragment, output_len, limits, physical)
         } else {
             None
         };
@@ -138,7 +146,13 @@ impl TextBoxCache {
 }
 
 impl Index {
-    fn advance(self, fragment: &str, output_len: usize, limits: Limits) -> Result<Option<Self>> {
+    fn advance(
+        self,
+        fragment: &str,
+        output_len: usize,
+        limits: Limits,
+        physical: litchi_opc::SourceLimits,
+    ) -> Option<Self> {
         // Scope-changing MCE input, ID exhaustion and tight limits return to
         // full readback, which retains the established errors and their order.
         if litchi_ooxml_common::mce::mentions_namespace(fragment.as_bytes())
@@ -150,10 +164,10 @@ impl Index {
             || self.shapes >= limits.shapes()
             || self.next_id == u32::MAX
         {
-            return Ok(None);
+            return None;
         }
         let Ok(added) = media_parts::fragment_usage(fragment.as_bytes()) else {
-            return Ok(None);
+            return None;
         };
         let nodes = self.media.nodes.saturating_add(added.nodes);
         let strings = self.media.strings.saturating_add(added.strings);
@@ -164,7 +178,7 @@ impl Index {
                 .min(super::xml::MAX_XML_NODES)
             || strings > media_parts::MAX_STRING_BYTES
         {
-            return Ok(None);
+            return None;
         }
 
         // Each generated fragment declares both namespaces locally. Its
@@ -175,27 +189,39 @@ impl Index {
         );
         let Ok((scene, added_text)) = Scene::read_with_text_usage(witness.as_bytes(), limits)
         else {
-            return Ok(None);
+            return None;
         };
         if scene.len() != 1
             || scene.iter().next().and_then(crate::shape::Shape::id) != Some(self.next_id)
         {
-            return Ok(None);
+            return None;
         }
         let text_usage = self.text_usage.saturating_add(added_text);
         if text_usage > limits.retained_text_bytes() {
-            return Ok(None);
+            return None;
         }
-        Ok(Some(Self {
+        let events = self.media.events.saturating_add(added.events);
+        // Without MCE the media reader counted the raw XML events. The only
+        // new subtree starts at depth four. Each of its attribute values fits
+        // in the fragment. Fall back to the full physical scan on tight bounds.
+        let physical_ok = events <= physical.max_events()
+            && added.nodes.saturating_add(3) <= physical.max_depth()
+            && fragment.len() <= physical.max_xml_attribute_bytes();
+        Some(Self {
             offset: self.offset + fragment.len(),
             next_id: self.next_id + 1,
-            media: XmlUsage { nodes, strings },
+            media: XmlUsage {
+                events,
+                nodes,
+                strings,
+            },
+            physical_ok,
             shapes: self.shapes + 1,
             direct_auto_shapes: self.direct_auto_shapes + 1,
             clean: self.clean && scene.tolerance_report().is_clean(),
             text_usage,
             ..self
-        }))
+        })
     }
 }
 
@@ -216,8 +242,18 @@ mod tests {
             .iter()
             .enumerate()
         {
-            let append =
-                |key| cache.append(&source, key, None, text, (0, 0, 9, 8), 1 << 20, limits);
+            let append = |key| {
+                cache.append(
+                    &source,
+                    key,
+                    None,
+                    text,
+                    (0, 0, 9, 8),
+                    1 << 20,
+                    limits,
+                    litchi_opc::SourceLimits::default(),
+                )
+            };
             let full = append(None);
             let indexed = append(Some(Arc::clone(&source)));
             if i == 3 {
