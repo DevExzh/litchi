@@ -1028,10 +1028,17 @@ fn pptx_text_format_set(element: &str, property: &str) -> bool {
         },
         "run" if character || property == "baseline" => true,
         "paragraph" if paragraph || property == "lang" => true,
-        "tc" if matches!(
-            property,
-            "direction" | "lineSpacing" | "spaceBefore" | "spaceAfter"
-        ) =>
+        "tc" if (property.starts_with("border.")
+            && !matches!(property, "border.tr2bl" | "border.tl2br"))
+            || matches!(
+                property,
+                "baseline"
+                    | "textDirection"
+                    | "direction"
+                    | "lineSpacing"
+                    | "spaceBefore"
+                    | "spaceAfter"
+            ) =>
         {
             true
         },
@@ -1040,7 +1047,21 @@ fn pptx_text_format_set(element: &str, property: &str) -> bool {
         "connector" if frame || transform || outline || property == "color" => true,
         // PowerPoint derives a table's size from its grid, so only its
         // position is writable through the frame.
-        "table" if matches!(property, "style" | "x" | "y") => true,
+        "table"
+            if matches!(
+                property,
+                "style"
+                    | "x"
+                    | "y"
+                    | "alt"
+                    | "colWidths"
+                    | "rowHeight"
+                    | "border.horizontal"
+                    | "border.vertical"
+            ) =>
+        {
+            true
+        },
         "picture"
             if transform
                 || matches!(
@@ -1188,24 +1209,29 @@ fn pptx_write_only(element: &str, property: &str) -> bool {
             "text" | "bold" | "italic" | "color" | "font" | "underline" | "strike"
         ),
         "run" => matches!(property, "text" | "font"),
-        "tc" => !matches!(
-            property,
-            "fill"
-                | "valign"
-                | "padding.left"
-                | "padding.right"
-                | "padding.top"
-                | "padding.bottom"
-                | "rowspan"
-                | "colspan"
-                | "hmerge"
-                | "wrap"
-                | "direction"
-                | "lineSpacing"
-                | "spaceBefore"
-                | "spaceAfter"
-                | "vmerge"
-        ),
+        "tc" => {
+            !property.starts_with("border.")
+                && !matches!(
+                    property,
+                    "fill"
+                        | "baseline"
+                        | "textDirection"
+                        | "valign"
+                        | "padding.left"
+                        | "padding.right"
+                        | "padding.top"
+                        | "padding.bottom"
+                        | "rowspan"
+                        | "colspan"
+                        | "hmerge"
+                        | "wrap"
+                        | "direction"
+                        | "lineSpacing"
+                        | "spaceBefore"
+                        | "spaceAfter"
+                        | "vmerge"
+                )
+        },
         "slide" => matches!(property, "notes" | "title" | "text"),
         "picture" => property == "src",
         "tr" => property != "height" && pptx_row_add(property),

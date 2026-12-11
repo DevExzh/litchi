@@ -152,7 +152,11 @@ fn line_rank(local: &[u8]) -> u8 {
     }
 }
 
-fn rewrite_line(element: &[u8], format: &DrawingFormat, strict: bool) -> Result<Vec<u8>> {
+pub(super) fn rewrite_line(
+    element: &[u8],
+    format: &DrawingFormat,
+    strict: bool,
+) -> Result<Vec<u8>> {
     let node = root(element)?;
     let kids = children(element, &node)?;
     let prefix = node.prefix(element);

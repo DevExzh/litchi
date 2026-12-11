@@ -2372,18 +2372,52 @@
           "set": false,
           "get": true
         },
+        "alt": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "colWidths": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "rowHeight": {
+          "type": "length",
+          "unit": "emu",
+          "constraint": {
+            "minEmu": 1,
+            "maxEmu": 27273042316900
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "border.horizontal": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "border.vertical": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "data": {
           "type": "string",
           "add": true,
           "set": false,
           "get": false
-        }
-      },
-      "propertyGaps": {
-        "colWidths": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "the table node does not list its grid widths; read /slide[N]/table[N]/col[N]"
         }
       },
       "predicates": {
@@ -2594,6 +2628,11 @@
       "properties": {
         "fill": {
           "type": "color",
+          "aliases": [
+            "background",
+            "shd",
+            "shading"
+          ],
           "colorContext": "drawing",
           "clearable": true,
           "add": false,
@@ -2656,6 +2695,9 @@
         },
         "padding.bottom": {
           "type": "length",
+          "aliases": [
+            "margin.bottom"
+          ],
           "unit": "emu",
           "constraint": {
             "minEmu": 0,
@@ -2738,6 +2780,85 @@
           "set": true,
           "get": true
         },
+        "border.all": {
+          "type": "string",
+          "aliases": [
+            "border"
+          ],
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "border.left": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "border.right": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "border.top": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "border.bottom": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "border.tl2br": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "border.tr2bl": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "textDirection": {
+          "type": "enum",
+          "values": [
+            "horizontal",
+            "vertical90",
+            "vertical270",
+            "eaVert",
+            "stacked",
+            "mongolianVert",
+            "wordArtVertRtl"
+          ],
+          "valueAliases": {
+            "horz": "horizontal",
+            "vert": "vertical90",
+            "vert270": "vertical270",
+            "wordartvert": "stacked"
+          },
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "baseline": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "text": {
           "type": "string",
           "add": false,
@@ -2746,6 +2867,9 @@
         },
         "bold": {
           "type": "bool",
+          "aliases": [
+            "font.bold"
+          ],
           "clearable": true,
           "add": false,
           "set": true,
@@ -2753,6 +2877,9 @@
         },
         "italic": {
           "type": "bool",
+          "aliases": [
+            "font.italic"
+          ],
           "clearable": true,
           "add": false,
           "set": true,
@@ -2760,6 +2887,10 @@
         },
         "size": {
           "type": "font-size",
+          "aliases": [
+            "font.size",
+            "fontsize"
+          ],
           "unit": "pt",
           "clearable": true,
           "add": false,
@@ -2768,6 +2899,9 @@
         },
         "color": {
           "type": "color",
+          "aliases": [
+            "font.color"
+          ],
           "colorContext": "drawing",
           "clearable": true,
           "add": false,
@@ -2776,6 +2910,10 @@
         },
         "font": {
           "type": "string",
+          "aliases": [
+            "font.name",
+            "font.latin"
+          ],
           "constraint": {
             "notEmpty": true
           },
@@ -2786,6 +2924,10 @@
         },
         "align": {
           "type": "enum",
+          "aliases": [
+            "alignment",
+            "halign"
+          ],
           "values": [
             "left",
             "center",
@@ -2809,6 +2951,9 @@
         },
         "underline": {
           "type": "enum",
+          "aliases": [
+            "font.underline"
+          ],
           "values": [
             "single",
             "double",
@@ -2842,6 +2987,10 @@
         },
         "strike": {
           "type": "enum",
+          "aliases": [
+            "strikethrough",
+            "font.strike"
+          ],
           "values": [
             "single",
             "double",
@@ -2859,6 +3008,9 @@
         },
         "padding": {
           "type": "length",
+          "aliases": [
+            "margin"
+          ],
           "unit": "emu",
           "constraint": {
             "minEmu": 0,
@@ -7044,6 +7196,24 @@
       "code": "unsupported_capability",
       "followUp": "PPTX OLE frame editing across Choice and Fallback",
       "reason": "OLE name, alt, x, y, width and height are read-only on slides whose drawing tree selects a markup-compatibility branch"
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
+      "element": "table",
+      "context": "merged-table-dividers",
+      "code": "unsupported_type",
+      "followUp": "PPTX merged cell formatting",
+      "reason": "A table-wide interior border requires unmerged cells on both sides of each divider."
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
+      "element": "tc",
+      "context": "merged-cell-formatting",
+      "code": "unsupported_type",
+      "followUp": "PPTX merged cell formatting",
+      "reason": "Covered cells have no independently rendered content. Cell borders on a spanning cell require a merge-aware edge edit."
     },
     {
       "subject": "operation",

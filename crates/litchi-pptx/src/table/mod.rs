@@ -1,5 +1,8 @@
 //! Typed table capabilities.
 
+mod border;
+pub use border::{CellBorder, CellEdge};
+
 /// Lexical table-column edits.
 pub(crate) mod columns;
 /// Borrowed tables embedded in slide graphic frames.

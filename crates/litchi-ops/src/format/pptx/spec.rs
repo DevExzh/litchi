@@ -792,6 +792,11 @@ props! {
         Width = "width": ValueType::Length(LOSSY_EXTENT),
         Height = "height": ValueType::Length(LOSSY_EXTENT),
         Zorder = "zorder": ValueType::Int,
+        Alt = "alt": ValueType::Text,
+        ColWidths = "colWidths": ValueType::Text,
+        RowHeight = "rowHeight": POSITION,
+        HorizontalBorder = "border.horizontal": ValueType::Text,
+        VerticalBorder = "border.vertical": ValueType::Text,
     }
 }
 
@@ -888,6 +893,15 @@ props! {
         LineSpacing = "lineSpacing": ValueType::Text,
         SpaceBefore = "spaceBefore": ValueType::Length(SPACING),
         SpaceAfter = "spaceAfter": ValueType::Length(SPACING),
+        BorderAll = "border.all": ValueType::Text,
+        BorderLeft = "border.left": ValueType::Text,
+        BorderRight = "border.right": ValueType::Text,
+        BorderTop = "border.top": ValueType::Text,
+        BorderBottom = "border.bottom": ValueType::Text,
+        BorderDown = "border.tl2br": ValueType::Text,
+        BorderUp = "border.tr2bl": ValueType::Text,
+        TextDirection = "textDirection": ValueType::Token(&TEXT_DIRECTION),
+        Baseline = "baseline": ValueType::Text,
     }
 }
 
@@ -1730,12 +1744,6 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
         ),
         property_gap("shape", "opacity", "not supported yet", SHAPE_FILL),
         property_gap(
-            "table",
-            "colWidths",
-            "not supported yet",
-            "the table node does not list its grid widths; read /slide[N]/table[N]/col[N]",
-        ),
-        property_gap(
             "picture",
             "mediaType",
             "not supported yet",
@@ -1844,6 +1852,7 @@ pub(super) enum TextSetter {
     Valign,
     /// One table cell inset.
     Margin(litchi_pptx::opened::CellMargin),
+    Border(Option<litchi_pptx::table::CellEdge>),
     /// Every table cell inset at once (`padding`).
     Padding,
 }
@@ -2171,6 +2180,26 @@ const fn cell_write_entries() -> [crate::registry::Entry<TextSetter>; CELL_WRITE
         CELL_PROPS[CellKey::SpaceAfter as usize],
         TextSetter::SpaceAfter,
     );
+    use litchi_pptx::table::CellEdge;
+    let borders = [
+        None,
+        Some(CellEdge::Left),
+        Some(CellEdge::Right),
+        Some(CellEdge::Top),
+        Some(CellEdge::Bottom),
+    ];
+    let mut edge = 0;
+    while edge < borders.len() {
+        let i = CellKey::BorderAll as usize + edge;
+        entries[i] = text_entry(CELL_PROPS[i], TextSetter::Border(borders[edge]));
+        edge += 1;
+    }
+    entries[CellKey::TextDirection as usize] = text_entry(
+        CELL_PROPS[CellKey::TextDirection as usize],
+        TextSetter::BodyDirection,
+    );
+    entries[CellKey::Baseline as usize] =
+        text_entry(CELL_PROPS[CellKey::Baseline as usize], TextSetter::Baseline);
     let base = CELL_PROPS.len();
     entries[base] = text_entry(write_only("text", ValueType::Text), TextSetter::Text);
     entries[base + 1] = text_entry(write_only("bold", ValueType::Bool), TextSetter::Bold);
@@ -2195,13 +2224,14 @@ const fn cell_write_entries() -> [crate::registry::Entry<TextSetter>; CELL_WRITE
 }
 /// OfficeCLI's table-cell aliases of writable properties
 /// (`table-cell.json`).
-const CELL_WRITE_ALIASES: [crate::registry::Alias; 17] = {
+const CELL_WRITE_ALIASES: [crate::registry::Alias; 18] = {
     use crate::registry::Alias;
     const BASE: usize = CELL_PROPS.len();
     const fn alias(name: &'static str, entry: usize) -> Alias {
         Alias { name, entry }
     }
     [
+        alias("border", CellKey::BorderAll as usize),
         alias("background", CellKey::Fill as usize),
         alias("shd", CellKey::Fill as usize),
         alias("shading", CellKey::Fill as usize),
@@ -2221,7 +2251,7 @@ const CELL_WRITE_ALIASES: [crate::registry::Alias; 17] = {
         alias("margin", BASE + 9),
     ]
 };
-pub(super) const CELL_WRITE_TABLE: crate::registry::Table<TextSetter, CELL_WRITE_COUNT, 17> =
+pub(super) const CELL_WRITE_TABLE: crate::registry::Table<TextSetter, CELL_WRITE_COUNT, 18> =
     crate::registry::Table::new(cell_write_entries(), CELL_WRITE_ALIASES);
 pub(crate) const CELL_CAPABILITY_PROPS: &[PropSpec] = &CELL_WRITE_TABLE.readable();
 const SHAPE_WRITE_COUNT: usize = SHAPE_PROPS.len() + 1;
@@ -2447,6 +2477,8 @@ pub(crate) const SHAPE_PROP_ALIASES: &[crate::registry::PropAlias] =
     &SHAPE_WRITE_TABLE.prop_aliases();
 pub(crate) const PARAGRAPH_PROP_ALIASES: &[crate::registry::PropAlias] =
     &PARAGRAPH_WRITE_TABLE.prop_aliases();
+pub(crate) const CELL_PROP_ALIASES: &[crate::registry::PropAlias] =
+    &CELL_WRITE_TABLE.prop_aliases();
 pub(crate) const RUN_PROP_ALIASES: &[crate::registry::PropAlias] = &RUN_WRITE_TABLE.prop_aliases();
 
 /// The placeholder's capability rows: the shape's, with `add` only for the
@@ -3403,6 +3435,10 @@ pub(crate) const LAYOUT_CAPABILITY_PROPS: &[PropSpec] = &LAYOUT_WRITE_TABLE.read
 /// table` keys Litchi authors: `rows`, `cols`, `data`, `name` and the frame.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum TableSetter {
+    HorizontalBorder,
+    VerticalBorder,
+    ColWidths,
+    RowHeight,
     Name,
     Style,
     Rows,
@@ -3440,6 +3476,14 @@ const fn table_write_entries() -> [crate::registry::Entry<TableSetter>; TABLE_WR
             Some(TableSetter::Rows)
         } else if index == TableKey::Cols as usize {
             Some(TableSetter::Cols)
+        } else if index == TableKey::HorizontalBorder as usize {
+            Some(TableSetter::HorizontalBorder)
+        } else if index == TableKey::VerticalBorder as usize {
+            Some(TableSetter::VerticalBorder)
+        } else if index == TableKey::ColWidths as usize {
+            Some(TableSetter::ColWidths)
+        } else if index == TableKey::RowHeight as usize {
+            Some(TableSetter::RowHeight)
         } else if index == TableKey::X as usize {
             Some(TableSetter::X)
         } else if index == TableKey::Y as usize {
@@ -3468,15 +3512,23 @@ const fn table_write_entries() -> [crate::registry::Entry<TableSetter>; TABLE_WR
                 // are set only.
                 access: match setter {
                     TableSetter::Name | TableSetter::Style => Access::SetAndAdd(setter),
-                    TableSetter::Switch(_) => Access::Set(setter),
+                    TableSetter::HorizontalBorder
+                    | TableSetter::VerticalBorder
+                    | TableSetter::Switch(_)
+                    | TableSetter::RowHeight
+                    | TableSetter::ColWidths => Access::Set(setter),
                     _ => Access::Add(setter),
                 },
                 constraint: match setter {
                     TableSetter::Rows | TableSetter::Cols => Constraint::Int { min: 1, max: 5_000 },
-                    TableSetter::Name => Constraint::NotEmpty,
+                    TableSetter::Name | TableSetter::ColWidths => Constraint::NotEmpty,
+                    TableSetter::RowHeight => bounds_constraint("height", 1),
                     _ => bounds_constraint(spec.name, 1),
                 },
-                clear: false,
+                clear: matches!(
+                    setter,
+                    TableSetter::HorizontalBorder | TableSetter::VerticalBorder
+                ),
             },
             None => Entry::read(spec),
         };

@@ -64,6 +64,36 @@ impl Edit {
         )
     }
 
+    /// Resize all table grid columns in one edit, updating the frame width.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the widths do not match the grid, any width or
+    /// their sum is out of range, or the table cannot be edited.
+    pub fn set_table_column_widths<'s, 'k>(
+        &mut self,
+        slide: impl Into<crate::slide::Selector<'s>>,
+        shape: impl Into<crate::shape::Key<'k>>,
+        widths: &[i64],
+    ) -> Result<bool> {
+        self.change_table_columns(slide.into(), shape.into(), Change::Widths(widths))
+    }
+
+    /// Set one uniform height for every table row and update the frame height.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a nonpositive height, a total above the DrawingML
+    /// extent limit, or a table that cannot be edited.
+    pub fn set_table_row_heights<'s, 'k>(
+        &mut self,
+        slide: impl Into<crate::slide::Selector<'s>>,
+        shape: impl Into<crate::shape::Key<'k>>,
+        height: i64,
+    ) -> Result<bool> {
+        self.change_table_columns(slide.into(), shape.into(), Change::UniformRowHeight(height))
+    }
+
     /// Insert a column before a zero-based position (the column count
     /// appends) of a table frame, with a width in EMU (`None`: the average
     /// of the existing columns) and seed text for its new cells.
@@ -396,6 +426,8 @@ impl Edit {
             Change::Insert { .. } => count.checked_add(1),
             Change::Remove { .. } => count.checked_sub(1),
             Change::Width { .. }
+            | Change::Widths(_)
+            | Change::UniformRowHeight(_)
             | Change::InsertRow { .. }
             | Change::RemoveRow { .. }
             | Change::RowHeight { .. } => Some(count),
@@ -407,6 +439,8 @@ impl Edit {
                 expected_cells.remove(row);
             },
             Change::Width { .. }
+            | Change::Widths(_)
+            | Change::UniformRowHeight(_)
             | Change::Insert { .. }
             | Change::Remove { .. }
             | Change::RowHeight { .. } => {},

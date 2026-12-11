@@ -115,6 +115,34 @@ pub(crate) fn cell_value(
         properties.margins[index].map(|emu| Value::Length(crate::value::Length::from_emu(emu)))
     };
     match key {
+        CellKey::TextDirection => {
+            let direction = properties.direction?;
+            Some(Value::Token(match direction {
+                litchi_drawingml::text::Direction::Horizontal => "horizontal",
+                litchi_drawingml::text::Direction::Vertical => "vertical90",
+                litchi_drawingml::text::Direction::Vertical270 => "vertical270",
+                litchi_drawingml::text::Direction::WordArtVertical => "stacked",
+                _ => direction.token(),
+            }))
+        },
+        CellKey::BorderAll => {
+            let first = properties.borders[0]?;
+            properties.borders[..4]
+                .iter()
+                .all(|b| *b == Some(first))
+                .then_some(())?;
+            super::borders::display(first).map(|s| Value::Text(Cow::Owned(s)))
+        },
+        CellKey::BorderLeft
+        | CellKey::BorderRight
+        | CellKey::BorderTop
+        | CellKey::BorderBottom
+        | CellKey::BorderDown
+        | CellKey::BorderUp => super::borders::display(
+            properties.borders[key as usize - CellKey::BorderLeft as usize]?,
+        )
+        .map(|s| Value::Text(Cow::Owned(s))),
+        CellKey::Baseline => None,
         CellKey::Colspan
         | CellKey::Rowspan
         | CellKey::Hmerge

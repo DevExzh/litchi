@@ -238,6 +238,9 @@ impl Pptx {
         drop(node);
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
         let mut name = None;
+        let mut dividers = [None; 2];
+        let mut widths = None;
+        let mut height = None;
         let mut style = None;
         let mut switches = [None::<bool>; TABLE_SWITCHES.len()];
         let mut seen = 0_u32;
@@ -256,6 +259,40 @@ impl Pptx {
             seen |= bit;
             entry.prepare(Operation::Set, value, |setter, value| {
                 match (setter, value) {
+                    (TableSetter::HorizontalBorder | TableSetter::VerticalBorder, value) => {
+                        dividers[usize::from(matches!(setter, TableSetter::VerticalBorder))] =
+                            Some(value.map(super::borders::parse).transpose()?);
+                    },
+                    (TableSetter::ColWidths, Some(Scalar::Text(value))) => {
+                        let count = value.split([',', ';']).count();
+                        bound(
+                            LimitKind::ExpandedTargets,
+                            count,
+                            limits.max_expanded_targets(),
+                        )?;
+                        bound(
+                            LimitKind::StagedBytes,
+                            count.saturating_mul(size_of::<i64>()),
+                            limits.max_staged_bytes(),
+                        )?;
+                        let widths_in_emu = value
+                            .split([',', ';'])
+                            .map(|w| {
+                                crate::value::Length::parse_in(
+                                    w.trim(),
+                                    crate::value::LengthContext::Emu,
+                                )
+                                .map(|v| v.emu())
+                                .map_err(|_| {
+                                    error(Code::InvalidValue, "expected a list of column widths")
+                                })
+                            })
+                            .collect::<Result<Vec<_>>>()?;
+                        widths = Some(widths_in_emu);
+                    },
+                    (TableSetter::RowHeight, Some(Scalar::Length(value))) => {
+                        height = Some(value.emu())
+                    },
                     (TableSetter::Style, Some(Scalar::Text(value))) => {
                         style = Some(style_id(value)?)
                     },
@@ -271,7 +308,13 @@ impl Pptx {
                 Ok(())
             })?;
         }
-        if style.is_none() && name.is_none() && switches.iter().all(Option::is_none) {
+        if style.is_none()
+            && name.is_none()
+            && dividers.iter().all(Option::is_none)
+            && widths.is_none()
+            && height.is_none()
+            && switches.iter().all(Option::is_none)
+        {
             return Err(error(Code::MissingProperty, "nothing to set"));
         }
         let slide = slide_table(&table)?;
@@ -281,6 +324,35 @@ impl Pptx {
         let mut native = base
             .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
             .map_err(super::write::native_error)?;
+        if dividers.iter().any(Option::is_some) {
+            let grid = table
+                .table_grid()?
+                .ok_or_else(|| error(Code::UnsupportedCapability, "the table has no grid"))?;
+            super::borders::set_dividers(
+                &mut native,
+                slide,
+                table.handle.position(),
+                &grid,
+                dividers,
+                limits,
+            )?;
+        }
+        if let Some(widths) = &widths {
+            native
+                .set_table_column_widths(slide, shape, widths)
+                .map_err(|e| crate::Error::from(e).with_property_wire("colWidths"))?;
+        }
+        if let Some(height) = height {
+            let rows = table.table_grid()?.map_or(0, |grid| grid.len());
+            bound(
+                LimitKind::ExpandedTargets,
+                rows,
+                limits.max_expanded_targets(),
+            )?;
+            native
+                .set_table_row_heights(slide, shape, height)
+                .map_err(|e| crate::Error::from(e).with_property_wire("rowHeight"))?;
+        }
         if let Some(name) = &name {
             native.set_shape_name(slide, shape, name)?;
         }

@@ -23,6 +23,7 @@ use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::Reader;
 use quick_xml::events::Event;
 
+use crate::table::{CellBorder, CellEdge};
 use crate::{Error, Result};
 
 #[path = "drawing_format.rs"]
@@ -219,6 +220,7 @@ pub struct TextProperties<'a> {
     fill: Option<Option<CellFill>>,
     anchor: Option<Option<Anchor>>,
     margins: [Option<Option<i64>>; 4],
+    borders: &'a [(CellEdge, Option<CellBorder>)],
     shape_fill: Option<Option<ShapeFill>>,
     geometry: Option<Preset>,
 }
@@ -320,6 +322,16 @@ impl<'a> TextProperties<'a> {
         self.fill = Some(value);
         self
     }
+    /// Assign cell borders. A missing value removes the local edge override.
+    /// Each edge may be assigned once per cell edit.
+    #[must_use]
+    pub const fn with_cell_borders(
+        mut self,
+        borders: &'a [(CellEdge, Option<CellBorder>)],
+    ) -> Self {
+        self.borders = borders;
+        self
+    }
     /// Set or remove a table cell's vertical anchor (`a:tcPr@anchor`);
     /// cells only.
     #[must_use]
@@ -409,7 +421,10 @@ impl<'a> TextProperties<'a> {
     }
     /// Whether a cell-only property (fill, anchor, insets) is assigned.
     fn has_cell_properties(&self) -> bool {
-        self.fill.is_some() || self.anchor.is_some() || self.margins.iter().any(Option::is_some)
+        self.fill.is_some()
+            || self.anchor.is_some()
+            || self.margins.iter().any(Option::is_some)
+            || !self.borders.is_empty()
     }
     fn is_empty(&self) -> bool {
         !self.has_body_properties() && !self.has_cell_properties() && !self.has_shape_properties()
@@ -682,6 +697,7 @@ fn stage_admitted_text_edits(
                     unreachable!("the table's cells were just located")
                 };
                 let current = cells.cell(element, row, column)?;
+                check_cell_target(current, !edit.properties.borders.is_empty())?;
                 let rewritten = match edit.target {
                     TextTarget::CellParagraph { paragraph, .. } => {
                         rewrite_cell_paragraph(current, paragraph.get(), &edit.properties)
@@ -963,6 +979,26 @@ fn validate(edit: &TextAssignment<'_>) -> Result<()> {
     }
     if properties.has_cell_properties() && !matches!(edit.target, TextTarget::Cell { .. }) {
         return Err(Error::Invalid("fill applies to table cells only".into()));
+    }
+    let mut seen_edges = [false; 6];
+    for &(edge, border) in properties.borders {
+        if matches!(edge, CellEdge::DownDiagonal | CellEdge::UpDiagonal) {
+            return Err(Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedProperty,
+                "set_text_properties",
+                "diagonal cell borders are read-only",
+            ));
+        }
+        if std::mem::replace(&mut seen_edges[edge as usize], true) {
+            return Err(invalid_property_value(
+                "a table cell border was assigned twice",
+            ));
+        }
+        if matches!(border, Some(CellBorder::Stroke { width, .. }) if width > 20_116_800) {
+            return Err(invalid_property_value(
+                "the cell border width exceeds the DrawingML range",
+            ));
+        }
     }
     for margin in properties.margins.into_iter().flatten().flatten() {
         if !(0..=i64::from(i32::MAX)).contains(&margin) {
@@ -2546,6 +2582,32 @@ fn rewrite_cell_paragraph(
     splices.apply(cell)
 }
 
+fn check_cell_target(cell: &[u8], borders: bool) -> Result<()> {
+    let mut reader = Reader::from_reader(cell);
+    let (Event::Start(tag) | Event::Empty(tag)) = reader
+        .read_event()
+        .map_err(|_| invalid("invalid table cell"))?
+    else {
+        return Err(invalid("missing table cell"));
+    };
+    for attr in tag.checked_attributes() {
+        let attr = attr.map_err(|_| invalid("invalid table cell attribute"))?;
+        let covered = matches!(attr.key.as_ref(), b"hMerge" | b"vMerge")
+            && matches!(attr.value.as_ref(), b"1" | b"true");
+        let spans = borders
+            && matches!(attr.key.as_ref(), b"gridSpan" | b"rowSpan")
+            && attr.value.as_ref() != b"1";
+        if covered || spans {
+            return Err(Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedTarget,
+                "set_text_properties",
+                "covered cell content and borders of merged cells cannot be edited individually",
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn rewrite_cell(cell: &[u8], properties: &TextProperties<'_>) -> Result<Vec<u8>> {
     let mut properties = *properties;
     let frame = std::mem::take(&mut properties.frame);
@@ -2578,6 +2640,40 @@ fn rewrite_cell(cell: &[u8], properties: &TextProperties<'_>) -> Result<Vec<u8>>
     }
     if properties.has_cell_properties() || frame.direction.is_some() {
         let mut changes = Vec::new();
+        let tcpr = child(cell, &kids, b"tcPr");
+        if !properties.borders.is_empty() {
+            let edges = match tcpr {
+                Some(n) => children(cell, n)?,
+                None => Vec::new(),
+            };
+            for &(edge, border) in properties.borders {
+                let bytes = if let Some(border) = border {
+                    let blank = [b"<", qualified(prefix, edge.local()).as_slice(), b"/>"].concat();
+                    let current = child(cell, &edges, edge.local().as_bytes())
+                        .map_or(blank.as_slice(), |n| &cell[n.span.clone()]);
+                    let mut line = DrawingFormat::default();
+                    match border {
+                        CellBorder::NoFill => line.line_fill = Some(ShapeFill::None),
+                        CellBorder::Stroke { width, dash, color } => {
+                            line.line_width = Some(width);
+                            line.line_fill = Some(ShapeFill::Solid(color));
+                            line.dash = Some(dash);
+                        },
+                    }
+                    Some(drawing_format::rewrite_line(
+                        current,
+                        &line,
+                        properties.strict,
+                    )?)
+                } else {
+                    None
+                };
+                changes.push(ChildChange {
+                    rank: tcpr_rank(edge.local().as_bytes()),
+                    bytes,
+                });
+            }
+        }
         if let Some(fill) = properties.fill {
             changes.push(ChildChange {
                 rank: 7,

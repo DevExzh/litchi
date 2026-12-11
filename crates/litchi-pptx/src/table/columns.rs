@@ -46,7 +46,12 @@ pub(crate) const MAX_COLUMN_WIDTH: i64 = 27_273_042_316_900;
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Change<'a> {
     /// Set the width of the column at a zero-based position.
-    Width { column: usize, width: i64 },
+    Width {
+        column: usize,
+        width: i64,
+    },
+    Widths(&'a [i64]),
+    UniformRowHeight(i64),
     /// Insert a column before a zero-based position (the column count
     /// appends), with a width (`None`: the average of the existing columns,
     /// else one inch) and seed text for every new cell.
@@ -56,7 +61,9 @@ pub(crate) enum Change<'a> {
         text: &'a str,
     },
     /// Remove the column at a zero-based position.
-    Remove { column: usize },
+    Remove {
+        column: usize,
+    },
     /// Insert a row before a zero-based position (the row count appends),
     /// with a height (`None`: the first row's, else 370,840 EMU) and seed
     /// text for its cells, by column (missing columns are empty).
@@ -66,9 +73,14 @@ pub(crate) enum Change<'a> {
         texts: &'a [&'a str],
     },
     /// Remove the row at a zero-based position.
-    RemoveRow { row: usize },
+    RemoveRow {
+        row: usize,
+    },
     /// Set the height of the row at a zero-based position.
-    RowHeight { row: usize, height: i64 },
+    RowHeight {
+        row: usize,
+        height: i64,
+    },
 }
 
 fn invalid(message: &str) -> Error {
@@ -598,6 +610,42 @@ pub(crate) fn change(
     // The row heights after the edit, when rows change.
     let mut next_heights: Option<Vec<i64>> = None;
     match change {
+        Change::Widths(requested) => {
+            if requested.len() != widths.len()
+                || requested.is_empty()
+                || requested
+                    .iter()
+                    .any(|w| !(1..=MAX_COLUMN_WIDTH).contains(w))
+                || requested.iter().map(|&w| i128::from(w)).sum::<i128>()
+                    > i128::from(MAX_COLUMN_WIDTH)
+            {
+                return Err(Error::refused(
+                    litchi_core::edit::RefusalKind::InvalidValue,
+                    "set_table_column_widths",
+                    "supply one positive width per grid column within the DrawingML frame extent",
+                ));
+            }
+            if grid.extent.is_none() {
+                return Err(Error::refused(
+                    litchi_core::edit::RefusalKind::UnsupportedTarget,
+                    "set_table_column_widths",
+                    "the table frame has no local width to update",
+                ));
+            }
+            if requested == widths {
+                return Ok(None);
+            }
+            for ((column, current), width) in grid.columns.iter().zip(&widths).zip(requested) {
+                if current != width {
+                    let range = column
+                        .1
+                        .clone()
+                        .ok_or_else(|| invalid("a grid column has no width"))?;
+                    edits.push((range, width.to_string().into_bytes()));
+                }
+            }
+            next_widths.copy_from_slice(requested);
+        },
         Change::Width { column, width } => {
             if !(0..=MAX_COLUMN_WIDTH).contains(&width) {
                 return Err(invalid("the column width is out of range"));
@@ -798,34 +846,65 @@ pub(crate) fn change(
             heights.insert(position, height);
             next_heights = Some(heights);
         },
-        Change::RowHeight { row, height } => {
+        Change::RowHeight { height, .. } | Change::UniformRowHeight(height) => {
             if !(0..=MAX_COLUMN_WIDTH).contains(&height) {
-                return Err(invalid("the row height is out of range"));
+                return Err(Error::refused(
+                    litchi_core::edit::RefusalKind::InvalidValue,
+                    "set_table_row_height",
+                    "the row height is out of range",
+                ));
             }
-            let Some(target) = grid.rows.get(row) else {
-                return Err(invalid("the row position is past the last row"));
+            let rows = if let Change::RowHeight { row, .. } = change {
+                if row >= grid.rows.len() {
+                    return Err(invalid("the row position is past the last row"));
+                }
+                row..row + 1
+            } else {
+                if grid.extent_height.is_none() {
+                    return Err(Error::refused(
+                        litchi_core::edit::RefusalKind::UnsupportedTarget,
+                        "set_table_row_heights",
+                        "the table frame has no local height to update",
+                    ));
+                }
+                if height == 0
+                    || i128::from(height) * grid.rows.len() as i128 > i128::from(MAX_COLUMN_WIDTH)
+                {
+                    return Err(Error::refused(
+                        litchi_core::edit::RefusalKind::InvalidValue,
+                        "set_table_row_heights",
+                        "the uniform row height is outside the DrawingML frame extent",
+                    ));
+                }
+                0..grid.rows.len()
             };
             let mut heights = row_heights(xml, &grid)?;
-            if heights[row] == height && target.height.is_some() {
+            for row in rows {
+                let target = &grid.rows[row];
+                if heights[row] == height && target.height.is_some() {
+                    continue;
+                }
+                match &target.height {
+                    Some(range) => edits.push((range.clone(), height.to_string().into_bytes())),
+                    None => {
+                        let tag_end = xml[target.span.start..]
+                            .iter()
+                            .position(|byte| *byte == b'>')
+                            .map(|offset| target.span.start + offset)
+                            .ok_or_else(|| invalid("a row start tag is unterminated"))?;
+                        let at = if xml[..tag_end].ends_with(b"/") {
+                            tag_end - 1
+                        } else {
+                            tag_end
+                        };
+                        edits.push((at..at, format!(" h=\"{height}\"").into_bytes()));
+                    },
+                }
+                heights[row] = height;
+            }
+            if edits.is_empty() {
                 return Ok(None);
             }
-            match &target.height {
-                Some(range) => edits.push((range.clone(), height.to_string().into_bytes())),
-                None => {
-                    let tag_end = xml[target.span.start..]
-                        .iter()
-                        .position(|byte| *byte == b'>')
-                        .map(|offset| target.span.start + offset)
-                        .ok_or_else(|| invalid("a row start tag is unterminated"))?;
-                    let at = if xml[..tag_end].ends_with(b"/") {
-                        tag_end - 1
-                    } else {
-                        tag_end
-                    };
-                    edits.push((at..at, format!(" h=\"{height}\"").into_bytes()));
-                },
-            }
-            heights[row] = height;
             next_heights = Some(heights);
         },
         Change::RemoveRow { row } => {

@@ -3809,7 +3809,7 @@ const fn pptx_create_gap(context: &'static str, reason: &'static str) -> GapSpec
 }
 
 #[cfg(feature = "pptx")]
-static PPTX_WRITE_GAPS: [GapSpec; 15] = [
+static PPTX_WRITE_GAPS: [GapSpec; 17] = [
     GapSpec {
         subject: Subject::Operation {
             verb: Verb::Get,
@@ -3928,6 +3928,26 @@ static PPTX_WRITE_GAPS: [GapSpec; 15] = [
         code: Code::UnsupportedCapability,
         follow_up: "PPTX OLE frame editing across Choice and Fallback",
         reason: "OLE name, alt, x, y, width and height are read-only on slides whose drawing tree selects a markup-compatibility branch",
+    },
+    GapSpec {
+        subject: Subject::Operation {
+            verb: Verb::Set,
+            element: ElementKind::Table,
+            context: "merged-table-dividers",
+        },
+        code: Code::UnsupportedType,
+        follow_up: "PPTX merged cell formatting",
+        reason: "A table-wide interior border requires unmerged cells on both sides of each divider.",
+    },
+    GapSpec {
+        subject: Subject::Operation {
+            verb: Verb::Set,
+            element: ElementKind::Tc,
+            context: "merged-cell-formatting",
+        },
+        code: Code::UnsupportedType,
+        follow_up: "PPTX merged cell formatting",
+        reason: "Covered cells have no independently rendered content. Cell borders on a spanning cell require a merge-aware edge edit.",
     },
     GapSpec {
         subject: Subject::Operation {

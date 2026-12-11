@@ -16,7 +16,9 @@ use quick_xml::events::Event;
 use quick_xml::name::{Namespace, NamespaceResolver, PrefixDeclaration, QName, ResolveResult};
 use quick_xml::reader::NsReader;
 
+use super::{CellBorder, CellEdge};
 use crate::{Error, Result};
+use litchi_drawingml::line::PresetDash;
 
 const MAX_XML_BYTES: usize = 64 * 1024 * 1024;
 const MAX_DEPTH: usize = 256;
@@ -181,6 +183,54 @@ impl<'a> Table<'a> {
     /// Returns an error if the operation fails.
     pub fn column_count(self) -> Result<usize> {
         Ok(self.rows()?.first().map_or(0, |row| row.cell_count()))
+    }
+
+    /// The uniform local horizontal and vertical interior borders. Each
+    /// divider must have the same stroke on both adjoining cells. A missing,
+    /// mixed or inherited divider has no aggregate descriptor.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for malformed rows or cells.
+    pub fn inner_borders(self) -> Result<[Option<CellBorder>; 2]> {
+        let table = self.xml()?;
+        if ![b"lnT", b"lnB", b"lnL", b"lnR"]
+            .iter()
+            .any(|name| contains(table, *name))
+        {
+            return Ok([None; 2]);
+        }
+        let shared = self
+            .context
+            .filter(|_| !contains(table, b"xmlns"))
+            .map(NamespaceContext::resolver)
+            .transpose()?;
+        let rows = self.rows()?;
+        let mut uniform: [Option<Option<CellBorder>>; 2] = [None; 2];
+        for (r, row) in rows.iter().enumerate() {
+            let cells = row.cells_in(shared.as_ref())?;
+            for (c, cell) in cells.iter().enumerate() {
+                let local = cell.properties()?.borders;
+                for (axis, edge, inside) in [
+                    (0, CellEdge::Top, r > 0),
+                    (0, CellEdge::Bottom, r + 1 < rows.len()),
+                    (1, CellEdge::Left, c > 0),
+                    (1, CellEdge::Right, c + 1 < cells.len()),
+                ] {
+                    if inside {
+                        let value = local[edge as usize];
+                        let first = uniform[axis].get_or_insert(value);
+                        if *first != value {
+                            *first = None;
+                        }
+                    }
+                }
+                if uniform == [Some(None); 2] {
+                    return Ok([None; 2]);
+                }
+            }
+        }
+        Ok(uniform.map(Option::flatten))
     }
 
     /// Every cell's local properties and text body, by row and position in
@@ -1230,8 +1280,15 @@ impl<'a> Row<'a> {
     ///
     /// Returns an error if the operation fails.
     pub fn cells(self) -> Result<Vec<Cell<'a>>> {
+        self.cells_in(None)
+    }
+
+    fn cells_in(self, shared: Option<&NamespaceResolver>) -> Result<Vec<Cell<'a>>> {
         let row = self.xml()?;
-        let spans = scan_with_context(row, b"tc", self.context)?;
+        let spans = match shared {
+            Some(scope) => scan_with_scope(row, b"tc", Some(scope.clone()), false)?,
+            None => scan_with_context(row, b"tc", self.context)?,
+        };
         if spans.len() > MAX_CELLS {
             return Err(limit(
                 crate::error::CodecLimitKind::TableCells,
@@ -1396,6 +1453,10 @@ impl<'a> Cell<'a> {
         let mut reader = quick_xml::Reader::from_reader(xml);
         reader.config_mut().check_end_names = true;
         let mut properties = CellProperties::default();
+        let mut width = None;
+        let mut dash = Some(PresetDash::Solid);
+        let mut color = None;
+        let mut simple_color = false;
         // Local names below the cell root.
         let mut path: Vec<Vec<u8>> = Vec::new();
         loop {
@@ -1424,6 +1485,8 @@ impl<'a> Cell<'a> {
             };
             match (path.len(), path.get(1).map(Vec::as_slice), local.as_slice()) {
                 (1, _, b"tcPr") => {
+                    properties.direction =
+                        value(b"vert")?.and_then(|v| std::str::from_utf8(&v).ok()?.parse().ok());
                     if let Some(anchor) = value(b"anchor")? {
                         properties.anchor = std::str::from_utf8(&anchor)
                             .ok()
@@ -1464,6 +1527,40 @@ impl<'a> Cell<'a> {
                         .map(crate::opened::CellFill::Scheme);
                 },
                 _ => {},
+            }
+            if path.get(1).is_some_and(|v| v == b"tcPr") {
+                if path.len() == 2 && CellEdge::from_local(&local).is_some() {
+                    width = value(b"w")?
+                        .and_then(|v| std::str::from_utf8(&v).ok()?.parse::<u32>().ok());
+                    dash = Some(PresetDash::Solid);
+                    color = None;
+                    simple_color = false;
+                } else if let Some(edge) = path.get(2).and_then(|v| CellEdge::from_local(v)) {
+                    let projection = &mut properties.borders[edge as usize];
+                    match (path.len(), local.as_slice()) {
+                        (3, b"noFill") => *projection = Some(CellBorder::NoFill),
+                        (3, b"prstDash") => {
+                            dash = value(b"val")?
+                                .and_then(|v| PresetDash::from_token(std::str::from_utf8(&v).ok()?))
+                        },
+                        (3, b"custDash") => dash = None,
+                        (4, b"srgbClr") if path[3] == b"solidFill" => {
+                            color = value(b"val")?
+                                .map(|v| parse_rgb(&v).map(crate::opened::Rgb))
+                                .transpose()?;
+                            simple_color = true;
+                        },
+                        (5, _) if path[4] == b"srgbClr" => simple_color = false,
+                        _ => {},
+                    }
+                    if simple_color {
+                        *projection = width.zip(dash).zip(color).map(|((width, dash), color)| {
+                            CellBorder::Stroke { width, dash, color }
+                        });
+                    } else if matches!(projection, Some(CellBorder::Stroke { .. })) {
+                        *projection = None;
+                    }
+                }
             }
             if !empty {
                 path.push(local);
@@ -1527,6 +1624,11 @@ impl<'a> Cell<'a> {
 pub struct CellProperties {
     /// The local fill: solid RGB or theme colour, or no fill.
     pub fill: Option<crate::opened::CellFill>,
+    /// Local borders in [`CellEdge::ALL`] order. An inherited border or a
+    /// paint outside the direct RGB stroke model has no descriptor.
+    pub borders: [Option<CellBorder>; 6],
+    /// Direct text orientation of the cell.
+    pub direction: Option<litchi_drawingml::text::Direction>,
     /// The vertical text anchor (`anchor`).
     pub anchor: Option<litchi_drawingml::text::Anchor>,
     /// The insets in EMU, in `marL`, `marR`, `marT`, `marB` order.

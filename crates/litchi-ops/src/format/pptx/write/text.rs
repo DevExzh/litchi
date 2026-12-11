@@ -89,6 +89,10 @@ pub(in crate::format::pptx) struct TextValues {
     underline: Option<Option<Underline>>,
     strike: Option<Option<Strike>>,
     fill: Option<Option<CellFill>>,
+    borders: Vec<(
+        litchi_pptx::table::CellEdge,
+        Option<litchi_pptx::table::CellBorder>,
+    )>,
     valign: Option<Option<Anchor>>,
     margins: [Option<Option<i64>>; 4],
     shape_fill: Option<Option<ShapeFill>>,
@@ -150,7 +154,8 @@ impl TextValues {
     }
 
     fn has_extended_format(&self) -> bool {
-        self.drawing != DrawingFormat::default()
+        !self.borders.is_empty()
+            || self.drawing != DrawingFormat::default()
             || self.frame != TextFrameFormat::default()
             || self.paragraph != ParagraphFormat::default()
             || self.character() != CharacterFormat::default()
@@ -259,6 +264,13 @@ impl TextValues {
             .saturating_add(text(&self.east_asian))
             .saturating_add(text(&self.complex_script))
             .saturating_add(text(&self.language))
+            .saturating_add(
+                self.borders.len()
+                    * size_of::<(
+                        litchi_pptx::table::CellEdge,
+                        Option<litchi_pptx::table::CellBorder>,
+                    )>(),
+            )
             .saturating_add(64)
     }
 
@@ -301,6 +313,7 @@ impl TextValues {
         if let Some(value) = self.fill {
             properties = properties.with_fill(value);
         }
+        properties = properties.with_cell_borders(&self.borders);
         if let Some(value) = self.valign {
             properties = properties.with_cell_anchor(value);
         }
@@ -359,6 +372,10 @@ impl TextValues {
             TextSetter::Underline => self.underline.is_some(),
             TextSetter::Strike => self.strike.is_some(),
             TextSetter::Valign => self.valign.is_some(),
+            TextSetter::Border(edge) => self
+                .borders
+                .iter()
+                .any(|(assigned, _)| super::super::borders::edges(edge).contains(assigned)),
             TextSetter::Margin(margin) => self.margins[margin as usize].is_some(),
             TextSetter::Padding => {
                 self.margins[0].is_some()
@@ -477,6 +494,18 @@ impl TextValues {
                     None => None,
                     _ => unreachable!("anchor coercion"),
                 });
+            },
+            TextSetter::Border(edge) => {
+                if self.has(setter) {
+                    return Err(error(
+                        Code::InvalidValue,
+                        "a cell border was assigned twice",
+                    ));
+                }
+                let border = value.map(super::super::borders::parse).transpose()?;
+                for edge in super::super::borders::edges(edge) {
+                    self.borders.push((*edge, border));
+                }
             },
             TextSetter::Margin(_) | TextSetter::Padding => {
                 let inset = match value {

@@ -1921,6 +1921,36 @@
           "set": false,
           "get": true
         },
+        "alt": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "colWidths": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "rowHeight": {
+          "type": "length",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "border.horizontal": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "border.vertical": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "data": {
           "type": "string",
           "add": true,
@@ -2224,6 +2254,69 @@
         },
         "spaceAfter": {
           "type": "length",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "border.all": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "border.left": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "border.right": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "border.top": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "border.bottom": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "border.tl2br": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "border.tr2bl": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "textDirection": {
+          "type": "enum",
+          "values": [
+            "horizontal",
+            "vertical90",
+            "vertical270",
+            "eaVert",
+            "stacked",
+            "mongolianVert",
+            "wordArtVertRtl"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "baseline": {
+          "type": "string",
           "add": false,
           "set": true,
           "get": true
@@ -5741,14 +5834,6 @@
     },
     {
       "subject": "property",
-      "element": "table",
-      "key": "colWidths",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "the table node does not list its grid widths; read /slide[N]/table[N]/col[N]"
-    },
-    {
-      "subject": "property",
       "element": "picture",
       "key": "mediaType",
       "code": "unsupported_capability",
@@ -5880,6 +5965,24 @@
       "code": "unsupported_capability",
       "followUp": "PPTX OLE frame editing across Choice and Fallback",
       "reason": "OLE name, alt, x, y, width and height are read-only on slides whose drawing tree selects a markup-compatibility branch"
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
+      "element": "table",
+      "context": "merged-table-dividers",
+      "code": "unsupported_type",
+      "followUp": "PPTX merged cell formatting",
+      "reason": "A table-wide interior border requires unmerged cells on both sides of each divider."
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
+      "element": "tc",
+      "context": "merged-cell-formatting",
+      "code": "unsupported_type",
+      "followUp": "PPTX merged cell formatting",
+      "reason": "Covered cells have no independently rendered content. Cell borders on a spanning cell require a merge-aware edge edit."
     },
     {
       "subject": "operation",

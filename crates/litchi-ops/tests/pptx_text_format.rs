@@ -589,3 +589,152 @@ fn list_readback_preserves_numbering_punctuation_and_character_glyphs() {
         assert_eq!(value, scheme);
     }
 }
+
+#[test]
+fn cell_borders_orientation_and_baseline_round_trip() {
+    use litchi_ops::props::wire_entries;
+    for eager in [false, true] {
+        let file = open(&fixture(), eager);
+        let changed = file
+            .set(
+                CELL,
+                wire_entries(
+                    &[
+                        "border=2pt dash FF0000",
+                        "textDirection=vertical270",
+                        "baseline=30%",
+                    ][..],
+                ),
+            )
+            .unwrap();
+        let changed = reopen(&changed, eager);
+        for (k, v) in [
+            ("border.all", "2pt dash #FF0000"),
+            ("border.left", "2pt dash #FF0000"),
+            ("border.right", "2pt dash #FF0000"),
+            ("border.top", "2pt dash #FF0000"),
+            ("border.bottom", "2pt dash #FF0000"),
+            ("textDirection", "vertical270"),
+            ("baseline", "30%"),
+        ] {
+            assert_eq!(prop(&changed, CELL, k).as_deref(), Some(v), "{k}");
+        }
+        for diagonal in ["border.tl2br=single;8;0000FF", "border.tr2bl=none"] {
+            let error = changed
+                .set(CELL, wire_entries(&[diagonal][..]))
+                .unwrap_err();
+            assert_eq!(error.code(), Code::UnsupportedProperty);
+        }
+        let mixed = changed
+            .set(CELL, wire_entries(&["border.top=1pt dot 000000"][..]))
+            .unwrap();
+        assert_eq!(prop(&mixed, CELL, "border.all"), None);
+        let cleared = mixed
+            .set(
+                CELL,
+                props! {litchi_ops::Key::wire("border.top") => PropValue::Null},
+            )
+            .unwrap();
+        assert_eq!(prop(&reopen(&cleared, eager), CELL, "border.top"), None);
+        for bad in [
+            &["border.all=none", "border.left=none"][..],
+            &["border.top=2000pt solid FF0000"],
+            &["border.bottom=1pt dash FF0000 extra"],
+        ] {
+            let before = changed.to_bytes().unwrap();
+            assert_eq!(
+                changed.set(CELL, wire_entries(bad)).unwrap_err().code(),
+                Code::InvalidValue
+            );
+            assert_eq!(changed.to_bytes().unwrap(), before);
+        }
+    }
+}
+
+#[test]
+fn table_grid_dimensions_update_cells_and_frame_together() {
+    use litchi_ops::props::wire_entries;
+    let table = "/slide[1]/table[1]";
+    for eager in [false, true] {
+        let file = open(&fixture(), eager);
+        let changed = file
+            .set(
+                table,
+                wire_entries(
+                    &[
+                        "colWidths=1in;2in",
+                        "rowHeight=1in",
+                        "alt=Quarterly results",
+                        "border.horizontal=2pt solid 00FF00",
+                        "border.vertical=single;8;0000FF",
+                    ][..],
+                ),
+            )
+            .unwrap();
+        let changed = reopen(&changed, eager);
+        for (key, value) in [
+            ("width", "7.62cm"),
+            ("height", "5.08cm"),
+            ("rowHeight", "2.54cm"),
+            ("colWidths", "2.54cm,5.08cm"),
+            ("alt", "Quarterly results"),
+            ("border.horizontal", "2pt solid #00FF00"),
+            ("border.vertical", "1pt solid #0000FF"),
+        ] {
+            assert_eq!(prop(&changed, table, key).as_deref(), Some(value), "{key}");
+        }
+        assert_eq!(
+            prop(&changed, "/slide[1]/table[1]/tr[2]", "height").as_deref(),
+            Some("2.54cm")
+        );
+        assert_eq!(
+            prop(&changed, "/slide[1]/table[1]/col[2]", "width").as_deref(),
+            Some("5.08cm")
+        );
+        for (key, val) in [
+            ("border.top", "2pt solid #00FF00"),
+            ("border.right", "1pt solid #0000FF"),
+        ] {
+            assert_eq!(prop(&changed, CELL, key).as_deref(), Some(val));
+        }
+        assert_eq!(prop(&changed, CELL, "border.left"), None);
+        let same = changed
+            .edit(|e| {
+                e.set(
+                    table,
+                    wire_entries(&["colWidths=1in,2in", "rowHeight=1in"][..]),
+                )
+            })
+            .unwrap();
+        assert!(!same.diagnostics().changed());
+        for props in [
+            &["rowHeight=1in", "colWidths=1in"][..],
+            &["colWidths=1in,-2in"],
+            &["rowHeight=0"],
+        ] {
+            assert_eq!(
+                file.set(table, wire_entries(props)).unwrap_err().code(),
+                Code::InvalidValue
+            );
+        }
+    }
+}
+
+#[test]
+fn table_dividers_do_not_partially_apply_when_an_axis_has_no_divider() {
+    use litchi_ops::props::wire_entries;
+    let table = "/slide[1]/table[1]";
+    let file = open(&fixture(), false)
+        .remove("/slide[1]/table[1]/tr[2]")
+        .unwrap();
+    let before = file.to_bytes().unwrap();
+    let error = file
+        .set(
+            table,
+            wire_entries(&["border.vertical=2pt solid FF0000", "border.horizontal=none"][..]),
+        )
+        .unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedProperty);
+    assert_eq!(error.property_wire(), Some("border.horizontal"));
+    assert_eq!(file.to_bytes().unwrap(), before);
+}

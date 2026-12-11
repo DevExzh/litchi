@@ -1428,14 +1428,28 @@ impl<'f> Node<'f> {
                     }
                 },
                 Kind::Table => {
-                    let (rows, cols) = text::table_shape(&tree.handle)?;
+                    let table = tree.handle.table()?;
+                    let rows = table.rows()?;
+                    let cols = rows.first().map_or(0, |r| r.cell_count());
+                    let mut uniform_height =
+                        rows.first().map(|r| r.height()).transpose()?.flatten();
+                    for row in rows.iter().skip(1) {
+                        if uniform_height.is_none() || row.height()? != uniform_height {
+                            uniform_height = None;
+                            break;
+                        }
+                    }
+                    let widths = table.grid_columns()?;
                     let properties = text::table_properties(&tree.handle)?;
                     (
                         TABLE_PROPS,
                         PropKind::Table(Box::new(TableProps {
                             tree: TreeProps::read(tree, false)?,
-                            rows,
+                            rows: rows.len(),
                             cols,
+                            widths,
+                            uniform_height,
+                            inner_borders: table.inner_borders()?,
                             properties,
                         })),
                     )
@@ -2154,6 +2168,9 @@ struct TableProps<'a> {
     rows: usize,
     cols: usize,
     properties: Option<TableProperties>,
+    widths: Vec<i64>,
+    uniform_height: Option<i64>,
+    inner_borders: [Option<litchi_pptx::table::CellBorder>; 2],
 }
 
 impl<'a> TableProps<'a> {
@@ -2162,6 +2179,22 @@ impl<'a> TableProps<'a> {
         let properties = self.properties.as_ref();
         match key {
             TableKey::Name => Some(self.tree.name()),
+            TableKey::HorizontalBorder | TableKey::VerticalBorder => {
+                let border =
+                    self.inner_borders[usize::from(matches!(key, TableKey::VerticalBorder))]?;
+                super::borders::display(border).map(|value| Value::Text(Cow::Owned(value)))
+            },
+            TableKey::Alt => self.tree.alt(),
+            TableKey::RowHeight => self.uniform_height.map(length),
+            TableKey::ColWidths => (!self.widths.is_empty()).then(|| {
+                Value::Text(Cow::Owned(
+                    self.widths
+                        .iter()
+                        .map(|&w| Length::from_emu(w).to_string())
+                        .collect::<Vec<_>>()
+                        .join(","),
+                ))
+            }),
             TableKey::Id => None,
             TableKey::Rows => Some(count(self.rows)),
             TableKey::Cols => Some(count(self.cols)),
@@ -2426,6 +2459,19 @@ impl<'a> Props<'a> {
                 key => text::run_value(properties, key),
             },
             PropKind::Cell(properties, merge, body) => match CellKey::at(index)? {
+                CellKey::Baseline => {
+                    let body = body.as_ref()?;
+                    let mut styles = body.paragraphs.iter().flat_map(|p| {
+                        let mark = p.end_properties.as_deref().filter(|_| p.runs.is_empty());
+                        p.runs.iter().map(|run| &run.properties).chain(mark)
+                    });
+                    let first = styles.next()?;
+                    if styles.all(|properties| properties.baseline == first.baseline) {
+                        text::run_value(first, RunKey::Baseline).map(Value::into_owned)
+                    } else {
+                        None
+                    }
+                },
                 CellKey::Wrap => body.as_ref().map(|b| {
                     Value::Bool(b.properties.wrap == litchi_drawingml::text::Wrap::Square)
                 }),
