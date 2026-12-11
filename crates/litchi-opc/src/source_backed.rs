@@ -7802,9 +7802,14 @@ impl SourceBackedPackage {
         // window's grammar and counters undisturbed, and a managed open keeps
         // the exact grammar so no `Resource::InputBytes` reservation, no
         // cancellation observation and no refusal moves.
-        let direct = owned_source
-            .clone()
-            .filter(|_| context.is_none() && read_ahead.is_none());
+        // Direct member slices avoid per-read setup for small immutable packages.
+        // Larger packages keep the bounded positional windows and reusable stream
+        // decoder; their usually sparse reads need not change ownership or fences.
+        let direct = owned_source.clone().filter(|source| {
+            context.is_none()
+                && read_ahead.is_none()
+                && source.as_slice().len() <= read_ahead::MAX_STRUCTURAL_PREFETCH_BYTES
+        });
         let prefetch = if direct.is_none() && context.is_none() && read_ahead.is_none() {
             Some(Arc::new(StructuralPrefetch::new()))
         } else {
@@ -17291,6 +17296,36 @@ mod callback_scoped_verified_reader_tests {
 
         fn flush(&mut self) -> io::Result<()> {
             Ok(())
+        }
+    }
+
+    #[test]
+    fn owned_packages_keep_identity_with_size_appropriate_archive_reads() {
+        use super::{ZipReaderAt as _, read_ahead::MAX_STRUCTURAL_PREFETCH_BYTES};
+        // A stored member makes the package length independent of compression.
+        let overhead = archive_bytes(b"").len();
+        for (size, direct) in [
+            (MAX_STRUCTURAL_PREFETCH_BYTES, true),
+            (MAX_STRUCTURAL_PREFETCH_BYTES + 1, false),
+        ] {
+            let mut xml = vec![b' '; size - overhead];
+            xml[..4].copy_from_slice(b"<w/>");
+            let bytes = archive_bytes(&xml);
+            assert_eq!(bytes.len(), size);
+            let package = SourceBackedPackage::from_shared_vec(
+                Arc::new(bytes),
+                SourceLimits::default(),
+                SourceCacheLimits::default(),
+            )
+            .unwrap();
+            assert!(package.is_unmanaged_owned_source());
+            let part = package.main_document_part().unwrap();
+            assert_eq!(part.data().unwrap().as_bytes(), xml);
+            let archive = Arc::try_unwrap(package.archive)
+                .ok()
+                .unwrap()
+                .into_zip_archive();
+            assert_eq!(archive.get_ref().contiguous_bytes().is_some(), direct);
         }
     }
 
