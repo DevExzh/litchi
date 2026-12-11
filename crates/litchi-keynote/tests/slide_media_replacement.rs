@@ -162,6 +162,21 @@ fn poster_owner_list(package: &[u8]) -> TestResult<Vec<(u64, u32)>> {
 }
 
 #[test]
+fn media_edits_accept_a_small_entry_budget() -> TestResult {
+    let source = fixture::with_data_metadata_map(&synthetic_package()?)?;
+    let limits = SourceLimits::builder().max_entry_bytes(1 << 20)?.build()?;
+    let package =
+        Package::from_bytes_with_options(&source, OpenOptions::new().source_limits(limits))?;
+    assert_media(&package, 0, MediaPart::Content, MOVIE_BYTES)?;
+    let duplicated = package
+        .edit_slide_media_lifecycle()
+        .duplicate(SlideSelector::index(0), MovieSelector::index(0))?
+        .commit()?;
+    assert_media(duplicated.package(), 0, MediaPart::Content, MOVIE_BYTES)?;
+    Ok(())
+}
+
+#[test]
 fn reads_content_poster_and_audio_without_native_ids() -> TestResult {
     let (_source, package) = source_and_package()?;
 

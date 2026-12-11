@@ -137,7 +137,7 @@ fn exercise_package(package: &Package, data: &[u8]) {
     let slide = if control(data, 2) & 1 == 0 {
         SlideSelector::index(0)
     } else {
-        SlideSelector::name("Fuzz media")
+        SlideSelector::name("Media replacement")
     };
     let movie = MovieSelector::index(movie_position);
     let before = match package.slide_media_data(slide, movie, part) {

@@ -93,36 +93,6 @@ fn package() -> TestResult<Package> {
 /// replacement fixture intentionally omits that optional graph because it
 /// never removes records; lifecycle tests keep the two admission profiles
 /// separate instead of weakening the shared fixture.
-fn with_data_metadata_map(source: &[u8]) -> TestResult<Vec<u8>> {
-    let mut metadata = tsp::PackageMetadata::decode(fixture::metadata_stream(source)?.as_slice())?;
-    metadata.data_metadata_map = Some(tsp::Reference {
-        identifier: 500,
-        ..Default::default()
-    });
-    let source = fixture::replace_metadata_payload(source, metadata.encode_to_vec())?;
-    let document_stream = SnappyStream::decompress(
-        &fixture::member_bytes(&source, fixture::DOCUMENT_MEMBER)?,
-        Default::default(),
-    )?;
-    let mut archive = Archive::parse(document_stream.as_bytes(), Default::default())?;
-
-    // Selected media are absent from the map, as in the native source.
-    // A mapped DataInfo is deliberately outside final-GC admission.
-    let map = Vec::new();
-    archive.insert_object(
-        ArchiveObject::new(
-            500,
-            vec![RawMessage {
-                type_: 11_015,
-                data: map,
-            }],
-            Default::default(),
-        )?,
-        Default::default(),
-    )?;
-    fixture::replace_document_archive(&source, archive)
-}
-
 fn with_repeated_content_owner(source: &[u8], repeats: usize) -> TestResult<Vec<u8>> {
     let repeats = u32::try_from(repeats)?;
     let mut archive = Archive::parse(
@@ -306,7 +276,7 @@ fn physical_uncompressed_total(source: &[u8]) -> TestResult<u64> {
 }
 
 fn lifecycle_source() -> TestResult<Vec<u8>> {
-    with_data_metadata_map(&fixture::synthetic_package()?)
+    fixture::with_data_metadata_map(&fixture::synthetic_package()?)
 }
 
 fn exact_bytes(package: &Package) -> TestResult<Vec<u8>> {
@@ -1442,8 +1412,9 @@ fn lifecycle_patch_rejects_a_foreign_exact_source_atomically() -> TestResult {
         .duplicate(SlideSelector::index(0), MovieSelector::index(0))
         .and_then(|edit| edit.commit())?;
 
-    let foreign_source =
-        with_data_metadata_map(&fixture::synthetic_package_with_shared_image_poster_owner()?)?;
+    let foreign_source = fixture::with_data_metadata_map(
+        &fixture::synthetic_package_with_shared_image_poster_owner()?,
+    )?;
     let foreign = Package::from_bytes(&foreign_source)?;
     let foreign_before = exact_bytes(&foreign)?;
     assert!(foreign.apply_slide_media_lifecycle(commit.patch()).is_err());
@@ -1635,8 +1606,9 @@ fn removal_refuses_partial_or_wrong_kind_slide_field_info_atomically() -> TestRe
 
 #[test]
 fn final_shared_poster_owner_prevents_poster_gc_without_blocking_movie_remove() -> TestResult {
-    let source =
-        with_data_metadata_map(&fixture::synthetic_package_with_shared_image_poster_owner()?)?;
+    let source = fixture::with_data_metadata_map(
+        &fixture::synthetic_package_with_shared_image_poster_owner()?,
+    )?;
     let package = Package::from_bytes(&source)?;
     let first = package
         .edit_slide_media_lifecycle()

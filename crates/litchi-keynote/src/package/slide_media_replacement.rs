@@ -1908,9 +1908,12 @@ fn metadata_stream_profile(
         .and_then(|limits| {
             limits.with_input_limits(
                 source_limits.max_compressed_chunk(),
-                source_limits.max_compressed_stream(),
+                SnappyStream::MAX_COMPRESSED_STREAM,
                 source_limits.max_frames(),
             )
+        })
+        .and_then(|limits| {
+            limits.with_compressed_stream_bytes(source_limits.max_compressed_stream())
         })
         .map_err(|_| Error::InvalidSource)?;
     Ok((stream_capacity, snappy_limits, archive_limits))

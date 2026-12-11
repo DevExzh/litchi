@@ -656,3 +656,31 @@ pub(super) fn with_movie_payload(
 
 const THEME: u64 = 80;
 const STYLESHEET: u64 = 81;
+
+pub(super) fn with_data_metadata_map(source: &[u8]) -> TestResult<Vec<u8>> {
+    let mut metadata = tsp::PackageMetadata::decode(metadata_stream(source)?.as_slice())?;
+    metadata.data_metadata_map = Some(tsp::Reference {
+        identifier: 500,
+        ..Default::default()
+    });
+    let source = replace_metadata_payload(source, metadata.encode_to_vec())?;
+    let document_stream =
+        SnappyStream::decompress(&member_bytes(&source, DOCUMENT_MEMBER)?, Default::default())?;
+    let mut archive = Archive::parse(document_stream.as_bytes(), Default::default())?;
+
+    // Selected media are absent from the map, as in the native source.
+    // A mapped DataInfo is deliberately outside final-GC admission.
+    let map = Vec::new();
+    archive.insert_object(
+        ArchiveObject::new(
+            500,
+            vec![RawMessage {
+                type_: 11_015,
+                data: map,
+            }],
+            Default::default(),
+        )?,
+        Default::default(),
+    )?;
+    replace_document_archive(&source, archive)
+}

@@ -86,12 +86,12 @@ fn verify_seed_lifecycle_paths(package: &Package) {
         (true, SlideSelector::index(0), MovieSelector::index(0)),
         (
             true,
-            SlideSelector::name("Fuzz media"),
+            SlideSelector::name("Media replacement"),
             MovieSelector::index(2),
         ),
         (
             false,
-            SlideSelector::name("Fuzz media"),
+            SlideSelector::name("Media replacement"),
             MovieSelector::index(0),
         ),
         (false, SlideSelector::index(0), MovieSelector::index(2)),
@@ -135,7 +135,7 @@ fn exercise_arbitrary_input(data: &[u8]) {
             let slide = if control(data, 0) & 1 == 0 {
                 SlideSelector::index(0)
             } else {
-                SlideSelector::name("Fuzz media")
+                SlideSelector::name("Media replacement")
             };
             let movie = MovieSelector::index(usize::from(control(data, 1) % 3));
             let result = if control(data, 2) & 1 == 0 {
@@ -170,7 +170,7 @@ fn exercise_lifecycle(package: &Package, data: &[u8]) {
     let slide = if control(data, 0) & 1 == 0 {
         SlideSelector::index(0)
     } else {
-        SlideSelector::name("Fuzz media")
+        SlideSelector::name("Media replacement")
     };
     let movie_position = usize::from(control(data, 1) % 3);
     let movie = MovieSelector::index(movie_position);
