@@ -603,6 +603,59 @@ fn sections_read_and_set_page_setup() {
 }
 
 #[test]
+fn section_pagination_is_atomic_in_batches_and_transactions() {
+    use litchi_ops::{BatchItem, BatchMode, Key};
+
+    let file = open("poi/test-data/document/Bug53453Section.doc");
+    let path = "/section[1]";
+    let pagination =
+        props! { Key::wire("pageStart") => 23, Key::wire("pageNumFmt") => "lowerRoman" };
+    let item = |props| {
+        let mut command = BatchItem::new("set");
+        command.path = Some(path.into());
+        command.props = Some(props);
+        command
+    };
+    let batch = file
+        .batch(&[item(pagination.clone())], BatchMode::Atomic)
+        .unwrap()
+        .into_file();
+    let transaction = file
+        .edit(|tx| {
+            tx.set(path, pagination.clone())?;
+            Ok::<_, litchi_ops::Error>(())
+        })
+        .unwrap()
+        .into_file();
+    for edited in [batch, transaction] {
+        let edited = reopen(&edited);
+        assert_eq!(prop(&edited, path, "pageStart").as_deref(), Some("23"));
+        assert_eq!(
+            prop(&edited, path, "pageNumFmt").as_deref(),
+            Some("lowerRoman")
+        );
+    }
+    let before = file.to_bytes().unwrap();
+    let invalid = props! { Key::wire("pageStart") => -1 };
+    assert!(
+        file.batch(
+            &[item(pagination.clone()), item(invalid.clone())],
+            BatchMode::Atomic
+        )
+        .is_err()
+    );
+    assert!(
+        file.edit(|tx| {
+            tx.set(path, pagination)?;
+            tx.set(path, invalid)?;
+            Ok::<_, litchi_ops::Error>(())
+        })
+        .is_err()
+    );
+    assert_eq!(file.to_bytes().unwrap(), before);
+}
+
+#[test]
 fn tab_stops_are_read_added_set_and_removed() {
     let file = open("ole/doc/HeaderFooterUnicode.doc");
     assert_eq!(
