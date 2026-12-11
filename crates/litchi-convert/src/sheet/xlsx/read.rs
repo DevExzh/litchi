@@ -121,6 +121,22 @@ pub(in crate::sheet) fn read_for_ods(
     record_date: impl FnMut(u32),
 ) -> Result<Workbook> {
     let source = package.workbook();
+    if source
+        .workbook_protection_metadata()
+        .map_err(|e| Error::read(FileFormat::Xlsx, e))?
+        .is_some_and(|p| {
+            p.workbook_verifier().is_some()
+                || p.revisions_verifier().is_some()
+                || p.revision_locked()
+        })
+    {
+        recorder.degraded(
+            Category::Protection,
+            Location::Document,
+            Reason::NotRepresentable,
+        )?;
+    }
+
     let policy = source
         .calculation_metadata()
         .map_err(|e| Error::read(FileFormat::Xlsx, e))?;

@@ -1017,6 +1017,37 @@ fn smaller_entry_limits_apply_to_both_ods_content_writers() {
 }
 
 #[test]
+fn workbook_structure_protection_round_trips_as_an_odf_document_flag() {
+    let mut book = Workbook::default();
+    book.sheets.push(Sheet::new("S"));
+    book.protection.structure = true;
+    let opts = Options::new().on_loss(OnLoss::Fail);
+    let ods = write(&book, &Default::default(), &mut Recorder::new(&opts)).unwrap();
+    assert!(part(&ods, "content.xml").contains(r#"table:structure-protected="true""#));
+    assert!(
+        matches!(crate::convert(&ods, FileFormat::Xlsx, &opts),Err(Error::LossRefused{finding}) if finding.category==Category::Protection)
+    );
+    let converted = crate::convert(&ods, FileFormat::Xlsx, &Options::new()).unwrap();
+    assert!(
+        converted
+            .report
+            .findings_in(Category::Protection)
+            .next()
+            .is_some()
+    );
+    let xlsx = converted.output;
+    assert!(
+        litchi_xlsx::Package::from_bytes(&xlsx)
+            .unwrap()
+            .workbook()
+            .workbook_protection_metadata()
+            .unwrap()
+            .unwrap()
+            .structure_locked()
+    );
+}
+
+#[test]
 fn workbook_names_can_follow_the_calling_sheet() {
     let mut book = Workbook {
         sheets: vec![Sheet::new("First"), Sheet::new("Second")],

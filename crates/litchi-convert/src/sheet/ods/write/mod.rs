@@ -107,8 +107,13 @@ fn content(
 ) -> Result<GeneratedXmlReport> {
     // Row and cell elements inherit the table namespace. Repeating a prefix at
     // every position can put otherwise admissible sheets over the member limit.
+    let protection = if book.protection.structure {
+        r#" table:structure-protected="true""#
+    } else {
+        ""
+    };
     let mut prefix = format!(
-        r#"<office:document-content{NAMESPACES} xmlns:t="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:calcext="urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0"><office:automatic-styles>{}</office:automatic-styles><office:body><office:spreadsheet xmlns="urn:oasis:names:tc:opendocument:xmlns:table:1.0">"#,
+        r#"<office:document-content{NAMESPACES} xmlns:t="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:calcext="urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0"><office:automatic-styles>{}</office:automatic-styles><office:body><office:spreadsheet xmlns="urn:oasis:names:tc:opendocument:xmlns:table:1.0"{protection}>"#,
         styles.xml
     );
     let suffix = "</office:spreadsheet></office:body></office:document-content>";
@@ -219,7 +224,7 @@ fn losses(book: &Workbook, rec: &mut Recorder<'_>) -> Result<()> {
             Category::Metadata,
         ),
         (
-            book.protection != WorkbookProtection::default(),
+            book.protection.windows || book.protection.password_hash.is_some(),
             Category::Protection,
         ),
         (book.first_visible_sheet != 0, Category::SheetViews),

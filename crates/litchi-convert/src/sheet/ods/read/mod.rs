@@ -49,6 +49,25 @@ pub(in crate::sheet) fn read_for_target(
                 litchi_core::Error::InvalidFormat("missing spreadsheet body".into()),
             )
         })?;
+    book.protection.structure = matches!(
+        body.attribute((TABLENS, "structure-protected")),
+        Some("true" | "1")
+    );
+    if has_verifier(body) {
+        rec.degraded(
+            Category::Protection,
+            Location::Document,
+            Reason::NotRepresentable,
+        )?;
+    } else if book.protection.structure && target == FileFormat::Xlsx {
+        // SpreadsheetML has lockStructure, but Calc's XLSX importer ignores
+        // this flag. Keep the Excel lock and report the reduced portability.
+        rec.degraded(
+            Category::Protection,
+            Location::Document,
+            Reason::Approximated,
+        )?;
+    }
     let settings = child(body, TABLENS, "calculation-settings");
     let epoch = settings
         .and_then(|n| child(n, TABLENS, "null-date"))
@@ -100,11 +119,14 @@ pub(in crate::sheet) fn read_for_target(
         {
             sheet.visibility = Visibility::Hidden;
         }
-        if table.attribute((TABLENS, "protected")) == Some("true") {
-            sheet.protection.protected = true;
-            if table.attribute((TABLENS, "protection-key")).is_some() {
-                rec.degraded(Category::Protection, loc, Reason::NotRepresentable)?;
-            }
+        sheet.protection.protected =
+            matches!(table.attribute((TABLENS, "protected")), Some("true" | "1"));
+        if has_verifier(table)
+            || table
+                .children()
+                .any(|n| n.is_element() && n.tag_name().name() == "table-protection")
+        {
+            rec.degraded(Category::Protection, loc, Reason::NotRepresentable)?;
         }
         let mut first = 0u32;
         for col in table
@@ -432,6 +454,17 @@ fn repeat(n: Node<'_, '_>, attr: &str) -> u32 {
         .and_then(|s| s.parse::<u64>().ok())
         .map(|v| v.clamp(1, u64::from(u32::MAX)) as u32)
         .unwrap_or(1)
+}
+
+fn has_verifier(node: Node<'_, '_>) -> bool {
+    node.attributes().any(|a| {
+        matches!(
+            a.name(),
+            "protection-key"
+                | "protection-key-digest-algorithm"
+                | "protection-key-digest-algorithm-2"
+        )
+    })
 }
 
 fn audit_calculation(
