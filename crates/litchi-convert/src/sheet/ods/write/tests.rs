@@ -165,7 +165,7 @@ fn rich_text_styles_dates_names_and_views_round_trip() {
         "fo:background-color=",
         "fo:text-align=\"center\"",
         "<text:span ",
-        "calcext:value-type=\"error\"",
+        "o:string-value=\"",
         "table:named-expression ",
         "table:named-range ",
         "1904-01-02T12:00:00",
@@ -1045,6 +1045,23 @@ fn workbook_structure_protection_round_trips_as_an_odf_document_flag() {
             .unwrap()
             .structure_locked()
     );
+}
+
+#[test]
+fn error_cache_uses_standard_string_attributes_and_an_error_formula() {
+    let mut sheet = Sheet::new("S");
+    sheet
+        .cells
+        .push(cell(0, 0, 0, Value::Error(ErrorValue::Num)));
+    let book = Workbook {
+        sheets: vec![sheet],
+        ..Default::default()
+    };
+    let opts = Options::new().on_loss(OnLoss::Fail);
+    let bytes = write(&book, &Default::default(), &mut Recorder::new(&opts)).unwrap();
+    let xml = part(&bytes, "content.xml");
+    assert!(!xml.contains("calcext:value-type"));
+    assert!(xml.contains(r##"o:string-value="#NUM!""##));
 }
 
 #[test]

@@ -139,9 +139,16 @@ impl Cells<'_> {
                 );
             },
             Value::Error(e) => {
-                // ODF stores a cached error as a string. The Calc extension
-                // distinguishes it from a string that happens to look like an error.
+                // ODF has no separate error cache type. The formula supplies
+                // the error semantics and the string supplies the displayed result.
                 let text = e.text();
+                if stored_formula
+                    && !cell.formula.as_ref().is_some_and(
+                        |f| matches!(&f.expr, litchi_sheet::formula::Expr::Error(v) if v == e),
+                    )
+                {
+                    rec.degraded(Category::Cells, loc, Reason::NotRepresentable)?;
+                }
                 match error_literal(*e) {
                     Ok(literal) if !stored_formula => formula_attr(out, &format!("of:={literal}")),
                     Err(_) => rec.degraded(Category::Cells, loc, Reason::NotRepresentable)?,
@@ -149,7 +156,7 @@ impl Cells<'_> {
                 }
                 let _ = write!(
                     out,
-                    r#" o:value-type="string" calcext:value-type="error"><text:p>{text}</text:p></{tag}>"#
+                    r#" o:value-type="string" o:string-value="{text}"><text:p>{text}</text:p></{tag}>"#
                 );
             },
             Value::Text(id) if self.iso_dates.contains(id) => {
