@@ -3,8 +3,8 @@
 //! Workbook producers write cell records row by row, left to right, so the
 //! cells of a sheet almost always arrive in row-major order. Such cells are
 //! appended to a vector. Long MulBlank ranges retain their XF indices in
-//! chunks and materialize on access. The
-//! first cell that arrives out of order moves the store, once, into an
+//! chunks and materialize on access. Inserting a new position out of order
+//! moves the store into an
 //! ordered map, which then behaves exactly like the vector did: lookups,
 //! replacement of an occupied position and row-major iteration.
 
@@ -210,6 +210,11 @@ impl CellMap {
             *self = Self::Packed { chunks, len };
         }
         if let Self::Packed { chunks, len } = self {
+            // The blank range closes the preceding vector. Later cells start
+            // another chunk, so its spare capacity can never be used.
+            if let Some(Chunk::Cells(cells)) = chunks.last_mut() {
+                cells.shrink_to_fit();
+            }
             chunks.push(Chunk::Blanks {
                 row,
                 first,
