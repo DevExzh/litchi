@@ -80,6 +80,8 @@ fn styled(file: &File) -> File {
             litchi_ops::Key::wire("border.bottom") => "thin",
             litchi_ops::Key::wire("border.left") => "double",
             litchi_ops::Key::wire("fill") => "#FF0000",
+            litchi_ops::Key::wire("protection.locked") => false,
+            litchi_ops::Key::wire("protection.hidden") => true,
         },
     )
     .unwrap()
@@ -132,6 +134,14 @@ fn formatting_writes_read_back_on_both_routes() {
                 Some("#FF0000")
             );
             assert_eq!(property(file, "/Data/A1", "fillPattern"), None);
+            assert_eq!(
+                property(file, "/Data/A1", "protection.locked").as_deref(),
+                Some("false")
+            );
+            assert_eq!(
+                property(file, "/Data/A1", "protection.hidden").as_deref(),
+                Some("true")
+            );
             assert_eq!(text(file, "/Data/A1"), "1.5");
             // An absent coordinate became a formatting-only blank cell.
             assert_eq!(
@@ -221,7 +231,7 @@ fn unsupported_and_invalid_formatting_is_typed_and_atomic() {
         let error = owner.set("/Data/A1", properties).unwrap_err();
         assert_eq!(error.code(), code, "{error}");
     }
-    for key in ["font.bold", "protection.locked", "numberformat"] {
+    for key in ["font.bold", "numberformat"] {
         let error = owner
             .set(
                 "/Data/A1",
