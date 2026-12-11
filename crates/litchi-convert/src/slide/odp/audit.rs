@@ -82,10 +82,27 @@ pub(in crate::slide) struct SlideText {
 
 impl SlideText {
     pub(in crate::slide) fn capture(deck: &Deck) -> Vec<Self> {
+        deck.slides.iter().map(Self::from_slide).collect()
+    }
+
+    fn from_slide(s: &Slide) -> Self {
         fn add_text(words: &mut Words, body: &TextBody) {
             for p in &body.paragraphs {
-                for word in p.text().split_whitespace() {
-                    *words.entry(word.to_owned()).or_default() += 1;
+                let full;
+                let text = if let [run] = p.runs.as_slice()
+                    && !run.line_break
+                {
+                    run.text.as_str()
+                } else {
+                    full = p.text();
+                    &full
+                };
+                for word in text.split_whitespace() {
+                    if let Some(count) = words.get_mut(word) {
+                        *count += 1;
+                    } else {
+                        words.insert(word.to_owned(), 1);
+                    }
                 }
             }
         }
@@ -107,18 +124,13 @@ impl SlideText {
                 }
             }
         }
-        deck.slides
-            .iter()
-            .map(|s| {
-                let mut drawing = Words::new();
-                let mut notes = Words::new();
-                shapes(&mut drawing, &s.shapes);
-                if let Some(n) = &s.notes {
-                    add_text(&mut notes, n);
-                }
-                Self { drawing, notes }
-            })
-            .collect()
+        let mut drawing = Words::new();
+        let mut notes = Words::new();
+        shapes(&mut drawing, &s.shapes);
+        if let Some(n) = &s.notes {
+            add_text(&mut notes, n);
+        }
+        Self { drawing, notes }
     }
 
     pub(in crate::slide) fn compare(
@@ -126,15 +138,18 @@ impl SlideText {
         output: &Deck,
         rec: &mut Recorder<'_>,
     ) -> Result<()> {
-        let actual = Self::capture(output);
-        if expected.len() != actual.len() {
+        if expected.len() != output.slides.len() {
             rec.degraded(
                 Category::SlideShows,
                 Location::Document,
                 Reason::NotRepresentable,
             )?;
         }
-        for (slide, (a, b)) in expected.iter().zip(&actual).enumerate() {
+        for (slide, (a, b)) in expected
+            .iter()
+            .zip(output.slides.iter().map(Self::from_slide))
+            .enumerate()
+        {
             for (source, target, cat) in [
                 (&a.drawing, &b.drawing, Category::Text),
                 (&a.notes, &b.notes, Category::SpeakerNotes),

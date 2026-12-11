@@ -126,7 +126,9 @@ fn write(
     };
     #[cfg(feature = "odp")]
     if let Some(expected) = expected {
-        let opts = options.clone().on_loss(crate::OnLoss::Degrade);
+        let mut opts = options.clone().on_loss(crate::OnLoss::Degrade);
+        // This full re-open checks the written text. Its scratch report is never published.
+        opts.limits.max_findings = 0;
         let reopened = read(target, source, &output, &mut Recorder::new(&opts))?;
         super::odp::SlideText::compare(&expected, &reopened.deck, &mut recorder)?;
     }

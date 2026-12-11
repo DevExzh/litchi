@@ -250,19 +250,15 @@ fn diagnostic_name((ns, local): Name<'_>) -> String {
 
 impl Field<'_> {
     fn report(self, part: &'static str, occurrences: u64, rec: &mut Recorder<'_>) -> Result<()> {
-        rec.dropped(
-            self.category,
-            Location::Document,
-            Reason::UnmappedOdf {
-                part,
-                element: diagnostic_name(self.element),
-                attribute: self.attribute.map(diagnostic_name),
-                setting: self
-                    .setting
-                    .map(|v| v[..v.floor_char_boundary(v.len().min(160))].to_owned()),
-                occurrences,
-            },
-        )
+        rec.dropped_with(self.category, Location::Document, || Reason::UnmappedOdf {
+            part,
+            element: diagnostic_name(self.element),
+            attribute: self.attribute.map(diagnostic_name),
+            setting: self
+                .setting
+                .map(|v| v[..v.floor_char_boundary(v.len().min(160))].to_owned()),
+            occurrences,
+        })
     }
 }
 

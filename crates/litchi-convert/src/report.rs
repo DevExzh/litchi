@@ -919,6 +919,27 @@ impl<'options> Recorder<'options> {
         self.loss(Finding::dropped(category, location, reason))
     }
 
+    /// Count dropped fields past the retention limit without formatting XML names.
+    #[cfg(any(feature = "ods", feature = "odp"))]
+    pub(crate) fn dropped_with(
+        &mut self,
+        category: Category,
+        location: Location,
+        reason: impl FnOnce() -> Reason,
+    ) -> Result<()> {
+        let retain = self.options.on_loss == OnLoss::Fail
+            || self.report.findings.len() < self.options.limits.max_findings;
+        self.dropped(
+            category,
+            location,
+            if retain {
+                reason()
+            } else {
+                Reason::NotYetSupported
+            },
+        )
+    }
+
     /// Ends the conversion with its output.
     pub(crate) fn finish<T>(self, output: T) -> Converted<T> {
         Converted {
