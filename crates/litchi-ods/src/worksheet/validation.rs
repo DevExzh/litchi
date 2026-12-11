@@ -214,26 +214,13 @@ pub(crate) fn validate_cell(cell: &Cell) -> Result<()> {
         }
     }
     super::model::validate_hyperlink_ranges(&cell.text, &cell.hyperlinks)?;
-    match cell.merge {
-        Merge::None => {},
-        Merge::Span { rows, columns } => {
-            if rows.get() == 1 && columns.get() == 1 {
-                return Err(Error::InvalidFormat(
-                    "ODS merge spans must cover more than one grid position".to_string(),
-                ));
-            }
-        },
-        Merge::Covered => {
-            if !matches!(cell.value, CellValue::Empty)
-                || !cell.text.is_empty()
-                || cell.formula.is_some()
-                || !cell.hyperlinks.is_empty()
-            {
-                return Err(Error::InvalidFormat(
-                    "ODS covered cells cannot carry a value, text, or formula".to_string(),
-                ));
-            }
-        },
+    if let Merge::Span { rows, columns } = cell.merge
+        && rows.get() == 1
+        && columns.get() == 1
+    {
+        return Err(Error::InvalidFormat(
+            "ODS merge spans must cover more than one grid position".into(),
+        ));
     }
     if matches!(cell.value, CellValue::Text(_)) && cell.text.is_empty() {
         // Empty strings are valid ODF strings; this branch documents that the
