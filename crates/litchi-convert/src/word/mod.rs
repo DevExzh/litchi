@@ -143,7 +143,15 @@ pub fn docx_to_doc(
     options: &Options,
 ) -> Result<Converted<litchi_doc::Package>> {
     let mut recorder = Recorder::new(options);
-    let mut document = read_docx(source, &mut recorder)?;
+    let document = read_docx_for_doc(source, &mut recorder)?;
+    finish_doc(document, recorder)
+}
+
+fn read_docx_for_doc(
+    source: &litchi_docx::Package,
+    recorder: &mut Recorder<'_>,
+) -> Result<model::Document> {
+    let mut document = read_docx(source, recorder)?;
     match litchi_ooxml_common::properties::app::read(source.opc_package()) {
         Ok(Some(app)) => document.metadata.hyperlink_base = app.hyperlink_base,
         Ok(None) => {},
@@ -161,7 +169,7 @@ pub fn docx_to_doc(
             ));
         },
     }
-    finish_doc(document, recorder)
+    Ok(document)
 }
 
 fn read_docx(
@@ -869,7 +877,7 @@ pub(crate) fn convert_bytes(
                 litchi_docx::Package::from_bytes_with_options(input, docx_open_options(options)?)
                     .map_err(|error| Error::read(source, error))?;
             let mut recorder = Recorder::new(options);
-            let document = read_docx(&package, &mut recorder)?;
+            let document = read_docx_for_doc(&package, &mut recorder)?;
             drop(package);
             finish_doc(document, recorder)?.try_map(|output| {
                 write_limited(
