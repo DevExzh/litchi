@@ -77,3 +77,30 @@ fn a_reset_after_an_override_starts_a_new_edit_domain() {
     assert!(editor.character_groups(0, 1).unwrap()[0].starts_with(&before));
     assert!(editor.character_groups(0, 1).unwrap()[0].ends_with(&[0x33, 0x2a, 0, 0x0c, 0x2a, 7]));
 }
+
+#[test]
+fn editor_decodes_surrogates_across_logically_adjacent_unicode_pieces() {
+    let mut editor = editor();
+    let mut first = editor.pieces[0].clone();
+    first.start = 0;
+    first.end = 2;
+    first.unicode = true;
+    let mut second = first.clone();
+    second.start = 2;
+    second.end = 4;
+    second.fc = editor.word.len() as u32;
+    for u in [0xde04u16, u16::from(b'B')] {
+        editor.word.extend_from_slice(&u.to_le_bytes());
+    }
+    first.fc = editor.word.len() as u32;
+    for u in [u16::from(b'A'), 0xd83d] {
+        editor.word.extend_from_slice(&u.to_le_bytes());
+    }
+    editor.pieces = vec![first, second];
+    assert_eq!(editor.decode_text_range(0, 4).unwrap(), "A😄B");
+    assert_eq!(editor.decode_text_range(1, 3).unwrap(), "😄");
+    assert!(editor.decode_text_range(0, 2).is_err());
+    assert!(editor.decode_text_range(2, 4).is_err());
+    editor.pieces[1].unicode = false;
+    assert!(editor.decode_text_range(0, 4).is_err());
+}

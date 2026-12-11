@@ -1456,6 +1456,7 @@ impl RevisionEditor {
     pub(crate) fn decode_text_range(&self, range_start: u32, range_end: u32) -> Result<String> {
         let mut output = String::new();
         let mut covered = 0u32;
+        let mut pending_high = None;
         for piece in &self.pieces {
             if piece.start >= range_end {
                 break;
@@ -1486,17 +1487,32 @@ impl RevisionEditor {
                     .word
                     .get(offset..offset + byte_count)
                     .ok_or_else(|| corrupted("Unicode piece exceeds WordDocument"))?;
-                let units = bytes
-                    .as_chunks::<2>()
-                    .0
-                    .iter()
-                    .map(|value| u16::from_le_bytes([value[0], value[1]]))
-                    .collect::<Vec<_>>();
-                output.push_str(
-                    &String::from_utf16(&units)
-                        .map_err(|_| corrupted("main-story text contains invalid UTF-16"))?,
-                );
+                let units = bytes.as_chunks::<2>().0;
+                let (complete, trailing) = match units.split_last() {
+                    Some((last, rest))
+                        if (0xd800..=0xdbff).contains(&u16::from_le_bytes(*last)) =>
+                    {
+                        (rest, Some(u16::from_le_bytes(*last)))
+                    },
+                    _ => (units, None),
+                };
+                let input = pending_high
+                    .take()
+                    .into_iter()
+                    .chain(complete.iter().copied().map(u16::from_le_bytes));
+                for character in char::decode_utf16(input) {
+                    output.push(
+                        character
+                            .map_err(|_| corrupted("main-story text contains invalid UTF-16"))?,
+                    );
+                }
+                pending_high = trailing;
             } else {
+                if pending_high.is_some() {
+                    return Err(corrupted(
+                        "unpaired high surrogate before a compressed piece",
+                    ));
+                }
                 let fc = piece
                     .fc
                     .checked_add(relative)
@@ -1519,6 +1535,11 @@ impl RevisionEditor {
             covered = covered
                 .checked_add(count)
                 .ok_or_else(|| corrupted("main-story CP count overflow"))?;
+        }
+        if pending_high.is_some() {
+            return Err(corrupted(
+                "selected story range ends inside a surrogate pair",
+            ));
         }
         let expected = range_end - range_start;
         if covered != expected || output.encode_utf16().count() != expected as usize {
