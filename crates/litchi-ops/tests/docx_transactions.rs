@@ -1406,3 +1406,55 @@ fn separate_appends_branch_and_reopen_with_the_same_bytes_as_atomic_edits() {
     );
     assert!(first.find("/body/p[4]").unwrap().is_none());
 }
+
+#[test]
+fn deferred_protection_error_precedes_argument_conversion_failures() {
+    use litchi_ops::{BatchItem, BatchMode};
+    for mode in [SourceMode::Auto, SourceMode::Eager] {
+        let file = litchi_ops::open_bytes_with(
+            document_package(XML, true),
+            &OpenOptions::new().source_mode(mode),
+        )
+        .unwrap();
+        let mut set = BatchItem::new("set");
+        set.path = Some("/body/p[1]".into());
+        set.props = Some(Props::from_wire([("align", "right")]));
+        let mut add = BatchItem::new("add");
+        add.parent = Some("/body".into());
+        let mut valid_add = add.clone();
+        valid_add.kind = Some("p".into());
+        for command in [add, valid_add] {
+            let error = file
+                .batch(&[set.clone(), command], BatchMode::Atomic)
+                .unwrap_err();
+            assert_eq!(
+                (error.code(), error.item()),
+                (Code::DocumentProtected, Some(0))
+            );
+        }
+        for command in ["add", "move", "placement"] {
+            let error = file
+                .edit(|tx| {
+                    tx.set("/body/p[1]", Props::from_wire([("align", "right")]))?;
+                    match command {
+                        "add" => {
+                            tx.add("/body/p[", NewNode::wire("p"))?;
+                        },
+                        "move" => tx.move_to("/body/p[", Placement::End)?,
+                        _ => tx.move_to(
+                            "/body/p[1]",
+                            Placement::Before(litchi_ops::path::PathArg::parse(
+                                "/body/p[@text!=other]",
+                            )?),
+                        )?,
+                    }
+                    Ok(())
+                })
+                .unwrap_err();
+            assert_eq!(
+                (error.code(), error.item()),
+                (Code::DocumentProtected, Some(0))
+            );
+        }
+    }
+}

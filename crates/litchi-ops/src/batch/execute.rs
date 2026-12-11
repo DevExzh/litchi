@@ -367,12 +367,8 @@ impl File {
                     let command = match admit(verb, &item) {
                         Ok(command) => command,
                         Err(error) => {
-                            let error = error.with_item(index);
-                            if mode == BatchMode::Atomic || fatal(&error) {
-                                return Err(error);
-                            }
-                            results.push(ItemResult::Failed(error));
-                            continue;
+                            edit.flush_pending()?;
+                            return Err(error.with_item(index));
                         },
                     };
                     let BatchOp::Add { parent, node } = command else {
@@ -390,14 +386,8 @@ impl File {
                             continue;
                         },
                         Ok(None) => {},
-                        Err(error) => {
-                            let error = error.with_item(index);
-                            if mode == BatchMode::Atomic || fatal(&error) {
-                                return Err(error);
-                            }
-                            results.push(ItemResult::Failed(error));
-                            continue;
-                        },
+                        Err(error) if error.item().is_some() => return Err(error),
+                        Err(error) => return Err(error.with_item(index)),
                     }
                 }
                 // An atomic batch first offers a `set` or a `remove` to the

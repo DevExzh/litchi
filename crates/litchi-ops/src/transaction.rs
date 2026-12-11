@@ -831,20 +831,8 @@ impl Edit {
                 }
                 .into());
             }
-            let target = match _target.into_target() {
-                Ok(target) => target,
-                Err(error) => {
-                    self.flush_pending()?;
-                    return Err(error);
-                },
-            };
-            let props = match crate::Props::from_props(_props) {
-                Ok(props) => props,
-                Err(error) => {
-                    self.flush_pending()?;
-                    return Err(error);
-                },
-            };
+            let target = self.admit_argument(_target.into_target())?;
+            let props = self.admit_argument(crate::Props::from_props(_props))?;
             if crate::find::requested(&props) {
                 self.matched = Some(self.find_replace(&target, &props)?);
                 return Ok(());
@@ -1337,8 +1325,8 @@ impl Edit {
     ) -> Result<Option<Path<'static>>> {
         #[cfg(feature = "docx")]
         if matches!(self.current, File::Docx(_)) {
-            let parent = parent.into_path()?;
-            let node = node.into_node()?;
+            let parent = self.admit_argument(parent.into_path())?;
+            let node = self.admit_argument(node.into_node())?;
             return if crate::format::docx::append::Run::accepts(&parent, &node, true) {
                 self.add_docx(parent, node, true, _item).map(Some)
             } else {
@@ -1394,13 +1382,7 @@ impl Edit {
                 }
                 .into());
             }
-            let target = match _target.into_target() {
-                Ok(target) => target,
-                Err(error) => {
-                    self.flush_pending()?;
-                    return Err(error);
-                },
-            };
+            let target = self.admit_argument(_target.into_target())?;
             if self.coalesce_remove_parsed(&target, index)?.is_some() {
                 return Ok(());
             }
@@ -1724,8 +1706,8 @@ impl Edit {
             let index = self.operations;
             let result = (|| {
                 self.admit_docx_operation()?;
-                let path = _path.into_path()?;
-                let to = _to.into_placement()?;
+                let path = self.admit_argument(_path.into_path())?;
+                let to = self.admit_argument(_to.into_placement())?;
                 if self.reorder_docx(&path, Some(&to), index)?.is_some() {
                     return Ok(());
                 }
@@ -3433,6 +3415,12 @@ impl Edit {
         Ok(changed)
     }
 
+    // Arguments may be parsed before a coalesced edit is published. Its
+    // failure still belongs to the earlier mutation.
+    fn admit_argument<T>(&mut self, value: Result<T>) -> Result<T> {
+        value.or_else(|error| self.flush_pending().and(Err(error)))
+    }
+
     #[cfg(feature = "docx")]
     pub(crate) fn admit_docx_operation(&mut self) -> Result<()> {
         if self.operations >= self.limits.max_operations() {
@@ -3456,12 +3444,12 @@ impl Edit {
         item: usize,
     ) -> Result<Path<'static>> {
         self.check()?;
-        let result = self.admit_docx_operation().and_then(|()| {
-            match (parent.into_path(), node.into_node()) {
-                (Ok(parent), Ok(node)) => self.add_docx_parsed(parent, node, command, item),
-                (Err(error), _) | (_, Err(error)) => self.flush_pending().and(Err(error)),
-            }
-        });
+        let result = (|| {
+            self.admit_docx_operation()?;
+            let parent = self.admit_argument(parent.into_path())?;
+            let node = self.admit_argument(node.into_node())?;
+            self.add_docx_parsed(parent, node, command, item)
+        })();
         result.map_err(|error| self.poison(error, item))
     }
 
