@@ -915,14 +915,30 @@ impl Reader<'_, '_, '_> {
                         self.rec
                             .degraded(Category::Backgrounds, loc, Reason::Approximated)?;
                     }
-                    let degrees = g
-                        .attribute((DRAWNS, "angle"))
-                        .and_then(|s| {
-                            s.strip_suffix("deg")
-                                .and_then(|n| n.parse::<f64>().ok())
-                                .or_else(|| s.parse::<f64>().ok().map(|n| n / 10.))
-                        })
-                        .unwrap_or(0.);
+                    let degrees = match g.attribute((DRAWNS, "angle")) {
+                        None => 0.,
+                        Some(v) => match v
+                            .parse::<f64>()
+                            .ok()
+                            .filter(|a| a.is_finite())
+                            .map(|a| a / 10.)
+                            .or_else(|| {
+                                v.parse::<litchi_odf_common::value::Angle>()
+                                    .ok()
+                                    .map(|a| a.degrees())
+                                    .filter(|a| a.is_finite())
+                            }) {
+                            Some(a) => a.rem_euclid(360.),
+                            None => {
+                                self.rec.degraded(
+                                    Category::Backgrounds,
+                                    loc,
+                                    Reason::UnreadableSource,
+                                )?;
+                                0.
+                            },
+                        },
+                    };
                     Some(Fill::Gradient {
                         stops: vec![(0, a), (100_000, b)],
                         angle: ((90. - degrees) * 60_000.).round() as i32,

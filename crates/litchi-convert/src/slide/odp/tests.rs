@@ -919,3 +919,13 @@ fn wrong_namespace_style_definitions_cannot_satisfy_a_font_reference() {
             .any(|f| format!("{:?}", f.reason).contains("}font-name"))
     );
 }
+
+#[test]
+fn gradient_angles_with_explicit_radian_units_keep_their_orientation() {
+    let styles = r##"<draw:gradient draw:name="G" draw:style="linear" draw:start-color="#000000" draw:end-color="#ffffff" draw:angle="1.5707963267948966rad"/><style:style style:name="R" style:family="graphic"><style:graphic-properties draw:fill="gradient" draw:fill-gradient-name="G"/></style:style>"##;
+    let (deck, _) = deck_of(&odp(
+        styles,
+        r#"<draw:rect draw:style-name="R" svg:width="1cm" svg:height="1cm"/>"#,
+    ));
+    assert!(matches!(deck.slides[0].shapes[0].fill,Fill::Gradient{angle,..} if angle==0));
+}

@@ -92,12 +92,15 @@ pub(super) fn mapped(n: roxmltree::Node<'_, '_>, a: Attribute<'_, '_>) -> bool {
                 .and_then(|s| s.parse::<u32>().ok())
                 .is_some_and(|n| n.checked_mul(1000).is_some())
         },
-        (Some(FONS), "font-family") => true,
+        (Some(FONS), "font-family") => !v.contains(','),
+        (Some(FONS), "font-size") => parse_length(v)
+            .and_then(|l| l.twips())
+            .is_some_and(|n| (1..=i64::from(u16::MAX)).contains(&n.value)),
         (
             Some(FONS),
-            "font-size" | "padding" | "padding-top" | "padding-bottom" | "padding-left"
-            | "padding-right" | "margin-left" | "margin-top" | "margin-bottom" | "text-indent"
-            | "page-width" | "page-height",
+            "padding" | "padding-top" | "padding-bottom" | "padding-left" | "padding-right"
+            | "margin-left" | "margin-top" | "margin-bottom" | "text-indent" | "page-width"
+            | "page-height",
         ) => length(),
         (Some(FONS), "line-height") => {
             length()
@@ -172,7 +175,10 @@ pub(super) fn mapped(n: roxmltree::Node<'_, '_>, a: Attribute<'_, '_>) -> bool {
         (Some(DRAWNS), "textarea-vertical-align") => matches!(v, "top" | "middle" | "bottom"),
         (Some(DRAWNS), "mirror-horizontal" | "mirror-vertical") => flag,
         (Some(DRAWNS), "kind") => v == "full",
-        (Some(DRAWNS), "type" | "angle" | "style") => true, // Geometry/gradient handlers report unsupported variants.
+        (Some(DRAWNS), "type") if n.has_tag_name((DRAWNS, "connector")) => {
+            matches!(v, "standard" | "line" | "lines" | "curve")
+        },
+        (Some(DRAWNS), "type" | "angle" | "style") => true, // Geometry and gradient handlers report unsupported values.
         (
             Some(PRESENTATIONNS),
             "name"
@@ -210,17 +216,28 @@ pub(super) fn mapped(n: roxmltree::Node<'_, '_>, a: Attribute<'_, '_>) -> bool {
         (Some(PRESENTATIONNS), "visibility") => matches!(v, "visible" | "hidden"),
         (Some(PRESENTATIONNS), "transition-type") => matches!(v, "automatic" | "manual"),
         (Some(PRESENTATIONNS), "transition-speed") => matches!(v, "fast" | "medium" | "slow"),
-        (Some(PRESENTATIONNS), "node-type" | "preset-class" | "transition-style") => true,
+        (Some(PRESENTATIONNS), "node-type") => matches!(
+            v,
+            "on-click" | "with-previous" | "after-previous" | "timing-root" | "main-sequence"
+        ),
+        (Some(PRESENTATIONNS), "preset-class" | "transition-style") => true,
         (Some(PRESENTATIONNS), "duration") => litchi_odf_common::datatype::Duration::decode(v)
             .is_ok_and(|d| u32::try_from(d.num_milliseconds()).is_ok()),
         (Some(PRESENTATIONNS), "preset-id") => true, // Matched against the translated effect.
         (Some(SMILNS), "fill") => v == "hold",
         (Some(SMILNS), "begin" | "dur") => {
-            v == "next"
-                || v == "indefinite"
+            (v == "next"
+                && a.name() == "begin"
+                && n.has_tag_name((ANIMNS, "par"))
+                && n.attribute((PRESENTATIONNS, "node-type")).is_none())
+                || (v == "indefinite" && a.name() == "dur")
                 || v.strip_suffix("ms")
-                    .or_else(|| v.strip_suffix('s'))
-                    .is_some_and(|n| n.parse::<f64>().is_ok_and(|n| n.is_finite() && n >= 0.))
+                    .is_some_and(|raw| raw.parse::<u32>().is_ok())
+                || v.strip_suffix('s')
+                    .and_then(|raw| raw.parse::<f64>().ok())
+                    .is_some_and(|secs| {
+                        (0.0..=f64::from(u32::MAX)).contains(&(secs * 1000.).round())
+                    })
         },
         (Some(SMILNS), "direction") => matches!(v, "forward" | "reverse"),
         (Some(SMILNS), "targetElement" | "type" | "to" | "attributeName") => true,
