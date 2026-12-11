@@ -21,9 +21,8 @@ use crate::report::{Converted, Recorder};
 struct Model {
     objects: litchi_xlsx::authoring::ObjectParts,
     workbook: Workbook,
-    // SpreadsheetML ISO dates occupy string slots in the authoring model.
     #[cfg(feature = "ods")]
-    iso_dates: std::collections::HashSet<u32>,
+    ods_details: super::ods::SourceDetails,
 }
 
 impl From<Workbook> for Model {
@@ -32,7 +31,7 @@ impl From<Workbook> for Model {
             objects: Default::default(),
             workbook,
             #[cfg(feature = "ods")]
-            iso_dates: Default::default(),
+            ods_details: Default::default(),
         }
     }
 }
@@ -100,7 +99,7 @@ fn read(
             Ok(Model {
                 workbook,
                 objects,
-                iso_dates: Default::default(),
+                ods_details: Default::default(),
             })
         },
         FileFormat::Xls => {
@@ -123,15 +122,25 @@ fn read(
             .map_err(|error| Error::read(source, error))?;
             #[cfg(feature = "ods")]
             if target == FileFormat::Ods {
-                let mut iso_dates = std::collections::HashSet::new();
+                let mut ods_details = super::ods::SourceDetails::default();
+                for sheet in package.workbook().sheets() {
+                    if sheet.kind() == litchi_xlsx::WorksheetKind::Worksheet
+                        && sheet
+                            .defaults()
+                            .map_err(|e| Error::read(source, e))?
+                            .is_some_and(|d| d.hidden())
+                    {
+                        ods_details.hidden_rows.insert(sheet.position());
+                    }
+                }
                 let workbook = xlsx::read::read_for_ods(&package, recorder, |id| {
-                    iso_dates.insert(id);
+                    ods_details.iso_dates.insert(id);
                 })?;
                 super::ods::source::opc(&package.into_plain_opc(), source, &workbook, recorder)?;
                 return Ok(Model {
                     objects: Default::default(),
                     workbook,
-                    iso_dates,
+                    ods_details,
                 });
             }
             xlsx::read::read(&package, recorder).map(Model::from)
@@ -180,7 +189,7 @@ fn write(
     match target {
         #[cfg(feature = "ods")]
         FileFormat::Ods => {
-            let bytes = super::ods::write(&workbook, &model.iso_dates, &mut recorder)?;
+            let bytes = super::ods::write(&workbook, &model.ods_details, &mut recorder)?;
             Ok(recorder.finish(bytes))
         },
         FileFormat::Xlsx => {

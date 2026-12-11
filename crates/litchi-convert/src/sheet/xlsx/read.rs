@@ -669,7 +669,9 @@ fn read_dimensions(
     style_handles: &HashMap<litchi_xlsx::Style, u32>,
     resolve_defaults: bool,
 ) -> std::result::Result<(), ReadError> {
-    if let Some(defaults) = worksheet.defaults()? {
+    let defaults = worksheet.defaults()?;
+    let keep_visible = resolve_defaults && defaults.is_some_and(|d| d.hidden());
+    if let Some(defaults) = defaults {
         sheet.default_row_height = Some((defaults.height().get() * 20.0).round() as u16);
         sheet.default_column_width = Some(f64::from(defaults.base_width()));
     }
@@ -702,7 +704,7 @@ fn read_dimensions(
                 style
             },
         };
-        if info != RowInfo::default() {
+        if keep_visible || info != RowInfo::default() {
             sheet.rows.insert(row.index().get(), info);
         }
     }

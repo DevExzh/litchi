@@ -16,6 +16,7 @@ use crate::{Category, Location, Reason, Result, report::Recorder};
 
 pub(super) struct Cells<'a> {
     pub book: &'a Workbook,
+    pub default_hidden: bool,
     pub iso_dates: &'a std::collections::HashSet<u32>,
     pub styles: &'a Styles,
     pub sheet: usize,

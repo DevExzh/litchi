@@ -494,6 +494,33 @@ fn inherited_cell_rotation_maps_both_directions_or_reports_loss() {
 }
 
 #[test]
+fn hidden_default_returns_to_ods_with_explicit_visible_rows() {
+    let original = ods(
+        r#"<table:table table:name="S"><table:table-row table:number-rows-repeated="2"><table:table-cell office:value-type="float" office:value="1"/></table:table-row><table:table-row table:number-rows-repeated="1048574" table:visibility="collapse"><table:table-cell/></table:table-row></table:table>"#,
+    );
+    let xlsx = convert(&original, FileFormat::Xlsx, &Options::new())
+        .unwrap()
+        .output;
+    let back = convert(&xlsx, FileFormat::Ods, &Options::new())
+        .unwrap()
+        .output;
+    let p = litchi_odf_common::core::package::Package::new(&back).unwrap();
+    let data = p.get_file("content.xml").unwrap();
+    let doc = roxmltree::Document::parse(std::str::from_utf8(&data).unwrap()).unwrap();
+    let rows: Vec<_> = doc
+        .descendants()
+        .filter(|n| n.has_tag_name((TABLENS, "table-row")))
+        .collect();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[2].attribute((TABLENS, "visibility")), Some("collapse"));
+    assert_eq!(
+        rows[2].attribute((TABLENS, "number-rows-repeated")),
+        Some("1048574")
+    );
+    assert_ne!(rows[0].attribute((TABLENS, "visibility")), Some("collapse"));
+}
+
+#[test]
 #[ignore = "requires a LibreOffice Calc installation"]
 fn calc_recalculates_biff_rounding_after_import() {
     let body = r#"<table:table table:name="S"><table:table-row><table:table-cell office:value-type="float" office:value="2.7"/><table:table-cell table:formula="of:=FLOOR([.A1];1)" office:value-type="float" office:value="99"/><table:table-cell table:formula="of:=CEILING([.A1];1;1)" office:value-type="float" office:value="99"/></table:table-row></table:table>"#;
