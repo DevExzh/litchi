@@ -348,21 +348,21 @@ pub fn write_to_with_parts<W: Write>(
 
 /// The shared string table, deduplicated.
 #[derive(Default)]
-struct SharedStrings {
-    list: Vec<RichText>,
-    index: HashMap<RichText, usize>,
+struct SharedStrings<'a> {
+    list: Vec<&'a RichText>,
+    index: HashMap<&'a RichText, usize>,
     count: usize,
 }
 
-impl SharedStrings {
-    fn add(&mut self, text: &RichText) -> usize {
+impl<'a> SharedStrings<'a> {
+    fn add(&mut self, text: &'a RichText) -> usize {
         self.count += 1;
         if let Some(index) = self.index.get(text) {
             return *index;
         }
         let index = self.list.len();
-        self.list.push(text.clone());
-        self.index.insert(text.clone(), index);
+        self.list.push(text);
+        self.index.insert(text, index);
         index
     }
 
@@ -885,12 +885,12 @@ fn cell_ref(row: u32, column: u32) -> String {
     format!("{}{}", text::column_letters(column), row + 1)
 }
 
-fn sheet_xml(
-    workbook: &Workbook,
+fn sheet_xml<'a>(
+    workbook: &'a Workbook,
     index: usize,
     sheet: &Sheet,
     extra: &super::objects::SheetObjects,
-    strings: &mut SharedStrings,
+    strings: &mut SharedStrings<'a>,
     rels: &mut Vec<Rel>,
     dxfs: &mut Vec<super::model::Dxf>,
 ) -> String {
@@ -1190,18 +1190,18 @@ fn sheet_view_xml(xml: &mut String, sheet: &Sheet, active: bool) {
     xml.push_str("</sheetView></sheetViews>");
 }
 
-fn sheet_data_xml(
+fn sheet_data_xml<'a>(
     xml: &mut String,
-    workbook: &Workbook,
+    workbook: &'a Workbook,
     sheet: &Sheet,
-    strings: &mut SharedStrings,
+    strings: &mut SharedStrings<'a>,
     rows_hidden_by_default: bool,
     rows: impl Iterator<Item = (u32, RowInfo)>,
 ) {
     xml.push_str("<sheetData>");
     let mut rows = rows.peekable();
     let mut cells = sheet.cells.iter().peekable();
-    let mut address = Vec::with_capacity(10);
+    let mut row_digits = String::with_capacity(10);
     loop {
         let next_cell_row = cells.peek().map(|cell| cell.row);
         let next_info_row = rows.peek().map(|(row, _)| *row);
@@ -1216,7 +1216,11 @@ fn sheet_data_xml(
         } else {
             None
         };
-        let _ = write!(xml, "<row r=\"{}\"", row + 1);
+        row_digits.clear();
+        let _ = write!(row_digits, "{}", u64::from(row) + 1);
+        xml.push_str(r#"<row r=""#);
+        xml.push_str(&row_digits);
+        xml.push('"');
         if let Some(info) = info {
             if let Some(height) = info.height {
                 let _ = write!(
@@ -1244,30 +1248,31 @@ fn sheet_data_xml(
         }
         xml.push('>');
         while let Some(cell) = cells.next_if(|cell| cell.row == row) {
-            cell_xml(xml, workbook, cell, strings, &mut address);
+            cell_xml(xml, workbook, cell, strings, &row_digits);
         }
         xml.push_str("</row>");
     }
     xml.push_str("</sheetData>");
 }
 
-fn cell_xml(
+/// Write the bijective base-26 column label directly into its cell reference.
+fn push_column(xml: &mut String, column: u32) {
+    if column >= 26 {
+        push_column(xml, column / 26 - 1);
+    }
+    xml.push(char::from(b'A' + (column % 26) as u8));
+}
+
+fn cell_xml<'a>(
     xml: &mut String,
-    workbook: &Workbook,
+    workbook: &'a Workbook,
     cell: &Cell,
-    strings: &mut SharedStrings,
-    address: &mut Vec<u8>,
+    strings: &mut SharedStrings<'a>,
+    row_digits: &str,
 ) {
     xml.push_str(r#"<c r=""#);
-    if let Ok(at) = litchi_sheet::Cell::at(cell.row, cell.column) {
-        address.clear();
-        at.append_a1(address);
-        xml.push_str(
-            std::str::from_utf8(address).expect("A1 references use ASCII letters and digits"),
-        );
-    } else {
-        xml.push_str(&cell_ref(cell.row, cell.column));
-    }
+    push_column(xml, cell.column);
+    xml.push_str(row_digits);
     xml.push('"');
     if cell.xf != 0 {
         let _ = write!(xml, " s=\"{}\"", cell.xf);
@@ -1298,11 +1303,17 @@ fn cell_xml(
     match &cell.value {
         Value::Blank => {},
         Value::Number(number) => {
-            let _ = write!(xml, "<v>{}</v>", opc::number(*number));
+            xml.push_str("<v>");
+            opc::push_number(xml, *number);
+            xml.push_str("</v>");
         },
         Value::Text(index) => {
-            let empty = RichText::default();
-            let text = text_of(*index).unwrap_or(&empty);
+            static EMPTY: RichText = RichText {
+                text: String::new(),
+                runs: Vec::new(),
+                phonetic: None,
+            };
+            let text = text_of(*index).unwrap_or(&EMPTY);
             if cell.formula.is_some() {
                 let _ = write!(xml, "<v>{}</v>", escape(&text.text));
             } else {
@@ -1585,4 +1596,19 @@ fn validations_xml(xml: &mut String, sheet: &Sheet) {
         xml.push_str("</dataValidation>");
     }
     xml.push_str("</dataValidations>");
+}
+
+#[cfg(test)]
+mod shared_string_tests {
+    use super::*;
+    #[test]
+    fn shared_strings_borrow_unique_source_values_in_first_use_order() {
+        let value = RichText::plain("table heading");
+        let equal = value.clone();
+        let mut strings = SharedStrings::default();
+        assert_eq!(strings.add(&value), 0);
+        assert_eq!(strings.add(&equal), 0);
+        let retained: &RichText = std::borrow::Borrow::borrow(&strings.list[0]);
+        assert!(std::ptr::eq(retained, &value));
+    }
 }

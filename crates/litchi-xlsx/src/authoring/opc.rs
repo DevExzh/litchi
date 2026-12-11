@@ -130,12 +130,13 @@ pub(super) fn escape(text: &str) -> String {
 }
 
 /// A number as SpreadsheetML writes a cell value.
-pub(super) fn number(value: f64) -> String {
+pub(super) fn push_number(out: &mut String, value: f64) {
+    use std::fmt::Write as _;
     let magnitude = value.abs();
     if magnitude != 0.0 && !(1e-6..1e16).contains(&magnitude) {
-        format!("{value:E}")
+        let _ = write!(out, "{value:E}");
     } else {
-        format!("{value}")
+        let _ = write!(out, "{value}");
     }
 }
 
