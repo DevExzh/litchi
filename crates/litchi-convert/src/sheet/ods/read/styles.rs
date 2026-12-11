@@ -6,11 +6,12 @@ use crate::sheet::model::*;
 use crate::{Category, Location, Reason, Result, report::Recorder};
 use litchi_odf_common::namespace::*;
 use roxmltree::Node;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 pub(super) struct Formats<'a> {
     pub(super) styles: OdfStyles<'a>,
     resolved: HashMap<(String, u16), u32>,
+    audited: HashSet<Node<'a, 'a>>,
 }
 
 impl<'a> Formats<'a> {
@@ -18,8 +19,92 @@ impl<'a> Formats<'a> {
         Self {
             styles,
             resolved: HashMap::new(),
+            audited: HashSet::new(),
         }
     }
+    /// Check only properties effective on a style actually used by an exported cell or span.
+    fn audit_style(
+        &mut self,
+        family: &str,
+        name: &str,
+        loc: Location,
+        rec: &mut Recorder<'_>,
+    ) -> Result<()> {
+        let root = self
+            .styles
+            .get(family, name)
+            .or_else(|| self.styles.get(family, ""));
+        let Some(root) = root.filter(|n| self.audited.insert(*n)) else {
+            return Ok(());
+        };
+        let mut chain = std::iter::successors(Some(root), |n| {
+            n.attribute((STYLENS, "parent-style-name"))
+                .and_then(|p| self.styles.get(family, p))
+        })
+        .take(64)
+        .chain(self.styles.get(family, ""));
+        if chain.any(|n| {
+            n.children().filter(Node::is_element).any(|props| {
+                let tag = props.tag_name().name();
+                if !tag.ends_with("-properties") {
+                    return false;
+                }
+                props.attributes().any(|a| {
+                    let ns = a.namespace().unwrap_or("");
+                    if self.styles.property(family, name, tag, ns, a.name()) != Some(a.value()) {
+                        return false;
+                    }
+                    !match (tag, ns, a.name()) {
+                        (
+                            "table-cell-properties",
+                            FONS,
+                            "background-color" | "border" | "border-left" | "border-right"
+                            | "border-top" | "border-bottom" | "wrap-option",
+                        )
+                        | (
+                            "table-cell-properties",
+                            STYLENS,
+                            "shrink-to-fit" | "rotation-angle" | "vertical-align" | "cell-protect",
+                        )
+                        | ("paragraph-properties", FONS, "text-align")
+                        | (
+                            "text-properties",
+                            FONS,
+                            "font-size" | "font-family" | "font-weight" | "font-style" | "color",
+                        )
+                        | (
+                            "text-properties",
+                            STYLENS,
+                            "font-name"
+                            | "text-underline-style"
+                            | "text-underline-type"
+                            | "text-line-through-style"
+                            | "text-position",
+                        ) => true,
+                        ("table-cell-properties", STYLENS, "direction") => {
+                            matches!(a.value(), "ttb" | "ltr")
+                        },
+                        (
+                            "table-cell-properties",
+                            STYLENS,
+                            "rotation-align" | "diagonal-bl-tr" | "diagonal-tl-br",
+                        ) => a.value() == "none",
+                        ("table-cell-properties", STYLENS, "repeat-content") => {
+                            a.value() == "false"
+                        },
+                        ("table-cell-properties", STYLENS, "text-align-source") => {
+                            a.value() == "value-type"
+                        },
+                        _ => false,
+                    }
+                }) || props.children().any(|p| p.is_element())
+            })
+        }) {
+            rec.degraded(Category::CellStyles, loc, Reason::NotRepresentable)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn set_default(
         &mut self,
         book: &mut Workbook,
@@ -50,6 +135,7 @@ impl<'a> Formats<'a> {
         if !name.is_empty() && self.styles.get("table-cell", name).is_none() {
             rec.dropped(Category::CellStyles, loc, Reason::UnreadableSource)?;
         }
+        self.audit_style("table-cell", name, loc, rec)?;
         let prop = |el, ns, key| self.styles.property("table-cell", name, el, ns, key);
         let cell = |ns, k| prop("table-cell-properties", ns, k);
         let font = self.font("table-cell", name, book.styles.fonts[0].clone());
@@ -110,6 +196,27 @@ impl<'a> Formats<'a> {
         };
         if let Some(v) = cell(STYLENS, "vertical-align") {
             xf.alignment.vertical = VAlign::from_xml(if v == "middle" { "center" } else { v });
+        }
+        if let Some(raw) = cell(STYLENS, "rotation-angle") {
+            let degrees = raw
+                .parse::<litchi_odf_common::value::Angle>()
+                .ok()
+                .map(|v| v.degrees().rem_euclid(360.));
+            match degrees {
+                Some(d)
+                    if (d - d.round()).abs() < 1e-9 && (d.round() <= 90. || d.round() >= 270.) =>
+                {
+                    let angle = d.round() as u16 % 360;
+                    xf.alignment.rotation = if angle <= 90 { angle } else { 450 - angle } as u8;
+                },
+                _ => rec.degraded(Category::CellStyles, loc, Reason::NotRepresentable)?,
+            }
+        }
+        if cell(STYLENS, "direction") == Some("ttb") {
+            if xf.alignment.rotation != 0 {
+                rec.degraded(Category::CellStyles, loc, Reason::NotRepresentable)?;
+            }
+            xf.alignment.rotation = 255;
         }
         xf.alignment.wrap = cell(FONS, "wrap-option") == Some("wrap");
         xf.alignment.shrink = cell(STYLENS, "shrink-to-fit") == Some("true");
@@ -196,7 +303,7 @@ impl<'a> Formats<'a> {
     }
 
     pub(super) fn rich_text(
-        &self,
+        &mut self,
         cell: Node<'_, '_>,
         base: u32,
         book: &mut Workbook,
@@ -242,6 +349,7 @@ impl<'a> Formats<'a> {
                     .filter_map(|n| n.attribute((TEXTNS, "style-name")))
                     .collect();
                 for name in chain.into_iter().rev() {
+                    self.audit_style("text", name, loc, rec)?;
                     font = self.font("text", name, font);
                 }
                 let font = intern(&mut book.styles.fonts, font);

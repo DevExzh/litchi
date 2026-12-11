@@ -462,6 +462,38 @@ fn extension_functions_require_their_excel_argument_lists() {
 }
 
 #[test]
+fn inherited_cell_rotation_maps_both_directions_or_reports_loss() {
+    let body = r#"<table:table table:name="S"><table:table-row><table:table-cell table:style-name="child" office:value-type="float" office:value="1"/></table:table-row></table:table>"#;
+    for (angle, expected, loss) in [
+        ("90", 90, false),
+        ("-45deg", 135, false),
+        ("100grad", 90, false),
+        ("135", 0, true),
+    ] {
+        let styles = format!(
+            r#"<style:style style:name="parent" style:family="table-cell"><style:table-cell-properties style:rotation-angle="{angle}"/></style:style><style:style style:name="child" style:family="table-cell" style:parent-style-name="parent"/>"#
+        );
+        let opts = Options::new();
+        let mut rec = Recorder::new(&opts);
+        let book = read(&sample(Kind::Spreadsheet, &styles, body), &mut rec).unwrap();
+        assert_eq!(
+            book.styles.cell_xfs[book.sheets[0].cells[0].xf as usize]
+                .alignment
+                .rotation,
+            expected
+        );
+        assert_eq!(
+            rec.finish(())
+                .report
+                .findings_in(Category::CellStyles)
+                .next()
+                .is_some(),
+            loss
+        );
+    }
+}
+
+#[test]
 #[ignore = "requires a LibreOffice Calc installation"]
 fn calc_recalculates_biff_rounding_after_import() {
     let body = r#"<table:table table:name="S"><table:table-row><table:table-cell office:value-type="float" office:value="2.7"/><table:table-cell table:formula="of:=FLOOR([.A1];1)" office:value-type="float" office:value="99"/><table:table-cell table:formula="of:=CEILING([.A1];1;1)" office:value-type="float" office:value="99"/></table:table-row></table:table>"#;
@@ -501,6 +533,16 @@ fn a_custom_epoch_reports_loss_for_plain_date_arithmetic() {
     let body = r#"<table:calculation-settings><table:null-date table:date-value="1900-01-01"/></table:calculation-settings><table:table table:name="S"><table:table-row><table:table-cell office:value-type="float" office:value="43829" table:formula="of:=DATE(2020;1;1)"/></table:table-row></table:table>"#;
     let (_, r) = workbook(body);
     assert_eq!(r.findings_in(Category::Calculation).count(), 1);
+}
+
+#[test]
+fn inherited_unmapped_cell_properties_prevent_strict_export() {
+    let styles = r#"<style:style style:name="p" style:family="table-cell"><style:table-cell-properties style:print-content="false"/></style:style><style:style style:name="c" style:family="table-cell" style:parent-style-name="p"/>"#;
+    let body = r#"<table:table table:name="S"><table:table-row><table:table-cell table:style-name="c" office:value-type="float" office:value="1"/></table:table-row></table:table>"#;
+    let src = sample(Kind::Spreadsheet, styles, body);
+    assert!(
+        matches!(convert(&src,FileFormat::Xlsx,&Options::new().on_loss(crate::OnLoss::Fail)),Err(Error::LossRefused{finding}) if finding.category==Category::CellStyles)
+    );
 }
 
 #[test]
