@@ -814,3 +814,14 @@ fn shape_rotations_accumulate_and_rotate_prior_translations() {
     assert!((a.x - b.x - ((cos - 1.) * 1_440_000. + sin * 720_000.).round() as i64).abs() <= 1);
     assert!((a.y - b.y - ((cos - 1.) * 720_000. - sin * 1_440_000.).round() as i64).abs() <= 1);
 }
+
+#[test]
+fn rectangle_corner_radius_sets_the_round_rect_adjustment() {
+    let (deck, _) = deck_of(&odp(
+        "",
+        r#"<draw:rect draw:corner-radius="5mm" svg:width="4cm" svg:height="2cm"/>"#,
+    ));
+    assert!(
+        matches!(&deck.slides[0].shapes[0].geometry,Some(Geometry::Preset{preset:Preset::RoundRect,adjust}) if adjust==&[("adj".into(),25_000)])
+    );
+}

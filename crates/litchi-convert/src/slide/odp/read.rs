@@ -554,6 +554,33 @@ impl Reader<'_, '_, '_> {
                             adjust: vec![],
                         })
                     };
+                    if n.has_tag_name((DRAWNS, "rect"))
+                        && let Some(raw) = n.attribute((DRAWNS, "corner-radius"))
+                    {
+                        match (length(Some(raw)), x.map(|b| b.cx.min(b.cy))) {
+                            (Some(0), _) => {},
+                            (Some(radius), Some(side)) if radius > 0 && side > 0 => {
+                                let adj = (i128::from(radius) * 100_000 + i128::from(side / 2))
+                                    / i128::from(side);
+                                if adj > 50_000 {
+                                    self.rec.degraded(
+                                        Category::Shapes,
+                                        loc,
+                                        Reason::Approximated,
+                                    )?;
+                                }
+                                geom = Some(Geometry::Preset {
+                                    preset: Preset::RoundRect,
+                                    adjust: vec![("adj".to_owned(), adj.min(50_000) as i64)],
+                                });
+                            },
+                            _ => self.rec.degraded(
+                                Category::Shapes,
+                                loc,
+                                Reason::NotRepresentable,
+                            )?,
+                        }
+                    }
                     if geom.is_none() {
                         self.rec
                             .degraded(Category::Shapes, loc, Reason::Approximated)?;
