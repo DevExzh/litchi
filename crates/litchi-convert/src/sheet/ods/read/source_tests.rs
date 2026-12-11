@@ -895,3 +895,16 @@ fn default_named_style_keeps_a_repeated_blank_grid_implicit() {
     assert_ne!(book.styles.cell_xfs[0].fill, 0);
     assert_eq!(book.styles.style_xfs[0].fill, book.styles.cell_xfs[0].fill);
 }
+
+#[test]
+fn binary_cells_with_explicit_unlocked_protection_report_the_lock_difference() {
+    let input = sample(
+        Kind::Spreadsheet,
+        r#"<style:style style:name="Open" style:family="table-cell"><style:table-cell-properties style:cell-protect="none"/></style:style>"#,
+        r#"<table:table table:name="S" table:protected="true"><table:table-row><table:table-cell table:style-name="Open" office:value-type="float" office:value="9"/></table:table-row></table:table>"#,
+    );
+    let report = convert(&input, FileFormat::Xlsb, &Options::new())
+        .unwrap()
+        .report;
+    assert!(report.findings_in(Category::Protection).next().is_some());
+}

@@ -169,6 +169,19 @@ fn register_styles(
     builder: &mut Builder,
     recorder: &mut Recorder<'_>,
 ) -> Result<Vec<u32>> {
+    if workbook
+        .styles
+        .cell_xfs
+        .iter()
+        .any(|xf| !xf.locked || xf.hidden)
+    {
+        // Both the column style writer and per-cell formatter emit default protection.
+        recorder.degraded(
+            Category::Protection,
+            Location::Document,
+            Reason::NotRepresentable,
+        )?;
+    }
     let mut references = BTreeMap::new();
     for (sheet, value) in workbook.sheets.iter().enumerate() {
         for column in &value.columns {
@@ -264,9 +277,6 @@ fn register_styles(
             }),
         };
         let (_, lossy) = format(workbook, xf);
-        if !xf.locked || xf.hidden {
-            recorder.degraded(Category::Protection, location, Reason::NotRepresentable)?;
-        }
         if lossy || xf.quote_prefix {
             recorder.degraded(Category::CellStyles, location, Reason::Approximated)?;
         }
