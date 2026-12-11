@@ -436,7 +436,18 @@ fn indexed_scalar_replacements_match_whole_sheet_writes_across_branches() {
         for &(address, value) in at {
             sheet.set(address, value).unwrap();
         }
-        edit.commit().unwrap().into_package()
+        let commit = edit.commit().unwrap();
+        let replay = source.apply(commit.patch()).unwrap();
+        assert_eq!(
+            replay.package().to_bytes().unwrap(),
+            commit.package().to_bytes().unwrap()
+        );
+        let undo = commit.package().apply(&commit.patch().inverse()).unwrap();
+        assert_eq!(
+            undo.package().to_bytes().unwrap(),
+            source.to_bytes().unwrap()
+        );
+        commit.into_package()
     };
     let edits = [("A1", "first"), ("A1402", "middle"), ("A4200", "last")];
     let branch = replace(&source, &edits);
