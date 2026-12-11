@@ -89,7 +89,15 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "office_container_limits"
+path = "fuzz_targets/office_container_limits.rs"
+test = false
+doc = false
+bench = false
+
 [dependencies]
+litchi-biff = { path = "../../litchi-biff" }
 litchi-core = { path = "../../litchi-core" }
 soapberry-zip = { path = "../../soapberry-zip" }
 libfuzzer-sys = "0.4.13"

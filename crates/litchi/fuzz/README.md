@@ -8,10 +8,11 @@
 | `convert_office` | Convert documents within the Word, spreadsheet and presentation families and reopen the results. |
 | `parse_iwork` | Open Pages, Numbers and Keynote packages and read their contents. |
 | `office_batch` | Apply short metadata and content edits to Word, Excel and PowerPoint files and reopen them. |
+| `office_container_limits` | Open, save and convert Office files at their directory and expanded-size limits. |
 | `package_limits` | Open, publish and convert generated Word packages with different sizes and entry layouts. |
 | `compound_workbook` | Check directory, sector-table and sheet-count limits on compound Excel workbooks. |
 | `odf_grid_limits` | Check XML limits and repeated rows and columns in OpenDocument spreadsheets. |
-| `rtf_group_limits` | Check the event budget for styled RTF paragraphs. |
+| `rtf_group_limits` | Check the exact event budget for repeated, nested RTF paragraphs. |
 | `sheet_formulas` | Write and recalculate small arithmetic formulas in XLS, XLSB and XLSX workbooks. |
 
 ```sh

@@ -29,25 +29,27 @@ fuzz_target!(|data: &[u8]| {
         text.push_str("\\par ");
     }
     text.push('}');
-    let limits = rtf::SourceLimits::builder()
-        .max_events(paragraphs)
-        .unwrap()
-        .build()
-        .unwrap();
-    let options = rtf::OpenOptions::new().source_limits(limits);
+    // The root contributes two braces and two header controls. Each styled
+    // group contributes two braces and a control, followed by text and par.
+    let events = 4 + paragraphs * (3 * depth + 2);
+    let open = |max_events| {
+        let limits = rtf::SourceLimits::builder()
+            .max_events(max_events)
+            .unwrap()
+            .build()
+            .unwrap();
+        Package::from_bytes_with_options(
+            text.as_bytes(),
+            rtf::OpenOptions::new().source_limits(limits),
+        )
+    };
     assert!(matches!(
-        Package::from_bytes_with_options(text.as_bytes(), options),
-        Err(rtf::Error::Limit {
-            kind: rtf::SourceLimitKind::Events,
-            ..
-        })
+        open(events - 1),
+        Err(rtf::Error::Limit { kind: rtf::SourceLimitKind::Events, observed, maximum })
+            if observed == events && maximum == events - 1
     ));
     assert_eq!(
-        Package::from_bytes(text.as_bytes())
-            .unwrap()
-            .text()
-            .matches("Note")
-            .count(),
+        open(events).unwrap().text().matches("Note").count(),
         paragraphs
     );
     generated::round_trip(text.as_bytes(), FileFormat::Rtf, FileFormat::Docx);
