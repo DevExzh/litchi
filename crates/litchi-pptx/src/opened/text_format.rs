@@ -693,7 +693,7 @@ fn stage_admitted_text_edits(
                     ));
                 }
                 if !tables.contains_key(&slot) {
-                    let cells = TableCells::locate(element)?;
+                    let cells = TableCells::locate(xml, elements[slot].1.clone())?;
                     tables.try_reserve(1).map_err(|source| Error::Allocation {
                         resource: "opened-presentation text property tables",
                         source,
@@ -2412,14 +2412,6 @@ fn rewrite_shape(
 // Table cells
 // ---------------------------------------------------------------------------
 
-fn descend(xml: &[u8], node: &Node, local: &[u8]) -> Result<Node> {
-    let kids = children(xml, node)?;
-    child(xml, &kids, local)
-        .cloned()
-        .ok_or_else(|| invalid("the table frame lacks its graphic table"))
-}
-
-/// Rewrite a `p:graphicFrame` holding an `a:tbl` for one cell.
 /// A shape's `a:p` elements, located once, and the paragraphs a batch has
 /// rewritten so far.
 struct ShapeParagraphs {
@@ -2481,24 +2473,8 @@ struct TableCells {
 }
 
 impl TableCells {
-    fn locate(frame: &[u8]) -> Result<Self> {
-        let node = root(frame)?;
-        let graphic = descend(frame, &node, b"graphic")?;
-        let data = descend(frame, &graphic, b"graphicData")?;
-        let table = descend(frame, &data, b"tbl")?;
-        let mut spans = Vec::new();
-        for tr in children(frame, &table)?
-            .into_iter()
-            .filter(|kid| kid.local(frame) == b"tr")
-        {
-            spans.push(
-                children(frame, &tr)?
-                    .into_iter()
-                    .filter(|kid| kid.local(frame) == b"tc")
-                    .map(|tc| tc.span)
-                    .collect(),
-            );
-        }
+    fn locate(xml: &[u8], frame: Range<usize>) -> Result<Self> {
+        let spans = crate::table::columns::cell_spans(xml, frame)?;
         Ok(Self {
             spans,
             rewritten: std::collections::HashMap::new(),
@@ -2532,35 +2508,17 @@ impl TableCells {
 }
 
 fn rewrite_cell_frame(
-    frame: &[u8],
+    xml: &[u8],
+    span: Range<usize>,
     row: usize,
     column: usize,
     rewrite: impl FnOnce(&[u8]) -> Result<Vec<u8>>,
 ) -> Result<Vec<u8>> {
-    let node = root(frame)?;
-    let graphic = descend(frame, &node, b"graphic")?;
-    let data = descend(frame, &graphic, b"graphicData")?;
-    let table = descend(frame, &data, b"tbl")?;
-    let rows: Vec<Node> = children(frame, &table)?
-        .into_iter()
-        .filter(|kid| kid.local(frame) == b"tr")
-        .collect();
-    let tr = rows.get(row).ok_or(Error::IndexOutOfBounds {
-        index: row,
-        len: rows.len(),
-    })?;
-    let cells: Vec<Node> = children(frame, tr)?
-        .into_iter()
-        .filter(|kid| kid.local(frame) == b"tc")
-        .collect();
-    let tc = cells.get(column).ok_or(Error::IndexOutOfBounds {
-        index: column,
-        len: cells.len(),
-    })?;
-    let replaced = rewrite(&frame[tc.span.clone()])?;
-    let mut splices = Splices::new();
-    splices.replace(tc.span.clone(), replaced);
-    splices.apply(frame)
+    let frame = &xml[span.clone()];
+    let mut cells = TableCells::locate(xml, span)?;
+    let replacement = rewrite(cells.cell(frame, row, column)?)?;
+    cells.rewritten.insert((row, column), replacement);
+    cells.splice(frame)
 }
 
 /// Rewrite one run of a cell's text body, as a shape's run is rewritten.
@@ -2868,10 +2826,7 @@ pub(super) mod paragraphs;
 
 /// Change the direct table-style reference after its table properties exist.
 pub(super) fn table_style(frame: &[u8], style: Option<&str>) -> Result<Vec<u8>> {
-    let graphic = descend(frame, &root(frame)?, b"graphic")?;
-    let data = descend(frame, &graphic, b"graphicData")?;
-    let table = descend(frame, &data, b"tbl")?;
-    let props = descend(frame, &table, b"tblPr")?;
+    let props = root(frame)?;
     let kids = children(frame, &props)?;
     if child(frame, &kids, b"tableStyle").is_some() {
         return Err(Error::refused(

@@ -368,11 +368,15 @@ impl Edit {
         next.extend_from_slice(&xml[end..]);
         if style_changed {
             let end = span.end - tag.len() + replacement.len();
+            let props = frame_table(&next, span.start..end)?
+                .properties_span()?
+                .ok_or_else(|| invalid("the selected table has no properties"))?;
+            let range = span.start + props.start..span.start + props.end;
             let replacement = super::super::text_format::table_style(
-                &next[span.start..end],
+                &next[range.clone()],
                 target.style_id.as_deref(),
             )?;
-            next.splice(span.start..end, replacement);
+            next.splice(range, replacement);
         }
         let staged = crate::shape::Scene::read(&next, shape_limits)?;
         let after = staged.shape(key)?;

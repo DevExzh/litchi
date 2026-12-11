@@ -175,6 +175,12 @@ impl<'a> Table<'a> {
         Ok((opening(self.span)?, properties))
     }
 
+    pub(crate) fn properties_span(self) -> Result<Option<std::ops::Range<usize>>> {
+        Ok(scan_with_context(self.xml()?, b"tblPr", self.context)?
+            .first()
+            .map(|s| self.span.start + s.start..self.span.start + s.end))
+    }
+
     /// Borrow the exact table element.
     ///
     /// # Errors

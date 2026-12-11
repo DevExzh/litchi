@@ -1344,3 +1344,55 @@ fn a_run_refuses_paragraph_alignment_before_applying_its_color() -> Result<()> {
     assert!(edit.commit()?.into_parts().1.is_noop());
     Ok(())
 }
+
+#[test]
+fn cell_edits_skip_foreign_table_rows_and_cells() -> Result<()> {
+    use super::text_format::{
+        TextBody, TextChange, stage_text_properties_with_limits, stage_text_structure_with_limits,
+    };
+    let source = String::from_utf8(slide_xml(&deck()?)?).unwrap();
+    let table = source
+        .find("<a:tbl>")
+        .unwrap_or_else(|| source.find("<a:tbl ").unwrap());
+    let foreign = r#"<v:tbl xmlns:v="urn:vendor"><v:tr><v:tc><v:tcPr/></v:tc></v:tr></v:tbl>"#;
+    let mut xml = source.clone();
+    xml.insert_str(table, foreign);
+    let target = TextTarget::Cell {
+        shape: at(1),
+        row: at(0),
+        column: at(0),
+    };
+    let edit = TextAssignment::new(
+        target,
+        TextProperties::default().with_cell_anchor(Some(litchi_drawingml::text::Anchor::Bottom)),
+    );
+    let (after, _) = stage_text_properties_with_limits(
+        xml.as_bytes(),
+        &[edit],
+        4096,
+        1 << 22,
+        Default::default(),
+    )?;
+    assert!(contains(&after.unwrap(), foreign));
+    let change = TextChange::InsertRun {
+        paragraph: 0,
+        position: 0,
+        properties: TextProperties::default().with_text("inserted"),
+    };
+    let body = TextBody::Cell {
+        shape: at(1),
+        row: at(0),
+        column: at(0),
+    };
+    let after = stage_text_structure_with_limits(
+        xml.as_bytes(),
+        body,
+        &change,
+        4096,
+        1 << 22,
+        Default::default(),
+    )?;
+    assert!(contains(&after, foreign));
+    assert!(contains(&after, "inserted"));
+    Ok(())
+}

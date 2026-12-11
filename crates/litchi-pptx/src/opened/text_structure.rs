@@ -356,7 +356,7 @@ pub(crate) fn stage_text_structure_with_limits(
                     "a table cell body requires a table graphic frame",
                 ));
             }
-            rewrite_cell_frame(element, row.get(), column.get(), |cell| {
+            rewrite_cell_frame(xml, span.clone(), row.get(), column.get(), |cell| {
                 let node = root(cell)?;
                 if node.empty {
                     return Err(invalid("an empty a:tc has no text body"));

@@ -390,6 +390,20 @@ pub(crate) fn attribute_value(tag: &[u8], name: &[u8]) -> Option<Range<usize>> {
     }
 }
 
+pub(crate) fn cell_spans(xml: &[u8], frame: Range<usize>) -> Result<Vec<Vec<Range<usize>>>> {
+    let start = frame.start;
+    Ok(read_grid(xml, frame)?
+        .rows
+        .into_iter()
+        .map(|row| {
+            row.cells
+                .into_iter()
+                .map(|cell| cell.span.start - start..cell.span.end - start)
+                .collect()
+        })
+        .collect())
+}
+
 fn read_grid(xml: &[u8], frame: Range<usize>) -> Result<Grid> {
     read_grid_with_fragment_fallback(xml, frame, false)
 }
