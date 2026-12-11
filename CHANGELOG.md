@@ -571,6 +571,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- ODS conversions preserve relative name bases, workbook structure protection, cell rotation, hidden-row defaults and referenced CEILING/FLOOR results in XLS. Strict exports report incompatible calculation settings and number formats.
+- Impress conversion preserves shape stacking, radius geometry and grouped table rows. ODP exports use unique animation targets and report unsupported slide comments and negative insets. Repeated formulas and presentation table columns share the document expansion budget.
 - ODS conversion preserves OpenFormula rounding direction and sign errors, keeps repeated row properties compact in XLSX and reports overlapping merges. Repeated ODS comments and links and ODP table text now respect the document expansion limit.
 - ODP to PPTX conversion plays fade, wipe and split animations and reports effects it can only approximate.
 - Source-backed DOCX appends check XML publication limits at each item. A malformed later command preserves the first pending edit error.
