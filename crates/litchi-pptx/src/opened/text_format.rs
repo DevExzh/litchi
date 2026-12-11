@@ -2100,23 +2100,23 @@ fn rewrite_paragraph(
     splices.apply(paragraph)
 }
 
-/// An empty `<a:p/>` gains content: expand it, then apply pending splices.
+/// Expand a self-closing parent before inserting new children.
 fn expand_and_insert(
-    paragraph: &[u8],
+    element: &[u8],
     node: &Node,
     splices: &Splices,
     runs: Vec<u8>,
 ) -> Result<Vec<u8>> {
     // Pending splices of an empty paragraph can only touch its start tag
     // (a pPr insertion at open_end); rebuild them in order.
-    let mut output = paragraph[..paragraph.len() - 2].to_vec();
+    let mut output = element[..element.len() - 2].to_vec();
     output.push(b'>');
     for (_, bytes) in &splices.0 {
         output.extend_from_slice(bytes);
     }
     output.extend_from_slice(&runs);
     output.extend_from_slice(b"</");
-    output.extend_from_slice(node.qname(paragraph));
+    output.extend_from_slice(node.qname(element));
     output.push(b'>');
     Ok(output)
 }
@@ -2663,9 +2663,6 @@ fn rewrite_cell(cell: &[u8], properties: &TextProperties<'_>) -> Result<Vec<u8>>
     }
     let properties = &properties;
     let node = root(cell)?;
-    if node.empty {
-        return Err(invalid("an empty a:tc cannot hold text properties"));
-    }
     let kids = children(cell, &node)?;
     let prefix = child(cell, &kids, b"tcPr").unwrap_or(&node).prefix(cell);
     let mut splices = Splices::new();
@@ -2759,6 +2756,9 @@ fn rewrite_cell(cell: &[u8], properties: &TextProperties<'_>) -> Result<Vec<u8>>
                 empty.extend_from_slice(&qualified(prefix, "tcPr"));
                 empty.extend_from_slice(b"/>");
                 let created = rewrite_properties(&empty, &attributes, &changes, tcpr_rank)?;
+                if node.empty {
+                    return expand_and_insert(cell, &node, &splices, created);
+                }
                 // tcPr follows txBody and precedes extLst.
                 let at =
                     child(cell, &kids, b"extLst").map_or(node.close_start, |ext| ext.span.start);
@@ -2924,6 +2924,25 @@ pub(super) fn table_style(frame: &[u8], style: Option<&str>) -> Result<Vec<u8>> 
 #[cfg(test)]
 mod property_rewrite_tests {
     use super::{CharacterFormat, ListStyle, ParagraphFormat, TextProperties};
+
+    #[test]
+    fn empty_cell_can_acquire_cell_properties() {
+        let props = TextProperties::default()
+            .with_cell_anchor(Some(litchi_drawingml::text::Anchor::Bottom));
+        let empty = br#"<d:tc xmlns:d="http://schemas.openxmlformats.org/drawingml/2006/main"/>"#;
+        let expanded = br#"<d:tc xmlns:d="http://schemas.openxmlformats.org/drawingml/2006/main"><d:tcPr anchor="b"/></d:tc>"#;
+        assert_eq!(super::rewrite_cell(empty, &props).unwrap(), expanded);
+        assert_eq!(
+            super::rewrite_cell(empty, &TextProperties::default().with_cell_anchor(None)).unwrap(),
+            empty
+        );
+        let error =
+            super::rewrite_cell(empty, &TextProperties::default().with_text("value")).unwrap_err();
+        assert_eq!(
+            error.refusal().unwrap().kind(),
+            litchi_core::edit::RefusalKind::UnsupportedTarget
+        );
+    }
 
     #[test]
     fn empty_fields_take_the_replacement_text_even_without_new_formatting() {

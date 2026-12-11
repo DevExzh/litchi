@@ -150,6 +150,7 @@ impl Dimension {
 /// the start of its end tag.
 struct RowInfo {
     span: Range<usize>,
+    tag: Range<usize>,
     height: Option<Dimension>,
     cells: Vec<CellInfo>,
     end: usize,
@@ -478,6 +479,7 @@ fn read_grid_with_fragment_fallback(
                         let height = Dimension::read(element, &xml[tag.clone()], tag.start, b"h")?;
                         let empty = matches!(event, Event::Empty(_));
                         grid.rows.push(RowInfo {
+                            tag: tag.clone(),
                             span: tag.clone(),
                             height,
                             cells: Vec::new(),
@@ -585,6 +587,39 @@ fn escape(text: &str) -> String {
         }
     }
     out
+}
+
+fn tag_name(tag: &[u8]) -> Result<&str> {
+    let name = tag
+        .get(1..)
+        .unwrap_or_default()
+        .split(|b| b.is_ascii_whitespace() || matches!(b, b'/' | b'>'))
+        .next()
+        .unwrap_or_default();
+    std::str::from_utf8(name).map_err(|_| invalid("invalid table element name"))
+}
+
+fn qualify(prefix: &str, local: &str) -> String {
+    if prefix.is_empty() {
+        local.to_owned()
+    } else {
+        format!("{prefix}:{local}")
+    }
+}
+
+fn expanded(tag: &[u8], child: &str) -> Result<Vec<u8>> {
+    let open = tag
+        .strip_suffix(b"/>")
+        .ok_or_else(|| invalid("expected an empty table element"))?;
+    Ok([
+        open,
+        b">",
+        child.as_bytes(),
+        b"</",
+        tag_name(tag)?.as_bytes(),
+        b">",
+    ]
+    .concat())
 }
 
 fn new_cell(prefix: &str, text: &str) -> String {
@@ -719,21 +754,26 @@ pub(crate) fn change(
             if !(0..=MAX_COLUMN_WIDTH).contains(&width) {
                 return Err(invalid("the column width is out of range"));
             }
-            let column = format!("<{} w=\"{width}\"/>", qualified("gridCol"));
-            let (grid_tag, grid_end) = grid.grid.clone().unwrap_or_default();
+            let (grid_tag, grid_end) = grid
+                .grid
+                .clone()
+                .ok_or_else(|| invalid("the table has no grid"))?;
+            let grid_name = tag_name(&xml[grid_tag.clone()])?;
+            let grid_prefix = grid_name.rsplit_once(':').map_or("", |(p, _)| p);
+            let column = format!("<{} w=\"{width}\"/>", qualify(grid_prefix, "gridCol"));
             match (grid.columns.get(position), grid_end) {
                 (Some((span, _)), _) => edits.push((span.start..span.start, column.into_bytes())),
                 (None, Some(end)) => edits.push((end..end, column.into_bytes())),
-                (None, None) => {
-                    // `<a:tblGrid/>`: open it.
-                    let name = qualified("tblGrid");
-                    edits.push((grid_tag, format!("<{name}>{column}</{name}>").into_bytes()));
-                },
+                (None, None) => edits.push((grid_tag.clone(), expanded(&xml[grid_tag], &column)?)),
             }
-            let cell = new_cell(&prefix, text);
             for row in &grid.rows {
+                let tag = &xml[row.tag.clone()];
+                let row_name = tag_name(tag)?;
+                let row_prefix = row_name.rsplit_once(':').map_or("", |(p, _)| p);
+                let cell = new_cell(row_prefix, text);
                 if row.end == usize::MAX {
-                    return Err(invalid("an empty row cannot take a cell"));
+                    edits.push((row.tag.clone(), expanded(tag, &cell)?));
+                    continue;
                 }
                 let at = row
                     .cells
@@ -916,11 +956,7 @@ pub(crate) fn change(
                         edits.push((range.span.clone(), height.to_string().into_bytes()))
                     },
                     None => {
-                        let tag_end = xml[target.span.start..]
-                            .iter()
-                            .position(|byte| *byte == b'>')
-                            .map(|offset| target.span.start + offset)
-                            .ok_or_else(|| invalid("a row start tag is unterminated"))?;
+                        let tag_end = target.tag.end - 1;
                         let at = if xml[..tag_end].ends_with(b"/") {
                             tag_end - 1
                         } else {
