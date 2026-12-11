@@ -338,7 +338,7 @@ pub(super) fn commit_removals(edit: Edit) -> Result<Commit> {
             None,
         )?;
     }
-    let shared_reference_count = strings.publish(&mut parts)?;
+    let shared_reference_count = strings.publish(&mut parts, &changes)?;
     let mut package = base.inner.package.clone();
     for part in &parts {
         package
@@ -352,7 +352,7 @@ pub(super) fn commit_removals(edit: Edit) -> Result<Commit> {
     let workbook = Workbook::from_package_with_styles(package, Some(&base))?;
     // Edits can remove the lowest unresolved reference. Recount that
     // exceptional case on demand in the new immutable snapshot.
-    if let Some(count) = shared_reference_count.filter(|c| c.first_missing.is_none()) {
+    if let Some(count) = shared_reference_count.filter(|c| c.references.first_missing.is_none()) {
         let _ = workbook.inner.string_references.set(count);
     }
     Ok(Commit {

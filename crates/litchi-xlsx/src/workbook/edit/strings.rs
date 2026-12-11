@@ -2,11 +2,12 @@
 //! writer runs. The sheet and vocabulary images are published by one patch.
 
 use super::{
-    Action, Content, PartChange, Payload, Result, SheetActions, Workbook, allocation, codec,
-    invalid, raw,
+    Action, Change, Content, PartChange, Payload, Result, SheetActions, Workbook, allocation,
+    codec, invalid, raw,
 };
 use crate::cell::{Text, Value};
 use crate::raw::strings::edit::References;
+use crate::workbook::model::StringCensus;
 
 use std::collections::HashMap;
 
@@ -50,7 +51,8 @@ impl<'a> SharedStrings<'a> {
                 } else {
                     let next = self.values.as_ref().map_or(source.len(), Vec::len);
                     if self
-                        .census(source.len())?
+                        .census(uri, source.len())?
+                        .references
                         .first_missing
                         .is_some_and(|index| next >= index)
                     {
@@ -122,7 +124,7 @@ impl<'a> SharedStrings<'a> {
         Ok(())
     }
 
-    fn census(&self, table_len: usize) -> Result<&References> {
+    fn census(&self, uri: &litchi_opc::PackURI, table_len: usize) -> Result<&StringCensus> {
         let owner = &self.base.inner;
         owner.string_references.get_or_try_init(|| {
             let mut total = References::default();
@@ -153,12 +155,36 @@ impl<'a> SharedStrings<'a> {
                 };
                 total.include(refs)?;
             }
-            Ok(total)
+            let hints_match = raw::strings::edit::counts_match(
+                owner.package.get_part(uri)?.blob(),
+                total.count,
+                table_len,
+            )?;
+            Ok(StringCensus {
+                references: total,
+                hints_match,
+            })
         })
     }
 
-    pub(super) fn publish(&self, parts: &mut Vec<PartChange>) -> Result<Option<References>> {
-        if self.reference_delta == 0 && self.added.is_empty() {
+    pub(super) fn publish(
+        &self,
+        parts: &mut Vec<PartChange>,
+        changes: &[Change],
+    ) -> Result<Option<StringCensus>> {
+        fn shared_key(state: &super::State) -> Option<&crate::cell::SharedStringKey> {
+            match state {
+                super::State::Cell { shared_string, .. } => shared_string.as_ref(),
+                super::State::Missing => None,
+            }
+        }
+        let same_counts = self.reference_delta == 0 && self.added.is_empty();
+        if same_counts
+            && !changes
+                .iter()
+                .filter_map(Change::cell)
+                .any(|(_, before, after)| shared_key(before) != shared_key(after))
+        {
             return Ok(self.base.inner.string_references.get().copied());
         }
         let owner = &self.base.inner;
@@ -169,7 +195,11 @@ impl<'a> SharedStrings<'a> {
         let original = owner
             .shared_strings()?
             .ok_or_else(|| invalid("missing shared-string table"))?;
-        let mut references = *self.census(original.len())?;
+        let census = *self.census(uri, original.len())?;
+        if same_counts && census.hints_match {
+            return Ok(Some(census));
+        }
+        let mut references = census.references;
         references.count = references
             .count
             .checked_add_signed(self.reference_delta)
@@ -192,6 +222,9 @@ impl<'a> SharedStrings<'a> {
             )?;
             Ok(Some(result))
         })?;
-        Ok(Some(references))
+        Ok(Some(StringCensus {
+            references,
+            hints_match: true,
+        }))
     }
 }

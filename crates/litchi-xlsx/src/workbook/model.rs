@@ -425,6 +425,12 @@ fn same_relationships(left: &Relationships, right: &Relationships) -> bool {
         })
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(super) struct StringCensus {
+    pub(super) references: raw::strings::edit::References,
+    pub(super) hints_match: bool,
+}
+
 #[derive(Debug)]
 pub(crate) struct Inner {
     pub(super) package: OpcPackage,
@@ -436,7 +442,7 @@ pub(crate) struct Inner {
     pub(super) shared_strings_uri: Option<PackURI>,
     pub(super) shared_strings: OnceLock<Box<[Text]>>,
     pub(super) plain_shared_strings: OnceCell<HashMap<Text, usize>>,
-    pub(super) string_references: OnceCell<raw::strings::edit::References>,
+    pub(super) string_references: OnceCell<StringCensus>,
     /// Repairs made while the shared-string table was parsed; published
     /// before the table itself (see `crate::leniency`).
     pub(super) shared_strings_tolerance: OnceLock<ToleranceReport>,

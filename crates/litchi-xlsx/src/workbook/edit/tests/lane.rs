@@ -856,3 +856,59 @@ fn blank_shared_cells_do_not_contribute_to_published_counts() {
     let table = std::str::from_utf8(result.inner.package.get_part(&uri).unwrap().blob()).unwrap();
     assert!(table.contains("count='2'"), "{table}");
 }
+
+#[test]
+fn reusing_an_item_repairs_stale_counts_only_on_an_effective_edit() {
+    let xml = format!(
+        r#"<worksheet xmlns="{MAIN}"><sheetData><row r="1"><c r="A1" t="s"><v>1</v></c><c r="B1" t="s"><v>0</v></c></row></sheetData></worksheet>"#
+    );
+    let source = with_shared_table(&xml);
+    let uri = PackURI::new("/xl/sharedStrings.xml").unwrap();
+    let mut opc = source.inner.package.clone();
+    let orig = std::str::from_utf8(opc.get_part(&uri).unwrap().blob())
+        .unwrap()
+        .replace(r#"uniqueCount="2""#, r#"uniqueCount="701""#);
+    opc.get_part_mut(&uri)
+        .unwrap()
+        .set_blob(orig.as_bytes().to_vec());
+    let source = crate::Package::from_opc(opc).unwrap();
+    let mut noop = source.edit().unwrap();
+    noop.sheet(0usize)
+        .unwrap()
+        .unwrap()
+        .set("B1", "Sales")
+        .unwrap();
+    assert_eq!(
+        noop.commit().unwrap().into_package().to_bytes().unwrap(),
+        source.to_bytes().unwrap()
+    );
+    let mut edit = source.edit().unwrap();
+    edit.sheet(0usize)
+        .unwrap()
+        .unwrap()
+        .set("A1", "Sales")
+        .unwrap();
+    let commit = edit.commit().unwrap();
+    let bytes = commit
+        .package()
+        .inner
+        .package
+        .get_part(&uri)
+        .unwrap()
+        .blob();
+    assert_eq!(
+        std::str::from_utf8(bytes).unwrap(),
+        orig.replace("count='1'", "count='2'")
+            .replace(r#"uniqueCount="701""#, r#"uniqueCount="2""#)
+    );
+    assert_eq!(
+        commit
+            .package()
+            .apply(&commit.patch().inverse())
+            .unwrap()
+            .into_package()
+            .to_bytes()
+            .unwrap(),
+        source.to_bytes().unwrap()
+    );
+}

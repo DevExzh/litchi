@@ -5682,7 +5682,7 @@ impl Edit {
         for sheet in &created {
             strings.worksheet(None, Some(sheet.graph.part.blob()))?;
         }
-        let shared_reference_count = strings.publish(&mut parts)?;
+        let shared_reference_count = strings.publish(&mut parts, &changes)?;
         let mut graph = Vec::new();
         graph
             .try_reserve(
@@ -5854,7 +5854,8 @@ impl Edit {
         let workbook = Workbook::from_package_with_styles(package, Some(&base))?;
         // Edits can remove the lowest unresolved reference. Recount that
         // exceptional case on demand in the new immutable snapshot.
-        if let Some(count) = shared_reference_count.filter(|c| c.first_missing.is_none()) {
+        if let Some(count) = shared_reference_count.filter(|c| c.references.first_missing.is_none())
+        {
             let _ = workbook.inner.string_references.set(count);
         }
         if needs_recalculation {

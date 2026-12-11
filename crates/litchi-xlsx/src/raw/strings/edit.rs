@@ -193,6 +193,35 @@ fn append_index_text(value: &mut String, text: &str) -> Result<()> {
     Ok(())
 }
 
+/// Missing hints are optional; compare each present hint with the actual
+/// number of referenced cells or vocabulary entries.
+pub(crate) fn counts_match(xml: &[u8], count: usize, items: usize) -> Result<bool> {
+    let mut reader = NsReader::from_reader(xml);
+    loop {
+        let decoder = reader.decoder();
+        let (ns, event) = reader
+            .read_resolved_event()
+            .map_err(|e| invalid(e.to_string()))?;
+        match event {
+            Event::Start(root) | Event::Empty(root)
+                if is_spreadsheetml_name(&ns, root.name(), b"sst") =>
+            {
+                for (name, expected) in [(b"count".as_slice(), count), (b"uniqueCount", items)] {
+                    if let Some(value) =
+                        litchi_ooxml_common::xml::unqualified_attribute_value(&root, name, decoder)?
+                        && super::parse_count_hint_value(&value, name).ok() != Some(expected)
+                    {
+                        return Ok(false);
+                    }
+                }
+                return Ok(true);
+            },
+            Event::Start(_) | Event::Empty(_) | Event::Eof => return Ok(false),
+            _ => {},
+        }
+    }
+}
+
 /// Reuse complete plain items from the exact original whose values the
 /// workbook has already checked. Arbitrary producer markup takes a full readback.
 pub(crate) fn publish(
