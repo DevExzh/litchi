@@ -526,7 +526,7 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
             budget,
         )?;
     }
-    for change in source.revisions() {
+    for (index, change) in source.revisions().iter().enumerate() {
         let kind = match change.revision_type {
             r::RevisionType::Insertion => RevisionKind::Inserted,
             r::RevisionType::Deletion => RevisionKind::Deleted,
@@ -541,20 +541,33 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
             date: packed_date(change.date.as_deref(), rec, Category::TrackedChanges)?,
         };
         if kind == RevisionKind::Deleted && change.position == change.range_end {
-            push_event(
-                &mut events,
-                (
-                    change.position,
-                    Event::Inline(Inline::Text {
-                        text: change.content.to_string(),
-                        props: RunProps {
-                            revision: Some(revision),
-                            ..Default::default()
-                        },
-                    }),
-                ),
-                budget,
-            )?;
+            let mut start = 0;
+            let mut props = RunProps::default();
+            for (end, next) in source
+                .deleted_character_formats(index)
+                .map(|(at, f)| (at, Some(f)))
+                .chain(std::iter::once((change.content.len(), None)))
+            {
+                if let Some(text) = change.content.get(start..end).filter(|s| !s.is_empty()) {
+                    props.revision = Some(revision.clone());
+                    push_event(
+                        &mut events,
+                        (
+                            change.position,
+                            Event::Inline(Inline::Text {
+                                text: text.to_owned(),
+                                props: std::mem::take(&mut props),
+                            }),
+                        ),
+                        budget,
+                    )?;
+                }
+                if let Some(f) = next {
+                    audit_run(f, rec)?;
+                    props = styles.run(f, raw).minus(&doc.defaults.run);
+                }
+                start = end;
+            }
         } else {
             push_event(
                 &mut events,

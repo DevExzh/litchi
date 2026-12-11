@@ -45,6 +45,7 @@ pub(crate) struct TextProvenance {
     pictures: Vec<(usize, usize)>,
     /// Main-story UTF-8 offsets of top-level tables, in table order.
     table_starts: Vec<usize>,
+    deleted_formats: Vec<(usize, usize, crate::Formatting)>,
     pub(crate) formatted_cell_text: bool,
     pub(crate) mixed_story_formatting: bool,
     pub(crate) flattened_story_paragraphs: bool,
@@ -52,6 +53,49 @@ pub(crate) struct TextProvenance {
 }
 
 impl TextProvenance {
+    pub(crate) fn deletion_run(
+        &mut self,
+        index: usize,
+        offset: usize,
+        format: crate::Formatting,
+    ) -> crate::Result<()> {
+        let old = self
+            .deleted_formats
+            .last()
+            .filter(|v| v.0 == index)
+            .map_or_else(crate::Formatting::default, |v| v.2);
+        if old != format {
+            let limit = crate::annotation::MAX_REVISION_TEXT_TOTAL_BYTES;
+            let bytes = self
+                .deleted_formats
+                .len()
+                .saturating_add(1)
+                .saturating_mul(size_of::<(usize, usize, crate::Formatting)>());
+            if bytes > limit {
+                return Err(crate::Error::LimitExceeded {
+                    resource: "deleted revision formatting bytes",
+                    observed: bytes,
+                    limit,
+                });
+            }
+            crate::error::try_reserve_one(&mut self.deleted_formats, "deleted revision formats")?;
+            self.deleted_formats.push((index, offset, format));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn deletion_formats(
+        &self,
+        index: usize,
+    ) -> impl Iterator<Item = (usize, &crate::Formatting)> {
+        let start = self.deleted_formats.partition_point(|v| v.0 < index);
+        self.deleted_formats
+            .iter()
+            .skip(start)
+            .take_while(move |v| v.0 == index)
+            .map(|v| (v.1, &v.2))
+    }
+
     pub(crate) fn set_table_start(&mut self, index: usize, offset: usize) {
         // An empty provisional table has no semantic table record. Reuse
         // its slot when the next table begins at the same index.

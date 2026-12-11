@@ -283,6 +283,18 @@ impl Package {
         self.inner.model.tables()
     }
 
+    /// Character-format changes at UTF-8 offsets in a deleted revision's text.
+    /// Text before the first change uses the default character format.
+    pub fn deleted_character_formats(
+        &self,
+        revision: usize,
+    ) -> impl Iterator<Item = (usize, &crate::raw::Formatting)> {
+        self.inner
+            .model
+            .text_provenance()
+            .deletion_formats(revision)
+    }
+
     /// Whether the parsed table text includes character formatting outside the cell text projection.
     #[must_use]
     pub fn has_formatted_cell_text(&self) -> bool {

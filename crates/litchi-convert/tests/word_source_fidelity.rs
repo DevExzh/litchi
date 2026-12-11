@@ -147,3 +147,18 @@ fn picture_title_and_description_survive_docx_and_are_audited_for_doc() {
         );
     }
 }
+#[test]
+fn deleted_rtf_text_keeps_italics() {
+    let content = xml(
+        br"{\rtf1\ansi {\*\revtbl {Unknown;}{Lee;}}A{\deleted\revauth1\i Berry}Z}",
+        "/word/document.xml",
+    );
+    let dom = roxmltree::Document::parse(&content).unwrap();
+    let run = dom
+        .descendants()
+        .find(|n| n.tag_name().name() == "delText" && n.text() == Some("Berry"))
+        .unwrap()
+        .parent()
+        .unwrap();
+    assert!(run.descendants().any(|n| n.tag_name().name() == "i"));
+}

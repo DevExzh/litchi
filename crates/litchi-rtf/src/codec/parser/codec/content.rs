@@ -967,6 +967,13 @@ impl<'a> Parser<'a> {
                     limit: crate::annotation::MAX_REVISION_TEXT_BYTES,
                 });
             }
+            if revision_type == crate::RevisionType::Deletion {
+                self.text_provenance.deletion_run(
+                    previous_event_revision.unwrap_or_default(),
+                    previous.content.len(),
+                    state.formatting,
+                )?;
+            }
             previous.content.to_mut().push_str(text);
             previous.range_end = end;
             if let Some(event_id) = state.revision_event_id {
@@ -996,6 +1003,10 @@ impl<'a> Parser<'a> {
             range_end: end,
         };
         revision.validate()?;
+        if revision_type == crate::RevisionType::Deletion {
+            self.text_provenance
+                .deletion_run(self.revisions.len(), 0, state.formatting)?;
+        }
         self.revisions.push(revision);
         if let Some(event_id) = state.revision_event_id {
             *self
