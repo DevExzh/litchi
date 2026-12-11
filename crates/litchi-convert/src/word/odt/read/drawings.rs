@@ -79,14 +79,24 @@ impl<'a> Reader<'a, '_, '_> {
             let blocks = self.substory(box_node, Story::TextBox)?;
             for (i, b) in blocks.iter().enumerate() {
                 if i > 0 {
+                    self.budget.reserve_text(&mut text, 1)?;
                     text.push('\n');
                 }
                 if let Block::Paragraph(p) = b {
                     for item in &p.inlines {
                         match item {
-                            Inline::Text { text: s, .. } => text.push_str(s),
-                            Inline::Break { .. } => text.push('\n'),
-                            Inline::Tab(_) => text.push('\t'),
+                            Inline::Text { text: s, .. } => {
+                                self.budget.reserve_text(&mut text, s.len())?;
+                                text.push_str(s);
+                            },
+                            Inline::Break { .. } => {
+                                self.budget.reserve_text(&mut text, 1)?;
+                                text.push('\n');
+                            },
+                            Inline::Tab(_) => {
+                                self.budget.reserve_text(&mut text, 1)?;
+                                text.push('\t');
+                            },
                             _ => self.loss(Category::Shapes)?,
                         }
                     }
@@ -94,6 +104,8 @@ impl<'a> Reader<'a, '_, '_> {
                     self.loss(Category::Tables)?;
                 }
             }
+            // Transfer the reserved text buffer to the inline record.
+            self.budget.used -= text.capacity();
             self.budget.push_inline(
                 &mut line.inlines,
                 Inline::TextBox {
@@ -114,11 +126,18 @@ impl<'a> Reader<'a, '_, '_> {
                 } else if let Some(data) =
                     child(image, OFFICENS, "binary-data").and_then(|n| n.text())
                 {
-                    let cleaned: Vec<_> =
-                        data.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
-                    base64::engine::general_purpose::STANDARD
-                        .decode(cleaned)
-                        .ok()
+                    let mut cleaned = Vec::new();
+                    let encoded = data.bytes().filter(|b| !b.is_ascii_whitespace());
+                    self.budget.reserve(&mut cleaned, encoded.clone().count())?;
+                    cleaned.extend(encoded);
+                    let mut decoded = Vec::new();
+                    self.budget
+                        .reserve(&mut decoded, base64::decoded_len_estimate(cleaned.len()))?;
+                    let valid = base64::engine::general_purpose::STANDARD
+                        .decode_vec(&cleaned, &mut decoded)
+                        .is_ok();
+                    self.budget.used -= cleaned.capacity() + decoded.capacity();
+                    valid.then_some(decoded)
                 } else {
                     None
                 };
@@ -129,12 +148,13 @@ impl<'a> Reader<'a, '_, '_> {
                         Reason::UnreadableSource,
                     );
                 };
-                self.charge(size_of::<ImageData>() + bytes.capacity())?;
+                self.budget.reserve(&mut self.doc.images, 1)?;
+                self.charge(bytes.capacity())?;
                 let kind = bridge::model_kind(crate::shared::image::sniff(&bytes));
                 let index = self.doc.images.len();
                 self.doc.images.push(ImageData { bytes, kind });
                 if let Some(path) = path {
-                    self.image_ids.insert(path, index);
+                    self.budget.insert(&mut self.image_ids, path, index)?;
                 }
                 index
             };

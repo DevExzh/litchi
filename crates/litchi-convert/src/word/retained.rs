@@ -15,6 +15,12 @@ impl Budget {
 
     pub(super) fn charge(&mut self, bytes: usize) -> Result<()> {
         let observed = self.used.saturating_add(bytes);
+        self.check(observed)?;
+        self.used = observed;
+        Ok(())
+    }
+
+    fn check(&self, observed: usize) -> Result<()> {
         match self.format {
             #[cfg(feature = "odt")]
             FileFormat::Odt => litchi_odf_common::SemanticLimits::DEFAULT
@@ -36,7 +42,6 @@ impl Budget {
             },
             _ => unreachable!("Word interchange reader"),
         }
-        self.used = observed;
         Ok(())
     }
 
@@ -56,6 +61,65 @@ impl Budget {
                         },
                     )
                 })?;
+            self.charge((vec.capacity() - capacity).saturating_mul(size_of::<T>()))?;
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "odt")]
+    pub(super) fn insert<K: Eq + std::hash::Hash, V>(
+        &mut self,
+        map: &mut std::collections::HashMap<K, V>,
+        key: K,
+        value: V,
+    ) -> Result<Option<V>> {
+        if map.len() == map.capacity() && !map.contains_key(&key) {
+            // Include empty buckets and control bytes in the table footprint.
+            // HashMap reports usable capacity, with at least one empty bucket.
+            let storage = |capacity: usize| {
+                if capacity == 0 {
+                    return 0;
+                }
+                let buckets = capacity
+                    .saturating_add(1)
+                    .checked_next_power_of_two()
+                    .unwrap_or(usize::MAX);
+                buckets
+                    .saturating_mul(size_of::<(K, V)>().saturating_add(1))
+                    .saturating_add(32 + align_of::<(K, V)>())
+            };
+            let old = storage(map.capacity());
+            let next = map.capacity().saturating_mul(2).max(3);
+            self.check(self.used.saturating_add(storage(next).saturating_sub(old)))?;
+            map.try_reserve(1).map_err(|source| {
+                Error::read(
+                    self.format,
+                    litchi_core::Error::Allocation {
+                        resource: "Word story index",
+                        source,
+                    },
+                )
+            })?;
+            self.charge(storage(map.capacity()).saturating_sub(old))?;
+        }
+        Ok(map.insert(key, value))
+    }
+
+    pub(super) fn reserve_text(&mut self, text: &mut String, extra: usize) -> Result<()> {
+        let needed = text.len().saturating_add(extra);
+        if needed > text.capacity() {
+            let capacity = self.growth(text.capacity(), needed, 1)?;
+            text.try_reserve_exact(capacity - text.len())
+                .map_err(|source| {
+                    Error::read(
+                        self.format,
+                        litchi_core::Error::Allocation {
+                            resource: "Word composition text",
+                            source,
+                        },
+                    )
+                })?;
+            self.charge(text.capacity() - capacity)?;
         }
         Ok(())
     }
@@ -105,34 +169,13 @@ impl Budget {
         if let Some(Inline::Text { text, props }) = out.last_mut()
             && props == p
         {
-            let needed = text.len().saturating_add(len);
-            if needed > text.capacity() {
-                let capacity = self.growth(text.capacity(), needed, 1)?;
-                text.try_reserve_exact(capacity - text.len())
-                    .map_err(|source| {
-                        Error::read(
-                            self.format,
-                            litchi_core::Error::Allocation {
-                                resource: "Word composition text",
-                                source,
-                            },
-                        )
-                    })?;
-            }
+            self.reserve_text(text, len)?;
             fill(text);
         } else {
             self.reserve(out, 1)?;
-            self.charge(run_heap(p).saturating_add(len))?;
+            self.charge(run_heap(p))?;
             let mut text = String::new();
-            text.try_reserve_exact(len).map_err(|source| {
-                Error::read(
-                    self.format,
-                    litchi_core::Error::Allocation {
-                        resource: "Word composition text",
-                        source,
-                    },
-                )
-            })?;
+            self.reserve_text(&mut text, len)?;
             fill(&mut text);
             out.push(Inline::Text {
                 text,
@@ -194,6 +237,7 @@ pub(super) fn style_bytes(s: &Style) -> usize {
         + para_heap(&s.paragraph)
 }
 
+#[cfg(feature = "rtf")]
 pub(super) fn level_bytes(l: &ListLevel) -> usize {
     size_of::<ListLevel>()
         + run_heap(&l.run)

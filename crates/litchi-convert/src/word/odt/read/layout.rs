@@ -12,11 +12,23 @@ fn number_format(value: &str) -> Option<NumberFormat> {
     }))
 }
 
-fn list_level(level: u8) -> ListLevel {
-    ListLevel {
+fn list_text(text: &mut Vec<LevelText>, item: LevelText, budget: &mut Budget) -> Result<()> {
+    budget.reserve(text, 1)?;
+    if let LevelText::Literal(s) = &item {
+        budget.charge(s.capacity())?;
+    }
+    text.push(item);
+    Ok(())
+}
+
+fn list_level(level: u8, budget: &mut Budget) -> Result<ListLevel> {
+    let mut text = Vec::new();
+    list_text(&mut text, LevelText::Level(level), budget)?;
+    list_text(&mut text, LevelText::Literal(".".into()), budget)?;
+    Ok(ListLevel {
         start: 1,
         format: NumberFormat::DECIMAL,
-        text: vec![LevelText::Level(level), LevelText::Literal(".".into())],
+        text,
         alignment: LevelAlignment::Left,
         suffix: LevelSuffix::Tab,
         restart_after: None,
@@ -24,7 +36,7 @@ fn list_level(level: u8) -> ListLevel {
         style: None,
         paragraph: ParaProps::default(),
         run: RunProps::default(),
-    }
+    })
 }
 
 impl<'a> Reader<'a, '_, '_> {
@@ -41,7 +53,8 @@ impl<'a> Reader<'a, '_, '_> {
                 continue;
             };
             while levels.len() <= usize::from(level) {
-                levels.push(list_level(levels.len() as u8));
+                self.budget.reserve(&mut levels, 1)?;
+                levels.push(list_level(levels.len() as u8, &mut self.budget)?);
             }
             let l = &mut levels[usize::from(level)];
             l.start = c
@@ -50,11 +63,16 @@ impl<'a> Reader<'a, '_, '_> {
                 .unwrap_or(1);
             if c.has_tag_name((TEXTNS, "list-level-style-bullet")) {
                 l.format = NumberFormat(23);
-                l.text = vec![LevelText::Literal(
-                    c.attribute((TEXTNS, "bullet-char"))
-                        .unwrap_or("•")
-                        .to_owned(),
-                )];
+                l.text.clear();
+                list_text(
+                    &mut l.text,
+                    LevelText::Literal(
+                        c.attribute((TEXTNS, "bullet-char"))
+                            .unwrap_or("•")
+                            .to_owned(),
+                    ),
+                    &mut self.budget,
+                )?;
             } else if c.has_tag_name((TEXTNS, "list-level-style-number")) {
                 l.format = match number_format(c.attribute((STYLENS, "num-format")).unwrap_or("1"))
                 {
@@ -66,20 +84,32 @@ impl<'a> Reader<'a, '_, '_> {
                 };
                 l.text.clear();
                 if let Some(prefix) = c.attribute((STYLENS, "num-prefix")) {
-                    l.text.push(LevelText::Literal(prefix.into()));
+                    list_text(
+                        &mut l.text,
+                        LevelText::Literal(prefix.into()),
+                        &mut self.budget,
+                    )?;
                 }
                 let ancestors = c
                     .attribute((TEXTNS, "display-levels"))
                     .and_then(|v| v.parse::<u8>().ok())
                     .unwrap_or(1);
                 for index in (level + 1).saturating_sub(ancestors)..=level {
-                    l.text.push(LevelText::Level(index));
+                    list_text(&mut l.text, LevelText::Level(index), &mut self.budget)?;
                     if index < level {
-                        l.text.push(LevelText::Literal(".".into()));
+                        list_text(
+                            &mut l.text,
+                            LevelText::Literal(".".into()),
+                            &mut self.budget,
+                        )?;
                     }
                 }
                 if let Some(suffix) = c.attribute((STYLENS, "num-suffix")) {
-                    l.text.push(LevelText::Literal(suffix.into()));
+                    list_text(
+                        &mut l.text,
+                        LevelText::Literal(suffix.into()),
+                        &mut self.budget,
+                    )?;
                 }
             } else {
                 self.loss(Category::Numbering)?;
@@ -102,11 +132,9 @@ impl<'a> Reader<'a, '_, '_> {
                 }
             }
         }
-        self.charge(
-            size_of::<ListDefinition>()
-                + name.len()
-                + levels.iter().map(retained::level_bytes).sum::<usize>(),
-        )?;
+        self.charge(name.len())?;
+        self.budget
+            .reserve(&mut self.doc.numbering.definitions, 1)?;
         let index = self.doc.numbering.definitions.len();
         self.doc.numbering.definitions.push(ListDefinition {
             id: index as u32 + 1,
@@ -115,7 +143,7 @@ impl<'a> Reader<'a, '_, '_> {
             levels,
             name: Some(name.into()),
         });
-        self.list_defs.insert(name, index);
+        self.budget.insert(&mut self.list_defs, name, index)?;
         Ok(())
     }
 
@@ -138,12 +166,14 @@ impl<'a> Reader<'a, '_, '_> {
             None => {
                 self.loss(Category::Numbering)?;
                 let i = self.doc.numbering.definitions.len();
-                let levels: Vec<_> = (0..9).map(list_level).collect();
-                self.charge(
-                    size_of::<ListDefinition>()
-                        + name.map_or(0, str::len)
-                        + levels.iter().map(retained::level_bytes).sum::<usize>(),
-                )?;
+                let mut levels = Vec::new();
+                self.budget.reserve(&mut levels, 9)?;
+                for level in 0..9 {
+                    levels.push(list_level(level, &mut self.budget)?);
+                }
+                self.charge(name.map_or(0, str::len))?;
+                self.budget
+                    .reserve(&mut self.doc.numbering.definitions, 1)?;
                 self.doc.numbering.definitions.push(ListDefinition {
                     id: i as u32 + 1,
                     template: None,
@@ -168,7 +198,7 @@ impl<'a> Reader<'a, '_, '_> {
         let instance = if let Some(instance) = continued {
             instance
         } else {
-            self.charge(size_of::<ListInstance>())?;
+            self.budget.reserve(&mut self.doc.numbering.instances, 1)?;
             let i = self.doc.numbering.instances.len();
             self.doc.numbering.instances.push(ListInstance {
                 definition: def,
@@ -176,9 +206,9 @@ impl<'a> Reader<'a, '_, '_> {
             });
             i
         };
-        self.last_list.insert(def, instance);
+        self.budget.insert(&mut self.last_list, def, instance)?;
         if let Some(id) = n.attribute((XMLNS, "id")) {
-            self.list_ids.insert(id, instance);
+            self.budget.insert(&mut self.list_ids, id, instance)?;
         }
         Ok(NumberingRef {
             instance: Some(instance),
@@ -186,7 +216,7 @@ impl<'a> Reader<'a, '_, '_> {
         })
     }
 
-    pub(super) fn mark_section(&mut self, n: Element<'a>, name: &'a str, at: usize) {
+    pub(super) fn mark_section(&mut self, n: Element<'a>, name: &'a str, at: usize) -> Result<()> {
         let master = self
             .styles
             .node(n, "paragraph", name)
@@ -202,17 +232,18 @@ impl<'a> Reader<'a, '_, '_> {
                 at,
                 Some(m),
                 n.ancestors().find(|a| a.has_tag_name((TEXTNS, "section"))),
-            );
+            )?;
         }
+        Ok(())
     }
 
-    pub(super) fn region(&mut self, at: usize, region: Option<Element<'a>>) {
+    pub(super) fn region(&mut self, at: usize, region: Option<Element<'a>>) -> Result<()> {
         let master = self
             .section_starts
             .last()
             .and_then(|v| v.1)
             .or_else(|| self.masters.first().copied());
-        self.section_start(at, master, region);
+        self.section_start(at, master, region)
     }
 
     fn section_start(
@@ -220,14 +251,16 @@ impl<'a> Reader<'a, '_, '_> {
         at: usize,
         master: Option<Element<'a>>,
         region: Option<Element<'a>>,
-    ) {
+    ) -> Result<()> {
         if let Some(last) = self.section_starts.last_mut()
             && last.0 == at
         {
             *last = (at, master, region);
         } else {
+            self.budget.reserve(&mut self.section_starts, 1)?;
             self.section_starts.push((at, master, region));
         }
+        Ok(())
     }
 
     pub(super) fn sections(&mut self) -> Result<()> {
@@ -236,6 +269,7 @@ impl<'a> Reader<'a, '_, '_> {
             starts.pop();
         }
         if starts.first().is_none_or(|v| v.0 > 0) {
+            self.budget.reserve(&mut starts, 1)?;
             starts.insert(0, (0, self.masters.first().copied(), None));
         }
         for (i, (_, master, region)) in starts.iter().copied().enumerate() {
@@ -345,10 +379,8 @@ impl<'a> Reader<'a, '_, '_> {
                     }
                 }
             }
-            self.charge(
-                size_of::<Section>()
-                    + s.props.columns.explicit.capacity() * size_of::<(u32, u32)>(),
-            )?;
+            self.charge(s.props.columns.explicit.capacity() * size_of::<(u32, u32)>())?;
+            self.budget.reserve(&mut self.doc.sections, 1)?;
             self.doc.sections.push(s);
         }
         Ok(())
@@ -417,7 +449,7 @@ impl<'a> Reader<'a, '_, '_> {
                 SemanticLimits::DEFAULT
                     .check_usize(SemanticLimitKind::Units, self.grid_columns)
                     .map_err(read_error)?;
-                self.charge(count.saturating_mul(size_of::<i32>()))?;
+                self.budget.reserve(&mut table.grid, count)?;
                 let width = self
                     .table_style(n, "table-column")
                     .and_then(|p| p.attribute((STYLENS, "column-width")))
@@ -426,7 +458,7 @@ impl<'a> Reader<'a, '_, '_> {
                 table.grid.extend(std::iter::repeat_n(width, count));
             } else if n.has_tag_name((TABLENS, "table-row")) {
                 let repeat_rows = repeat(n, "number-rows-repeated")?;
-                self.charge(repeat_rows.saturating_mul(size_of::<Row>()))?;
+                self.budget.reserve(&mut table.rows, repeat_rows)?;
                 for row_index in 0..repeat_rows {
                     let before_row = (self.budget.used, self.spaces);
                     let mut row = Row::default();
@@ -450,14 +482,14 @@ impl<'a> Reader<'a, '_, '_> {
                     let mut column = 0usize;
                     for c in n.children().filter(Node::is_element) {
                         let count = repeat(c, "number-columns-repeated")?;
-                        // Every cell, covered or empty, holds at least one paragraph.
-                        self.charge(count.saturating_mul(size_of::<Cell>() + size_of::<Block>()))?;
+                        self.budget.reserve(&mut row.cells, count)?;
                         for cell_index in 0..count {
                             let before_cell = (self.budget.used, self.spaces);
                             if c.has_tag_name((TABLENS, "covered-table-cell")) {
                                 if let Some(&(last, span)) = vertical.get(&column)
                                     && last >= table.rows.len()
                                 {
+                                    self.charge(size_of::<Block>())?;
                                     row.cells.push(Cell {
                                         props: CellProps {
                                             grid_span: span,
@@ -479,13 +511,14 @@ impl<'a> Reader<'a, '_, '_> {
                                 let height = repeat(c, "number-rows-spanned")?;
                                 if height > 1 {
                                     cell.props.vertical_merge = Some(VerticalMerge::Restart);
-                                    vertical.insert(
+                                    self.budget.insert(
+                                        &mut vertical,
                                         column,
                                         (
                                             table.rows.len().saturating_add(height - 1),
                                             cell.props.grid_span,
                                         ),
-                                    );
+                                    )?;
                                 }
                                 cell.props.width = table
                                     .grid
@@ -496,7 +529,8 @@ impl<'a> Reader<'a, '_, '_> {
                                     cell_style(p, &mut cell.props);
                                 }
                                 if cell.blocks.is_empty() {
-                                    cell.blocks = vec![Block::Paragraph(Paragraph::default())];
+                                    self.budget.reserve(&mut cell.blocks, 1)?;
+                                    cell.blocks.push(Block::Paragraph(Paragraph::default()));
                                 }
                                 row.cells.push(cell);
                             } else {

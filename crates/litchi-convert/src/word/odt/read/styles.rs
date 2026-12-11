@@ -102,7 +102,7 @@ impl<'a> Catalog<'a> {
         for c in n.children().filter(Node::is_element) {
             match tag(c) {
                 (STYLENS, "text-properties") => self.run_props(c, &mut run, rec)?,
-                (STYLENS, "paragraph-properties") => paragraph_props(c, &mut para, rec)?,
+                (STYLENS, "paragraph-properties") => paragraph_props(c, &mut para, rec, budget)?,
                 (
                     STYLENS,
                     "table-properties"
@@ -126,11 +126,10 @@ impl<'a> Catalog<'a> {
                     .is_some_and(|v| v.trim().ends_with('%'))
             })
         }) {
+            budget.reserve(&mut self.relative_sizes, 1)?;
             self.relative_sizes.push(n);
         }
-        budget.charge(
-            size_of::<Entry<'_>>() + retained::run_heap(&run) + retained::para_heap(&para),
-        )?;
+        budget.charge(retained::run_heap(&run))?;
         if n.has_tag_name((STYLENS, "default-style")) {
             if family == "paragraph" || family == "text" {
                 overlay_run(&mut doc.defaults.run, &run);
@@ -179,14 +178,17 @@ impl<'a> Catalog<'a> {
                 paragraph: para.clone(),
                 table: None,
             };
-            budget.charge(retained::style_bytes(&style))?;
+            budget.reserve(&mut doc.styles, 1)?;
+            budget.charge(retained::style_bytes(&style) - size_of::<Style>())?;
             doc.styles.push(style);
+            budget.reserve(&mut self.named, 1)?;
             self.named.push(n);
             Some(index)
         } else {
             None
         };
-        self.entries.insert(
+        budget.insert(
+            &mut self.entries,
             (family, name, if common { Part::Common } else { scope(n) }),
             Entry {
                 node: n,
@@ -194,7 +196,7 @@ impl<'a> Catalog<'a> {
                 run,
                 para,
             },
-        );
+        )?;
         Ok(())
     }
 
@@ -364,18 +366,20 @@ impl<'a> Catalog<'a> {
         if entry.is_none() {
             return false;
         }
-        let mut chain: Vec<&Entry<'_>> = Vec::new();
+        let mut chain: [Option<&Entry<'_>>; 128] = [None; 128];
+        let mut len = 0;
         while let Some(e) = entry {
-            if chain.len() >= 128 || chain.iter().any(|v| std::ptr::eq(*v, e)) {
+            if len == chain.len() || chain[..len].iter().flatten().any(|v| std::ptr::eq(*v, e)) {
                 return false;
             }
-            chain.push(e);
+            chain[len] = Some(e);
+            len += 1;
             entry = e
                 .node
                 .attribute((STYLENS, "parent-style-name"))
                 .and_then(|v| self.entries.get(&(family, v, Part::Common)));
         }
-        for e in chain.into_iter().rev() {
+        for e in chain[..len].iter().rev().flatten() {
             // Named style properties are inherited in the target. Automatic
             // paragraph/run styles become direct properties on top of them.
             if let Some(i) = e.index {
@@ -499,7 +503,12 @@ impl<'a> Catalog<'a> {
     }
 }
 
-fn paragraph_props(n: Element<'_>, p: &mut ParaProps, rec: &mut Recorder<'_>) -> Result<()> {
+fn paragraph_props(
+    n: Element<'_>,
+    p: &mut ParaProps,
+    rec: &mut Recorder<'_>,
+    budget: &mut Budget,
+) -> Result<()> {
     for a in n.attributes() {
         let v = a.value();
         let unsigned = || twips(v)?.try_into().ok();
@@ -600,6 +609,7 @@ fn paragraph_props(n: Element<'_>, p: &mut ParaProps, rec: &mut Recorder<'_>) ->
         }
         for t in c.children().filter(Node::is_element) {
             if let Some(position) = t.attribute((STYLENS, "position")).and_then(twips) {
+                budget.reserve(&mut p.tabs, 1)?;
                 p.tabs.push(TabStop {
                     position,
                     alignment: match t.attribute((STYLENS, "type")) {

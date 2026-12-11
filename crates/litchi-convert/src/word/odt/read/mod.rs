@@ -7,7 +7,7 @@ mod fidelity;
 mod layout;
 mod styles;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use crate::error::{Error, Result};
 use crate::report::{Category, Location, Reason, Recorder, Story};
@@ -42,7 +42,7 @@ fn parse(xml: &str) -> Result<Xml<'_>> {
     )
     .map_err(|e| invalid(&e.to_string()))?;
     // Story lowering is recursive; check the longest path once, iteratively.
-    let mut path = Vec::new();
+    let mut path = Vec::with_capacity(129);
     for node in dom.descendants() {
         while path.last().copied() != node.parent().map(|v| v.id()) {
             path.pop();
@@ -173,10 +173,10 @@ struct Reader<'a, 'r, 'o> {
     last_list: HashMap<usize, usize>,
     bookmark_ids: HashMap<&'a str, u32>,
     next_bookmark: u32,
-    ends: HashSet<&'a str>,
+    ends: HashMap<&'a str, ()>,
     comments: HashMap<&'a str, usize>,
     changes: HashMap<&'a str, Element<'a>>,
-    expanding_changes: HashSet<&'a str>,
+    expanding_changes: HashMap<&'a str, ()>,
     active_changes: Vec<(&'a str, Revision)>,
     nested_note_refs: Vec<Inline>,
     image_ids: HashMap<&'a str, usize>,
@@ -242,10 +242,10 @@ impl<'a, 'r, 'o> Reader<'a, 'r, 'o> {
             last_list: HashMap::new(),
             bookmark_ids: HashMap::new(),
             next_bookmark: 0,
-            ends: HashSet::new(),
+            ends: HashMap::new(),
             comments: HashMap::new(),
             changes: HashMap::new(),
-            expanding_changes: HashSet::new(),
+            expanding_changes: HashMap::new(),
             active_changes: Vec::new(),
             nested_note_refs: Vec::new(),
             image_ids: HashMap::new(),
@@ -290,18 +290,22 @@ impl<'a, 'r, 'o> Reader<'a, 'r, 'o> {
                                 &mut self.budget,
                             )?,
                             (STYLENS, "font-face") => {
-                                self.styles.fonts.insert(
+                                self.budget.insert(
+                                    &mut self.styles.fonts,
                                     name,
                                     definition
                                         .attribute((SVGNS, "font-family"))
                                         .unwrap_or(name)
                                         .trim_matches('\''),
-                                );
+                                )?;
                             },
                             (TEXTNS, "list-style") => self.list_definition(name, definition)?,
-                            (STYLENS, "master-page") => self.masters.push(definition),
+                            (STYLENS, "master-page") => {
+                                self.budget.reserve(&mut self.masters, 1)?;
+                                self.masters.push(definition);
+                            },
                             (STYLENS, "page-layout") => {
-                                self.layouts.insert(name, definition);
+                                self.budget.insert(&mut self.layouts, name, definition)?;
                             },
                             (
                                 TEXTNS,
@@ -325,7 +329,7 @@ impl<'a, 'r, 'o> Reader<'a, 'r, 'o> {
             match tag(n) {
                 (OFFICENS, "annotation-end") => {
                     if let Some(name) = n.attribute((OFFICENS, "name")) {
-                        self.ends.insert(name);
+                        self.budget.insert(&mut self.ends, name, ())?;
                     }
                 },
                 (TEXTNS, "changed-region") => {
@@ -334,7 +338,7 @@ impl<'a, 'r, 'o> Reader<'a, 'r, 'o> {
                             .or_else(|| n.attribute((XMLNS, "id"))),
                         n.children().find(Node::is_element),
                     ) {
-                        self.changes.insert(id, change);
+                        self.budget.insert(&mut self.changes, id, change)?;
                     }
                 },
                 _ => {},
@@ -378,5 +382,40 @@ mod tests {
         let (large, long_codes) = retained(&"a".repeat(80));
         assert!(long_codes > short_codes);
         assert_eq!(large - small, long_codes - short_codes);
+    }
+    #[test]
+    fn hyperlink_table_budget_covers_all_owned_body_buffers() {
+        let xml = format!(
+            r#"<text:section xmlns:table="{TABLENS}" xmlns:text="{TEXTNS}" xmlns:xlink="{XLINKNS}"><table:table><table:table-row><table:table-cell table:number-columns-repeated="2"><text:p><text:a xlink:href="https://example.org/link">link</text:a></text:p></table:table-cell></table:table-row></table:table></text:section>"#
+        );
+        let dom = parse(&xml).unwrap();
+        let options = crate::Options::new();
+        let mut rec = Recorder::new(&options);
+        let mut reader = Reader::new(Metadata::default(), None, &mut rec);
+        let blocks = reader.blocks(dom.root_element(), None).unwrap();
+        let Block::Table(table) = &blocks[0] else {
+            panic!()
+        };
+        let mut owned = blocks.capacity() * size_of::<Block>()
+            + table.rows.capacity() * size_of::<Row>()
+            + table.grid.capacity() * size_of::<i32>();
+        for row in &table.rows {
+            owned += row.cells.capacity() * size_of::<Cell>();
+            for cell in &row.cells {
+                owned += cell.blocks.capacity() * size_of::<Block>();
+                let Block::Paragraph(p) = &cell.blocks[0] else {
+                    panic!()
+                };
+                owned += p.inlines.capacity() * size_of::<Inline>()
+                    + retained::run_heap(&p.mark)
+                    + retained::para_heap(&p.props);
+                owned += p.inlines.iter().map(retained::inline_heap).sum::<usize>();
+            }
+        }
+        assert!(
+            reader.budget.used >= owned,
+            "charged {}, measured {owned}",
+            reader.budget.used
+        );
     }
 }

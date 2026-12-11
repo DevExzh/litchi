@@ -83,7 +83,7 @@ impl<'a> Reader<'a, '_, '_> {
         for n in parent.children().filter(Node::is_element) {
             match tag(n) {
                 (TEXTNS, "p" | "h") => {
-                    self.charge(size_of::<Block>())?;
+                    self.budget.reserve(blocks, 1)?;
                     let mut p = Paragraph::default();
                     let mut run = RunProps::default();
                     if let Some(name) = n.attribute((TEXTNS, "style-name")) {
@@ -94,7 +94,7 @@ impl<'a> Reader<'a, '_, '_> {
                             self.loss(Category::Styles)?;
                         }
                         if main {
-                            self.mark_section(n, name, blocks.len());
+                            self.mark_section(n, name, blocks.len())?;
                         }
                     }
                     if n.has_tag_name((TEXTNS, "h")) {
@@ -117,7 +117,7 @@ impl<'a> Reader<'a, '_, '_> {
                     blocks.push(Block::Paragraph(p));
                 },
                 (TABLENS, "table") => {
-                    self.charge(size_of::<Block>())?;
+                    self.budget.reserve(blocks, 1)?;
                     blocks.push(Block::Table(self.table(n)?));
                 },
                 (TEXTNS, "list") => {
@@ -128,14 +128,15 @@ impl<'a> Reader<'a, '_, '_> {
                             {
                                 let definition = self.doc.numbering.instances[i].definition;
                                 let id = self.doc.numbering.instances.len();
-                                self.charge(size_of::<ListInstance>() + size_of::<(u8, u32)>())?;
+                                self.budget.reserve(&mut self.doc.numbering.instances, 1)?;
+                                self.charge(size_of::<(u8, u32)>())?;
                                 self.doc.numbering.instances.push(ListInstance {
                                     definition,
                                     start_overrides: vec![(numbering.level, start)],
                                 });
-                                self.last_list.insert(definition, id);
+                                self.budget.insert(&mut self.last_list, definition, id)?;
                                 if let Some(name) = n.attribute((XMLNS, "id")) {
-                                    self.list_ids.insert(name, id);
+                                    self.budget.insert(&mut self.list_ids, name, id)?;
                                 }
                                 numbering.instance = Some(id);
                             } else {
@@ -151,14 +152,14 @@ impl<'a> Reader<'a, '_, '_> {
                     }
                 },
                 (TEXTNS, "section") if main => {
-                    self.region(blocks.len(), Some(n));
+                    self.region(blocks.len(), Some(n))?;
                     self.block_children(n, list, blocks, main)?;
                     self.region(
                         blocks.len(),
                         parent
                             .ancestors()
                             .find(|a| a.has_tag_name((TEXTNS, "section"))),
-                    );
+                    )?;
                 },
                 (
                     TEXTNS,
@@ -176,7 +177,7 @@ impl<'a> Reader<'a, '_, '_> {
                 | (METANS, "creator-initials") => {},
                 (DRAWNS, "frame") => {
                     let mut line = Line::default();
-                    self.charge(size_of::<Block>())?;
+                    self.budget.reserve(blocks, 1)?;
                     self.frame(n, &RunProps::default(), &mut line)?;
                     blocks.push(Block::Paragraph(Paragraph {
                         inlines: line.inlines,
@@ -206,7 +207,7 @@ impl<'a> Reader<'a, '_, '_> {
                     let mut line = Line::default();
                     self.change(n, &RunProps::default(), &mut line)?;
                     if !line.inlines.is_empty() {
-                        self.charge(size_of::<Block>())?;
+                        self.budget.reserve(blocks, 1)?;
                         blocks.push(Block::Paragraph(Paragraph {
                             inlines: line.inlines,
                             ..Default::default()
@@ -316,7 +317,7 @@ impl<'a> Reader<'a, '_, '_> {
                             },
                         )?;
                         if n.tag_name().name().ends_with("-start") {
-                            self.bookmark_ids.insert(name, id);
+                            self.budget.insert(&mut self.bookmark_ids, name, id)?;
                         } else {
                             self.budget
                                 .push_inline(&mut line.inlines, Inline::BookmarkEnd { id })?;
@@ -466,13 +467,13 @@ impl<'a> Reader<'a, '_, '_> {
             )?;
             return Ok(());
         }
-        self.charge(size_of::<Note>())?;
         let (kind, story, notes) = if n.attribute((TEXTNS, "note-class")) == Some("endnote") {
             (NoteKind::Endnote, Story::Endnote, &mut self.doc.endnotes)
         } else {
             (NoteKind::Footnote, Story::Footnote, &mut self.doc.footnotes)
         };
         let index = notes.len();
+        self.budget.reserve(notes, 1)?;
         notes.push(Note { blocks: Vec::new() });
         let previous = std::mem::take(&mut self.nested_note_refs);
         let mut blocks = self.substory(body, story)?;
@@ -522,11 +523,8 @@ impl<'a> Reader<'a, '_, '_> {
 
     fn comment(&mut self, n: Element<'a>, props: &RunProps, line: &mut Line) -> Result<()> {
         let index = self.doc.comments.len();
-        self.charge(
-            size_of::<Comment>()
-                + value(n, DCNS, "creator").len()
-                + value(n, METANS, "creator-initials").len(),
-        )?;
+        self.charge(value(n, DCNS, "creator").len() + value(n, METANS, "creator-initials").len())?;
+        self.budget.reserve(&mut self.doc.comments, 1)?;
         let date = self.review_date(value(n, DCNS, "date"), Category::Comments)?;
         self.doc.comments.push(Comment {
             author: value(n, DCNS, "creator").into(),
@@ -537,9 +535,9 @@ impl<'a> Reader<'a, '_, '_> {
         self.doc.comments[index].blocks = self.substory(n, Story::Comment)?;
         if let Some(name) = n
             .attribute((OFFICENS, "name"))
-            .filter(|v| self.ends.contains(v))
+            .filter(|v| self.ends.contains_key(v))
         {
-            self.comments.insert(name, index);
+            self.budget.insert(&mut self.comments, name, index)?;
             self.budget
                 .push_inline(&mut line.inlines, Inline::CommentStart { index })?;
         } else {
@@ -593,11 +591,17 @@ impl<'a> Reader<'a, '_, '_> {
         {
             return self.loss(Category::TrackedChanges);
         }
-        self.charge(size_of::<Revision>() + revision.author.capacity())?;
+        self.budget.reserve(&mut self.active_changes, 1)?;
+        self.charge(revision.author.capacity())?;
         self.active_changes.push((id, revision));
         if n.has_tag_name((TEXTNS, "change")) {
             if kind == RevisionKind::Deleted {
-                if self.expanding_changes.len() >= 32 || !self.expanding_changes.insert(id) {
+                if self.expanding_changes.len() >= 32
+                    || self
+                        .budget
+                        .insert(&mut self.expanding_changes, id, ())?
+                        .is_some()
+                {
                     self.active_changes.pop();
                     return self.loss(Category::TrackedChanges);
                 }
