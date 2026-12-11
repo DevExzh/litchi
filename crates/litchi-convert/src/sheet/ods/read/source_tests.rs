@@ -642,6 +642,10 @@ fn numeric_bold_and_approximated_cell_typography_are_distinguished() {
     let xf = &book.styles.cell_xfs[book.sheets[0].cells[0].xf as usize];
     let font = &book.styles.fonts[xf.font as usize];
     assert!(font.bold && font.italic);
+    assert_eq!(
+        book.styles.borders[xf.border as usize].left.style,
+        LineStyle::Double
+    );
     let report = rec.finish(()).report;
     assert!(
         report

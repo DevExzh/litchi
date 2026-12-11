@@ -128,9 +128,7 @@ fn format(workbook: &Workbook, xf: &Xf) -> (Format, bool) {
         || !matches!(font.underline, Underline::None | Underline::Single)
         || !matches!(fill.pattern, Pattern::None | Pattern::Solid)
         || fill.gradient
-        || border.diagonal.style != LineStyle::None
-        || !xf.locked
-        || xf.hidden;
+        || border.diagonal.style != LineStyle::None;
     let mut format = Format::default();
     format.bold = Some(font.bold);
     format.italic = Some(font.italic);
@@ -266,7 +264,10 @@ fn register_styles(
             }),
         };
         let (_, lossy) = format(workbook, xf);
-        if lossy || !xf.locked || xf.hidden || xf.quote_prefix {
+        if !xf.locked || xf.hidden {
+            recorder.degraded(Category::Protection, location, Reason::NotRepresentable)?;
+        }
+        if lossy || xf.quote_prefix {
             recorder.degraded(Category::CellStyles, location, Reason::Approximated)?;
         }
         indexes[xf_index as usize] = builder.styles_mut().add_cell_xf(cell) as u32;

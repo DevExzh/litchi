@@ -228,7 +228,7 @@ impl<'a> Formats<'a> {
                         .and_then(|l| l.twips())
                         .map_or(0, |v| v.value);
                     let style = match p.next() {
-                        Some("double") => LineStyle::Double,
+                        Some("double" | "groove" | "ridge") => LineStyle::Double,
                         Some("dashed") => LineStyle::Dashed,
                         Some("dotted") => LineStyle::Dotted,
                         Some("solid") if width > 40 => LineStyle::Thick,

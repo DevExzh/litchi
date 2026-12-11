@@ -286,6 +286,7 @@ impl<'a, 'input> Node<'a, 'input> {
         self.mark(UNUSED_AUTOMATIC);
     }
     /// An existing typed finding covers this entire discarded object.
+    #[cfg(feature = "ods")]
     pub(crate) fn reported(self) {
         self.mark(REPORTED_SUBTREE);
     }
