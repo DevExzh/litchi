@@ -425,9 +425,36 @@ fn indexed_scalar_replacements_match_whole_sheet_writes_across_branches() {
         write!(xml, r#"<row r="{n}"><c r="A{n}"><v>{n}</v></c></row>"#).unwrap();
     }
     xml.push_str("</sheetData></worksheet>");
-    let source = workbook_with_sheet(&xml);
+    assert_indexed_replacements(&xml);
+}
+
+#[test]
+fn producer_metadata_survives_indexed_replacement_and_replay() {
+    use std::fmt::Write as _;
+    let mut xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns="{MAIN}" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:x14ac="http://schemas.microsoft.com/office/spreadsheetml/2009/9/ac" mc:Ignorable="x14ac"><dimension ref="A1:A4200"/><sheetViews><sheetView workbookViewId="0"/></sheetViews><sheetFormatPr defaultRowHeight="15" x14ac:dyDescent="0.25"/><cols><col min="1" max="3" width="11" customWidth="1"/></cols><sheetData>"#
+    );
+    for n in 1..=4200 {
+        write!(xml, r#"<row r="{n}" spans="1:1" ht="14" customHeight="1" x14ac:dyDescent="0.25"><c r="A{n}"><v>{n}</v></c></row>"#).unwrap();
+    }
+    xml.push_str(r#"</sheetData><pageMargins left="1" right="1" top="1" bottom="1" header="0" footer="0"/></worksheet>"#);
+    assert_indexed_replacements(&xml);
+    for rejected in [
+        xml.replace("spreadsheetml/2009/9/ac", "unrecognized"),
+        xml.replace(r#"customHeight="1""#, r#"s="2""#),
+        xml.replace("<sheetViews>", r#"<sheetViews xmlns="urn:unrelated">"#),
+        xml.replace("</sheetData>", "</sheetData><sheetProtection/>"),
+        xml.replace(r#"defaultRowHeight="15""#, r#"defaultRowHeight="invalid""#),
+    ] {
+        assert!(crate::raw::worksheet::scalar::RowIndex::build(rejected.as_bytes()).is_none());
+    }
+}
+
+fn assert_indexed_replacements(xml: &str) {
+    let source = workbook_with_sheet(xml);
     let original = source.to_bytes().unwrap();
-    let fallback = workbook_with_sheet(&xml);
+    let fallback = workbook_with_sheet(xml);
     // Cache a declined index to exercise the full worksheet codec.
     fallback.inner.sheets[0].scalar_rows.set(None).unwrap();
     let replace = |source: &crate::Package, at: &[(&str, &str)]| {

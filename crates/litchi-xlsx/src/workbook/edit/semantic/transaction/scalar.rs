@@ -64,7 +64,8 @@ pub(super) fn replace(
     let mut replacements = Vec::new();
     let mut changes = Vec::new();
     let mut recalculate = false;
-    let mut length = before.len();
+    let (prefix, body, suffix) = index.publication_bounds(&before);
+    let mut length = prefix.len() + body.len() + suffix.len();
     let mut pending = cells.iter().peekable();
     while let Some((&at, _)) = pending.peek().copied() {
         let Some(span) = index.range(at.row()) else {
@@ -79,22 +80,16 @@ pub(super) fn replace(
         }
         // The fragment has the source row's namespace and exact bytes. Use
         // the ordinary writer and independently read the published row back.
-        let document = RowIndex::row_document(&before[span.clone()]);
+        let document = index.fragment(&before[span.clone()]);
         let rewritten = raw::worksheet::edit::rewrite(&document, &data.name, actions.clone())?;
         let compact = raw::compact::changed_worksheet(&rewritten, "compact changed worksheet row")?;
         let (document, _) = compact.into_bytes_and_web()?;
-        let Some(row) = RowIndex::row_bytes(&document) else {
+        let Some(row) = index.row_bytes(&document) else {
             return Ok(None);
         };
-        let Some(row_index) = RowIndex::build(&document) else {
+        let Some(events) = index.replacement_events(row, at.row()) else {
             return Ok(None);
         };
-        if row_index
-            .range(at.row())
-            .is_none_or(|only| only.len() != row.len())
-        {
-            return Ok(None);
-        }
         let parsed =
             raw::worksheet::parse_refusing_repairs(&document, || base.inner.shared_strings())?;
         for (address, action) in &actions {
@@ -116,9 +111,6 @@ pub(super) fn replace(
             });
         }
         length = length - span.len() + row.len();
-        let Some(events) = row_index.single_row_events() else {
-            return Ok(None);
-        };
         replacements.push(RowReplacement {
             span,
             bytes: row.to_vec(),
@@ -135,14 +127,16 @@ pub(super) fn replace(
     bytes
         .try_reserve_exact(length)
         .map_err(|source| allocation("edited worksheet", source))?;
-    let mut copied = 0;
+    bytes.extend_from_slice(prefix);
+    let mut copied = body.start;
     for replacement in replacements {
         let span = replacement.span;
         bytes.extend_from_slice(&before[copied..span.start]);
         bytes.extend_from_slice(&replacement.bytes);
         copied = span.end;
     }
-    bytes.extend_from_slice(&before[copied..]);
+    bytes.extend_from_slice(&before[copied..body.end]);
+    bytes.extend_from_slice(suffix);
     Ok(Some(Replacement {
         part: PartChange {
             uri: data.part_uri.clone(),

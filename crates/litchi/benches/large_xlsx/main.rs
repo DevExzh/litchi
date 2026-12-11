@@ -80,6 +80,20 @@ fn run(c: &mut Criterion) {
             });
         });
     }
+    for count in [10_000, 100_000] {
+        let file = litchi::open_bytes(input::producer_workbook(count)).unwrap();
+        group.bench_function(BenchmarkId::new("producer_single_set", count), |b| {
+            b.iter(|| {
+                black_box(
+                    file.set(
+                        "/sheet[1]/A500",
+                        litchi::Props::from_wire([("value", "edited")]),
+                    )
+                    .unwrap(),
+                )
+            });
+        });
+    }
     group.finish();
 }
 

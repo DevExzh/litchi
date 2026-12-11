@@ -9,7 +9,9 @@ use crate::cell::{Cell, Number, Store, Stored, Value};
 use crate::{Outline, row};
 use litchi_sheet::{Cell as Address, Rect, Row};
 use std::ops::Range;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
+
+mod metadata;
 
 const DECL: &[u8] = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#;
 const ROOT: &[u8] =
@@ -37,6 +39,7 @@ struct Envelope<'a> {
     dimension: Option<Rect>,
     start: usize,
     events: usize,
+    shell: Option<Arc<metadata::Shell>>,
 }
 
 impl<'a> Envelope<'a> {
@@ -64,6 +67,7 @@ impl<'a> Envelope<'a> {
             start: xml.len() - rest.len(),
             rows: rest.strip_suffix(END)?,
             dimension,
+            shell: None,
             events: DOCUMENT_EVENTS
                 + usize::from(xml.starts_with(DECL))
                 + usize::from(dimension.is_some()),
@@ -100,18 +104,24 @@ impl Scalar<'_> {
 
 fn scan_row(
     rest: &mut &[u8],
+    shell: Option<&metadata::Shell>,
     mut visit: impl FnMut(Address, Scalar<'_>) -> Option<()>,
 ) -> Option<(Row, usize, usize)> {
-    take(rest, br#"<row r=""#)?;
-    let number = until(rest, b'"')?;
-    if number.len() > 7
-        || number.starts_with('0')
-        || !number.as_bytes().iter().all(u8::is_ascii_digit)
-    {
-        return None;
-    }
-    let row = Row::new(number.parse::<u32>().ok()?.checked_sub(1)?).ok()?;
-    take(rest, b">")?;
+    let number = if let Some(shell) = shell {
+        metadata::row_header(rest, shell.descent)?
+    } else {
+        take(rest, br#"<row r=""#)?;
+        let number = until(rest, b'"')?;
+        if number.len() > 7
+            || number.starts_with('0')
+            || !number.as_bytes().iter().all(u8::is_ascii_digit)
+        {
+            return None;
+        }
+        take(rest, b">")?;
+        number.parse::<u32>().ok()?
+    };
+    let row = Row::new(number.checked_sub(1)?).ok()?;
     let mut previous = None;
     let mut cells = 0;
     let mut events = 2;
@@ -187,12 +197,13 @@ fn scan(
     let mut cells = 0;
     while !rest.is_empty() {
         let offset = envelope.start + envelope.rows.len() - rest.len();
-        let (row, len, row_events) = scan_row(&mut rest, |at, value| {
-            if envelope.dimension.is_some_and(|rect| !rect.contains(at)) {
-                return None;
-            }
-            visit_cell(at, value)
-        })?;
+        let (row, len, row_events) =
+            scan_row(&mut rest, envelope.shell.as_deref(), |at, value| {
+                if envelope.dimension.is_some_and(|rect| !rect.contains(at)) {
+                    return None;
+                }
+                visit_cell(at, value)
+            })?;
         if previous.is_some_and(|last| row <= last) {
             return None;
         }
@@ -257,6 +268,7 @@ pub(crate) fn parse(xml: &[u8]) -> Option<Store> {
 #[derive(Debug)]
 pub(crate) struct RowIndex {
     offsets: Vec<IndexedRow>,
+    shell: Option<Arc<metadata::Shell>>,
     events: usize,
     end: usize,
     cells: usize,
@@ -278,12 +290,24 @@ pub(crate) struct RowReplacement {
 
 impl RowIndex {
     pub(crate) fn build(xml: &[u8]) -> Option<Self> {
-        let envelope = Envelope::read(xml)?;
+        if let Some(index) = Envelope::read(xml).and_then(|e| Self::build_with(xml, e)) {
+            return Some(index);
+        }
+        Self::build_with(xml, metadata::envelope(xml)?)
+    }
+
+    fn build_with(xml: &[u8], envelope: Envelope<'_>) -> Option<Self> {
+        let mut headers = Vec::new();
         let mut offsets = Vec::new();
         let (cells, events) = scan(
             &envelope,
             |_, _| Some(()),
             |row, start, events| {
+                if envelope.shell.is_some() {
+                    let tag_end = start + memchr::memchr(b'>', &xml[start..])? + 1;
+                    headers.extend_from_slice(&xml[start..tag_end]);
+                    headers.extend_from_slice(b"</row>");
+                }
                 offsets.try_reserve(1).ok()?;
                 offsets.push(IndexedRow {
                     row,
@@ -293,7 +317,18 @@ impl RowIndex {
                 Some(())
             },
         )?;
+        if envelope.shell.is_some() {
+            let document = [
+                &xml[..envelope.start],
+                &headers,
+                &xml[envelope.start + envelope.rows.len()..],
+            ]
+            .concat();
+            super::parse_refusing_repairs(&document, || Ok(None)).ok()?;
+            super::edit::validate_scalar_layout(&document).ok()?;
+        }
         Some(Self {
+            shell: envelope.shell,
             offsets,
             cells,
             events,
@@ -326,7 +361,7 @@ impl RowIndex {
             if range.len() > maximum {
                 return None;
             }
-            let store = parse(&Self::row_document(xml.get(range)?))?;
+            let store = self.parse_row(xml.get(range)?)?;
             let _ = self.row.set((row, store));
         }
         let (cached, store) = self.row.get()?;
@@ -338,9 +373,14 @@ impl RowIndex {
         let mut offsets = Vec::new();
         offsets.try_reserve_exact(self.offsets.len()).ok()?;
         let mut pending = replacements.iter().peekable();
-        let mut removed = 0;
-        let mut added = 0;
+        let (mut removed, mut added) = self
+            .shell
+            .as_ref()
+            .map_or((0, 0), |s| (self.start(), s.prefix.len()));
         let mut total_events = self.events;
+        if let Some(shell) = &self.shell {
+            total_events = self.offsets.iter().map(|r| r.events).sum::<usize>() + shell.events;
+        }
         for row in &self.offsets {
             let start = row.start as usize;
             let translated = u32::try_from(start - removed + added).ok()?;
@@ -365,24 +405,58 @@ impl RowIndex {
             offsets,
             end: self.end - removed + added,
             cells: self.cells,
+            shell: self.shell.clone(),
             events: total_events,
             row: OnceLock::new(),
         })
     }
 
-    pub(crate) fn single_row_events(&self) -> Option<usize> {
-        let [row] = self.offsets.as_slice() else {
-            return None;
-        };
-        Some(row.events)
+    fn start(&self) -> usize {
+        self.offsets
+            .first()
+            .map_or(self.end, |row| row.start as usize)
+    }
+
+    pub(crate) fn publication_bounds<'a>(
+        &'a self,
+        xml: &'a [u8],
+    ) -> (&'a [u8], Range<usize>, &'a [u8]) {
+        let range = self.start()..self.end;
+        if let Some(shell) = &self.shell {
+            (&shell.prefix, range, &shell.suffix)
+        } else {
+            (&xml[..range.start], range.clone(), &xml[range.end..])
+        }
+    }
+
+    pub(crate) fn fragment(&self, row: &[u8]) -> Vec<u8> {
+        if let Some(shell) = &self.shell {
+            [shell.root.as_slice(), DATA, row, END].concat()
+        } else {
+            Self::row_document(row)
+        }
+    }
+
+    fn parse_row(&self, row: &[u8]) -> Option<Store> {
+        let doc = self.fragment(row);
+        if self.shell.is_some() {
+            super::parse_refusing_repairs(&doc, || Ok(None)).ok()
+        } else {
+            parse(&doc)
+        }
+    }
+
+    pub(crate) fn replacement_events(&self, mut bytes: &[u8], expected: Row) -> Option<usize> {
+        let (row, _, events) = scan_row(&mut bytes, self.shell.as_deref(), |_, _| Some(()))?;
+        (row == expected && bytes.is_empty()).then_some(events)
     }
 
     pub(crate) fn row_document(row: &[u8]) -> Vec<u8> {
         [ROOT, DATA, row, END].concat()
     }
 
-    pub(crate) fn row_bytes(xml: &[u8]) -> Option<&[u8]> {
-        xml.strip_prefix(ROOT)?
+    pub(crate) fn row_bytes<'a>(&self, xml: &'a [u8]) -> Option<&'a [u8]> {
+        xml.strip_prefix(self.shell.as_ref().map_or(ROOT, |s| s.root.as_slice()))?
             .strip_prefix(DATA)?
             .strip_suffix(END)
     }
