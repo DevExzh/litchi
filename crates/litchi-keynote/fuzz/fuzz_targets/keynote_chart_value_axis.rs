@@ -647,10 +647,10 @@ fn assert_locality(before: &[u8], after: &[u8], selected_axis: u64) {
         let target_object = target_archive
             .object(identifier)
             .expect("target fixture object missing");
-        assert_eq!(
-            source_object, target_object,
-            "unselected document object changed: {identifier}"
-        );
+        // The edited object's size can shift later objects within the stream.
+        assert_eq!(source_object.source_headers(), target_object.source_headers());
+        assert_eq!(source_object.archive_info, target_object.archive_info);
+        assert_eq!(source_object.messages, target_object.messages);
     }
 }
 

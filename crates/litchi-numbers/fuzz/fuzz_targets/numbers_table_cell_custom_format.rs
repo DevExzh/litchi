@@ -752,12 +752,14 @@ fn exercise_constructor_boundaries(data: &[u8]) {
             CustomNumber::try_with_rules(name, default, [duplicate.clone(), duplicate]).is_err()
         );
 
+        // The text placeholder occupies three bytes in the stored UTF-8 pattern.
+        let max_affix = MAX_PATTERN_BYTES - '\u{e421}'.len_utf8();
         assert!(CustomText::try_new(Name::new("Affix").unwrap(), "x", "y").is_ok());
         assert!(CustomText::try_new(Name::new("Affix").unwrap(), "x\0", "").is_err());
         assert!(
             CustomText::try_new(
                 Name::new("Affix").unwrap(),
-                "x".repeat(MAX_PATTERN_BYTES - 1),
+                "x".repeat(max_affix),
                 "",
             )
             .is_ok()
@@ -765,7 +767,7 @@ fn exercise_constructor_boundaries(data: &[u8]) {
         assert!(
             CustomText::try_new(
                 Name::new("Affix").unwrap(),
-                "x".repeat(MAX_PATTERN_BYTES),
+                "x".repeat(max_affix + 1),
                 "",
             )
             .is_err()

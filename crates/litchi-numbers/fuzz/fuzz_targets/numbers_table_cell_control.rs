@@ -192,7 +192,7 @@ fn exercise_set(
         .unwrap_or_else(|error| panic!("control patch must apply: {error}"));
     assert_eq!(package_bytes(applied.package()), target_bytes);
     if !patch.is_noop() {
-        assert!(package.apply_table_cell_control_format(&patch).is_err());
+        assert!(applied.package().apply_table_cell_control_format(&patch).is_err());
     }
     let restored = commit
         .package()
@@ -325,7 +325,7 @@ fn exercise_reopened_replay(
         .unwrap_or_else(|error| panic!("reopened control patch must apply: {error}"));
     assert_eq!(package_bytes(replayed.package()), target_bytes);
     if !patch.is_noop() {
-        assert!(source.apply_table_cell_control_format(patch).is_err());
+        assert!(replayed.package().apply_table_cell_control_format(patch).is_err());
     }
     assert_eq!(package_bytes(&source), source_bytes);
 
@@ -571,7 +571,7 @@ fn exercise_split_write(
         .apply_table_cell_control_format(&patch)
         .unwrap_or_else(|error| panic!("split control patch must apply: {error}"));
     assert_eq!(package_bytes(applied.package()), target_bytes);
-    assert!(package.apply_table_cell_control_format(&patch).is_err());
+    assert!(applied.package().apply_table_cell_control_format(&patch).is_err());
     let restored = commit
         .package()
         .apply_table_cell_control_format(&patch.inverse())

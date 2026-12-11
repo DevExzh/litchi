@@ -261,6 +261,7 @@ fn fixture_source(fixture: Fixture, data: &[u8]) -> Vec<u8> {
         bytes_field(&mut store, 3, &pair);
     }
     let mut owner = Vec::new();
+    bytes_field(&mut owner, 1, &uuid_fields([1, 0, 2, 0]));
     bytes_field(&mut owner, 2, &store);
     bytes_field(&mut model, 47, &owner);
 
@@ -281,11 +282,16 @@ fn formula_pair(index: u32, rectangle: Rectangle, uid: [u32; 4]) -> Vec<u8> {
     pair
 }
 
-fn merge_formula(rectangle: Rectangle, uid: [u32; 4]) -> Vec<u8> {
-    let mut cfuuid = Vec::new();
+fn uuid_fields(uid: [u32; 4]) -> Vec<u8> {
+    let mut bytes = Vec::new();
     for (field, word) in (2..=5).zip(uid) {
-        varint_field(&mut cfuuid, field, u64::from(word));
+        varint_field(&mut bytes, field, u64::from(word));
     }
+    bytes
+}
+
+fn merge_formula(rectangle: Rectangle, uid: [u32; 4]) -> Vec<u8> {
+    let cfuuid = uuid_fields(uid);
     let mut cross_extra = Vec::new();
     bytes_field(&mut cross_extra, 1, &cfuuid);
 
