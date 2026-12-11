@@ -130,9 +130,11 @@ impl<'a> Parser<'a> {
         // exhaust the call stack. Reporting a typed error keeps a hostile file
         // recoverable instead of aborting the process.
         if self.states.len() >= MAX_GROUP_NESTING_DEPTH {
-            return Err(crate::Error::MalformedDocument(
-                "RTF group nesting depth exceeds the safety limit".to_string(),
-            ));
+            return Err(crate::Error::LimitExceeded {
+                resource: "group nesting depth",
+                observed: self.states.len() + 1,
+                limit: MAX_GROUP_NESTING_DEPTH,
+            });
         }
 
         if self.at_root_group() {

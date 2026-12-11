@@ -122,9 +122,11 @@ impl<'a> Lexer<'a> {
         match token {
             Token::OpenBrace => {
                 if self.binary_destinations.len() >= crate::codec::parser::MAX_GROUP_NESTING_DEPTH {
-                    return Err(crate::Error::MalformedDocument(
-                        "RTF group nesting depth exceeds the safety limit".to_string(),
-                    ));
+                    return Err(crate::Error::LimitExceeded {
+                        resource: "group nesting depth",
+                        observed: self.binary_destinations.len() + 1,
+                        limit: crate::codec::parser::MAX_GROUP_NESTING_DEPTH,
+                    });
                 }
                 // The parser owns the format's 32-level structural-depth
                 // diagnostic as well as the destination-aware `binN` ceilings.

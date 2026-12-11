@@ -469,9 +469,11 @@ impl<'a> Parser<'a> {
             match token {
                 Token::OpenBrace => {
                     if depth >= MAX_GROUP_NESTING_DEPTH {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF skipped group nesting depth exceeds the safety limit".to_string(),
-                        ));
+                        return Err(crate::Error::LimitExceeded {
+                            resource: "group nesting depth",
+                            observed: depth + 1,
+                            limit: MAX_GROUP_NESTING_DEPTH,
+                        });
                     }
                     depth += 1;
                 },
