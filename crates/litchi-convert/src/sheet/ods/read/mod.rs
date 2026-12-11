@@ -323,7 +323,7 @@ pub(in crate::sheet) fn read_for_target(
             }
         }
         disjoint_merges(&mut sheet.merges, i, rec)?;
-        print::settings(table, i, &sheet.name, titles, &mut book, rec)?;
+        print::settings(table, i, &sheet.name, titles, target, &mut book, rec)?;
         names(table, NameScope::Sheet(i), &mut book, rec)?;
         book.sheets.push(sheet);
     }

@@ -756,3 +756,11 @@ fn unconsumed_markup_is_reported_in_every_package_part_in_both_families() {
         }
     }
 }
+
+#[test]
+fn binary_sheet_print_names_require_a_print_settings_finding() {
+    let input = ods(r#"<table:table table:name="S" table:print-ranges="S.A1:S.A4"/>"#);
+    assert!(
+        matches!(convert(&input,FileFormat::Xlsb,&Options::new().on_loss(crate::OnLoss::Fail)),Err(Error::LossRefused{finding}) if finding.category==Category::PrintSettings)
+    );
+}

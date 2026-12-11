@@ -55,12 +55,22 @@ pub(super) fn settings(
     index: usize,
     sheet: &str,
     titles: Titles,
+    target: FileFormat,
     book: &mut Workbook,
     rec: &mut Recorder<'_>,
 ) -> Result<()> {
     let loc = Location::Sheet { sheet: index };
     if matches!(table.attribute((TABLENS, "print")), Some("false" | "0")) {
         rec.dropped(Category::PrintSettings, loc, Reason::NotRepresentable)?;
+    }
+    if target == FileFormat::Xlsb
+        && (titles.columns.is_some()
+            || titles.rows.is_some()
+            || table.attribute((TABLENS, "print-ranges")).is_some())
+    {
+        // The binary writer serializes these as ordinary names, so Excel's
+        // reserved print name identity would be lost.
+        rec.degraded(Category::PrintSettings, loc, Reason::NotYetSupported)?;
     }
     let mut add = |builtin: BuiltinName, expr: Expr| {
         book.names.push(DefinedName {
