@@ -56,8 +56,10 @@ LITCHI_BENCH_OPS=1000 cargo bench -p litchi --features docx,xlsx \
 ```
 
 Run the large-document suite, or append a Criterion filter such as
-`-- large/docx/append_100` to select one workload. DOCX read filters include `open`, `query`, `text`,
-`metadata` and, with the `markdown` feature, `markdown`.
+`-- large/docx/append_100` to select one workload. Each DOCX `query_cold`, `text`, `metadata` and
+`markdown` sample reads a newly opened file. Criterion times the read after
+setup. The `query` workload reuses its file handle. Enable the `markdown`
+feature to time Markdown export.
 
 ```sh
 cargo bench -p litchi --features docx,xlsx,pptx,markdown --bench large_ooxml

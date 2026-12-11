@@ -74,28 +74,42 @@ fn run(c: &mut Criterion) {
                 );
             });
             group.throughput(Throughput::Elements(count as u64));
+            let query = |file: &litchi::File| {
+                let matched = file
+                    .query(selector)
+                    .unwrap()
+                    .try_fold(0, |n, node| node.map(|_| n + 1))
+                    .unwrap();
+                assert_eq!(matched, count);
+                black_box(matched)
+            };
             group.bench_function(BenchmarkId::new("query", count), |b| {
-                b.iter(|| {
-                    let matched = file
-                        .query(selector)
-                        .unwrap()
-                        .try_fold(0, |n, node| node.map(|_| n + 1))
-                        .unwrap();
-                    assert_eq!(matched, count);
-                    black_box(matched)
-                });
+                b.iter(|| query(&file));
             });
             if format == FileFormat::Docx {
-                group.bench_function(BenchmarkId::new("text", count), |b| {
-                    b.iter(|| black_box(file.text().unwrap()));
+                let open = || litchi::open_bytes(bytes.clone()).unwrap();
+                group.bench_function(BenchmarkId::new("query_cold", count), |b| {
+                    b.iter_batched_ref(open, |file| query(file), BatchSize::PerIteration);
                 });
-                group.bench_function(BenchmarkId::new("metadata", count), |b| {
-                    b.iter(|| black_box(file.metadata().unwrap()));
+                group.bench_function(BenchmarkId::new("text", count), |b| {
+                    b.iter_batched_ref(open, |file| file.text().unwrap(), BatchSize::PerIteration);
                 });
                 #[cfg(feature = "markdown")]
                 group.bench_function(BenchmarkId::new("markdown", count), |b| {
                     use litchi::markdown::ToMarkdown as _;
-                    b.iter(|| black_box(file.to_markdown().unwrap()));
+                    b.iter_batched_ref(
+                        open,
+                        |file| file.to_markdown().unwrap(),
+                        BatchSize::PerIteration,
+                    );
+                });
+                group.throughput(Throughput::Elements(1));
+                group.bench_function(BenchmarkId::new("metadata", count), |b| {
+                    b.iter_batched_ref(
+                        open,
+                        |file| file.metadata().unwrap(),
+                        BatchSize::PerIteration,
+                    );
                 });
             }
             let sets = edits(format, count, false);
