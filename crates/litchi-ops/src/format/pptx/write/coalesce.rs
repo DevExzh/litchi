@@ -643,7 +643,7 @@ fn shape_plan(
     if values.text.is_some() && common.text().is_none_or(str::is_empty) {
         return Ok(None);
     }
-    if values.has_geometry() && kind == DirectKind::Placeholder {
+    if values.has_geometry() && !matches!(handle.view(), litchi_pptx::shape::Shape::Auto(_)) {
         return Err(error(
             Code::UnsupportedCapability,
             "shape geometry requires a direct p:sp shape",

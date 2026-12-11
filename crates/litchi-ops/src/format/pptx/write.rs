@@ -449,7 +449,7 @@ impl Pptx {
                     "text writes for this shape kind are not integrated",
                 ));
             }
-            if has_geometry && tree.kind != Kind::Shape {
+            if has_geometry && !matches!(tree.handle.view(), litchi_pptx::shape::Shape::Auto(_)) {
                 return Err(error(
                     Code::UnsupportedCapability,
                     "shape geometry requires a direct p:sp shape",

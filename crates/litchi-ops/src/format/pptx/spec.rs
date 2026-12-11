@@ -500,7 +500,7 @@ const SLIDE_LENGTH: LengthSpec = LengthSpec::new(LengthContext::Extent, LengthSt
 /// Table and SmartArt positions: `FormatEmuLossy`.
 const LOSSY_POSITION: LengthSpec = LengthSpec::new(LengthContext::Emu, LengthStyle::Lossy);
 /// Table and SmartArt extents: `FormatEmuLossy`.
-const LOSSY_EXTENT: LengthSpec = LengthSpec::new(LengthContext::Extent, LengthStyle::Lossy);
+const LOSSY_EXTENT: LengthSpec = LengthSpec::new(LengthContext::Emu, LengthStyle::Lossy);
 /// Paragraph spacing in points (`FormatPptSpacing`).
 const SPACING: LengthSpec = LengthSpec::new(LengthContext::Extent, LengthStyle::Points);
 /// Paragraph indents and margins in points (`FormatPptIndentPoints`).
@@ -626,8 +626,8 @@ props! {
         IsTitle = "isTitle": ValueType::Bool,
         X = "x": POSITION,
         Y = "y": POSITION,
-        Width = "width": EXTENT,
-        Height = "height": EXTENT,
+        Width = "width": POSITION,
+        Height = "height": POSITION,
         Font = "font": ValueType::Text,
         FontLatin = "font.latin": ValueType::Text,
         FontEa = "font.ea": ValueType::Text,
@@ -693,8 +693,8 @@ props! {
         Alt = "alt": ValueType::Text,
         X = "x": POSITION,
         Y = "y": POSITION,
-        Width = "width": EXTENT,
-        Height = "height": EXTENT,
+        Width = "width": POSITION,
+        Height = "height": POSITION,
         Rotation = "rotation": ValueType::Number,
         FlipH = "flipH": ValueType::Bool,
         FlipV = "flipV": ValueType::Bool,
@@ -712,8 +712,8 @@ props! {
         Alt = "alt": ValueType::Text,
         X = "x": POSITION,
         Y = "y": POSITION,
-        Width = "width": EXTENT,
-        Height = "height": EXTENT,
+        Width = "width": POSITION,
+        Height = "height": POSITION,
         Rotation = "rotation": ValueType::Number,
         FlipH = "flipH": ValueType::Bool,
         FlipV = "flipV": ValueType::Bool,
@@ -760,8 +760,8 @@ props! {
         Alt = "alt": ValueType::Text,
         X = "x": POSITION,
         Y = "y": POSITION,
-        Width = "width": EXTENT,
-        Height = "height": EXTENT,
+        Width = "width": POSITION,
+        Height = "height": POSITION,
         Rotation = "rotation": ValueType::Number,
         FlipH = "flipH": ValueType::Bool,
         FlipV = "flipV": ValueType::Bool,
@@ -870,7 +870,7 @@ props! {
 props! {
     /// A table row (`table-row.json`): its height.
     ROW_PROPS, RowKey {
-        Height = "height": EXTENT,
+        Height = "height": POSITION,
     }
 }
 
@@ -1012,8 +1012,8 @@ props! {
         Alt = "alt": ValueType::Text,
         X = "x": POSITION,
         Y = "y": POSITION,
-        Width = "width": EXTENT,
-        Height = "height": EXTENT,
+        Width = "width": POSITION,
+        Height = "height": POSITION,
         Rotation = "rotation": ValueType::Number,
         FlipH = "flipH": ValueType::Bool,
         FlipV = "flipV": ValueType::Bool,
@@ -1035,7 +1035,7 @@ props! {
 props! {
     /// A table grid column (`PowerPointHandler.Query.cs` `col` branch).
     COLUMN_PROPS, ColumnKey {
-        Width = "width": EXTENT,
+        Width = "width": POSITION,
     }
 }
 

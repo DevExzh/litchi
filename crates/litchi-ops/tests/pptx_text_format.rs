@@ -738,3 +738,56 @@ fn table_dividers_do_not_partially_apply_when_an_axis_has_no_divider() {
     assert_eq!(error.property_wire(), Some("border.horizontal"));
     assert_eq!(file.to_bytes().unwrap(), before);
 }
+
+#[test]
+fn connector_extents_accept_the_advertised_drawingml_range() {
+    use litchi_ops::props::wire_entries;
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/ooxml/pptx/shapes.pptx");
+    let bytes = std::fs::read(path).unwrap();
+    for eager in [false, true] {
+        let file = open(&bytes, eager);
+        for (key, wire) in [("width", "2147483648emu"), ("height", "27273042316900emu")] {
+            let property = format!("{key}={wire}");
+            let changed = file
+                .set(
+                    "/slide[1]/connector[1]",
+                    wire_entries(&[property.as_str()][..]),
+                )
+                .unwrap();
+            let saved = reopen(&changed, eager);
+            assert_ne!(
+                prop(&saved, "/slide[1]/connector[1]", key),
+                prop(&file, "/slide[1]/connector[1]", key)
+            );
+        }
+    }
+}
+
+#[test]
+fn placeholder_extents_edit_the_local_shape_transform() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/poi/test-data/slideshow/45545_Comment.pptx");
+    let bytes = std::fs::read(path).unwrap();
+    let target = "/slide[1]/placeholder[1]";
+    for eager in [false, true] {
+        let file = open(&bytes, eager);
+        let before = prop(&file, target, "width");
+        let changed = file
+            .edit(|edit| {
+                edit.set(
+                    target,
+                    props! {
+                        litchi_ops::Key::wire("width") => "2147483648emu",
+                        litchi_ops::Key::wire("height") => "27273042316900emu"
+                    },
+                )
+            })
+            .unwrap();
+        assert!(changed.diagnostics().changed());
+        assert_ne!(
+            prop(&reopen(changed.file(), eager), target, "width"),
+            before
+        );
+    }
+}
