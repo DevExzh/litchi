@@ -233,7 +233,7 @@ pub(crate) static ALIGNMENT: Tokens = Tokens::new(
 );
 
 /// Every DOC underline style the native reader distinguishes, under the
-/// OOXML `ST_Underline` spelling. Writes accept `none` and `single`.
+/// OOXML `ST_Underline` spelling. The same tokens are accepted for writes.
 pub(crate) static UNDERLINE: Tokens = Tokens::new(
     "underline",
     &[

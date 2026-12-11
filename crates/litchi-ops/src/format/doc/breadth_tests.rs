@@ -1042,3 +1042,21 @@ fn separate_changes_in_one_paragraph_are_written_once() {
         "one change: {one} bytes, eight changes: {eight} bytes"
     );
 }
+
+#[test]
+fn every_advertised_doc_underline_token_is_writable() {
+    let file = open_bytes(fixture("ole/doc/HeaderFooterUnicode.doc")).unwrap();
+    let path = "/body/p[1]/r[1]";
+    for &token in super::spec::UNDERLINE.values() {
+        let set = file
+            .set(path, props! { Key::wire("underline") => token })
+            .unwrap();
+        let reopened = open_bytes(set.to_bytes().unwrap()).unwrap();
+        assert_eq!(
+            prop(&reopened, path, "underline")
+                .as_deref()
+                .unwrap_or("none"),
+            token
+        );
+    }
+}
