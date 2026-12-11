@@ -126,9 +126,8 @@ pub fn scan(xml: &[u8]) -> Result<BTreeMap<u32, Chunk>> {
         let decoder = reader.decoder();
         let event = reader
             .read_event()
-            .map_err(|_| Error::Xml("malformed alternative-format XML".into()))?
-            .into_owned();
-        let resolver = reader.resolver().clone();
+            .map_err(|_| Error::Xml("malformed alternative-format XML".into()))?;
+        let resolver = reader.resolver();
         let (namespace, event) = resolver.resolve_event(event);
 
         match event {
@@ -141,7 +140,7 @@ pub fn scan(xml: &[u8]) -> Result<BTreeMap<u32, Chunk>> {
                     pending = Some(PendingChunk {
                         root_depth: event_depth,
                         start: event_start,
-                        relationship: relationship(&element, decoder, &resolver)?,
+                        relationship: relationship(&element, decoder, resolver)?,
                         match_source: None,
                         saw_properties: false,
                         properties_depth: None,
@@ -154,7 +153,7 @@ pub fn scan(xml: &[u8]) -> Result<BTreeMap<u32, Chunk>> {
                         &namespace,
                         &element,
                         decoder,
-                        &resolver,
+                        resolver,
                         false,
                     )?;
                 }
@@ -166,7 +165,7 @@ pub fn scan(xml: &[u8]) -> Result<BTreeMap<u32, Chunk>> {
                     && is_word_namespace(&namespace)
                     && element.local_name().as_ref() == b"altChunk"
                 {
-                    let chunk = Chunk::new(relationship(&element, decoder, &resolver)?, None);
+                    let chunk = Chunk::new(relationship(&element, decoder, resolver)?, None);
                     insert_chunk(&mut chunks, event_start, chunk)?;
                 } else if let Some(chunk) = pending.as_mut() {
                     parse_child(
@@ -175,7 +174,7 @@ pub fn scan(xml: &[u8]) -> Result<BTreeMap<u32, Chunk>> {
                         &namespace,
                         &element,
                         decoder,
-                        &resolver,
+                        resolver,
                         true,
                     )?;
                 }

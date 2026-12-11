@@ -56,8 +56,9 @@ impl Paragraph {
 
     /// Return the direct numbering together with a `w:ilvl` that applies to
     /// style-inherited numbering because the `w:numPr` has no `w:numId`.
-    pub(crate) fn numbering_with_level_override(&self) -> Result<DirectNumbering> {
-        self.list_properties()?.numbering
+    pub(crate) fn numbering_and_style(&self) -> Result<(DirectNumbering, Option<String>)> {
+        let properties = self.list_properties()?;
+        Ok((properties.numbering?, properties.style_id?))
     }
 
     /// Scan `w:pPr` once for numbering and style, keeping each property's
@@ -82,8 +83,7 @@ impl Paragraph {
             let decoder = reader.decoder();
             let event = reader
                 .read_event()
-                .map_err(|error| Error::Xml(error.to_string()))?
-                .into_owned();
+                .map_err(|error| Error::Xml(error.to_string()))?;
             let (element, child_depth) = match event {
                 Event::Start(element) => {
                     depth = depth.checked_add(1).ok_or_else(|| {
@@ -298,8 +298,7 @@ fn parse_spacing(xml_bytes: &[u8]) -> Result<Option<ParagraphSpacing>> {
         let decoder = reader.decoder();
         let event = reader
             .read_event()
-            .map_err(|error| Error::Xml(error.to_string()))?
-            .into_owned();
+            .map_err(|error| Error::Xml(error.to_string()))?;
         let resolver = reader.resolver();
         let (namespace, event) = resolver.resolve_event(event);
 
