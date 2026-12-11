@@ -700,10 +700,15 @@ impl Writer<'_, '_, '_> {
                 Inline::BookmarkStart { id, name } => {
                     if main {
                         self.bookmark_starts.push((*id, name.clone(), self.cp));
+                    } else {
+                        self.loss_once(Category::Bookmarks, location, Reason::NotYetSupported)?;
                     }
                     continue;
                 },
                 Inline::BookmarkEnd { id } => {
+                    if !main {
+                        self.loss_once(Category::Bookmarks, location, Reason::NotYetSupported)?;
+                    }
                     if main
                         && let Some(open) = self
                             .bookmark_starts

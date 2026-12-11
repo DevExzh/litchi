@@ -55,3 +55,23 @@ fn revision_explanation_has_a_tracked_changes_finding() {
         loss(&input, target, Category::TrackedChanges);
     }
 }
+#[test]
+fn doc_bookmarks_outside_main_paragraphs_have_a_finding() {
+    let p =
+        r#"<t:p><t:bookmark-start t:name="Harvest"/>Berry<t:bookmark-end t:name="Harvest"/></t:p>"#;
+    let table = odt(
+        "",
+        &format!("<c:table><c:table-row><c:table-cell>{p}</c:table-cell></c:table-row></c:table>"),
+    );
+    loss(&table, F::Doc, Category::Bookmarks);
+    for k in ["header", "footer"] {
+        let styles = format!(
+            r#"<o:master-styles><s:master-page s:name="Default"><s:{k}>{p}</s:{k}></s:master-page></o:master-styles>"#
+        );
+        loss(
+            &odt(&styles, "<t:p>body</t:p>"),
+            F::Doc,
+            Category::Bookmarks,
+        );
+    }
+}
