@@ -218,7 +218,15 @@ fn grid_widths_keep_standalone_aliases_and_foreign_namespace_boundaries() {
                 .unwrap(),
             [100, 200]
         );
-        for bad in ["-1", "bad"] {
+        let signed = xml.replace("w=\"100\"", "w=\"-1\"");
+        assert_eq!(
+            Table::from_xml(signed.as_bytes())
+                .unwrap()
+                .grid_columns()
+                .unwrap(),
+            [-1, 200]
+        );
+        for bad in ["-27273042329601", "bad"] {
             let invalid = xml.replace("w=\"100\"", &format!("w=\"{bad}\""));
             assert!(
                 Table::from_xml(invalid.as_bytes())

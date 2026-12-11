@@ -470,7 +470,7 @@ impl<'a> Table<'a> {
     /// # Errors
     ///
     /// Returns an error for a malformed grid or a column without a
-    /// nonnegative DrawingML width.
+    /// DrawingML coordinate width.
     pub fn grid_columns(self) -> Result<Vec<i64>> {
         let table = self.xml()?;
         match self.context {
@@ -1267,7 +1267,7 @@ impl<'a> Row<'a> {
     /// # Errors
     ///
     /// Returns an error for malformed row XML or a height that is not a
-    /// nonnegative DrawingML coordinate.
+    /// valid DrawingML coordinate.
     pub fn height(self) -> Result<Option<i64>> {
         let xml = self.xml()?;
         let mut reader = quick_xml::Reader::from_reader(xml);
@@ -1278,7 +1278,7 @@ impl<'a> Row<'a> {
             {
                 Event::Start(start) | Event::Empty(start) => {
                     return unqualified_attribute_value(&start, b"h", reader.decoder())?
-                        .map(|s| positive_coordinate(&s))
+                        .map(|s| grid_coordinate(&s))
                         .transpose();
                 },
                 Event::Eof => return Ok(None),
@@ -1634,11 +1634,10 @@ pub struct CellProperties {
     pub margins: [Option<i64>; 4],
 }
 
-pub(super) fn positive_coordinate(value: &str) -> Result<i64> {
+pub(super) fn grid_coordinate(value: &str) -> Result<i64> {
     litchi_drawingml::coordinate::Coordinate::parse_emu(value)
         .ok()
-        .filter(|n| *n >= 0)
-        .ok_or_else(|| invalid("invalid positive DrawingML coordinate"))
+        .ok_or_else(|| invalid("invalid DrawingML grid coordinate"))
 }
 
 pub(super) fn parse_rgb(value: &[u8]) -> Result<[u8; 3]> {
@@ -2408,4 +2407,16 @@ fn embedded_table_layout_inherits_multiple_drawing_prefixes() {
         (layout.rows, layout.first_row_cells, layout.uniform_height),
         (1, 1, Some(12))
     );
+}
+
+#[cfg(test)]
+#[test]
+fn signed_grid_dimensions_remain_readable() {
+    let xml = br#"<a:tbl xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:tblGrid><a:gridCol w="-1"/></a:tblGrid><a:tr h="-1pt"><a:tc/></a:tr></a:tbl>"#;
+    let table = Table::from_xml(xml).unwrap();
+    assert_eq!(table.grid_columns().unwrap(), [-1]);
+    assert_eq!(table.rows().unwrap()[0].height().unwrap(), Some(-12700));
+    let layout = table.layout().unwrap();
+    assert_eq!(layout.widths, [-1]);
+    assert_eq!(layout.uniform_height, Some(-12700));
 }

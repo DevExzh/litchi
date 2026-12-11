@@ -143,9 +143,7 @@ impl Dimension {
         else {
             return Ok(None);
         };
-        let value = litchi_drawingml::coordinate::Coordinate::parse_emu(&decoded)
-            .ok()
-            .filter(|n| *n >= 0);
+        let value = litchi_drawingml::coordinate::Coordinate::parse_emu(&decoded).ok();
         let relative =
             attribute_value(raw, name).ok_or_else(|| invalid("missing coordinate value span"))?;
         Ok(Some(Self {
@@ -158,7 +156,7 @@ impl Dimension {
     }
     fn emu(&self) -> Result<i64> {
         self.value
-            .ok_or_else(|| invalid("invalid nonnegative DrawingML table dimension"))
+            .ok_or_else(|| invalid("invalid DrawingML table dimension"))
     }
 
     fn assign(

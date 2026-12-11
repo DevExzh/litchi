@@ -6,7 +6,7 @@ use quick_xml::name::{NamespaceResolver, ResolveResult};
 use quick_xml::reader::NsReader;
 
 use super::border::{Stroke, StrokeNode};
-use super::shape::{invalid, is_drawingml, positive_coordinate};
+use super::shape::{grid_coordinate, invalid, is_drawingml};
 use super::{CellBorder, CellEdge, Properties, decoded_attribute};
 use crate::Result;
 
@@ -90,7 +90,7 @@ impl Projection {
                 Grid
             },
             (Some(Grid), b"gridCol") => {
-                let width = decoded_attribute(tag, b"w", positive_coordinate)?
+                let width = decoded_attribute(tag, b"w", grid_coordinate)?
                     .ok_or_else(|| invalid("a grid column has no width"))??;
                 self.layout.widths.push(width);
                 Column
@@ -109,7 +109,7 @@ impl Projection {
                         super::shape::MAX_ROWS,
                     ));
                 }
-                let height = decoded_attribute(tag, b"h", positive_coordinate)?.transpose()?;
+                let height = decoded_attribute(tag, b"h", grid_coordinate)?.transpose()?;
                 include(&mut self.heights, height);
                 Row
             },
