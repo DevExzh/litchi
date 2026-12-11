@@ -24,7 +24,12 @@ use crate::word::model::{
 };
 
 /// Reads `package` into the model, recording what the model cannot hold.
-pub(crate) fn read(package: &litchi_doc::Package, recorder: &mut Recorder<'_>) -> Result<Document> {
+/// Returns the source main-story text for the fidelity check when a table
+/// required decoding every paragraph in that story.
+pub(super) fn read(
+    package: &litchi_doc::Package,
+    recorder: &mut Recorder<'_>,
+) -> Result<(Document, Option<String>)> {
     let document = package.document();
     let mut reader = Reader::new(&document, recorder);
     // An unreadable property-set stream costs only the properties it
@@ -53,7 +58,7 @@ pub(crate) fn read(package: &litchi_doc::Package, recorder: &mut Recorder<'_>) -
         reader.model.vba_project = Some(vba);
     }
     reader.report_unsupported(package)?;
-    Ok(reader.model)
+    Ok((reader.model, reader.main_source_text))
 }
 
 /// Extract the inert `Macros` CFB subtree as a standalone `vbaProject.bin`
@@ -231,6 +236,8 @@ struct Reader<'d, 'r, 'o> {
     document: &'d litchi_doc::Document,
     recorder: &'r mut Recorder<'o>,
     model: Document,
+    /// Complete source text when reading a table already decoded all main-story paragraphs.
+    main_source_text: Option<String>,
     fonts: HashMap<u16, Option<String>>,
     /// Stylesheet index to model style index.
     styles: HashMap<u16, usize>,
@@ -275,6 +282,7 @@ impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
             document,
             recorder,
             model: Document::default(),
+            main_source_text: None,
             fonts: HashMap::new(),
             styles: HashMap::new(),
             run_bases: HashMap::new(),

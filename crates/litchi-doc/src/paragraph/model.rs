@@ -172,6 +172,11 @@ impl Paragraph {
         Ok(self.runs.clone())
     }
 
+    /// Borrow the paragraph's runs in document order.
+    pub fn iter_runs(&self) -> std::slice::Iter<'_, Run> {
+        self.runs.iter()
+    }
+
     /// Set the runs for this paragraph (internal use).
     pub(crate) fn set_runs(&mut self, runs: Vec<Run>) {
         self.text.clear();

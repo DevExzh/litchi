@@ -142,6 +142,16 @@ impl Reader<'_, '_, '_> {
                 Element::Table(_) => {},
             }
         }
+        if story == DocStory::Main
+            && range.is_none()
+            && let Some(all) = story_paragraphs
+        {
+            // Audit the complete native story, including source paragraphs
+            // whose converted blocks may have been dropped.
+            let mut text = String::new();
+            crate::word::append_doc_paragraphs(&all, &mut text);
+            self.main_source_text = Some(text);
+        }
         Ok(out)
     }
 
@@ -311,27 +321,19 @@ impl Reader<'_, '_, '_> {
                 props.numbering = numbering;
             }
         }
-        let runs = paragraph.runs().map_err(read_error)?;
         let mut inlines = Vec::new();
         let mut fields = FieldState::default();
         let mut mark = RunProps::default();
-        for run in runs {
+        for run in paragraph.iter_runs() {
             let base = self.run_base(style_index, run.properties().style_index);
             let mut run_props = super::props::run_props(run.properties(), &*self).minus(&base);
             run_props.style = run
                 .properties()
                 .style_index
                 .and_then(|index| self.styles.get(&index).copied());
-            run_props.revision = revision(&run);
+            run_props.revision = revision(run);
             mark.clone_from(&run_props);
-            self.run_inlines(
-                &run,
-                run_props,
-                context,
-                &mut fields,
-                location,
-                &mut inlines,
-            )?;
+            self.run_inlines(run, run_props, context, &mut fields, location, &mut inlines)?;
         }
         for inline in &inlines {
             if let Inline::FieldCode { code, .. } = inline {
