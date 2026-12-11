@@ -13,6 +13,7 @@ pub(super) struct Replacement {
     pub(super) part: PartChange,
     pub(super) changes: Vec<Change>,
     pub(super) recalculate: bool,
+    pub(super) before_references: usize,
     pub(super) index: RowIndex,
 }
 
@@ -20,6 +21,7 @@ pub(super) fn replace(
     base: &Workbook,
     data: &Arc<SheetData>,
     cells: &BTreeMap<Address, Action>,
+    strings: &super::super::super::strings::SharedStrings<'_>,
 ) -> Result<Option<Replacement>> {
     // Dense edits amortize the ordinary whole-part readback.
     if cells.is_empty()
@@ -29,7 +31,7 @@ pub(super) fn replace(
             matches!(
                 action,
                 Action::Update {
-                    payload: Some(Payload::Set(Content::Value(_))),
+                    payload: Some(Payload::Set(Content::Value(_)) | Payload::SharedString { .. }),
                     style: None
                 }
             )
@@ -58,10 +60,11 @@ pub(super) fn replace(
     if cells.keys().any(|address| store.entry(*address).is_none()) {
         return Ok(None);
     }
-    let Some(index) = data.scalar_index(&before) else {
+    let Some(index) = data.scalar_index(&before, &base.inner) else {
         return Ok(None);
     };
 
+    let before_references = index.shared_references;
     let mut replacements = Vec::new();
     let mut changes = Vec::new();
     let mut recalculate = false;
@@ -91,8 +94,8 @@ pub(super) fn replace(
         let Some(events) = index.replacement_events(row, at.row()) else {
             return Ok(None);
         };
-        let parsed =
-            raw::worksheet::parse_refusing_repairs(&document, || base.inner.shared_strings())?;
+        let parsed = raw::worksheet::parse_refusing_repairs(&document, || strings.strings())?;
+        let mut shared_delta = 0;
         for (address, action) in &actions {
             let original = State::read(store.entry(*address), base);
             let expected = State::after(store.entry(*address), action, base);
@@ -102,6 +105,15 @@ pub(super) fn replace(
                     data.name
                 )));
             }
+            shared_delta += isize::from(
+                parsed
+                    .entry(*address)
+                    .is_some_and(|cell| cell.shared_string.is_some()),
+            ) - isize::from(
+                store
+                    .entry(*address)
+                    .is_some_and(|cell| cell.shared_string.is_some()),
+            );
             recalculate |=
                 State::calculation_content(&original) != State::calculation_content(&expected);
             changes.push(Change::Cell {
@@ -114,6 +126,7 @@ pub(super) fn replace(
         length = length - span.len() + row.len();
         replacements.push(RowReplacement {
             span,
+            shared_delta,
             bytes: row.to_vec(),
             events,
         });
@@ -147,6 +160,7 @@ pub(super) fn replace(
             after_source: None,
         },
         changes,
+        before_references,
         recalculate,
         index,
     }))

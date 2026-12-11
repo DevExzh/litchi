@@ -129,16 +129,16 @@ impl State {
         }
     }
 
-    pub(super) fn rebind_style(&mut self, workbook: &Workbook) {
+    fn rebind_keys(&mut self, styles: &Workbook, strings: &Workbook) {
         if let Self::Cell {
             style,
             shared_string,
             ..
         } = self
         {
-            style.rebind(&workbook.inner.style_lineage);
+            style.rebind(&styles.inner.style_lineage);
             if let Some(shared_string) = shared_string {
-                shared_string.rebind(&workbook.inner.shared_string_lineage);
+                shared_string.rebind(&strings.inner.shared_string_lineage);
             }
         }
     }
@@ -1382,11 +1382,11 @@ impl Change {
         }
     }
 
-    pub(super) fn rebind_style(&mut self, workbook: &Workbook) {
+    pub(super) fn rebind_keys(&mut self, source: &Workbook, workbook: &Workbook) {
         match self {
             Self::Cell { before, after, .. } => {
-                before.rebind_style(workbook);
-                after.rebind_style(workbook);
+                before.rebind_keys(workbook, source);
+                after.rebind_keys(workbook, workbook);
             },
             Self::Column { before, after, .. } => {
                 before.rebind_style(&workbook.inner.style_lineage);
@@ -3221,7 +3221,7 @@ impl Patch {
         }
         let mut patch = self.clone();
         for change in &mut patch.changes {
-            change.rebind_style(&workbook);
+            change.rebind_keys(&source, &workbook);
         }
         if self.authority.is_some() {
             patch.authority = Some(PatchAuthority {

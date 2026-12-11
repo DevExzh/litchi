@@ -1,0 +1,423 @@
+//! Append plain items without rewriting existing shared-string markup.
+
+use super::{MAX_OFFICE_COUNT, encode_spreadsheet_text, is_spreadsheetml_name};
+use crate::cell::Text;
+use crate::error::{Result, allocation, invalid};
+use litchi_core::xml::escape_xml;
+use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
+use quick_xml::events::Event;
+use quick_xml::reader::NsReader;
+use std::collections::HashMap;
+use std::io::Write as _;
+
+/// Index only simple items. Rich runs, phonetic text and extensions belong
+/// to the existing cell and must never be adopted by a plain string set.
+pub(crate) fn plain_index(xml: &[u8], values: &[Text]) -> Result<HashMap<Text, usize>> {
+    // Inspect physical items as well as the already-decoded values. An ignored
+    // extension or an alternate representation still belongs to its source cell.
+    let mut reader = NsReader::from_reader(xml);
+    let mut index = HashMap::new();
+    let mut depth = 0usize;
+    let mut items = 0usize;
+    let mut current = None;
+    loop {
+        let (ns, event) = reader
+            .read_resolved_event()
+            .map_err(|e| invalid(e.to_string()))?;
+        match &event {
+            Event::Start(tag) | Event::Empty(tag) => {
+                if depth == 1 && is_spreadsheetml_name(&ns, tag.name(), b"si") {
+                    current = Some(tag.attributes_raw().is_empty());
+                    items += 1;
+                } else if let Some(plain) = &mut current {
+                    *plain &= depth == 2
+                        && is_spreadsheetml_name(&ns, tag.name(), b"t")
+                        && tag
+                            .checked_attributes()
+                            .all(|a| a.is_ok_and(|a| a.key.as_ref() == b"xml:space"));
+                }
+                if matches!(event, Event::Start(_)) {
+                    depth += 1;
+                    continue;
+                }
+            },
+            Event::End(_) => {
+                depth = depth
+                    .checked_sub(1)
+                    .ok_or_else(|| invalid("invalid shared-string depth"))?;
+            },
+            Event::Eof => break,
+            _ => continue,
+        }
+        if depth == 1 && current.take() == Some(true) {
+            let Some(value) = values.get(items - 1) else {
+                return Ok(HashMap::new());
+            };
+            index
+                .try_reserve(1)
+                .map_err(|e| allocation("plain shared-string index", e))?;
+            index.entry(value.clone()).or_insert(items - 1);
+        }
+    }
+    if items != values.len() {
+        // Markup compatibility selected items nested in a wrapper. Direct raw
+        // offsets alone cannot identify which decoded value belongs to each item.
+        index.clear();
+    }
+    Ok(index)
+}
+
+pub(crate) fn references(xml: &[u8]) -> Result<usize> {
+    let semantic = litchi_ooxml_common::mce::process_ooxml(xml)?;
+    let mut reader = NsReader::from_reader(semantic.as_ref());
+    let mut depth = 0usize;
+    let mut path = 0usize;
+    let names: [&[u8]; 4] = [b"worksheet", b"sheetData", b"row", b"c"];
+    let mut count = 0;
+    loop {
+        let decoder = reader.decoder();
+        let (ns, event) = reader
+            .read_resolved_event()
+            .map_err(|e| invalid(e.to_string()))?;
+        match &event {
+            Event::Start(tag) | Event::Empty(tag) => {
+                let matches_path = if depth == 0 {
+                    is_spreadsheetml_name(&ns, tag.name(), b"worksheet")
+                        || is_spreadsheetml_name(&ns, tag.name(), b"dialogsheet")
+                        || (tag.local_name().as_ref() == b"macrosheet"
+                            && matches!(&ns, quick_xml::name::ResolveResult::Bound(uri) if uri.as_ref() == crate::raw::web::XM_NAMESPACE.as_bytes()))
+                } else {
+                    names
+                        .get(depth)
+                        .is_some_and(|name| is_spreadsheetml_name(&ns, tag.name(), name))
+                };
+                if depth == path && matches_path {
+                    if depth == 3
+                        && litchi_ooxml_common::xml::unqualified_attribute_value(
+                            tag, b"t", decoder,
+                        )?
+                        .as_deref()
+                            == Some("s")
+                    {
+                        count += 1;
+                    }
+                    if matches!(event, Event::Start(_)) {
+                        path += 1;
+                    }
+                }
+                if matches!(event, Event::Start(_)) {
+                    depth += 1;
+                }
+            },
+            Event::End(_) => {
+                depth = depth
+                    .checked_sub(1)
+                    .ok_or_else(|| invalid("invalid worksheet depth"))?;
+                path = path.min(depth);
+            },
+            Event::Eof => break,
+            _ => {},
+        }
+    }
+    Ok(count)
+}
+
+/// Reuse complete plain items from the exact original whose values the
+/// workbook has already checked. Arbitrary producer markup takes a full readback.
+pub(crate) fn publish(
+    xml: &[u8],
+    count: usize,
+    values: &[Text],
+    original: usize,
+    limits: &litchi_opc::SourceLimits,
+    validated_original: bool,
+) -> Result<Vec<u8>> {
+    if validated_original
+        && xml.len() > 16 * 1024
+        && let Some(body) = plain_body(xml, original)
+    {
+        let envelope = [&xml[..body.start], &xml[body.end..]].concat();
+        let changed = rewrite(&envelope, count, values, original, limits)?;
+        let start =
+            content_start(&changed).ok_or_else(|| invalid("invalid edited shared-string root"))?;
+        check_values(&changed, &values[original..])?;
+        let length = changed.len().saturating_add(body.len());
+        crate::raw::check_source_bytes(length, limits)?;
+        let mut published = Vec::new();
+        published
+            .try_reserve_exact(length)
+            .map_err(|error| allocation("edited shared-string table", error))?;
+        published.extend_from_slice(&changed[..start]);
+        published.extend_from_slice(&xml[body]);
+        published.extend_from_slice(&changed[start..]);
+        // Preserve whole-part MCE byte and processing limits. A transformed
+        // document requires the complete semantic readback.
+        if matches!(
+            litchi_ooxml_common::mce::process_ooxml(&published)?,
+            std::borrow::Cow::Owned(_)
+        ) {
+            check_values(&published, values)?;
+        }
+        return Ok(published);
+    }
+    let published = rewrite(xml, count, values, original, limits)?;
+    check_values(&published, values)?;
+    Ok(published)
+}
+
+fn check_values(xml: &[u8], expected: &[Text]) -> Result<()> {
+    if super::parse_repairing(xml, &mut crate::leniency::ToleranceReport::default())?.as_ref()
+        != expected
+    {
+        return Err(invalid(
+            "shared-string table failed edited value verification",
+        ));
+    }
+    Ok(())
+}
+
+fn content_start(xml: &[u8]) -> Option<usize> {
+    let mut reader = NsReader::from_reader(xml);
+    loop {
+        let (ns, event) = reader.read_resolved_event().ok()?;
+        match event {
+            Event::Decl(_) => {},
+            Event::Text(text) if text.as_ref().iter().all(u8::is_ascii_whitespace) => {},
+            Event::Start(tag)
+                if tag.name().as_ref() == b"sst"
+                    && is_spreadsheetml_name(&ns, tag.name(), b"sst")
+                    && tag.checked_attributes().all(|attr| {
+                        attr.is_ok_and(|attr| {
+                            matches!(attr.key.as_ref(), b"xmlns" | b"count" | b"uniqueCount")
+                        })
+                    }) =>
+            {
+                return Some(xml.len() - reader.get_ref().len());
+            },
+            _ => return None,
+        }
+    }
+}
+
+/// Only exact, closed si/t siblings in the unchanged default namespace are
+/// independent. Markup inside the text or an extension at either end declines.
+fn plain_body(xml: &[u8], expected: usize) -> Option<std::ops::Range<usize>> {
+    let start = content_start(xml)?;
+    let end = xml.strip_suffix(b"</sst>")?.len();
+    let mut tail = xml.get(start..end)?;
+    let mut items = 0;
+    while !tail.is_empty() {
+        let text = tail
+            .strip_prefix(b"<si><t>")
+            .or_else(|| tail.strip_prefix(br#"<si><t xml:space="preserve">"#))?;
+        tail = text[memchr::memchr(b'<', text)?..].strip_prefix(b"</t></si>")?;
+        items += 1;
+    }
+    (items == expected).then_some(start..end)
+}
+
+/// The slice reader lends the original attribute values. Replace just their
+/// spans so extension attributes, quoting and every untouched item survive.
+pub(crate) fn rewrite(
+    xml: &[u8],
+    count: usize,
+    values: &[Text],
+    original: usize,
+    limits: &litchi_opc::SourceLimits,
+) -> Result<Vec<u8>> {
+    if count as u64 > MAX_OFFICE_COUNT || values.len() as u64 > MAX_OFFICE_COUNT {
+        return Err(invalid("shared-string counts exceed Office limits"));
+    }
+    let mut reader = NsReader::from_reader(xml);
+    let mut output = Vec::new();
+    output
+        .try_reserve_exact(xml.len())
+        .map_err(|e| allocation("edited shared-string table", e))?;
+    let mut copied = 0;
+    let mut depth = 0usize;
+    let mut name = String::new();
+    let mut insert = None;
+    let mut empty_root = false;
+    loop {
+        let before = xml.len() - reader.get_ref().len();
+        let event = reader.read_event().map_err(|e| invalid(e.to_string()))?;
+        let after = xml.len() - reader.get_ref().len();
+        let (ns, event) = reader.resolver().resolve_event(event);
+        match &event {
+            Event::Start(tag) | Event::Empty(tag) => {
+                let empty = matches!(event, Event::Empty(_));
+                if depth == 0 {
+                    if !name.is_empty() || !is_spreadsheetml_name(&ns, tag.name(), b"sst") {
+                        return Err(invalid("expected a SpreadsheetML shared-string root"));
+                    }
+                    name = std::str::from_utf8(tag.name().as_ref())
+                        .map_err(|e| invalid(e.to_string()))?
+                        .to_owned();
+                    empty_root = empty;
+                    let at = after - if empty { 2 } else { 1 };
+                    let mut counts = [
+                        ("count", count, false),
+                        ("uniqueCount", values.len(), false),
+                    ];
+                    for attr in tag.checked_attributes() {
+                        let attr = attr.map_err(|e| invalid(e.to_string()))?;
+                        if let Some((_, n, seen)) = counts
+                            .iter_mut()
+                            .find(|(key, _, _)| key.as_bytes() == attr.key.as_ref())
+                        {
+                            let value = attr.value.as_ref();
+                            let start = (value.as_ptr() as usize)
+                                .checked_sub(xml.as_ptr() as usize)
+                                .ok_or_else(|| invalid("unborrowed shared-string count"))?;
+                            let end = start
+                                .checked_add(value.len())
+                                .filter(|end| *end <= at && start >= copied)
+                                .ok_or_else(|| invalid("invalid shared-string count span"))?;
+                            output.extend_from_slice(&xml[copied..start]);
+                            write!(output, "{n}").expect("write to Vec");
+                            copied = end;
+                            *seen = true;
+                        }
+                    }
+                    output.extend_from_slice(&xml[copied..at]);
+                    copied = at;
+                    for (key, n, seen) in counts {
+                        if !seen {
+                            write!(output, " {key}=\"{n}\"").expect("write to Vec");
+                        }
+                    }
+                    if empty {
+                        insert = Some(at);
+                    }
+                } else if depth == 1
+                    && insert.is_none()
+                    && is_spreadsheetml_name(&ns, tag.name(), b"extLst")
+                {
+                    insert = Some(before);
+                }
+                if !empty {
+                    depth += 1;
+                }
+            },
+            Event::End(_) => {
+                depth = depth
+                    .checked_sub(1)
+                    .ok_or_else(|| invalid("invalid shared-string depth"))?;
+                if depth == 0 && insert.is_none() {
+                    insert = Some(before);
+                }
+            },
+            Event::Eof => break,
+            _ => {},
+        }
+    }
+    if original < values.len() {
+        let at = insert.ok_or_else(|| invalid("shared-string table has no closing tag"))?;
+        let prefix = name
+            .strip_suffix("sst")
+            .ok_or_else(|| invalid("invalid shared-string root name"))?;
+        output.extend_from_slice(&xml[copied..at]);
+        if empty_root {
+            output.push(b'>');
+        }
+        for value in &values[original..] {
+            let text = escape_xml(&encode_spreadsheet_text(value.as_str()));
+            let item = format!(
+                "<{prefix}si><{prefix}t xml:space=\"preserve\">{text}</{prefix}t></{prefix}si>"
+            );
+            crate::raw::check_source_bytes(output.len().saturating_add(item.len()), limits)?;
+            output
+                .try_reserve(item.len())
+                .map_err(|error| allocation("appended shared string", error))?;
+            output.extend_from_slice(item.as_bytes());
+        }
+        copied = at;
+        if empty_root {
+            write!(output, "</{name}>").expect("write to Vec");
+            copied += 2;
+        }
+    }
+    let tail = &xml[copied..];
+    crate::raw::check_source_bytes(output.len().saturating_add(tail.len()), limits)?;
+    output
+        .try_reserve(tail.len())
+        .map_err(|error| allocation("edited shared-string table", error))?;
+    output.extend_from_slice(tail);
+    Ok(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const NS: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+
+    #[test]
+    fn append_to_empty_qualified_table_preserves_escaped_text() {
+        let raw = format!(r#"<s:sst xmlns:s="{NS}" />"#);
+        let values = [Text::new("  _x0041_ & 雪  ")];
+        let updated = rewrite(
+            raw.as_bytes(),
+            2,
+            &values,
+            0,
+            &litchi_opc::SourceLimits::default(),
+        )
+        .unwrap();
+        let xml = std::str::from_utf8(&updated).unwrap();
+        assert!(xml.contains(r#"count="2" uniqueCount="1"><s:si>"#));
+        assert_eq!(
+            super::super::parse_repairing(&updated, &mut Default::default())
+                .unwrap()
+                .as_ref(),
+            &values
+        );
+        assert_eq!(
+            plain_index(&updated, &values).unwrap().get(&values[0]),
+            Some(&0)
+        );
+    }
+
+    #[test]
+    fn large_plain_table_splice_matches_complete_verification() {
+        let item = "<si><t xml:space=\"preserve\">a &amp; b</t></si>";
+        let input = format!(
+            r#"<sst xmlns="{NS}" uniqueCount='4200' count="4200">{}</sst>"#,
+            item.repeat(4200)
+        );
+        let mut values = vec![Text::new("a & b"); 4200];
+        values.push(Text::new(" 雪 & _x0041_ "));
+        let limits = litchi_opc::SourceLimits::default();
+        assert!(plain_body(input.as_bytes(), 4200).is_some());
+        let expected = publish(input.as_bytes(), 4300, &values, 4200, &limits, false).unwrap();
+        assert_eq!(
+            publish(input.as_bytes(), 4300, &values, 4200, &limits, true).unwrap(),
+            expected
+        );
+        assert_eq!(super::super::parse(&expected).unwrap().as_ref(), values);
+        for unknown in ["<extLst/>", "<si><r><t>other</t></r></si>"] {
+            assert!(
+                plain_body(
+                    input
+                        .replace("</sst>", &format!("{unknown}</sst>"))
+                        .as_bytes(),
+                    4200
+                )
+                .is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn reuse_skips_items_with_ignored_metadata() {
+        let raw = format!(
+            r#"<sst xmlns="{NS}" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:a="urn:extra" mc:Ignorable="a"><si><t>same</t><a:extra/></si><si><t>same</t></si></sst>"#
+        );
+        let values = [Text::new("same"), Text::new("same")];
+        assert_eq!(
+            plain_index(raw.as_bytes(), &values)
+                .unwrap()
+                .get(&values[0]),
+            Some(&1)
+        );
+    }
+}

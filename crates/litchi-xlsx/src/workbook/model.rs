@@ -128,12 +128,26 @@ pub(super) struct SheetData {
 }
 
 impl SheetData {
-    pub(super) fn scalar_index(&self, xml: &[u8]) -> Option<&raw::worksheet::scalar::RowIndex> {
+    pub(super) fn scalar_index(
+        &self,
+        xml: &[u8],
+        owner: &Inner,
+    ) -> Option<&raw::worksheet::scalar::RowIndex> {
         self.scalar_rows
             .get_or_init(|| {
-                raw::worksheet::scalar::RowIndex::build(xml)
-                    .filter(|index| index.cells() > MAX_VALIDATED_STORE_HANDOFF_CELLS)
-                    .map(Box::new)
+                raw::worksheet::scalar::RowIndex::build_checked(xml, |max| {
+                    owner
+                        .shared_strings()
+                        .ok()
+                        .flatten()
+                        .is_some_and(|table| max < table.len())
+                        && owner
+                            .shared_strings_tolerance
+                            .get()
+                            .is_some_and(ToleranceReport::is_clean)
+                })
+                .filter(|index| index.cells() > MAX_VALIDATED_STORE_HANDOFF_CELLS)
+                .map(Box::new)
             })
             .as_deref()
     }
@@ -421,6 +435,8 @@ pub(crate) struct Inner {
     pub(super) workbook_uri: PackURI,
     pub(super) shared_strings_uri: Option<PackURI>,
     pub(super) shared_strings: OnceLock<Box<[Text]>>,
+    pub(super) plain_shared_strings: OnceCell<HashMap<Text, usize>>,
+    pub(super) string_references: OnceCell<usize>,
     /// Repairs made while the shared-string table was parsed; published
     /// before the table itself (see `crate::leniency`).
     pub(super) shared_strings_tolerance: OnceLock<ToleranceReport>,
@@ -741,6 +757,8 @@ impl Workbook {
                 workbook_uri,
                 shared_strings_uri,
                 shared_strings: OnceLock::new(),
+                plain_shared_strings: OnceCell::new(),
+                string_references: OnceCell::new(),
                 shared_strings_tolerance: OnceLock::new(),
                 rich_shared_strings: OnceLock::new(),
                 shared_string_lineage,
@@ -1705,7 +1723,8 @@ impl Worksheet {
     /// shared-string part.
     pub fn has_rich_text<'a>(&self, at: impl Into<At<'a>>) -> Result<bool> {
         let address = at.into().resolve()?;
-        let Some(entry) = self.store()?.entry(address) else {
+        let mut row = None;
+        let Some(entry) = self.store_for_edit(address, &mut row)?.entry(address) else {
             return Ok(false);
         };
         if entry.inline_rich {
@@ -1991,7 +2010,7 @@ impl Worksheet {
         if part.blob().len() < 16 * 1024 {
             return Ok(false);
         }
-        Ok(self.data.scalar_index(part.blob()).is_some())
+        Ok(self.data.scalar_index(part.blob(), &self.owner).is_some())
     }
 
     /// Read one owned coordinate without requiring an index-backed worksheet
@@ -2016,12 +2035,15 @@ impl Worksheet {
         if let Some(store) = self.data.cells.get() {
             return Ok(store);
         }
-        if let Some(Some(index)) = self.data.scalar_rows.get() {
-            let part = self.owner.package.get_part(&self.data.part_uri)?;
+        let part = self.owner.package.get_part(&self.data.part_uri)?;
+        if part.blob().len() >= 16 * 1024
+            && let Some(index) = self.data.scalar_index(part.blob(), &self.owner)
+        {
             if let Some(store) = index.row_store(
                 part.blob(),
                 address.row(),
                 MAX_VALIDATED_STORE_HANDOFF_BYTES,
+                || self.owner.shared_strings(),
             ) {
                 return Ok(store);
             }
@@ -2029,6 +2051,7 @@ impl Worksheet {
                 part.blob(),
                 address.row(),
                 MAX_VALIDATED_STORE_HANDOFF_BYTES,
+                || self.owner.shared_strings(),
             ) {
                 return Ok(row.insert(store));
             }
@@ -2046,6 +2069,7 @@ impl Worksheet {
                 part.blob(),
                 address.row(),
                 MAX_VALIDATED_STORE_HANDOFF_BYTES,
+                || self.owner.shared_strings(),
             ) {
                 return Ok(store);
             }

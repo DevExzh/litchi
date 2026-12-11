@@ -5,7 +5,7 @@
 //! formula, merge or trailing worksheet feature leaves the ordinary codec in
 //! charge. This makes a row a self-contained parse and edit unit.
 
-use crate::cell::{Cell, Number, Store, Stored, Value};
+use crate::cell::{Cell, Number, Store, Stored, Text, Value};
 use crate::{Outline, row};
 use litchi_sheet::{Cell as Address, Rect, Row};
 use std::ops::Range;
@@ -77,6 +77,7 @@ impl<'a> Envelope<'a> {
 
 enum Scalar<'a> {
     Number(&'a str),
+    Shared(usize),
     Bool(bool),
     Text(&'a str),
 }
@@ -85,6 +86,7 @@ impl Scalar<'_> {
     fn stored(self, address: Address) -> Option<Stored> {
         let value = match self {
             Self::Number(text) => Value::Number(Number::new(text).ok()?),
+            Self::Shared(_) => return None, // The bulk scalar reader has no workbook table.
             Self::Bool(value) => Value::Bool(value),
             Self::Text(text) => Value::text(text),
         };
@@ -148,6 +150,17 @@ fn scan_row(
             }
             take(rest, b"/v></c>")?;
             Scalar::Number(value)
+        } else if take(rest, br#" t="s"><v>"#).is_some() {
+            let value = until(rest, b'<')?;
+            if value.is_empty()
+                || value.len() > super::model::MAX_CELL_CHARACTERS
+                || !value.as_bytes().iter().all(u8::is_ascii_digit)
+            {
+                return None;
+            }
+            let index = value.parse::<usize>().ok()?;
+            take(rest, b"/v></c>")?;
+            Scalar::Shared(index)
         } else if take(rest, br#" t="b"><v>"#).is_some() {
             let value = match until(rest, b'<')? {
                 "1" => true,
@@ -176,8 +189,8 @@ fn scan_row(
             Scalar::Text(value)
         };
         events += match scalar {
-            Scalar::Text(_) => 7,                     // c, is, t, text, /t, /is, /c
-            Scalar::Number(_) | Scalar::Bool(_) => 5, // c, v, text, /v, /c
+            Scalar::Text(_) => 7, // c, is, t, text, /t, /is, /c
+            Scalar::Number(_) | Scalar::Bool(_) | Scalar::Shared(_) => 5, // c, v, text, /v, /c
         };
         visit(address, scalar)?;
         cells += 1;
@@ -226,7 +239,7 @@ pub(crate) fn parse(xml: &[u8]) -> Option<Store> {
     // sheets' cached grids while reading a workbook.
     let (count, _) = scan(
         &envelope,
-        |_, _| Some(()),
+        |_, value| (!matches!(value, Scalar::Shared(_))).then_some(()),
         |row, _, _| {
             rows.try_reserve(1).ok()?;
             rows.push(row::Stored::new(
@@ -272,6 +285,7 @@ pub(crate) struct RowIndex {
     events: usize,
     end: usize,
     cells: usize,
+    pub(crate) shared_references: usize,
     row: OnceLock<(Row, Store)>,
 }
 
@@ -286,22 +300,40 @@ pub(crate) struct RowReplacement {
     pub(crate) span: Range<usize>,
     pub(crate) bytes: Vec<u8>,
     pub(crate) events: usize,
+    pub(crate) shared_delta: isize,
 }
 
 impl RowIndex {
+    #[cfg(test)]
     pub(crate) fn build(xml: &[u8]) -> Option<Self> {
-        if let Some(index) = Envelope::read(xml).and_then(|e| Self::build_with(xml, e)) {
-            return Some(index);
-        }
-        Self::build_with(xml, metadata::envelope(xml)?)
+        Self::build_checked(xml, |_| true)
     }
 
-    fn build_with(xml: &[u8], envelope: Envelope<'_>) -> Option<Self> {
+    pub(crate) fn build_checked(
+        xml: &[u8],
+        valid_shared_index: impl FnOnce(usize) -> bool,
+    ) -> Option<Self> {
+        let (index, maximum) = Envelope::read(xml)
+            .and_then(|envelope| Self::build_with(xml, envelope))
+            .or_else(|| Self::build_with(xml, metadata::envelope(xml)?))?;
+        maximum.is_none_or(valid_shared_index).then_some(index)
+    }
+
+    fn build_with(xml: &[u8], envelope: Envelope<'_>) -> Option<(Self, Option<usize>)> {
+        let mut shared_references = 0;
+        let mut max_shared_index = None;
         let mut headers = Vec::new();
         let mut offsets = Vec::new();
         let (cells, events) = scan(
             &envelope,
-            |_, _| Some(()),
+            |_, value| {
+                if let Scalar::Shared(index) = value {
+                    shared_references += 1;
+                    max_shared_index =
+                        Some(max_shared_index.map_or(index, |old: usize| old.max(index)));
+                }
+                Some(())
+            },
             |row, start, events| {
                 if envelope.shell.is_some() {
                     let tag_end = start + memchr::memchr(b'>', &xml[start..])? + 1;
@@ -327,14 +359,18 @@ impl RowIndex {
             super::parse_refusing_repairs(&document, || Ok(None)).ok()?;
             super::edit::validate_scalar_layout(&document).ok()?;
         }
-        Some(Self {
-            shell: envelope.shell,
-            offsets,
-            cells,
-            events,
-            end: envelope.start + envelope.rows.len(),
-            row: OnceLock::new(),
-        })
+        Some((
+            Self {
+                shell: envelope.shell,
+                offsets,
+                cells,
+                shared_references,
+                events,
+                end: envelope.start + envelope.rows.len(),
+                row: OnceLock::new(),
+            },
+            max_shared_index,
+        ))
     }
 
     pub(crate) fn cells(&self) -> usize {
@@ -355,9 +391,15 @@ impl RowIndex {
     }
 
     /// A direct read may pin one bounded row of this immutable part.
-    pub(crate) fn row_store(&self, xml: &[u8], row: Row, maximum: usize) -> Option<&Store> {
+    pub(crate) fn row_store<'a>(
+        &self,
+        xml: &[u8],
+        row: Row,
+        maximum: usize,
+        strings: impl FnOnce() -> crate::Result<Option<&'a [Text]>>,
+    ) -> Option<&Store> {
         if self.row.get().is_none() {
-            let store = self.read_row(xml, row, maximum)?;
+            let store = self.read_row(xml, row, maximum, strings)?;
             let _ = self.row.set((row, store));
         }
         let (cached, store) = self.row.get()?;
@@ -366,12 +408,18 @@ impl RowIndex {
 
     /// Read an independently validated row without pinning any additional
     /// state in the immutable worksheet.
-    pub(crate) fn read_row(&self, xml: &[u8], row: Row, maximum: usize) -> Option<Store> {
+    pub(crate) fn read_row<'a>(
+        &self,
+        xml: &[u8],
+        row: Row,
+        maximum: usize,
+        strings: impl FnOnce() -> crate::Result<Option<&'a [Text]>>,
+    ) -> Option<Store> {
         let range = self.range(row)?;
         if range.len() > maximum {
             return None;
         }
-        self.parse_row(xml.get(range)?)
+        self.parse_row(xml.get(range)?, strings)
     }
 
     /// Translate row offsets across ordered, nonoverlapping replacements.
@@ -384,6 +432,7 @@ impl RowIndex {
             .as_ref()
             .map_or((0, 0), |s| (self.start(), s.prefix.len()));
         let mut total_events = self.events;
+        let mut shared_references = self.shared_references;
         if let Some(shell) = &self.shell {
             total_events = self.offsets.iter().map(|r| r.events).sum::<usize>() + shell.events;
         }
@@ -394,6 +443,8 @@ impl RowIndex {
                 removed += replacement.span.len();
                 added += replacement.bytes.len();
                 total_events = total_events - row.events + replacement.events;
+                shared_references =
+                    shared_references.checked_add_signed(replacement.shared_delta)?;
                 replacement.events
             } else {
                 row.events
@@ -411,6 +462,7 @@ impl RowIndex {
             offsets,
             end: self.end - removed + added,
             cells: self.cells,
+            shared_references,
             shell: self.shell.clone(),
             events: total_events,
             row: OnceLock::new(),
@@ -443,10 +495,14 @@ impl RowIndex {
         }
     }
 
-    fn parse_row(&self, row: &[u8]) -> Option<Store> {
+    fn parse_row<'a>(
+        &self,
+        row: &[u8],
+        strings: impl FnOnce() -> crate::Result<Option<&'a [Text]>>,
+    ) -> Option<Store> {
         let doc = self.fragment(row);
-        if self.shell.is_some() {
-            super::parse_refusing_repairs(&doc, || Ok(None)).ok()
+        if self.shell.is_some() || self.shared_references != 0 {
+            super::parse_refusing_repairs(&doc, strings).ok()
         } else {
             parse(&doc)
         }
@@ -504,6 +560,7 @@ mod tests {
         let index = RowIndex::build(&RowIndex::row_document(&body)).unwrap();
         assert_eq!(index.events, 999_997);
         let replace = |index: &RowIndex, n| RowReplacement {
+            shared_delta: 0,
             span: index.range(Row::new(n).unwrap()).unwrap(),
             bytes: format!(
                 r#"<row r="{}"><c r="A{}" t="inlineStr"><is><t>x</t></is></c></row>"#,
@@ -516,6 +573,13 @@ mod tests {
         let first = index.replaced(&[replace(&index, 0)]).unwrap();
         assert_eq!(first.events, 999_999);
         assert!(first.replaced(&[replace(&first, 1)]).is_none());
+    }
+
+    #[test]
+    fn oversized_zero_padded_shared_reference_declines_indexing() {
+        let value = "0".repeat(super::super::model::MAX_CELL_CHARACTERS + 1);
+        let row = format!(r#"<row r="1"><c r="A1" t="s"><v>{value}</v></c></row>"#);
+        assert!(RowIndex::build(&RowIndex::row_document(row.as_bytes())).is_none());
     }
 
     #[test]

@@ -482,6 +482,209 @@ fn edits_on_distinct_rows_of_one_source_keep_the_grid_cold() {
     }
 }
 
+fn with_shared_table(xml: &str) -> crate::Package {
+    use litchi_opc::{BlobPart, TargetMode, constants};
+    let source = workbook_with_sheet(xml);
+    let uri = PackURI::new("/xl/sharedStrings.xml").unwrap();
+    let mut opc = source.inner.package.clone();
+    let table = format!(
+        r#"<s:sst xmlns:s="{MAIN}" count='1' uniqueCount="2"><s:si><s:t>Sales</s:t></s:si><s:si><s:r><s:t>Rich</s:t></s:r></s:si><s:extLst/></s:sst>"#
+    );
+    opc.try_add_part(Box::new(BlobPart::new(
+        uri,
+        constants::content_type::SML_SHARED_STRINGS.to_owned(),
+        table.into_bytes(),
+    )))
+    .unwrap();
+    opc.get_part_mut(&source.inner.workbook_uri)
+        .unwrap()
+        .rels_mut()
+        .try_add_relationship(
+            constants::relationship_type::SHARED_STRINGS.into(),
+            "sharedStrings.xml".into(),
+            "rIdShared".into(),
+            TargetMode::Internal,
+        )
+        .unwrap();
+    crate::Package::from_opc(opc).unwrap()
+}
+
+#[test]
+fn added_and_removed_sheets_update_shared_reference_counts() {
+    let source = with_shared_table(&format!(
+        r#"<worksheet xmlns="{MAIN}"><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c></row></sheetData></worksheet>"#
+    ));
+    let uri = PackURI::new("/xl/sharedStrings.xml").unwrap();
+    let check = |book: &crate::Package, count: usize| {
+        let xml = std::str::from_utf8(book.inner.package.get_part(&uri).unwrap().blob()).unwrap();
+        assert!(xml.contains(&format!("count='{count}'")));
+        assert!(xml.contains(r#"uniqueCount="3""#));
+    };
+    let mut edit = source.edit().unwrap();
+    let mut other = edit.add("Other").unwrap();
+    other.set("A1", "New").unwrap().set("B1", "Sales").unwrap();
+    let added = edit.commit().unwrap().into_package();
+    check(&added, 3);
+    let mut edit = added.edit().unwrap();
+    edit.remove("Other").unwrap().unwrap();
+    let removed = edit.commit().unwrap();
+    check(removed.package(), 1);
+    assert_eq!(
+        added
+            .apply(removed.patch())
+            .unwrap()
+            .package()
+            .to_bytes()
+            .unwrap(),
+        removed.package().to_bytes().unwrap()
+    );
+    assert_eq!(
+        removed
+            .package()
+            .apply(&removed.patch().inverse())
+            .unwrap()
+            .package()
+            .to_bytes()
+            .unwrap(),
+        added.to_bytes().unwrap()
+    );
+}
+
+#[test]
+fn mixed_shared_rows_match_forced_writer_and_keep_patch_endpoints() {
+    use std::fmt::Write as _;
+    let mut xml = format!(r#"<worksheet xmlns="{MAIN}"><sheetData>"#);
+    for row in 1..=4200 {
+        let shared = usize::from(row == 4200);
+        write!(
+            xml,
+            r#"<row r="{row}"><c r="A{row}" t="s"><v>{shared}</v></c><c r="B{row}"><v>{row}</v></c></row>"#
+        )
+        .unwrap();
+    }
+    xml.push_str("</sheetData></worksheet>");
+    let uri = PackURI::new("/xl/sharedStrings.xml").unwrap();
+    let initial = with_shared_table(&xml);
+    let bytes = initial.to_bytes().unwrap();
+    let mut fast = initial.clone();
+    let mut slow = crate::Package::from_bytes(&bytes).unwrap();
+    let mut last = bytes.clone();
+    for (at, value, refs, unique) in [
+        ("A1", crate::Value::from(9), 4199, 2),
+        ("A2", crate::Value::text("New & 雪"), 4199, 3),
+        ("B3", crate::Value::text("New & 雪"), 4200, 3),
+        ("A4", crate::Value::text("Rich"), 4200, 4),
+        ("A2", crate::Value::text("Sales"), 4200, 4),
+        ("A4200", crate::Value::text("Rich"), 4200, 4),
+    ] {
+        slow.inner.sheets[0].scalar_rows.set(None).ok();
+        assert!(
+            fast.sheet(0usize)
+                .unwrap()
+                .unwrap()
+                .has_independent_scalar_rows()
+                .unwrap()
+        );
+        let apply = |source: &crate::Package| {
+            let mut edit = source.edit().unwrap();
+            edit.sheet(0usize)
+                .unwrap()
+                .unwrap()
+                .set(at, value.clone())
+                .unwrap();
+            edit.commit().unwrap()
+        };
+        let fc = apply(&fast);
+        let sc = apply(&slow);
+        let (_, before, after) = fc
+            .patch()
+            .changes()
+            .iter()
+            .find_map(|change| change.cell())
+            .unwrap();
+        for (state, endpoint) in [(before, &fast), (after, fc.package())] {
+            if let crate::State::Cell {
+                shared_string: Some(key),
+                ..
+            } = state
+            {
+                assert_eq!(
+                    *key,
+                    crate::cell::SharedStringKey::new(
+                        key.raw(),
+                        endpoint.inner.shared_string_lineage.clone()
+                    )
+                );
+            }
+        }
+        let published = fc.package().to_bytes().unwrap();
+        assert_eq!(published, sc.package().to_bytes().unwrap());
+        assert_eq!(
+            fast.apply(fc.patch())
+                .unwrap()
+                .package()
+                .to_bytes()
+                .unwrap(),
+            published
+        );
+        assert_eq!(
+            fc.package()
+                .apply(&fc.patch().inverse())
+                .unwrap()
+                .package()
+                .to_bytes()
+                .unwrap(),
+            last
+        );
+        let sheet = fc.package().sheet(0usize).unwrap().unwrap();
+        assert_eq!(
+            sheet.owned_cell(at).unwrap().stored(),
+            Some(&crate::Cell::Value(value.clone()))
+        );
+        let reopened = crate::Package::from_bytes(&published).unwrap();
+        assert_eq!(
+            reopened
+                .sheet(0usize)
+                .unwrap()
+                .unwrap()
+                .cell(at)
+                .unwrap()
+                .stored(),
+            Some(&crate::Cell::Value(value))
+        );
+        let table =
+            std::str::from_utf8(fc.package().inner.package.get_part(&uri).unwrap().blob()).unwrap();
+        assert!(table.contains(&format!("count='{refs}'")));
+        assert!(table.contains(&format!(r#"uniqueCount="{unique}""#)));
+        assert!(table.contains("<s:si><s:r><s:t>Rich</s:t></s:r></s:si>"));
+        assert!(fast.inner.sheets[0].cells.get().is_none());
+        assert!(
+            fc.package().inner.sheets[0]
+                .scalar_rows
+                .get()
+                .is_some_and(Option::is_some)
+        );
+        assert_eq!(initial.to_bytes().unwrap(), bytes);
+        last = published;
+        fast = fc.into_package();
+        slow = sc.into_package();
+    }
+    let mut invalid = initial.inner.package.clone();
+    invalid
+        .get_part_mut(&initial.inner.sheets[0].part_uri)
+        .unwrap()
+        .set_blob(xml.replacen("<v>0</v>", "<v>2</v>", 1).into_bytes());
+    let invalid = crate::Package::from_opc(invalid).unwrap();
+    assert!(
+        !invalid
+            .sheet(0usize)
+            .unwrap()
+            .unwrap()
+            .has_independent_scalar_rows()
+            .unwrap()
+    );
+}
+
 fn assert_indexed_replacements(xml: &str) {
     let source = workbook_with_sheet(xml);
     let original = source.to_bytes().unwrap();

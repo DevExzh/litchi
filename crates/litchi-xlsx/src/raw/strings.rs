@@ -1,5 +1,6 @@
 //! Streaming parser for the workbook shared-string table.
 
+pub(crate) mod edit;
 use std::io::BufRead;
 
 use litchi_ooxml_common::mce::{

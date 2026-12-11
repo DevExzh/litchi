@@ -330,6 +330,15 @@ pub(super) fn commit_removals(edit: Edit) -> Result<Commit> {
         .collect::<Vec<_>>();
     scan_removal_dependencies(&base, &parts, &removed, &detached_workbook_relationships)?;
 
+    let mut strings = super::strings::SharedStrings::new(&base);
+    for position in &removed {
+        let sheet = &base.inner.sheets[*position];
+        strings.worksheet(
+            Some(base.inner.package.get_part(&sheet.part_uri)?.blob()),
+            None,
+        )?;
+    }
+    let shared_reference_count = strings.publish(&mut parts)?;
     let mut package = base.inner.package.clone();
     for part in &parts {
         package
@@ -341,6 +350,9 @@ pub(super) fn commit_removals(edit: Edit) -> Result<Commit> {
         change.apply(&mut package)?;
     }
     let workbook = Workbook::from_package_with_styles(package, Some(&base))?;
+    if let Some(count) = shared_reference_count {
+        let _ = workbook.inner.string_references.set(count);
+    }
     Ok(Commit {
         package: crate::Package::from_workbook(workbook.clone()),
         patch: Patch {

@@ -96,15 +96,48 @@ fn run(c: &mut Criterion) {
         });
     }
     for count in [10_000, 100_000] {
-        let file = litchi::open_bytes(input::producer_workbook(count)).unwrap();
-        group.bench_function(BenchmarkId::new("producer_single_set", count), |b| {
+        for columns in [1, workload::COLUMNS] {
+            let file = litchi::open_bytes(input::producer_workbook(count, columns, false)).unwrap();
+            let row = count / columns / 2;
+            let numeric = if columns == 1 {
+                format!("A{row}")
+            } else {
+                format!("B{row}")
+            };
+            let shared = if columns == 1 {
+                format!("A{}", row + 1)
+            } else {
+                format!("A{row}")
+            };
+            for (kind, cell, props) in [
+                (
+                    "numeric",
+                    numeric,
+                    litchi::Props::from_wire([("type", "number"), ("value", "-12345")]),
+                ),
+                (
+                    "string",
+                    shared,
+                    litchi::Props::from_wire([("value", "Replacement")]),
+                ),
+            ] {
+                let location = format!("/sheet[1]/{cell}");
+                group.bench_function(
+                    BenchmarkId::new(format!("producer_{columns}col_{kind}"), count),
+                    |b| {
+                        b.iter(|| black_box(file.set(&location, props.clone()).unwrap()));
+                    },
+                );
+            }
+        }
+        let distinct = litchi::open_bytes(input::producer_workbook(count, 1, true)).unwrap();
+        let path = format!("/sheet[1]/A{}", count / 2 + 1);
+        group.bench_function(BenchmarkId::new("producer_distinct_strings", count), |b| {
             b.iter(|| {
                 black_box(
-                    file.set(
-                        "/sheet[1]/A500",
-                        litchi::Props::from_wire([("value", "edited")]),
-                    )
-                    .unwrap(),
+                    distinct
+                        .set(&path, litchi::Props::from_wire([("value", "Replacement")]))
+                        .unwrap(),
                 )
             });
         });

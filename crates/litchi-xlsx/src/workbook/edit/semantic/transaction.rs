@@ -4005,7 +4005,7 @@ impl Edit {
             active: requested_active,
             order: requested_order,
             mut sheets,
-            added,
+            mut added,
             removed: _,
             cross_workbook_scalar,
             svg_lifecycle: svg_intents,
@@ -4293,6 +4293,13 @@ impl Edit {
             });
         }
 
+        let mut strings = super::super::strings::SharedStrings::new(&base);
+        for actions in sheets.values_mut() {
+            strings.lower(actions)?;
+        }
+        for sheet in &mut added {
+            strings.lower(&mut sheet.actions)?;
+        }
         for (position, requested) in sheets {
             let drawing = drawings.remove(&position);
             let data =
@@ -4301,8 +4308,9 @@ impl Edit {
                 })?;
             if drawing.is_none()
                 && requested.len() == requested.cells.len()
-                && let Some(edit) = scalar::replace(&base, &data, &requested.cells)?
+                && let Some(edit) = scalar::replace(&base, &data, &requested.cells, &strings)?
             {
+                strings.adjust(edit.before_references, edit.index.shared_references)?;
                 needs_recalculation |= edit.recalculate;
                 indexed_worksheets.push((
                     edit.part.uri.clone(),
@@ -4812,7 +4820,7 @@ impl Edit {
             // narrowed readbacks each fall back rather than refuse.
             let mut sparse_verified = false;
             let parsed = if requires_store_verification {
-                let strings = || base.inner.shared_strings();
+                let strings = || strings.strings();
                 match reduced_readback_store(
                     &after,
                     &compacted,
@@ -5009,6 +5017,9 @@ impl Edit {
                     Change::Hyperlink { .. } => {},
                 }
             }
+            if changed_cells != 0 || has_merge_removes || !merge_projection.changes.is_empty() {
+                strings.worksheet(Some(&before), Some(&after))?;
+            }
             let after = Arc::new(after);
             // Only a complete readback describes the published worksheet; a
             // reduced one is used exclusively above the handoff bounds.
@@ -5062,6 +5073,7 @@ impl Edit {
             active_added,
             &mut changes,
             &mut needs_recalculation,
+            || strings.strings(),
         )?;
 
         if final_active != current_target {
@@ -5194,9 +5206,8 @@ impl Edit {
                 )? {
                     created_sheet.graph.part.set_blob(after);
                 }
-                let parsed = raw::worksheet::parse(created_sheet.graph.part.blob(), || {
-                    base.inner.shared_strings()
-                })?;
+                let parsed =
+                    raw::worksheet::parse(created_sheet.graph.part.blob(), || strings.strings())?;
                 if let Some(style_count) = projected_style_count {
                     validate_store_style_count(&parsed, style_count)?;
                 } else {
@@ -5668,6 +5679,10 @@ impl Edit {
             });
         }
 
+        for sheet in &created {
+            strings.worksheet(None, Some(sheet.graph.part.blob()))?;
+        }
+        let shared_reference_count = strings.publish(&mut parts)?;
         let mut graph = Vec::new();
         graph
             .try_reserve(
@@ -5837,6 +5852,9 @@ impl Edit {
             )?;
         }
         let workbook = Workbook::from_package_with_styles(package, Some(&base))?;
+        if let Some(count) = shared_reference_count {
+            let _ = workbook.inner.string_references.set(count);
+        }
         if needs_recalculation {
             let metadata = workbook.calculation_metadata()?;
             let properties = metadata.properties().ok_or_else(|| {
@@ -5886,7 +5904,7 @@ impl Edit {
         // semantic endpoints before publishing the patch so target states do
         // not retain keys owned by the source snapshot.
         for change in &mut changes {
-            change.rebind_style(&workbook);
+            change.rebind_keys(&base, &workbook);
         }
         // A paired control edit depends on its complete owner graph, including
         // incoming edges. Pin this bounded profile to the validated immutable
