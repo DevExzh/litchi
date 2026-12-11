@@ -186,6 +186,43 @@ fn body_indexes_follow_effective_revisions_and_keep_old_values() {
     );
 }
 
+#[test]
+fn indexed_appends_only_seed_from_the_current_package_revision() {
+    use crate::document::{BodyAnchor, NewParagraph, NewRun};
+
+    let bytes = docx(word_document("", "<w:p/>"));
+    let package = Package::from_bytes(&bytes).unwrap();
+    let paragraph = NewParagraph::new().with_run(NewRun::new("added"));
+    let mut edit = package.edit().unwrap();
+    edit.insert_formatted_paragraph(BodyAnchor::End, &paragraph)
+        .unwrap();
+    let package = edit.commit().unwrap().into_package();
+    let blocks = package.document().unwrap().body_blocks().unwrap();
+
+    let mut run = package.edit().unwrap().append_paragraphs().unwrap();
+    assert_eq!(
+        run.try_push_indexed(Some(&blocks), &paragraph).unwrap(),
+        Some(Position::new(2))
+    );
+    assert_eq!(run.push(&paragraph).unwrap(), Position::new(3));
+    assert_eq!(
+        run.try_push_indexed(Some(&blocks), &paragraph).unwrap(),
+        None
+    );
+    let edited = run.finish().unwrap().commit().unwrap().into_package();
+    assert_eq!(edited.document().unwrap().paragraph_count().unwrap(), 4);
+    assert_eq!(package.document().unwrap().paragraph_count().unwrap(), 2);
+
+    let mut edit = package.edit().unwrap();
+    edit.remove_paragraph(Position::new(0)).unwrap();
+    let mut run = edit.append_paragraphs().unwrap();
+    assert_eq!(
+        run.try_push_indexed(Some(&blocks), &paragraph).unwrap(),
+        None
+    );
+    assert_eq!(run.push(&paragraph).unwrap(), Position::new(1));
+}
+
 /// One source revision's unmanaged transaction snapshot is scanned on first
 /// use, shared by every edit and commit started from it, and an edit from the
 /// memo publishes what an edit from a fresh scan publishes.
@@ -269,7 +306,15 @@ fn committed_handles_share_one_effective_transaction_snapshot() {
             .unwrap();
         let committed = edit.commit().unwrap().into_package();
         assert!(committed.effective.is_some());
-        assert!(committed.main_snapshot.lock().unwrap().is_none());
+        let published = committed
+            .main_snapshot
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("published layout");
+        if forget {
+            committed.main_snapshot.lock().unwrap().take();
+        }
         let mut edit = committed.edit().unwrap();
         let source = edit.source().unwrap();
         let held = committed
@@ -279,6 +324,7 @@ fn committed_handles_share_one_effective_transaction_snapshot() {
             .clone()
             .expect("the first effective projection memoizes its snapshot");
         assert_eq!(held.xml_bytes(), source.xml_bytes());
+        assert_eq!(held.xml_bytes(), published.xml_bytes());
         let topology = committed.effective.as_ref().unwrap();
         let effective = topology.main_document_part().unwrap().data().unwrap();
         assert_eq!(held.xml_bytes(), effective.as_bytes());

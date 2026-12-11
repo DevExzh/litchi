@@ -19,6 +19,75 @@ impl Package {
         }
     }
 
+    /// Append one paragraph to an already indexed ordinary main body. The
+    /// returned package shares the untouched part bytes with its predecessor.
+    /// Pass the current visible body index to start a run. Later appends to
+    /// the returned package may omit it. The budget covers this package’s main
+    /// XML and the proposed successor. A missing proof returns `Ok(None)`.
+    ///
+    /// # Errors
+    /// Returns checked paragraph, publication, source or protection errors.
+    pub fn try_append_indexed_paragraph(
+        &self,
+        blocks: Option<&crate::Blocks>,
+        paragraph: &crate::document::NewParagraph,
+        snapshot_budget: usize,
+    ) -> TransactionResult<Option<(Self, litchi_core::Position)>> {
+        self.try_append_indexed_paragraph_if(blocks, paragraph, &|before, after| {
+            Ok(before.saturating_add(after) <= snapshot_budget)
+        })
+    }
+
+    pub(crate) fn try_append_indexed_paragraph_if(
+        &self,
+        blocks: Option<&crate::Blocks>,
+        paragraph: &crate::document::NewParagraph,
+        admit_size: &dyn Fn(usize, usize) -> TransactionResult<bool>,
+    ) -> TransactionResult<Option<(Self, litchi_core::Position)>> {
+        self.check_source()?;
+        let Some(topology) = &self.effective else {
+            return Ok(None);
+        };
+        if self.execution.is_some() || topology.is_managed() || topology.has_managed_donors() {
+            return Ok(None);
+        }
+        let seed;
+        let layout = if let Some(layout) = self.append_layout.as_deref() {
+            layout
+        } else {
+            let Some(blocks) = blocks else {
+                return Ok(None);
+            };
+            let source = self
+                .main_snapshot
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone();
+            let Some(source) = source else {
+                return Ok(None);
+            };
+            let Some(layout) = crate::document::AppendLayout::from_body(&source, blocks)? else {
+                return Ok(None);
+            };
+            seed = layout;
+            &seed
+        };
+        let Some((next, fragment)) = layout.append(paragraph, admit_size)? else {
+            return Ok(None);
+        };
+        self.check_document_edit_policy()?;
+        let main = topology.main_document_part().map_err(Error::from)?;
+        let Some(changed) = topology
+            .try_insert_xml(main.partname(), layout.offset, fragment)
+            .map_err(Error::from)?
+        else {
+            return Ok(None);
+        };
+        let mut package = self.with_prepared_topology(changed)?;
+        package.append_layout = Some(Arc::new(next));
+        Ok(Some((package, litchi_core::Position::new(layout.count()))))
+    }
+
     /// Check the main-document publication policy against this owner's settings.
     ///
     /// # Errors
@@ -255,8 +324,14 @@ impl Package {
                     .apply_xml_bytes(&name, current.xml_bytes(), bytes)
                     .map_err(Error::from)?
             };
-            self.with_prepared_topology(changed)
-                .map_err(crate::document::Error::from)
+            let package = self.with_prepared_topology(changed)?;
+            // The patch already owns the layout of its published XML. A later
+            // transaction still admits the effective part and checks the source
+            // identity and bytes before taking this memo.
+            if self.execution.is_none() && !target.is_managed() {
+                package.remember_main_snapshot(&target);
+            }
+            Ok(package)
         })();
         self.check_source()?;
         result
@@ -355,6 +430,11 @@ impl Package {
                 let retained = main
                     .xml_audit_proof()
                     .filter(|proof| core::ptr::eq(proof.bytes().as_slice(), data.as_bytes()));
+                if let (Some(layout), Some(proof)) = (&self.append_layout, &retained) {
+                    let snapshot = layout.materialize(proof.clone(), lineage, version, &name)?;
+                    self.remember_main_snapshot(&snapshot);
+                    return Ok((name, snapshot));
+                }
                 let bytes = match &retained {
                     Some(proof) => Arc::clone(proof.bytes()),
                     None => {
