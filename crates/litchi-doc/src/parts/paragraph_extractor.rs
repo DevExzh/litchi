@@ -604,7 +604,7 @@ impl<'a> ParagraphExtractor<'a> {
         &self,
         para_start: u32,
         para_end: u32,
-    ) -> Option<&'a StoredParagraphRun> {
+    ) -> Option<StoredParagraphRun<'a>> {
         self.pap_bin_table?.paragraph_run_for_text(
             para_start,
             para_end,
@@ -634,10 +634,10 @@ impl<'a> ParagraphExtractor<'a> {
     /// Every paragraph of a table resolves the same block, so the last block
     /// is kept: without it each paragraph would rescan the whole table.
     fn table_span(&self, table: &'a PapBinTable, current: usize, depth: u32) -> Arc<TableSpan<'a>> {
-        let runs = table.stored_runs();
+        let runs = table.spans();
         // A run shallower than `depth` bounds the block for every other run,
         // so only a run inside the block may reuse or seed the cache.
-        let member = runs[current].properties.table_depth() >= depth;
+        let member = table.format_at(current).properties.table_depth() >= depth;
         if member
             && let Ok(cache) = self.table_span.lock()
             && let Some(span) = cache.as_ref()
@@ -649,21 +649,21 @@ impl<'a> ParagraphExtractor<'a> {
 
         let mut start = current;
         while start > 0 {
-            if runs[start - 1].properties.table_depth() < depth {
+            if table.format_at(start - 1).properties.table_depth() < depth {
                 break;
             }
             start -= 1;
         }
         let mut end = current + 1;
-        while let Some(run) = runs.get(end) {
-            if run.properties.table_depth() < depth {
+        while end < runs.len() {
+            if table.format_at(end).properties.table_depth() < depth {
                 break;
             }
             end += 1;
         }
         let row_ends = (start..end)
             .filter(|&index| {
-                let properties = &runs[index].properties;
+                let properties = &table.format_at(index).properties;
                 properties.table_depth() == depth && properties.is_table_row_end
             })
             .collect::<Vec<_>>();
@@ -683,7 +683,7 @@ impl<'a> ParagraphExtractor<'a> {
             .collect();
         let style_rows = row_ends
             .iter()
-            .map(|&index| runs[index].properties.table_properties.as_ref())
+            .map(|&index| table.format_at(index).properties.table_properties.as_ref())
             .collect::<Option<Vec<_>>>()
             .map(StyleRows::new);
         let span = Arc::new(TableSpan {
@@ -712,7 +712,7 @@ impl<'a> ParagraphExtractor<'a> {
             return None;
         }
         let table = self.pap_bin_table?;
-        let runs = table.stored_runs();
+        let runs = table.spans();
         let current = runs
             .partition_point(|run| run.start_cp <= cp)
             .checked_sub(1)?;
@@ -724,7 +724,11 @@ impl<'a> ParagraphExtractor<'a> {
         let (table_start, row_ends) = (span.start, &span.row_ends);
         let row_position = row_ends.partition_point(|&index| index < current);
         let row_end_index = *row_ends.get(row_position)?;
-        let row_properties = runs[row_end_index].properties.table_properties.as_ref()?;
+        let row_properties = table
+            .format_at(row_end_index)
+            .properties
+            .table_properties
+            .as_ref()?;
         let style_index = row_properties.table_style_index?;
 
         let row_start_cp = row_position

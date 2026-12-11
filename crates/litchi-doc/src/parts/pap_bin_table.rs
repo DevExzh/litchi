@@ -75,12 +75,14 @@ pub(crate) struct ParagraphFormat {
     unread: bool,
 }
 
-pub(crate) type StoredParagraphRun = BinRun<ParagraphFormat, Option<ParagraphHeight>>;
+type Span = BinRun<usize, Option<ParagraphHeight>>;
+pub(crate) type StoredParagraphRun<'a> = BinRun<&'a ParagraphFormat, Option<ParagraphHeight>>;
 
 /// Parsed `PlcfBtePapx` and all reachable PAPX FKP runs.
 #[derive(Debug)]
 pub struct PapBinTable {
-    runs: Vec<StoredParagraphRun>,
+    runs: Vec<Span>,
+    formats: Vec<ParagraphFormat>,
     owned_runs: OnceLock<Vec<ParagraphRun>>,
     /// Word-compatible repairs applied while the runs were parsed.
     tolerance: ToleranceReport,
@@ -133,24 +135,60 @@ impl StyleBaselineCache {
     }
 }
 
+/// Normalize spans and release formats whose only runs were fully overlapped.
+fn normalize_paragraph_runs(runs: &mut Vec<Span>, formats: &mut Vec<ParagraphFormat>) {
+    let initial_count = runs.len();
+    normalize(runs);
+    if runs.len() != initial_count {
+        // A fully overlapped span may have been the only user of a
+        // format. Retain only formats still reachable after normalization.
+        let mut remap = vec![None; formats.len()];
+        for run in runs.iter() {
+            remap[run.format] = Some(0);
+        }
+        let mut next = 0;
+        let mut slots = remap.iter_mut();
+        formats.retain(|_| {
+            if let Some(index) = slots.next().unwrap() {
+                *index = next;
+                next += 1;
+                true
+            } else {
+                false
+            }
+        });
+        for run in runs {
+            run.format = remap[run.format].unwrap();
+        }
+    }
+}
+
 impl PapBinTable {
     #[cfg(test)]
     pub(crate) fn from_runs_for_test(runs: Vec<ParagraphRun>) -> Self {
+        let (runs, formats) = runs
+            .into_iter()
+            .enumerate()
+            .map(|(index, run)| {
+                (
+                    BinRun {
+                        start_cp: run.start_cp,
+                        end_cp: run.end_cp,
+                        height: run.paragraph_height,
+                        format: index,
+                    },
+                    ParagraphFormat {
+                        properties: Arc::new(run.properties),
+                        direct_grpprl: run.direct_grpprl,
+                        initial_style_index: run.initial_style_index,
+                        unread: run.unread,
+                    },
+                )
+            })
+            .unzip();
         Self {
-            runs: runs
-                .into_iter()
-                .map(|r| BinRun {
-                    start_cp: r.start_cp,
-                    end_cp: r.end_cp,
-                    height: r.paragraph_height,
-                    format: Arc::new(ParagraphFormat {
-                        properties: Arc::new(r.properties),
-                        direct_grpprl: r.direct_grpprl,
-                        initial_style_index: r.initial_style_index,
-                        unread: r.unread,
-                    }),
-                })
-                .collect(),
+            runs,
+            formats,
             owned_runs: OnceLock::new(),
             tolerance: ToleranceReport::default(),
         }
@@ -191,7 +229,8 @@ impl PapBinTable {
         let mut style_baseline_cache = StyleBaselineCache::default();
         // One `PrcData` visit set, cleared per entry, rather than one per entry.
         let mut visited = HashSet::new();
-        let mut formats = FormatCache::new();
+        let mut cache = FormatCache::new();
+        let mut formats = Vec::new();
         let pn_array_offset = (page_count + 1) * 4;
 
         for index in 0..page_count {
@@ -230,53 +269,57 @@ impl PapBinTable {
                     |start_cp, end_cp, piece_modifier| {
                         // Repairs made inside a run count only when the run is
                         // kept; a run that still fails reports the run defect.
-                        let format = formats.resolve(
+                        let format = cache.resolve(
                             &mut page_formats[usize::from(entry.slot)],
                             grpprl,
                             piece_modifier,
                             || {
                                 let mut repairs = ToleranceReport::default();
-                                match Self::parse_properties_with_direct_cached(
-                                    grpprl,
-                                    piece_modifier,
-                                    data_stream,
-                                    stylesheet,
-                                    &mut style_baseline_cache,
-                                    &mut visited,
-                                    &mut repairs,
-                                ) {
-                                    Ok((properties, direct_grpprl, initial_style_index)) => {
-                                        tolerance.append(&repairs);
-                                        (
-                                            ParagraphFormat {
-                                                properties: Arc::new(properties),
-                                                direct_grpprl,
-                                                initial_style_index,
-                                                unread: false,
-                                            },
-                                            repairs.is_clean(),
-                                        )
-                                    },
-                                    Err(_) => {
-                                        tolerance.record(PapxDefect::Run, context);
-                                        let marks = Self::table_marks_after_format_error(
-                                            grpprl,
-                                            piece_modifier,
-                                            data_stream,
-                                            &mut visited,
-                                        )
-                                        .unwrap_or_default();
-                                        (
-                                            ParagraphFormat {
-                                                properties: Arc::new(marks),
-                                                direct_grpprl: Vec::new(),
-                                                initial_style_index: None,
-                                                unread: true,
-                                            },
-                                            false,
-                                        )
-                                    },
-                                }
+                                let (format, clean) =
+                                    match Self::parse_properties_with_direct_cached(
+                                        grpprl,
+                                        piece_modifier,
+                                        data_stream,
+                                        stylesheet,
+                                        &mut style_baseline_cache,
+                                        &mut visited,
+                                        &mut repairs,
+                                    ) {
+                                        Ok((properties, direct_grpprl, initial_style_index)) => {
+                                            tolerance.append(&repairs);
+                                            (
+                                                ParagraphFormat {
+                                                    properties: Arc::new(properties),
+                                                    direct_grpprl,
+                                                    initial_style_index,
+                                                    unread: false,
+                                                },
+                                                repairs.is_clean(),
+                                            )
+                                        },
+                                        Err(_) => {
+                                            tolerance.record(PapxDefect::Run, context);
+                                            let marks = Self::table_marks_after_format_error(
+                                                grpprl,
+                                                piece_modifier,
+                                                data_stream,
+                                                &mut visited,
+                                            )
+                                            .unwrap_or_default();
+                                            (
+                                                ParagraphFormat {
+                                                    properties: Arc::new(marks),
+                                                    direct_grpprl: Vec::new(),
+                                                    initial_style_index: None,
+                                                    unread: true,
+                                                },
+                                                false,
+                                            )
+                                        },
+                                    };
+                                let index = formats.len();
+                                formats.push(format);
+                                (index, clean)
                             },
                         );
                         runs.push(BinRun {
@@ -290,9 +333,10 @@ impl PapBinTable {
             }
         }
 
-        normalize(&mut runs);
+        normalize_paragraph_runs(&mut runs, &mut formats);
         Ok(Some(Self {
             runs,
+            formats,
             owned_runs: OnceLock::new(),
             tolerance,
         }))
@@ -544,8 +588,7 @@ impl PapBinTable {
     #[must_use]
     pub fn runs(&self) -> &[ParagraphRun] {
         self.owned_runs.get_or_init(|| {
-            self.runs
-                .iter()
+            self.stored_runs()
                 .map(|r| ParagraphRun {
                     start_cp: r.start_cp,
                     end_cp: r.end_cp,
@@ -559,14 +602,31 @@ impl PapBinTable {
         })
     }
 
-    pub(crate) fn stored_runs(&self) -> &[StoredParagraphRun] {
+    pub(crate) fn stored_runs(&self) -> impl ExactSizeIterator<Item = StoredParagraphRun<'_>> {
+        self.runs.iter().map(|run| self.resolve(run))
+    }
+
+    pub(super) fn spans(&self) -> &[Span] {
         &self.runs
+    }
+
+    pub(super) fn format_at(&self, index: usize) -> &ParagraphFormat {
+        &self.formats[self.runs[index].format]
+    }
+
+    fn resolve(&self, run: &Span) -> StoredParagraphRun<'_> {
+        BinRun {
+            start_cp: run.start_cp,
+            end_cp: run.end_cp,
+            format: &self.formats[run.format],
+            height: run.height,
+        }
     }
 
     /// Properties covering a logical character position.
     #[must_use]
     pub fn properties_at(&self, cp: u32) -> Option<&ParagraphProperties> {
-        self.run_at(cp).map(|run| run.properties.as_ref())
+        self.run_at(cp).map(|run| run.format.properties.as_ref())
     }
 
     /// The run whose properties the paragraph `start..end` takes: that of
@@ -574,7 +634,7 @@ impl PapBinTable {
     /// fast-saved file can hold the paragraph's text and its mark in pieces
     /// with different runs. When the mark's PAPX could not be read, the
     /// paragraph keeps the run of its first character.
-    pub(crate) fn paragraph_run(&self, start: u32, end: u32) -> Option<&StoredParagraphRun> {
+    pub(crate) fn paragraph_run(&self, start: u32, end: u32) -> Option<StoredParagraphRun<'_>> {
         let mark = self.run_at(end.saturating_sub(1).max(start));
         match mark {
             Some(run) if !run.unread => Some(run),
@@ -590,7 +650,7 @@ impl PapBinTable {
         para_start: u32,
         para_end: u32,
         text: &str,
-    ) -> Option<&StoredParagraphRun> {
+    ) -> Option<StoredParagraphRun<'_>> {
         let mut part_start = para_start;
         if text.contains('\u{c}') {
             let mut part_has_text = false;
@@ -615,10 +675,10 @@ impl PapBinTable {
     }
 
     /// Property run covering a logical character position.
-    pub(crate) fn run_at(&self, cp: u32) -> Option<&StoredParagraphRun> {
+    pub(crate) fn run_at(&self, cp: u32) -> Option<StoredParagraphRun<'_>> {
         let index = self.runs.partition_point(|run| run.start_cp <= cp);
         let run = self.runs.get(index.checked_sub(1)?)?;
-        (cp < run.end_cp).then_some(run)
+        (cp < run.end_cp).then(|| self.resolve(run))
     }
 }
 
@@ -626,6 +686,39 @@ impl PapBinTable {
 mod tests {
     use super::*;
     use crate::leniency::Leniency;
+
+    #[test]
+    fn fully_overlapped_paragraph_runs_release_only_their_unused_formats() {
+        let mut formats: Vec<_> = (0..3)
+            .map(|index| ParagraphFormat {
+                properties: Arc::default(),
+                direct_grpprl: Vec::new(),
+                initial_style_index: Some(index),
+                unread: false,
+            })
+            .collect();
+        let mut spans = [(8, 10, 1), (1, 4, 0), (0, 8, 2)]
+            .map(|(start_cp, end_cp, format)| BinRun {
+                start_cp,
+                end_cp,
+                format,
+                height: None,
+            })
+            .to_vec();
+        normalize_paragraph_runs(&mut spans, &mut formats);
+        assert_eq!(formats.len(), 2);
+        let resolved: Vec<_> = spans
+            .iter()
+            .map(|run| {
+                (
+                    run.start_cp,
+                    run.end_cp,
+                    formats[run.format].initial_style_index,
+                )
+            })
+            .collect();
+        assert_eq!(resolved, [(0, 8, Some(2)), (8, 10, Some(1))]);
+    }
 
     #[test]
     fn unreadable_table_padding_preserves_only_valid_direct_table_marks() {
