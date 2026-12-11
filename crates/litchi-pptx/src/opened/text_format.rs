@@ -283,7 +283,7 @@ impl<'a> TextProperties<'a> {
         self.drawing = format;
         self
     }
-    /// Apply local text frame settings to a shape or table cell.
+    /// Apply local text frame settings. A cell accepts its anchor, orientation and insets.
     #[must_use]
     pub const fn with_text_frame(mut self, value: TextFrameFormat) -> Self {
         self.frame = value;
@@ -870,12 +870,27 @@ const fn shape_position(target: TextTarget) -> Position {
 fn validate(edit: &TextAssignment<'_>) -> Result<()> {
     let properties = &edit.properties;
     properties.drawing.validate()?;
-    if matches!(edit.target, TextTarget::Cell { .. }) && properties.frame.wrap.is_some() {
-        return Err(Error::refused(
-            litchi_core::edit::RefusalKind::UnsupportedProperty,
-            "set_text_properties",
-            "table cells do not apply the text body wrapping setting",
-        ));
+    if matches!(edit.target, TextTarget::Cell { .. }) {
+        let frame = &properties.frame;
+        if frame.wrap.is_some()
+            || frame.columns.is_some()
+            || frame.autofit.is_some()
+            || frame.font_scale.is_some()
+            || frame.line_reduction.is_some()
+        {
+            return Err(Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedProperty,
+                "set_text_properties",
+                "table cells accept only anchor, orientation and insets from the text frame",
+            ));
+        }
+        if (frame.anchor.is_some() && properties.anchor.is_some())
+            || (frame.insets.is_some() && properties.margins.iter().any(Option::is_some))
+        {
+            return Err(invalid_property_value(
+                "cell insets or anchor were assigned twice",
+            ));
+        }
     }
     properties.frame.validate()?;
     if properties.frame != TextFrameFormat::default()
@@ -2483,6 +2498,13 @@ fn rewrite_cell_paragraph(
 }
 
 fn rewrite_cell(cell: &[u8], properties: &TextProperties<'_>) -> Result<Vec<u8>> {
+    let mut properties = *properties;
+    let frame = std::mem::take(&mut properties.frame);
+    properties.anchor = properties.anchor.or(frame.anchor);
+    if let Some(insets) = frame.insets {
+        properties.margins = [0, 2, 1, 3].map(|axis| Some(insets.map(|v| i64::from(v[axis]))));
+    }
+    let properties = &properties;
     let node = root(cell)?;
     if node.empty {
         return Err(invalid("an empty a:tc cannot hold text properties"));
@@ -2505,7 +2527,7 @@ fn rewrite_cell(cell: &[u8], properties: &TextProperties<'_>) -> Result<Vec<u8>>
         };
         splices.replace(body.span.clone(), rewritten);
     }
-    if properties.has_cell_properties() {
+    if properties.has_cell_properties() || frame.direction.is_some() {
         let mut changes = Vec::new();
         if let Some(fill) = properties.fill {
             changes.push(ChildChange {
@@ -2526,6 +2548,9 @@ fn rewrite_cell(cell: &[u8], properties: &TextProperties<'_>) -> Result<Vec<u8>>
                     margins[index].as_deref().map(str::as_bytes),
                 ));
             }
+        }
+        if let Some(direction) = frame.direction {
+            attributes.push((b"vert", direction.map(|v| v.token().as_bytes())));
         }
         if let Some(anchor) = properties.anchor {
             attributes.push((b"anchor", anchor.map(|anchor| anchor.token().as_bytes())));

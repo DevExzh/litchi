@@ -1246,3 +1246,66 @@ fn clearing_the_list_also_clears_its_local_bullet_font() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn cell_frame_settings_change_the_cell_properties() -> Result<()> {
+    let package = deck()?;
+    let cell = TextTarget::Cell {
+        shape: at(1),
+        row: at(0),
+        column: at(0),
+    };
+    let props = |frame| TextAssignment::new(cell, TextProperties::default().with_text_frame(frame));
+    let (changed, _) = apply(
+        &package,
+        &[props(super::TextFrameFormat {
+            anchor: Some(Some(litchi_drawingml::text::Anchor::Bottom)),
+            insets: Some(Some([914_400, 228_600, 457_200, 685_800])),
+            ..Default::default()
+        })],
+    )?;
+    let xml = slide_xml(&changed)?;
+    let mut reader = quick_xml::Reader::from_reader(xml.as_slice());
+    loop {
+        use quick_xml::events::Event;
+        match reader.read_event().unwrap() {
+            Event::Start(e) | Event::Empty(e) if e.local_name().as_ref() == b"tcPr" => {
+                for (name, expected) in [
+                    ("anchor", "b"),
+                    ("marL", "914400"),
+                    ("marT", "228600"),
+                    ("marR", "457200"),
+                    ("marB", "685800"),
+                ] {
+                    assert_eq!(
+                        e.try_get_attribute(name)
+                            .unwrap()
+                            .as_ref()
+                            .map(|a| a.value.as_ref()),
+                        Some(expected.as_bytes()),
+                        "{name}"
+                    );
+                }
+                break;
+            },
+            Event::Eof => panic!("cell properties missing"),
+            _ => {},
+        }
+    }
+    let mut edit = package.edit()?;
+    let error = edit
+        .set_text_properties(
+            0usize,
+            &[props(super::TextFrameFormat {
+                autofit: Some(Some(litchi_drawingml::text::Autofit::Shape)),
+                ..Default::default()
+            })],
+        )
+        .expect_err("cell autofit is unsupported");
+    assert_eq!(
+        error.refusal().unwrap().kind(),
+        litchi_core::edit::RefusalKind::UnsupportedProperty
+    );
+    assert!(edit.commit()?.into_parts().1.is_noop());
+    Ok(())
+}
