@@ -76,6 +76,9 @@ fn node(n: od::Node<'_>) -> Translated<Expr> {
                 return Ok(Expr::Bool(upper == "TRUE"));
             }
             let mut args = n.children().map(node).collect::<Translated<Vec<_>>>()?;
+            if matches!(upper.as_str(), "CEILING" | "FLOOR") {
+                return rounding(&upper, args);
+            }
             let name = function(&upper, &mut args)?;
             for arg in &mut args {
                 // A bare union in an argument list reads as further arguments.
@@ -121,6 +124,75 @@ fn node(n: od::Node<'_>) -> Translated<Expr> {
     })
 }
 
+pub(in crate::sheet::ods) fn constant_number(e: &Expr) -> Option<f64> {
+    use litchi_sheet::formula::{BinaryOp, UnaryOp};
+    let value = match e {
+        Expr::Number(n) => *n,
+        Expr::Paren(v) | Expr::Unary(UnaryOp::Plus, v) => constant_number(v)?,
+        Expr::Unary(UnaryOp::Minus, v) => -constant_number(v)?,
+        Expr::Percent(v) => constant_number(v)? / 100.,
+        Expr::Binary(op, a, b) => {
+            let (a, b) = (constant_number(a)?, constant_number(b)?);
+            match op {
+                BinaryOp::Add => a + b,
+                BinaryOp::Sub => a - b,
+                BinaryOp::Mul => a * b,
+                BinaryOp::Div if b != 0. => a / b,
+                BinaryOp::Power => a.powf(b),
+                _ => return None,
+            }
+        },
+        _ => return None,
+    };
+    value.is_finite().then_some(value)
+}
+
+/// OpenFormula rejects opposite signs. Excel's .MATH functions accept them.
+fn rounding(name: &str, args: Vec<Expr>) -> Translated<Expr> {
+    if !(1..=3).contains(&args.len()) {
+        return Err(Reason::FormulaNotTranslatable);
+    }
+    let call = Function::Named(format!("_xlfn.{name}.MATH"));
+    let Some(significance) = args.get(1).filter(|s| !matches!(s, Expr::Missing)) else {
+        return Ok(Expr::Call(call, args));
+    };
+    let sign = |arg: &Expr| -> Translated<Expr> {
+        if let Some(n) = constant_number(arg) {
+            Ok(Expr::Number(if n == 0. { 0. } else { n.signum() }))
+        } else if matches!(
+            arg,
+            Expr::Reference(Reference {
+                target: Target::Cell(_),
+                ..
+            })
+        ) {
+            Ok(Expr::Call(
+                Function::Named("SIGN".into()),
+                vec![arg.clone()],
+            ))
+        } else {
+            // Duplicating a volatile operand in the guard could change its value.
+            Err(Reason::FormulaNotTranslatable)
+        }
+    };
+    let a = sign(&args[0])?;
+    let b = sign(significance)?;
+    let error = Expr::Error(ErrorValue::Num);
+    if let (Expr::Number(a), Expr::Number(b)) = (&a, &b) {
+        return Ok(if a * b < 0. {
+            error
+        } else {
+            Expr::Call(call, args)
+        });
+    }
+    let product = Expr::Binary(BinaryOp::Mul, Box::new(a), Box::new(b));
+    let opposite = Expr::Binary(BinaryOp::Lt, Box::new(product), Box::new(Expr::Number(0.)));
+    Ok(Expr::Call(
+        Function::Named("IF".into()),
+        vec![opposite, error, Expr::Call(call, args)],
+    ))
+}
+
 /// Functions Excel 2007 added to its function table whose OpenFormula
 /// definition takes the same arguments with the same meaning.
 const EXCEL_2007: &[&str] = &[
@@ -161,10 +233,6 @@ fn function(upper: &str, args: &mut Vec<Expr>) -> Translated<String> {
         "FDIST" => return future("F.DIST", 4, 4),
         "FINV" => return future("F.INV", 3, 3),
         "DAYS" => return future("DAYS", 2, 2),
-        // The one- and three-argument forms round negative numbers as the
-        // Excel 2013 functions do; Excel's CEILING and FLOOR take two.
-        "CEILING" if count != 2 => return future("CEILING.MATH", 1, 3),
-        "FLOOR" if count != 2 => return future("FLOOR.MATH", 1, 3),
         "ROUND" | "ROUNDUP" | "ROUNDDOWN" if count == 1 => args.push(Expr::Number(0.)),
         "INDIRECT"
             if matches!(args.first(), Some(Expr::Text(text))

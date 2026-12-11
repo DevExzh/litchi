@@ -530,8 +530,11 @@ impl Grid<'_, '_, '_> {
                 None
             },
         };
+        if let Some(Expr::Error(error)) = formula {
+            value = Value::Error(error);
+        }
         if matches!(value, Value::Text(_))
-            && let Some(number) = formula.as_ref().and_then(constant_number)
+            && let Some(number) = formula.as_ref().and_then(formula::constant_number)
         {
             // Calc refreshes stale string caches on constant arithmetic formulas.
             self.rec
@@ -849,29 +852,6 @@ fn date_serial(text: &str, date1904: bool) -> Option<f64> {
                     / 86400.
             }),
     )
-}
-
-fn constant_number(e: &Expr) -> Option<f64> {
-    use litchi_sheet::formula::{BinaryOp, UnaryOp};
-    let value = match e {
-        Expr::Number(n) => *n,
-        Expr::Paren(v) | Expr::Unary(UnaryOp::Plus, v) => constant_number(v)?,
-        Expr::Unary(UnaryOp::Minus, v) => -constant_number(v)?,
-        Expr::Percent(v) => constant_number(v)? / 100.,
-        Expr::Binary(op, a, b) => {
-            let (a, b) = (constant_number(a)?, constant_number(b)?);
-            match op {
-                BinaryOp::Add => a + b,
-                BinaryOp::Sub => a - b,
-                BinaryOp::Mul => a * b,
-                BinaryOp::Div if b != 0. => a / b,
-                BinaryOp::Power => a.powf(b),
-                _ => return None,
-            }
-        },
-        _ => return None,
-    };
-    value.is_finite().then_some(value)
 }
 
 fn shift(mut expr: Expr, dr: u32, dc: u32) -> Expr {

@@ -98,10 +98,13 @@ fn deep_nesting_is_refused() {
 fn optional_arguments_are_completed_or_the_formula_is_refused() {
     assert_eq!(formula("of:=ROUND([.A1])").unwrap(), "ROUND(A1,0)");
     assert_eq!(formula("of:=ROUNDDOWN([.A1])").unwrap(), "ROUNDDOWN(A1,0)");
-    assert_eq!(formula("of:=CEILING([.A1];2)").unwrap(), "CEILING(A1,2)");
+    assert_eq!(
+        formula("of:=CEILING([.A1];2)").unwrap(),
+        "IF(SIGN(A1)*1<0,#NUM!,_xlfn.CEILING.MATH(A1,2))"
+    );
     assert_eq!(
         formula("of:=CEILING([.A1];1;1)").unwrap(),
-        "_xlfn.CEILING.MATH(A1,1,1)"
+        "IF(SIGN(A1)*1<0,#NUM!,_xlfn.CEILING.MATH(A1,1,1))"
     );
     assert_eq!(formula("of:=FLOOR([.A1])").unwrap(), "_xlfn.FLOOR.MATH(A1)");
     assert_eq!(
@@ -123,6 +126,35 @@ fn optional_arguments_are_completed_or_the_formula_is_refused() {
         Err(Reason::ReferenceNotTranslatable)
     );
     assert_eq!(formula("of:=INDIRECT(\"A1\")").unwrap(), "INDIRECT(\"A1\")");
+}
+
+#[test]
+fn ceiling_and_floor_preserve_negative_rounding_and_sign_errors() {
+    for name in ["CEILING", "FLOOR"] {
+        assert_eq!(
+            formula(&format!("of:={name}(-2.5;-2)")).unwrap(),
+            format!("_xlfn.{name}.MATH(-2.5,-2)")
+        );
+        for args in ["-2.5;2", "2.5;-2;1"] {
+            let body = format!(
+                r#"<table:table table:name="S"><table:table-row><table:table-cell table:formula="of:={name}({args})" office:value-type="float" office:value="2"/></table:table-row></table:table>"#
+            );
+            let (book, _) = workbook(&body);
+            let cell = &book.sheets[0].cells[0];
+            assert_eq!(
+                cell.value,
+                Value::Error(litchi_sheet::formula::ErrorValue::Num)
+            );
+            assert!(matches!(
+                cell.formula.as_ref().unwrap().expr,
+                Expr::Error(_)
+            ));
+        }
+        assert_eq!(
+            formula(&format!("of:={name}(RAND();-2)")),
+            Err(Reason::FormulaNotTranslatable)
+        );
+    }
 }
 
 #[test]
