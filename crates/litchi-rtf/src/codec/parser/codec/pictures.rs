@@ -3,6 +3,34 @@ use super::{
     ParsedBodyStoryEvent, Parser, Token, control_symbol_text,
 };
 
+const HEX_VALUES: [u8; 256] = {
+    let mut values = [u8::MAX; 256];
+    let mut slots = values.as_mut_slice();
+    let mut byte = 0_u8;
+    while let Some((slot, rest)) = slots.split_first_mut() {
+        *slot = match byte {
+            b'0'..=b'9' => byte - b'0',
+            b'A'..=b'F' => byte - b'A' + 10,
+            b'a'..=b'f' => byte - b'a' + 10,
+            _ => u8::MAX,
+        };
+        slots = rest;
+        byte = byte.wrapping_add(1);
+    }
+    values
+};
+
+fn invalid_picture_hex() -> crate::Error {
+    crate::Error::MalformedDocument("RTF picture contains a non-hexadecimal character".to_owned())
+}
+
+fn hex_value(byte: u8) -> u8 {
+    HEX_VALUES
+        .get(usize::from(byte))
+        .copied()
+        .unwrap_or(u8::MAX)
+}
+
 impl<'a> Parser<'a> {
     /// Parse picture/image content.
     pub(super) fn parse_body_picture_compatibility(
@@ -304,25 +332,7 @@ impl<'a> Parser<'a> {
                     }
                 },
                 Token::Text(text) => {
-                    data_started |= text.bytes().any(|byte| !byte.is_ascii_whitespace());
-                    let hex_digits = text
-                        .bytes()
-                        .filter(|byte| !byte.is_ascii_whitespace())
-                        .count();
-                    let decoded_bytes = (usize::from(high_nibble.is_some()) + hex_digits) / 2;
-                    Self::reserve_picture_payload(&mut data, decoded_bytes)?;
-                    for byte in text.bytes().filter(|byte| !byte.is_ascii_whitespace()) {
-                        let nibble = Self::hex_nibble(byte).ok_or_else(|| {
-                            crate::Error::MalformedDocument(
-                                "RTF picture contains a non-hexadecimal character".to_string(),
-                            )
-                        })?;
-                        if let Some(high) = high_nibble.take() {
-                            data.push((high << 4) | nibble);
-                        } else {
-                            high_nibble = Some(nibble);
-                        }
-                    }
+                    data_started |= Self::decode_picture_hex(text, &mut data, &mut high_nibble)?;
                     self.pos += 1;
                 },
                 Token::Binary(bytes) => {
@@ -413,6 +423,56 @@ impl<'a> Parser<'a> {
         }
 
         Ok(())
+    }
+
+    fn decode_picture_hex(
+        text: &str,
+        data: &mut Vec<u8>,
+        high_nibble: &mut Option<u8>,
+    ) -> crate::Result<bool> {
+        // Account for the complete token before decoding it. The payload limit
+        // also takes precedence over a malformed digit later in the same token.
+        let digits = text
+            .bytes()
+            .filter(|byte| !byte.is_ascii_whitespace())
+            .count();
+        Self::reserve_picture_payload(data, (digits + usize::from(high_nibble.is_some())) / 2)?;
+
+        for run in text.split_ascii_whitespace() {
+            let mut bytes = run.as_bytes();
+            if let (Some(high), [low, rest @ ..]) = (*high_nibble, bytes) {
+                let low = hex_value(*low);
+                if low > 15 {
+                    return Err(invalid_picture_hex());
+                }
+                data.push((high << 4) | low);
+                *high_nibble = None;
+                bytes = rest;
+            }
+            let (pairs, tail) = bytes.as_chunks::<2>();
+            // One validity branch per chunk, independent of the mix of digits
+            // and letters in the encoded image.
+            for chunk in pairs.chunks(32) {
+                let mut flags = 0;
+                data.extend(chunk.iter().map(|&[hi, lo]| {
+                    let high = hex_value(hi);
+                    let low = hex_value(lo);
+                    flags |= high | low;
+                    (high << 4) | low
+                }));
+                if flags > 15 {
+                    return Err(invalid_picture_hex());
+                }
+            }
+            if let [last] = tail {
+                let high = hex_value(*last);
+                if high > 15 {
+                    return Err(invalid_picture_hex());
+                }
+                *high_nibble = Some(high);
+            }
+        }
+        Ok(digits != 0)
     }
 
     fn reserve_picture_payload(data: &mut Vec<u8>, additional: usize) -> crate::Result<()> {
@@ -959,6 +1019,38 @@ impl<'a> Parser<'a> {
 #[cfg(test)]
 mod tests {
     use super::Parser;
+
+    #[test]
+    fn picture_hex_matches_all_byte_values_across_chunk_and_token_boundaries() {
+        use std::fmt::Write as _;
+
+        let expected: Vec<_> = (0..=255_u8).collect();
+        let mut hex = String::new();
+        for &byte in &expected {
+            write!(hex, "{:X}{:x}", byte >> 4, byte & 15).unwrap();
+        }
+        let mut data = Vec::new();
+        let mut high = None;
+        for chunk in hex.as_bytes().chunks(67) {
+            let token = std::str::from_utf8(chunk).unwrap();
+            assert!(Parser::decode_picture_hex(token, &mut data, &mut high).unwrap());
+            assert!(!Parser::decode_picture_hex(" \r\n\t", &mut data, &mut high).unwrap());
+        }
+        assert_eq!(high, None);
+        assert_eq!(data, expected);
+        let package =
+            crate::Package::parse(&format!(r"{{\rtf1{{\pict\pngblip\picw1\pich1 {hex}}}}}"))
+                .unwrap();
+        assert_eq!(package.pictures()[0].data(), expected);
+        for offset in [0, 1, 62, 63, 64, 65, hex.len() - 1] {
+            let mut bad = hex.clone();
+            bad.replace_range(offset..offset + 1, "g");
+            assert!(matches!(
+                Parser::decode_picture_hex(&bad, &mut Vec::new(), &mut None),
+                Err(crate::Error::MalformedDocument(_))
+            ));
+        }
+    }
 
     #[test]
     fn picture_payload_capacity_rejects_one_over_before_reserving() {
