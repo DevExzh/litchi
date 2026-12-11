@@ -1,11 +1,13 @@
 """Tests for the coordinator gate runner (tools/gate)."""
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 import zipfile
 
@@ -187,6 +189,20 @@ class GateRunnerTests(unittest.TestCase):
         self.assertTrue(manifests)
         for manifest in manifests:
             self.assertIn(manifest.replace("Cargo.toml", "Cargo.lock"), tracked)
+
+    def test_scheduled_fuzz_matrix_and_entry_points(self) -> None:
+        listing = ROOT / "tools" / "fuzz_targets.py"
+        crates = json.loads(subprocess.check_output([sys.executable, listing]))
+        self.assertEqual(sorted(p.name for p in (ROOT / "crates").iterdir()
+                                if (p / "fuzz/Cargo.toml").is_file()), crates)
+        for crate in crates:
+            package = ROOT / "crates" / crate / "fuzz"
+            with (package / "Cargo.toml").open("rb") as stream:
+                binaries = tomllib.load(stream)["bin"]
+            expected = {b["name"] for b in binaries
+                        if "fuzz_target!(" in (package / b["path"]).read_text()}
+            actual = subprocess.check_output([sys.executable, listing, crate], text=True).split()
+            self.assertCountEqual(actual, expected, crate)
 
     def test_shim_execs_the_configured_real_cargo(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:

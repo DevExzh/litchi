@@ -40,7 +40,7 @@ export PATH="$GATE_DIR/tools/gate/bin:$CARGO_HOME/bin:/usr/local/bin:/usr/bin:/b
 unset LITCHI_CAPPED RUSTC
 
 export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-8} RUST_TEST_THREADS=${RUST_TEST_THREADS:-8}
-export CARGO_TARGET_DIR=$GATE_DIR/target CARGO_INCREMENTAL=0
+export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$GATE_DIR/target} CARGO_INCREMENTAL=0
 export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_TERM_COLOR=never
 [ "${GATE_OFFLINE:-}" = 1 ] && export CARGO_NET_OFFLINE=true
 export TMPDIR=${GATE_TMPDIR:-/tmp/litchi-gate-$(id -u)/$NAME}
@@ -53,8 +53,7 @@ LEAF="-p litchi-docx -p litchi-pptx -p litchi-xlsx -p litchi-xlsb -p litchi-doc 
 TOOL_MODULES="tools.test_check_api_glossary tools.test_api_debt_inventory tools.test_validate_api_disposition tools.test_final_api_inventory tools.test_raw_api_coverage tools.test_officecli_corpus tools.test_officecli_capability_delta tools.test_no_3rdparty_references tools.test_check_crate_boundaries tools.test_non_iwork_gate tools.test_check_iwork_leaf_public_api tools.test_gate_runner tools.test_check_docs_policy"
 # Every crates/*/fuzz workspace has a tracked Cargo.lock; all are checked --locked.
 FUZZ='set -e; export CARGO_TARGET_DIR="$CARGO_TARGET_DIR/fuzz"
-for m in crates/*/fuzz/Cargo.toml; do echo "+ check $m"; cargo check -q --locked --manifest-path "$m" --bins; done
-cargo check -q --locked --manifest-path crates/litchi-ops/fuzz/Cargo.toml --bins --features apply
+for m in crates/*/fuzz/Cargo.toml; do echo "+ check $m"; cargo check -q --locked --manifest-path "$m" --bins --all-features; done
 cargo run -q --locked --release --manifest-path crates/litchi-ops/fuzz/Cargo.toml --bin smoke_batch_payload
 cargo run -q --locked --release --manifest-path crates/litchi-ops/fuzz/Cargo.toml --features apply --bin smoke_batch_payload'
 # The Python steps of the CI job "repository policy checks" that the fmt,
