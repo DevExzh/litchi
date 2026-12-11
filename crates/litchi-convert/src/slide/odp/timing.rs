@@ -143,6 +143,7 @@ pub(super) fn write(
     out: &mut String,
     seq: &Sequence,
     slide: usize,
+    targets: &HashMap<u32, Option<usize>>,
     rec: &mut Recorder<'_>,
 ) -> Result<()> {
     let loc = Location::Slide { slide };
@@ -164,6 +165,11 @@ pub(super) fn write(
             rec.dropped(Category::Animations, loc, Reason::NotYetSupported)?;
             continue;
         };
+        let Some(Some(id)) = targets.get(&a.shape_id) else {
+            rec.dropped(Category::Animations, loc, Reason::UnreadableSource)?;
+            continue;
+        };
+        let target = format!("shape{id}");
         let exit = class == "exit";
         let trigger = match a.trigger {
             Trigger::OnClick => "on-click",
@@ -188,7 +194,6 @@ pub(super) fn write(
             f64::from(a.delay) / 1000.,
             if exit { "exit" } else { "entrance" },
         );
-        let target = format!("s{slide}i{}", a.shape_id);
         // Without a filter the set carries the effect's duration.
         let step = if filter.is_empty() {
             dur.as_str()

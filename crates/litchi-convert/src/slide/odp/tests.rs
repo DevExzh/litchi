@@ -642,6 +642,49 @@ fn wrapped_table_rows_retain_their_document_order() {
 }
 
 #[test]
+fn emitted_shape_ids_are_unique_and_only_unambiguous_targets_are_animated() {
+    use litchi_pptx::animations::{Effect, EffectInstance, Sequence};
+    let shape = |id| Shape::new(id, ShapeKind::Shape { text_box: true });
+    let mut timing = Sequence::new();
+    for id in [0, 7] {
+        timing.add(EffectInstance::new(id, Effect::Appear));
+    }
+    let deck = Deck {
+        slides: vec![Slide {
+            shapes: vec![shape(0), shape(0), shape(7)],
+            timing: Some(timing),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let options = Options::new();
+    let mut rec = Recorder::new(&options);
+    let xml = content(&write(deck.into(), &mut rec).unwrap());
+    let doc = roxmltree::Document::parse(&xml).unwrap();
+    let ids: Vec<_> = doc
+        .descendants()
+        .filter_map(|n| n.attribute(("http://www.w3.org/XML/1998/namespace", "id")))
+        .collect();
+    assert_eq!(ids.len(), 3);
+    assert_eq!(
+        ids.iter().collect::<std::collections::HashSet<_>>().len(),
+        3
+    );
+    let targets: Vec<_> = doc
+        .descendants()
+        .filter_map(|n| n.attribute((litchi_odf_common::namespace::SMILNS, "targetElement")))
+        .collect();
+    assert_eq!(targets, [ids[2]]);
+    assert!(
+        rec.finish(())
+            .report
+            .findings_in(crate::Category::Animations)
+            .next()
+            .is_some()
+    );
+}
+
+#[test]
 fn named_odp_shapes_report_their_missing_names_on_the_legacy_slide_route() {
     let page = BOX.replace(
         "<draw:custom-shape ",

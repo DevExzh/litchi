@@ -95,6 +95,8 @@ pub(in crate::slide) fn write(source: SourceDeck, rec: &mut Recorder<'_>) -> Res
             rec,
             paths,
             chart: 0,
+            next_shape: 0,
+            animation_targets: None,
             fills: String::new(),
             gradients: 0,
             bitmap_fills: Default::default(),
@@ -135,7 +137,6 @@ pub(in crate::slide) fn write(source: SourceDeck, rec: &mut Recorder<'_>) -> Res
                 &mut xml.master_styles,
                 &m.shapes,
                 ShapeContainer::Master(i),
-                &format!("m{i}"),
                 &mut master_styles,
                 None,
             )?;
@@ -146,7 +147,6 @@ pub(in crate::slide) fn write(source: SourceDeck, rec: &mut Recorder<'_>) -> Res
                     &mut xml.master_styles,
                     &notes.shapes,
                     ShapeContainer::Master(i),
-                    &format!("nm{i}"),
                     &mut master_styles,
                     None,
                 )?;
@@ -215,16 +215,16 @@ pub(in crate::slide) fn write(source: SourceDeck, rec: &mut Recorder<'_>) -> Res
             }
             body.push_str(&footers[i]);
             body.push('>');
+            renderer.animation_targets = s.timing.as_ref().map(|_| Default::default());
             renderer.shapes(
                 &mut body,
                 &s.shapes,
                 ShapeContainer::Slide(i),
-                &format!("s{i}"),
                 &mut styles,
                 None,
             )?;
-            if let Some(seq) = &s.timing {
-                timing::write(&mut body, seq, i, renderer.rec)?;
+            if let (Some(seq), Some(targets)) = (&s.timing, &renderer.animation_targets) {
+                timing::write(&mut body, seq, i, targets, renderer.rec)?;
             }
             if let Some(notes) = &s.notes {
                 body.push_str(r#"<presentation:notes><draw:frame presentation:class="notes" svg:x="1cm" svg:y="2cm" svg:width="18cm" svg:height="12cm"><draw:text-box>"#);
@@ -378,6 +378,8 @@ struct Renderer<'a, 'b, 'o> {
     rec: &'a mut Recorder<'o>,
     paths: Vec<Option<String>>,
     chart: usize,
+    next_shape: usize,
+    animation_targets: Option<std::collections::HashMap<u32, Option<usize>>>,
     fills: String,
     gradients: usize,
     bitmap_fills: std::collections::BTreeSet<usize>,
@@ -499,7 +501,6 @@ impl Renderer<'_, '_, '_> {
         out: &mut String,
         shapes: &[Shape],
         container: ShapeContainer,
-        prefix: &str,
         styles: &mut AutoStyles,
         space: Option<(Xfrm, (i64, i64, i64, i64))>,
     ) -> Result<()> {
@@ -516,7 +517,14 @@ impl Renderer<'_, '_, '_> {
                 place_in_group(&mut x, group);
             }
             let mut common = String::new();
-            attr(&mut common, "xml:id", &format!("{prefix}i{}", s.id));
+            self.next_shape += 1;
+            attr(&mut common, "xml:id", &format!("shape{}", self.next_shape));
+            if let Some(targets) = &mut self.animation_targets {
+                targets
+                    .entry(s.id)
+                    .and_modify(|entry| *entry = None)
+                    .or_insert(Some(self.next_shape));
+            }
             if let Some(name) = &s.name {
                 attr(&mut common, "draw:name", name);
             }
@@ -664,7 +672,7 @@ impl Renderer<'_, '_, '_> {
             match &s.kind {
                 ShapeKind::Group { children, child } => {
                     let _ = write!(out, "<draw:g{common}>");
-                    self.shapes(out, children, container, prefix, styles, Some((x, *child)))?;
+                    self.shapes(out, children, container, styles, Some((x, *child)))?;
                     out.push_str("</draw:g>");
                 },
                 ShapeKind::Connector => {
