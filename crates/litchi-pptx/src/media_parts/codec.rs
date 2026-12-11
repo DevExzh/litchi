@@ -890,9 +890,7 @@ fn add_strings(total: &mut usize, size: usize, maximum: usize) -> Result<()> {
 }
 fn resolved(value: ResolveResult<'_>) -> Result<&str> {
     match value {
-        ResolveResult::Bound(Namespace(value)) => {
-            Ok(std::str::from_utf8(value).map_err(xml_error)?)
-        },
+        ResolveResult::Bound(Namespace(value)) => std::str::from_utf8(value).map_err(xml_error),
         ResolveResult::Unbound => Ok(""),
         ResolveResult::Unknown(prefix) => Err(invalid(format!(
             "unbound XML prefix '{}'",

@@ -77,7 +77,7 @@ impl TextBoxCache {
                 // a fresh slide's shape tree. More complex owners use readback.
                 let incremental = key.is_some()
                     && depth == 3
-                    && decoder == quick_xml::Reader::from_reader(&[][..]).decoder()
+                    && decoder == quick_xml::Reader::from_reader(b"".as_slice()).decoder()
                     && !litchi_ooxml_common::mce::mentions_namespace(xml)
                     && scene
                         .roots()
@@ -167,9 +167,7 @@ impl Index {
         {
             return None;
         }
-        let Ok(added) = media_parts::fragment_usage(fragment.as_bytes()) else {
-            return None;
-        };
+        let added = media_parts::fragment_usage(fragment.as_bytes()).ok()?;
         let nodes = self.media.nodes.saturating_add(added.nodes);
         let strings = self.media.strings.saturating_add(added.strings);
         if nodes
@@ -188,10 +186,7 @@ impl Index {
         let witness = format!(
             r#"<p:sld xmlns:p="{pml}"><p:cSld><p:spTree>{fragment}</p:spTree></p:cSld></p:sld>"#
         );
-        let Ok((scene, added_text)) = Scene::read_with_text_usage(witness.as_bytes(), limits)
-        else {
-            return None;
-        };
+        let (scene, added_text) = Scene::read_with_text_usage(witness.as_bytes(), limits).ok()?;
         if scene.len() != 1
             || scene.iter().next().and_then(crate::shape::Shape::id) != Some(self.next_id)
         {
