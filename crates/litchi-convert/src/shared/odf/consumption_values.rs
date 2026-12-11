@@ -59,6 +59,8 @@ pub(super) fn mapped(a: Attribute<'_, '_>) -> bool {
             | "name"
             | "parent-style-name"
             | "font-name"
+            | "font-name-asian"
+            | "font-name-complex"
             | "data-style-name"
             | "page-layout-name"
             | "display-name"

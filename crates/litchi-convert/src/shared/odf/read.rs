@@ -174,6 +174,19 @@ impl<'a> Styles<'a> {
         })
     }
 
+    /// ODF font-name values identify font-face declarations and can differ
+    /// from the actual font family selected for rendering.
+    pub(crate) fn font_family(
+        &self,
+        face: Option<&'a str>,
+        family: Option<&'a str>,
+    ) -> Option<&'a str> {
+        let declared = face
+            .and_then(|id| self.get("font-face", id))
+            .and_then(|n| n.attribute((litchi_odf_common::namespace::SVGNS, "font-family")));
+        declared.or(family).or(face)
+    }
+
     pub(crate) fn property(
         &self,
         family: &str,

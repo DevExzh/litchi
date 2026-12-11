@@ -327,7 +327,10 @@ impl<'a> Formats<'a> {
             self.styles
                 .property(family, name, "text-properties", ns, key)
         };
-        if let Some(v) = a(FONS, "font-family").or_else(|| a(STYLENS, "font-name")) {
+        if let Some(v) = self
+            .styles
+            .font_family(a(STYLENS, "font-name"), a(FONS, "font-family"))
+        {
             font.name = v.trim_matches(['\'', '"']).to_owned();
         }
         if let Some(t) = a(FONS, "font-size")

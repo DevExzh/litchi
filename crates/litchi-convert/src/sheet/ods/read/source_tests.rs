@@ -772,3 +772,22 @@ fn date_formulas_that_can_produce_early_serials_report_calculation_loss() {
     );
     assert!(report.findings_in(Category::Calculation).next().is_some());
 }
+
+#[test]
+fn named_font_faces_resolve_their_declared_svg_family() {
+    use crate::shared::odf::package::{self, StylesXml};
+    let styles=StylesXml{font_faces:r#"<style:font-face style:name="Alias" svg:font-family="Actual Font"/>"#.into(),styles:r#"<style:style style:name="Cell" style:family="table-cell"><style:text-properties style:font-name="Alias"/></style:style>"#.into(),..Default::default()};
+    let body = r#"<table:table table:name="S"><table:table-row><table:table-cell table:style-name="Cell" office:value-type="float" office:value="1"/></table:table-row></table:table>"#;
+    let options = Options::new();
+    let input = package::write(Kind::Spreadsheet, &options, |p| {
+        p.add_xml(
+            "content.xml",
+            package::content_xml(Kind::Spreadsheet, "", "", body).as_bytes(),
+        )?;
+        p.add_xml("styles.xml", styles.to_xml().as_bytes())
+    })
+    .unwrap();
+    let book = read(&input, &mut Recorder::new(&options)).unwrap();
+    let xf = &book.styles.cell_xfs[book.sheets[0].cells[0].xf as usize];
+    assert_eq!(book.styles.fonts[xf.font as usize].name, "Actual Font");
+}

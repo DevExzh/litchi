@@ -498,10 +498,10 @@ pub(super) fn read(parent: Node<'_, '_>, styles: &Styles<'_>) -> Result<TextBody
 fn props(mut p: RunProps, styles: &Styles<'_>, family: &str, name: &str) -> RunProps {
     let a = |ns, k| styles.property(family, name, "text-properties", ns, k);
     if let Some(v) = a(FONS, "font-weight") {
-        p.bold = Some(v == "bold");
+        p.bold = Some(v == "bold" || v.parse::<u16>().is_ok_and(|weight| weight >= 600));
     }
     if let Some(v) = a(FONS, "font-style") {
-        p.italic = Some(v == "italic");
+        p.italic = Some(matches!(v, "italic" | "oblique"));
     }
     if let Some(v) = a(STYLENS, "text-underline-style") {
         p.underline = Some(v != "none");
@@ -518,13 +518,19 @@ fn props(mut p: RunProps, styles: &Styles<'_>, family: &str, name: &str) -> RunP
     {
         p.color = Some(Color::Rgb(v));
     }
-    if let Some(v) = a(FONS, "font-family").or_else(|| a(STYLENS, "font-name")) {
+    if let Some(v) = styles.font_family(a(STYLENS, "font-name"), a(FONS, "font-family")) {
         p.latin = Some(v.trim_matches(['\'', '"']).to_owned());
     }
-    if let Some(v) = a(STYLENS, "font-family-asian") {
+    if let Some(v) = styles.font_family(
+        a(STYLENS, "font-name-asian"),
+        a(STYLENS, "font-family-asian"),
+    ) {
         p.east_asian = Some(v.to_owned());
     }
-    if let Some(v) = a(STYLENS, "font-family-complex") {
+    if let Some(v) = styles.font_family(
+        a(STYLENS, "font-name-complex"),
+        a(STYLENS, "font-family-complex"),
+    ) {
         p.complex = Some(v.to_owned());
     }
     if let Some(v) = a(STYLENS, "text-position")
