@@ -4,9 +4,8 @@
 //! cells of a sheet almost always arrive in row-major order. Such cells are
 //! appended to a vector. Long MulBlank ranges retain their XF indices in
 //! chunks and materialize on access. Inserting a new position out of order
-//! moves the store into an
-//! ordered map, which then behaves exactly like the vector did: lookups,
-//! replacement of an occupied position and row-major iteration.
+//! moves the store into an ordered map. Both representations support position
+//! lookup, replacement of an occupied position and row-major iteration.
 
 use crate::cell::Cell;
 use crate::error::Result;

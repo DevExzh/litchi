@@ -1066,11 +1066,9 @@ impl<'a> SstCursor<'a> {
     /// `Continue` record boundaries and their continuation flags, and hands
     /// every code unit to `sink`.
     ///
-    /// This is the only implementation of shared-string character framing.
-    /// [`Self::read_characters`], which materializes the text, and
-    /// [`Self::measure_characters`], which only advances over it, both walk
-    /// through here, so the two can never disagree about where a string ends or
-    /// about which malformed framings are refused, in which order.
+    /// Both [`Self::read_characters`] and [`Self::measure_characters`] use
+    /// this walker when character data crosses a record boundary. A compressed
+    /// string that fits in the current record can be decoded directly.
     fn walk_characters<S: CodeUnitSink>(
         &mut self,
         count: u16,
