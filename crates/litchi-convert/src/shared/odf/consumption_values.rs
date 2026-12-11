@@ -200,10 +200,28 @@ pub(super) fn mapped(a: Attribute<'_, '_>) -> bool {
         (Some(PRESENTATIONNS), "node-type" | "preset-class" | "transition-style") => true,
         (Some(PRESENTATIONNS), "duration") => litchi_odf_common::datatype::Duration::decode(v)
             .is_ok_and(|d| u32::try_from(d.num_milliseconds()).is_ok()),
+        (Some(PRESENTATIONNS), "preset-id") => true, // Matched against the translated effect.
+        (Some(SMILNS), "fill") => v == "hold",
+        (Some(SMILNS), "begin" | "dur") => {
+            v == "next"
+                || v == "indefinite"
+                || v.strip_suffix("ms")
+                    .or_else(|| v.strip_suffix('s'))
+                    .is_some_and(|n| n.parse::<f64>().is_ok_and(|n| n.is_finite() && n >= 0.))
+        },
+        (Some(SMILNS), "direction") => matches!(v, "forward" | "reverse"),
         (Some(SMILNS), "targetElement" | "type" | "to" | "attributeName") => true,
         (Some(SMILNS), "subtype") => matches!(
             v,
-            "fromRight" | "fromLeft" | "leftToRight" | "fromBottom" | "fromTop" | "topToBottom"
+            "fromRight"
+                | "fromLeft"
+                | "leftToRight"
+                | "fromBottom"
+                | "fromTop"
+                | "topToBottom"
+                | "crossfade"
+                | "horizontal"
+                | "vertical"
         ),
         (Some(SMILNS), "mode") => matches!(v, "in" | "out"),
         (Some(XMLNS), "id") | (Some(XLINKNS), "href") | (Some(CONFIGNS), "name") => true,

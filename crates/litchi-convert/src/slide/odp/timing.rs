@@ -262,7 +262,7 @@ pub(super) fn read(
     let loc = Location::Slide { slide };
     let is_effect = |n: &Node<'_, '_>| {
         matches!(
-            n.attribute((PRESENTATIONNS, "node-type")),
+            n.raw.attribute((PRESENTATIONNS, "node-type")),
             Some("on-click" | "with-previous" | "after-previous")
         )
     };
@@ -372,6 +372,72 @@ pub(super) fn read(
                 rec.degraded(Category::Animations, loc, Reason::Approximated)?;
             }
             filters.push(mapped);
+        }
+        // These ODF timing containers express the same click group and
+        // zero-delay sequence represented by the effect instance.
+        node.consumed();
+        for parent in node
+            .ancestors()
+            .skip(1)
+            .take_while(|p| p.tag_name().namespace() == Some(ANIMNS))
+        {
+            if parent.has_tag_name((ANIMNS, "par")) || parent.has_tag_name((ANIMNS, "seq")) {
+                parent.consumed();
+                if matches!(
+                    parent.raw.attribute((PRESENTATIONNS, "node-type")),
+                    Some("timing-root" | "main-sequence")
+                ) {
+                    parent.attribute((PRESENTATIONNS, "node-type"));
+                }
+                match parent.raw.attribute((SMILNS, "begin")) {
+                    Some("next") if a.trigger == Trigger::OnClick => {
+                        parent.attribute((SMILNS, "begin"));
+                    },
+                    Some(v) if millis(v) == Some(0) => {
+                        parent.attribute((SMILNS, "begin"));
+                    },
+                    _ => {},
+                }
+            }
+        }
+        if node.raw.attribute((SMILNS, "fill")) == Some("hold") {
+            node.attribute((SMILNS, "fill"));
+        }
+        if matches!(
+            (node.raw.attribute((PRESENTATIONNS, "preset-id")), class, id),
+            (Some("ooo-entrance-fade-in"), "entr", 10)
+                | (Some("ooo-exit-fade-out"), "exit", 10)
+                | (Some("ooo-entrance-appear"), "entr", 1)
+                | (Some("ooo-exit-disappear"), "exit", 1)
+        ) {
+            node.attribute((PRESENTATIONNS, "preset-id"));
+        }
+        for behavior in &behaviors {
+            behavior.consumed();
+            if behavior.has_tag_name((ANIMNS, "set")) {
+                let when = if exit {
+                    a.duration.as_milliseconds()
+                } else {
+                    Some(0)
+                };
+                if behavior.raw.attribute((SMILNS, "begin")).and_then(millis) == when {
+                    behavior.attribute((SMILNS, "begin"));
+                }
+                if behavior.raw.attribute((SMILNS, "dur")).and_then(millis) == Some(1) {
+                    behavior.attribute((SMILNS, "dur"));
+                }
+                if behavior.raw.attribute((SMILNS, "fill")) == Some("hold") {
+                    behavior.attribute((SMILNS, "fill"));
+                }
+            } else if behavior.has_tag_name((ANIMNS, "transitionFilter")) {
+                let mode = if exit { "out" } else { "in" };
+                if behavior.raw.attribute((SMILNS, "mode")) == Some(mode) {
+                    behavior.attribute((SMILNS, "mode"));
+                }
+                if id == 10 && behavior.raw.attribute((SMILNS, "subtype")) == Some("crossfade") {
+                    behavior.attribute((SMILNS, "subtype"));
+                }
+            }
         }
         seq.add(a);
     }
