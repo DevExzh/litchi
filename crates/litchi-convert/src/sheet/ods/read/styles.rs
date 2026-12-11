@@ -11,6 +11,7 @@ use std::collections::{HashMap, HashSet};
 pub(super) struct Formats<'a> {
     pub(super) styles: OdfStyles<'a>,
     resolved: HashMap<(String, u16), u32>,
+    fallback_formats: HashMap<(u32, u16), u32>,
     audited: HashSet<Node<'a, 'a>>,
 }
 
@@ -19,6 +20,7 @@ impl<'a> Formats<'a> {
         Self {
             styles,
             resolved: HashMap::new(),
+            fallback_formats: HashMap::new(),
             audited: HashSet::new(),
         }
     }
@@ -302,6 +304,24 @@ impl<'a> Formats<'a> {
         Ok(xf)
     }
 
+    pub(super) fn with_number_format(
+        &mut self,
+        styles: &mut Styles,
+        base: u32,
+        format: u16,
+    ) -> u32 {
+        if styles.cell_xfs[base as usize].number_format != 0 {
+            return base;
+        }
+        *self
+            .fallback_formats
+            .entry((base, format))
+            .or_insert_with(|| {
+                let mut xf = styles.cell_xfs[base as usize].clone();
+                xf.number_format = format;
+                intern(&mut styles.cell_xfs, xf)
+            })
+    }
     fn font(&self, family: &str, name: &str, mut font: Font) -> Font {
         let a = |ns, key| {
             self.styles

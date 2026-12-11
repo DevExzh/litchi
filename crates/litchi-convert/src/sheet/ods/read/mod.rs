@@ -953,14 +953,9 @@ impl Grid<'_, '_, '_> {
             repeat(n, "number-matrix-rows-spanned"),
             repeat(n, "number-matrix-columns-spanned"),
         );
-        let explicit = if style.is_some() || fallback != 0 {
-            Some(
-                self.formats
-                    .xf(style.unwrap_or(""), fallback, self.book, loc, self.rec)?,
-            )
-        } else {
-            None
-        };
+        let explicit = style
+            .map(|s| self.formats.xf(s, fallback, self.book, loc, self.rec))
+            .transpose()?;
         if let Value::Text(index) = value {
             let base = explicit
                 .or(row_xf)
@@ -1079,6 +1074,12 @@ impl Grid<'_, '_, '_> {
                         .and_then(|v| v.xf)
                 })
                 .unwrap_or(0);
+            let xf = if explicit.is_none() && fallback != 0 {
+                self.formats
+                    .with_number_format(&mut self.book.styles, xf, fallback)
+            } else {
+                xf
+            };
             let formula = formula.as_ref().map(|expr| {
                 let mut expr = expr.clone();
                 shift(&mut expr, 0, column - c);

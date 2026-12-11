@@ -681,3 +681,25 @@ fn scalar_and_scientific_number_styles_retain_precision_and_exponent_fields() {
         );
     }
 }
+
+#[test]
+fn date_fallback_preserves_the_effective_row_or_column_cell_format() {
+    let styles = r##"<style:style style:name="blue" style:family="table-cell"><style:table-cell-properties fo:background-color="#0000ff"/></style:style>"##;
+    for (column, row) in [
+        (r#" table:default-cell-style-name="blue""#, ""),
+        ("", r#" table:default-cell-style-name="blue""#),
+    ] {
+        let body = format!(
+            r#"<table:table table:name="T"><table:table-column{column}/><table:table-row{row}><table:table-cell office:value-type="date" office:date-value="2024-01-01"/></table:table-row></table:table>"#
+        );
+        let opts = Options::new();
+        let book = read(
+            &sample(Kind::Spreadsheet, styles, &body),
+            &mut Recorder::new(&opts),
+        )
+        .unwrap();
+        let xf = &book.styles.cell_xfs[book.sheets[0].cells[0].xf as usize];
+        assert_ne!(xf.fill, 0);
+        assert_eq!(xf.number_format, 14);
+    }
+}
