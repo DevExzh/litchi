@@ -1290,21 +1290,21 @@ impl Reader<'_, '_, '_> {
                 return Ok(Shape::new(shape.id(), ShapeKind::Chart(Box::new(chart))));
             }
         }
-        let what = if is_graph {
+        // A Graph chart without an exact DrawingML mapping can still be
+        // opened by its OLE server from the original embedding.
+        let remaining = self
+            .presentation
+            .source_limits()
+            .max_aggregate_bytes()
+            .saturating_sub(self.retained_media_bytes);
+        let payload = definition.and_then(|definition| {
+            super::objects::embedding(self.presentation, definition, remaining)
+        });
+        let what = if is_graph && payload.is_none() {
             Opaque::Chart
         } else {
             Opaque::OleObject
         };
-        let mut payload = definition
-            .filter(|_| !is_graph || image.is_none())
-            .and_then(|definition| {
-                let remaining = self
-                    .presentation
-                    .source_limits()
-                    .max_aggregate_bytes()
-                    .saturating_sub(self.retained_media_bytes);
-                super::objects::embedding(self.presentation, definition, remaining)
-            });
         let mut image = image;
         if image.is_none() {
             let maximum = self
@@ -1326,9 +1326,6 @@ impl Reader<'_, '_, '_> {
                 self.retained_media_bytes += preview.bytes.len();
                 self.deck_images.push(preview);
             }
-        }
-        if is_graph {
-            payload = None;
         }
         let category = if is_graph {
             Category::Charts

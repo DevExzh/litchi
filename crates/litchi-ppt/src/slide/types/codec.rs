@@ -609,15 +609,15 @@ impl Slide<'_> {
         }
     }
 
-    /// Extract all text from slide and its shapes.
-    pub(super) fn extract_all_text(&self) -> Result<String> {
+    /// Decode a slide directly from its admitted record and directory text.
+    pub(crate) fn record_text(
+        record: &crate::Record,
+        outline: &[crate::OutlineTextBody],
+        list_text: &str,
+        limits: crate::SourceLimits,
+    ) -> Result<String> {
         let mut text = String::new();
-        Self::append_record_text(
-            &mut text,
-            &self.record,
-            self.outline_text_bodies,
-            self.source_limits,
-        )?;
+        Self::append_record_text(&mut text, record, outline, list_text, limits)?;
         Ok(text)
     }
 
@@ -625,6 +625,7 @@ impl Slide<'_> {
         text: &mut String,
         record: &crate::records::Record,
         outline: &[crate::OutlineTextBody],
+        list_text: &str,
         limits: crate::SourceLimits,
     ) -> Result<()> {
         let start = text.len();
@@ -638,6 +639,9 @@ impl Slide<'_> {
                 }
                 text.push_str(drawn);
             }
+        }
+        if text.len() == start {
+            text.push_str(list_text);
         }
         Ok(())
     }

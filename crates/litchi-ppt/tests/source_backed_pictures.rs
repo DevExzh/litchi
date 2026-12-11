@@ -81,6 +81,7 @@ struct CountingSource {
     reads: AtomicUsize,
     revision: AtomicU64,
     fail_next: AtomicBool,
+    slow_reads: AtomicBool,
 }
 
 impl CountingSource {
@@ -90,6 +91,7 @@ impl CountingSource {
             reads: AtomicUsize::new(0),
             revision: AtomicU64::new(0),
             fail_next: AtomicBool::new(false),
+            slow_reads: AtomicBool::new(false),
         }
     }
 }
@@ -101,6 +103,9 @@ impl ReadAt for CountingSource {
 
     fn read_at(&self, offset: u64, output: &mut [u8]) -> io::Result<usize> {
         self.reads.fetch_add(1, Ordering::Relaxed);
+        if self.slow_reads.load(Ordering::Acquire) {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
         if self.fail_next.swap(false, Ordering::AcqRel) {
             return Err(io::Error::other("transient Pictures read"));
         }
@@ -411,6 +416,30 @@ fn positional_presentation_defers_and_successfully_caches_pictures() {
         after_first_image_query,
         "successful Pictures materialization should be cached"
     );
+}
+
+#[test]
+fn concurrent_first_image_queries_read_the_pictures_stream_once() {
+    let reads = |threads| {
+        let source = Arc::new(CountingSource::new(picture_fixture()));
+        let package = SourceBackedPackage::from_read_at(source.clone()).unwrap();
+        let presentation = package.presentation().unwrap();
+        let before = source.reads.load(Ordering::Acquire);
+        source.slow_reads.store(true, Ordering::Release);
+        let start = std::sync::Barrier::new(threads);
+        std::thread::scope(|scope| {
+            for _ in 0..threads {
+                scope.spawn(|| {
+                    start.wait();
+                    assert!(!presentation.images().unwrap().is_empty());
+                });
+            }
+        });
+        source.reads.load(Ordering::Acquire) - before
+    };
+    let serial = reads(1);
+    assert!(serial > 0);
+    assert_eq!(reads(5), serial);
 }
 
 #[test]

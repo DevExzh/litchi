@@ -13,6 +13,7 @@ mod limit_tests;
 
 // Re-export commonly used types
 pub use document_info::DocumentInfo;
+pub(crate) use payload::DocumentStream;
 pub use payload::RecordPayload;
 pub(crate) use record::PayloadStore;
 pub use record::Record;
