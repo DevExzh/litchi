@@ -174,9 +174,12 @@ impl<'source> Cursor<'source> {
     }
 
     fn byte(&mut self) -> u8 {
-        let value = self.source.get(self.offset).copied().unwrap_or(0);
-        self.offset = self.offset.saturating_add(1);
-        value
+        if let Some(&value) = self.source.get(self.offset) {
+            self.offset += 1;
+            value
+        } else {
+            0
+        }
     }
 
     fn bounded(&mut self, maximum: usize) -> usize {

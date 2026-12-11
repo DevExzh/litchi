@@ -1065,9 +1065,12 @@ fn exercise_locked_source(data: &[u8]) {
     let result = package
         .edit_table_cell_duration_format(0usize, 0usize, FIXTURE_POSITION)
         .and_then(|edit| edit.set(duration_from_bytes(data)).commit());
-    assert!(result.is_err(), "changed Duration edit bypassed table lock");
-    if let Err(error) = result {
-        observe_error(error);
+    match result {
+        Ok(commit) => {
+            assert!(commit.patch().is_noop(), "changed Duration edit bypassed table lock");
+            assert_eq!(package_bytes(commit.package()), source_bytes);
+        },
+        Err(error) => observe_error(error),
     }
     assert_eq!(package_bytes(package), source_bytes);
 }
