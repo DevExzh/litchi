@@ -48,7 +48,7 @@ impl PackURI {
                 candidate,
             ));
         }
-        if candidate == "/" {
+        if candidate == "/" || simple_partname(&candidate) {
             return Ok(PackURI { uri: candidate });
         }
         if candidate == CONTENT_TYPES_URI {
@@ -154,6 +154,9 @@ impl PackURI {
         } else {
             Self::join_paths(base_uri, relative_ref)
         };
+        if simple_partname(&joined) {
+            return Ok(Self { uri: joined });
+        }
         let normalized = Self::normalize_path(&joined)?;
         Self::new(normalized)
     }
@@ -632,6 +635,24 @@ impl AsRef<str> for PackURI {
     fn as_ref(&self) -> &str {
         &self.uri
     }
+}
+
+/// Ordinary unescaped part names need no path normalization. Other spellings
+/// go through the complete URI checks, including their diagnostic ordering.
+fn simple_partname(path: &str) -> bool {
+    let Some(tail) = path.strip_prefix('/') else {
+        return false;
+    };
+    let mut previous = b'/';
+    for byte in tail.bytes() {
+        match byte {
+            b'/' if previous != b'/' && previous != b'.' => {},
+            b'0'..=b'9' | b'A'..=b'Z' | b'a'..=b'z' | b'_' | b'-' | b'.' => {},
+            _ => return false,
+        }
+        previous = byte;
+    }
+    previous != b'/' && previous != b'.'
 }
 
 fn is_unreserved(byte: u8) -> bool {
