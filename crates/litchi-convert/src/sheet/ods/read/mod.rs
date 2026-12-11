@@ -1,5 +1,6 @@
 //! Read a packaged Calc workbook into the sheet conversion model.
 
+mod print;
 mod styles;
 mod views;
 
@@ -130,6 +131,7 @@ pub(in crate::sheet) fn read_for_target(
         {
             rec.degraded(Category::Protection, loc, Reason::NotRepresentable)?;
         }
+        let mut titles = print::Titles::default();
         let mut first = 0u32;
         for col in table
             .descendants()
@@ -140,6 +142,7 @@ pub(in crate::sheet) fn read_for_target(
             let end = first
                 .saturating_add(count)
                 .min(litchi_sheet::formula::MAX_COLUMN + 1);
+            titles.include(col, table, first, end, false, rec, loc)?;
             let (outline, collapsed) = grouping(col, table, "table-column-group");
             if outline > 7 {
                 rec.degraded(Category::Dimensions, loc, Reason::NotRepresentable)?;
@@ -294,7 +297,17 @@ pub(in crate::sheet) fn read_for_target(
                     row_runs.push((i, first, last, info));
                 }
             }
-            row = row.saturating_add(repeat(n, "number-rows-repeated"));
+            let end = row.saturating_add(repeat(n, "number-rows-repeated"));
+            titles.include(
+                n,
+                table,
+                row,
+                end.min(litchi_sheet::formula::MAX_ROW + 1),
+                true,
+                grid.rec,
+                loc,
+            )?;
+            row = end;
         }
         for n in table
             .descendants()
@@ -310,6 +323,7 @@ pub(in crate::sheet) fn read_for_target(
             }
         }
         disjoint_merges(&mut sheet.merges, i, rec)?;
+        print::settings(table, i, &sheet.name, titles, &mut book, rec)?;
         names(table, NameScope::Sheet(i), &mut book, rec)?;
         book.sheets.push(sheet);
     }

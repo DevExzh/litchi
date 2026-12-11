@@ -703,3 +703,18 @@ fn date_fallback_preserves_the_effective_row_or_column_cell_format() {
         assert_eq!(xf.number_format, 14);
     }
 }
+
+#[test]
+fn print_area_titles_and_excluded_sheets_have_distinct_dispositions() {
+    let (book, report) = workbook(
+        r#"<table:table table:name="S" table:print-ranges="S.A1:S.C8"><table:table-header-rows><table:table-row table:number-rows-repeated="2"/></table:table-header-rows></table:table><table:table table:name="Excluded" table:print="false"/>"#,
+    );
+    assert_eq!(
+        book.names.iter().map(|n| n.builtin).collect::<Vec<_>>(),
+        [Some(BuiltinName::PrintArea), Some(BuiltinName::PrintTitles)]
+    );
+    assert!(
+        matches!(book.names[1].formula.as_ref(),Some(Expr::Reference(r)) if matches!(r.target,Target::Rows(a,b) if a.row==0 && b.row==1))
+    );
+    assert!(report.findings_in(Category::PrintSettings).next().is_some());
+}
