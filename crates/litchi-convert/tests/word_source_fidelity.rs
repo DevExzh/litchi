@@ -45,3 +45,13 @@ fn deleted_tables_and_lists_are_accounted_as_revision_content() {
         }
     }
 }
+#[test]
+fn revision_explanation_has_a_tracked_changes_finding() {
+    let input = odt(
+        "",
+        r#"<t:tracked-changes><t:changed-region xml:id="r"><t:insertion><o:change-info><dc:creator>Lee</dc:creator><t:p>Check cultivar</t:p></o:change-info></t:insertion></t:changed-region></t:tracked-changes><t:p><t:change-start t:change-id="r"/>Berry<t:change-end t:change-id="r"/></t:p>"#,
+    );
+    for target in [F::Doc, F::Docx] {
+        loss(&input, target, Category::TrackedChanges);
+    }
+}

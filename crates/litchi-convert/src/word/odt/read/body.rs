@@ -575,6 +575,12 @@ impl<'a> Reader<'a, '_, '_> {
             _ => return self.loss(Category::TrackedChanges),
         };
         let info = child(change, OFFICENS, "change-info");
+        if info.is_some_and(|n| {
+            n.children()
+                .any(|c| c.is_element() && !matches!(tag(c), (DCNS, "creator" | "date")))
+        }) {
+            self.loss(Category::TrackedChanges)?;
+        }
         let revision = Revision {
             kind,
             author: info.map_or("", |n| value(n, DCNS, "creator")).to_owned(),
