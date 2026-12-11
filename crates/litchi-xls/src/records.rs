@@ -581,7 +581,7 @@ impl SharedStringTable {
     /// [`Self::parse_from_records`], recording every repair in `report`.
     pub(crate) fn parse_from_records_tolerant(
         records: &[RecordRef<'_>],
-        encoding: &Encoding,
+        _encoding: &Encoding,
         report: &mut ToleranceReport,
     ) -> Result<Self> {
         if records.is_empty() {
@@ -609,8 +609,7 @@ impl SharedStringTable {
             });
         }
 
-        let segments: Vec<&[u8]> = records.iter().map(|record| record.payload()).collect();
-        Self::parse_segments(&segments, encoding, report)
+        Self::parse_cursor(SstCursor::from_records(records), report)
     }
 
     /// # Errors
@@ -625,7 +624,10 @@ impl SharedStringTable {
         _encoding: &Encoding,
         report: &mut ToleranceReport,
     ) -> Result<Self> {
-        let mut cursor = SstCursor::new(segments);
+        Self::parse_cursor(SstCursor::new(segments), report)
+    }
+
+    fn parse_cursor(mut cursor: SstCursor<'_>, report: &mut ToleranceReport) -> Result<Self> {
         cursor.ensure_current(8, "SST header")?;
         let total_count = cursor.read_u32_continued("SST total count")?;
         let unique_count = cursor.read_u32_continued("SST unique count")?;
@@ -637,8 +639,7 @@ impl SharedStringTable {
 
         cursor.check_reference_count(total_count, unique_count);
         let unique_count = unique_count as usize;
-        let available = segments.iter().map(|segment| segment.len()).sum::<usize>();
-        if unique_count > available.saturating_sub(8) / 3 {
+        if unique_count > cursor.remaining_total() / 3 {
             return Err(Error::InvalidData(format!(
                 "SST declares {unique_count} strings but its records are too short"
             )));
@@ -1132,6 +1133,21 @@ impl<'a> SstCursor<'a> {
     /// U+FFFD as POI and LibreOffice do, and recording the repair as
     /// [`SharedStringDefect::UnpairedSurrogate`].
     fn read_characters(&mut self, count: u16, high_byte: bool) -> Result<String> {
+        // A resident compressed string consists entirely of Latin-1 code units.
+        // Only continued strings need to follow a possible encoding change.
+        let length = usize::from(count);
+        if !high_byte && length <= self.remaining() {
+            let end = self.offset + length;
+            let bytes = &self.current()[self.offset..end];
+            self.offset = end;
+            return Ok(if bytes.is_ascii() {
+                std::str::from_utf8(bytes)
+                    .expect("ASCII is valid UTF-8")
+                    .to_owned()
+            } else {
+                bytes.iter().copied().map(char::from).collect()
+            });
+        }
         let mut sink = CollectedCodeUnits::with_capacity(count)?;
         self.walk_characters(count, high_byte, &mut sink)?;
         match String::from_utf16(&sink.units) {
@@ -3006,32 +3022,31 @@ impl CellRecord {
         }
     }
 
-    pub(crate) fn parse_mul_rk(data: &[u8]) -> Result<Vec<Self>> {
-        let (_, _, count) = Self::packed_cell_range(data, 6, "MulRk")?;
-        let mut cells = Vec::with_capacity(count);
-        Self::visit_mul_rk(data, |cell| cells.push(cell))?;
-        Ok(cells)
-    }
-
-    pub(crate) fn parse_mul_blank(data: &[u8]) -> Result<Vec<Self>> {
-        let (_, _, count) = Self::packed_cell_range(data, 2, "MulBlank")?;
-        let mut cells = Vec::with_capacity(count);
-        Self::visit_mul_blank(data, |cell| cells.push(cell))?;
-        Ok(cells)
-    }
-
-    pub(crate) fn visit_mul_rk(data: &[u8], mut visitor: impl FnMut(Self)) -> Result<()> {
+    /// Validates the complete packed range before yielding its cells.
+    pub(crate) fn parse_mul_rk(data: &[u8]) -> Result<impl Iterator<Item = Self> + '_> {
         let (row, first_col, count) = Self::packed_cell_range(data, 6, "MulRk")?;
-        for index in 0..count {
-            let offset = 4 + index * 6;
-            visitor(Self::Rk {
+        let items = &data[4..4 + count * 6];
+        Ok((first_col..).zip(items.as_chunks::<6>().0).map(
+            move |(col, &[xf_lo, xf_hi, a, b, c, d])| Self::Rk {
                 row,
-                col: first_col + utils::truncate_usize_to_u16(index),
-                xf_index: binary::read_u16_le_at(data, offset)?,
-                value: utils::rk_to_f64(binary::read_u32_le_at(data, offset + 2)?),
-            });
-        }
-        Ok(())
+                col,
+                xf_index: u16::from_le_bytes([xf_lo, xf_hi]),
+                value: utils::rk_to_f64(u32::from_le_bytes([a, b, c, d])),
+            },
+        ))
+    }
+
+    /// Validates the complete packed range before yielding its cells.
+    pub(crate) fn parse_mul_blank(data: &[u8]) -> Result<impl Iterator<Item = Self> + '_> {
+        let (row, first_col, count) = Self::packed_cell_range(data, 2, "MulBlank")?;
+        let items = &data[4..4 + count * 2];
+        Ok((first_col..)
+            .zip(items.as_chunks::<2>().0)
+            .map(move |(col, &xf)| Self::Blank {
+                row,
+                col,
+                xf_index: u16::from_le_bytes(xf),
+            }))
     }
 
     /// Visits the validated cells in a `MulRk` record without constructing a
@@ -3059,18 +3074,6 @@ impl CellRecord {
                 },
                 value,
             );
-        }
-        Ok(())
-    }
-
-    pub(crate) fn visit_mul_blank(data: &[u8], mut visitor: impl FnMut(Self)) -> Result<()> {
-        let (row, first_col, count) = Self::packed_cell_range(data, 2, "MulBlank")?;
-        for index in 0..count {
-            visitor(Self::Blank {
-                row,
-                col: first_col + utils::truncate_usize_to_u16(index),
-                xf_index: binary::read_u16_le_at(data, 4 + index * 2)?,
-            });
         }
         Ok(())
     }
@@ -3307,7 +3310,7 @@ mod packed_cell_tests {
         data.extend_from_slice(&((1234u32 << 2) | 0x03).to_le_bytes());
         data.extend_from_slice(&4u16.to_le_bytes());
 
-        let cells = CellRecord::parse_mul_rk(&data).unwrap();
+        let cells: Vec<_> = CellRecord::parse_mul_rk(&data).unwrap().collect();
 
         assert!(matches!(
             cells[0],
@@ -3338,7 +3341,7 @@ mod packed_cell_tests {
         data.extend_from_slice(&12u16.to_le_bytes());
         data.extend_from_slice(&6u16.to_le_bytes());
 
-        let cells = CellRecord::parse_mul_blank(&data).unwrap();
+        let cells: Vec<_> = CellRecord::parse_mul_blank(&data).unwrap().collect();
         assert!(matches!(
             cells.as_slice(),
             [

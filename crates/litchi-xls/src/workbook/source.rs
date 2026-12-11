@@ -3983,39 +3983,31 @@ fn scan_text_sheet(
             },
             0x00BD => {
                 let payload = scan.read_payload(&frame)?;
-                let mut processing = Ok(());
-                CellRecord::visit_mul_rk(payload, |cell| {
-                    if processing.is_ok() {
-                        processing = collect_source_cell(
-                            &cell,
-                            owner,
-                            &mut collected,
-                            execution,
-                            cell_budget,
-                            strings,
-                        );
-                    }
-                })
-                .map_err(SourceBackedError::Parse)?;
-                processing?;
+                for cell in CellRecord::parse_mul_rk(payload).map_err(SourceBackedError::Parse)? {
+                    collect_source_cell(
+                        &cell,
+                        owner,
+                        &mut collected,
+                        execution,
+                        cell_budget,
+                        strings,
+                    )?;
+                }
             },
             0x00BE => {
                 let payload = scan.read_payload(&frame)?;
-                let mut processing = Ok(());
-                CellRecord::visit_mul_blank(payload, |cell| {
-                    if processing.is_ok() {
-                        processing = collect_source_cell(
-                            &cell,
-                            owner,
-                            &mut collected,
-                            execution,
-                            cell_budget,
-                            strings,
-                        );
-                    }
-                })
-                .map_err(SourceBackedError::Parse)?;
-                processing?;
+                for cell in
+                    CellRecord::parse_mul_blank(payload).map_err(SourceBackedError::Parse)?
+                {
+                    collect_source_cell(
+                        &cell,
+                        owner,
+                        &mut collected,
+                        execution,
+                        cell_budget,
+                        strings,
+                    )?;
+                }
             },
             _ => scan.skip_payload(&frame)?,
         }

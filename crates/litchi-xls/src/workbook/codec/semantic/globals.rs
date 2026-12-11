@@ -369,17 +369,15 @@ impl<R: Read + Seek> Reader<R> {
                 0x00FC => {
                     // SST
                     // SST may span multiple records, collect them all
-                    let mut sst_records = vec![*record];
                     let mut sst_idx = i + 1;
 
                     // Collect all following CONTINUE records
                     while sst_idx < records.len() && records[sst_idx].kind().get() == 0x003C {
-                        sst_records.push(records[sst_idx]);
                         sst_idx += 1;
                     }
 
                     let sst = SharedStringTable::parse_from_records_tolerant(
-                        &sst_records,
+                        &records[i..sst_idx],
                         encoding,
                         tolerance.report_mut(),
                     )?;
