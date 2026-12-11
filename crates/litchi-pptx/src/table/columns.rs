@@ -31,6 +31,7 @@ use quick_xml::events::Event;
 use quick_xml::name::{Namespace, ResolveResult};
 use quick_xml::reader::NsReader;
 
+use super::GridNode;
 use crate::{Error, Result};
 
 const DML: &[u8] = b"http://schemas.openxmlformats.org/drawingml/2006/main";
@@ -363,9 +364,7 @@ fn read_grid_with_fragment_fallback(
     let origin = ReaderOrigin::of(xml);
     let mut reader = NsReader::from_reader(xml);
     reader.config_mut().check_end_names = true;
-    // The open elements inside the frame: (local name, start of element,
-    // is DrawingML, is PresentationML).
-    let mut stack: Vec<(Vec<u8>, usize, bool, bool)> = Vec::new();
+    let mut stack: Vec<(GridNode, usize)> = Vec::new();
     let mut grid = Grid::default();
     // Only the standalone table projection may inherit an undeclared prefix
     // from its admitted table root. Source edits always require real bindings.
@@ -408,13 +407,14 @@ fn read_grid_with_fragment_fallback(
         }
         match &event {
             Event::Start(element) | Event::Empty(element) => {
-                let local = element.local_name().as_ref().to_vec();
+                let kind = GridNode::child(
+                    stack.last().map(|e| e.0),
+                    element.local_name().as_ref(),
+                    dml,
+                    pml,
+                );
                 let tag = before..after;
-                let parent = stack
-                    .last()
-                    .map(|(name, _, dml, pml)| (name.as_slice(), *dml, *pml));
-                let depth = stack.len();
-                if dml && grid.prefix.is_none() && (local == b"tbl" || local == b"tblGrid") {
+                if kind == GridNode::Table {
                     grid.prefix = Some(
                         element
                             .name()
@@ -423,22 +423,25 @@ fn read_grid_with_fragment_fallback(
                             .unwrap_or_default(),
                     );
                 }
-                match (local.as_slice(), parent) {
-                    (b"ext", Some((b"xfrm", _, true))) if dml && depth == 2 => {
+                match kind {
+                    GridNode::Extent => {
                         grid.extent = attribute_value(&xml[tag.clone()], b"cx")
                             .map(|value| value.start + tag.start..value.end + tag.start);
                         grid.extent_height = attribute_value(&xml[tag.clone()], b"cy")
                             .map(|value| value.start + tag.start..value.end + tag.start);
                     },
-                    (b"tblGrid", Some((b"tbl", true, _))) if dml => {
+                    GridNode::Grid => {
+                        if grid.grid.is_some() {
+                            return Err(invalid("the table has multiple direct grids"));
+                        }
                         grid.grid = Some((tag.clone(), None));
                     },
-                    (b"gridCol", Some((b"tblGrid", true, _))) if dml => {
+                    GridNode::Column => {
                         let width = attribute_value(&xml[tag.clone()], b"w")
                             .map(|value| value.start + tag.start..value.end + tag.start);
                         grid.columns.push((tag.start..tag.end, width));
                     },
-                    (b"tr", Some((b"tbl", true, _))) if dml => {
+                    GridNode::Row => {
                         let height = attribute_value(&xml[tag.clone()], b"h")
                             .map(|value| value.start + tag.start..value.end + tag.start);
                         let empty = matches!(event, Event::Empty(_));
@@ -450,7 +453,7 @@ fn read_grid_with_fragment_fallback(
                             end: if empty { usize::MAX } else { 0 },
                         });
                     },
-                    (b"tc", Some((b"tr", true, _))) if dml => {
+                    GridNode::Cell => {
                         let raw = &xml[tag.clone()];
                         let cell = CellInfo {
                             span: tag.clone(),
@@ -470,38 +473,35 @@ fn read_grid_with_fragment_fallback(
                     if stack.len() >= MAX_DEPTH {
                         return Err(invalid("the table is nested too deeply"));
                     }
-                    stack.push((local, tag.start, dml, pml));
+                    stack.push((kind, tag.start));
                 }
             },
             Event::End(_) => {
-                let Some((local, start, dml, _)) = stack.pop() else {
+                let Some((kind, start)) = stack.pop() else {
                     break;
                 };
-                let parent_dml = stack.last().is_some_and(|(name, _, dml, _)| {
-                    *dml && (name.as_slice() == b"tblGrid" || name.as_slice() == b"tr")
-                });
-                if dml && local == b"gridCol" && parent_dml {
+                if kind == GridNode::Column {
                     if let Some(column) = grid.columns.last_mut()
                         && column.0.start == start
                     {
                         column.0.end = after;
                     }
-                } else if dml && local == b"tc" && parent_dml {
+                } else if kind == GridNode::Cell {
                     if let Some(cell) = grid.rows.last_mut().and_then(|row| row.cells.last_mut())
                         && cell.span.start == start
                     {
                         cell.span.end = after;
                     }
-                } else if dml && local == b"tr" {
+                } else if kind == GridNode::Row {
                     if let Some(row) = grid.rows.last_mut()
                         && row.span.start == start
                     {
                         row.end = before;
                         row.span.end = after;
                     }
-                } else if dml && local == b"tbl" {
+                } else if kind == GridNode::Table {
                     grid.table_end = Some(before);
-                } else if dml && local == b"tblGrid" {
+                } else if kind == GridNode::Grid {
                     if let Some((_, end)) = grid.grid.as_mut() {
                         *end = Some(before);
                     }
@@ -1032,6 +1032,18 @@ pub(crate) fn widths(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grid_edits_preserve_extension_grids_and_cells() {
+        let extension = r#"<a:tblPr><a:extLst><a:ext uri="example"><v:data xmlns:v="urn:example"><a:tblGrid><a:gridCol w="111"/></a:tblGrid><a:tbl><a:tblGrid><a:gridCol w="222"/></a:tblGrid><a:tr h="44"><a:tc/></a:tr></a:tbl></v:data></a:ext></a:extLst></a:tblPr>"#;
+        let xml = FRAME.replace("<a:tblPr/>", extension);
+        let table = crate::table::Table::from_graphic_frame(xml.as_bytes()).unwrap();
+        assert_eq!(table.grid_columns().unwrap(), [100, 100]);
+        let output = apply(&xml, Change::Widths(&[200, 300])).unwrap();
+        assert!(output.contains(extension));
+        assert!(output.contains(r#"cx="500" cy="50""#));
+        assert!(apply(&xml, Change::Widths(&[1, 2, 3, 4])).is_err());
+    }
 
     const FRAME: &str = concat!(
         r#"<p:graphicFrame xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" "#,

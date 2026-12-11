@@ -10,7 +10,7 @@
 
 use litchi_core::Position;
 
-use super::picture::{attribute_value, first_start_tag};
+use super::picture::attribute_value;
 use super::{Edit, invalid};
 use crate::Result;
 use crate::table::Properties;
@@ -321,9 +321,7 @@ impl Edit {
             return Ok(false);
         }
         let frame = &xml[span.clone()];
-        let grid = first_start_tag(frame, b"tblGrid")?;
-        let properties = first_start_tag(frame, b"tblPr")?
-            .filter(|tag| grid.as_ref().is_none_or(|grid| tag.start < grid.start));
+        let (table, properties) = frame_table(xml, span.clone())?.style_tags()?;
         let (tag, replacement) = match properties {
             Some(tag) => {
                 let mut rewritten = frame[tag.clone()].to_vec();
@@ -335,8 +333,6 @@ impl Edit {
                 (tag, rewritten)
             },
             None => {
-                let table = first_start_tag(frame, b"tbl")?
-                    .ok_or_else(|| invalid("the table frame has no a:tbl"))?;
                 let open = &frame[table.clone()];
                 if open.ends_with(b"/>") {
                     return Err(invalid("the table frame's a:tbl is empty"));
@@ -445,16 +441,35 @@ impl Edit {
             | Change::Remove { .. }
             | Change::RowHeight { .. } => {},
         }
-        let after = staged.shape(key)?;
-        let after = frame_table(&next, after.common().span()?.range(next.len())?)?;
-        let staged_cells: Vec<Option<usize>> = after
-            .rows()?
-            .iter()
-            .map(|row| Some(row.cell_count()))
-            .collect();
+        let shape = staged.shape(key)?;
+        let bounds = shape.common().bounds();
+        let after = frame_table(&next, shape.common().span()?.range(next.len())?)?;
+        let widths = after.grid_columns()?;
+        let rows = after.rows()?;
+        let staged_cells: Vec<_> = rows.iter().map(|row| Some(row.cell_count())).collect();
+        let dimensions_match = match change {
+            Change::Widths(expected) => {
+                widths == expected
+                    && bounds.is_some_and(|b| {
+                        i128::from(b.width())
+                            == expected.iter().map(|&w| i128::from(w)).sum::<i128>()
+                    })
+            },
+            Change::UniformRowHeight(expected) => {
+                let mut equal = bounds.is_some_and(|b| {
+                    i128::from(b.height()) == i128::from(expected) * rows.len() as i128
+                });
+                for row in rows {
+                    equal &= row.height()? == Some(expected);
+                }
+                equal
+            },
+            _ => true,
+        };
         if staged.len() != scene.len()
-            || Some(after.grid_columns()?.len()) != column_delta(before)
+            || Some(widths.len()) != column_delta(before)
             || staged_cells != expected_cells
+            || !dimensions_match
         {
             return Err(invalid("the table column edit did not round-trip"));
         }

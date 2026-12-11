@@ -16,7 +16,7 @@ use quick_xml::events::Event;
 use quick_xml::name::{Namespace, NamespaceResolver, PrefixDeclaration, QName, ResolveResult};
 use quick_xml::reader::NsReader;
 
-use super::{CellBorder, CellEdge};
+use super::{CellBorder, CellEdge, GridNode};
 use crate::{Error, Result};
 use litchi_drawingml::line::PresetDash;
 
@@ -146,6 +146,32 @@ impl<'a> Table<'a> {
                 offset: owner_offset,
             }),
         )
+    }
+
+    /// Opening tags of this table and its direct properties, relative to the borrowed frame.
+    pub(crate) fn style_tags(
+        self,
+    ) -> Result<(std::ops::Range<usize>, Option<std::ops::Range<usize>>)> {
+        let table = self.xml()?;
+        let opening = |span: Span| -> Result<std::ops::Range<usize>> {
+            let xml = span.get(self.xml)?;
+            let mut reader = quick_xml::Reader::from_reader(xml);
+            reader.read_event()?;
+            let len = ReaderOrigin::of(xml)
+                .offset(reader.buffer_position())
+                .ok_or_else(|| invalid("table tag offset overflow"))?;
+            Ok(span.start..span.start + len)
+        };
+        let properties = scan_with_context(table, b"tblPr", self.context)?
+            .first()
+            .map(|tag| {
+                opening(Span {
+                    start: self.span.start + tag.start,
+                    end: self.span.start + tag.end,
+                })
+            })
+            .transpose()?;
+        Ok((opening(self.span)?, properties))
     }
 
     /// Borrow the exact table element.
@@ -374,7 +400,7 @@ impl<'a> Table<'a> {
                         .checked_sub(2)
                         .and_then(|index| stack[index].as_deref());
                     match (local.as_deref(), parent, grandparent) {
-                        (Some(b"tr"), Some(b"tbl"), _) => {
+                        (Some(b"tr"), Some(b"tbl"), _) if stack.len() == 1 => {
                             if counts.len() >= MAX_ROWS {
                                 return Err(limit(
                                     crate::error::CodecLimitKind::TableRows,
@@ -384,7 +410,7 @@ impl<'a> Table<'a> {
                             }
                             counts.push(0);
                         },
-                        (Some(b"tc"), Some(b"tr"), Some(b"tbl")) => {
+                        (Some(b"tc"), Some(b"tr"), Some(b"tbl")) if stack.len() == 2 => {
                             if let Some(count) = counts.last_mut() {
                                 *count += 1;
                             }
@@ -1701,15 +1727,6 @@ fn scan_with_scope(
     scope: Option<NamespaceResolver>,
     allow_fragment_fallback: bool,
 ) -> Result<Vec<Span>> {
-    enum ScanEvent {
-        Start { local: Vec<u8>, matched: bool },
-        Empty { matched: bool },
-        End { local: Vec<u8> },
-        Other,
-        Forbidden,
-        Eof,
-    }
-
     if xml.len() > MAX_XML_BYTES {
         return Err(limit(
             crate::error::CodecLimitKind::XmlBytes,
@@ -1722,7 +1739,14 @@ fn scan_with_scope(
         *reader.resolver_mut() = scope;
     }
     let origin = ReaderOrigin::of(xml);
-    let mut stack: Vec<(usize, Vec<u8>, bool)> = Vec::new();
+    let wanted = match target {
+        b"tbl" => GridNode::Table,
+        b"tblPr" => GridNode::Properties,
+        b"tr" => GridNode::Row,
+        b"tc" => GridNode::Cell,
+        _ => return Err(invalid("unknown table element")),
+    };
+    let mut stack: Vec<(usize, GridNode)> = Vec::new();
     let mut fragment_prefix: Option<Option<Vec<u8>>> = None;
     let mut spans = Vec::new();
     let mut nodes = 0usize;
@@ -1731,54 +1755,10 @@ fn scan_with_scope(
         let start = origin
             .offset(reader.buffer_position())
             .ok_or_else(|| invalid("table XML offset exceeds usize"))?;
-        let event = {
-            let (namespace, event) = reader
-                .read_resolved_event()
-                .map_err(|error| Error::Xml(error.to_string()))?;
-            match event {
-                Event::Start(element) => {
-                    if fragment_prefix.is_none() && !matches!(namespace, ResolveResult::Bound(_)) {
-                        fragment_prefix =
-                            Some(element.name().prefix().map(|p| p.into_inner().to_vec()));
-                    }
-                    let matched = is_drawingml(
-                        &namespace,
-                        element.name(),
-                        target,
-                        &fragment_prefix,
-                        allow_fragment_fallback,
-                    );
-                    ScanEvent::Start {
-                        local: element.local_name().as_ref().to_vec(),
-                        matched,
-                    }
-                },
-                Event::Empty(element) => {
-                    if fragment_prefix.is_none() && !matches!(namespace, ResolveResult::Bound(_)) {
-                        fragment_prefix =
-                            Some(element.name().prefix().map(|p| p.into_inner().to_vec()));
-                    }
-                    ScanEvent::Empty {
-                        matched: is_drawingml(
-                            &namespace,
-                            element.name(),
-                            target,
-                            &fragment_prefix,
-                            allow_fragment_fallback,
-                        ),
-                    }
-                },
-                Event::End(element) => ScanEvent::End {
-                    local: element.local_name().as_ref().to_vec(),
-                },
-                Event::DocType(_) | Event::PI(_) => ScanEvent::Forbidden,
-                Event::Eof => ScanEvent::Eof,
-                _ => ScanEvent::Other,
-            }
-        };
-        let end = origin
-            .offset(reader.buffer_position())
-            .ok_or_else(|| invalid("table XML offset exceeds usize"))?;
+        let (namespace, event) = reader
+            .read_resolved_event()
+            .map_err(|error| Error::Xml(error.to_string()))?;
+        let empty = matches!(event, Event::Empty(_));
         nodes = nodes
             .checked_add(1)
             .ok_or_else(|| invalid("table XML node count overflow"))?;
@@ -1791,39 +1771,55 @@ fn scan_with_scope(
         }
 
         match event {
-            ScanEvent::Start { local, matched } => {
-                let depth = stack
-                    .len()
-                    .checked_add(1)
-                    .ok_or_else(|| invalid("table XML depth overflow"))?;
-                if depth > MAX_DEPTH {
-                    return Err(limit(
-                        crate::error::CodecLimitKind::XmlDepth,
-                        depth,
-                        MAX_DEPTH,
-                    ));
+            Event::Start(tag) | Event::Empty(tag) => {
+                if stack.is_empty() && !matches!(namespace, ResolveResult::Bound(_)) {
+                    fragment_prefix = Some(tag.name().prefix().map(|p| p.into_inner().to_vec()));
                 }
-                stack.push((start, local, matched));
-            },
-            ScanEvent::Empty { matched } => {
-                if matched {
-                    spans.push(Span { start, end });
+                let local = tag.local_name();
+                let dml = is_drawingml(
+                    &namespace,
+                    tag.name(),
+                    local.as_ref(),
+                    &fragment_prefix,
+                    allow_fragment_fallback,
+                );
+                let kind = GridNode::child(stack.last().map(|s| s.1), local.as_ref(), dml, true);
+                if empty {
+                    if kind == wanted {
+                        spans.push(Span {
+                            start,
+                            end: origin
+                                .offset(reader.buffer_position())
+                                .ok_or_else(|| invalid("table offset overflow"))?,
+                        });
+                    }
+                } else {
+                    if stack.len() >= MAX_DEPTH {
+                        return Err(limit(
+                            crate::error::CodecLimitKind::XmlDepth,
+                            stack.len() + 1,
+                            MAX_DEPTH,
+                        ));
+                    }
+                    stack.push((start, kind));
                 }
             },
-            ScanEvent::End { local: closing } => {
-                let Some((open, local, matched)) = stack.pop() else {
+            Event::End(_) => {
+                let Some((start, kind)) = stack.pop() else {
                     return Err(invalid("table XML has an unexpected closing element"));
                 };
-                if local.as_slice() != closing.as_slice() {
-                    return Err(invalid("table XML closing element does not match"));
-                }
-                if matched {
-                    spans.push(Span { start: open, end });
+                if kind == wanted {
+                    spans.push(Span {
+                        start,
+                        end: origin
+                            .offset(reader.buffer_position())
+                            .ok_or_else(|| invalid("table offset overflow"))?,
+                    });
                 }
             },
-            ScanEvent::Forbidden => return Err(invalid("table XML contains forbidden markup")),
-            ScanEvent::Eof => break,
-            ScanEvent::Other => {},
+            Event::DocType(_) => return Err(invalid("table XML contains forbidden markup")),
+            Event::Eof => break,
+            _ => {},
         }
     }
     if !stack.is_empty() {
