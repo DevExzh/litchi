@@ -379,19 +379,32 @@ pub enum HighlightColor {
 }
 
 impl UnderlineStyle {
-    pub(crate) const fn wire_code(self) -> u8 {
-        match self {
-            Self::None => 0,
-            Self::Single => 1,
-            Self::WordsOnly => 2,
-            Self::Double => 3,
-            Self::Dotted => 4,
-            Self::Thick => 6,
-            Self::Dashed => 7,
-            Self::DashDot => 9,
-            Self::DashDotDot => 10,
-            Self::Wavy => 11,
-        }
+    /// KUL values for underline patterns represented by the public model.
+    pub(crate) const KUL: [(Self, u8); 10] = [
+        (Self::None, 0),
+        (Self::Single, 1),
+        (Self::WordsOnly, 2),
+        (Self::Double, 3),
+        (Self::Dotted, 4),
+        (Self::Thick, 6),
+        (Self::Dashed, 7),
+        (Self::DashDot, 9),
+        (Self::DashDotDot, 10),
+        (Self::Wavy, 11),
+    ];
+
+    pub(crate) fn from_wire(code: u8) -> Self {
+        Self::KUL
+            .iter()
+            .find_map(|&(style, value)| (value == code).then_some(style))
+            .unwrap_or(if code == 5 { Self::Thick } else { Self::Single })
+    }
+
+    pub(crate) fn wire_code(self) -> u8 {
+        Self::KUL
+            .iter()
+            .find_map(|&(style, code)| (style == self).then_some(code))
+            .expect("every modeled underline style has a KUL value")
     }
 }
 
