@@ -838,3 +838,21 @@ fn appending_text_keeps_other_sheets_dangling_references_empty() {
             ))
     );
 }
+
+#[test]
+fn blank_shared_cells_do_not_contribute_to_published_counts() {
+    let xml = format!(
+        r#"<worksheet xmlns="{MAIN}"><sheetData><row r="1"><c r="A1" t="s"/><c r="B1" t="s"></c><c r="C1" t="s"><v>0</v></c><c r="D1"><v>3</v></c></row></sheetData></worksheet>"#
+    );
+    let source = with_shared_table(&xml);
+    let mut edit = source.edit().unwrap();
+    edit.sheet(0usize)
+        .unwrap()
+        .unwrap()
+        .set("D1", "New")
+        .unwrap();
+    let result = edit.commit().unwrap().into_package();
+    let uri = PackURI::new("/xl/sharedStrings.xml").unwrap();
+    let table = std::str::from_utf8(result.inner.package.get_part(&uri).unwrap().blob()).unwrap();
+    assert!(table.contains("count='2'"), "{table}");
+}

@@ -110,8 +110,14 @@ impl<'a> SharedStrings<'a> {
 
     pub(super) fn worksheet(&mut self, before: Option<&[u8]>, after: Option<&[u8]>) -> Result<()> {
         if self.base.inner.shared_strings_uri.is_some() {
-            let count = |xml: Option<&[u8]>| xml.map_or(Ok(0), raw::strings::edit::references);
-            self.adjust(count(before)?, count(after)?)?;
+            let old_len = self.base.inner.shared_strings()?.map_or(0, <[Text]>::len);
+            let new_len = self.values.as_ref().map_or(old_len, Vec::len);
+            let count = |xml: Option<&[u8]>, len| {
+                xml.map_or(Ok(0), |xml| {
+                    raw::strings::edit::scan_references(xml, len).map(|refs| refs.count)
+                })
+            };
+            self.adjust(count(before, old_len)?, count(after, new_len)?)?;
         }
         Ok(())
     }

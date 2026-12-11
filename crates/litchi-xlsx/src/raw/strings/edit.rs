@@ -89,10 +89,6 @@ impl References {
     }
 }
 
-pub(crate) fn references(xml: &[u8]) -> Result<usize> {
-    Ok(scan_references(xml, usize::MAX)?.count)
-}
-
 pub(crate) fn scan_references(xml: &[u8], table_len: usize) -> Result<References> {
     let semantic = litchi_ooxml_common::mce::process_markup_compatibility(
         xml,
@@ -135,9 +131,6 @@ pub(crate) fn scan_references(xml: &[u8], table_len: usize) -> Result<References
                         .as_deref()
                             == Some("s");
                     if shared {
-                        if depth == 3 {
-                            result.count += 1;
-                        }
                         if depth == 4 {
                             value.clear();
                         }
@@ -168,7 +161,9 @@ pub(crate) fn scan_references(xml: &[u8], table_len: usize) -> Result<References
                         .trim()
                         .parse::<usize>()
                         .map_err(|_| invalid("invalid shared-string reference index"))?;
-                    if index >= table_len {
+                    if index < table_len {
+                        result.count += 1;
+                    } else {
                         result.first_missing =
                             Some(result.first_missing.map_or(index, |old| old.min(index)));
                     }
@@ -495,5 +490,14 @@ mod tests {
                 .get(&values[0]),
             Some(&1)
         );
+    }
+    #[test]
+    fn reference_census_counts_resolved_values_in_the_grid() {
+        let xml = format!(
+            r#"<x:worksheet xmlns:x="{NS}" xmlns:y="urn:other"><x:sheetData><x:row r="1"><x:c r="A1" t="s"/><x:c r="B1" t="s"><x:v/></x:c><x:c r="C1" t="s"><x:v> <![CDATA[+]]>&#49; </x:v></x:c><x:c r="D1" t="s"><x:v>2</x:v></x:c><x:c r="E1" t="s"><y:v>0</y:v></x:c></x:row></x:sheetData><x:extLst><x:c t="s"><x:v>0</x:v></x:c></x:extLst></x:worksheet>"#
+        );
+        let census = scan_references(xml.as_bytes(), 2).unwrap();
+        assert_eq!(census.count, 1);
+        assert_eq!(census.first_missing, Some(2));
     }
 }
