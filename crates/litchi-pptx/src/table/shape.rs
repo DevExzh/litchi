@@ -122,9 +122,20 @@ impl<'a> Table<'a> {
             .into_iter()
             .next()
             .ok_or_else(|| Error::PartNotFound("DrawingML table not found".into()))?;
-        let context = context
-            .map(|context| context.child(span.start))
-            .transpose()?;
+        let context = match context {
+            Some(context) => Some(context.child(span.start)?),
+            None if span.start > 0 => {
+                let context = NamespaceContext {
+                    owner: xml,
+                    offset: span.start,
+                };
+                let mut reader = NsReader::from_reader(span.get(xml)?);
+                *reader.resolver_mut() = context.resolver()?;
+                let (namespace, _) = reader.read_resolved_event()?;
+                matches!(namespace, ResolveResult::Bound(_)).then_some(context)
+            },
+            None => None,
+        };
         Ok(Self { xml, span, context })
     }
 
@@ -2368,8 +2379,8 @@ mod tests {
                 CellTextIndex::from_cells(table).unwrap()
             );
         }
-        // A fragment without its owner's scope.
-        let owner = frame(&format!("<a:tr>{cell}</a:tr>"));
+        // A fragment cut away from its namespace declarations.
+        let owner = format!("<a:tbl><a:tr>{cell}</a:tr></a:tbl>");
         let table = Table::from_graphic_frame(owner.as_bytes()).unwrap();
         assert_eq!(table.scan_cell_text_index().unwrap(), None);
         assert_eq!(
@@ -2384,4 +2395,17 @@ mod tests {
         let table = Table::from_xml(xml).unwrap();
         assert_eq!(table.row_count().unwrap(), 1);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn embedded_table_layout_inherits_multiple_drawing_prefixes() {
+    let xml = br#"<p:graphicFrame xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:q="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphic><q:graphicData><a:tbl><q:tblGrid><q:gridCol w="24"/></q:tblGrid><q:tr h="12"><q:tc/></q:tr></a:tbl></q:graphicData></a:graphic></p:graphicFrame>"#;
+    let table = Table::from_graphic_frame(xml).unwrap();
+    let layout = table.layout().unwrap();
+    assert_eq!(layout.widths, table.grid_columns().unwrap());
+    assert_eq!(
+        (layout.rows, layout.first_row_cells, layout.uniform_height),
+        (1, 1, Some(12))
+    );
 }
