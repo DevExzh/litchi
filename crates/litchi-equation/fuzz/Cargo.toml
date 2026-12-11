@@ -9,9 +9,16 @@ license = "Apache-2.0"
 [package.metadata]
 cargo-fuzz = true
 
+[[bin]]
+name = "equation_object"
+path = "fuzz_targets/equation_object.rs"
+test = false
+doc = false
+bench = false
+
 [dependencies]
 libfuzzer-sys = "0.4.13"
-litchi-equation = { path = ".." }
+litchi-equation = { path = "..", features = ["ole"] }
 
 [[bin]]
 name = "convert_equation"

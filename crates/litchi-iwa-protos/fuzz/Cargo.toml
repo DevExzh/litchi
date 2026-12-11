@@ -9,6 +9,13 @@ license = "Apache-2.0"
 [package.metadata]
 cargo-fuzz = true
 
+[[bin]]
+name = "numbers_table_model"
+path = "fuzz_targets/numbers_table_model.rs"
+test = false
+doc = false
+bench = false
+
 [dependencies]
 libfuzzer-sys = "0.4.13"
 litchi-iwa-protos = { path = ".." }

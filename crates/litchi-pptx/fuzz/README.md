@@ -1,7 +1,9 @@
 # litchi-pptx fuzz targets
 
-`parse_pptx` exercises PresentationML package parsing.
+| Target | Purpose |
+| --- | --- |
+| `parse_pptx` | Read slides in a PowerPoint package. |
 
 ```sh
-cargo +nightly fuzz run parse_pptx
+cargo +nightly fuzz run <target>
 ```

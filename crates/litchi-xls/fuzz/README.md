@@ -1,7 +1,9 @@
 # litchi-xls fuzz targets
 
-`parse_xls` exercises BIFF workbook parsing.
+| Target | Purpose |
+| --- | --- |
+| `parse_xls` | Read sheets in a legacy Excel workbook. |
 
 ```sh
-cargo +nightly fuzz run parse_xls
+cargo +nightly fuzz run <target>
 ```

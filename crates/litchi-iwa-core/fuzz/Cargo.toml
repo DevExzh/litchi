@@ -1,0 +1,28 @@
+[package]
+name = "litchi-iwa-core-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[[bin]]
+name = "archive_object_identity_remap"
+path = "fuzz_targets/archive_object_identity_remap.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "snappy_stream"
+path = "fuzz_targets/snappy_stream.rs"
+test = false
+doc = false
+bench = false
+
+[dependencies]
+libfuzzer-sys = "0.4.13"
+litchi-iwa-core = { path = ".." }

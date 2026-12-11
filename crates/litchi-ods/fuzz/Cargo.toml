@@ -1,0 +1,21 @@
+[package]
+name = "litchi-ods-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[[bin]]
+name = "ods_sheets"
+path = "fuzz_targets/ods_sheets.rs"
+test = false
+doc = false
+bench = false
+
+[dependencies]
+libfuzzer-sys = "0.4.13"
+litchi-ods = { path = ".." }
