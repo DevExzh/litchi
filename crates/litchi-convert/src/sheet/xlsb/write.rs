@@ -13,7 +13,7 @@ use litchi_xlsb::package::styles::{
 };
 use litchi_xlsb::package::styles_table::{Fill as XlsbFill, Font as XlsbFont};
 use litchi_xlsb::styles::{self, CellFormat};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::error::{Error, Result};
 use crate::report::{Category, Location, Reason, Recorder};
@@ -290,24 +290,74 @@ fn cell_value(workbook: &Workbook, value: &Value) -> CellValue {
     }
 }
 
-/// A BrtName can declare a sheet-local name, but the cell formula compiler
-/// emits an unqualified PtgName for it. Readers can then bind the operand to
-/// the wrong scope or evaluate it to #NAME?.
-fn uses_local_name(expr: &crate::sheet::formula::Expr, local_names: &HashSet<String>) -> bool {
-    use crate::sheet::formula::{Expr, Function, SheetScope};
-    let mut local = false;
-    expr.walk(&mut |node| {
-        if let Expr::Name(name) | Expr::Call(Function::Custom(name), _) = node {
-            local |= match &name.scope {
-                SheetScope::Local => {
-                    !local_names.is_empty() && local_names.contains(&name.name.to_lowercase())
-                },
-                SheetScope::Sheet(_) => true,
-                _ => false,
-            };
+/// The XLSB compiler cannot bind a sheet-local name operand. Track the
+/// definitions that depend on one, including aliases and cycles, by ordinal.
+#[derive(Default)]
+struct NameBindings {
+    global: HashMap<String, usize>,
+    local: HashMap<u32, HashMap<String, usize>>,
+    unavailable: HashSet<usize>,
+}
+
+impl NameBindings {
+    fn insert(&mut self, index: usize, name: &str, sheet: Option<u32>) {
+        if let Some(sheet) = sheet {
+            self.local
+                .entry(sheet)
+                .or_default()
+                .insert(name.to_lowercase(), index);
+            self.unavailable.insert(index);
+        } else {
+            self.global.insert(name.to_lowercase(), index);
         }
-    });
-    local
+    }
+
+    /// Visit the definitions reachable in one expression. Explicitly scoped
+    /// operands cannot be compiled even if their definitions are missing.
+    fn references(
+        &self,
+        expr: &crate::sheet::formula::Expr,
+        sheet: Option<u32>,
+        mut visit: impl FnMut(usize),
+    ) -> bool {
+        use crate::sheet::formula::{Expr, Function, SheetScope};
+        let mut qualified = false;
+        expr.walk(&mut |node| {
+            if let Expr::Name(name) | Expr::Call(Function::Custom(name), _) = node {
+                match &name.scope {
+                    SheetScope::Local => {
+                        let key = name.name.to_lowercase();
+                        if let Some(index) = sheet
+                            .and_then(|s| self.local.get(&s))
+                            .and_then(|locals| locals.get(&key))
+                            .or_else(|| self.global.get(&key))
+                        {
+                            visit(*index);
+                        }
+                    },
+                    SheetScope::Sheet(_) => qualified = true,
+                    _ => {},
+                }
+            }
+        });
+        qualified
+    }
+
+    fn propagate(&mut self, dependents: &[Vec<usize>]) {
+        let mut pending: Vec<_> = self.unavailable.iter().copied().collect();
+        while let Some(index) = pending.pop() {
+            for &dependent in &dependents[index] {
+                if self.unavailable.insert(dependent) {
+                    pending.push(dependent);
+                }
+            }
+        }
+    }
+
+    fn cannot_bind(&self, expr: &crate::sheet::formula::Expr, sheet: u32) -> bool {
+        let mut lost = false;
+        self.references(expr, Some(sheet), |i| lost |= self.unavailable.contains(&i)) || lost
+    }
 }
 
 /// Writes `workbook` as an XLSB package.
@@ -337,10 +387,18 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
         };
         definitions.push((index, display, sheet, formula, name.hidden));
     }
-    for (_, display, sheet, _, _) in &definitions {
+    let mut bindings = NameBindings::default();
+    let mut dependents = vec![Vec::new(); workbook.names.len()];
+    for (index, display, sheet, _, _) in &definitions {
+        bindings.insert(*index, display, *sheet);
         context.add_defined_name(display.clone(), *sheet);
     }
     for (index, display, sheet, formula, hidden) in &definitions {
+        if bindings.references(formula, *sheet, |dependency| {
+            dependents[dependency].push(*index)
+        }) {
+            bindings.unavailable.insert(*index);
+        }
         let tokens = match context.compile(&xlsb_text(formula), sheet.unwrap_or(0)) {
             Ok(parsed) if parsed.rgcb.is_empty() => parsed.rgce,
             _ => {
@@ -349,6 +407,7 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
                     Location::DefinedName { index: *index },
                     Reason::FormulaNotTranslatable,
                 )?;
+                bindings.unavailable.insert(*index);
                 vec![0x1C, 0x17]
             },
         };
@@ -363,6 +422,7 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
             builder.add_named_range(definition);
         }
     }
+    bindings.propagate(&dependents);
     let mut styled: Vec<Vec<(u32, u32, u32)>> = Vec::new();
     for (sheet_index, sheet) in workbook.sheets.iter().enumerate() {
         if sheet.kind != crate::sheet::model::SheetKind::Worksheet {
@@ -375,11 +435,6 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
         let mut target = Worksheet::new(sheet.name.clone());
         let mut cells_styled = Vec::new();
         let current = u32::try_from(sheet_index).unwrap_or(0);
-        let local_names = definitions
-            .iter()
-            .filter(|(_, _, scope, _, _)| *scope == Some(current))
-            .map(|(_, display, _, _, _)| display.to_lowercase())
-            .collect();
         for cell in &sheet.cells {
             let location = Location::Cell {
                 sheet: sheet_index,
@@ -389,7 +444,7 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
             let plain = cell_value(workbook, &cell.value);
             if let Some(formula) = &cell.formula {
                 let text = xlsb_text(&formula.expr);
-                if uses_local_name(&formula.expr, &local_names) {
+                if bindings.cannot_bind(&formula.expr, current) {
                     if matches!(cell.value, Value::Blank) {
                         recorder.dropped(
                             Category::Formulas,
@@ -678,8 +733,7 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
             continue;
         };
         let mut lossy_reported = false;
-        let mut cache: std::collections::HashMap<u32, (Format, bool)> =
-            std::collections::HashMap::new();
+        let mut cache: HashMap<u32, (Format, bool)> = HashMap::new();
         for (row, column, xf) in cells {
             let (cell_format, lossy) = cache.entry(*xf).or_insert_with(|| {
                 workbook

@@ -1014,3 +1014,30 @@ fn xls_unresolved_validation_threshold_drops_the_rule_and_strictly_refuses() {
         Err(Error::LossRefused {finding}) if *finding==expected)
     );
 }
+
+#[test]
+fn xlsb_reports_cell_depending_on_sheet_local_name_through_alias() {
+    let input = include_bytes!("../../../test-data/biff8/local-name-alias.xls");
+    let expected = litchi_convert::Finding::degraded(
+        Category::Formulas,
+        litchi_convert::Location::Cell {
+            sheet: 0,
+            row: 0,
+            column: 0,
+        },
+        Reason::CachedValueOnly,
+    );
+    let converted = convert(input, FileFormat::Xlsb, &Options::new()).unwrap();
+    assert!(converted.report.findings().contains(&expected));
+    let output = book(&converted.output, FileFormat::Xlsb);
+    assert_eq!(output.sheets[0].cells[&(0, 0)].value, "7");
+    assert_eq!(output.sheets[0].cells[&(0, 0)].formula, None);
+    assert!(matches!(
+        convert(
+            input,
+            FileFormat::Xlsb,
+            &Options::new().on_loss(OnLoss::Fail)
+        ),
+        Err(Error::LossRefused { .. })
+    ));
+}
