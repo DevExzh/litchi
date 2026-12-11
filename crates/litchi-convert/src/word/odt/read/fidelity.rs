@@ -119,7 +119,9 @@ pub(super) fn attributes(n: Element<'_>, rec: &mut Recorder<'_>) -> Result<()> {
                 | "reference-mark-start"
                 | "reference-mark-end",
             ) => key == (TEXTNS, "name"),
-            (TEXTNS, "bookmark-ref" | "reference-ref") => key == (TEXTNS, "ref-name"),
+            (TEXTNS, "bookmark-ref" | "reference-ref") => {
+                matches!(key, (TEXTNS, "ref-name" | "reference-format"))
+            },
             (TEXTNS, "list-item") => key == (TEXTNS, "start-value"),
             (TEXTNS, "list-style") => key == (STYLENS, "name"),
             (TEXTNS, "list") => matches!(

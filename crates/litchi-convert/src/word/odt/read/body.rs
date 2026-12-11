@@ -358,9 +358,23 @@ impl<'a> Reader<'a, '_, '_> {
                                     None => format!("HYPERLINK {}", quoted(url)),
                                 })
                         },
-                        "bookmark-ref" | "reference-ref" => n
-                            .attribute((TEXTNS, "ref-name"))
-                            .map(|v| format!("REF {}", quoted(v))),
+                        "bookmark-ref" | "reference-ref" => {
+                            n.attribute((TEXTNS, "ref-name")).and_then(|v| {
+                                let (field, switch) = match n
+                                    .attribute((TEXTNS, "reference-format"))
+                                    .unwrap_or("page")
+                                {
+                                    "page" => ("PAGEREF", ""),
+                                    "text" => ("REF", ""),
+                                    "direction" => ("REF", r" \p"),
+                                    "number" => ("REF", r" \r"),
+                                    "number-no-superior" => ("REF", r" \n"),
+                                    "number-all-superior" => ("REF", r" \w"),
+                                    _ => return None,
+                                };
+                                Some(format!("{field} {}{switch}", quoted(v)))
+                            })
+                        },
                         "sequence" => n
                             .attribute((TEXTNS, "name"))
                             .map(|v| format!("SEQ {}", quoted(v))),

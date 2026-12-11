@@ -676,3 +676,46 @@ fn unrepresentable_paragraph_measures_are_reported() {
         Some(compose::LineSpacing::Auto(361))
     );
 }
+
+#[test]
+fn bookmark_references_preserve_refresh_semantics() {
+    for name in ["bookmark-ref", "reference-ref"] {
+        for (attr, instruction) in [
+            ("", "PAGEREF"),
+            ("page", "PAGEREF"),
+            ("text", "REF"),
+            ("direction", "REF"),
+        ] {
+            let attribute = if attr.is_empty() {
+                String::new()
+            } else {
+                format!(r#" t:reference-format="{attr}""#)
+            };
+            let xml = format!(
+                r#"{PREFIX}<o:body><o:text><t:p><t:bookmark t:name="Item"/><t:{name} t:ref-name="Item"{attribute}>1</t:{name}></t:p></o:text></o:body></o:document>"#
+            );
+            let converted = convert(
+                xml.as_bytes(),
+                F::Docx,
+                &Options::new().on_loss(OnLoss::Fail),
+            )
+            .unwrap();
+            let Block::Paragraph(p) = &reopen(&converted.output).body[0] else {
+                panic!()
+            };
+            assert!(p.inlines.iter().any(|v| matches!(v, Inline::FieldCode{code,..} if code.starts_with(instruction) && code.contains("Item") && (attr!="direction" || code.contains(r"\p")))));
+        }
+    }
+    let xml = format!(
+        r#"{PREFIX}<o:body><o:text><t:p><t:reference-ref t:ref-name="Item" t:reference-format="chapter">3</t:reference-ref></t:p></o:text></o:body></o:document>"#
+    );
+    let converted = convert(xml.as_bytes(), F::Docx, &Options::new()).unwrap();
+    assert!(
+        converted
+            .report
+            .findings_in(Category::Fields)
+            .next()
+            .is_some()
+    );
+    assert_eq!(texts(&reopen(&converted.output).body), ["3"]);
+}
