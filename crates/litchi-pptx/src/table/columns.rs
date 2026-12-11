@@ -117,6 +117,7 @@ impl CellInfo {
 struct Dimension {
     span: Range<usize>,
     value: Option<i64>,
+    physical: bool,
 }
 impl Dimension {
     fn read(
@@ -137,12 +138,31 @@ impl Dimension {
             attribute_value(raw, name).ok_or_else(|| invalid("missing coordinate value span"))?;
         Ok(Some(Self {
             span: start + relative.start..start + relative.end,
+            physical: decoded
+                .trim_end()
+                .ends_with(|c: char| c.is_ascii_alphabetic()),
             value,
         }))
     }
     fn emu(&self) -> Result<i64> {
         self.value
             .ok_or_else(|| invalid("invalid nonnegative DrawingML table dimension"))
+    }
+
+    fn assign(
+        &self,
+        value: i64,
+        edits: &mut Vec<(Range<usize>, Vec<u8>)>,
+        measures: &mut Vec<(Range<usize>, i64)>,
+    ) -> Result<()> {
+        if self.emu()? != value {
+            edits.push((self.span.clone(), value.to_string().into_bytes()));
+        } else if self.physical {
+            // Office renderers do not consistently interpret physical units in a
+            // rewritten grid. Normalize assigned measures only if the grid changes.
+            measures.push((self.span.clone(), value));
+        }
+        Ok(())
     }
 }
 
@@ -651,6 +671,7 @@ pub(crate) fn change(
     };
     // (range, replacement) edits, applied in ascending order.
     let mut edits: Vec<(Range<usize>, Vec<u8>)> = Vec::new();
+    let mut measures = Vec::new();
     let mut next_widths = widths.clone();
     // The row heights after the edit, when rows change.
     let mut next_heights: Option<Vec<i64>> = None;
@@ -677,17 +698,11 @@ pub(crate) fn change(
                     "the table frame has no local width to update",
                 ));
             }
-            if requested == widths {
-                return Ok(None);
-            }
-            for ((column, current), width) in grid.columns.iter().zip(&widths).zip(requested) {
-                if current != width {
-                    let range = column
-                        .1
-                        .as_ref()
-                        .ok_or_else(|| invalid("a grid column has no width"))?;
-                    edits.push((range.span.clone(), width.to_string().into_bytes()));
-                }
+            for ((_, column), &width) in grid.columns.iter().zip(requested) {
+                let dimension = column
+                    .as_ref()
+                    .ok_or_else(|| invalid("a grid column has no width"))?;
+                dimension.assign(width, &mut edits, &mut measures)?;
             }
             next_widths.copy_from_slice(requested);
         },
@@ -698,10 +713,7 @@ pub(crate) fn change(
             let Some((_, Some(range))) = grid.columns.get(column) else {
                 return Err(invalid("the column position is past the last column"));
             };
-            if widths[column] == width {
-                return Ok(None);
-            }
-            edits.push((range.span.clone(), width.to_string().into_bytes()));
+            range.assign(width, &mut edits, &mut measures)?;
             next_widths[column] = width;
         },
         Change::Insert {
@@ -931,13 +943,8 @@ pub(crate) fn change(
             let mut heights = row_heights(&grid)?;
             for row in rows {
                 let target = &grid.rows[row];
-                if heights[row] == height && target.height.is_some() {
-                    continue;
-                }
                 match &target.height {
-                    Some(range) => {
-                        edits.push((range.span.clone(), height.to_string().into_bytes()))
-                    },
+                    Some(range) => range.assign(height, &mut edits, &mut measures)?,
                     None => {
                         let tag_end = target.tag.end - 1;
                         let at = if xml[..tag_end].ends_with(b"/") {
@@ -949,9 +956,6 @@ pub(crate) fn change(
                     },
                 }
                 heights[row] = height;
-            }
-            if edits.is_empty() {
-                return Ok(None);
             }
             next_heights = Some(heights);
         },
@@ -1028,10 +1032,7 @@ pub(crate) fn change(
                 .ok()
                 .filter(|total| *total <= MAX_COLUMN_WIDTH)
                 .ok_or_else(|| invalid("the table height is out of range"))?;
-            let current = extent.emu()?;
-            if current != total {
-                edits.push((extent.span.clone(), total.to_string().into_bytes()));
-            }
+            extent.assign(total, &mut edits, &mut measures)?;
         }
     } else if let Some(extent) = &grid.extent {
         let total: i128 = next_widths.iter().map(|width| i128::from(*width)).sum();
@@ -1039,11 +1040,16 @@ pub(crate) fn change(
             .ok()
             .filter(|total| *total <= MAX_COLUMN_WIDTH)
             .ok_or_else(|| invalid("the table width is out of range"))?;
-        let current = extent.emu()?;
-        if current != total {
-            edits.push((extent.span.clone(), total.to_string().into_bytes()));
-        }
+        extent.assign(total, &mut edits, &mut measures)?;
     }
+    if edits.is_empty() {
+        return Ok(None);
+    }
+    edits.extend(
+        measures
+            .into_iter()
+            .map(|(range, value)| (range, value.to_string().into_bytes())),
+    );
     edits.sort_by_key(|(range, _)| (range.start, range.end));
     if edits.windows(2).any(|pair| pair[0].0.end > pair[1].0.start) {
         return Err(invalid("table edits overlap"));
@@ -1098,12 +1104,45 @@ mod tests {
         assert_eq!(table.grid_columns().unwrap(), [914_400, 914_400]);
         assert_eq!(table.rows().unwrap()[0].height().unwrap(), Some(609_600));
         let wide = apply(&xml, Change::Widths(&[360_000, 914_400])).unwrap();
-        assert!(wide.contains(r#"w="1in""#));
+        assert!(wide.contains(r#"w="914400""#));
+        let one = apply(
+            &xml,
+            Change::Width {
+                column: 0,
+                width: 360_000,
+            },
+        )
+        .unwrap();
+        assert!(one.contains(r#"w="1in""#));
+        let correct = xml.replace(r#"cx="200""#, r#"cx="1828800""#);
+        assert!(
+            change(
+                correct.as_bytes(),
+                0..correct.len(),
+                Change::Widths(&[914400, 914400])
+            )
+            .unwrap()
+            .is_none()
+        );
         assert!(wide.contains(r#"cx="1274400""#));
         assert!(
             apply(&wide, Change::UniformRowHeight(381_000))
                 .unwrap()
                 .contains(r#"cy="381000""#)
+        );
+    }
+
+    #[test]
+    fn reapplying_grid_dimensions_synchronizes_stale_frame_extents() {
+        let stale = FRAME.replace(r#"cx="200" cy="50""#, r#"cx="888" cy="999""#);
+        let wide = apply(&stale, Change::Widths(&[100, 100])).unwrap();
+        assert!(wide.contains(r#"cx="200" cy="999""#));
+        let tall = apply(&wide, Change::UniformRowHeight(50)).unwrap();
+        assert_eq!(tall, FRAME);
+        assert!(
+            change(tall.as_bytes(), 0..tall.len(), Change::UniformRowHeight(50))
+                .unwrap()
+                .is_none()
         );
     }
 
