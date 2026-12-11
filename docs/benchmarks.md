@@ -34,7 +34,7 @@ cargo bench -p litchi-bench --bench matched_xlsx -- \
 
 Measure whole-workbook XLSB reads in separate processes. Generate an input
 with 10000, 100000 or 1000000 cells, or use a tracked workbook such as
-`test-data/ooxml/xlsb/Simple.xlsb`. The check compares worksheet names,
+`test-data/ooxml/xlsb/sample.xlsb`. The check compares worksheet names,
 absolute coordinates and typed nonblank values, including stored formula
 results and raw date serials.
 
