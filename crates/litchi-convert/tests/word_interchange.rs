@@ -283,30 +283,34 @@ fn strict_conversion_refuses_each_new_pair_before_publication() {
 
 #[test]
 fn tables_and_explicit_spaces_use_bounded_expansion() {
+    let assert_odt_limit = |xml: &str, target| {
+        let result = convert(xml.as_bytes(), target, &Options::new());
+        assert!(
+            matches!(
+                result,
+                Err(Error::Read {
+                    format: F::Odt,
+                    source: litchi_convert::LeafError::Odf(litchi_odf_common::Error::Limit { .. }),
+                })
+            ),
+            "{result:?}"
+        );
+    };
     let xml = format!(
         r#"{PREFIX}<o:body><o:text><t:p>a<t:s t:c="1000000000"/>b</t:p></o:text></o:body></o:document>"#
     );
-    assert!(matches!(
-        convert(xml.as_bytes(), F::Docx, &Options::new()),
-        Err(Error::Read { .. })
-    ));
+    assert_odt_limit(&xml, F::Docx);
     // Each run of spaces is within the text bound; together they are not.
     let spaces = format!(
         r#"{PREFIX}<o:body><o:text><t:p>{}</t:p></o:text></o:body></o:document>"#,
         r#"a<t:s t:c="1048576"/>"#.repeat(17)
     );
-    assert!(matches!(
-        convert(spaces.as_bytes(), F::Rtf, &Options::new()),
-        Err(Error::Read { .. })
-    ));
+    assert_odt_limit(&spaces, F::Rtf);
     // Repeated rows of empty cells are charged with the paragraph each cell holds.
     let rows = format!(
         r#"{PREFIX}<o:body><o:text><c:table><c:table-row c:number-rows-repeated="1048576"><c:table-cell c:number-columns-repeated="1000"/></c:table-row></c:table></o:text></o:body></o:document>"#
     );
-    assert!(matches!(
-        convert(rows.as_bytes(), F::Docx, &Options::new()),
-        Err(Error::Read { .. })
-    ));
+    assert_odt_limit(&rows, F::Docx);
     let docx = convert_as(&source(), F::Docx);
     assert!(matches!(
         convert(
