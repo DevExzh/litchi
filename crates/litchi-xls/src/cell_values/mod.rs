@@ -444,6 +444,26 @@ struct SheetData {
     workbook_index: usize,
     entries: Arc<Vec<Entry>>,
     cell_index: Arc<CellIndex>,
+    default_styles: Arc<DefaultStyles>,
+}
+
+/// Explicit row and column XFs for coordinates without a cell record.
+#[derive(Debug, Default)]
+struct DefaultStyles {
+    rows: BTreeMap<u16, StyleIndex>,
+    columns: Vec<(u16, u16, StyleIndex)>,
+}
+
+impl DefaultStyles {
+    fn at(&self, reference: Reference) -> Option<StyleIndex> {
+        self.rows.get(&reference.row()).copied().or_else(|| {
+            let column = u16::from(reference.column());
+            self.columns
+                .iter()
+                .find(|(first, last, _)| (*first..=*last).contains(&column))
+                .map(|entry| entry.2)
+        })
+    }
 }
 
 /// Immutable coordinate index for one worksheet's source-order cell inventory.
@@ -3406,7 +3426,7 @@ impl Edit {
     /// The cell's effective XF is rewritten with the requested fields; an
     /// identical effective XF is reused, otherwise one XF resource is
     /// authored in this edit. An absent coordinate gains a formatting-only
-    /// `Blank` cell whose base is the workbook's default cell XF. An empty or
+    /// `Blank` cell which inherits its row, column or default cell XF. An empty or
     /// ineffective change is an exact no-op.
     ///
     /// ```
@@ -3452,7 +3472,10 @@ impl Edit {
             .map(|index| self.source.inner.sheets[sheet].entries[index].cell.style);
         let base = match current {
             Some(style) => style,
-            None => scalar_default_style(&self.source)?,
+            None => match self.source.inner.sheets[sheet].default_styles.at(reference) {
+                Some(style) => style,
+                None => scalar_default_style(&self.source)?,
+            },
         };
         let payload = self
             .effective_xf_payload(base)
@@ -9098,7 +9121,8 @@ fn parse_workbook_stream(source: &Arc<[u8]>) -> Result<(Vec<SheetData>, Vec<Vec<
             record_type: BOUND_SHEET,
             message: "BoundSheet8 points outside the Workbook stream".into(),
         })?;
-        let entries = parse_worksheet(data, start)?;
+        let mut default_styles = DefaultStyles::default();
+        let entries = parse_worksheet(data, start, &mut default_styles)?;
         let cell_index = CellIndex::from_entries(&entries)?;
         sheets
             .try_reserve(1)
@@ -9108,6 +9132,7 @@ fn parse_workbook_stream(source: &Arc<[u8]>) -> Result<(Vec<SheetData>, Vec<Vec<
             workbook_index,
             entries: Arc::new(entries),
             cell_index: Arc::new(cell_index),
+            default_styles: Arc::new(default_styles),
         });
     }
     if xf_records.is_empty() {
@@ -9134,7 +9159,11 @@ fn parse_workbook_stream(source: &Arc<[u8]>) -> Result<(Vec<SheetData>, Vec<Vec<
     Ok((sheets, xf_records))
 }
 
-fn parse_worksheet(data: &[u8], base_offset: usize) -> Result<Vec<Entry>> {
+fn parse_worksheet(
+    data: &[u8],
+    base_offset: usize,
+    default_styles: &mut DefaultStyles,
+) -> Result<Vec<Entry>> {
     let mut records = Records::new(data, litchi_biff::Limits::default())?;
     let first = records.next().ok_or(Error::Eof("worksheet BOF"))??;
     require_bof(first.payload(), WORKSHEET)?;
@@ -9214,6 +9243,25 @@ fn parse_worksheet(data: &[u8], base_offset: usize) -> Result<Vec<Entry>> {
             .checked_add(record.offset())
             .ok_or_else(|| Error::InvalidData("cell record offset overflow".into()))?;
         match kind {
+            0x0208 => {
+                // Row.fGhostDirty and ixfe ([MS-XLS] 2.4.221).
+                let data = record.payload();
+                if binary::read_u16_le_at(data, 12)? & 0x80 != 0 {
+                    default_styles.rows.insert(
+                        binary::read_u16_le_at(data, 0)?,
+                        StyleIndex(binary::read_u16_le_at(data, 14)? & 0x0fff),
+                    );
+                }
+            },
+            0x007d => {
+                // ColInfo.ixfe ([MS-XLS] 2.4.53).
+                let data = record.payload();
+                default_styles.columns.push((
+                    binary::read_u16_le_at(data, 0)?,
+                    binary::read_u16_le_at(data, 2)?,
+                    parse_style(data, 6)?,
+                ));
+            },
             NUMBER => {
                 require_payload(record.payload(), NUMBER_PAYLOAD_BYTES)?;
                 let reference = parse_reference(record.payload(), kind)?;

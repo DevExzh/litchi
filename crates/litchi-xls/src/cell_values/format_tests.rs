@@ -225,3 +225,96 @@ fn overlapping_format_edit_is_refused_before_comparing_with_original_style() {
             .locked()
     );
 }
+
+#[test]
+fn absent_cell_keeps_column_xf_when_setting_protection() {
+    use crate::writer::book::{Book, ColumnInfo, RowInfo, Sheet, Styles, Xf, write};
+    let mut sheet = Sheet::new("Data");
+    let mut styles = Styles::default();
+    styles.cell_xfs[0].locked = false;
+    styles.cell_xfs.push(Xf {
+        locked: true,
+        number_format: 2,
+        ..Default::default()
+    });
+    styles.cell_xfs.push(Xf {
+        locked: false,
+        number_format: 3,
+        ..Default::default()
+    });
+    sheet.rows.insert(
+        5,
+        RowInfo {
+            xf: Some(2),
+            ..Default::default()
+        },
+    );
+    sheet.columns.push(ColumnInfo {
+        first: 1,
+        last: 1,
+        xf: Some(1),
+        width: Some(12.0),
+        hidden: false,
+        outline: 0,
+        collapsed: false,
+    });
+    let input = write(&Book {
+        sheets: vec![sheet],
+        styles,
+        ..Default::default()
+    })
+    .unwrap()
+    .package
+    .to_bytes()
+    .unwrap();
+    let book = crate::Package::from_bytes(&input).unwrap();
+    for (row, change, format_id, locked, hidden) in [
+        (
+            4,
+            FormatChange {
+                formula_hidden: Some(true),
+                ..Default::default()
+            },
+            2,
+            true,
+            true,
+        ),
+        (
+            4,
+            FormatChange {
+                locked: Some(false),
+                ..Default::default()
+            },
+            2,
+            false,
+            false,
+        ),
+        (
+            5,
+            FormatChange {
+                formula_hidden: Some(true),
+                ..Default::default()
+            },
+            3,
+            false,
+            true,
+        ),
+    ] {
+        let mut edit = book.edit().unwrap();
+        edit.set_cell_format("Data", Reference::new(row, 1).unwrap(), &change)
+            .unwrap();
+        let out = edit.commit().unwrap().into_package().to_bytes().unwrap();
+        let reopened = crate::Package::from_bytes(&out).unwrap();
+        let xf = reopened
+            .reader_ref()
+            .unwrap()
+            .xls_worksheet(0)
+            .unwrap()
+            .format_for_cell(row, 1)
+            .unwrap();
+        assert_eq!(
+            (xf.number_format_id(), xf.locked(), xf.hidden()),
+            (format_id, locked, hidden)
+        );
+    }
+}
