@@ -915,13 +915,13 @@ pub const PAGE_HEIGHT: PropKey<Length> = PropKey::new("pageHeight");
 /// `pageLayout` (string, read only): slideMaster in odp.
 pub const PAGE_LAYOUT: PropKey<Text> = PropKey::new("pageLayout");
 
-/// `pageNumFmt` (string, read only): section in doc, rtf.
+/// `pageNumFmt` (string): section in doc, rtf.
 pub const PAGE_NUM_FMT: PropKey<Text> = PropKey::new("pageNumFmt");
 
 /// `pageNumbers` (bool): toc in doc, docx, odm, odt, oth, rtf.
 pub const PAGE_NUMBERS: PropKey<bool> = PropKey::new("pageNumbers");
 
-/// `pageStart` (int, read only): section in doc, rtf.
+/// `pageStart` (int): section in doc, rtf.
 pub const PAGE_START: PropKey<i64> = PropKey::new("pageStart");
 
 /// `pageWidth` (length): section in doc, docx, rtf.
@@ -1074,7 +1074,7 @@ pub const ROWS: PropKey<i64> = PropKey::new("rows");
 /// `rowspan` (int, read only): cell, tc in odm, odt, oth, ppt, pptx.
 pub const ROWSPAN: PropKey<i64> = PropKey::new("rowspan");
 
-/// `rtlGutter` (bool, read only): section in doc.
+/// `rtlGutter` (bool): section in doc.
 pub const RTL_GUTTER: PropKey<bool> = PropKey::new("rtlGutter");
 
 /// `runStart` (int): comment in docx.
@@ -6334,7 +6334,7 @@ pub mod section {
     /// Declared by doc, docx, rtf.
     pub const COLUMNS: PropKey<i64> = PropKey::new("columns");
 
-    /// `direction` (enum, read only), scoped to the `section` element.
+    /// `direction` (enum), scoped to the `section` element.
     /// Declared by doc, rtf.
     pub const DIRECTION: PropKey<tokens::section::Direction> = PropKey::new("direction");
 
@@ -6398,11 +6398,11 @@ pub mod section {
     /// Declared by doc, docx, rtf.
     pub const PAGE_HEIGHT: PropKey<Length> = PropKey::new("pageHeight");
 
-    /// `pageNumFmt` (string, read only), scoped to the `section` element.
+    /// `pageNumFmt` (string), scoped to the `section` element.
     /// Declared by doc, rtf.
     pub const PAGE_NUM_FMT: PropKey<Text> = PropKey::new("pageNumFmt");
 
-    /// `pageStart` (int, read only), scoped to the `section` element.
+    /// `pageStart` (int), scoped to the `section` element.
     /// Declared by doc, rtf.
     pub const PAGE_START: PropKey<i64> = PropKey::new("pageStart");
 
@@ -6418,7 +6418,7 @@ pub mod section {
     /// Declared by odm, odt, oth.
     pub const PROTECTED: PropKey<bool> = PropKey::new("protected");
 
-    /// `rtlGutter` (bool, read only), scoped to the `section` element.
+    /// `rtlGutter` (bool), scoped to the `section` element.
     /// Declared by doc.
     pub const RTL_GUTTER: PropKey<bool> = PropKey::new("rtlGutter");
 
