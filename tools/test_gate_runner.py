@@ -199,10 +199,18 @@ class GateRunnerTests(unittest.TestCase):
             package = ROOT / "crates" / crate / "fuzz"
             with (package / "Cargo.toml").open("rb") as stream:
                 binaries = tomllib.load(stream)["bin"]
-            expected = {b["name"] for b in binaries
-                        if "fuzz_target!(" in (package / b["path"]).read_text()}
+            expected = {
+                b["name"]: package / b["path"]
+                for b in binaries
+                if "fuzz_target!(" in (package / b["path"]).read_text()
+            }
+            sources = {
+                path for path in (package / "fuzz_targets").rglob("*.rs")
+                if "#![no_main]" in (source := path.read_text()) and "fuzz_target!(" in source
+            }
+            self.assertEqual(set(expected.values()), sources, crate)
             actual = subprocess.check_output([sys.executable, listing, crate], text=True).split()
-            self.assertCountEqual(actual, expected, crate)
+            self.assertCountEqual(actual, list(expected), crate)
 
     def test_shim_execs_the_configured_real_cargo(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
