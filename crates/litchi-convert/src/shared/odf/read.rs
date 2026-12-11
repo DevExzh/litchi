@@ -108,13 +108,15 @@ type StyleMatch<'a> = ((&'a str, &'a str), Node<'a, 'a>);
 /// Names are indexed without claiming them. Reading the same named style
 /// many times accounts for its identifying attributes only once.
 struct Definition<'a> {
+    key: (&'a str, &'a str),
     node: Node<'a, 'a>,
     used: Cell<bool>,
 }
 
 impl<'a> Definition<'a> {
-    fn new(node: Node<'a, 'a>) -> Self {
+    fn new(key: (&'a str, &'a str), node: Node<'a, 'a>) -> Self {
         Self {
+            key,
             node,
             used: Cell::new(false),
         }
@@ -178,12 +180,12 @@ impl<'a> Styles<'a> {
                                 if let Some((_, d)) =
                                     defaults.iter_mut().find(|(key, _)| *key == family)
                                 {
-                                    *d = Definition::new(n);
+                                    *d = Definition::new((family, ""), n);
                                 } else {
-                                    defaults.push((family, Definition::new(n)));
+                                    defaults.push((family, Definition::new((family, ""), n)));
                                 }
                             } else if !name.is_empty() {
-                                named.insert((family, name), Definition::new(n));
+                                named.insert((family, name), Definition::new((family, name), n));
                             }
                         },
                         (
@@ -200,12 +202,18 @@ impl<'a> Styles<'a> {
                             | "master-page",
                         ) => {
                             if let Some(name) = n.raw.attribute((STYLENS, "name")) {
-                                named.insert((tag.name(), name), Definition::new(n));
+                                named.insert(
+                                    (tag.name(), name),
+                                    Definition::new((tag.name(), name), n),
+                                );
                             }
                         },
                         (Some(DRAWNS), "gradient" | "fill-image") => {
                             if let Some(name) = n.raw.attribute((DRAWNS, "name")) {
-                                named.insert((tag.name(), name), Definition::new(n));
+                                named.insert(
+                                    (tag.name(), name),
+                                    Definition::new((tag.name(), name), n),
+                                );
                             }
                         },
                         _ => {},
@@ -304,19 +312,22 @@ impl<'a> Styles<'a> {
         {
             return Some(n);
         }
-        let (&names, d) = self.named.get_key_value(&key)?;
+        let d = self.named.get(&key)?;
         let n = d.read();
-        self.last_named.set(Some((names, n)));
+        self.last_named.set(Some((d.key, n)));
         Some(n)
     }
 
     /// ODF font-name values identify font-face declarations and can differ
     /// from the actual font family selected for rendering.
-    pub(crate) fn font_family(
+    pub(crate) fn font_family<'b>(
         &self,
-        face: Option<&'a str>,
-        family: Option<&'a str>,
-    ) -> Option<&'a str> {
+        face: Option<&'b str>,
+        family: Option<&'b str>,
+    ) -> Option<&'b str>
+    where
+        'a: 'b,
+    {
         let declared = face
             .and_then(|id| self.get("font-face", id))
             .and_then(|n| n.attribute((litchi_odf_common::namespace::SVGNS, "font-family")));
