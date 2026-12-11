@@ -233,6 +233,12 @@ impl Pptx {
                 || drawing.flip_h.is_some()
                 || drawing.flip_v.is_some());
         let mut ancestors = std::collections::HashSet::new();
+        let geometry = |handle: &litchi_pptx::shape::owned::Handle| {
+            let b = handle.view().bounds().ok_or_else(|| {
+                error(Code::UnsupportedCapability, "the frame has no local bounds")
+            })?;
+            super::node::local_geometry(handle, (b.x(), b.y(), b.width(), b.height()), &axes)
+        };
         let mut collect = |node: super::Node<'_>| -> Result<()> {
             let Item::Tree(tree) = node.item() else {
                 return Err(error(
@@ -247,18 +253,11 @@ impl Pptx {
                 )
             })? as usize;
             let shape = tree.handle.position();
-            let local = if axes.iter().any(Option::is_some) {
-                let b = tree.handle.view().bounds().ok_or_else(|| {
-                    error(Code::UnsupportedCapability, "the frame has no local bounds")
-                })?;
-                Some(super::node::local_geometry(
-                    &tree.handle,
-                    (b.x(), b.y(), b.width(), b.height()),
-                    &axes,
-                )?)
-            } else {
-                None
-            };
+            let local = axes
+                .iter()
+                .any(Option::is_some)
+                .then(|| geometry(&tree.handle))
+                .transpose()?;
             if selected.insert((slide, shape.get())) {
                 if independent_transforms {
                     if ancestors.contains(&(slide, shape.get())) {
@@ -344,7 +343,19 @@ impl Pptx {
             if let Some(alt) = &alt {
                 native.set_shape_description(slide, shape.get(), alt.as_deref())?;
             }
-            if let Some(local) = local {
+            if let Some(mut local) = local {
+                if first.is_some() {
+                    let scene = file.slide_scene(slide)?.ok_or_else(|| {
+                        error(Code::InternalError, "the selected slide is missing")
+                    })?;
+                    let handle = scene
+                        .shape(shape)
+                        .map_err(|e| crate::Error::new(Code::InternalError, e.to_string()))?
+                        .ok_or_else(|| {
+                            error(Code::InternalError, "the selected shape is missing")
+                        })?;
+                    local = geometry(&handle)?;
+                }
                 native.set_shape_properties(
                     slide,
                     &[ShapePropertiesReplacement::new(shape).with_bounds(local)],
