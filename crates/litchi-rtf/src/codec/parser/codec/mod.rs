@@ -397,29 +397,60 @@ impl Default for RtfEncoding {
     }
 }
 
-/// Decode the kana and standard JIS X 0208 kanji shared by the Macintosh
-/// Japanese and Windows Shift-JIS mappings. Their punctuation, private
-/// characters and extended rows differ; keep these a typed refusal.
+/// Decode Macintosh punctuation, kana and standard JIS X 0208 kanji.
+/// Most use the Shift-JIS mapping. Seven symbols in the punctuation row
+/// have distinct Macintosh Unicode values.
 fn decode_mac_japanese(bytes: &[u8]) -> crate::Result<Cow<'_, str>> {
-    let mut input = bytes.iter().copied();
-    while let Some(lead) = input.next() {
+    let decode = |s| {
+        Mbcs::SHIFT_JIS
+            .decode(s)
+            .map_err(|_| crate::Error::UnsupportedCodePage(10001))
+    };
+    let mut output = String::new();
+    let mut start = 0;
+    let mut input = bytes.iter().copied().enumerate();
+    while let Some((at, lead)) = input.next() {
         if matches!(lead, 0x00..=0x5b | 0x5d..=0x7e | 0xa1..=0xdf) {
             continue;
         }
-        let Some(trail) = input.next() else {
+        let Some((_, trail)) = input.next() else {
             return Err(crate::Error::UnsupportedCodePage(10001));
         };
         let pair = u16::from_be_bytes([lead, trail]);
         if !matches!(trail, 0x40..=0x7e | 0x80..=0xfc)
-            || !matches!(pair, 0x829f..=0x82f1 | 0x8340..=0x8396 | 0x889f..=0x9872
-                            | 0x989f..=0x9ffc | 0xe040..=0xeaa4)
+            || !matches!(pair, 0x8140..=0x81ac | 0x81b8..=0x81bf | 0x81c8..=0x81ce |
+                0x81da..=0x81e8 | 0x81f0..=0x81f7 | 0x81fc | 0x829f..=0x82f1 |
+                0x8340..=0x8396 | 0x889f..=0x9872 | 0x989f..=0x9ffc | 0xe040..=0xeaa4)
         {
             return Err(crate::Error::UnsupportedCodePage(10001));
         }
+        let symbol = match pair {
+            0x815c => '—',
+            0x8160 => '〜',
+            0x8161 => '‖',
+            0x817c => '−',
+            0x8191 => '¢',
+            0x8192 => '£',
+            0x81ca => '¬',
+            _ => continue,
+        };
+        output.push_str(&decode(
+            bytes
+                .get(start..at)
+                .ok_or(crate::Error::UnsupportedCodePage(10001))?,
+        )?);
+        output.push(symbol);
+        start = at + 2;
     }
-    Mbcs::SHIFT_JIS
-        .decode(bytes)
-        .map_err(|_| crate::Error::UnsupportedCodePage(10001))
+    if start == 0 {
+        return decode(bytes);
+    }
+    output.push_str(&decode(
+        bytes
+            .get(start..)
+            .ok_or(crate::Error::UnsupportedCodePage(10001))?,
+    )?);
+    Ok(Cow::Owned(output))
 }
 
 fn decode_single_byte_page<'a>(bytes: &'a [u8], high: &[char; 128]) -> Cow<'a, str> {

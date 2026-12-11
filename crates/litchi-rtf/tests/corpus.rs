@@ -79,3 +79,12 @@ fn mac_japanese_reads_kana_and_kanji_and_refuses_unmapped_extensions() {
         Err(litchi_rtf::Error::UnsupportedCodePage(10001))
     ));
 }
+
+#[test]
+fn mac_japanese_punctuation_uses_the_mac_mapping() {
+    let doc = litchi_rtf::Package::from_bytes(
+        br"{\rtf1\mac\ansicpg10001 \'82\'a0\'81\'41\'81\'42\'81\'60}",
+    )
+    .unwrap();
+    assert_eq!(doc.text(), "あ、。〜");
+}
