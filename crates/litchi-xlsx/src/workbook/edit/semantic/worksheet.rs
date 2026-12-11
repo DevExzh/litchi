@@ -141,13 +141,17 @@ impl Sheet<'_> {
             .base
             .sheet(self.position)?
             .ok_or_else(|| invalid("worksheet edit target disappeared"))?;
-        Ok(sheet.store_for_cell(address)?.entry(address).map(|stored| {
-            (
-                stored.cell.clone(),
-                stored.inline_rich,
-                stored.shared_string,
-            )
-        }))
+        let mut row = None;
+        Ok(sheet
+            .store_for_edit(address, &mut row)?
+            .entry(address)
+            .map(|stored| {
+                (
+                    stored.cell.clone(),
+                    stored.inline_rich,
+                    stored.shared_string,
+                )
+            }))
     }
 
     fn source_cell(&self, address: Address) -> Result<Option<Cell>> {

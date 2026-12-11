@@ -451,6 +451,37 @@ fn producer_metadata_survives_indexed_replacement_and_replay() {
     }
 }
 
+#[test]
+fn edits_on_distinct_rows_of_one_source_keep_the_grid_cold() {
+    use std::fmt::Write as _;
+    let mut xml = format!(r#"<worksheet xmlns="{MAIN}"><sheetData>"#);
+    for n in 1..=4200 {
+        write!(xml, r#"<row r="{n}"><c r="A{n}"><v>{n}</v></c></row>"#).unwrap();
+    }
+    xml.push_str("</sheetData></worksheet>");
+    let book = workbook_with_sheet(&xml);
+    let sheet = book.sheet(0usize).unwrap().unwrap();
+    assert!(sheet.has_independent_scalar_rows().unwrap());
+    for at in ["A1", "A2", "A4200", "A3"] {
+        assert!(sheet.owned_cell(at).unwrap().stored().is_some());
+        let mut edit = book.edit().unwrap();
+        edit.sheet(0usize).unwrap().unwrap().set(at, "new").unwrap();
+        assert!(
+            edit.commit()
+                .unwrap()
+                .package()
+                .sheet(0usize)
+                .unwrap()
+                .unwrap()
+                .owned_cell(at)
+                .unwrap()
+                .stored()
+                .is_some()
+        );
+        assert!(book.inner.sheets[0].cells.get().is_none());
+    }
+}
+
 fn assert_indexed_replacements(xml: &str) {
     let source = workbook_with_sheet(xml);
     let original = source.to_bytes().unwrap();

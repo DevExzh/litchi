@@ -3289,7 +3289,8 @@ impl Edit {
                 .sheet(position)?
                 .ok_or_else(|| invalid("worksheet effect target disappeared"))?;
             for address in addresses {
-                let stored = source.store_for_cell(address)?.entry(address);
+                let mut row = None;
+                let stored = source.store_for_edit(address, &mut row)?.entry(address);
                 let source_cell = stored.map(|value| &value.cell);
                 let source_style = stored.and_then(|value| value.style);
                 let source_format = source_style

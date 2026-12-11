@@ -357,15 +357,21 @@ impl RowIndex {
     /// A direct read may pin one bounded row of this immutable part.
     pub(crate) fn row_store(&self, xml: &[u8], row: Row, maximum: usize) -> Option<&Store> {
         if self.row.get().is_none() {
-            let range = self.range(row)?;
-            if range.len() > maximum {
-                return None;
-            }
-            let store = self.parse_row(xml.get(range)?)?;
+            let store = self.read_row(xml, row, maximum)?;
             let _ = self.row.set((row, store));
         }
         let (cached, store) = self.row.get()?;
         (*cached == row).then_some(store)
+    }
+
+    /// Read an independently validated row without pinning any additional
+    /// state in the immutable worksheet.
+    pub(crate) fn read_row(&self, xml: &[u8], row: Row, maximum: usize) -> Option<Store> {
+        let range = self.range(row)?;
+        if range.len() > maximum {
+            return None;
+        }
+        self.parse_row(xml.get(range)?)
     }
 
     /// Translate row offsets across ordered, nonoverlapping replacements.

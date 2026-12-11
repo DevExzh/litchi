@@ -1994,6 +1994,48 @@ impl Worksheet {
         Ok(self.data.scalar_index(part.blob()).is_some())
     }
 
+    /// Read one owned coordinate without requiring an index-backed worksheet
+    /// to retain the grid for the lifetime of a borrowed cell.
+    pub fn owned_cell<'a>(&self, at: impl Into<At<'a>>) -> Result<crate::SourceCellView> {
+        let address = at.into().resolve()?;
+        let mut row = None;
+        Ok(
+            match self.store_for_edit(address, &mut row)?.view(address) {
+                crate::cell::View::Missing => crate::SourceCellView::Missing,
+                crate::cell::View::Covered(r) => crate::SourceCellView::Covered(r),
+                crate::cell::View::Stored(cell) => crate::SourceCellView::Stored(cell.clone()),
+            },
+        )
+    }
+
+    pub(super) fn store_for_edit<'a>(
+        &'a self,
+        address: litchi_sheet::Cell,
+        row: &'a mut Option<Store>,
+    ) -> Result<&'a Store> {
+        if let Some(store) = self.data.cells.get() {
+            return Ok(store);
+        }
+        if let Some(Some(index)) = self.data.scalar_rows.get() {
+            let part = self.owner.package.get_part(&self.data.part_uri)?;
+            if let Some(store) = index.row_store(
+                part.blob(),
+                address.row(),
+                MAX_VALIDATED_STORE_HANDOFF_BYTES,
+            ) {
+                return Ok(store);
+            }
+            if let Some(store) = index.read_row(
+                part.blob(),
+                address.row(),
+                MAX_VALIDATED_STORE_HANDOFF_BYTES,
+            ) {
+                return Ok(row.insert(store));
+            }
+        }
+        self.store()
+    }
+
     pub(super) fn store_for_cell(&self, address: litchi_sheet::Cell) -> Result<&Store> {
         if let Some(store) = self.data.cells.get() {
             return Ok(store);

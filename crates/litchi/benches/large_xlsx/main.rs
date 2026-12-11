@@ -44,6 +44,21 @@ fn run(c: &mut Criterion) {
         group.bench_function(BenchmarkId::new("single_set", count), |b| {
             b.iter(|| black_box(workload::chained(&file, &edits[49..50])));
         });
+        group.bench_function(BenchmarkId::new("cold_single_set", count), |b| {
+            b.iter_batched(
+                || litchi::open_bytes(bytes.clone()).unwrap(),
+                |file| black_box(workload::chained(&file, &edits[..1])),
+                BatchSize::PerIteration,
+            );
+        });
+        group.bench_function(BenchmarkId::new("different_row_single_set", count), |b| {
+            let mut i = 0;
+            b.iter(|| {
+                let item = std::slice::from_ref(&edits[i]);
+                i = (i + 1) % edits.len();
+                black_box(workload::chained(&file, item))
+            });
+        });
         group.bench_function(BenchmarkId::new("chained_100", count), |b| {
             b.iter(|| black_box(workload::chained(&file, &edits)));
         });

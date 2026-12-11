@@ -49,8 +49,9 @@ pub(super) fn replace(
     let Some((&first, _)) = cells.first_key_value() else {
         return Ok(None);
     };
+    let mut row = None;
     let store = if cells.len() == 1 {
-        sheet.store_for_cell(first)?
+        sheet.store_for_edit(first, &mut row)?
     } else {
         sheet.store()?
     };
