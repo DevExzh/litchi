@@ -228,7 +228,11 @@ impl Parser<'_> {
                 Some(Token::Control(ControlWord::UnicodeSkip(count))) => {
                     self.current_state_mut()?.unicode_skip = (*count).max(0);
                 },
-                Some(Token::Control(ControlWord::Par | ControlWord::Line)) => text.push('\n'),
+                Some(Token::Control(control @ (ControlWord::Par | ControlWord::Line))) => {
+                    self.text_provenance.flattened_story_paragraphs |=
+                        matches!(control, ControlWord::Line);
+                    text.push('\n');
+                },
                 Some(Token::Control(ControlWord::Page(param))) => {
                     require_parameterless(*param, "page")?;
                     story_events.push(crate::StoryEvent::PageBreak(crate::PageBreak::new(

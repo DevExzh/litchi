@@ -110,3 +110,8 @@ fn review_text_limits_identify_the_exhausted_resource() {
         );
     }
 }
+#[test]
+fn manual_comment_break_is_accounted_separately_from_paragraphs() {
+    let input = br"{\rtf1\ansi Body{\*\atnauthor Lee}\chatn{\*\annotation Plum\line Berry}}";
+    loss(input, F::Docx, Category::ParagraphFormatting);
+}

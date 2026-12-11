@@ -296,7 +296,7 @@ impl Package {
         self.inner.model.text_provenance().mixed_story_formatting
     }
 
-    /// Whether a parsed note lost paragraph properties or a header/footer
+    /// Whether a parsed note lost paragraph properties or a header, footer or annotation
     /// represents a manual line break as a paragraph boundary.
     #[must_use]
     pub fn has_flattened_story_paragraphs(&self) -> bool {
