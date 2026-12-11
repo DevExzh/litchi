@@ -184,6 +184,17 @@ pub(super) fn rewrite_shape_bounds_many_with_limits(
         })?;
         validate_typed_transform(shape)?;
         let current_bounds = (current.x, current.y, current.width, current.height);
+        if matches!(
+            shape,
+            crate::shape::Shape::Table(_) | crate::shape::Shape::Diagram(_)
+        ) && (current.width, current.height) != (requested.2, requested.3)
+        {
+            return Err(Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedProperty,
+                "set_shape_properties",
+                "resizing a table or diagram requires resizing its contents",
+            ));
+        }
         selected_values.push((position, requested));
         if current_bounds == requested {
             continue;

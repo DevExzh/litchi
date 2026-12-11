@@ -1309,3 +1309,20 @@ fn cell_frame_settings_change_the_cell_properties() -> Result<()> {
     assert!(edit.commit()?.into_parts().1.is_noop());
     Ok(())
 }
+
+#[test]
+fn table_frame_requires_an_unchanged_grid_extent() -> Result<()> {
+    let package = deck()?;
+    let mut edit = package.edit()?;
+    let bounds =
+        |w| super::ShapePropertiesReplacement::new(at(1)).with_bounds((100, 1_000_000, w, 600_000));
+    let error = edit
+        .set_shape_properties(0usize, &[bounds(914_400)])
+        .expect_err("a frame cannot resize its table grid");
+    assert_eq!(
+        error.refusal().unwrap().kind(),
+        litchi_core::edit::RefusalKind::UnsupportedProperty
+    );
+    assert_eq!(edit.set_shape_properties(0usize, &[bounds(2_000_000)])?, 1);
+    Ok(())
+}
