@@ -871,3 +871,23 @@ fn odf_metadata_claims_follow_the_selected_workbook_writer() {
         matches!(convert(&input,FileFormat::Xlsb,&Options::new().on_loss(crate::OnLoss::Fail)),Err(Error::LossRefused{finding}) if finding.category==Category::Metadata)
     );
 }
+
+#[test]
+fn default_named_style_keeps_a_repeated_blank_grid_implicit() {
+    use crate::shared::odf::package::{self, StylesXml};
+    let styles=StylesXml{styles:r##"<style:style style:family="table-cell" style:name="Default"><style:table-cell-properties fo:background-color="#abcdef"/></style:style>"##.into(),..Default::default()};
+    let options = Options::new();
+    let body = r#"<table:table table:name="S"><table:table-row table:number-rows-repeated="1048576"><table:table-cell table:style-name="Default" table:number-columns-repeated="16384"/></table:table-row></table:table>"#;
+    let input = package::write(Kind::Spreadsheet, &options, |p| {
+        p.add_xml("styles.xml", styles.to_xml().as_bytes())?;
+        p.add_xml(
+            "content.xml",
+            package::content_xml(Kind::Spreadsheet, "", "", body).as_bytes(),
+        )
+    })
+    .unwrap();
+    let book = read(&input, &mut Recorder::new(&options)).unwrap();
+    assert!(book.sheets[0].cells.is_empty());
+    assert_ne!(book.styles.cell_xfs[0].fill, 0);
+    assert_eq!(book.styles.style_xfs[0].fill, book.styles.cell_xfs[0].fill);
+}

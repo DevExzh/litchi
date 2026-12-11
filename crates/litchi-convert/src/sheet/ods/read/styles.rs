@@ -110,6 +110,23 @@ impl<'a> Formats<'a> {
                     continue;
                 };
                 let display = n.attribute((STYLENS, "display-name")).unwrap_or(name);
+                if name == "Default" && display == "Default" {
+                    // Calc writes explicit Default cells across the unused grid.
+                    // They have the same identity as an unstyled cell.
+                    self.named_xfs.insert(name.to_owned(), 0);
+                    let mut normal = book.styles.cell_xfs[0].clone();
+                    normal.parent = None;
+                    book.styles.style_xfs[0] = normal;
+                    continue;
+                }
+                if self.styles.get("table-cell", name) != Some(n) {
+                    rec.degraded(
+                        Category::CellStyles,
+                        Location::Document,
+                        Reason::NotRepresentable,
+                    )?;
+                    continue;
+                }
                 if target == FileFormat::Xlsb {
                     rec.dropped(
                         Category::CellStyles,
