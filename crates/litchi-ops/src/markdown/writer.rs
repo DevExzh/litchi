@@ -2985,19 +2985,53 @@ fn displayed_paragraph_text(paragraph: &Paragraph) -> Result<String> {
 /// `markdown` without C0 control characters other than tab and line feed.
 /// A remaining field mark, note reference or object anchor has no text.
 #[cfg(feature = "doc")]
-pub(super) fn without_controls(mut markdown: String) -> String {
-    // Embedded images can contribute megabytes of ASCII. Check complete
-    // blocks as bytes, decoding characters only if a removal is needed.
-    let forbidden = |b: u8| b.is_ascii_control() && !matches!(b, b'\t' | b'\n');
-    let (blocks, tail) = markdown.as_bytes().as_chunks::<32>();
-    if blocks
-        .iter()
-        .any(|block| block.iter().fold(false, |found, &b| found | forbidden(b)))
-        || tail.iter().copied().any(forbidden)
-    {
-        markdown.retain(|c| !c.is_ascii_control() || matches!(c, '\t' | '\n'));
+pub(super) fn without_controls(markdown: String) -> String {
+    const BLOCK: usize = 32;
+
+    fn forbidden(byte: u8) -> bool {
+        byte.is_ascii_control() && !matches!(byte, b'\t' | b'\n')
     }
-    markdown
+
+    fn first_dirty_block(bytes: &[u8]) -> Option<usize> {
+        let (blocks, tail) = bytes.as_chunks::<BLOCK>();
+        blocks
+            .iter()
+            .position(|block| block.iter().fold(false, |found, &b| found | forbidden(b)))
+            .map(|index| index * BLOCK)
+            .or_else(|| {
+                tail.iter()
+                    .copied()
+                    .any(forbidden)
+                    .then_some(bytes.len() - tail.len())
+            })
+    }
+
+    let Some(mut dirty) = first_dirty_block(markdown.as_bytes()) else {
+        return markdown;
+    };
+    let mut bytes = markdown.into_bytes();
+    let mut write = dirty;
+    loop {
+        let end = (dirty + BLOCK).min(bytes.len());
+        for read in dirty..end {
+            let byte = bytes[read];
+            if !forbidden(byte) {
+                bytes[write] = byte;
+                write += 1;
+            }
+        }
+        // A control in the text can precede megabytes of image data.
+        // Move each following span of clean blocks in one overlapping copy.
+        let clean = first_dirty_block(&bytes[end..]).unwrap_or(bytes.len() - end);
+        dirty = end + clean;
+        bytes.copy_within(end..dirty, write);
+        write += clean;
+        if dirty == bytes.len() {
+            break;
+        }
+    }
+    bytes.truncate(write);
+    String::from_utf8(bytes).expect("removing single-byte ASCII controls preserves UTF-8")
 }
 
 #[cfg(all(test, feature = "doc"))]
@@ -3013,4 +3047,16 @@ fn markdown_control_filter_preserves_utf8_across_block_boundaries() {
             .collect();
         assert_eq!(without_controls(source), expected);
     }
+}
+
+#[cfg(all(test, feature = "doc"))]
+#[test]
+fn markdown_control_filter_compacts_sparse_controls_in_the_original_allocation() {
+    let text = "文à\tα\n".repeat(91);
+    let expected = text.repeat(3);
+    let source = format!("\0{text}\u{7f}{text}\x13\x14{text}\r");
+    let allocation = source.as_ptr();
+    let filtered = without_controls(source);
+    assert_eq!(filtered, expected);
+    assert_eq!(filtered.as_ptr(), allocation);
 }
