@@ -94,9 +94,14 @@ jobs:
             # The tracked corpus seeds the run; new inputs stay on the runner.
             corpus="fuzz/corpus/$target"
             mkdir -p "$corpus"
+            options=()
+            dictionary="fuzz/dictionaries/$target.dict"
+            if [[ -f "$dictionary" ]]; then
+              options+=("-dict=$dictionary")
+            fi
             echo "::group::$target"
             if ! cargo +nightly fuzz run --all-features "$target" "$corpus" -- \
-                -max_total_time="$SECONDS_PER_TARGET" -timeout=30 -rss_limit_mb=4096; then
+                "${options[@]}" -max_total_time="$SECONDS_PER_TARGET" -timeout=30 -rss_limit_mb=4096; then
               failed+=("$target")
             fi
             echo "::endgroup::"
