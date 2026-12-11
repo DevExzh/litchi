@@ -51,7 +51,11 @@ fn package(shape: &Shape) -> Vec<u8> {
         )
         .unwrap();
     }
-    document.push_str("><w:body>");
+    document.push_str(r#" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="p0"#);
+    for i in 1..shape.namespaces {
+        write!(document, " p{i}").unwrap();
+    }
+    document.push_str(r#""><w:body>"#);
     for _ in 0..shape.depth {
         document.push_str("<w:sdt><w:sdtContent>");
     }
@@ -138,7 +142,10 @@ fuzz_target!(|shape: Shape| {
             .unwrap(),
     ] {
         let limited = OpenOptions::new().ooxml_limits(limits);
-        assert!(open_bytes_with(bytes.as_slice(), &limited).is_err(), "accepted XML with profile {limits:?}");
+        assert!(
+            open_bytes_with(bytes.as_slice(), &limited).is_err(),
+            "accepted XML with profile {limits:?}"
+        );
     }
     generated::round_trip(&bytes, FileFormat::Docx, FileFormat::Doc);
 });
