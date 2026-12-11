@@ -186,10 +186,17 @@ fn rounding(name: &str, args: Vec<Expr>) -> Translated<Expr> {
         });
     }
     let product = Expr::Binary(BinaryOp::Mul, Box::new(a), Box::new(b));
-    let opposite = Expr::Binary(BinaryOp::Lt, Box::new(product), Box::new(Expr::Number(0.)));
-    Ok(Expr::Call(
-        Function::Named("IF".into()),
-        vec![opposite, error, Expr::Call(call, args)],
+    // The guard adds zero for matching signs and raises #NUM! for opposite
+    // signs. BIFF8 can encode both arithmetic operands without IF jump tokens.
+    let min = Expr::Call(
+        Function::Named("MIN".into()),
+        vec![Expr::Number(0.), product],
+    );
+    let guard = Expr::Call(Function::Named("SQRT".into()), vec![min]);
+    Ok(Expr::Binary(
+        BinaryOp::Add,
+        Box::new(Expr::Call(call, args)),
+        Box::new(guard),
     ))
 }
 

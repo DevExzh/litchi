@@ -179,11 +179,11 @@ fn optional_arguments_are_completed_or_the_formula_is_refused() {
     assert_eq!(formula("of:=ROUNDDOWN([.A1])").unwrap(), "ROUNDDOWN(A1,0)");
     assert_eq!(
         formula("of:=CEILING([.A1];2)").unwrap(),
-        "IF(SIGN(A1)*1<0,#NUM!,_xlfn.CEILING.MATH(A1,2))"
+        "_xlfn.CEILING.MATH(A1,2)+SQRT(MIN(0,SIGN(A1)*1))"
     );
     assert_eq!(
         formula("of:=CEILING([.A1];1;1)").unwrap(),
-        "IF(SIGN(A1)*1<0,#NUM!,_xlfn.CEILING.MATH(A1,1,1))"
+        "_xlfn.CEILING.MATH(A1,1,1)+SQRT(MIN(0,SIGN(A1)*1))"
     );
     assert_eq!(formula("of:=FLOOR([.A1])").unwrap(), "_xlfn.FLOOR.MATH(A1)");
     assert_eq!(
@@ -372,6 +372,66 @@ fn repeated_formulas_share_the_text_expansion_allowance() {
         r#"<table:table table:name="S"><table:table-row><table:table-cell office:value-type="string"><text:p><text:s text:c="{spaces}"/></text:p></table:table-cell></table:table-row><table:table-row table:number-rows-repeated="2"><table:table-cell table:number-columns-repeated="2" table:formula='of:=LEN("region")'/></table:table-row></table:table>"#
     );
     assert!(limit(&body).contains("ContentBytes"));
+}
+
+#[test]
+fn biff_rounding_preserves_its_arithmetic_guard_and_reference() {
+    let input = ods(
+        r#"<table:table table:name="S"><table:table-row><table:table-cell office:value-type="float" office:value="2.7"/><table:table-cell table:formula="of:=FLOOR([.A1];1)" office:value-type="float" office:value="99"/><table:table-cell table:formula="of:=CEILING([.A1];1;1)" office:value-type="float" office:value="99"/></table:table-row></table:table>"#,
+    );
+    let bytes = convert(
+        &input,
+        FileFormat::Xls,
+        &Options::new().on_loss(crate::OnLoss::Fail),
+    )
+    .unwrap()
+    .output;
+    let pkg = litchi_xls::Package::from_bytes(&bytes).unwrap();
+    let options = Options::new();
+    let (book, _) =
+        crate::sheet::xls::read::read(&pkg, FileFormat::Xlsx, &mut Recorder::new(&options))
+            .unwrap();
+    for (i, name) in [(1, "FLOOR"), (2, "CEILING")] {
+        let expr = &book.sheets[0].cells[i].formula.as_ref().unwrap().expr;
+        let stored = litchi_sheet::formula::text::print(expr);
+        assert!(stored.contains(&format!("{name}.MATH")), "{stored}");
+        assert!(stored.contains("SQRT(MIN(0,SIGN(A1)*1))"), "{stored}");
+    }
+}
+
+#[test]
+#[ignore = "requires a LibreOffice Calc installation"]
+fn calc_recalculates_biff_rounding_after_import() {
+    let body = r#"<table:table table:name="S"><table:table-row><table:table-cell office:value-type="float" office:value="2.7"/><table:table-cell table:formula="of:=FLOOR([.A1];1)" office:value-type="float" office:value="99"/><table:table-cell table:formula="of:=CEILING([.A1];1;1)" office:value-type="float" office:value="99"/></table:table-row></table:table>"#;
+    let bytes = convert(
+        &ods(body),
+        FileFormat::Xls,
+        &Options::new().on_loss(crate::OnLoss::Fail),
+    )
+    .unwrap()
+    .output;
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("rounding.xls");
+    std::fs::write(&file, bytes).unwrap();
+    let status = std::process::Command::new(
+        std::env::var_os("LITCHI_TEST_SOFFICE").unwrap_or_else(|| "soffice".into()),
+    )
+    .arg("--headless")
+    .arg(format!(
+        "-env:UserInstallation=file://{}",
+        tmp.path().join("profile").display()
+    ))
+    .args(["--convert-to", "csv", "--outdir"])
+    .arg(tmp.path())
+    .arg(file)
+    .status()
+    .unwrap();
+    assert!(status.success());
+    let csv = std::fs::read_to_string(tmp.path().join("rounding.csv")).unwrap();
+    assert_eq!(
+        csv.trim().split(',').skip(1).collect::<Vec<_>>(),
+        ["2", "3"]
+    );
 }
 
 
