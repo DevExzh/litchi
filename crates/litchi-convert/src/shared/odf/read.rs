@@ -130,18 +130,9 @@ impl<'a> Definition<'a> {
 impl<'a> Styles<'a> {
     pub(crate) fn new(docs: impl IntoIterator<Item = &'a Document<'a>>) -> Self {
         let mut named = HashMap::new();
-        let mut references = std::collections::HashSet::new();
+        let docs: Vec<_> = docs.into_iter().collect();
         let mut automatic = Vec::new();
-        for doc in docs {
-            for n in doc.descendants().filter(Node::is_element) {
-                for a in n.attributes() {
-                    if a.name().ends_with("-name") {
-                        references.insert(a.value());
-                    } else if a.name().ends_with("-names") {
-                        references.extend(a.value().split_whitespace());
-                    }
-                }
-            }
+        for doc in &docs {
             use litchi_odf_common::namespace::{DRAWNS, NUMBERNS, OFFICENS, TEXTNS};
             for group in doc.root().children().filter(|n| {
                 n.tag_name().namespace() == Some(OFFICENS)
@@ -207,8 +198,28 @@ impl<'a> Styles<'a> {
                 }
             }
         }
+        let mut unreferenced = automatic
+            .iter()
+            .map(|(name, _)| *name)
+            .collect::<std::collections::HashSet<_>>();
+        'parts: for doc in docs {
+            for n in doc.xml.descendants().filter(roxmltree::Node::is_element) {
+                if unreferenced.is_empty() {
+                    break 'parts;
+                }
+                for a in n.attributes() {
+                    if a.name().ends_with("-name") {
+                        unreferenced.remove(a.value());
+                    } else if a.name().ends_with("-names") {
+                        for value in a.value().split_whitespace() {
+                            unreferenced.remove(value);
+                        }
+                    }
+                }
+            }
+        }
         for (name, node) in automatic {
-            if !references.contains(name) {
+            if unreferenced.contains(name) {
                 node.unused_automatic();
             }
         }

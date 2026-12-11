@@ -6,12 +6,16 @@ use litchi_odf_common::namespace::*;
 use roxmltree::{Document as Xml, Node as XmlNode};
 use std::cell::Cell;
 
+// The first three bits describe the element. Attribute bits follow in XML order.
+const ELEMENT: usize = 0;
+const UNUSED_AUTOMATIC: usize = 1;
+const REPORTED_SUBTREE: usize = 2;
+const ATTRIBUTES: usize = 3;
+
 pub(crate) struct Document<'input> {
     pub(crate) xml: Xml<'input>,
     starts: Vec<u32>,
     bits: Vec<Cell<u64>>,
-    discarded: std::cell::RefCell<std::collections::HashSet<roxmltree::NodeId>>,
-    unused_automatic: std::cell::RefCell<std::collections::HashSet<roxmltree::NodeId>>,
 }
 
 impl<'input> Document<'input> {
@@ -23,7 +27,7 @@ impl<'input> Document<'input> {
         let mut ends = Vec::new();
         for n in xml.descendants() {
             starts.push(count as u32);
-            count += 1 + n.attributes().len();
+            count += ATTRIBUTES + n.attributes().len();
             if !n.is_element() {
                 continue;
             }
@@ -49,8 +53,6 @@ impl<'input> Document<'input> {
             xml,
             starts,
             bits: vec![Cell::new(0); count.div_ceil(64)],
-            unused_automatic: Default::default(),
-            discarded: Default::default(),
         })
     }
     pub(crate) fn root(&self) -> Node<'_, 'input> {
@@ -81,26 +83,21 @@ impl<'input> Document<'input> {
         let mut index = std::collections::HashMap::new();
         let mut pending: Vec<(Field<'_>, u64)> = Vec::new();
         let capacity = rec.options().limits.max_findings.min(4096);
-        let unused = self.unused_automatic.borrow();
-        let discarded = self.discarded.borrow();
         let mut skip_until = 0;
         for n in self.xml.descendants().filter(XmlNode::is_element) {
             if n.id().get() < skip_until {
                 continue;
             }
-            if unused.contains(&n.id()) || discarded.contains(&n.id()) {
-                let (bits, mask) = self.bit(n, 0);
-                if bits.get() & mask == 0 || discarded.contains(&n.id()) {
-                    if let Some(last) = n.descendants().next_back() {
-                        skip_until = last.id().get() + 1;
-                    }
-                    continue;
-                }
-            }
             let consumed = |field| {
                 let (bits, mask) = self.bit(n, field);
                 bits.get() & mask != 0
             };
+            if consumed(REPORTED_SUBTREE) || (consumed(UNUSED_AUTOMATIC) && !consumed(ELEMENT)) {
+                if let Some(last) = n.descendants().next_back() {
+                    skip_until = last.id().get() + 1;
+                }
+                continue;
+            }
             let mut cat = None;
             let mut miss = |attr: Option<Name<'a>>| -> Result<()> {
                 let field = Field {
@@ -139,7 +136,7 @@ impl<'input> Document<'input> {
                 }
                 Ok(())
             };
-            let claimed = consumed(0);
+            let claimed = consumed(ELEMENT);
             let unhandled_text = n.children().filter(XmlNode::is_text).any(|t| {
                 let (bits, mask) = self.bit(t, 0);
                 bits.get() & mask == 0 && t.text().is_some_and(|v| !v.trim().is_empty())
@@ -159,7 +156,7 @@ impl<'input> Document<'input> {
                 {
                     continue;
                 }
-                if !(consumed(i + 1)
+                if !(consumed(i + ATTRIBUTES)
                     && super::consumption_values::mapped(n, a)
                     && styles.is_none_or(|s| s.resolves(n, a)))
                     && !irrelevant(n, a, part)
@@ -282,15 +279,15 @@ impl<'a, 'input> Node<'a, 'input> {
         bits.set(bits.get() | mask);
     }
     pub(crate) fn consumed(self) -> Self {
-        self.mark(0);
+        self.mark(ELEMENT);
         self
     }
     pub(crate) fn unused_automatic(self) {
-        self.doc.unused_automatic.borrow_mut().insert(self.raw.id());
+        self.mark(UNUSED_AUTOMATIC);
     }
     /// An existing typed finding covers this entire discarded object.
     pub(crate) fn reported(self) {
-        self.doc.discarded.borrow_mut().insert(self.raw.id());
+        self.mark(REPORTED_SUBTREE);
     }
     fn wrap(self, raw: XmlNode<'a, 'input>) -> Self {
         Self { raw, doc: self.doc }
@@ -305,7 +302,7 @@ impl<'a, 'input> Node<'a, 'input> {
             .attributes()
             .enumerate()
             .find(|(_, a)| a.name() == key && a.namespace() == Some(ns))?;
-        self.mark(i + 1);
+        self.mark(i + ATTRIBUTES);
         Some(a.value())
     }
     pub(crate) fn is_element(&self) -> bool {
@@ -317,9 +314,9 @@ impl<'a, 'input> Node<'a, 'input> {
     pub(crate) fn text(self) -> Option<&'a str> {
         let v = self.raw.text()?;
         if self.is_text() {
-            self.mark(0);
+            self.mark(ELEMENT);
         } else if let Some(child) = self.children().next().filter(Self::is_text) {
-            child.mark(0);
+            child.mark(ELEMENT);
         }
         Some(v)
     }
