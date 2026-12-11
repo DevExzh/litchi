@@ -14,7 +14,7 @@ use litchi_rtf::raw as r;
 use std::collections::{HashMap, VecDeque};
 
 pub(in crate::word) fn read(bytes: &[u8], rec: &mut Recorder<'_>) -> Result<Document> {
-    let source = super::open(bytes, rec.options())?;
+    let source = super::coverage::open(bytes, rec)?;
     let doc = lower(&source, rec)?;
     bridge::count(&doc, rec);
     Ok(doc)

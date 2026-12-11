@@ -79,8 +79,9 @@ impl<'a> Reader<'a, '_, '_> {
         blocks: &mut Vec<Block>,
         main: bool,
     ) -> Result<()> {
+        parent.consume();
         let parent_list = list;
-        for n in parent.children().filter(Node::is_element) {
+        for n in parent.children().filter(Element::is_element) {
             match tag(n) {
                 (TEXTNS, "p" | "h") => {
                     self.budget.reserve(blocks, 1)?;
@@ -121,8 +122,9 @@ impl<'a> Reader<'a, '_, '_> {
                     blocks.push(Block::Table(self.table(n)?));
                 },
                 (TEXTNS, "list") => {
+                    n.consume();
                     let mut numbering = self.list_instance(n, parent_list)?;
-                    for item in n.children().filter(Node::is_element) {
+                    for item in n.children().filter(Element::is_element) {
                         if let Some(start) = item.attribute((TEXTNS, "start-value")) {
                             if let (Some(i), Ok(start)) = (numbering.instance, start.parse::<u32>())
                             {
@@ -152,6 +154,7 @@ impl<'a> Reader<'a, '_, '_> {
                     }
                 },
                 (TEXTNS, "section") if main => {
+                    n.consume();
                     self.region(blocks.len(), Some(n))?;
                     self.block_children(n, list, blocks, main)?;
                     self.region(
@@ -166,6 +169,7 @@ impl<'a> Reader<'a, '_, '_> {
                     "section" | "list-item" | "list-header" | "index-body" | "index-title",
                 ) => self.block_children(n, list, blocks, main)?,
                 (TEXTNS, "tracked-changes") => {
+                    n.consume();
                     self.doc.settings.track_revisions =
                         n.attribute((TEXTNS, "track-changes")) != Some("false")
                 },
@@ -228,6 +232,7 @@ impl<'a> Reader<'a, '_, '_> {
     }
 
     fn inlines(&mut self, parent: Element<'a>, base: &RunProps, line: &mut Line) -> Result<()> {
+        parent.consume();
         for n in parent.children() {
             let mut props = base.clone();
             if let Some((_, revision)) = self.active_changes.last() {
@@ -264,6 +269,7 @@ impl<'a> Reader<'a, '_, '_> {
                         .map_err(|_| invalid("invalid text:s count"))?;
                     // A few bytes of source can ask for millions of spaces, so
                     // the whole document shares one text budget for them.
+                    n.consume();
                     self.spaces = self.spaces.saturating_add(count);
                     SemanticLimits::DEFAULT
                         .check_usize(SemanticLimitKind::TextBytes, self.spaces)
@@ -273,6 +279,7 @@ impl<'a> Reader<'a, '_, '_> {
                     line.visible |= count != 0;
                 },
                 (TEXTNS, "tab" | "line-break") => {
+                    n.consume();
                     line.flush(&mut self.budget)?;
                     line.visible = true;
                     self.budget.push_inline(
@@ -297,6 +304,7 @@ impl<'a> Reader<'a, '_, '_> {
                     | "bookmark-end"
                     | "reference-mark-end",
                 ) => {
+                    n.consume();
                     let name = n.attribute((TEXTNS, "name")).unwrap_or("");
                     if n.tag_name().name().ends_with("-end") {
                         if let Some(id) = self.bookmark_ids.remove(name) {
@@ -329,6 +337,7 @@ impl<'a> Reader<'a, '_, '_> {
                     self.comment(n, &props, line)?;
                 },
                 (OFFICENS, "annotation-end") => {
+                    n.consume();
                     if let Some(idx) = n
                         .attribute((OFFICENS, "name"))
                         .and_then(|v| self.comments.remove(v))
@@ -447,6 +456,7 @@ impl<'a> Reader<'a, '_, '_> {
     }
 
     fn note(&mut self, n: Element<'a>, props: &RunProps, line: &mut Line) -> Result<()> {
+        n.consume();
         let Some(body) = child(n, TEXTNS, "note-body") else {
             return self.loss(Category::FootnotesEndnotes);
         };
@@ -553,6 +563,7 @@ impl<'a> Reader<'a, '_, '_> {
     }
 
     fn change(&mut self, n: Element<'a>, props: &RunProps, line: &mut Line) -> Result<()> {
+        n.consume();
         let id = n.attribute((TEXTNS, "change-id")).unwrap_or("");
         if n.has_tag_name((TEXTNS, "change-end")) {
             if let Some(i) = self
@@ -569,6 +580,7 @@ impl<'a> Reader<'a, '_, '_> {
         let Some(change) = self.changes.get(id).copied() else {
             return self.loss(Category::TrackedChanges);
         };
+        change.consume();
         let kind = match tag(change) {
             (TEXTNS, "insertion") => RevisionKind::Inserted,
             (TEXTNS, "deletion") => RevisionKind::Deleted,
@@ -615,7 +627,7 @@ impl<'a> Reader<'a, '_, '_> {
                 // block structure needs a separate revision representation.
                 if change
                     .children()
-                    .filter(Node::is_element)
+                    .filter(Element::is_element)
                     .any(|n| !matches!(tag(n), (TEXTNS, "p") | (OFFICENS, "change-info")))
                 {
                     self.loss(Category::TrackedChanges)?;

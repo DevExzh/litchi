@@ -21,6 +21,28 @@ fn visible_text_fragment<'a>(inline: crate::text::Inline<'a>) -> Option<&'a str>
     }
 }
 
+/// A token observed by a source-fidelity consumer after successful native parsing.
+/// Word arguments retain their original signed decimal spelling. Binary payloads
+/// and hexadecimal escapes are each consumed by the native lexer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SourceToken<'a> {
+    /// Enter a group and inherit its parent's state.
+    GroupStart,
+    /// Leave the current group.
+    GroupEnd,
+    /// A control word or destination.
+    Word {
+        /// ASCII control name, without the backslash.
+        name: &'a str,
+        /// Optional signed numeric parameter.
+        argument: Option<&'a str>,
+    },
+    /// Single-byte RTF control symbol.
+    Symbol(u8),
+    /// A text-bearing source token.
+    Text,
+}
+
 /// Immutable, cheap-to-share RTF document snapshot.
 ///
 /// Parsing always detaches the retained model from the input. Cloning a
@@ -129,6 +151,21 @@ impl Package {
     /// leniency repairs, or a configured limit is exceeded.
     pub fn from_bytes_with_options(input: &[u8], options: OpenOptions) -> crate::Result<Self> {
         Tree::parse_bytes(input, options).map(|model| Self::from_model(model, options))
+    }
+
+    /// Parse a transport and visit its checked native token stream in source order.
+    /// The visitor sees decompressed controls and group boundaries, with binary
+    /// data skipped as one lexical item.
+    ///
+    /// # Errors
+    /// Returns the same native parsing or resource errors as [`Self::from_bytes_with_options`].
+    pub fn from_bytes_with_control_visitor(
+        input: &[u8],
+        options: OpenOptions,
+        mut visit: impl FnMut(SourceToken<'_>),
+    ) -> crate::Result<Self> {
+        Tree::parse_observing(input, options, Some(&mut visit))
+            .map(|model| Self::from_model(model, options))
     }
 
     /// Parse an owned RTF transport allocation and retain it without copying.

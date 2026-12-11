@@ -451,7 +451,11 @@ impl<'a> Tree<'a> {
     /// phase source-free is important for compressed RTF: the retained source
     /// must remain the original LZFu/MELA frame while the decompressed bytes
     /// remain a temporary parser input.
-    fn parse_transport(bytes: &[u8], options: OpenOptions) -> crate::Result<Tree<'static>> {
+    fn parse_transport(
+        bytes: &[u8],
+        options: OpenOptions,
+        visitor: Option<&mut dyn FnMut(crate::read::SourceToken<'_>)>,
+    ) -> crate::Result<Tree<'static>> {
         let limits = options.source_limits_value();
         if bytes.len() > limits.max_input_bytes() {
             return Err(crate::Error::Limit {
@@ -497,6 +501,7 @@ impl<'a> Tree<'a> {
             input_str.as_ref(),
             options,
             retain_ordinary_body_source_span,
+            visitor,
         )?;
         if matches!(input_str, Cow::Owned(_)) {
             // The lexer saw the one-scalar-per-byte view; report offsets into
@@ -511,7 +516,15 @@ impl<'a> Tree<'a> {
     /// Parse borrowed transport bytes and retain an independent copy for
     /// exact-source writing.
     fn parse_internal(bytes: &[u8], options: OpenOptions) -> crate::Result<Tree<'static>> {
-        let mut document = Self::parse_transport(bytes, options)?;
+        Self::parse_observing(bytes, options, None)
+    }
+
+    pub(crate) fn parse_observing(
+        bytes: &[u8],
+        options: OpenOptions,
+        visitor: Option<&mut dyn FnMut(crate::read::SourceToken<'_>)>,
+    ) -> crate::Result<Tree<'static>> {
+        let mut document = Self::parse_transport(bytes, options, visitor)?;
         let mut source = Vec::new();
         source
             .try_reserve(bytes.len())
@@ -527,7 +540,7 @@ impl<'a> Tree<'a> {
     /// Parse an owned transport allocation and move that exact allocation into
     /// the retained source after the detached model has been built.
     fn parse_internal_owned(bytes: Vec<u8>, options: OpenOptions) -> crate::Result<Tree<'static>> {
-        let mut document = Self::parse_transport(&bytes, options)?;
+        let mut document = Self::parse_transport(&bytes, options, None)?;
         document.preserved_source = Some(bytes);
         Ok(document)
     }
@@ -568,6 +581,7 @@ impl<'a> Tree<'a> {
         input: &str,
         options: OpenOptions,
         retain_ordinary_body_source_span: bool,
+        visitor: Option<&mut dyn FnMut(crate::read::SourceToken<'_>)>,
     ) -> crate::Result<Tree<'static>> {
         let limits = options.source_limits_value();
         // Create arena for temporary allocations during parsing
@@ -584,7 +598,7 @@ impl<'a> Tree<'a> {
         // opaque syntax, the reading RTF 1.9.1 ("Destinations", the `\*`
         // control symbol) prescribes for a `{\*\dest ...}` group a reader
         // does not support; see `DestinationDefect::UninterpretableDestination`.
-        Self::parse_tokens_retaining(
+        let document = Self::parse_tokens_retaining(
             &tokens,
             &token_spans,
             input,
@@ -592,7 +606,41 @@ impl<'a> Tree<'a> {
             &lexer_report,
             retain_ordinary_body_source_span,
             &mut |_| {},
-        )
+        )?;
+        if let Some(visit) = visitor {
+            use crate::lexer::Token;
+            use crate::read::SourceToken;
+            for (token, span) in tokens.iter().zip(&token_spans) {
+                let raw = input.get(span.clone()).unwrap_or_default();
+                let item = match token {
+                    Token::OpenBrace => SourceToken::GroupStart,
+                    Token::CloseBrace => SourceToken::GroupEnd,
+                    _ if let Some(control) = raw.strip_prefix('\\') => {
+                        let end = control.bytes().take_while(u8::is_ascii_alphabetic).count();
+                        if end == 0 {
+                            control
+                                .as_bytes()
+                                .first()
+                                .copied()
+                                .map_or(SourceToken::Text, SourceToken::Symbol)
+                        } else {
+                            let (name, rest) = control.split_at(end);
+                            let length = rest
+                                .bytes()
+                                .take_while(|b| b.is_ascii_digit() || *b == b'-')
+                                .count();
+                            SourceToken::Word {
+                                name,
+                                argument: rest.get(..length).filter(|s| !s.is_empty()),
+                            }
+                        }
+                    },
+                    _ => SourceToken::Text,
+                };
+                visit(item);
+            }
+        }
+        Ok(document)
     }
 
     /// Parse the lexed tokens, retrying with each retainable destination

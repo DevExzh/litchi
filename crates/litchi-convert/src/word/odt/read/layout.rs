@@ -41,8 +41,9 @@ fn list_level(level: u8, budget: &mut Budget) -> Result<ListLevel> {
 
 impl<'a> Reader<'a, '_, '_> {
     pub(super) fn list_definition(&mut self, name: &'a str, n: Element<'a>) -> Result<()> {
+        n.consume();
         let mut levels = Vec::new();
-        for c in n.children().filter(Node::is_element) {
+        for c in n.children().filter(Element::is_element) {
             let Some(level) = c
                 .attribute((TEXTNS, "level"))
                 .and_then(|v| v.parse::<u8>().ok())
@@ -62,6 +63,7 @@ impl<'a> Reader<'a, '_, '_> {
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(1);
             if c.has_tag_name((TEXTNS, "list-level-style-bullet")) {
+                c.consume();
                 l.format = NumberFormat(23);
                 l.text.clear();
                 list_text(
@@ -74,6 +76,7 @@ impl<'a> Reader<'a, '_, '_> {
                     &mut self.budget,
                 )?;
             } else if c.has_tag_name((TEXTNS, "list-level-style-number")) {
+                c.consume();
                 l.format = match number_format(c.attribute((STYLENS, "num-format")).unwrap_or("1"))
                 {
                     Some(v) => v,
@@ -329,7 +332,7 @@ impl<'a> Reader<'a, '_, '_> {
             for n in master
                 .into_iter()
                 .flat_map(|m| m.children())
-                .filter(Node::is_element)
+                .filter(Element::is_element)
             {
                 let (slot, story) = match tag(n) {
                     (STYLENS, "header") => (&mut s.headers.default, Story::Header),
@@ -344,7 +347,7 @@ impl<'a> Reader<'a, '_, '_> {
                     },
                 };
                 if n.attribute((STYLENS, "display")) != Some("false") {
-                    *slot = Some(self.substory(n, story)?);
+                    *slot = Some(self.substory(n.consume(), story)?);
                 }
             }
             s.props.title_page = s.headers.first.is_some() || s.footers.first.is_some();
@@ -422,6 +425,7 @@ impl<'a> Reader<'a, '_, '_> {
     }
 
     pub(super) fn table(&mut self, t: Element<'a>) -> Result<Table> {
+        t.consume();
         let mut table = Table::default();
         if let Some(style) = self.table_style(t, "table") {
             table.props.width = style
@@ -444,6 +448,7 @@ impl<'a> Reader<'a, '_, '_> {
                     == Some(t)
         }) {
             if n.has_tag_name((TABLENS, "table-column")) {
+                n.consume();
                 let count = repeat(n, "number-columns-repeated")?;
                 self.grid_columns = self.grid_columns.saturating_add(count);
                 SemanticLimits::DEFAULT
@@ -457,6 +462,7 @@ impl<'a> Reader<'a, '_, '_> {
                     .unwrap_or(0);
                 table.grid.extend(std::iter::repeat_n(width, count));
             } else if n.has_tag_name((TABLENS, "table-row")) {
+                n.consume();
                 let repeat_rows = repeat(n, "number-rows-repeated")?;
                 self.budget.reserve(&mut table.rows, repeat_rows)?;
                 for row_index in 0..repeat_rows {
@@ -480,12 +486,13 @@ impl<'a> Reader<'a, '_, '_> {
                             });
                     }
                     let mut column = 0usize;
-                    for c in n.children().filter(Node::is_element) {
+                    for c in n.children().filter(Element::is_element) {
                         let count = repeat(c, "number-columns-repeated")?;
                         self.budget.reserve(&mut row.cells, count)?;
                         for cell_index in 0..count {
                             let before_cell = (self.budget.used, self.spaces);
                             if c.has_tag_name((TABLENS, "covered-table-cell")) {
+                                c.consume();
                                 if let Some(&(last, span)) = vertical.get(&column)
                                     && last >= table.rows.len()
                                 {

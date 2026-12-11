@@ -1,0 +1,539 @@
+//! Source controls are claimed by the projection for their destination and
+//! owning story. A recognized native keyword in another destination is still
+//! unclaimed. The ordinary native open path does not collect this inventory.
+use super::*;
+use crate::report::{Category, Location, Reason, Recorder};
+use litchi_rtf::read::SourceToken;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+enum Story {
+    #[default]
+    Body,
+    Header,
+    Footer,
+    Note,
+    Comment,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+enum Destination {
+    #[default]
+    Text,
+    Fonts,
+    Colors,
+    Styles,
+    Info,
+    MetadataText,
+    Date,
+    Field,
+    Instruction,
+    Result,
+    Picture,
+    Bookmark,
+    Authors,
+    Lists,
+    List,
+    Level,
+    LevelText,
+    Overrides,
+    Override,
+    Unknown,
+}
+#[derive(Clone, Copy, Default)]
+struct Frame {
+    story: Story,
+    dest: Destination,
+    cell: bool,
+    deleted: bool,
+    first: bool,
+    starred: bool,
+}
+
+#[derive(Default)]
+struct Tracker {
+    stack: Vec<Frame>,
+    state: Frame,
+}
+
+pub(super) fn open(bytes: &[u8], rec: &mut Recorder<'_>) -> Result<litchi_rtf::Package> {
+    let options = open_options(rec.options())?;
+    let mut tracker = Tracker::default();
+    let mut status = Ok(());
+    let pkg = litchi_rtf::Package::from_bytes_with_control_visitor(bytes, options, |item| {
+        if status.is_ok() {
+            status = tracker.visit(item, rec);
+        }
+    })
+    .map_err(|e| Error::read(FileFormat::Rtf, e))?;
+    status?;
+    Ok(pkg)
+}
+
+impl Tracker {
+    fn visit(&mut self, item: SourceToken<'_>, rec: &mut Recorder<'_>) -> Result<()> {
+        match item {
+            SourceToken::GroupStart => {
+                self.stack.push(self.state);
+                self.state.first = true;
+                self.state.starred = false;
+            },
+            SourceToken::GroupEnd => self.state = self.stack.pop().unwrap_or_default(),
+            SourceToken::Symbol(b'*') if self.state.first => self.state.starred = true,
+            SourceToken::Text => self.state.first = false,
+            SourceToken::Symbol(c) => {
+                self.state.first = false;
+                if !matches!(
+                    c,
+                    b'\\' | b'{' | b'}' | b'\'' | b'~' | b'-' | b'_' | b'\n' | b'\r'
+                ) {
+                    self.unmapped(&format!("symbol {c}"), rec)?;
+                }
+            },
+            SourceToken::Word { name, argument } => {
+                let first = std::mem::take(&mut self.state.first);
+                if first && self.enter(name, argument) {
+                    return Ok(());
+                }
+                if first && self.state.starred {
+                    self.state.dest = Destination::Unknown;
+                }
+                if !self.consume(name, argument) {
+                    self.unmapped(name, rec)?;
+                }
+            },
+        }
+        Ok(())
+    }
+
+    fn enter(&mut self, name: &str, arg: Option<&str>) -> bool {
+        use Destination as D;
+        let f = &mut self.state;
+        let body = f.story == Story::Body && f.dest == D::Text && !f.cell && !f.deleted;
+        let next = match (f.dest, name) {
+            (D::Text, "rtf") if self.stack.len() == 1 && arg == Some("1") => D::Text,
+            (D::Text, "fonttbl") if body => D::Fonts,
+            (D::Text, "colortbl") if body => D::Colors,
+            (D::Text, "stylesheet") if body => D::Styles,
+            (D::Text, "revtbl") if body => D::Authors,
+            (D::Text, "listtable") if body => D::Lists,
+            (D::Text, "listoverridetable") if body => D::Overrides,
+            (D::Lists, "list") => D::List,
+            (D::List, "listlevel") => D::Level,
+            (D::Level, "leveltext" | "levelnumbers") | (D::List, "listname") => D::LevelText,
+            (D::Overrides, "listoverride") => D::Override,
+            (D::Override, "lfolevel") => D::Override,
+            (D::Text, "info") if body => D::Info,
+            (
+                D::Info,
+                "title" | "subject" | "author" | "keywords" | "operator" | "company" | "manager"
+                | "category" | "comment" | "doccomm" | "hlinkbase",
+            ) => D::MetadataText,
+            (D::Info, "creatim" | "revtim" | "printim" | "buptim") => D::Date,
+            (D::Text, "header" | "headerl" | "headerr" | "headerf") if body => {
+                f.story = Story::Header;
+                D::Text
+            },
+            (D::Text, "footer" | "footerl" | "footerr" | "footerf") if body => {
+                f.story = Story::Footer;
+                D::Text
+            },
+            (D::Text, "footnote" | "endnote") if body => {
+                f.story = Story::Note;
+                D::Text
+            },
+            (D::Text, "annotation") if body => {
+                f.story = Story::Comment;
+                D::Text
+            },
+            (D::Text, "atnauthor" | "atnid" | "atrfstart" | "atrfend") if body => D::MetadataText,
+            (D::Text, "atnref" | "atndate") if f.story == Story::Comment => D::MetadataText,
+            (D::Text, "bkmkstart" | "bkmkend") if body => D::Bookmark,
+            (D::Text | D::Result, "field")
+                if matches!(f.story, Story::Body | Story::Header | Story::Footer) && !f.deleted =>
+            {
+                D::Field
+            },
+            (D::Field, "fldinst") => D::Instruction,
+            (D::Field, "fldrslt") => D::Result,
+            (D::Text, "pict") if body => D::Picture,
+            _ => return false,
+        };
+        f.dest = next;
+        true
+    }
+
+    fn consume(&mut self, name: &str, arg: Option<&str>) -> bool {
+        use Destination as D;
+        let f = &mut self.state;
+        // Encoding controls affect decoding; they are not document styling.
+        if matches!(name, "uc" | "u") && f.dest != D::Unknown {
+            return true;
+        }
+        match f.dest {
+            D::Text
+                if f.story == Story::Body
+                    && matches!(
+                        name,
+                        "ansi" | "mac" | "pc" | "pca" | "ansicpg" | "deff" | "deftab"
+                    ) =>
+            {
+                true
+            },
+            D::Text if name == "pard" => {
+                f.cell = false;
+                true
+            },
+            D::Text if name == "plain" => true,
+            D::Text if matches!(name, "deleted" | "revised") && f.story == Story::Body => {
+                f.deleted = name == "deleted" && arg != Some("0");
+                true
+            },
+            D::Text
+                if matches!(name, "revauth" | "revauthdel" | "revdttm" | "revdttmdel")
+                    && f.story == Story::Body =>
+            {
+                true
+            },
+            D::Text
+                if matches!(name, "trowd" | "intbl" | "itap" | "nesttableprops")
+                    && f.story == Story::Body =>
+            {
+                f.cell = !(matches!(name, "intbl" | "itap") && arg == Some("0"));
+                true
+            },
+            D::Text
+                if matches!(name, "cell" | "nestcell" | "row" | "nestrow")
+                    && f.story == Story::Body =>
+            {
+                if matches!(name, "row" | "nestrow") {
+                    f.cell = false;
+                }
+                true
+            },
+            D::Text if f.story == Story::Body && f.cell && table_control(name) => true,
+            D::Text
+                if matches!(
+                    f.story,
+                    Story::Header | Story::Footer | Story::Body | Story::Note
+                ) && !f.cell
+                    && run_control(name) =>
+            {
+                true
+            },
+            D::Text
+                if matches!(f.story, Story::Body | Story::Header | Story::Footer)
+                    && !f.cell
+                    && !f.deleted
+                    && paragraph_control(name) =>
+            {
+                true
+            },
+            D::Text if f.cell && matches!(name, "ql" | "qr" | "qc" | "qj") => true,
+            D::Text if matches!(name, "tab" | "par") => true,
+            D::Text if name == "line" => f.story == Story::Body && !f.deleted,
+            D::Text if name == "page" => {
+                matches!(f.story, Story::Body | Story::Header | Story::Footer)
+            },
+            D::Text if name == "column" => f.story == Story::Body,
+            D::Text if name == "chftn" => matches!(f.story, Story::Body | Story::Note),
+            D::Text if name == "ftnalt" => f.story == Story::Note,
+            D::Text if name == "chatn" => f.story == Story::Body,
+            D::Text if f.story == Story::Body && !f.cell && !f.deleted && section_control(name) => {
+                true
+            },
+            D::Fonts => {
+                matches!(name, "f" | "fcharset" | "cpg" | "uc" | "u" | "fnil")
+                    || (name == "fprq" && arg == Some("0"))
+            },
+            D::Colors => matches!(name, "red" | "green" | "blue"),
+            D::Styles => {
+                run_control(name)
+                    || paragraph_control(name)
+                    || matches!(
+                        name,
+                        "s" | "cs"
+                            | "sbasedon"
+                            | "snext"
+                            | "slink"
+                            | "shidden"
+                            | "ssemihidden"
+                            | "sunhideused"
+                            | "sqformat"
+                            | "slocked"
+                            | "spriority"
+                    )
+            },
+            D::Info => matches!(
+                name,
+                "version"
+                    | "vern"
+                    | "id"
+                    | "nofpages"
+                    | "nofwords"
+                    | "nofchars"
+                    | "nofcharsws"
+                    | "edmins"
+            ),
+            D::Date => matches!(name, "yr" | "mo" | "dy" | "hr" | "min" | "sec"),
+            D::Result => matches!(name, "page" | "tab" | "line"),
+            D::Picture => {
+                matches!(
+                    name,
+                    "bin"
+                        | "pngblip"
+                        | "jpegblip"
+                        | "wmetafile"
+                        | "emfblip"
+                        | "dibitmap"
+                        | "picw"
+                        | "pich"
+                        | "picwgoal"
+                        | "pichgoal"
+                        | "picscalex"
+                        | "picscaley"
+                ) || matches!(name, "piccropl" | "piccropr" | "piccropt" | "piccropb")
+                    && arg == Some("0")
+            },
+            D::List => matches!(
+                name,
+                "listid" | "listtemplateid" | "listsimple" | "listhybrid"
+            ),
+            D::Level => matches!(
+                name,
+                "levelnfc"
+                    | "levelnfcn"
+                    | "leveljc"
+                    | "leveljcn"
+                    | "levelfollow"
+                    | "levelstartat"
+                    | "levellegal"
+                    | "levelnorestart"
+                    | "li"
+                    | "fi"
+            ),
+            D::Override => matches!(
+                name,
+                "listid" | "ls" | "listoverridecount" | "listoverridestartat" | "levelstartat"
+            ),
+            _ => false,
+        }
+    }
+
+    fn unmapped(&self, name: &str, rec: &mut Recorder<'_>) -> Result<()> {
+        let f = self.state;
+        let category = match f.dest {
+            Destination::Fonts => Category::Fonts,
+            Destination::Colors | Destination::Styles => Category::Styles,
+            Destination::Lists
+            | Destination::List
+            | Destination::Level
+            | Destination::LevelText
+            | Destination::Overrides
+            | Destination::Override => Category::Numbering,
+            Destination::Field | Destination::Result | Destination::Instruction => Category::Fields,
+            Destination::Picture => Category::Images,
+            Destination::Info | Destination::MetadataText | Destination::Date => Category::Metadata,
+            _ if f.cell => Category::Tables,
+            _ if f.deleted => Category::TrackedChanges,
+            _ => match f.story {
+                Story::Header | Story::Footer => Category::HeadersFooters,
+                Story::Note => Category::FootnotesEndnotes,
+                Story::Comment => Category::Comments,
+                Story::Body => Category::Other,
+            },
+        };
+        let context = if f.cell {
+            "cell"
+        } else if f.deleted {
+            "deletion"
+        } else {
+            "story"
+        };
+        let word: String = name.chars().take(96).collect();
+        rec.dropped(
+            category,
+            Location::Document,
+            Reason::UnmappedSourceItem {
+                name: format!("{:?}/{context}/{:?}/\\{word}", f.story, f.dest),
+            },
+        )
+    }
+}
+
+fn run_control(name: &str) -> bool {
+    matches!(
+        name,
+        "b" | "i"
+            | "f"
+            | "fs"
+            | "cf"
+            | "chcbpat"
+            | "cb"
+            | "highlight"
+            | "ul"
+            | "ulnone"
+            | "uld"
+            | "uldash"
+            | "uldashd"
+            | "uldashdd"
+            | "uldb"
+            | "ulth"
+            | "ulw"
+            | "ulwave"
+            | "ulc"
+            | "strike"
+            | "striked"
+            | "caps"
+            | "scaps"
+            | "v"
+            | "outl"
+            | "shad"
+            | "embo"
+            | "impr"
+            | "noproof"
+            | "super"
+            | "sub"
+            | "nosupersub"
+            | "up"
+            | "dn"
+            | "expnd"
+            | "expndtw"
+            | "charscalex"
+            | "kerning"
+            | "lang"
+            | "langfe"
+            | "ltrch"
+            | "rtlch"
+            | "cs"
+            | "fcs"
+    )
+}
+fn paragraph_control(name: &str) -> bool {
+    matches!(
+        name,
+        "s" | "ql"
+            | "qr"
+            | "qc"
+            | "qj"
+            | "li"
+            | "ri"
+            | "fi"
+            | "sb"
+            | "sa"
+            | "sl"
+            | "slmult"
+            | "keep"
+            | "keepn"
+            | "pagebb"
+            | "widctlpar"
+            | "nowidctlpar"
+            | "noline"
+            | "outlinelevel"
+            | "ltrpar"
+            | "rtlpar"
+            | "ls"
+            | "ilvl"
+            | "tx"
+            | "tqr"
+            | "tqc"
+            | "tqdec"
+            | "tb"
+            | "tldot"
+            | "tlhyph"
+            | "tlul"
+            | "tlmdot"
+    )
+}
+fn section_control(name: &str) -> bool {
+    matches!(
+        name,
+        "sect"
+            | "sectd"
+            | "sbknone"
+            | "sbkcol"
+            | "sbkpage"
+            | "sbkeven"
+            | "sbkodd"
+            | "paperw"
+            | "paperh"
+            | "pgwsxn"
+            | "pghsxn"
+            | "landscape"
+            | "lndscpsxn"
+            | "margl"
+            | "margr"
+            | "margt"
+            | "margb"
+            | "marglsxn"
+            | "margrsxn"
+            | "margtsxn"
+            | "margbsxn"
+            | "gutter"
+            | "guttersxn"
+            | "headery"
+            | "footery"
+            | "titlepg"
+            | "rtlsect"
+            | "ltrsect"
+            | "cols"
+            | "colsx"
+            | "linebetcol"
+            | "colno"
+            | "colw"
+            | "colsr"
+            | "pgnstarts"
+            | "vertalt"
+            | "vertalc"
+            | "vertalj"
+            | "vertalb"
+    )
+}
+fn table_control(name: &str) -> bool {
+    matches!(
+        name,
+        "cellx"
+            | "trrh"
+            | "trhdr"
+            | "trkeep"
+            | "clmgf"
+            | "clmrg"
+            | "clvmgf"
+            | "clvmrg"
+            | "clvertalt"
+            | "clvertalc"
+            | "clvertalb"
+            | "clfittext"
+            | "clnowrap"
+            | "clcbpat"
+            | "clbrdrt"
+            | "clbrdrl"
+            | "clbrdrb"
+            | "clbrdrr"
+            | "brdrw"
+            | "brdrcf"
+            | "brsp"
+            | "brdrs"
+            | "brdrdb"
+            | "brdrdot"
+            | "brdrdash"
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn the_same_control_has_different_owners_in_body_and_field_results() {
+        let options = Options::new();
+        let mut rec = Recorder::new(&options);
+        open(
+            br"{\rtf1\ansi {\b Body}{\field{\*\fldinst AUTHOR}{\fldrslt {\b Result}}}}",
+            &mut rec,
+        )
+        .unwrap();
+        let report = rec.finish(()).report;
+        assert_eq!(report.findings().len(), 1);
+        assert!(
+            matches!(&report.findings()[0].reason,Reason::UnmappedSourceItem{name} if name.ends_with("/Result/\\b"))
+        );
+    }
+}

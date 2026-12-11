@@ -2,6 +2,7 @@
 //! Mixed content must be read in document order, including markers between runs.
 
 mod body;
+mod coverage;
 mod drawings;
 mod fidelity;
 mod layout;
@@ -17,12 +18,11 @@ use crate::word::{
     model::*,
     retained::{self, Budget},
 };
+use coverage::{Element, Xml};
 use litchi_core::{FileFormat, Metadata};
 use litchi_odf_common::namespace::*;
 use litchi_odf_common::{SemanticLimitKind, SemanticLimits};
-use roxmltree::{Document as Xml, Node};
-
-type Element<'a> = Node<'a, 'a>;
+use roxmltree::Node;
 
 fn read_error(e: impl Into<crate::LeafError>) -> Error {
     Error::read(FileFormat::Odt, e)
@@ -33,7 +33,7 @@ fn invalid(message: &str) -> Error {
 }
 
 fn parse(xml: &str) -> Result<Xml<'_>> {
-    let dom = Xml::parse_with_options(
+    let dom = roxmltree::Document::parse_with_options(
         xml,
         roxmltree::ParsingOptions {
             nodes_limit: SemanticLimits::DEFAULT.max_units() as u32,
@@ -56,11 +56,13 @@ fn parse(xml: &str) -> Result<Xml<'_>> {
             }));
         }
     }
-    Ok(dom)
+    Xml::new(dom)
 }
 
 fn child<'a>(n: Element<'a>, ns: &str, name: &str) -> Option<Element<'a>> {
-    n.children().find(|c| c.has_tag_name((ns, name)))
+    n.children()
+        .find(|c| c.has_tag_name((ns, name)))
+        .map(Element::consume)
 }
 
 fn tag(n: Element<'_>) -> (&str, &str) {
@@ -88,22 +90,6 @@ fn open_options(rec: &Recorder<'_>) -> Result<litchi_odf_common::OpenOptions> {
     Ok(OpenOptions::new().source_limits(bounds))
 }
 
-fn audit_user_properties(dom: &Xml<'_>, rec: &mut Recorder<'_>) -> Result<()> {
-    if let Some(meta) = child(dom.root_element(), OFFICENS, "meta") {
-        for _ in meta
-            .children()
-            .filter(|n| n.has_tag_name((METANS, "user-defined")))
-        {
-            rec.dropped(
-                Category::Metadata,
-                Location::Document,
-                Reason::NotYetSupported,
-            )?;
-        }
-    }
-    Ok(())
-}
-
 pub(in crate::word) fn read(bytes: &[u8], rec: &mut Recorder<'_>) -> Result<Document> {
     let options = open_options(rec)?;
     if bytes.starts_with(litchi_core::detection::utils::ZIP_SIGNATURE) {
@@ -124,11 +110,15 @@ pub(in crate::word) fn read(bytes: &[u8], rec: &mut Recorder<'_>) -> Result<Docu
                 rec.dropped(category, Location::Document, Reason::NotRepresentable)?;
             }
         }
-        if let Some(meta) = part("meta.xml")?
-            && let Ok(s) = std::str::from_utf8(&meta)
-        {
-            let dom = parse(s)?;
-            audit_user_properties(&dom, rec)?;
+        let metadata = source.metadata().map_err(read_error)?;
+        for name in ["meta.xml", "settings.xml"] {
+            if let Some(bytes) = part(name)? {
+                let dom = parse(
+                    std::str::from_utf8(&bytes).map_err(|_| invalid("invalid UTF-8 in ODT XML"))?,
+                )?;
+                fidelity::auxiliary(dom.root_element(), &metadata, rec)?;
+                dom.finish(rec)?;
+            }
         }
         let content = part("content.xml")?.ok_or_else(|| invalid("missing ODT content.xml"))?;
         let styles = part("styles.xml")?;
@@ -141,18 +131,11 @@ pub(in crate::word) fn read(bytes: &[u8], rec: &mut Recorder<'_>) -> Result<Docu
             .transpose()?
             .map(parse)
             .transpose()?;
-        lower(
-            &content,
-            styles.as_ref(),
-            source.metadata().map_err(read_error)?,
-            Some(&source),
-            rec,
-        )
+        lower(&content, styles.as_ref(), metadata, Some(&source), rec)
     } else {
         let source = litchi_odt::flat::Document::from_bytes_with_options(bytes, options)
             .map_err(read_error)?;
         let content = parse(source.xml())?;
-        audit_user_properties(&content, rec)?;
         lower(
             &content,
             None,
@@ -202,7 +185,9 @@ fn lower<'a>(
         .budget
         .charge(retained::metadata_bytes(&reader.doc.metadata))?;
     for dom in styles.into_iter().chain(std::iter::once(content)) {
-        reader.index(dom.root_element())?;
+        reader.budget.charge(dom.bytes())?;
+        fidelity::auxiliary(dom.root_element(), &reader.doc.metadata, reader.rec)?;
+        reader.index(dom.root_element().consume())?;
     }
     reader.styles.link(&mut reader.doc, reader.rec)?;
     let body = child(content.root_element(), OFFICENS, "body")
@@ -218,6 +203,9 @@ fn lower<'a>(
     }
     if !reader.active_changes.is_empty() {
         reader.loss(Category::TrackedChanges)?;
+    }
+    for dom in styles.into_iter().chain(std::iter::once(content)) {
+        dom.finish(reader.rec)?;
     }
     bridge::count(&reader.doc, reader.rec);
     Ok(reader.doc)
@@ -277,10 +265,11 @@ impl<'a, 'r, 'o> Reader<'a, 'r, 'o> {
     }
 
     fn index(&mut self, root: Element<'a>) -> Result<()> {
-        for n in root.children().filter(Node::is_element) {
+        for n in root.children().filter(Element::is_element) {
             match tag(n) {
                 (OFFICENS, "styles" | "automatic-styles" | "master-styles" | "font-face-decls") => {
-                    for definition in n.children().filter(Node::is_element) {
+                    n.consume();
+                    for definition in n.children().filter(Element::is_element) {
                         let name = definition.attribute((STYLENS, "name")).unwrap_or("");
                         match tag(definition) {
                             (STYLENS, "style" | "default-style") => self.styles.add(
@@ -290,6 +279,7 @@ impl<'a, 'r, 'o> Reader<'a, 'r, 'o> {
                                 &mut self.budget,
                             )?,
                             (STYLENS, "font-face") => {
+                                definition.consume();
                                 self.budget.insert(
                                     &mut self.styles.fonts,
                                     name,
@@ -320,12 +310,12 @@ impl<'a, 'r, 'o> Reader<'a, 'r, 'o> {
                 (OFFICENS, "scripts") if n.children().any(|c| c.is_element()) => {
                     self.loss(Category::Macros)?
                 },
-                (OFFICENS, "body" | "meta" | "scripts") => {},
+                (OFFICENS, "body" | "meta" | "settings" | "scripts") => {},
                 _ => self.loss(Category::Settings)?,
             }
         }
-        for n in root.descendants().filter(Node::is_element) {
-            fidelity::attributes(n, self.rec)?;
+        for n in root.descendants().filter(Element::is_element) {
+            fidelity::measures(n, self.rec)?;
             match tag(n) {
                 (OFFICENS, "annotation-end") => {
                     if let Some(name) = n.attribute((OFFICENS, "name")) {
@@ -336,8 +326,9 @@ impl<'a, 'r, 'o> Reader<'a, 'r, 'o> {
                     if let (Some(id), Some(change)) = (
                         n.attribute((TEXTNS, "id"))
                             .or_else(|| n.attribute((XMLNS, "id"))),
-                        n.children().find(Node::is_element),
+                        n.children().find(Element::is_element),
                     ) {
+                        n.consume();
                         self.budget.insert(&mut self.changes, id, change)?;
                     }
                 },

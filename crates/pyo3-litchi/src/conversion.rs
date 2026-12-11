@@ -274,7 +274,7 @@ pub struct ConversionReason {
     value: Option<u64>,
     /// The largest value accepted by the target.
     maximum: Option<u64>,
-    /// The producer field whose optional value was ignored.
+    /// The ignored producer field or qualified unmapped source item.
     field: Option<String>,
     /// The unreadable property-set stream or the omitted compound-file entry.
     stream: Option<String>,
@@ -328,6 +328,7 @@ impl ConversionReason {
                 result.value = Some(u64::from(*value));
             },
             Core::AssumedImageDpi { dpi } => result.value = Some(u64::from(*dpi)),
+            Core::UnmappedSourceItem { name } => result.field = Some(name.clone()),
             Core::OmittedCompoundEntry { name } => result.stream = Some(name.clone()),
             Core::UnreadableStream { stream, dropped } => {
                 result.stream = Some((*stream).to_owned());

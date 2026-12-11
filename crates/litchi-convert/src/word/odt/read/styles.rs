@@ -95,11 +95,12 @@ impl<'a> Catalog<'a> {
         rec: &mut Recorder<'_>,
         budget: &mut Budget,
     ) -> Result<()> {
+        n.consume();
         let family = n.attribute((STYLENS, "family")).unwrap_or("");
         let name = n.attribute((STYLENS, "name")).unwrap_or("");
         let mut run = RunProps::default();
         let mut para = ParaProps::default();
-        for c in n.children().filter(Node::is_element) {
+        for c in n.children().filter(Element::is_element) {
             match tag(c) {
                 (STYLENS, "text-properties") => self.run_props(c, &mut run, rec)?,
                 (STYLENS, "paragraph-properties") => paragraph_props(c, &mut para, rec, budget)?,
@@ -397,7 +398,7 @@ impl<'a> Catalog<'a> {
     }
 
     fn run_props(&self, n: Element<'_>, p: &mut RunProps, rec: &mut Recorder<'_>) -> Result<()> {
-        for a in n.attributes() {
+        for a in n.properties() {
             let v = a.value();
             let font = || {
                 self.fonts
@@ -541,7 +542,7 @@ fn paragraph_props(
     rec: &mut Recorder<'_>,
     budget: &mut Budget,
 ) -> Result<()> {
-    for a in n.attributes() {
+    for a in n.properties() {
         let v = a.value();
         let unsigned = || twips(v)?.try_into().ok();
         let key = (a.namespace().unwrap_or(""), a.name());
@@ -630,7 +631,7 @@ fn paragraph_props(
             )?,
         }
     }
-    for c in n.children().filter(Node::is_element) {
+    for c in n.children().filter(Element::is_element) {
         if !c.has_tag_name((STYLENS, "tab-stops")) {
             rec.degraded(
                 Category::ParagraphFormatting,
@@ -639,7 +640,11 @@ fn paragraph_props(
             )?;
             continue;
         }
-        for t in c.children().filter(Node::is_element) {
+        c.consume();
+        for t in c.children().filter(Element::is_element) {
+            if t.has_tag_name((STYLENS, "tab-stop")) {
+                t.consume();
+            }
             if let Some(position) = t.attribute((STYLENS, "position")).and_then(twips) {
                 budget.reserve(&mut p.tabs, 1)?;
                 p.tabs.push(TabStop {

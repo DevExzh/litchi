@@ -278,6 +278,7 @@ class ReasonKind(enum.Enum):
     ChartFeature = "chart_feature"
     ThreadedConversation = "threaded_conversation"
     OmittedCompoundEntry = "omitted_compound_entry"
+    UnmappedSourceItem = "unmapped_source_item"
 
     NotRepresentable = "not_representable"
     NotYetSupported = "not_yet_supported"

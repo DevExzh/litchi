@@ -1,5 +1,6 @@
 //! Rich Text Format adapters for the Word composition model.
 
+mod coverage;
 mod format;
 mod picture;
 pub(super) mod read;
@@ -10,6 +11,11 @@ use crate::options::Options;
 use litchi_core::FileFormat;
 
 fn open(bytes: &[u8], options: &Options) -> Result<litchi_rtf::Package> {
+    litchi_rtf::Package::from_bytes_with_options(bytes, open_options(options)?)
+        .map_err(|e| Error::read(FileFormat::Rtf, e))
+}
+
+fn open_options(options: &Options) -> Result<litchi_rtf::read::OpenOptions> {
     use litchi_rtf::read::{OpenOptions, SourceLimits};
     let lim = options.reopen_limits;
     let cap =
@@ -39,6 +45,5 @@ fn open(bytes: &[u8], options: &Options) -> Result<litchi_rtf::Package> {
         })
         .and_then(|b| b.build())
         .map_err(|e| Error::read(FileFormat::Rtf, e))?;
-    litchi_rtf::Package::from_bytes_with_options(bytes, OpenOptions::from(limits))
-        .map_err(|e| Error::read(FileFormat::Rtf, e))
+    Ok(OpenOptions::from(limits))
 }

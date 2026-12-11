@@ -1,193 +1,259 @@
-//! Attribute-level losses on nodes whose text or geometry is otherwise retained.
-
+//! Contracts for delegated metadata and presentation-independent ODF syntax.
+//! All other source items must be consumed by the lowering that uses them.
 use super::*;
+use roxmltree::{Attribute, Node as Raw};
 
-pub(super) fn attributes(n: Element<'_>, rec: &mut Recorder<'_>) -> Result<()> {
-    let (ns, local) = tag(n);
-    let category = match ns {
-        TEXTNS if matches!(local, "span" | "p" | "h") => Category::ParagraphFormatting,
-        TEXTNS if local.starts_with("list") => Category::Numbering,
-        TEXTNS if local.starts_with("bookmark") || local.starts_with("reference-mark") => {
-            Category::Bookmarks
+fn key<'a>(n: Raw<'a, 'a>) -> (&'a str, &'a str) {
+    (n.tag_name().namespace().unwrap_or(""), n.tag_name().name())
+}
+
+pub(super) fn irrelevant_element(n: Raw<'_, '_>) -> bool {
+    match key(n) {
+        // Namespace/version containers, cached pagination and empty script containers.
+        (
+            OFFICENS,
+            "document" | "document-content" | "document-styles" | "document-meta"
+            | "document-settings",
+        ) => n.parent().is_some_and(|v| v.is_root()),
+        (OFFICENS, "scripts") => !n.children().any(|v| v.is_element()),
+        (TEXTNS, "soft-page-break") => true,
+        // The row itself carries the repeating header flag.
+        (
+            TABLENS,
+            "table-header-rows" | "table-rows" | "table-columns" | "table-header-columns",
+        ) => true,
+        _ => false,
+    }
+}
+
+pub(super) fn irrelevant_attribute(n: Raw<'_, '_>, a: Attribute<'_, '_>) -> bool {
+    match (key(n), a.namespace(), a.name(), a.value()) {
+        (
+            (
+                OFFICENS,
+                "document" | "document-content" | "document-styles" | "document-meta"
+                | "document-settings",
+            ),
+            Some(OFFICENS),
+            "version",
+            _,
+        ) => true,
+        (
+            (OFFICENS, "document"),
+            Some(OFFICENS),
+            "mimetype",
+            "application/vnd.oasis.opendocument.text"
+            | "application/vnd.oasis.opendocument.text-template",
+        ) => true,
+        ((DRAWNS, "image" | "object") | (TEXTNS, "a"), Some(XLINKNS), "type", "simple") => true,
+        ((DRAWNS, "image" | "object"), Some(XLINKNS), "show", "embed")
+        | ((DRAWNS, "image" | "object"), Some(XLINKNS), "actuate", "onLoad") => true,
+        ((TABLENS, "table-cell"), Some(OFFICENS), "value-type", "string") => true,
+        _ => false,
+    }
+}
+
+// Looking up an enum with a fallback does not consume an unrecognized value.
+pub(super) fn mapped_value(n: Raw<'_, '_>, a: Attribute<'_, '_>) -> bool {
+    match (key(n), a.namespace(), a.name()) {
+        ((STYLENS, "graphic-properties"), Some(STYLENS), "wrap") => {
+            matches!(a.value(), "none" | "parallel" | "run-through")
         },
-        TEXTNS if local.starts_with("change") || local == "tracked-changes" => {
-            Category::TrackedChanges
+        ((STYLENS, "graphic-properties"), Some(STYLENS), "horizontal-rel") => {
+            matches!(a.value(), "page" | "page-content" | "char" | "paragraph")
         },
-        TEXTNS if local.starts_with("note") => Category::FootnotesEndnotes,
-        TEXTNS if local == "section" => Category::Sections,
-        TEXTNS => Category::Fields,
-        DRAWNS => Category::Shapes,
-        TABLENS => Category::Tables,
-        STYLENS if local == "graphic-properties" => Category::Shapes,
-        STYLENS if local.starts_with("table-") => Category::Tables,
-        STYLENS if local.starts_with("page-") || local == "columns" || local == "master-page" => {
-            Category::Sections
+        ((STYLENS, "graphic-properties"), Some(STYLENS), "vertical-rel") => {
+            matches!(a.value(), "page" | "page-content" | "line" | "paragraph")
         },
-        STYLENS => Category::Styles,
-        OFFICENS if local.starts_with("annotation") => Category::Comments,
-        _ => return Ok(()),
+        ((TEXTNS, "note"), Some(TEXTNS), "note-class") => {
+            matches!(a.value(), "footnote" | "endnote")
+        },
+        ((DRAWNS, "frame"), Some(TEXTNS), "anchor-type") => {
+            matches!(a.value(), "as-char" | "char" | "page" | "paragraph")
+        },
+        _ => true,
+    }
+}
+
+fn qualified(ns: Option<&str>, local: &str) -> String {
+    let prefix = match ns.unwrap_or("") {
+        OFFICENS => "office",
+        TEXTNS => "text",
+        TABLENS => "table",
+        STYLENS => "style",
+        FONS => "fo",
+        SVGNS => "svg",
+        DRAWNS => "draw",
+        DCNS => "dc",
+        METANS => "meta",
+        CONFIGNS => "config",
+        XLINKNS => "xlink",
+        XMLNS => "xml",
+        MATHNS => "math",
+        v => v,
     };
-    for a in n.attributes() {
-        let key = (a.namespace().unwrap_or(""), a.name());
-        let carried = match (ns, local) {
-            // These are checked by the formatting readers while interpreting
-            // each individual value.
-            (STYLENS, "text-properties" | "paragraph-properties") => true,
-            (STYLENS, "style") => matches!(
-                key,
-                (
-                    STYLENS,
-                    "name"
-                        | "display-name"
-                        | "family"
-                        | "parent-style-name"
-                        | "next-style-name"
-                        | "master-page-name"
-                )
-            ),
-            (STYLENS, "default-style") => key == (STYLENS, "family"),
-            (STYLENS, "font-face") => matches!(key, (STYLENS, "name") | (SVGNS, "font-family")),
-            (STYLENS, "page-layout-properties") => matches!(
-                key,
-                (
-                    FONS,
-                    "margin"
-                        | "margin-top"
-                        | "margin-bottom"
-                        | "margin-left"
-                        | "margin-right"
-                        | "page-width"
-                        | "page-height"
-                ) | (STYLENS, "print-orientation" | "writing-mode" | "num-format")
-            ),
-            (STYLENS, "page-layout") => key == (STYLENS, "name"),
-            (STYLENS, "master-page") => matches!(key, (STYLENS, "name" | "page-layout-name")),
-            (STYLENS, "table-column-properties") => key == (STYLENS, "column-width"),
-            (STYLENS, "table-properties") => matches!(key, (STYLENS, "width") | (TABLENS, "align")),
-            (STYLENS, "table-row-properties") => {
-                matches!(key, (STYLENS, "row-height" | "min-row-height"))
-            },
-            (STYLENS, "table-cell-properties") => matches!(
-                key,
-                (
-                    FONS,
-                    "border"
-                        | "border-top"
-                        | "border-bottom"
-                        | "border-right"
-                        | "border-left"
-                        | "background-color"
-                        | "padding"
-                        | "padding-top"
-                        | "padding-bottom"
-                        | "padding-left"
-                        | "padding-right"
-                ) | (STYLENS, "vertical-align")
-            ),
-            (STYLENS, "graphic-properties") => {
-                matches!(
-                    key,
-                    (
-                        STYLENS,
-                        "wrap" | "run-through" | "horizontal-rel" | "vertical-rel" | "wrap-contour"
-                    )
-                ) || matches!(key,(STYLENS,"horizontal-pos") if a.value()=="from-left")
-                    || matches!(key,(STYLENS,"vertical-pos") if a.value()=="from-top")
-            },
-            (STYLENS, "columns") => matches!(key, (FONS, "column-count" | "column-gap")),
-            (STYLENS, "header-footer-properties") => key == (FONS, "min-height"),
-            (STYLENS, "tab-stop") => matches!(key, (STYLENS, "position" | "type" | "leader-style")),
-            (STYLENS, "list-level-properties") => matches!(
-                key,
-                (FONS, "text-align") | (TEXTNS, "list-level-position-and-space-mode")
-            ),
-            (STYLENS, "list-level-label-alignment") => matches!(
-                key,
-                (TEXTNS, "label-followed-by") | (FONS, "margin-left" | "text-indent")
-            ),
-            (TEXTNS, "p" | "h" | "span") => matches!(key, (TEXTNS, "style-name" | "outline-level")),
-            (TEXTNS, "s") => key == (TEXTNS, "c"),
-            (TEXTNS, "a") => {
-                key == (XLINKNS, "href") || (key == (XLINKNS, "type") && a.value() == "simple")
-            },
-            (
-                TEXTNS,
-                "bookmark"
-                | "bookmark-start"
-                | "bookmark-end"
-                | "reference-mark"
-                | "reference-mark-start"
-                | "reference-mark-end",
-            ) => key == (TEXTNS, "name"),
-            (TEXTNS, "bookmark-ref" | "reference-ref") => {
-                matches!(key, (TEXTNS, "ref-name" | "reference-format"))
-            },
-            (TEXTNS, "list-item") => key == (TEXTNS, "start-value"),
-            (TEXTNS, "list-style") => key == (STYLENS, "name"),
-            (TEXTNS, "list") => matches!(
-                key,
-                (XMLNS, "id")
-                    | (
-                        TEXTNS,
-                        "style-name" | "continue-numbering" | "continue-list"
-                    )
-            ),
-            (TEXTNS, "list-level-style-number" | "list-level-style-bullet") => matches!(
-                key,
-                (
-                    TEXTNS,
-                    "level" | "bullet-char" | "start-value" | "display-levels"
-                ) | (STYLENS, "num-prefix" | "num-suffix" | "num-format")
-            ),
-            (TEXTNS, "note") => key == (TEXTNS, "note-class"),
-            (TEXTNS, "change" | "change-start" | "change-end") => key == (TEXTNS, "change-id"),
-            (TEXTNS, "changed-region") => matches!(key, (TEXTNS, "id") | (XMLNS, "id")),
-            (TEXTNS, "tracked-changes") => key == (TEXTNS, "track-changes"),
-            (TEXTNS, "section") => key == (TEXTNS, "style-name"),
-            (TEXTNS, "sequence") => key == (TEXTNS, "name"),
-            (OFFICENS, "annotation" | "annotation-end") => key == (OFFICENS, "name"),
-            (
-                TABLENS,
-                "table" | "table-row" | "table-cell" | "table-column" | "covered-table-cell",
-            ) => {
-                matches!(
-                    key,
-                    (
-                        TABLENS,
-                        "style-name"
-                            | "number-rows-repeated"
-                            | "number-columns-repeated"
-                            | "number-columns-spanned"
-                            | "number-rows-spanned"
-                    )
-                ) || (key == (OFFICENS, "value-type") && a.value() == "string")
-            },
-            (DRAWNS, "frame") => matches!(
-                key,
-                (SVGNS, "x" | "y" | "width" | "height")
-                    | (TEXTNS, "anchor-type")
-                    | (DRAWNS, "style-name")
-            ),
-            (DRAWNS, "image" | "object") => {
-                matches!(key, (XLINKNS, "href"))
-                    || matches!(key,(XLINKNS,"type") if a.value()=="simple")
-                    || matches!(key,(XLINKNS,"show") if a.value()=="embed")
-                    || matches!(key,(XLINKNS,"actuate") if a.value()=="onLoad")
-            },
-            _ => false,
-        };
-        if !carried {
-            rec.degraded(category, Location::Document, Reason::NotYetSupported)?;
-        } else if let Some(length) = parse_length(a.value()) {
-            let rounded = match (ns, local, key) {
-                (DRAWNS, "frame", (SVGNS, _)) => length.emu(),
-                (STYLENS, "text-properties", (_, "font-size" | "font-size-complex")) => {
-                    length.half_points()
+    let name: String = local.chars().take(96).collect();
+    if prefix.is_empty() {
+        name
+    } else {
+        format!("{}:{name}", prefix.chars().take(96).collect::<String>())
+    }
+}
+
+pub(super) fn unmapped(
+    n: Raw<'_, '_>,
+    a: Option<Attribute<'_, '_>>,
+    rec: &mut Recorder<'_>,
+) -> Result<()> {
+    let (ns, local) = key(n);
+    let category = match ns {
+        TEXTNS if local.starts_with("change") => Category::TrackedChanges,
+        TEXTNS if local.starts_with("list") => Category::Numbering,
+        TEXTNS if local.starts_with("note") => Category::FootnotesEndnotes,
+        TEXTNS if matches!(local, "p" | "h" | "section") => Category::ParagraphFormatting,
+        TEXTNS if local == "span" => Category::CharacterFormatting,
+        TEXTNS => Category::Fields,
+        TABLENS => Category::Tables,
+        DRAWNS | SVGNS => Category::Shapes,
+        CONFIGNS => Category::Settings,
+        METANS | DCNS => Category::Metadata,
+        STYLENS if local == "text-properties" => Category::CharacterFormatting,
+        STYLENS if local == "paragraph-properties" => Category::ParagraphFormatting,
+        STYLENS => Category::Styles,
+        _ => Category::Other,
+    };
+    let mut name = qualified(Some(ns), local);
+    if let Some(a) = a {
+        name.push_str("/@");
+        name.push_str(&qualified(a.namespace(), a.name()));
+    }
+    if ns == CONFIGNS
+        && let Some(item) = n.attribute((CONFIGNS, "name"))
+    {
+        name.push(' ');
+        name.extend(item.chars().take(96));
+    }
+    rec.dropped(
+        category,
+        Location::Document,
+        Reason::UnmappedSourceItem { name },
+    )
+}
+
+pub(super) fn measures(n: Element<'_>, rec: &mut Recorder<'_>) -> Result<()> {
+    for a in n.raw.attributes() {
+        if let Some(length) = parse_length(a.value()) {
+            let (category, rounded) = match (tag(n), a.namespace(), a.name()) {
+                ((DRAWNS, "frame"), Some(SVGNS), _) => (Category::Shapes, length.emu()),
+                ((STYLENS, "text-properties"), _, "font-size" | "font-size-complex") => {
+                    (Category::CharacterFormatting, length.half_points())
                 },
-                _ => length.twips(),
+                _ => (Category::Styles, length.twips()),
             };
             if rounded.is_some_and(|v| v.rounded) {
                 rec.degraded(category, Location::Document, Reason::Rounded)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn auxiliary(root: Element<'_>, m: &Metadata, rec: &mut Recorder<'_>) -> Result<()> {
+    if let Some(meta) = child(root, OFFICENS, "meta") {
+        for n in meta.children().filter(Element::is_element) {
+            let value = n.raw.text().unwrap_or("");
+            let scalar = match tag(n) {
+                (DCNS, "title") => m.title.as_deref() == Some(value),
+                (DCNS, "subject") => m.subject.as_deref() == Some(value),
+                (DCNS, "description") => m.description.as_deref() == Some(value),
+                (DCNS, "language") => m.language.as_deref() == Some(value),
+                (DCNS, "creator") => m.last_modified_by.as_deref() == Some(value),
+                (METANS, "initial-creator") => m.author.as_deref() == Some(value),
+                (METANS, "generator") => m.application.as_deref() == Some(value),
+                (METANS, "keyword") => m.keywords.iter().any(|v| v == value),
+                (METANS, "creation-date") => {
+                    m.created.is_some()
+                        && m.created == litchi_core::metadata::Timestamp::parse(value).ok()
+                },
+                (DCNS, "date") => {
+                    m.modified.is_some()
+                        && m.modified == litchi_core::metadata::Timestamp::parse(value).ok()
+                },
+                (METANS, "editing-cycles") => m.revision.as_deref() == Some(value),
+                (METANS, "template") => {
+                    if m.template.as_deref() == n.raw.attribute((XLINKNS, "href")) {
+                        n.consume().attribute((XLINKNS, "href"));
+                    }
+                    false
+                },
+                (METANS, "document-statistic") => {
+                    n.consume();
+                    for (name, count) in [
+                        ("page-count", m.page_count),
+                        ("word-count", m.word_count),
+                        ("character-count", m.character_count),
+                    ] {
+                        if let Some(count) = count
+                            && n.raw
+                                .attribute((METANS, name))
+                                .and_then(|v| v.parse::<u32>().ok())
+                                == Some(count)
+                        {
+                            n.attribute((METANS, name));
+                        }
+                    }
+                    false
+                },
+                (METANS, "user-defined") => {
+                    rec.dropped(
+                        Category::Metadata,
+                        Location::Document,
+                        Reason::NotYetSupported,
+                    )?;
+                    false
+                },
+                _ => false,
+            };
+            if scalar {
+                n.consume().text();
+            }
+        }
+    }
+    if let Some(settings) = child(root, OFFICENS, "settings") {
+        for n in settings.descendants().filter(Element::is_element) {
+            match tag(n) {
+                (
+                    CONFIGNS,
+                    "config-item-set"
+                    | "config-item-map-indexed"
+                    | "config-item-map-named"
+                    | "config-item-map-entry",
+                ) => {
+                    n.consume().attribute((CONFIGNS, "name"));
+                },
+                (CONFIGNS, "config-item")
+                    if matches!(
+                        n.raw.attribute((CONFIGNS, "name")),
+                        Some(
+                            "ViewId"
+                                | "ViewAreaTop"
+                                | "ViewAreaLeft"
+                                | "ViewAreaWidth"
+                                | "ViewAreaHeight"
+                                | "VisibleTop"
+                                | "VisibleLeft"
+                                | "VisibleWidth"
+                                | "VisibleHeight"
+                                | "CursorPositionX"
+                                | "CursorPositionY"
+                        )
+                    ) =>
+                {
+                    n.consume().attribute((CONFIGNS, "name"));
+                    n.attribute((CONFIGNS, "type"));
+                    n.text();
+                },
+                _ => {},
             }
         }
     }

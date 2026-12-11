@@ -9,6 +9,7 @@ impl<'a> Reader<'a, '_, '_> {
         props: &RunProps,
         line: &mut Line,
     ) -> Result<()> {
+        n.consume();
         let style = n
             .attribute((DRAWNS, "style-name"))
             .and_then(|name| self.styles.node(n, "graphic", name))
@@ -207,6 +208,7 @@ impl<'a> Reader<'a, '_, '_> {
         props: &RunProps,
         line: &mut Line,
     ) -> Result<()> {
+        n.consume();
         let latex = n
             .descendants()
             .find(|v| {
