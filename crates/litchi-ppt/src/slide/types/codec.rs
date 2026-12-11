@@ -611,35 +611,34 @@ impl Slide<'_> {
 
     /// Extract all text from slide and its shapes.
     pub(super) fn extract_all_text(&self) -> Result<String> {
-        let mut text_parts = Vec::new();
+        let mut text = String::new();
+        Self::append_record_text(
+            &mut text,
+            &self.record,
+            self.outline_text_bodies,
+            self.source_limits,
+        )?;
+        Ok(text)
+    }
 
-        // 1. Extract text from direct slide records (TextCharsAtom, etc.)
-        // Note: record.extract_text() already recursively processes all children
-        let record_text = self.record.extract_text()?;
-        let record_trimmed = record_text.trim();
-        if !record_trimmed.is_empty() {
-            text_parts.push(record_trimmed.to_string());
-        }
-
-        // 2. Extract text from Escher/PPDrawing (shapes, text boxes), with
-        // outline references resolved into the slide-list text they select.
-        // This is separate from regular record text extraction.
-        if let Some(ppdrawing) = self.record.find_child(RecordType::PPDrawing) {
-            let escher_text = crate::odraw::text_from_slide_drawing(
-                &ppdrawing.data,
-                self.outline_text_bodies,
-                self.source_limits,
-            )?;
-            let escher_trimmed = escher_text.trim();
-            if !escher_trimmed.is_empty() {
-                text_parts.push(escher_trimmed.to_string());
+    pub(crate) fn append_record_text(
+        text: &mut String,
+        record: &crate::records::Record,
+        outline: &[crate::OutlineTextBody],
+        limits: crate::SourceLimits,
+    ) -> Result<()> {
+        let start = text.len();
+        text.push_str(record.text().trim());
+        if let Some(drawing) = record.find_child(RecordType::PPDrawing) {
+            let drawn = crate::odraw::text_from_slide_drawing(&drawing.data, outline, limits)?;
+            let drawn = drawn.trim();
+            if !drawn.is_empty() {
+                if text.len() > start {
+                    text.push('\n');
+                }
+                text.push_str(drawn);
             }
         }
-
-        Ok(if text_parts.is_empty() {
-            String::new()
-        } else {
-            text_parts.join("\n")
-        })
+        Ok(())
     }
 }

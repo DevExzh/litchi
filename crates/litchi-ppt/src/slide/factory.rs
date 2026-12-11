@@ -136,6 +136,38 @@ impl<'doc> SlideFactory<'doc> {
         offset: u32,
         entry: &'doc SlideDirectoryEntry,
     ) -> Result<SlideData<'doc>> {
+        let record = self.parse_slide_record(offset)?;
+
+        let note_descriptor = self.slide_directory.notes_index().descriptor(
+            &record,
+            entry.slide_id(),
+            self.persist_mapping,
+        );
+
+        Ok(SlideData {
+            persist_id: entry.persist_id(),
+            slide_id: entry.slide_id(),
+            slide_list_text: entry.list_text().to_string(),
+            outline_text_interactions: entry.outline_text_interactions().to_vec(),
+            outline_text_refs: entry.outline_text_refs().to_vec(),
+            outline_text_bodies: entry.outline_text_bodies(),
+            offset: offset as usize,
+            record,
+            doc_data: self.source,
+            note_descriptor,
+            source_limits: self.source_limits,
+        })
+    }
+
+    pub(crate) fn record_for_entry(&self, entry: &SlideDirectoryEntry) -> Result<Record> {
+        let persist_id = entry.persist_id();
+        let offset = self.persist_mapping.get_offset(persist_id).ok_or_else(|| {
+            Error::InvalidFormat(format!("No offset found for persist_id {persist_id}"))
+        })?;
+        self.parse_slide_record(offset)
+    }
+
+    fn parse_slide_record(&self, offset: u32) -> Result<Record> {
         let offset_usize = offset as usize;
 
         if offset_usize + 8 > self.source.bytes().len() {
@@ -155,25 +187,7 @@ impl<'doc> SlideFactory<'doc> {
             )));
         }
 
-        let note_descriptor = self.slide_directory.notes_index().descriptor(
-            &record,
-            entry.slide_id(),
-            self.persist_mapping,
-        );
-
-        Ok(SlideData {
-            persist_id: entry.persist_id(),
-            slide_id: entry.slide_id(),
-            slide_list_text: entry.list_text().to_string(),
-            outline_text_interactions: entry.outline_text_interactions().to_vec(),
-            outline_text_refs: entry.outline_text_refs().to_vec(),
-            outline_text_bodies: entry.outline_text_bodies(),
-            offset: offset_usize,
-            record,
-            doc_data: self.source,
-            note_descriptor,
-            source_limits: self.source_limits,
-        })
+        Ok(record)
     }
 
     /// Create iterator over all slides.

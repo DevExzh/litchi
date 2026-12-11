@@ -1481,16 +1481,25 @@ impl Presentation {
         );
         let mut text = String::new();
 
-        for (idx, entry) in self.inner.slide_directory.entries().iter().enumerate() {
-            let slide = Slide::from_slide_data(factory.parse_slide(entry.persist_id())?, idx + 1);
-            let slide_text = slide.text()?;
-            if slide_text.is_empty() {
-                continue;
-            }
-            if !text.is_empty() {
+        for entry in self.inner.slide_directory.entries() {
+            let record = factory.record_for_entry(entry)?;
+            let before = text.len();
+            if before != 0 {
                 text.push_str("\n\n");
             }
-            text.push_str(slide_text);
+            let start = text.len();
+            Slide::append_record_text(
+                &mut text,
+                &record,
+                entry.outline_text_bodies(),
+                self.inner.source_limits,
+            )?;
+            if text.len() == start {
+                text.push_str(entry.list_text());
+            }
+            if text.len() == start {
+                text.truncate(before);
+            }
         }
 
         Ok(text)
