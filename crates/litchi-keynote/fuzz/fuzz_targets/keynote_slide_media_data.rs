@@ -8,6 +8,9 @@
 //! content, exact no-ops, inverse patches, stale conflicts, and source
 //! preservation without embedding a large native Keynote document.
 
+#[allow(dead_code, reason = "this target uses a subset of the shared media fixtures")]
+#[path = "../../tests/support/slide_media_fixture.rs"]
+mod fixture;
 mod keynote_slide_media_data_seed;
 
 use std::{fmt::Debug, fmt::Display, hint::black_box, sync::OnceLock};
@@ -273,10 +276,10 @@ fn exercise_package(package: &Package, data: &[u8]) {
 
 fn replacement(part: MediaPart, movie_position: usize, before: &[u8], data: &[u8]) -> Vec<u8> {
     let prefix = match (part, movie_position) {
-        (MediaPart::Content, 2) => seed::REPLACED_AUDIO_BYTES,
-        (MediaPart::Content, _) => seed::REPLACED_MOVIE_BYTES,
-        (MediaPart::Poster, _) => seed::REPLACED_POSTER_BYTES,
-        _ => seed::REPLACED_MOVIE_BYTES,
+        (MediaPart::Content, 2) => fixture::REPLACED_AUDIO_BYTES,
+        (MediaPart::Content, _) => fixture::REPLACED_MOVIE_BYTES,
+        (MediaPart::Poster, _) => fixture::REPLACED_POSTER_BYTES,
+        _ => fixture::REPLACED_MOVIE_BYTES,
     };
     let mut value = prefix.to_vec();
     let remaining = MAX_REPLACEMENT_BYTES.saturating_sub(value.len());
@@ -293,10 +296,10 @@ fn replacement(part: MediaPart, movie_position: usize, before: &[u8], data: &[u8
 
 fn incompatible_replacement(part: MediaPart, movie_position: usize) -> Vec<u8> {
     match (part, movie_position) {
-        (MediaPart::Content, 2) => seed::REPLACED_MOVIE_BYTES.to_vec(),
-        (MediaPart::Content, _) => seed::REPLACED_POSTER_BYTES.to_vec(),
-        (MediaPart::Poster, _) => seed::REPLACED_MOVIE_BYTES.to_vec(),
-        _ => seed::REPLACED_POSTER_BYTES.to_vec(),
+        (MediaPart::Content, 2) => fixture::REPLACED_MOVIE_BYTES.to_vec(),
+        (MediaPart::Content, _) => fixture::REPLACED_POSTER_BYTES.to_vec(),
+        (MediaPart::Poster, _) => fixture::REPLACED_MOVIE_BYTES.to_vec(),
+        _ => fixture::REPLACED_POSTER_BYTES.to_vec(),
     }
 }
 

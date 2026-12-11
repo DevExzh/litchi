@@ -108,7 +108,7 @@ fn source_built_bytes() -> &'static [u8] {
     static BYTES: OnceLock<Box<[u8]>> = OnceLock::new();
     BYTES
         .get_or_init(|| {
-            decode_hex(SOURCE_BUILT_PACKAGE)
+            decode_hex(SOURCE_BUILT_PACKAGE.strip_prefix(b"hex:").expect("hex fixture prefix"))
                 .unwrap_or_else(|| {
                     panic!("source-built Keynote appearance package has invalid hex")
                 })

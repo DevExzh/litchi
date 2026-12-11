@@ -10,6 +10,9 @@
 //! inverted only from its exact source snapshot, and a stale or foreign
 //! source must be rejected without changing its bytes.
 
+#[allow(dead_code, reason = "this target uses a subset of the shared media fixtures")]
+#[path = "../../tests/support/slide_media_fixture.rs"]
+mod fixture;
 mod keynote_slide_media_data_seed;
 
 use std::{fmt::Debug, fmt::Display, hint::black_box, sync::OnceLock};
