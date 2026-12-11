@@ -7,7 +7,8 @@ use std::io::Write;
 use super::formula::{Expr, text};
 use super::model::{
     Border, Cell, Color, Fill, Font, FormulaKind, Line, LineStyle, NameScope, Pane, Pattern,
-    RichText, Script, Sheet, SheetKind, Styles, Underline, VAlign, Value, Visibility, Workbook, Xf,
+    RichText, RowInfo, Script, Sheet, SheetKind, Styles, Underline, VAlign, Value, Visibility,
+    Workbook, Xf,
 };
 use super::opc::{self, PartSpec, Rel, escape};
 
@@ -127,6 +128,11 @@ pub fn write_to_with_parts<W: Write>(
         let number = index + 1;
         let mut sheet_rels = Vec::new();
         let extra = objects.sheets.remove(&index).unwrap_or_default();
+        if !extra.row_runs.is_empty() && !sheet.rows.is_empty() {
+            return Err(std::io::Error::other(
+                "worksheet has both row runs and explicit row properties",
+            ));
+        }
         if extra
             .visuals
             .last_key_value()
@@ -924,12 +930,16 @@ fn sheet_xml(
     sheet_view_xml(&mut xml, sheet, index == workbook.active_sheet);
     let row_height = f64::from(sheet.default_row_height.unwrap_or(300)) / 20.0;
     let _ = write!(xml, "<sheetFormatPr defaultRowHeight=\"{row_height}\"");
+    if extra.rows_hidden_by_default {
+        xml.push_str(r#" zeroHeight="1""#);
+    }
     if let Some(width) = sheet.default_column_width {
         let _ = write!(xml, " baseColWidth=\"{width}\"");
     }
     let max_row_outline = sheet
         .rows
         .values()
+        .chain(extra.row_runs.iter().map(|(_, info)| info))
         .map(|row| row.outline)
         .max()
         .unwrap_or(0);
@@ -974,7 +984,30 @@ fn sheet_xml(
         }
         xml.push_str("</cols>");
     }
-    sheet_data_xml(&mut xml, workbook, sheet, strings);
+    if extra.row_runs.is_empty() {
+        let rows = sheet.rows.iter().map(|(&row, &info)| (row, info));
+        sheet_data_xml(
+            &mut xml,
+            workbook,
+            sheet,
+            strings,
+            extra.rows_hidden_by_default,
+            rows,
+        );
+    } else {
+        let rows = extra
+            .row_runs
+            .iter()
+            .flat_map(|(range, info)| range.clone().map(|row| (row, *info)));
+        sheet_data_xml(
+            &mut xml,
+            workbook,
+            sheet,
+            strings,
+            extra.rows_hidden_by_default,
+            rows,
+        );
+    }
     let protection = &sheet.protection;
     if protection.protected {
         xml.push_str("<sheetProtection");
@@ -1162,13 +1195,16 @@ fn sheet_data_xml(
     workbook: &Workbook,
     sheet: &Sheet,
     strings: &mut SharedStrings,
+    rows_hidden_by_default: bool,
+    rows: impl Iterator<Item = (u32, RowInfo)>,
 ) {
     xml.push_str("<sheetData>");
-    let mut rows = sheet.rows.iter().peekable();
+    let mut rows = rows.peekable();
     let mut cells = sheet.cells.iter().peekable();
+    let mut address = Vec::with_capacity(10);
     loop {
         let next_cell_row = cells.peek().map(|cell| cell.row);
-        let next_info_row = rows.peek().map(|(row, _)| **row);
+        let next_info_row = rows.peek().map(|(row, _)| *row);
         let row = match (next_cell_row, next_info_row) {
             (None, None) => break,
             (Some(a), Some(b)) => a.min(b),
@@ -1176,7 +1212,7 @@ fn sheet_data_xml(
             (None, Some(b)) => b,
         };
         let info = if next_info_row == Some(row) {
-            rows.next().map(|(_, info)| *info)
+            rows.next().map(|(_, info)| info)
         } else {
             None
         };
@@ -1190,7 +1226,9 @@ fn sheet_data_xml(
                 );
             }
             if info.hidden {
-                xml.push_str(" hidden=\"1\"");
+                xml.push_str(r#" hidden="1""#);
+            } else if rows_hidden_by_default {
+                xml.push_str(r#" hidden="0""#);
             }
             if info.outline > 0 {
                 let _ = write!(xml, " outlineLevel=\"{}\"", info.outline);
@@ -1201,18 +1239,36 @@ fn sheet_data_xml(
             if let Some(xf) = info.xf {
                 let _ = write!(xml, " s=\"{xf}\" customFormat=\"1\"");
             }
+        } else if rows_hidden_by_default {
+            xml.push_str(r#" hidden="1""#);
         }
         xml.push('>');
         while let Some(cell) = cells.next_if(|cell| cell.row == row) {
-            cell_xml(xml, workbook, cell, strings);
+            cell_xml(xml, workbook, cell, strings, &mut address);
         }
         xml.push_str("</row>");
     }
     xml.push_str("</sheetData>");
 }
 
-fn cell_xml(xml: &mut String, workbook: &Workbook, cell: &Cell, strings: &mut SharedStrings) {
-    let _ = write!(xml, "<c r=\"{}\"", cell_ref(cell.row, cell.column));
+fn cell_xml(
+    xml: &mut String,
+    workbook: &Workbook,
+    cell: &Cell,
+    strings: &mut SharedStrings,
+    address: &mut Vec<u8>,
+) {
+    xml.push_str(r#"<c r=""#);
+    if let Ok(at) = litchi_sheet::Cell::at(cell.row, cell.column) {
+        address.clear();
+        at.append_a1(address);
+        xml.push_str(
+            std::str::from_utf8(address).expect("A1 references use ASCII letters and digits"),
+        );
+    } else {
+        xml.push_str(&cell_ref(cell.row, cell.column));
+    }
+    xml.push('"');
     if cell.xf != 0 {
         let _ = write!(xml, " s=\"{}\"", cell.xf);
     }

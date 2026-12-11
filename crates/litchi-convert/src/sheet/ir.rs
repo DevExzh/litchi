@@ -89,7 +89,20 @@ fn read(
 ) -> Result<Model> {
     match source {
         #[cfg(feature = "ods")]
-        FileFormat::Ods => super::ods::read::read(input, recorder).map(Model::from),
+        FileFormat::Ods => {
+            let mut objects = Default::default();
+            let workbook = super::ods::read::read_for_target(
+                input,
+                target,
+                (target == FileFormat::Xlsx).then_some(&mut objects),
+                recorder,
+            )?;
+            Ok(Model {
+                workbook,
+                objects,
+                iso_dates: Default::default(),
+            })
+        },
         FileFormat::Xls => {
             let package = read_xls(input, recorder.options())?;
             #[cfg(feature = "ods")]

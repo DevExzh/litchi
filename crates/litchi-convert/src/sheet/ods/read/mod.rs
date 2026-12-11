@@ -18,12 +18,20 @@ use styles::Formats;
 
 const FORMAT: FileFormat = FileFormat::Ods;
 
-/// The row records a workbook may expand its repeated rows into: one full
-/// worksheet. Rows repeat as runs in ODS but each row is a record of its own
-/// in the target, so a few bytes of XML can describe billions of them.
+/// Maximum number of explicit row records in one worksheet.
 const MAX_ROW_RECORDS: u64 = litchi_sheet::formula::MAX_ROW as u64 + 1;
 
-pub(in crate::sheet) fn read(input: &[u8], rec: &mut Recorder<'_>) -> Result<Workbook> {
+#[cfg(test)]
+fn read(input: &[u8], rec: &mut Recorder<'_>) -> Result<Workbook> {
+    read_for_target(input, FileFormat::Xlsx, None, rec)
+}
+
+pub(in crate::sheet) fn read_for_target(
+    input: &[u8],
+    target: FileFormat,
+    mut objects: Option<&mut litchi_xlsx::authoring::ObjectParts>,
+    rec: &mut Recorder<'_>,
+) -> Result<Workbook> {
     let pkg = package(input, Kind::Spreadsheet, rec.options())?;
     let doc = document(pkg.content_xml(), FORMAT)?;
     let common = pkg.styles_xml().map(|s| document(s, FORMAT)).transpose()?;
@@ -67,7 +75,7 @@ pub(in crate::sheet) fn read(input: &[u8], rec: &mut Recorder<'_>) -> Result<Wor
     let mut retained = 0u64;
     // Row properties stay runs until every sheet has been counted.
     let mut row_runs = Vec::<(usize, u32, u32, RowInfo)>::new();
-    let mut row_records = 0u64;
+    let mut row_bytes = 0u64;
     for table in body
         .children()
         .filter(|n| n.has_tag_name((TABLENS, "table")))
@@ -142,26 +150,51 @@ pub(in crate::sheet) fn read(input: &[u8], rec: &mut Recorder<'_>) -> Result<Wor
                 .descendants()
                 .filter(|n| n.has_tag_name((TABLENS, "table-row")) && owns(*n, table))
         };
-        let mut covered = 0u32;
-        let mut heights = std::collections::BTreeMap::<Option<u16>, u32>::new();
+        // A default applies beyond the last used cell, so only switch defaults
+        // when we know the properties of every row through the grid edge.
+        let mut covered = 0;
+        let mut hidden_rows = 0;
+        let mut heights = std::collections::BTreeMap::new();
         for row in rows() {
-            let count = repeat(row, "number-rows-repeated");
-            covered = covered.saturating_add(count);
-            let weight = heights.entry(row_height(&formats.styles, row)).or_default();
-            *weight = weight.saturating_add(count);
+            let count = repeat(row, "number-rows-repeated")
+                .min(litchi_sheet::formula::MAX_ROW + 1 - covered);
+            covered += count;
+            *heights
+                .entry(row_height(&formats.styles, row))
+                .or_insert(0u32) += count;
+            if row_hidden(row) || grouping(row, table, "table-row-group").1 {
+                hidden_rows += count;
+            }
+            if covered == litchi_sheet::formula::MAX_ROW + 1 {
+                break;
+            }
         }
-        if covered > litchi_sheet::formula::MAX_ROW {
+        let full = covered == litchi_sheet::formula::MAX_ROW + 1;
+        if full {
             sheet.default_row_height = heights
                 .into_iter()
                 .max_by_key(|&(_, n)| n)
                 .and_then(|(h, _)| h);
         }
+        let hidden_default = full && hidden_rows > covered / 2;
+        if hidden_default {
+            if target == FileFormat::Xlsx {
+                if let Some(parts) = objects.as_deref_mut() {
+                    parts.set_rows_hidden_by_default(i, true);
+                }
+            } else {
+                rec.degraded(Category::Dimensions, loc, Reason::NotYetSupported)?;
+            }
+        }
+        let mut row_records = 0u64;
         let mut grid = Grid {
             book: &mut book,
             formats: &mut formats,
             rec,
             index: i,
             retained: &mut retained,
+            hidden_default,
+            target,
         };
         let mut row = 0u32;
         let mut folded = 0;
@@ -195,6 +228,18 @@ pub(in crate::sheet) fn read(input: &[u8], rec: &mut Recorder<'_>) -> Result<Wor
                         litchi_odf_common::SemanticLimitKind::CachedRows,
                         row_records,
                         MAX_ROW_RECORDS,
+                    ));
+                }
+                // Bound storage across sheets before expanding any of these runs.
+                row_bytes = row_bytes
+                    .saturating_add(u64::from(last - first) * size_of::<(u32, RowInfo)>() as u64);
+                let maximum = litchi_odf_common::SemanticLimits::default().max_content_bytes();
+                if row_bytes > maximum {
+                    return Err(limit(
+                        FORMAT,
+                        litchi_odf_common::SemanticLimitKind::ContentBytes,
+                        row_bytes,
+                        maximum,
                     ));
                 }
                 if let Some(b) = &grid.rec.options().budget {
@@ -236,7 +281,13 @@ pub(in crate::sheet) fn read(input: &[u8], rec: &mut Recorder<'_>) -> Result<Wor
         book.sheets.push(sheet);
     }
     for (i, first, last, info) in row_runs {
-        book.sheets[i].rows.extend((first..last).map(|r| (r, info)));
+        if let Some(parts) = objects.as_deref_mut() {
+            parts
+                .add_row_run(i, first..last, info)
+                .map_err(|e| Error::write(FileFormat::Xlsx, e))?;
+        } else {
+            book.sheets[i].rows.extend((first..last).map(|r| (r, info)));
+        }
     }
     names(body, NameScope::Workbook, &mut book, rec)?;
     for n in body.descendants().filter(Node::is_element) {
@@ -372,6 +423,11 @@ fn cell_range(s: &str) -> Option<Range> {
     }
 }
 
+fn row_hidden(n: Node<'_, '_>) -> bool {
+    n.attribute((TABLENS, "visibility"))
+        .is_some_and(|v| v != "visible")
+}
+
 fn row_height(styles: &Styles<'_>, row: Node<'_, '_>) -> Option<u16> {
     styles
         .property(
@@ -392,6 +448,8 @@ struct Grid<'a, 'src, 'opts> {
     rec: &'a mut Recorder<'opts>,
     index: usize,
     retained: &'a mut u64,
+    hidden_default: bool,
+    target: FileFormat,
 }
 
 impl Grid<'_, '_, '_> {
@@ -412,8 +470,9 @@ impl Grid<'_, '_, '_> {
         let last = row
             .saturating_add(count)
             .min(litchi_sheet::formula::MAX_ROW + 1);
+        let source_height = row_height(&self.formats.styles, n);
         let height =
-            row_height(&self.formats.styles, n).filter(|h| Some(*h) != sheet.default_row_height);
+            (source_height != sheet.default_row_height).then(|| source_height.unwrap_or(300));
         let xf = n
             .attribute((TABLENS, "default-cell-style-name"))
             .map(|s| self.formats.xf(s, 0, self.book, loc, self.rec))
@@ -421,12 +480,24 @@ impl Grid<'_, '_, '_> {
         let info = RowInfo {
             height,
             xf,
-            hidden: group.hidden
-                || n.attribute((TABLENS, "visibility"))
-                    .is_some_and(|v| v != "visible"),
+            hidden: group.hidden || row_hidden(n),
             ..group
         };
-        let run = (info != RowInfo::default() && row < last).then_some((row, last, info));
+        let default = RowInfo {
+            hidden: self.hidden_default,
+            ..Default::default()
+        };
+        let rest = RowInfo {
+            collapsed: false,
+            ..info
+        };
+        // A group closes on the first row of the run. All following rows
+        // can still inherit the sheet defaults.
+        let run = (info != default && row < last).then(|| {
+            let end = if rest == default { row + 1 } else { last };
+            (row, end, info)
+        });
+        let first_cell = sheet.cells.len();
 
         let mut col = 0u32;
         for cell in n.children().filter(|c| {
@@ -499,6 +570,34 @@ impl Grid<'_, '_, '_> {
                 }
             }
             col = col.saturating_add(columns);
+        }
+        let end = sheet.cells.len();
+        if end > first_cell {
+            // Complete a row before repeating it so the writer can stream its cells in order.
+            let width = end - first_cell;
+            let extra_rows = last - row - 1;
+            if extra_rows > 0 {
+                sheet.cells.reserve(extra_rows as usize * width);
+                for repeated in row + 1..last {
+                    for i in first_cell..end {
+                        let mut cell = sheet.cells[i].clone();
+                        cell.row = repeated;
+                        if let Some(f) = &mut cell.formula {
+                            shift(&mut f.expr, repeated - row, 0);
+                            if let FormulaKind::Array(area) = &mut f.kind {
+                                area.first_row = repeated;
+                                area.last_row = (area.last_row + repeated - row)
+                                    .min(litchi_sheet::formula::MAX_ROW);
+                            }
+                        }
+                        sheet.cells.push(cell);
+                    }
+                }
+            }
+            // Binary writers have no hidden-row default. Preserve it on populated rows.
+            if self.hidden_default && self.target != FileFormat::Xlsx && rest == default {
+                sheet.rows.extend((row..last).map(|r| (r, rest)));
+            }
         }
         Ok(run)
     }
@@ -652,57 +751,61 @@ impl Grid<'_, '_, '_> {
                 .expansion
                 .charge((bytes as u64).saturating_mul(cells - 1), FORMAT)?;
         }
-        for row in r..=range.last_row {
-            for column in c..=range.last_column {
-                let xf = explicit
-                    .or(row_xf)
-                    .or_else(|| {
-                        sheet
-                            .columns
-                            .iter()
-                            .find(|v| (v.first..=v.last).contains(&column))
-                            .and_then(|v| v.xf)
-                    })
-                    .unwrap_or(0);
-                let area = |span: (u32, u32)| {
-                    Range::new(
-                        row,
-                        column,
-                        row.saturating_add(span.0 - 1)
-                            .min(litchi_sheet::formula::MAX_ROW),
-                        column
-                            .saturating_add(span.1 - 1)
-                            .min(litchi_sheet::formula::MAX_COLUMN),
-                    )
-                };
-                let formula = formula.as_ref().map(|expr| {
-                    Box::new(Formula {
-                        expr: shift(expr.clone(), row - r, column - c),
-                        kind: if n
-                            .attribute((TABLENS, "number-matrix-rows-spanned"))
+        let area = |row: u32, column: u32, span: (u32, u32)| {
+            Range::new(
+                row,
+                column,
+                row.saturating_add(span.0 - 1)
+                    .min(litchi_sheet::formula::MAX_ROW),
+                column
+                    .saturating_add(span.1 - 1)
+                    .min(litchi_sheet::formula::MAX_COLUMN),
+            )
+        };
+        for column in c..=range.last_column {
+            let xf = explicit
+                .or(row_xf)
+                .or_else(|| {
+                    sheet
+                        .columns
+                        .iter()
+                        .find(|v| (v.first..=v.last).contains(&column))
+                        .and_then(|v| v.xf)
+                })
+                .unwrap_or(0);
+            let formula = formula.as_ref().map(|expr| {
+                let mut expr = expr.clone();
+                shift(&mut expr, 0, column - c);
+                Box::new(Formula {
+                    expr,
+                    kind: if n
+                        .attribute((TABLENS, "number-matrix-rows-spanned"))
+                        .is_none()
+                        && n.attribute((TABLENS, "number-matrix-columns-spanned"))
                             .is_none()
-                            && n.attribute((TABLENS, "number-matrix-columns-spanned"))
-                                .is_none()
-                        {
-                            FormulaKind::Normal
-                        } else {
-                            FormulaKind::Array(area(matrix))
-                        },
-                    })
-                });
-                sheet.cells.push(Cell {
-                    row,
-                    column,
-                    value: value.clone(),
-                    formula,
-                    xf,
-                });
-                if spans != (1, 1) {
-                    sheet.merges.push(area(spans));
-                }
-                if let Some(href) = link {
-                    let (target, location) =
-                        if let Some(fragment) = href.strip_prefix('#') {
+                    {
+                        FormulaKind::Normal
+                    } else {
+                        FormulaKind::Array(area(r, column, matrix))
+                    },
+                })
+            });
+            sheet.cells.push(Cell {
+                row: r,
+                column,
+                value: value.clone(),
+                formula,
+                xf,
+            });
+        }
+        if spans != (1, 1) || link.is_some() || annotation.is_some() {
+            for row in r..=range.last_row {
+                for column in c..=range.last_column {
+                    if spans != (1, 1) {
+                        sheet.merges.push(area(row, column, spans));
+                    }
+                    if let Some(href) = link {
+                        let (target, location) = if let Some(fragment) = href.strip_prefix('#') {
                             (
                                 None,
                                 Some(fragment.rsplit_once('.').map_or_else(
@@ -713,22 +816,23 @@ impl Grid<'_, '_, '_> {
                         } else {
                             (Some(href.to_owned()), None)
                         };
-                    sheet.hyperlinks.push(Hyperlink {
-                        range: area((1, 1)),
-                        target,
-                        location,
-                        display: None,
-                        tooltip: None,
-                    });
-                }
-                if let Some((author, text)) = &annotation {
-                    sheet.comments.push(Comment {
-                        row,
-                        column,
-                        author: author.clone(),
-                        text: text.clone(),
-                        visible: false,
-                    });
+                        sheet.hyperlinks.push(Hyperlink {
+                            range: Range::cell(row, column),
+                            target,
+                            location,
+                            display: None,
+                            tooltip: None,
+                        });
+                    }
+                    if let Some((author, text)) = &annotation {
+                        sheet.comments.push(Comment {
+                            row,
+                            column,
+                            author: author.clone(),
+                            text: text.clone(),
+                            visible: false,
+                        });
+                    }
                 }
             }
         }
@@ -854,7 +958,7 @@ fn date_serial(text: &str, date1904: bool) -> Option<f64> {
     )
 }
 
-fn shift(mut expr: Expr, dr: u32, dc: u32) -> Expr {
+fn shift(expr: &mut Expr, dr: u32, dc: u32) {
     fn apply(e: &mut Expr, dr: u32, dc: u32) {
         match e {
             Expr::Reference(r) => {
@@ -885,9 +989,8 @@ fn shift(mut expr: Expr, dr: u32, dc: u32) -> Expr {
         }
     }
     if dr != 0 || dc != 0 {
-        apply(&mut expr, dr, dc)
+        apply(expr, dr, dc);
     }
-    expr
 }
 
 #[cfg(test)]

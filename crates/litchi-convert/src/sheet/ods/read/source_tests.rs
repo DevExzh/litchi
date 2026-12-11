@@ -34,7 +34,8 @@ fn repeated_rows_are_counted_as_runs_before_they_expand() {
             )
         })
         .collect::<String>();
-    assert!(limit(&hidden).contains("CachedRows"));
+    let (book, _) = workbook(&hidden);
+    assert!(book.sheets.iter().all(|s| s.rows.is_empty()));
     let styled = (0..50)
         .map(|i| {
             format!(
@@ -42,12 +43,90 @@ fn repeated_rows_are_counted_as_runs_before_they_expand() {
             )
         })
         .collect::<String>();
-    assert!(limit(&styled).contains("CachedRows"));
+    assert!(limit(&styled).contains("ContentBytes"));
     let (book, _) = workbook(
         r#"<table:table table:name="S"><table:table-row table:visibility="collapse" table:number-rows-repeated="1000"><table:table-cell/></table:table-row></table:table>"#,
     );
     assert_eq!(book.sheets[0].rows.len(), 1000);
     assert!(book.sheets[0].rows.values().all(|r| r.hidden));
+}
+
+#[test]
+fn hidden_unused_rows_become_sheet_defaults_with_visible_exceptions() {
+    let body = ["First", "Second"].map(|name| format!(r#"<table:table table:name="{name}"><table:table-row table:number-rows-repeated="100"><table:table-cell office:value-type="float" office:value="1"/><table:table-cell office:value-type="float" office:value="2"/></table:table-row><table:table-row table:number-rows-repeated="1048476" table:visibility="collapse" table:style-name="Tail"><table:table-cell/></table:table-row></table:table>"#)).concat();
+    let styles = r#"<style:style style:name="Tail" style:family="table-row"><style:table-row-properties style:row-height="22pt"/></style:style>"#;
+    let input = sample(Kind::Spreadsheet, styles, &body);
+    let bytes = convert(&input, FileFormat::Xlsx, &Options::new())
+        .unwrap()
+        .output;
+    let package = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+    let mut seen = 0;
+    for part in package
+        .try_iter_parts()
+        .map(|p| p.unwrap())
+        .filter(|p| p.partname().as_str().starts_with("/xl/worksheets/sheet"))
+    {
+        let xml = std::str::from_utf8(part.blob()).unwrap();
+        let doc = roxmltree::Document::parse(xml).unwrap();
+        let defaults = doc
+            .descendants()
+            .find(|n| n.tag_name().name() == "sheetFormatPr")
+            .unwrap();
+        assert_eq!(defaults.attribute("zeroHeight"), Some("1"));
+        assert_eq!(defaults.attribute("defaultRowHeight"), Some("22"));
+        let rows: Vec<_> = doc
+            .descendants()
+            .filter(|n| n.tag_name().name() == "row")
+            .collect();
+        assert_eq!(rows.len(), 100);
+        assert!(
+            rows.iter()
+                .all(|r| r.attribute("hidden") == Some("0") && r.attribute("ht") == Some("15"))
+        );
+        assert!(
+            rows.iter()
+                .all(|r| r.children().filter(|c| c.is_element()).count() == 2)
+        );
+        seen += 1;
+    }
+    assert_eq!(seen, 2);
+}
+
+#[test]
+fn a_group_closing_on_a_hidden_tail_needs_one_summary_row() {
+    let body = r#"<table:table table:name="S"><table:table-row-group table:display="false"><table:table-row><table:table-cell/></table:table-row></table:table-row-group><table:table-row table:number-rows-repeated="1048575" table:visibility="collapse"><table:table-cell/></table:table-row></table:table>"#;
+    let (book, _) = workbook(body);
+    let rows = &book.sheets[0].rows;
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[&0].outline, 1);
+    assert!(rows[&1].collapsed);
+}
+
+#[test]
+fn repeated_row_formulas_shift_relative_references_and_array_ranges() {
+    let body = r#"<table:table table:name="S"><table:table-row table:number-rows-repeated="3"><table:table-cell table:formula="of:=[.A1]+[.$A$1]" table:number-columns-repeated="2"/><table:table-cell table:formula="of:=[.A1]" table:number-matrix-rows-spanned="2"/></table:table-row></table:table>"#;
+    let (book, _) = workbook(body);
+    let cells = &book.sheets[0].cells;
+    assert_eq!(cells.len(), 9);
+    for row in 0..3 {
+        for col in 0..3 {
+            let c = &cells[(row * 3 + col) as usize];
+            assert_eq!((c.row, c.column), (row, col));
+            let f = c.formula.as_ref().unwrap();
+            let source = litchi_sheet::formula::text::print(&f.expr);
+            match col {
+                0 => assert_eq!(source, format!("A{}+$A$1", row + 1)),
+                1 => assert_eq!(source, format!("B{}+$A$1", row + 1)),
+                _ => {
+                    assert_eq!(source, format!("A{}", row + 1));
+                    assert_eq!(
+                        f.kind,
+                        FormulaKind::Array(Range::new(row, col, row + 1, col))
+                    );
+                },
+            }
+        }
+    }
 }
 
 #[test]

@@ -2,7 +2,7 @@
 
 use super::{
     drawing::Drawing,
-    model::{ConditionalFormat, Range, Sheet},
+    model::{ConditionalFormat, Range, RowInfo, Sheet},
 };
 use crate::conditional_formatting::{ColorScale, DataBar, IconSet, Icons};
 use std::{collections::BTreeMap, sync::Arc};
@@ -28,6 +28,8 @@ pub(super) struct VisualFormat {
 
 #[derive(Default)]
 pub(super) struct SheetObjects {
+    pub(super) rows_hidden_by_default: bool,
+    pub(super) row_runs: Vec<(std::ops::Range<u32>, RowInfo)>,
     pub(super) drawings: Vec<Drawing>,
     pub(super) code_name: Option<String>,
     pub(super) visuals: BTreeMap<usize, Vec<VisualFormat>>,
@@ -79,6 +81,36 @@ impl ObjectParts {
     /// Bind the worksheet or chart sheet to its VBA document module.
     pub fn set_sheet_code_name(&mut self, sheet: usize, name: impl Into<String>) {
         self.sheets.entry(sheet).or_default().code_name = Some(name.into());
+    }
+    /// Set the worksheet's default row visibility. Explicit row records override this default.
+    pub fn set_rows_hidden_by_default(&mut self, sheet: usize, hidden: bool) {
+        self.sheets.entry(sheet).or_default().rows_hidden_by_default = hidden;
+    }
+    /// Append properties for a half-open range of zero-based worksheet rows.
+    /// Supply runs in row order and leave the sheet's explicit row map empty.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for empty, out-of-grid or overlapping runs.
+    pub fn add_row_run(
+        &mut self,
+        sheet: usize,
+        rows: std::ops::Range<u32>,
+        info: RowInfo,
+    ) -> crate::Result<()> {
+        if rows.is_empty() || rows.end > litchi_sheet::ROWS {
+            return Err(crate::Error::Invalid(
+                "row run must be nonempty and within the worksheet".into(),
+            ));
+        }
+        let runs = &mut self.sheets.entry(sheet).or_default().row_runs;
+        if runs.last().is_some_and(|(prev, _)| prev.end > rows.start) {
+            return Err(crate::Error::Invalid(
+                "row runs must be ordered and disjoint".into(),
+            ));
+        }
+        runs.push((rows, info));
+        Ok(())
     }
     /// Append a drawing object in stacking order.
     pub fn add_drawing(&mut self, sheet: usize, drawing: Drawing) {
