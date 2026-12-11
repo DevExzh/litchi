@@ -1219,3 +1219,30 @@ fn groups_refuse_outline_and_geometry_assignments_atomically() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn clearing_the_list_also_clears_its_local_bullet_font() -> Result<()> {
+    let package = deck()?;
+    for list in [
+        super::ListStyle::Numbered(litchi_drawingml::text::AutoNumber::ArabicPeriod),
+        super::ListStyle::Character('•'),
+    ] {
+        let assignment = |value| {
+            TextAssignment::new(
+                shape_target(),
+                TextProperties::default().with_paragraph_format(super::ParagraphFormat {
+                    list: Some(value),
+                    ..Default::default()
+                }),
+            )
+        };
+        let (numbered, _) = apply(&package, &[assignment(Some(list))])?;
+        let (cleared, _) = apply(&numbered, &[assignment(None)])?;
+        let xml = slide_xml(&cleared)?;
+        assert!(
+            !contains(&xml, "buFont"),
+            "the inherited list supplies its own font"
+        );
+    }
+    Ok(())
+}

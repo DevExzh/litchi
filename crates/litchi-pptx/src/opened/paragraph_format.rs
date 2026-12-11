@@ -165,10 +165,11 @@ pub(super) fn rewrite(
             Some(ListStyle::Numbered(_)) => Some("+mj-lt"),
             Some(ListStyle::None) | None => None,
         };
-        if let Some(typeface) = typeface {
+        if typeface.is_some() || list.is_none() {
             changes.push(ChildChange {
                 rank: 5,
-                bytes: Some(format!(r#"<{prefix}buFont typeface="{typeface}"/>"#).into_bytes()),
+                bytes: typeface
+                    .map(|face| format!(r#"<{prefix}buFont typeface="{face}"/>"#).into_bytes()),
             });
         }
         changes.push(ChildChange {
