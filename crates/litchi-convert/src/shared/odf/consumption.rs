@@ -104,7 +104,22 @@ impl<'input> Document<'input> {
             let mut cat = None;
             let mut miss = |attr: Option<Name<'a>>| -> Result<()> {
                 let field = Field {
-                    category: *cat.get_or_insert_with(|| category(n, part, format)),
+                    category: match attr {
+                        Some((
+                            Some(STYLENS | TABLENS),
+                            "cell-protect"
+                            | "protected"
+                            | "structure-protected"
+                            | "protection-key"
+                            | "protection-key-digest-algorithm",
+                        )) => Category::Protection,
+                        Some((Some(TABLENS), "print" | "print-ranges")) => Category::PrintSettings,
+                        Some((Some(TABLENS), "formula")) => Category::Formulas,
+                        Some((Some(XLINKNS), "href")) if n.has_tag_name((TEXTNS, "a")) => {
+                            Category::Hyperlinks
+                        },
+                        _ => *cat.get_or_insert_with(|| category(n, part, format)),
+                    },
                     element: (n.tag_name().namespace(), n.tag_name().name()),
                     attribute: attr,
                     setting: n
@@ -281,15 +296,41 @@ impl<'a, 'input> Node<'a, 'input> {
 // Only scaffolding and producer bookkeeping are exempt. A child or attribute
 // of an exempt element still needs its own disposition.
 fn structural(n: XmlNode<'_, '_>, part: &str) -> bool {
-    match (n.tag_name().namespace(), n.tag_name().name()) {
-        (
-            Some(OFFICENS),
-            "document-content" | "document-styles" | "document-settings" | "document-meta" | "body"
-            | "automatic-styles" | "styles" | "master-styles" | "font-face-decls" | "meta"
-            | "settings",
-        ) => true,
-        (Some(OFFICENS), "scripts") => !n.children().any(|c| c.is_element()),
-        (Some(METANS), "generator" | "document-statistic") => part == "meta.xml",
+    let tag = n.tag_name();
+    let in_root = |root| {
+        n.parent().is_some_and(|p| {
+            p.has_tag_name((OFFICENS, root)) && p.parent().is_some_and(|d| d.is_root())
+        })
+    };
+    match (tag.namespace(), tag.name()) {
+        (Some(OFFICENS), "document-content") => {
+            matches!(part, "content.xml" | "embedded content.xml")
+                && n.parent().is_some_and(|p| p.is_root())
+        },
+        (Some(OFFICENS), "document-meta") => {
+            part == "meta.xml" && n.parent().is_some_and(|p| p.is_root())
+        },
+        (Some(OFFICENS), "document-settings") => {
+            part == "settings.xml" && n.parent().is_some_and(|p| p.is_root())
+        },
+        (Some(OFFICENS), "document-styles") => {
+            part == "styles.xml" && n.parent().is_some_and(|p| p.is_root())
+        },
+        (Some(OFFICENS), "body") => in_root("document-content"),
+        (Some(OFFICENS), "automatic-styles" | "font-face-decls") => {
+            in_root("document-styles") || in_root("document-content")
+        },
+        (Some(OFFICENS), "styles" | "master-styles") => in_root("document-styles"),
+        (Some(OFFICENS), "settings") => in_root("document-settings"),
+        (Some(OFFICENS), "meta") => in_root("document-meta"),
+        (Some(OFFICENS), "scripts") => {
+            in_root("document-content") && !n.children().any(|c| c.is_element())
+        },
+        (Some(METANS), "generator" | "document-statistic") => {
+            part == "meta.xml"
+                && n.parent()
+                    .is_some_and(|p| p.has_tag_name((OFFICENS, "meta")))
+        },
         _ => false,
     }
 }
@@ -314,6 +355,12 @@ fn irrelevant(n: XmlNode<'_, '_>, a: roxmltree::Attribute<'_, '_>, part: &str) -
             | "ole-object-count"
             | "draw-count",
         ) => part == "meta.xml" && n.has_tag_name((METANS, "document-statistic")),
+        (Some(TABLENS), "precision-as-shown" | "automatic-find-labels") => {
+            n.has_tag_name((TABLENS, "calculation-settings")) && matches!(a.value(), "false" | "0")
+        },
+        (Some(TABLENS), "null-year") => {
+            n.has_tag_name((TABLENS, "calculation-settings")) && a.value() == "1930"
+        },
         (Some(XLINKNS), "type") => {
             a.value() == "simple" && n.attribute((XLINKNS, "href")).is_some()
         },
