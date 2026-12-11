@@ -2458,6 +2458,7 @@ struct DvState {
     kind: u8,
     operator: u8,
     error_style: u8,
+    supplied_operands: [bool; 2],
     formula1: Option<String>,
     formula2: Option<String>,
     allow_blank: bool,
@@ -2477,6 +2478,7 @@ impl DvState {
             kind: validation.kind,
             operator: validation.operator,
             error_style: validation.error_style,
+            supplied_operands: [false; 2],
             formula1: validation.formula1.clone(),
             formula2: validation.formula2.clone(),
             allow_blank: validation.allow_blank,
@@ -2519,8 +2521,14 @@ impl DvState {
                             invalid(name, "the operator is not a validation comparison")
                         })?;
                 },
-                ValidationKey::Formula1 => self.formula1 = arg.text(),
-                ValidationKey::Formula2 => self.formula2 = arg.text(),
+                ValidationKey::Formula1 => {
+                    self.supplied_operands[0] = true;
+                    self.formula1 = arg.text();
+                },
+                ValidationKey::Formula2 => {
+                    self.supplied_operands[1] = true;
+                    self.formula2 = arg.text();
+                },
                 ValidationKey::AllowBlank => self.allow_blank = arg.flag(),
                 ValidationKey::ShowError => self.show_error = arg.flag(),
                 ValidationKey::ShowInput => self.show_input = arg.flag(),
@@ -2581,7 +2589,7 @@ impl DvState {
         let list = self.kind == 3;
         let source = source.filter(|(old, _)| old.kind == self.kind);
         let (formula1, string_list) =
-            if let Some((_, rule)) = source.filter(|(old, _)| self.formula1 == old.formula1) {
+            if let Some((_, rule)) = source.filter(|_| !self.supplied_operands[0]) {
                 (
                     rule.formula1()
                         .map_or_else(Vec::new, |f| f.tokens().to_vec()),
@@ -2594,18 +2602,17 @@ impl DvState {
                     None => return Err(missing("formula1", "a typed validation needs formula1")),
                 }
             };
-        let formula2 =
-            if let Some((_, rule)) = source.filter(|(old, _)| self.formula2 == old.formula2) {
-                rule.formula2()
-                    .map_or_else(Vec::new, |f| f.tokens().to_vec())
-            } else {
-                match &self.formula2 {
-                    Some(formula) if !matches!(self.kind, 3 | 7) => {
-                        validation_formula("formula2", formula, false, origin)?.0
-                    },
-                    _ => Vec::new(),
-                }
-            };
+        let formula2 = if let Some((_, rule)) = source.filter(|_| !self.supplied_operands[1]) {
+            rule.formula2()
+                .map_or_else(Vec::new, |f| f.tokens().to_vec())
+        } else {
+            match &self.formula2 {
+                Some(formula) if !matches!(self.kind, 3 | 7) => {
+                    validation_formula("formula2", formula, false, origin)?.0
+                },
+                _ => Vec::new(),
+            }
+        };
         Ok(ValidationSpec {
             ranges: self.ranges.clone(),
             kind: self.kind,
@@ -2652,6 +2659,7 @@ impl Xls {
             kind: 0,
             operator: 0,
             error_style: 0,
+            supplied_operands: [false; 2],
             formula1: None,
             formula2: None,
             allow_blank: true,

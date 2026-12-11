@@ -880,3 +880,47 @@ fn data_bar_threshold_requires_absolute_reference_axes() {
     )
     .unwrap();
 }
+
+#[test]
+fn moving_a_validation_compiles_each_supplied_operand_at_the_destination() {
+    let input = include_bytes!("../../../test-data/biff8/ordinary-validation-operands.xls");
+    let file = litchi_ops::open_bytes(input.to_vec()).unwrap();
+    let original = litchi_xls::Package::from_bytes(input).unwrap();
+    let sheet = original.reader_ref().unwrap().xls_worksheet(0).unwrap();
+    let original = &sheet.data_validations()[0];
+    for (key, text, first) in [
+        ("formula1", "(C5+12)", true),
+        ("formula2", "($B6+25)", false),
+    ] {
+        let edited = file
+            .set(
+                "/Data/validation[1]",
+                props! {
+                    litchi_ops::Key::wire("ref") => "H8:H9",
+                    litchi_ops::Key::wire(key) => text
+                },
+            )
+            .unwrap();
+        let package = litchi_xls::Package::from_bytes(&edited.to_bytes().unwrap()).unwrap();
+        let rule = &package
+            .reader_ref()
+            .unwrap()
+            .xls_worksheet(0)
+            .unwrap()
+            .data_validations()[0];
+        let (changed, untouched, before) = if first {
+            (rule.formula1(), rule.formula2(), original.formula2())
+        } else {
+            (rule.formula2(), rule.formula1(), original.formula1())
+        };
+        assert_eq!(untouched.unwrap().tokens(), before.unwrap().tokens());
+        assert_eq!(
+            changed
+                .unwrap()
+                .rendered()
+                .unwrap()
+                .replace(['(', ')', '='], ""),
+            text.replace(['(', ')'], "")
+        );
+    }
+}
