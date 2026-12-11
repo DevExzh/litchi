@@ -553,11 +553,9 @@ fn apply_level(para: &mut ParaProps, level: Option<Node<'_, '_>>, styles: &Style
             let start = length(props.attribute((TEXTNS, "space-before")));
             let width = length(props.attribute((TEXTNS, "min-label-width")));
             if start.is_some() || width.is_some() {
-                para
-                    .margin_left
+                para.margin_left
                     .get_or_insert(start.unwrap_or(0).saturating_add(width.unwrap_or(0)));
-                para
-                    .indent
+                para.indent
                     .get_or_insert(width.unwrap_or(0).saturating_neg());
             }
         }

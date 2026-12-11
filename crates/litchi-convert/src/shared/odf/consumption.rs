@@ -295,6 +295,9 @@ fn irrelevant(n: XmlNode<'_, '_>, a: roxmltree::Attribute<'_, '_>, part: &str) -
 }
 
 fn category(n: XmlNode<'_, '_>, part: &str, format: FileFormat) -> Category {
+    if part == "embedded content.xml" {
+        return Category::Charts;
+    }
     if part == "meta.xml" {
         return Category::Metadata;
     }

@@ -6,7 +6,11 @@ use crate::{FileFormat, Result};
 use litchi_odf_common::namespace::*;
 use litchi_pptx::authoring::chart::{Kind, Series, Spec, Variant};
 
-pub(super) fn read(xml: &str, expansion: &Expansion) -> Result<Option<Spec>> {
+pub(super) fn read(
+    xml: &str,
+    expansion: &Expansion,
+    rec: &mut crate::report::Recorder<'_>,
+) -> Result<Option<Spec>> {
     let doc = document(xml, FileFormat::Odp)?;
     let Some(chart) = doc
         .descendants()
@@ -14,6 +18,7 @@ pub(super) fn read(xml: &str, expansion: &Expansion) -> Result<Option<Spec>> {
     else {
         return Ok(None);
     };
+    chart.consumed();
     let Some(table) = child(chart, TABLENS, "table") else {
         return Ok(None);
     };
@@ -34,6 +39,7 @@ pub(super) fn read(xml: &str, expansion: &Expansion) -> Result<Option<Spec>> {
         .descendants()
         .filter(|n| n.has_tag_name((TABLENS, "table-row")))
     {
+        r.consumed();
         if r.attribute((TABLENS, "number-rows-repeated")).is_some() {
             return Ok(None);
         }
@@ -86,7 +92,7 @@ pub(super) fn read(xml: &str, expansion: &Expansion) -> Result<Option<Spec>> {
         Some(result)
     };
     let text = |n: Node<'_, '_>| {
-        child(n, TEXTNS, "p")
+        child(n.consumed(), TEXTNS, "p")
             .map(|p| paragraph(p, expansion, FileFormat::Odp))
             .transpose()
             .map(Option::unwrap_or_default)
@@ -98,7 +104,7 @@ pub(super) fn read(xml: &str, expansion: &Expansion) -> Result<Option<Spec>> {
     let categories = chart
         .descendants()
         .find(|n| n.has_tag_name((CHARTNS, "categories")))
-        .and_then(|n| n.attribute((TABLENS, "cell-range-address")))
+        .and_then(|n| n.consumed().attribute((TABLENS, "cell-range-address")))
         .and_then(cells);
     if let Some(cats) = categories {
         spec = spec.with_categories(cats.into_iter().map(text).collect::<Result<Vec<_>>>()?);
@@ -107,6 +113,7 @@ pub(super) fn read(xml: &str, expansion: &Expansion) -> Result<Option<Spec>> {
         .descendants()
         .filter(|n| n.has_tag_name((CHARTNS, "series")))
     {
+        series.consumed();
         let name = series
             .attribute((CHARTNS, "label-cell-address"))
             .and_then(cells)
@@ -123,7 +130,8 @@ pub(super) fn read(xml: &str, expansion: &Expansion) -> Result<Option<Spec>> {
         let Some(data) = values
             .into_iter()
             .map(|c| {
-                c.attribute((OFFICENS, "value"))?
+                c.consumed()
+                    .attribute((OFFICENS, "value"))?
                     .parse::<f64>()
                     .ok()
                     .filter(|v| v.is_finite())
@@ -134,5 +142,9 @@ pub(super) fn read(xml: &str, expansion: &Expansion) -> Result<Option<Spec>> {
         };
         spec = spec.with_series(Series::new(name, data));
     }
-    Ok(spec.validate().is_ok().then_some(spec))
+    if spec.validate().is_err() {
+        return Ok(None);
+    }
+    doc.finish("embedded content.xml", FileFormat::Odp, rec)?;
+    Ok(Some(spec))
 }

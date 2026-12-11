@@ -16,6 +16,7 @@ pub(super) fn mapped(a: Attribute<'_, '_>) -> bool {
             Some(OFFICENS),
             "value-type" | "value" | "date-value" | "time-value" | "boolean-value" | "string-value",
         ) => true,
+        (Some(CHARTNS), "class" | "label-cell-address" | "values-cell-range-address") => true,
         (Some(CALCEXTNS), "value-type" | "value" | "apply-style-name" | "target-range-address") => {
             true
         },

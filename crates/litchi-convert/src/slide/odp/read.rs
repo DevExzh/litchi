@@ -794,10 +794,11 @@ impl Reader<'_, '_, '_> {
                             .get_file(&member)
                             .map_err(|e| Error::read(FORMAT, e))?;
                         if let Ok(xml) = std::str::from_utf8(&bytes)
-                            && let Some(spec) = chart::read(xml, &self.styles.expansion)?
+                            && let Some(spec) = chart::read(xml, &self.styles.expansion, self.rec)?
                         {
                             self.rec
                                 .degraded(Category::Charts, loc, Reason::Approximated)?;
+                            obj.consumed();
                             return Ok((ShapeKind::Chart(Box::new(spec)), None, None));
                         }
                     }
