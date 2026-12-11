@@ -3,7 +3,7 @@
 use super::write::AutoStyles;
 use super::*;
 use crate::shared::odf::{
-    read::{Styles, space_count},
+    read::{Styles, child, space_count},
     xml::push_escaped,
 };
 use crate::{Category, FileFormat, Location, Reason, Result, report::Recorder};
@@ -373,6 +373,13 @@ pub(super) fn read(parent: Node<'_, '_>, styles: &Styles<'_>) -> Result<TextBody
             .filter(|n| n.has_tag_name((TEXTNS, "list")))
             .collect();
         if !lists.is_empty() {
+            for ancestor in p.ancestors().take_while(|n| *n != parent) {
+                if ancestor.has_tag_name((TEXTNS, "list"))
+                    || ancestor.has_tag_name((TEXTNS, "list-item"))
+                {
+                    ancestor.consumed();
+                }
+            }
             para.props.level = (lists.len() - 1).min(8) as u8;
             let def = lists
                 .iter()
@@ -384,6 +391,33 @@ pub(super) fn read(parent: Node<'_, '_>, styles: &Styles<'_>) -> Result<TextBody
                         == Some(lists.len())
                 })
             });
+            let level = level
+                .filter(|n| {
+                    n.has_tag_name((TEXTNS, "list-level-style-bullet"))
+                        || n.has_tag_name((TEXTNS, "list-level-style-number"))
+                })
+                .map(Node::consumed);
+            if let Some(props) = level.and_then(|n| child(n, STYLENS, "list-level-properties")) {
+                if let Some(align) = child(props, STYLENS, "list-level-label-alignment") {
+                    if para.props.margin_left.is_none() {
+                        para.props.margin_left = length(align.attribute((FONS, "margin-left")));
+                    }
+                    if para.props.indent.is_none() {
+                        para.props.indent = length(align.attribute((FONS, "text-indent")));
+                    }
+                } else {
+                    let start = length(props.attribute((TEXTNS, "space-before")));
+                    let width = length(props.attribute((TEXTNS, "min-label-width")));
+                    if start.is_some() || width.is_some() {
+                        para.props
+                            .margin_left
+                            .get_or_insert(start.unwrap_or(0).saturating_add(width.unwrap_or(0)));
+                        para.props
+                            .indent
+                            .get_or_insert(width.unwrap_or(0).saturating_neg());
+                    }
+                }
+            }
             para.props.bullet = if let Some(n) =
                 level.filter(|n| n.has_tag_name((TEXTNS, "list-level-style-number")))
             {
@@ -407,14 +441,22 @@ pub(super) fn read(parent: Node<'_, '_>, styles: &Styles<'_>) -> Result<TextBody
                         .unwrap_or(1),
                 }
             } else {
+                let bullet = level.and_then(|n| child(n, STYLENS, "text-properties"));
                 Bullet::Char {
                     character: level
                         .and_then(|n| n.attribute((TEXTNS, "bullet-char")))
                         .and_then(|s| s.chars().next())
                         .unwrap_or('•'),
-                    font: None,
+                    font: bullet
+                        .and_then(|p| {
+                            styles.font_family(
+                                p.attribute((STYLENS, "font-name")),
+                                p.attribute((FONS, "font-family")),
+                            )
+                        })
+                        .map(|f| f.trim_matches(['\'', '"']).to_owned()),
                     size: None,
-                    color: None,
+                    color: bullet.and_then(|p| read::rgb(p.attribute((FONS, "color")))),
                 }
             };
         }
@@ -455,6 +497,13 @@ pub(super) fn read(parent: Node<'_, '_>, styles: &Styles<'_>) -> Result<TextBody
             let mut field = None;
             let chain = n.ancestors().take_while(|a| *a != p).collect::<Vec<_>>();
             for a in chain.into_iter().rev() {
+                if matches!(
+                    a.tag_name().name(),
+                    "span" | "a" | "page-number" | "date" | "time"
+                ) && a.tag_name().namespace() == Some(TEXTNS)
+                {
+                    a.consumed();
+                }
                 if let Some(name) = a.attribute((TEXTNS, "style-name")) {
                     rp = props(rp, styles, "text", name);
                 }

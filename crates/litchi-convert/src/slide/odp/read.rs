@@ -1196,7 +1196,7 @@ fn read_transform(s: &str, mut x: Xfrm) -> Option<Xfrm> {
     Some(x)
 }
 
-fn rgb(s: Option<&str>) -> Option<Color> {
+pub(super) fn rgb(s: Option<&str>) -> Option<Color> {
     let s = s?;
     s.is_ascii()
         .then(|| litchi_core::RGBColor::from_hex(s).ok())

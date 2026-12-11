@@ -133,6 +133,7 @@ pub(super) fn mapped(a: Attribute<'_, '_>) -> bool {
         (Some(NUMBERNS), "forced-exponent-sign") => flag || matches!(v, "1" | "0"),
         (Some(NUMBERNS), "grouping" | "textual" | "truncate-on-overflow") => flag,
         (Some(NUMBERNS), "style") => matches!(v, "long" | "short"),
+        (Some(TEXTNS), "min-label-width" | "space-before") => length(),
         (Some(TEXTNS), "c" | "level" | "start-value") => v.parse::<u32>().is_ok_and(|n| n > 0),
         (Some(TEXTNS), "bullet-char") => v.chars().count() == 1,
         (Some(TEXTNS), "style-name") => true,

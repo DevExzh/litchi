@@ -856,3 +856,13 @@ fn looking_up_a_drawing_switch_does_not_consume_unsupported_values() {
             .any(|v| format!("{:?}", v.reason).contains("}display"))
     );
 }
+
+#[test]
+fn list_levels_preserve_the_label_width_and_bullet_font() {
+    let styles = r#"<text:list-style style:name="L"><text:list-level-style-bullet text:level="1" text:bullet-char="•"><style:list-level-properties text:space-before="1cm" text:min-label-width="0.5cm"/><style:text-properties fo:font-family="Bullet Font"/></text:list-level-style-bullet></text:list-style>"#;
+    let page = r#"<draw:rect><text:list text:style-name="L"><text:list-item><text:p>Point</text:p></text:list-item></text:list></draw:rect>"#;
+    let (deck, _) = deck_of(&odp(styles, page));
+    let p = &deck.slides[0].shapes[0].text.as_ref().unwrap().paragraphs[0].props;
+    assert_eq!((p.margin_left, p.indent), (Some(540000), Some(-180000)));
+    assert!(matches!(&p.bullet,Bullet::Char{font:Some(s),..} if s=="Bullet Font"));
+}
