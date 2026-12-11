@@ -696,7 +696,7 @@ enum MiniFATOpenMode {
 pub struct SharedOleFile {
     pub(crate) source: Arc<dyn ReadAt>,
     pub(crate) expected_version: SourceVersion,
-    pub(crate) source_is_owned_immutable: bool,
+    sealed: Option<SealedBytes>,
     pub(crate) limits: SharedOleFileLimits,
     pub(crate) index: Arc<ParsedOleIndex>,
     /// Serializes only lazy mini-stream initialization. Regular streams never
@@ -747,7 +747,7 @@ impl SharedOleFile {
     /// Returns an error when the source exceeds the selected limit, changes
     /// during parsing, or is not a valid CFB file.
     pub fn open(source: Arc<dyn ReadAt>, limits: SharedOleFileLimits) -> Result<Self, OleError> {
-        Self::open_source_with_limits(source, limits, false)
+        Self::open_source_with_limits(source, limits, None)
     }
 
     /// Opens bytes whose immutable ownership is retained by the CFB reader
@@ -838,8 +838,9 @@ impl SharedOleFile {
                 maximum: limits.max_input_bytes(),
             });
         }
+        let bytes = SealedBytes::Vec(Arc::new(bytes));
         let source: Arc<dyn ReadAt> = Arc::new(OwnedArcSource {
-            bytes: SealedBytes::Vec(Arc::new(bytes)),
+            bytes: bytes.clone(),
             version,
             #[cfg(test)]
             read_count: None,
@@ -847,7 +848,7 @@ impl SharedOleFile {
         Ok(Self {
             source,
             expected_version: version,
-            source_is_owned_immutable: true,
+            sealed: Some(bytes),
             limits,
             index: Arc::new(index),
             ministream: Mutex::new(None),
@@ -861,7 +862,7 @@ impl SharedOleFile {
     /// caller-supplied positional source whose bytes could change.
     #[must_use]
     pub const fn is_owned_immutable(&self) -> bool {
-        self.source_is_owned_immutable
+        self.sealed.is_some()
     }
 
     fn open_sealed_with_limits(
@@ -870,18 +871,18 @@ impl SharedOleFile {
         limits: SharedOleFileLimits,
     ) -> Result<Self, OleError> {
         let source: Arc<dyn ReadAt> = Arc::new(OwnedArcSource {
-            bytes,
+            bytes: bytes.clone(),
             version,
             #[cfg(test)]
             read_count: None,
         });
-        Self::open_source_with_limits(source, limits, true)
+        Self::open_source_with_limits(source, limits, Some(bytes))
     }
 
     fn open_source_with_limits(
         source: Arc<dyn ReadAt>,
         limits: SharedOleFileLimits,
-        source_is_owned_immutable: bool,
+        sealed: Option<SealedBytes>,
     ) -> Result<Self, OleError> {
         let expected_version = source.version()?;
         // The length observation is bracketed by this capture and the
@@ -925,7 +926,7 @@ impl SharedOleFile {
         Ok(Self {
             source,
             expected_version,
-            source_is_owned_immutable,
+            sealed,
             limits,
             index: Arc::new(index),
             ministream: Mutex::new(None),
@@ -956,11 +957,11 @@ impl SharedOleFile {
         read_count: Arc<AtomicUsize>,
     ) -> Result<Self, OleError> {
         let source: Arc<dyn ReadAt> = Arc::new(OwnedArcSource {
-            bytes,
+            bytes: bytes.clone(),
             version: SourceVersion::new(0xcafe_0181, 0),
             read_count: Some(read_count),
         });
-        Self::open_source_with_limits(source, SharedOleFileLimits::default(), true)
+        Self::open_source_with_limits(source, SharedOleFileLimits::default(), Some(bytes))
     }
 
     /// Physical admission profile retained by this source owner.
@@ -1350,6 +1351,60 @@ impl SharedOleFile {
     /// or the source version changes before or after the payload read.
     pub fn open_stream(&self, path: &[&str]) -> Result<Vec<u8>, OleError> {
         self.open_stream_with_mode(path, MiniFATOpenMode::DirectIfEligible)
+    }
+
+    /// Borrow the logical bytes of a contiguous regular FAT stream from sealed
+    /// input. The returned view keeps the backing allocation alive independently.
+    /// Returns `None` for other sources, fragmented or mini streams, or when
+    /// a truncated final sector requires the ordinary reader's zero padding.
+    ///
+    /// # Errors
+    ///
+    /// Reports a missing, unreadable or non-stream entry and source changes.
+    pub fn contiguous_stream(&self, path: &[&str]) -> Result<Option<ContiguousStream>, OleError> {
+        self.check_source_version()?;
+        let entry = self.find_entry(path)?;
+        if entry.entry_type != STGTY_STREAM {
+            return Err(OleError::InvalidFormat("Not a stream".into()));
+        }
+        self.ensure_stream_readable(entry.sid, path)?;
+        let Some(backing) = &self.sealed else {
+            return Ok(None);
+        };
+        if entry.is_minifat || entry.size == 0 {
+            return Ok(None);
+        }
+        let size = usize::try_from(entry.size)
+            .map_err(|_| OleError::CorruptedFile("FAT stream is too large".into()))?;
+        let start = entry.start_sector as usize;
+        let sectors = size.div_ceil(self.index.sector_size);
+        let Some(links) = start
+            .checked_add(sectors)
+            .and_then(|end| self.index.fat.get(start..end))
+        else {
+            return Ok(None);
+        };
+        let Some((&last, preceding)) = links.split_last() else {
+            return Ok(None);
+        };
+        if last != ENDOFCHAIN
+            || !preceding
+                .iter()
+                .enumerate()
+                .all(|(index, &next)| next as usize == start + index + 1)
+        {
+            return Ok(None);
+        }
+        let range = start
+            .checked_add(1)
+            .and_then(|n| n.checked_mul(self.index.sector_size))
+            .and_then(|offset| offset.checked_add(size).map(|end| offset..end));
+        Ok(range
+            .filter(|range| range.end <= backing.as_slice().len())
+            .map(|range| ContiguousStream {
+                backing: backing.clone(),
+                range,
+            }))
     }
 
     /// Opens a stream while forcing MiniFAT streams through the shared root
@@ -3217,6 +3272,7 @@ impl SharedOleFile {
 /// sealed source observes the bytes the reader validated. These two owners are
 /// the only way to reach the sealed planning and publication rules; the enum
 /// is private, so no other type can be added from outside the crate.
+#[derive(Clone)]
 enum SealedBytes {
     Slice(Arc<[u8]>),
     Vec(Arc<Vec<u8>>),
@@ -3228,6 +3284,19 @@ impl SealedBytes {
             Self::Slice(bytes) => bytes,
             Self::Vec(bytes) => bytes.as_slice(),
         }
+    }
+}
+
+/// A read-only view of a complete FAT stream in an immutable CFB allocation.
+#[derive(Clone)]
+pub struct ContiguousStream {
+    backing: SealedBytes,
+    range: std::ops::Range<usize>,
+}
+
+impl AsRef<[u8]> for ContiguousStream {
+    fn as_ref(&self) -> &[u8] {
+        &self.backing.as_slice()[self.range.clone()]
     }
 }
 
@@ -4367,6 +4436,39 @@ mod tests {
         output.into_inner()
     }
 
+    #[test]
+    fn contiguous_stream_borrows_only_complete_sealed_fat_runs() {
+        let bytes = Arc::new(sample_bytes());
+        let file = SharedOleFile::open_owned_vec(
+            bytes.clone(),
+            SourceVersion::new(1, 0),
+            SharedOleFileLimits::default(),
+        )
+        .unwrap();
+        let stream = file.contiguous_stream(&["Large"]).unwrap().unwrap();
+        let sector = file.find_entry(&["Large"]).unwrap().start_sector as usize;
+        let start = (sector + 1) * file.index.sector_size;
+        assert_eq!(stream.as_ref().as_ptr(), bytes[start..].as_ptr());
+        assert!(file.contiguous_stream(&["Small"]).unwrap().is_none());
+        assert!(matches!(
+            file.contiguous_stream(&["absent"]),
+            Err(OleError::StreamNotFound)
+        ));
+        drop((file, bytes));
+        assert_eq!(stream.as_ref(), vec![0xA5; 8192]);
+
+        let file = SharedOleFile::open_owned(
+            Arc::from(fragmented_large_bytes()),
+            SourceVersion::new(2, 0),
+            SharedOleFileLimits::default(),
+        )
+        .unwrap();
+        assert!(file.contiguous_stream(&["Large"]).unwrap().is_none());
+        assert_eq!(file.open_stream(&["Large"]).unwrap(), fragmented_payload());
+        let unsealed = shared(Arc::new(TestSource::new(sample_bytes())));
+        assert!(unsealed.contiguous_stream(&["Large"]).unwrap().is_none());
+    }
+
     /// `sample_bytes` with a patterned `Large` payload and its first four
     /// sectors rewired into a non-monotonic chain, so a physical run ends
     /// where the chain says rather than where the payload does. The pattern
@@ -4558,7 +4660,7 @@ mod tests {
         let file = SharedOleFile {
             source: source.clone(),
             expected_version,
-            source_is_owned_immutable: false,
+            sealed: None,
             limits: SharedOleFileLimits::default(),
             index: Arc::new(index),
             ministream: Mutex::new(None),
@@ -6901,7 +7003,7 @@ mod tests {
         let file = SharedOleFile {
             source: source.clone(),
             expected_version,
-            source_is_owned_immutable: false,
+            sealed: None,
             limits: SharedOleFileLimits::default(),
             index: Arc::new(index),
             ministream: Mutex::new(None),
@@ -7125,7 +7227,7 @@ mod tests {
         let file = SharedOleFile {
             source: source.clone(),
             expected_version,
-            source_is_owned_immutable: false,
+            sealed: None,
             limits: SharedOleFileLimits::default(),
             index: Arc::new(index),
             ministream: Mutex::new(None),
@@ -7207,7 +7309,7 @@ mod tests {
         let file = SharedOleFile {
             source: source.clone(),
             expected_version,
-            source_is_owned_immutable: false,
+            sealed: None,
             limits: SharedOleFileLimits::default(),
             index: Arc::new(index),
             ministream: Mutex::new(None),
@@ -8417,7 +8519,7 @@ mod tests {
         let SharedOleFile {
             source,
             expected_version,
-            source_is_owned_immutable,
+            sealed,
             limits,
             index,
             ..
@@ -8432,7 +8534,7 @@ mod tests {
         let file = SharedOleFile {
             source,
             expected_version,
-            source_is_owned_immutable,
+            sealed,
             limits,
             index: Arc::new(index),
             ministream: Mutex::new(None),
@@ -9017,7 +9119,7 @@ mod tests {
         let file = SharedOleFile {
             source: source.clone(),
             expected_version,
-            source_is_owned_immutable: false,
+            sealed: None,
             limits: SharedOleFileLimits::default(),
             index: Arc::new(index),
             ministream: Mutex::new(None),

@@ -65,7 +65,7 @@ impl RecordParser {
     /// Returns an error if the input cannot be read or is malformed.
     pub(crate) fn parse_shared_document_with_limits(
         &mut self,
-        data: &Arc<Vec<u8>>,
+        data: &Arc<crate::records::DocumentStream>,
         limits: SourceLimits,
         report: &mut ToleranceReport,
     ) -> Result<()> {
@@ -180,7 +180,7 @@ impl RecordParser {
     #[cfg(feature = "encryption")]
     pub(crate) fn parse_shared_document_at_offsets_with_limits(
         &mut self,
-        data: &Arc<Vec<u8>>,
+        data: &Arc<crate::records::DocumentStream>,
         offsets: &[usize],
         limits: SourceLimits,
     ) -> Result<()> {
@@ -388,7 +388,9 @@ mod tests {
         let mut document = header(15, RecordType::Document.as_u16(), atom.len() as u32);
         document.extend_from_slice(&atom);
         let second = document.len();
-        let stream = Arc::new([document.as_slice(), document.as_slice()].concat());
+        let stream = Arc::new(crate::records::DocumentStream::Owned(
+            [document.as_slice(), document.as_slice()].concat(),
+        ));
         let limits = SourceLimits::default();
         let mut parser = RecordParser::new();
         parser
@@ -426,7 +428,7 @@ mod tests {
         let mut report = ToleranceReport::default();
         parser
             .parse_shared_document_with_limits(
-                &Arc::new(stream),
+                &Arc::new(stream.into()),
                 SourceLimits::default(),
                 &mut report,
             )
@@ -581,7 +583,7 @@ mod tests {
         let mut parser = RecordParser::new();
         let error = parser
             .parse_shared_document_with_limits(
-                &Arc::new(stream),
+                &Arc::new(stream.into()),
                 SourceLimits::default(),
                 &mut ToleranceReport::default(),
             )

@@ -1,5 +1,4 @@
 use super::model::{LazyPictures, Presentation, PresentationData};
-#[cfg(not(feature = "encryption"))]
 use crate::current_user::CurrentUser;
 #[cfg(feature = "encryption")]
 use crate::encryption::{decrypt_pictures, decrypt_powerpoint_document};
@@ -7,6 +6,7 @@ use crate::package::{Error, OpenOptions, Result};
 use crate::parsers::RecordParser;
 #[cfg(feature = "encryption")]
 use crate::persist::PersistMapping;
+use crate::records::DocumentStream;
 use crate::slide::SlideDirectory;
 use litchi_cfb::{OleFile, SharedOleFile};
 use litchi_ole_common::property_set::{PropertySetReader as _, SharedPropertySetReader};
@@ -73,6 +73,13 @@ impl ParsedOlePresentation {
     }
 }
 
+/// A record can outlive both the presentation and package. Share their full
+/// CFB allocation only if this keeps at most twice the logical document size
+/// alive. Image-dominated files retain their smaller document allocation.
+fn share_document(stream_len: u64, package_len: u64) -> bool {
+    stream_len >= package_len.div_ceil(2)
+}
+
 impl Presentation {
     /// Create a new Presentation from an OLE file with password-to-open options.
     pub(crate) fn from_ole_with_options<R: Read + Seek>(
@@ -82,6 +89,43 @@ impl Presentation {
     ) -> Result<Self> {
         let parsed = Self::read_ole(ole, options, source_limits, false)?;
         Ok(Self::from_data(parsed.data))
+    }
+
+    /// A clear CurrentUser and a 28-byte live UserEditAtom have no encryption
+    /// session ([MS-PPT] 2.3.2 and 2.3.3). Recognize that common case before
+    /// sealing the owned reader. Other layouts use the ordinary parser so
+    /// it can hand the original reader back when a password is required.
+    pub(crate) fn has_plain_root_edit(
+        ole: &mut OleFile<std::io::Cursor<Vec<u8>>>,
+        limits: crate::SourceLimits,
+    ) -> bool {
+        if ole.exists(DOCUMENT_PATHS[0])
+            || !ole
+                .stream_len(ROOT_DOCUMENT)
+                .is_ok_and(|len| share_document(len, ole.file_size()))
+        {
+            return false;
+        }
+        let mut current = [0; 28];
+        if ole
+            .read_stream_range(&["Current User"], 0, &mut current)
+            .is_err()
+        {
+            return false;
+        }
+        let Ok(user) = CurrentUser::parse(&current, &limits) else {
+            return false;
+        };
+        let mut header = [0; 8];
+        !user.is_encrypted()
+            && ole
+                .read_stream_range(
+                    ROOT_DOCUMENT,
+                    u64::from(user.current_edit_offset()),
+                    &mut header,
+                )
+                .is_ok()
+            && header == [0, 0, 0xf5, 0x0f, 28, 0, 0, 0]
     }
 
     pub(crate) fn read_owned_ole(
@@ -152,9 +196,11 @@ impl Presentation {
         }
 
         #[cfg(feature = "encryption")]
-        let mut powerpoint_document = ole.open_stream(DOCUMENT_PATHS[document.0])?;
+        let mut powerpoint_document =
+            DocumentStream::Owned(ole.open_stream(DOCUMENT_PATHS[document.0])?);
         #[cfg(not(feature = "encryption"))]
-        let powerpoint_document = ole.open_stream(DOCUMENT_PATHS[document.0])?;
+        let powerpoint_document =
+            DocumentStream::Owned(ole.open_stream(DOCUMENT_PATHS[document.0])?);
         let current_user_data = current_user
             .map(|(index, _)| ole.open_stream(CURRENT_USER_PATHS[document.0][index]))
             .transpose()?;
@@ -391,10 +437,19 @@ impl Presentation {
             });
         }
 
+        let span = if shared.is_owned_immutable()
+            && share_document(document.1 as u64, shared.file_size())
+        {
+            shared.contiguous_stream(document.0)?
+        } else {
+            None
+        };
+        let powerpoint_document = match span {
+            Some(span) => DocumentStream::Contiguous(span),
+            None => DocumentStream::Owned(shared.open_stream(document.0)?),
+        };
         #[cfg(feature = "encryption")]
-        let mut powerpoint_document = shared.open_stream(document.0)?;
-        #[cfg(not(feature = "encryption"))]
-        let powerpoint_document = shared.open_stream(document.0)?;
+        let mut powerpoint_document = powerpoint_document;
         let current_user_data = current_user
             .map(|(path, _)| shared.open_stream(path))
             .transpose()?;
@@ -503,6 +558,11 @@ impl Presentation {
         let encryption_profile = encrypted.as_ref().map(|value| value.profile);
         #[cfg(feature = "encryption")]
         let pictures_crypto = encrypted.map(|value| value.crypto);
+        if shared.is_owned_immutable()
+            && let Some((path, _)) = pictures
+        {
+            shared.check_stream_readable(path)?;
+        }
         let pictures_source = pictures.map(|(path, length)| {
             LazyPictures::new(
                 Arc::clone(&shared),

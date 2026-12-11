@@ -146,7 +146,7 @@ pub struct Presentation {
 pub(crate) struct PresentationData {
     /// The main document stream data, shared with the record tree whose
     /// payloads span it (owned for lifetime management)
-    pub(crate) powerpoint_document: Arc<Vec<u8>>,
+    pub(crate) powerpoint_document: Arc<crate::records::DocumentStream>,
     /// Parsed record structure (reserved for future advanced parsing)
     pub(crate) parser: RecordParser,
     /// Persist ID to offset mapping
