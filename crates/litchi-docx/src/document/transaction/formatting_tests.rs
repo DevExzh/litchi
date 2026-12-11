@@ -51,7 +51,10 @@ fn assert_layout_matches_rescan(snapshot: &Snapshot) {
                 .zip(right)
                 .all(|(left, right)| left.start == right.start && left.length == right.length)
     };
-    assert!(same(&snapshot.paragraphs, &layout.paragraphs));
+    assert!(same(
+        &snapshot.paragraphs.iter().copied().collect::<Vec<_>>(),
+        &layout.paragraphs
+    ));
     assert!(same(&snapshot.tables, &layout.tables));
     assert!(same(&snapshot.block_controls, &layout.block_controls));
     assert_eq!(snapshot.content_end, layout.content_end);
@@ -2499,4 +2502,26 @@ fn unchanged_large_properties_bypass_generation_admission() {
         .unwrap();
     assert!(edit.operations.is_empty());
     assert_eq!(edit.projected().xml_bytes(), base.xml_bytes());
+}
+
+#[test]
+fn successive_appends_share_the_original_layout_even_when_revisions_branch() {
+    let original = snapshot("<w:p/><w:sectPr/>");
+    let mut revision = original.clone();
+    for _ in 0..100 {
+        let mut edit = revision.edit();
+        edit.insert_formatted_paragraph(BodyAnchor::End, &NewParagraph::new())
+            .unwrap();
+        revision = edit.projected().clone();
+        assert!(std::ptr::eq(
+            &original.paragraphs[0],
+            &revision.paragraphs[0]
+        ));
+        assert!(std::ptr::eq(
+            &original.paragraph_namespaces[0],
+            &revision.paragraph_namespaces[0]
+        ));
+    }
+    assert_layout_matches_rescan(&revision);
+    assert_eq!(original.paragraph_count(), 1);
 }

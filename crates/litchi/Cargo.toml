@@ -313,6 +313,11 @@ harness = false
 required-features = ["xlsx"]
 
 [[bench]]
+name = "large_ooxml"
+harness = false
+required-features = ["docx", "xlsx", "pptx"]
+
+[[bench]]
 name = "unified"
 harness = false
 

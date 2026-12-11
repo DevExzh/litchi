@@ -519,12 +519,16 @@ fn weight_charges_entries_kind_positions_and_identifier_table() {
     let xml = document(r#"<w:p/><w:p/><w:tbl/>"#);
     let blocks = body(&xml);
     let expected = 3 * (size_of::<BlockEntry>() + size_of::<(u32, u32)>()) + 3 * size_of::<u32>();
-    assert!(blocks.index.weight_bytes() > expected);
+    let weight = |blocks: &Blocks| match &blocks.index {
+        Index::Full(index) => index.weight_bytes(),
+        Index::Paragraphs(_) => panic!("expected a freshly scanned index"),
+    };
+    assert!(weight(&blocks) > expected);
     let large = format!(
         r#"<w:document xmlns:w="{W}" xmlns:m="{M}" xmlns:w14="{W14}" xmlns:extra="{}"><w:body><w:p/><w:p/><w:tbl/></w:body></w:document>"#,
         "x".repeat(4096)
     );
-    assert!(body(large.as_bytes()).index.weight_bytes() >= blocks.index.weight_bytes() + 3 * 4096);
+    assert!(weight(&body(large.as_bytes())) >= weight(&blocks) + 3 * 4096);
     assert!(size_of::<BlockEntry>() <= 48, "{}", size_of::<BlockEntry>());
 }
 
@@ -737,4 +741,74 @@ fn block_index_xml_envelope_matrix() {
     for (name, xml, expected) in rows {
         assert_eq!(block_index_envelope_outcome(xml), expected, "{name}");
     }
+}
+
+#[test]
+fn edited_body_indexes_agree_with_scans_and_decline_unproved_content() {
+    use crate::document::{BodyAnchor, NewParagraph, NewRun};
+    for content in [
+        r#"<w:p w14:paraId="00000021"><w:r><w:t>A</w:t></w:r></w:p> <!--owned--><w:p/><w:sectPr/>"#,
+        r#"<w:customXml><w:p/></w:customXml><w:p/>"#,
+        r#"<w:p xmlns:local="urn:local"/><w:p/>"#,
+        r#"<w:p><m:oMathPara/></w:p><w:p/>"#,
+    ] {
+        let source = Snapshot::from_xml(document(content)).unwrap();
+        let blocks = body(source.xml_bytes());
+        let mut edit = source.edit();
+        edit.insert_formatted_paragraph(
+            BodyAnchor::End,
+            &NewParagraph::new().with_run(NewRun::new("added")),
+        )
+        .unwrap();
+        let commit = edit.commit().unwrap();
+        let derived = blocks.after_paragraph_edit(commit.patch());
+        if content.contains("paraId") {
+            let derived = derived.unwrap();
+            let fresh = body(commit.patch().target().xml_bytes());
+            assert_eq!(kinds(&derived), kinds(&fresh));
+            for (a, b) in derived.iter().zip(fresh.iter()) {
+                assert_eq!(a.xml_bytes(), b.xml_bytes());
+                assert_eq!(
+                    a.self_contained_xml().unwrap(),
+                    b.self_contained_xml().unwrap()
+                );
+                assert_eq!(a.direct_position(), b.direct_position());
+                assert_eq!(a.ordinal(), b.ordinal());
+            }
+            assert_eq!(
+                derived
+                    .by_para_id(Id::new(33).unwrap())
+                    .unwrap()
+                    .unwrap()
+                    .position(),
+                Position::new(0)
+            );
+        } else {
+            assert!(derived.is_none());
+        }
+    }
+}
+
+#[test]
+fn block_views_retain_thread_and_unwind_safety() {
+    fn view<T: Send + Sync + Unpin + std::panic::UnwindSafe + std::panic::RefUnwindSafe>() {}
+    view::<Blocks>();
+    view::<IndexedBlock>();
+    view::<BlockContentControl>();
+    view::<BlockKind>();
+
+    fn shared<T: Send + Sync + Unpin>() {}
+    shared::<Snapshot>();
+    shared::<crate::document::Edit>();
+    shared::<crate::document::Patch>();
+    shared::<crate::document::Commit>();
+    shared::<crate::document::Edit<crate::source_backed::Package>>();
+    shared::<crate::document::ParagraphAppends>();
+    shared::<crate::document::ParagraphAppends<crate::source_backed::Package>>();
+    shared::<crate::Package>();
+    shared::<crate::source_backed::Package>();
+    shared::<litchi_opc::PreparedPartView>();
+    shared::<litchi_opc::PreparedPartData>();
+    shared::<litchi_opc::PreparedTopology>();
+    shared::<litchi_opc::SourceBackedPackage>();
 }

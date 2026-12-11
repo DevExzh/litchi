@@ -458,6 +458,7 @@ pub struct Edit<'a, S = OrdinaryEditState> {
     /// first body operation, conversion or commit opens the body edit through
     /// `state`. Once open it stays open until a commit takes it.
     inner: Option<body_text::Edit>,
+    paragraph_positions: Option<body_text::ParagraphPositions>,
     state: S,
     _profile: std::marker::PhantomData<&'a ()>,
 }
@@ -492,6 +493,7 @@ impl Edit<'static, OrdinaryEditState> {
             package,
             options,
             inner: None,
+            paragraph_positions: None,
             state: OrdinaryEditState,
             _profile: std::marker::PhantomData,
         })
@@ -504,6 +506,7 @@ impl Edit<'static, OrdinaryEditState> {
             options: package.retained_edit_options(),
             package,
             inner: Some(inner),
+            paragraph_positions: None,
             state: OrdinaryEditState,
             _profile: std::marker::PhantomData,
         }
@@ -522,6 +525,7 @@ impl<'a> Edit<'a, ProfiledOpen<'a>> {
             package,
             options,
             inner: None,
+            paragraph_positions: None,
             state: ProfiledOpen {
                 observer: Box::new(observer),
                 cfb_observer: Box::new(cfb_observer),
@@ -539,6 +543,7 @@ impl<'a> Edit<'a, ProfiledOpen<'a>> {
             package,
             options,
             inner,
+            paragraph_positions,
             state: _,
             _profile: _,
         } = self;
@@ -546,6 +551,7 @@ impl<'a> Edit<'a, ProfiledOpen<'a>> {
             package,
             options,
             inner,
+            paragraph_positions,
             state: OrdinaryEditState,
             _profile: std::marker::PhantomData,
         })
@@ -557,6 +563,11 @@ impl<'a, S: DeferredOpenState> Edit<'a, S> {
     /// The body edit, opened now if no body operation has needed it yet. A
     /// failed open leaves it deferred, so the next use tries again.
     fn inner_mut(&mut self) -> Result<&mut body_text::Edit> {
+        self.paragraph_positions = None;
+        self.open_inner()
+    }
+
+    fn open_inner(&mut self) -> Result<&mut body_text::Edit> {
         match self.inner {
             Some(ref mut inner) => Ok(inner),
             None => {
@@ -637,18 +648,28 @@ impl<'a, S: DeferredOpenState> Edit<'a, S> {
 
     /// Replace one ordinary main-story paragraph.
     pub fn replace_paragraph(&mut self, position: Position, replacement: &str) -> Result<()> {
-        self.inner_mut()?
-            .replace_paragraph(position, replacement)
-            .map_err(Error::from)
+        self.replace_indexed_paragraph(position, replacement, false)
     }
 
     /// Set the visible text of a main-story paragraph. Retain picture and
     /// drawing anchors and field instructions. A replacement spanning an
     /// anchor requires explicit matching anchor characters in the new text.
     pub fn replace_displayed_paragraph(&mut self, position: Position, text: &str) -> Result<()> {
-        self.inner_mut()?
-            .replace_displayed_paragraph(position, text)
-            .map_err(Error::from)
+        self.replace_indexed_paragraph(position, text, true)
+    }
+
+    fn replace_indexed_paragraph(
+        &mut self,
+        position: Position,
+        text: &str,
+        displayed: bool,
+    ) -> Result<()> {
+        let mut index = self.paragraph_positions.take();
+        let result = self
+            .open_inner()?
+            .replace_indexed_paragraph(&mut index, position, text, displayed);
+        self.paragraph_positions = index;
+        result.map_err(Error::from)
     }
 
     /// Replace one checked body, table-cell, or field target.
@@ -836,9 +857,12 @@ impl<'a, S: DeferredOpenState> Edit<'a, S> {
     /// Insert one ordinary main-story paragraph before `position`, or after
     /// the last one when `position` is the paragraph count.
     pub fn insert_paragraph(&mut self, position: Position, text: &str) -> Result<()> {
-        self.inner_mut()?
-            .insert_paragraph(position, text)
-            .map_err(Error::from)
+        let mut index = self.paragraph_positions.take();
+        let result = self
+            .open_inner()?
+            .insert_indexed_paragraph(&mut index, position, text);
+        self.paragraph_positions = index;
+        result.map_err(Error::from)
     }
 
     /// Remove one ordinary main-story paragraph.
@@ -1182,6 +1206,96 @@ mod tests {
             builder.add_paragraph("before").expect("fixture paragraph");
         }
         builder.build().expect("fixture package")
+    }
+
+    #[test]
+    fn indexed_paragraph_edits_match_fresh_cp_resolution_across_structure_changes() {
+        let package = package_with_paragraphs(5);
+        let mut indexed = package.edit().unwrap();
+        let mut reference = package.edit().unwrap();
+        for (index, text) in [
+            (2, "😀 and longer"),
+            (0, ""),
+            (4, "end"),
+            (2, "short"),
+            (1, "🦀"),
+        ] {
+            let pos = Position::new(index);
+            indexed.replace_displayed_paragraph(pos, text).unwrap();
+            reference
+                .replace_text(TextTarget::body_paragraph(pos), text)
+                .unwrap();
+        }
+        indexed
+            .insert_paragraph(Position::new(1), "inserted")
+            .unwrap();
+        reference
+            .insert_paragraph(Position::new(1), "inserted")
+            .unwrap();
+        indexed
+            .replace_paragraph(Position::new(4), "moved ordinal")
+            .unwrap();
+        reference
+            .replace_text(
+                TextTarget::body_paragraph(Position::new(4)),
+                "moved ordinal",
+            )
+            .unwrap();
+        for (i, text) in [(6, "tail"), (7, "🦀"), (8, "another paragraph")] {
+            indexed.insert_paragraph(Position::new(i), text).unwrap();
+            reference.source_bytes().unwrap();
+            reference.insert_paragraph(Position::new(i), text).unwrap();
+        }
+        indexed
+            .replace_paragraph(Position::new(7), "longer tail")
+            .unwrap();
+        reference
+            .replace_text(TextTarget::body_paragraph(Position::new(7)), "longer tail")
+            .unwrap();
+        assert_eq!(
+            indexed.commit().unwrap().patch().after_bytes(),
+            reference.commit().unwrap().patch().after_bytes()
+        );
+    }
+
+    #[test]
+    fn compressed_paragraph_prefix_is_literal_document_text() {
+        let source =
+            include_bytes!("../../../../test-data/poi/test-data/hpsf/TestGermanWord90.doc");
+        let mut cfb = ObjectPackage::open_with_options(
+            source.to_vec(),
+            ObjectOpenOptions::new().limits(RevisionLimits::default()),
+        )
+        .unwrap()
+        .edit()
+        .unwrap();
+        let path = ["WordDocument".to_owned()];
+        let mut word = cfb.stream(&path).unwrap().to_vec();
+        let text = b"This is the second paragraph of this HPSF test document.";
+        let at = word
+            .windows(text.len())
+            .position(|bytes| bytes == text)
+            .unwrap();
+        word[at..at + 3].copy_from_slice(b"\xef\xbb\xbf");
+        cfb.put_stream(&path, word).unwrap();
+        let source = crate::package::object_edit_bytes(&cfb).unwrap();
+        let package = crate::Package::from_bytes(&source).unwrap();
+        let pos = Position::new(2);
+        for replacement in [
+            "ï»¿s is the second paragraph of this HPSF test document.",
+            "Changed text",
+        ] {
+            let mut indexed = package.edit().unwrap();
+            let mut reference = package.edit().unwrap();
+            indexed.replace_paragraph(pos, replacement).unwrap();
+            reference
+                .replace_text(TextTarget::body_paragraph(pos), replacement)
+                .unwrap();
+            assert_eq!(
+                indexed.commit().unwrap().patch().after_bytes(),
+                reference.commit().unwrap().patch().after_bytes()
+            );
+        }
     }
 
     fn protected_package_bytes() -> Vec<u8> {
