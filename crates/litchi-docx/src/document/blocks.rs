@@ -620,6 +620,12 @@ impl IndexedBlock {
         self.entry.kind
     }
 
+    /// Return the indexed container that owns this block.
+    #[must_use]
+    pub fn into_container(self) -> Blocks {
+        self.blocks
+    }
+
     /// The block's zero-based position among all blocks of its container.
     #[must_use]
     pub const fn position(&self) -> Position {
