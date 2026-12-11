@@ -83,6 +83,19 @@ pub(in crate::sheet) fn read_for_target(
         )?;
     }
     formats.set_default(&mut book, rec)?;
+    if target == FileFormat::Xlsb
+        && book
+            .styles
+            .cell_xfs
+            .first()
+            .is_some_and(|xf| *xf != Xf::default())
+    {
+        rec.degraded(
+            Category::CellStyles,
+            Location::Document,
+            Reason::NotYetSupported,
+        )?;
+    }
     formats.named_styles(common.iter().chain([&doc]), &mut book, target, rec)?;
     let mut retained = 0u64;
     // Row properties stay runs until every sheet has been counted.

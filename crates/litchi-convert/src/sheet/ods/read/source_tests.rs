@@ -933,3 +933,37 @@ fn binary_builtin_cell_formats_survive_beyond_the_individual_edit_limit() {
     let last = back.sheets[0].cells.last().unwrap();
     assert_ne!(back.styles.cell_xfs[last.xf as usize].fill, 0);
 }
+
+#[test]
+fn dotted_underlining_alone_is_a_character_formatting_approximation() {
+    let input = sample(
+        Kind::Spreadsheet,
+        r#"<style:style style:name="C" style:family="table-cell"><style:text-properties style:text-underline-style="dotted"/></style:style>"#,
+        r#"<table:table table:name="S"><table:table-row><table:table-cell table:style-name="C" office:value-type="float" office:value="7"/></table:table-row></table:table>"#,
+    );
+    assert!(
+        matches!(convert(&input,FileFormat::Xlsx,&Options::new().on_loss(crate::OnLoss::Fail)),Err(Error::LossRefused{finding}) if finding.category==Category::CharacterFormatting)
+    );
+}
+
+#[test]
+fn oblique_alone_is_a_character_formatting_approximation() {
+    let input = sample(
+        Kind::Spreadsheet,
+        r#"<style:style style:name="C" style:family="table-cell"><style:text-properties fo:font-style="oblique"/></style:style>"#,
+        r#"<table:table table:name="S"><table:table-row><table:table-cell table:style-name="C" office:value-type="float" office:value="7"/></table:table-row></table:table>"#,
+    );
+    assert!(
+        matches!(convert(&input,FileFormat::Xlsx,&Options::new().on_loss(crate::OnLoss::Fail)),Err(Error::LossRefused{finding}) if finding.category==Category::CharacterFormatting)
+    );
+}
+
+#[test]
+fn sheet_print_exclusion_alone_refuses_strict_export() {
+    let input = ods(
+        r#"<table:table table:name="Included"/><table:table table:name="Excluded" table:print="false"/>"#,
+    );
+    assert!(
+        matches!(convert(&input,FileFormat::Xlsx,&Options::new().on_loss(crate::OnLoss::Fail)),Err(Error::LossRefused{finding}) if finding.category==Category::PrintSettings)
+    );
+}
