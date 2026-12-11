@@ -135,16 +135,18 @@ impl SheetData {
     ) -> Option<&raw::worksheet::scalar::RowIndex> {
         self.scalar_rows
             .get_or_init(|| {
-                raw::worksheet::scalar::RowIndex::build_checked(xml, |max| {
-                    owner
-                        .shared_strings()
-                        .ok()
-                        .flatten()
-                        .is_some_and(|table| max < table.len())
-                        && owner
-                            .shared_strings_tolerance
-                            .get()
-                            .is_some_and(ToleranceReport::is_clean)
+                raw::worksheet::scalar::RowIndex::build_checked(xml, |max, style| {
+                    max.is_none_or(|max| {
+                        owner
+                            .shared_strings()
+                            .ok()
+                            .flatten()
+                            .is_some_and(|table| max < table.len())
+                            && owner
+                                .shared_strings_tolerance
+                                .get()
+                                .is_some_and(ToleranceReport::is_clean)
+                    }) && style.is_none_or(|key| owner.require_style(key).is_ok())
                 })
                 .filter(|index| index.cells() > MAX_VALIDATED_STORE_HANDOFF_CELLS)
                 .map(Box::new)

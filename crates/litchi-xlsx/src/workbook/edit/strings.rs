@@ -110,6 +110,31 @@ impl<'a> SharedStrings<'a> {
         Ok(())
     }
 
+    /// Scalar-to-scalar changes already carry the resolved physical string
+    /// identity at both endpoints. Formula caches and structural edits use
+    /// the worksheet census.
+    pub(super) fn adjust_cells(&mut self, changes: &[Change]) -> Result<bool> {
+        let mut before = 0;
+        let mut after = 0;
+        for (_, old, new) in changes.iter().filter_map(Change::cell) {
+            let refs = |state: &super::State| match state {
+                super::State::Cell {
+                    content: crate::Cell::Value(_),
+                    shared_string,
+                    ..
+                } => Some(usize::from(shared_string.is_some())),
+                _ => None,
+            };
+            let (Some(a), Some(b)) = (refs(old), refs(new)) else {
+                return Ok(false);
+            };
+            before += a;
+            after += b;
+        }
+        self.adjust(before, after)?;
+        Ok(true)
+    }
+
     pub(super) fn worksheet(&mut self, before: Option<&[u8]>, after: Option<&[u8]>) -> Result<()> {
         if self.base.inner.shared_strings_uri.is_some() {
             let old_len = self.base.inner.shared_strings()?.map_or(0, <[Text]>::len);

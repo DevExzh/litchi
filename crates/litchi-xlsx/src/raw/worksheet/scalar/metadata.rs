@@ -21,6 +21,7 @@ pub(super) struct Shell {
     pub(super) root: Vec<u8>,
     pub(super) descent: bool,
     pub(super) events: usize,
+    pub(super) merges: Box<[Rect]>,
 }
 
 fn bound(namespace: ResolveResult<'_>, uri: &[u8]) -> bool {
@@ -46,8 +47,17 @@ fn attributes(name: &[u8], parent: &[u8]) -> Option<&'static str> {
             "baseColWidth defaultColWidth defaultRowHeight customHeight zeroHeight thickTop thickBottom outlineLevelRow outlineLevelCol"
         },
         (b"cols", b"col") => {
-            "min max width hidden bestFit customWidth phonetic outlineLevel collapsed"
+            "min max width hidden bestFit customWidth phonetic outlineLevel collapsed style"
         },
+        (b"worksheet", b"mergeCells") => "count",
+        (b"mergeCells", b"mergeCell") => "ref",
+        (b"worksheet", b"sheetProtection") => {
+            "sheet formatCells formatColumns formatRows insertColumns insertRows insertHyperlinks deleteColumns deleteRows sort autoFilter pivotTables"
+        },
+        (b"worksheet", b"pageSetup") => "orientation",
+        (b"worksheet", b"headerFooter") => "alignWithMargins",
+        (b"worksheet", b"ignoredErrors") => "",
+        (b"ignoredErrors", b"ignoredError") => "sqref numberStoredAsText",
         (b"worksheet", b"pageMargins") => "left right top bottom header footer",
         (b"worksheet", b"printOptions") => {
             "horizontalCentered verticalCentered headings gridLines gridLinesSet"
@@ -91,6 +101,16 @@ pub(super) fn envelope(xml: &[u8]) -> Option<Envelope<'_>> {
                 }
                 let parent = stack.last().map_or(&[][..], Vec::as_slice);
                 let allowed = attributes(name, parent)?;
+                // No credential-bearing or enabled protection can be detached
+                // from a row fragment. An unqualified empty guard stays opaque.
+                if name == b"sheetProtection"
+                    && (el.attributes_raw().is_empty()
+                        || !el
+                            .checked_attributes()
+                            .all(|a| a.is_ok_and(|a| matches!(a.value.as_ref(), b"0" | b"false"))))
+                {
+                    return None;
+                }
                 if parent.is_empty() {
                     if seen_root || !matches!(event, Event::Start(_)) {
                         return None;
@@ -164,7 +184,7 @@ pub(super) fn envelope(xml: &[u8]) -> Option<Envelope<'_>> {
     }
     // Resolve MCE, row/column defaults and the edit scanner's structural
     // checks through their authoritative codecs before using this envelope.
-    super::super::parse_refusing_repairs(&outer, || Ok(None)).ok()?;
+    let layout = super::super::parse_refusing_repairs(&outer, || Ok(None)).ok()?;
     super::super::edit::validate_scalar_layout(&outer).ok()?;
     let compact = crate::raw::compact::changed_worksheet(&outer, "compact worksheet metadata")
         .ok()?
@@ -191,6 +211,7 @@ pub(super) fn envelope(xml: &[u8]) -> Option<Envelope<'_>> {
         root,
         descent,
         events: compact_events,
+        merges: layout.merge_ranges().into(),
     };
     Some(Envelope {
         rows: &xml[start..end],
@@ -230,6 +251,8 @@ pub(super) fn row_header(rest: &mut &[u8], descent: bool) -> Option<u32> {
             "outlineLevel" => 128,
             "thickTop" => 256,
             "thickBot" => 512,
+            "s" => 1024,
+            "customFormat" => 2048,
             _ => return None,
         };
         if seen & bit != 0

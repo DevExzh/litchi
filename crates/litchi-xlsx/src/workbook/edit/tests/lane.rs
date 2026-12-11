@@ -912,3 +912,143 @@ fn reusing_an_item_repairs_stale_counts_only_on_an_effective_edit() {
         source.to_bytes().unwrap()
     );
 }
+
+#[test]
+fn indexed_styled_cells_preserve_their_exact_style_and_refuse_dangling_styles() {
+    use std::fmt::Write as _;
+    let mut xml = format!(r#"<worksheet xmlns="{MAIN}"><sheetData>"#);
+    for row in 1..=4200 {
+        write!(xml, r#"<row r="{row}"><c r="A{row}" s="0"><v>{row}</v></c><c r="B{row}" s="1"><v>23</v></c></row>"#).unwrap();
+    }
+    xml.push_str("</sheetData></worksheet>");
+    let source = workbook_with_sheet(&xml);
+    let before = source.to_bytes().unwrap();
+    assert!(
+        source
+            .sheet(0usize)
+            .unwrap()
+            .unwrap()
+            .has_independent_scalar_rows()
+            .unwrap()
+    );
+    let ordinary = crate::Package::from_bytes(&before).unwrap();
+    ordinary.inner.sheets[0].scalar_rows.set(None).unwrap();
+    let update = |p: &crate::Package| {
+        let mut edit = p.edit().unwrap();
+        edit.sheet(0usize)
+            .unwrap()
+            .unwrap()
+            .set("B2500", 91)
+            .unwrap();
+        edit.commit().unwrap()
+    };
+    let edited = update(&source);
+    assert_eq!(
+        edited.package().to_bytes().unwrap(),
+        update(&ordinary).package().to_bytes().unwrap()
+    );
+    let part = edited
+        .package()
+        .inner
+        .package
+        .get_part(&source.inner.sheets[0].part_uri)
+        .unwrap();
+    assert!(
+        std::str::from_utf8(part.blob())
+            .unwrap()
+            .contains(r#"<c s="1" r="B2500""#)
+    );
+    assert!(
+        edited.package().inner.sheets[0]
+            .scalar_rows
+            .get()
+            .is_some_and(Option::is_some)
+    );
+    assert_eq!(
+        edited
+            .package()
+            .apply(&edited.patch().inverse())
+            .unwrap()
+            .into_package()
+            .to_bytes()
+            .unwrap(),
+        before
+    );
+    let bad = workbook_with_sheet(&xml.replacen(r#"s="1""#, r#"s="999""#, 1));
+    assert!(
+        !bad.sheet(0usize)
+            .unwrap()
+            .unwrap()
+            .has_independent_scalar_rows()
+            .unwrap()
+    );
+}
+
+#[test]
+fn styled_excel_rows_outside_merges_match_the_ordinary_writer() {
+    let bytes = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data/poi/test-data/spreadsheet/no_drawing_patriarch.xlsx"),
+    )
+    .unwrap();
+    let fast = crate::Package::from_bytes(&bytes).unwrap();
+    let slow = crate::Package::from_bytes(&bytes).unwrap();
+    slow.inner.sheets[0].scalar_rows.set(None).unwrap();
+    assert!(
+        fast.sheet(0usize)
+            .unwrap()
+            .unwrap()
+            .has_independent_scalar_rows()
+            .unwrap()
+    );
+    assert!(matches!(
+        fast.sheet(0usize)
+            .unwrap()
+            .unwrap()
+            .owned_cell("B1")
+            .unwrap(),
+        crate::SourceCellView::Covered(_)
+    ));
+    let blocked = |book: &crate::Package| -> crate::Result<()> {
+        let mut edit = book.edit()?;
+        edit.sheet(0usize)?.unwrap().set("B1", "covered")?;
+        edit.commit().map(drop)
+    };
+    assert_eq!(
+        blocked(&fast).unwrap_err().to_string(),
+        blocked(&slow).unwrap_err().to_string()
+    );
+    let part = fast.inner.sheets[0].part_uri.clone();
+    for value in [crate::Value::from(91), crate::Value::text("Replacement")] {
+        let change = |p: &crate::Package| {
+            let mut edit = p.edit().unwrap();
+            edit.sheet(0usize)
+                .unwrap()
+                .unwrap()
+                .set("G3792", value.clone())
+                .unwrap();
+            edit.commit().unwrap().into_package()
+        };
+        let a = change(&fast);
+        let b = change(&slow);
+        // The input predates the default publication attribute limit.
+        let serialize = |p: &crate::Package| {
+            let mut out = Vec::new();
+            p.write_to_with_xml_attribute_limit(&mut out, 1_000_000)
+                .unwrap();
+            out
+        };
+        assert!(serialize(&a) == serialize(&b));
+        assert!(
+            a.inner.sheets[0]
+                .scalar_rows
+                .get()
+                .is_some_and(Option::is_some)
+        );
+        assert!(
+            std::str::from_utf8(a.inner.package.get_part(&part).unwrap().blob())
+                .unwrap()
+                .contains(r#"<c s="15" r="G3792""#)
+        );
+    }
+}

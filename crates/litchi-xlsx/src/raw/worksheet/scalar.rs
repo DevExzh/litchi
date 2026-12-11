@@ -1,8 +1,8 @@
 //! Compact, explicitly addressed rows containing only independent scalar cells.
 //!
 //! Admission matches the complete envelope and every byte of every row. A
-//! namespace change, implicit coordinate, extra attribute, entity, style,
-//! formula, merge or trailing worksheet feature leaves the ordinary codec in
+//! namespace change, implicit coordinate, unrecognized attribute, entity,
+//! formula or unsupported worksheet feature leaves the ordinary codec in
 //! charge. This makes a row a self-contained parse and edit unit.
 
 use crate::cell::{Cell, Number, Store, Stored, Text, Value};
@@ -76,6 +76,7 @@ impl<'a> Envelope<'a> {
 }
 
 enum Scalar<'a> {
+    Empty { events: usize },
     Number(&'a str),
     Shared(usize),
     Bool(bool),
@@ -86,7 +87,7 @@ impl Scalar<'_> {
     fn stored(self, address: Address) -> Option<Stored> {
         let value = match self {
             Self::Number(text) => Value::Number(Number::new(text).ok()?),
-            Self::Shared(_) => return None, // The bulk scalar reader has no workbook table.
+            Self::Empty { .. } | Self::Shared(_) => return None, // The bulk scalar reader has no workbook table.
             Self::Bool(value) => Value::Bool(value),
             Self::Text(text) => Value::text(text),
         };
@@ -107,7 +108,7 @@ impl Scalar<'_> {
 fn scan_row(
     rest: &mut &[u8],
     shell: Option<&metadata::Shell>,
-    mut visit: impl FnMut(Address, Scalar<'_>) -> Option<()>,
+    mut visit: impl FnMut(Address, Scalar<'_>, Option<u32>) -> Option<()>,
 ) -> Option<(Row, usize, usize)> {
     let number = if let Some(shell) = shell {
         metadata::row_header(rest, shell.descent)?
@@ -127,8 +128,34 @@ fn scan_row(
     let mut previous = None;
     let mut cells = 0;
     let mut events = 2;
-    while take(rest, br#"<c r=""#).is_some() {
-        let reference = until(rest, b'"')?;
+    while take(rest, b"<c ").is_some() {
+        let mut reference = None;
+        let mut style = None;
+        let mut kind = None;
+        loop {
+            if reference.is_none() && take(rest, br#"r=""#).is_some() {
+                reference = Some(until(rest, b'"')?);
+            } else if style.is_none() && take(rest, br#"s=""#).is_some() {
+                let digits = until(rest, b'"')?;
+                if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+                    return None;
+                }
+                style = Some(
+                    digits
+                        .parse::<u32>()
+                        .ok()
+                        .filter(|i| *i <= super::model::MAX_CELL_STYLE)?,
+                );
+            } else if kind.is_none() && take(rest, br#"t=""#).is_some() {
+                kind = Some(until(rest, b'"')?);
+            } else {
+                return None;
+            }
+            if take(rest, b" ").is_none() {
+                break;
+            }
+        }
+        let reference = reference?;
         if reference.len() > 10 || !reference.as_bytes().first()?.is_ascii_uppercase() {
             return None;
         }
@@ -138,7 +165,7 @@ fn scan_row(
             return None;
         }
         previous = Some(c);
-        let scalar = if take(rest, b"><v>").is_some() || take(rest, br#" t="n"><v>"#).is_some() {
+        let scalar = if matches!(kind, None | Some("n")) && take(rest, b"><v>").is_some() {
             let value = until(rest, b'<')?;
             if value.len() > super::model::MAX_CELL_CHARACTERS
                 || !value
@@ -150,7 +177,7 @@ fn scan_row(
             }
             take(rest, b"/v></c>")?;
             Scalar::Number(value)
-        } else if take(rest, br#" t="s"><v>"#).is_some() {
+        } else if kind == Some("s") && take(rest, b"><v>").is_some() {
             let value = until(rest, b'<')?;
             if value.is_empty()
                 || value.len() > super::model::MAX_CELL_CHARACTERS
@@ -161,7 +188,7 @@ fn scan_row(
             let index = value.parse::<usize>().ok()?;
             take(rest, b"/v></c>")?;
             Scalar::Shared(index)
-        } else if take(rest, br#" t="b"><v>"#).is_some() {
+        } else if kind == Some("b") && take(rest, b"><v>").is_some() {
             let value = match until(rest, b'<')? {
                 "1" => true,
                 "0" => false,
@@ -169,8 +196,15 @@ fn scan_row(
             };
             take(rest, b"/v></c>")?;
             Scalar::Bool(value)
+        } else if kind.is_none() && take(rest, b"/>").is_some() {
+            Scalar::Empty { events: 1 }
+        } else if kind.is_none() && take(rest, b"></c>").is_some() {
+            Scalar::Empty { events: 2 }
         } else {
-            take(rest, br#" t="inlineStr"><is>"#)?;
+            if kind != Some("inlineStr") {
+                return None;
+            }
+            take(rest, b"><is>")?;
             if take(rest, b"<t>").is_none() {
                 take(rest, br#"<t xml:space="preserve">"#)?;
             }
@@ -189,10 +223,11 @@ fn scan_row(
             Scalar::Text(value)
         };
         events += match scalar {
+            Scalar::Empty { events } => events,
             Scalar::Text(_) => 7, // c, is, t, text, /t, /is, /c
             Scalar::Number(_) | Scalar::Bool(_) | Scalar::Shared(_) => 5, // c, v, text, /v, /c
         };
-        visit(address, scalar)?;
+        visit(address, scalar, style)?;
         cells += 1;
     }
     take(rest, b"</row>")?;
@@ -201,7 +236,7 @@ fn scan_row(
 
 fn scan(
     envelope: &Envelope<'_>,
-    mut visit_cell: impl FnMut(Address, Scalar<'_>) -> Option<()>,
+    mut visit_cell: impl FnMut(Address, Scalar<'_>, Option<u32>) -> Option<()>,
     mut visit_row: impl FnMut(Row, usize, usize) -> Option<()>,
 ) -> Option<(usize, usize)> {
     let mut rest = envelope.rows;
@@ -211,11 +246,11 @@ fn scan(
     while !rest.is_empty() {
         let offset = envelope.start + envelope.rows.len() - rest.len();
         let (row, len, row_events) =
-            scan_row(&mut rest, envelope.shell.as_deref(), |at, value| {
+            scan_row(&mut rest, envelope.shell.as_deref(), |at, value, style| {
                 if envelope.dimension.is_some_and(|rect| !rect.contains(at)) {
                     return None;
                 }
-                visit_cell(at, value)
+                visit_cell(at, value, style)
             })?;
         if previous.is_some_and(|last| row <= last) {
             return None;
@@ -239,7 +274,10 @@ pub(crate) fn parse(xml: &[u8]) -> Option<Store> {
     // sheets' cached grids while reading a workbook.
     let (count, _) = scan(
         &envelope,
-        |_, value| (!matches!(value, Scalar::Shared(_))).then_some(()),
+        |_, value, style| {
+            (style.is_none() && !matches!(value, Scalar::Shared(_) | Scalar::Empty { .. }))
+                .then_some(())
+        },
         |row, _, _| {
             rows.try_reserve(1).ok()?;
             rows.push(row::Stored::new(
@@ -259,7 +297,7 @@ pub(crate) fn parse(xml: &[u8]) -> Option<Store> {
     cells.try_reserve_exact(count).ok()?;
     scan(
         &envelope,
-        |at, value| {
+        |at, value, _| {
             cells.push(value.stored(at)?);
             Some(())
         },
@@ -286,6 +324,7 @@ pub(crate) struct RowIndex {
     end: usize,
     cells: usize,
     pub(crate) shared_references: usize,
+    max_style: Option<u32>,
     row: OnceLock<(Row, Store)>,
 }
 
@@ -306,27 +345,29 @@ pub(crate) struct RowReplacement {
 impl RowIndex {
     #[cfg(test)]
     pub(crate) fn build(xml: &[u8]) -> Option<Self> {
-        Self::build_checked(xml, |_| true)
+        Self::build_checked(xml, |_, style| style.is_none())
     }
 
     pub(crate) fn build_checked(
         xml: &[u8],
-        valid_shared_index: impl FnOnce(usize) -> bool,
+        valid_dependencies: impl FnOnce(Option<usize>, Option<u32>) -> bool,
     ) -> Option<Self> {
         let (index, maximum) = Envelope::read(xml)
             .and_then(|envelope| Self::build_with(xml, envelope))
             .or_else(|| Self::build_with(xml, metadata::envelope(xml)?))?;
-        maximum.is_none_or(valid_shared_index).then_some(index)
+        valid_dependencies(maximum, index.max_style).then_some(index)
     }
 
     fn build_with(xml: &[u8], envelope: Envelope<'_>) -> Option<(Self, Option<usize>)> {
         let mut shared_references = 0;
         let mut max_shared_index = None;
+        let mut max_style = None;
         let mut headers = Vec::new();
         let mut offsets = Vec::new();
         let (cells, events) = scan(
             &envelope,
-            |_, value| {
+            |_, value, style| {
+                max_style = std::cmp::max(max_style, style);
                 if let Scalar::Shared(index) = value {
                     shared_references += 1;
                     max_shared_index =
@@ -356,7 +397,22 @@ impl RowIndex {
                 &xml[envelope.start + envelope.rows.len()..],
             ]
             .concat();
-            super::parse_refusing_repairs(&document, || Ok(None)).ok()?;
+            let header = super::parse_refusing_repairs(&document, || Ok(None)).ok()?;
+            max_style = max_style
+                .max(
+                    header
+                        .row_entries()
+                        .iter()
+                        .filter_map(|r| r.properties.style)
+                        .max(),
+                )
+                .max(
+                    header
+                        .column_entries()
+                        .iter()
+                        .filter_map(|c| c.properties.style)
+                        .max(),
+                );
             super::edit::validate_scalar_layout(&document).ok()?;
         }
         Some((
@@ -365,6 +421,7 @@ impl RowIndex {
                 offsets,
                 cells,
                 shared_references,
+                max_style,
                 events,
                 end: envelope.start + envelope.rows.len(),
                 row: OnceLock::new(),
@@ -378,6 +435,14 @@ impl RowIndex {
     }
 
     pub(crate) fn range(&self, row: Row) -> Option<Range<usize>> {
+        if self.shell.as_ref().is_some_and(|shell| {
+            shell
+                .merges
+                .iter()
+                .any(|range| range.start().row() <= row && row.get() < range.end().0)
+        }) {
+            return None;
+        }
         let pos = self
             .offsets
             .binary_search_by_key(&row, |entry| entry.row)
@@ -463,6 +528,7 @@ impl RowIndex {
             end: self.end - removed + added,
             cells: self.cells,
             shared_references,
+            max_style: self.max_style,
             shell: self.shell.clone(),
             events: total_events,
             row: OnceLock::new(),
@@ -501,15 +567,18 @@ impl RowIndex {
         strings: impl FnOnce() -> crate::Result<Option<&'a [Text]>>,
     ) -> Option<Store> {
         let doc = self.fragment(row);
-        if self.shell.is_some() || self.shared_references != 0 {
-            super::parse_refusing_repairs(&doc, strings).ok()
-        } else {
-            parse(&doc)
+        if self.shell.is_none()
+            && self.shared_references == 0
+            && self.max_style.is_none()
+            && let Some(store) = parse(&doc)
+        {
+            return Some(store);
         }
+        super::parse_refusing_repairs(&doc, strings).ok()
     }
 
     pub(crate) fn replacement_events(&self, mut bytes: &[u8], expected: Row) -> Option<usize> {
-        let (row, _, events) = scan_row(&mut bytes, self.shell.as_deref(), |_, _| Some(()))?;
+        let (row, _, events) = scan_row(&mut bytes, self.shell.as_deref(), |_, _, _| Some(()))?;
         (row == expected && bytes.is_empty()).then_some(events)
     }
 

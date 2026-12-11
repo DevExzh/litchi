@@ -13,7 +13,7 @@ pub fn generate(count: usize) -> Vec<u8> {
 }
 
 pub fn generate_with_sheet_size(count: usize, per_sheet: usize) -> Vec<u8> {
-    workbook(count, per_sheet, COLUMNS, 0)
+    workbook(count, per_sheet, COLUMNS, 0, false)
 }
 
 pub fn producer_workbook(count: usize, columns: usize, distinct_strings: bool) -> Vec<u8> {
@@ -22,10 +22,21 @@ pub fn producer_workbook(count: usize, columns: usize, distinct_strings: bool) -
     } else {
         1
     };
-    workbook(count, count, columns, items)
+    workbook(count, count, columns, items, false)
 }
 
-fn workbook(count: usize, per_sheet: usize, columns: usize, shared_items: usize) -> Vec<u8> {
+pub fn styled_workbook(count: usize) -> Vec<u8> {
+    workbook(count, count, COLUMNS, 1, true)
+}
+
+fn workbook(
+    count: usize,
+    per_sheet: usize,
+    columns: usize,
+    shared_items: usize,
+    styled: bool,
+) -> Vec<u8> {
+    let style = if styled { r#" s="0""# } else { "" };
     let producer = shared_items > 0;
     let base = Package::new().unwrap();
     let mut edit = base.edit().unwrap();
@@ -113,9 +124,9 @@ fn workbook(count: usize, per_sheet: usize, columns: usize, shared_items: usize)
                 let column = char::from(b'A' + (index - first) as u8);
                 if producer && index == first && (columns != 1 || row % 2 == 1) {
                     let id = (index / columns.max(2)) % shared_items;
-                    write!(xml, r#"<c r="A{row}" t="s"><v>{id}</v></c>"#).unwrap();
+                    write!(xml, r#"<c r="A{row}"{style} t="s"><v>{id}</v></c>"#).unwrap();
                 } else {
-                    write!(xml, r#"<c r="{column}{row}"><v>{index}</v></c>"#).unwrap();
+                    write!(xml, r#"<c r="{column}{row}"{style}><v>{index}</v></c>"#).unwrap();
                 }
             }
             xml.write_all(b"</row>").unwrap();

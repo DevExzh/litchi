@@ -48,7 +48,7 @@ every cell, cold and warm single edits, edits at different rows, 100 chained
 sets, 100 sets in one transaction or atomic batch, save and save followed by
 reopen. Single-sheet cases exercise the worksheet event limit and include Excel
 view, column and row metadata. The producer cases replace numeric and shared-string
-cells on one-column and ten-column worksheets, including a distinct string for every
+cells on one-column and ten-column worksheets, including direct cell styles and a distinct string for every
 text cell. Pass a Criterion filter to select a workload.
 
 ```sh

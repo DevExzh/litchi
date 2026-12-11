@@ -130,6 +130,27 @@ fn run(c: &mut Criterion) {
                 );
             }
         }
+        let styled = litchi::open_bytes(input::styled_workbook(count)).unwrap();
+        for (kind, column, props) in [
+            (
+                "numeric",
+                "B",
+                litchi::Props::from_wire([("value", "-12345"), ("type", "number")]),
+            ),
+            (
+                "string",
+                "A",
+                litchi::Props::from_wire([("value", "Replacement")]),
+            ),
+        ] {
+            let path = format!("/sheet[1]/{column}{}", count / workload::COLUMNS / 2);
+            group.bench_function(
+                BenchmarkId::new(format!("producer_styled_{kind}"), count),
+                |b| {
+                    b.iter(|| black_box(styled.set(&path, props.clone()).unwrap()));
+                },
+            );
+        }
         let distinct = litchi::open_bytes(input::producer_workbook(count, 1, true)).unwrap();
         let path = format!("/sheet[1]/A{}", count / 2 + 1);
         group.bench_function(BenchmarkId::new("producer_distinct_strings", count), |b| {

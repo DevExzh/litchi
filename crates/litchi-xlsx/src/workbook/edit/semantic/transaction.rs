@@ -4306,7 +4306,8 @@ impl Edit {
                 base.inner.sheets.get(position).cloned().ok_or_else(|| {
                     invalid(format!("edited sheet position {position} disappeared"))
                 })?;
-            if drawing.is_none()
+            if !styles_part_changed
+                && drawing.is_none()
                 && requested.len() == requested.cells.len()
                 && let Some(edit) = scalar::replace(&base, &data, &requested.cells, &strings)?
             {
@@ -5017,7 +5018,10 @@ impl Edit {
                     Change::Hyperlink { .. } => {},
                 }
             }
-            if changed_cells != 0 || has_merge_removes || !merge_projection.changes.is_empty() {
+            if has_merge_removes
+                || !merge_projection.changes.is_empty()
+                || (changed_cells != 0 && !strings.adjust_cells(&changes[change_start..])?)
+            {
                 strings.worksheet(Some(&before), Some(&after))?;
             }
             let after = Arc::new(after);
