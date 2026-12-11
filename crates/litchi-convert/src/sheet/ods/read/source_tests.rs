@@ -967,3 +967,23 @@ fn sheet_print_exclusion_alone_refuses_strict_export() {
         matches!(convert(&input,FileFormat::Xlsx,&Options::new().on_loss(crate::OnLoss::Fail)),Err(Error::LossRefused{finding}) if finding.category==Category::PrintSettings)
     );
 }
+
+#[test]
+fn repeated_binary_custom_formats_keep_their_code_past_the_cell_edit_ceiling() {
+    let styles = r#"<number:number-style style:name="N"><number:number number:min-integer-digits="1" number:decimal-places="3"/></number:number-style><style:style style:name="C" style:family="table-cell" style:data-style-name="N"/>"#;
+    let src = sample(
+        Kind::Spreadsheet,
+        styles,
+        r#"<table:table table:name="S"><table:table-row table:number-rows-repeated="201"><table:table-cell table:style-name="C" table:number-columns-repeated="100" office:value-type="float" office:value="7.125"/></table:table-row></table:table>"#,
+    );
+    let options = Options::new();
+    let result = convert(&src, FileFormat::Xlsb, &options).unwrap();
+    let p = litchi_xlsb::Package::from_bytes(&result.output).unwrap();
+    let model =
+        crate::sheet::xlsb::read::read(&p, FileFormat::Xlsx, &mut Recorder::new(&options)).unwrap();
+    let xf = &model.styles.cell_xfs[model.sheets[0].cells.last().unwrap().xf as usize];
+    assert_eq!(
+        model.styles.number_format_code(xf.number_format).as_deref(),
+        Some("0.000")
+    );
+}

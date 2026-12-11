@@ -185,17 +185,11 @@ fn register_styles(
     }
     let mut references = BTreeMap::new();
     for (sheet, value) in workbook.sheets.iter().enumerate() {
-        // ODF repeats can cover entire columns. Emit their built-in formats
+        // ODF repeats can cover entire columns. Emit their shared formats
         // alongside the values in the initial stream.
         if source == FileFormat::Ods {
             for cell in &value.cells {
-                if cell.xf != 0
-                    && workbook
-                        .styles
-                        .cell_xfs
-                        .get(cell.xf as usize)
-                        .is_some_and(|xf| xf.number_format < 164)
-                {
+                if cell.xf != 0 {
                     references.entry(cell.xf).or_insert(Location::Cell {
                         sheet,
                         row: cell.row,
@@ -282,6 +276,22 @@ fn register_styles(
             border_id,
             num_fmt_id: if xf.number_format < 164 {
                 u32::from(xf.number_format)
+            } else if source == FileFormat::Ods {
+                let id = workbook
+                    .styles
+                    .number_format_code(xf.number_format)
+                    .and_then(|code| builder.styles_mut().intern_number_format(&code).ok());
+                match id {
+                    Some(id) => u32::from(id),
+                    None => {
+                        recorder.degraded(
+                            Category::NumberFormats,
+                            location,
+                            Reason::NotRepresentable,
+                        )?;
+                        0
+                    },
+                }
             } else {
                 recorder.degraded(Category::NumberFormats, location, Reason::NotYetSupported)?;
                 0
@@ -395,11 +405,6 @@ pub(crate) fn write(
                 column: cell.column,
             };
             let index = if source == FileFormat::Ods
-                && workbook
-                    .styles
-                    .cell_xfs
-                    .get(cell.xf as usize)
-                    .is_some_and(|xf| xf.number_format < 164)
                 && !cell
                     .formula
                     .as_ref()
@@ -665,7 +670,7 @@ pub(crate) fn write(
     }
     builder.set_active_tab(workbook.active_sheet);
     let mut package = builder.build().map_err(write_error)?;
-    // Custom number formats and array anchors require package edits. Bound
+    // Array anchors and formats supplied by native readers use package edits. Bound
     // these individually materialised changes after the direct writes.
     for (sheet_index, cells) in styled.iter().enumerate() {
         if cells.is_empty() {

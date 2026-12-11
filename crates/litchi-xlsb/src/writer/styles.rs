@@ -37,6 +37,7 @@ pub struct StylesWriter {
     /// Custom borders (index 0 is the default border)
     borders: Vec<Border>,
     cell_xfs: Vec<CellFormat>,
+    number_formats: Vec<String>,
     /// Differential formatting styles referenced by conditional formatting rules
     dxfs: Vec<DxfStyle>,
 }
@@ -55,8 +56,38 @@ impl StylesWriter {
             ],
             borders: vec![Border::default()],
             cell_xfs: Vec::new(),
+            number_formats: Vec::new(),
             dxfs: Vec::new(),
         }
+    }
+
+    /// Register a custom display format and return its BrtXF number-format ID.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed refusal if the code exceeds the BrtFmt character limit
+    /// or all custom number-format IDs are in use.
+    pub fn intern_number_format(&mut self, code: &str) -> Result<u16> {
+        if !(1..=255).contains(&code.encode_utf16().count()) {
+            return Err(Error::refused(
+                litchi_core::edit::RefusalKind::InvalidValue,
+                "build_xlsb",
+                "a custom number format requires 1 through 255 UTF-16 code units",
+            ));
+        }
+        if let Some(i) = self.number_formats.iter().position(|v| v == code) {
+            return Ok(164 + i as u16);
+        }
+        let id = 164 + self.number_formats.len() as u16;
+        if id > 382 {
+            return Err(Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedContent,
+                "build_xlsb",
+                "no custom number-format ID remains",
+            ));
+        }
+        self.number_formats.push(code.to_owned());
+        Ok(id)
     }
 
     /// Add a custom font and return its index
@@ -162,7 +193,7 @@ impl StylesWriter {
     ///
     /// ```text
     /// BrtBeginStyleSheet
-    ///   BrtBeginFmts / BrtFmt* / BrtEndFmts            (optional, currently empty)
+    ///   BrtBeginFmts / BrtFmt* / BrtEndFmts            (custom number formats)
     ///   BrtBeginFonts / BrtFont* / BrtEndFonts         (at least one Calibri font)
     ///   BrtBeginFills / BrtFill* / BrtEndFills         (two fills: none, gray125)
     ///   BrtBeginBorders / BrtBorder* / BrtEndBorders   (one default border)
@@ -178,8 +209,8 @@ impl StylesWriter {
         writer.write_record(kind::BEGIN_STYLE_SHEET, &[])?;
 
         // Custom number formats are not currently emitted; we still write an
-        // empty FMTS block to match SheetJS' minimal writer layout.
-        self.write_default_formats(writer)?;
+        // FMTS block when every cell uses a built-in format.
+        self.write_number_formats(writer)?;
 
         // Fonts, fills, borders
         self.write_default_fonts(writer)?;
@@ -202,12 +233,16 @@ impl StylesWriter {
     }
 
     /// Write default number formats
-    fn write_default_formats<W: Write>(&self, writer: &mut Encoder<W>) -> Result<()> {
-        let mut count_data = Vec::new();
-        let mut temp_writer = Encoder::new(&mut count_data, crate::raw::Limits::DEFAULT);
-        temp_writer.write_u32(0)?; // count = 0 (no custom formats)
-        writer.write_record(kind::BEGIN_FMTS, &count_data)?;
-        // Built-in formats don't need to be written
+    fn write_number_formats<W: Write>(&self, writer: &mut Encoder<W>) -> Result<()> {
+        writer.write_record(
+            kind::BEGIN_FMTS,
+            &(self.number_formats.len() as u32).to_le_bytes(),
+        )?;
+        for (i, code) in self.number_formats.iter().enumerate() {
+            let mut payload = (164 + i as u16).to_le_bytes().to_vec();
+            Encoder::new(&mut payload, crate::raw::Limits::DEFAULT).write_wide_string(code)?;
+            writer.write_record(kind::FMT, &payload)?;
+        }
         writer.write_record(kind::END_FMTS, &[])?;
         Ok(())
     }
