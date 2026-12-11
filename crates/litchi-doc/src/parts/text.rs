@@ -8,7 +8,7 @@
 use super::super::package::{Error as PackageError, Result};
 use super::fib::FileInformationBlock;
 use litchi_core::binary::{read_u16_le, read_u32_le};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// Project stored Word breaks into plain text. A manual line break becomes LF.
 /// A page, section or column break becomes CR, Word's paragraph separator.
@@ -67,8 +67,60 @@ const UTF16_CODE_UNIT_BYTES: usize = 2;
 pub struct TextExtractor {
     /// The extracted text
     text: Arc<String>,
-    /// UTF-16 CP boundary to UTF-8 byte-offset mapping.
-    cp_to_byte: Arc<Vec<usize>>,
+    units: usize,
+    cp_to_byte: OnceLock<Arc<CpOffsets>>,
+}
+
+/// UTF-8 offsets of UTF-16 code units. ASCII positions are their own byte
+/// offsets. Elsewhere, one absolute offset per block suffices because 256
+/// code units occupy at most 768 UTF-8 bytes.
+pub(crate) struct CpOffsets {
+    pub(crate) units: usize,
+    bases: Vec<usize>,
+    relative: Vec<u16>,
+}
+
+impl CpOffsets {
+    const BLOCK: usize = 256;
+
+    pub(crate) fn new(text: &str, units: usize) -> Self {
+        let mut map = Self {
+            units,
+            bases: Vec::new(),
+            relative: Vec::new(),
+        };
+        if text.len() == units {
+            return map;
+        }
+        map.bases.reserve_exact(units / Self::BLOCK + 1);
+        map.relative.reserve_exact(units + 1);
+        let mut base = 0;
+        let mut push = |byte: usize| {
+            if map.relative.len().is_multiple_of(Self::BLOCK) {
+                map.bases.push(byte);
+                base = byte;
+            }
+            map.relative.push((byte - base) as u16);
+        };
+        for (byte, ch) in text.char_indices() {
+            push(byte);
+            if ch.len_utf16() == 2 {
+                push(byte);
+            }
+        }
+        push(text.len());
+        map
+    }
+
+    /// Byte offset at a CP in 0..=units, including the final boundary.
+    #[inline]
+    pub(crate) fn offset(&self, cp: usize) -> usize {
+        if self.relative.is_empty() {
+            cp
+        } else {
+            self.bases[cp / Self::BLOCK] + usize::from(self.relative[cp])
+        }
+    }
 }
 
 impl TextExtractor {
@@ -86,12 +138,15 @@ impl TextExtractor {
     ) -> Result<Self> {
         // Extract text using the piece table
         let utf16 = Self::extract_text_from_pieces(fib, word_document, table_stream)?;
-        let (text, cp_to_byte) = Self::decode_with_cp_map(&utf16);
+        Ok(Self::from_units(&utf16))
+    }
 
-        Ok(Self {
-            text: Arc::new(text),
-            cp_to_byte: Arc::new(cp_to_byte),
-        })
+    fn from_units(units: &[u16]) -> Self {
+        Self {
+            text: Arc::new(String::from_utf16_lossy(units)),
+            units: units.len(),
+            cp_to_byte: OnceLock::new(),
+        }
     }
 
     /// Extract all text from the document.
@@ -112,8 +167,13 @@ impl TextExtractor {
     }
 
     /// Share the UTF-16 CP boundary map with semantic readers without rebuilding it.
-    pub(crate) fn cp_to_byte_shared(&self) -> Arc<Vec<usize>> {
-        Arc::clone(&self.cp_to_byte)
+    pub(crate) fn cp_to_byte_shared(&self) -> Arc<CpOffsets> {
+        Arc::clone(self.offsets())
+    }
+
+    fn offsets(&self) -> &Arc<CpOffsets> {
+        self.cp_to_byte
+            .get_or_init(|| Arc::new(CpOffsets::new(&self.text, self.units)))
     }
 
     /// Extract text for a specific character position (CP) range.
@@ -134,52 +194,23 @@ impl TextExtractor {
     /// empty slice because Rust strings cannot represent an isolated surrogate code unit.
     #[must_use]
     pub fn text_at_range(&self, start_cp: u32, end_cp: u32) -> &str {
-        let start = usize::try_from(start_cp)
-            .unwrap_or(usize::MAX)
-            .min(self.cp_to_byte.len().saturating_sub(1));
-        let end = usize::try_from(end_cp)
-            .unwrap_or(usize::MAX)
-            .min(self.cp_to_byte.len().saturating_sub(1));
-        if start >= end
-            || (start > 0 && self.cp_to_byte[start] == self.cp_to_byte[start - 1])
-            || (end > 0 && self.cp_to_byte[end] == self.cp_to_byte[end - 1])
-        {
+        let start = (start_cp as usize).min(self.units);
+        let end = (end_cp as usize).min(self.units);
+        if start >= end {
             return "";
         }
-        &self.text[self.cp_to_byte[start]..self.cp_to_byte[end]]
+        let offsets = self.offsets();
+        let (from, to) = (offsets.offset(start), offsets.offset(end));
+        if (start > 0 && from == offsets.offset(start - 1)) || to == offsets.offset(end - 1) {
+            return "";
+        }
+        &self.text[from..to]
     }
 
     /// Whether a UTF-16 character position maps to a Rust string boundary.
     pub(crate) fn is_cp_boundary(&self, cp: u32) -> bool {
-        let Ok(index) = usize::try_from(cp) else {
-            return false;
-        };
-        index < self.cp_to_byte.len()
-            && (index == 0 || self.cp_to_byte[index] != self.cp_to_byte[index - 1])
-    }
-
-    /// Decode UTF-16 code units and record each unit's UTF-8 byte offset in one pass.
-    ///
-    /// This is the fused form of `String::from_utf16_lossy` followed by a
-    /// `char_indices` walk that pushes one entry per `len_utf16` unit and a final
-    /// terminator. `char::decode_utf16` yields exactly one scalar per valid
-    /// surrogate pair and one `U+FFFD` per unpaired surrogate, so the decoded
-    /// string spans exactly `utf16.len()` code units and the map holds
-    /// `utf16.len() + 1` entries. Both buffers are therefore sized exactly once
-    /// instead of counting the code units a second time.
-    fn decode_with_cp_map(utf16: &[u16]) -> (String, Vec<usize>) {
-        let mut text = String::with_capacity(utf16.len());
-        let mut cp_to_byte = Vec::with_capacity(utf16.len() + 1);
-        for decoded in char::decode_utf16(utf16.iter().copied()) {
-            let character = decoded.unwrap_or(char::REPLACEMENT_CHARACTER);
-            let offset = text.len();
-            for _ in 0..character.len_utf16() {
-                cp_to_byte.push(offset);
-            }
-            text.push(character);
-        }
-        cp_to_byte.push(text.len());
-        (text, cp_to_byte)
+        let cp = cp as usize;
+        cp <= self.units && (cp == 0 || self.offsets().offset(cp) != self.offsets().offset(cp - 1))
     }
 
     #[cfg(test)]
@@ -640,11 +671,14 @@ mod tests {
     }
 
     #[test]
-    fn fused_decode_matches_lossy_decode_and_the_reference_map() {
+    fn compact_offsets_match_the_reference_map_across_blocks_and_surrogates() {
         // Valid text, an isolated high surrogate, an isolated low surrogate, a
         // well-formed pair, and a pair split across the seam of two runs.
         let cases: Vec<Vec<u16>> = vec![
             Vec::new(),
+            format!("{}😀{}", "é".repeat(255), "漢".repeat(768))
+                .encode_utf16()
+                .collect(),
             "plain ASCII".encode_utf16().collect(),
             "mixed é € 😀 text".encode_utf16().collect(),
             vec![0x0041, 0xD800, 0x0042],
@@ -653,10 +687,15 @@ mod tests {
             vec![0x0041, 0xD83D, 0xDE00, 0xDC00, 0xD800],
         ];
         for units in cases {
-            let (text, cp_to_byte) = TextExtractor::decode_with_cp_map(&units);
-            assert_eq!(text, String::from_utf16_lossy(&units));
-            assert_eq!(cp_to_byte, TextExtractor::build_cp_to_byte_map(&text));
-            assert_eq!(cp_to_byte.len(), units.len() + 1);
+            let extractor = TextExtractor::from_units(&units);
+            assert!(extractor.cp_to_byte.get().is_none());
+            let offsets = extractor.cp_to_byte_shared();
+            let actual: Vec<_> = (0..=units.len()).map(|cp| offsets.offset(cp)).collect();
+            assert_eq!(
+                actual,
+                TextExtractor::build_cp_to_byte_map(extractor.text())
+            );
+            assert_eq!(offsets.relative.is_empty(), extractor.text().is_ascii());
         }
     }
 
@@ -754,10 +793,7 @@ mod tests {
     #[test]
     fn text_ranges_are_utf16_code_unit_positions() {
         let utf16 = "A😀B".encode_utf16().collect::<Vec<_>>();
-        let extractor = TextExtractor {
-            text: Arc::new(String::from_utf16(&utf16).unwrap()),
-            cp_to_byte: Arc::new(TextExtractor::build_cp_to_byte_map("A😀B")),
-        };
+        let extractor = TextExtractor::from_units(&utf16);
 
         assert_eq!(extractor.text(), "A😀B");
         assert_eq!(extractor.text_at_range(0, 1), "A");
@@ -770,16 +806,12 @@ mod tests {
 
     #[test]
     fn shared_text_and_cp_map_retain_one_decoded_source() {
-        let extractor = TextExtractor {
-            text: Arc::new("A😀B".to_string()),
-            cp_to_byte: Arc::new(TextExtractor::build_cp_to_byte_map("A😀B")),
-        };
+        let extractor = TextExtractor::from_units(&"A😀B".encode_utf16().collect::<Vec<_>>());
 
         let text = extractor.text_shared();
         let cp_to_byte = extractor.cp_to_byte_shared();
         assert!(Arc::ptr_eq(&text, &extractor.text));
-        assert!(Arc::ptr_eq(&cp_to_byte, &extractor.cp_to_byte));
+        assert!(Arc::ptr_eq(&cp_to_byte, &extractor.cp_to_byte_shared()));
         assert_eq!(text.as_str(), "A😀B");
-        assert_eq!(&*cp_to_byte, &[0, 1, 1, 5, 6]);
     }
 }

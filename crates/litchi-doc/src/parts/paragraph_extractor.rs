@@ -22,6 +22,7 @@ use super::pap_bin_table::ParagraphRun;
 use super::pap_bin_table::{PapBinTable, StoredParagraphRun};
 use super::styles::StyleSheet;
 use super::tap::{StyleRows, TableStyleCondition, matching_table_style_conditions};
+use super::text::CpOffsets;
 use crate::cp_range::CpRange;
 use crate::sprm::Grpprl;
 use crate::sprm_operations::{SPRM_C_ISTD, get_sprm_type};
@@ -96,7 +97,7 @@ pub struct ParagraphExtractor<'a> {
     /// The extracted text (shared via Arc to avoid cloning, thread-safe)
     text: Arc<String>,
     /// Text piece character positions
-    text_ranges: Arc<Vec<usize>>, // UTF-16 CP boundary -> UTF-8 byte offset
+    text_ranges: Arc<CpOffsets>, // UTF-16 CP boundary -> UTF-8 byte offset
     /// Character position range to extract (for subdocuments)
     cp_range: Option<(u32, u32)>,
     /// Stylesheet used to apply paragraph-style character properties.
@@ -194,7 +195,7 @@ impl<'a> ParagraphExtractor<'a> {
     /// Create a range extractor while reusing the decoded text's CP boundary map.
     pub(crate) fn new_with_range_and_stylesheet_and_shared_ranges(
         text: Arc<String>,
-        text_ranges: Arc<Vec<usize>>,
+        text_ranges: Arc<CpOffsets>,
         pap_bin_table: Option<&'a PapBinTable>,
         chp_bin_table: Option<&'a ChpBinTable>,
         cp_range: (u32, u32),
@@ -214,7 +215,7 @@ impl<'a> ParagraphExtractor<'a> {
     /// cannot fail.
     pub(crate) fn new_with_story_range(
         text: Arc<String>,
-        text_ranges: Arc<Vec<usize>>,
+        text_ranges: Arc<CpOffsets>,
         pap_bin_table: Option<&'a PapBinTable>,
         chp_bin_table: Option<&'a ChpBinTable>,
         cp_range: (u32, u32),
@@ -256,15 +257,8 @@ impl<'a> ParagraphExtractor<'a> {
     }
 
     /// Build mapping from character positions to text offsets.
-    fn build_text_ranges(text: &str) -> Vec<usize> {
-        let mut ranges = Vec::with_capacity(text.encode_utf16().count() + 1);
-        for (offset, ch) in text.char_indices() {
-            for _ in 0..ch.len_utf16() {
-                ranges.push(offset);
-            }
-        }
-        ranges.push(text.len());
-        ranges
+    fn build_text_ranges(text: &str) -> CpOffsets {
+        CpOffsets::new(text, text.encode_utf16().count())
     }
 
     /// The CPs of every cell mark in the text, in ascending order.
@@ -285,10 +279,9 @@ impl<'a> ParagraphExtractor<'a> {
     /// The extractor's CP range: the configured one, or the whole text.
     fn bounds(&self) -> (u32, u32) {
         let doc_start_cp = self.cp_range.map_or(0, |(start, _)| start);
-        let doc_end_cp = self.cp_range.map_or_else(
-            || self.text_ranges.len().saturating_sub(1) as u32,
-            |(_, end)| end,
-        );
+        let doc_end_cp = self
+            .cp_range
+            .map_or_else(|| self.text_ranges.units as u32, |(_, end)| end);
         (doc_start_cp, doc_end_cp)
     }
 
@@ -309,19 +302,19 @@ impl<'a> ParagraphExtractor<'a> {
         mut visit: impl FnMut(u32, u32) -> ControlFlow<B>,
     ) -> Option<B> {
         let (doc_start_cp, doc_end_cp) = self.bounds();
-        let cp_count = self.text_ranges.len().saturating_sub(1);
+        let cp_count = self.text_ranges.units;
         let first = usize::try_from(doc_start_cp)
             .unwrap_or(usize::MAX)
             .min(cp_count);
-        let first_byte = self.text_ranges[first];
+        let first_byte = self.text_ranges.offset(first);
         // A CP inside a surrogate pair maps to the pair's first byte; the
         // pair's character starts one CP earlier.
-        let first_cp = if first > 0 && first < cp_count && self.text_ranges[first - 1] == first_byte
-        {
-            first - 1
-        } else {
-            first
-        };
+        let first_cp =
+            if first > 0 && first < cp_count && self.text_ranges.offset(first - 1) == first_byte {
+                first - 1
+            } else {
+                first
+            };
         let mut current_cp = first_cp as u32;
         let mut paragraph_start = doc_start_cp;
 
@@ -622,39 +615,17 @@ impl<'a> ParagraphExtractor<'a> {
     /// The text of a character position range, empty when the range is not
     /// one of whole characters of the text.
     fn text_slice(&self, cp_start: u32, cp_end: u32) -> &str {
-        let offset = |cp: u32| self.text_ranges.get(usize::try_from(cp).ok()?).copied();
-        match (offset(cp_start), offset(cp_end)) {
-            (Some(start), Some(end)) => self.text.get(start..end).unwrap_or_default(),
-            _ => "",
+        if (cp_end as usize) > self.text_ranges.units || cp_start >= cp_end {
+            return "";
         }
+        &self.text
+            [self.text_ranges.offset(cp_start as usize)..self.text_ranges.offset(cp_end as usize)]
     }
 
     /// Extract text for a character position range.
     fn extract_text_range(&self, cp_start: u32, cp_end: u32) -> String {
-        // Clamp CPs to valid range
-        let max_cp = self.text_ranges.len().saturating_sub(1) as u32;
-        let cp_start_clamped = cp_start.min(max_cp);
-        let cp_end_clamped = cp_end.min(max_cp);
-
-        if cp_start_clamped >= cp_end_clamped {
-            return String::new();
-        }
-
-        let start_idx = cp_start_clamped as usize;
-        let end_idx = cp_end_clamped as usize;
-
-        if start_idx < self.text_ranges.len() {
-            let start_offset = self.text_ranges[start_idx];
-            let end_offset = self.text_ranges[end_idx];
-
-            if start_offset <= end_offset {
-                self.text[start_offset..end_offset].to_string()
-            } else {
-                String::new()
-            }
-        } else {
-            String::new()
-        }
+        let end = cp_end.min(self.text_ranges.units as u32);
+        self.text_slice(cp_start, end).to_owned()
     }
 
     /// The block of PAP runs at `depth` or deeper around `current`, with the
@@ -934,17 +905,19 @@ fn keep_table_structure(direct: &ParagraphProperties, styled: &mut ParagraphProp
 impl<'a> ParagraphCursor<'a> {
     fn new(extractor: ParagraphExtractor<'a>) -> Self {
         let (doc_start_cp, doc_end_cp) = extractor.bounds();
-        let cp_count = extractor.text_ranges.len().saturating_sub(1);
+        let cp_count = extractor.text_ranges.units;
         let first = usize::try_from(doc_start_cp)
             .unwrap_or(usize::MAX)
             .min(cp_count);
-        let first_byte = extractor.text_ranges[first];
-        let first_cp =
-            if first > 0 && first < cp_count && extractor.text_ranges[first - 1] == first_byte {
-                first - 1
-            } else {
-                first
-            };
+        let first_byte = extractor.text_ranges.offset(first);
+        let first_cp = if first > 0
+            && first < cp_count
+            && extractor.text_ranges.offset(first - 1) == first_byte
+        {
+            first - 1
+        } else {
+            first
+        };
         Self {
             extractor,
             byte_offset: first_byte,
