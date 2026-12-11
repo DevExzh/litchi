@@ -9,6 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::ops::ControlFlow;
 use std::sync::Arc;
 
 use crate::leniency::CachedNumber;
@@ -913,6 +914,55 @@ fn parse_row_block(
 }
 
 fn scan_worksheet(worksheet: &[u8], limits: Limits) -> Result<WorksheetScan> {
+    let mut buckets = Vec::new();
+    let mut prefixed_buckets = Vec::new();
+    let mut row_headers = Vec::new();
+    let _ = visit_worksheet_records(
+        worksheet,
+        limits,
+        |row| {
+            row_headers
+                .try_reserve(1)
+                .map_err(|source| allocation("worksheet index row headers", source))?;
+            row_headers.push(row);
+            Ok(())
+        },
+        |anchor, metadata_start, _record| {
+            let CellOffset { row, column, .. } = anchor;
+            let bucket = (row, column / INDEX_COLUMN_BLOCK_WIDTH);
+            let duplicate = buckets.last().is_some_and(|last: &CellOffset| {
+                (last.row, last.column / INDEX_COLUMN_BLOCK_WIDTH) == bucket
+            });
+            if !duplicate {
+                buckets
+                    .try_reserve(1)
+                    .map_err(|source| allocation("worksheet index buckets", source))?;
+                buckets.push(anchor);
+                prefixed_buckets
+                    .try_reserve(1)
+                    .map_err(|source| allocation("worksheet index metadata anchors", source))?;
+                prefixed_buckets.push(CellOffset {
+                    offset: metadata_start.unwrap_or(anchor.offset),
+                    ..anchor
+                });
+            }
+            Ok(ControlFlow::<()>::Continue(()))
+        },
+    )?;
+    Ok(WorksheetScan {
+        anchors: buckets,
+        prefixed_anchors: prefixed_buckets,
+        row_headers,
+    })
+}
+
+/// Visit checked row headers and cells without retaining an offset directory.
+pub(crate) fn visit_worksheet_records<B>(
+    worksheet: &[u8],
+    limits: Limits,
+    mut row_header: impl FnMut(u32) -> Result<()>,
+    mut cell: impl FnMut(CellOffset, Option<u64>, raw::Record<'_>) -> Result<ControlFlow<B>>,
+) -> Result<ControlFlow<B>> {
     if worksheet.len() > limits.source_bytes {
         return Err(limit(
             LimitKind::WorksheetBytes,
@@ -920,9 +970,6 @@ fn scan_worksheet(worksheet: &[u8], limits: Limits) -> Result<WorksheetScan> {
             limits.source_bytes,
         ));
     }
-    let mut buckets = Vec::new();
-    let mut prefixed_buckets = Vec::new();
-    let mut row_headers = Vec::new();
     let mut in_sheet_data = false;
     let mut seen_sheet_data = false;
     let mut current_row = None;
@@ -985,10 +1032,7 @@ fn scan_worksheet(worksheet: &[u8], limits: Limits) -> Result<WorksheetScan> {
                 previous_row = Some(row);
                 current_row = Some(row);
                 previous_column = None;
-                row_headers
-                    .try_reserve(1)
-                    .map_err(|source| allocation("worksheet index row headers", source))?;
-                row_headers.push(row);
+                row_header(row)?;
             },
             kind::CELL_META | kind::VALUE_META if in_sheet_data => {
                 if current_row.is_none() || record.payload().len() != 4 {
@@ -1042,22 +1086,8 @@ fn scan_worksheet(worksheet: &[u8], limits: Limits) -> Result<WorksheetScan> {
                         .map_err(|_error| invalid("worksheet record offset overflows"))?,
                     record_kind: cell_kind.get(),
                 };
-                let bucket = (row, column / INDEX_COLUMN_BLOCK_WIDTH);
-                let duplicate = buckets.last().is_some_and(|last: &CellOffset| {
-                    (last.row, last.column / INDEX_COLUMN_BLOCK_WIDTH) == bucket
-                });
-                if !duplicate {
-                    buckets
-                        .try_reserve(1)
-                        .map_err(|source| allocation("worksheet index buckets", source))?;
-                    buckets.push(anchor);
-                    prefixed_buckets
-                        .try_reserve(1)
-                        .map_err(|source| allocation("worksheet index metadata anchors", source))?;
-                    prefixed_buckets.push(CellOffset {
-                        offset: metadata_start.unwrap_or(anchor.offset),
-                        ..anchor
-                    });
+                if let ControlFlow::Break(value) = cell(anchor, metadata_start, record)? {
+                    return Ok(ControlFlow::Break(value));
                 }
                 metadata_start = None;
                 metadata_flags = 0;
@@ -1068,11 +1098,7 @@ fn scan_worksheet(worksheet: &[u8], limits: Limits) -> Result<WorksheetScan> {
     if !seen_sheet_data || in_sheet_data {
         return Err(invalid("worksheet sheet-data framing is incomplete"));
     }
-    Ok(WorksheetScan {
-        anchors: buckets,
-        prefixed_anchors: prefixed_buckets,
-        row_headers,
-    })
+    Ok(ControlFlow::Continue(()))
 }
 
 pub(crate) fn is_cell_kind(kind_value: raw::Kind) -> bool {

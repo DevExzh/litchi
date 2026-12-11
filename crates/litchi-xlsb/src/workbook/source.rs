@@ -229,7 +229,10 @@ impl SourceBackedIndexedWorksheet {
                         row,
                         &mut Tolerance::recording_with(&mut report, self.inner.leniency),
                     )?;
-                    (Some(self.scalar_value(value)?), report)
+                    (
+                        Some(self.inner.scalar_value(value, self.limits.raw, &mut None)?),
+                        report,
+                    )
                 },
                 None => (None, ToleranceReport::default()),
             };
@@ -262,118 +265,56 @@ impl SourceBackedIndexedWorksheet {
 
     fn visit_cached_values_with_report<B, F>(
         &self,
-        mut visit: F,
+        visit: F,
     ) -> Result<(ControlFlow<B>, ToleranceReport)>
     where
         F: FnMut(crate::binary_index::CellOffset, CellValue) -> ControlFlow<B>,
     {
         let _ = preflight_package(&self.inner.package)?;
+        let result = self
+            .inner
+            .scan_values(self.worksheet.as_bytes(), self.limits, visit);
+        postflight_package(&self.inner.package)?;
+        result
+    }
+}
+
+impl SourceInner {
+    fn scan_values<B>(
+        &self,
+        worksheet: &[u8],
+        limits: crate::binary_index::Limits,
+        mut visit: impl FnMut(crate::binary_index::CellOffset, CellValue) -> ControlFlow<B>,
+    ) -> Result<(ControlFlow<B>, ToleranceReport)> {
         let mut report = ToleranceReport::default();
-        let result = (|| {
-            let mut in_sheet_data = false;
-            let mut seen_sheet_data = false;
-            let mut current_row = None;
-            let mut record_count = 0usize;
-            for record_result in Records::bounded(self.worksheet.as_bytes(), self.limits.raw)? {
-                let record = record_result?;
-                record_count = record_count.checked_add(1).ok_or(Error::CapacityOverflow {
-                    resource: "indexed worksheet record count",
-                })?;
-                if record_count > self.limits.max_records {
-                    return Err(Error::limit(
-                        crate::workbook::LimitKind::IndexedRecords,
-                        record_count,
-                        self.limits.max_records,
-                    ));
-                }
-                match record.kind() {
-                    kind::BEGIN_SHEET_DATA => {
-                        if in_sheet_data || seen_sheet_data || !record.payload().is_empty() {
-                            return Err(Error::InvalidFormat(
-                                "indexed worksheet has invalid sheet-data framing",
-                            ));
-                        }
-                        in_sheet_data = true;
-                        seen_sheet_data = true;
-                        current_row = None;
-                    },
-                    kind::END_SHEET_DATA => {
-                        if !in_sheet_data || !record.payload().is_empty() {
-                            return Err(Error::InvalidFormat(
-                                "indexed worksheet has invalid sheet-data framing",
-                            ));
-                        }
-                        in_sheet_data = false;
-                        current_row = None;
-                    },
-                    kind::ROW_HDR if in_sheet_data => {
-                        let bytes = record.payload().get(..4).ok_or(Error::InvalidFormat(
-                            "indexed worksheet row header is truncated",
-                        ))?;
-                        let row = u32::from_le_bytes(bytes.try_into().map_err(|_error| {
-                            Error::InvalidFormat("indexed worksheet row header is truncated")
-                        })?);
-                        if row > crate::binary_index::MAX_ROW_INDEX {
-                            return Err(Error::InvalidFormat(
-                                "indexed worksheet row is outside the BIFF12 grid",
-                            ));
-                        }
-                        current_row = Some(row);
-                    },
-                    cell_kind if in_sheet_data && crate::binary_index::is_cell_kind(cell_kind) => {
-                        let row = current_row.ok_or(Error::InvalidFormat(
-                            "indexed worksheet cell has no row header",
-                        ))?;
-                        let bytes = record
-                            .payload()
-                            .get(..4)
-                            .ok_or(Error::InvalidFormat("indexed worksheet cell is truncated"))?;
-                        let column = u32::from_le_bytes(bytes.try_into().map_err(|_error| {
-                            Error::InvalidFormat("indexed worksheet cell is truncated")
-                        })?);
-                        if column > crate::binary_index::MAX_COLUMN_INDEX {
-                            return Err(Error::InvalidFormat(
-                                "indexed worksheet column is outside the BIFF12 grid",
-                            ));
-                        }
-                        let value = crate::binary_index::decode_cached_value(
-                            cell_kind,
-                            record.payload(),
-                            self.limits.raw,
-                            row,
-                            &mut Tolerance::recording_with(&mut report, self.inner.leniency),
-                        )?;
-                        let value = self.scalar_value(value)?;
-                        let offset = crate::binary_index::CellOffset {
-                            row,
-                            column,
-                            offset: u64::try_from(record.offset()).map_err(|_error| {
-                                Error::CapacityOverflow {
-                                    resource: "indexed worksheet record offset",
-                                }
-                            })?,
-                            record_kind: cell_kind.get(),
-                        };
-                        if let ControlFlow::Break(value) = visit(offset, value) {
-                            return Ok(ControlFlow::Break(value));
-                        }
-                    },
-                    _ => {},
-                }
-            }
-            if !seen_sheet_data || in_sheet_data {
-                return Err(Error::InvalidFormat(
-                    "indexed worksheet sheet-data framing is incomplete",
-                ));
-            }
-            Ok(ControlFlow::Continue(()))
-        })();
-        let fence = postflight_package(&self.inner.package);
-        fence?;
-        Ok((result?, report))
+        let mut strings = None;
+        let flow = crate::binary_index::visit_worksheet_records(
+            worksheet,
+            limits,
+            |_| Ok(()),
+            |offset, _, record| {
+                let value = crate::binary_index::decode_cached_value(
+                    record.kind(),
+                    record.payload(),
+                    limits.raw,
+                    offset.row,
+                    &mut Tolerance::recording_with(&mut report, self.leniency),
+                )?;
+                Ok(visit(
+                    offset,
+                    self.scalar_value(value, limits.raw, &mut strings)?,
+                ))
+            },
+        )?;
+        Ok((flow, report))
     }
 
-    fn scalar_value(&self, value: crate::cell_values::Value) -> Result<CellValue> {
+    fn scalar_value(
+        &self,
+        value: crate::cell_values::Value,
+        limits: crate::raw::Limits,
+        shared: &mut Option<Arc<Vec<SharedString>>>,
+    ) -> Result<CellValue> {
         use crate::cell_values::{CellError, Value};
 
         Ok(match value {
@@ -387,7 +328,10 @@ impl SourceBackedIndexedWorksheet {
             },
             Value::RichString(value) => CellValue::String(value.text),
             Value::SharedStringIndex(index) => {
-                let strings = self.inner.shared_strings()?;
+                let strings = match shared {
+                    Some(strings) => strings,
+                    None => shared.insert(self.shared_strings()?),
+                };
                 let index = usize::try_from(index).map_err(|_error| {
                     Error::InvalidFormat("shared-string index exceeds platform size")
                 })?;
@@ -395,11 +339,11 @@ impl SourceBackedIndexedWorksheet {
                     "indexed cell refers to a missing shared string",
                 ))?;
                 let units = string.text.encode_utf16().count();
-                if units > self.limits.raw.string_units() {
+                if units > limits.string_units() {
                     return Err(Error::limit(
                         crate::workbook::LimitKind::IndexedStringUnits,
                         units,
-                        self.limits.raw.string_units(),
+                        limits.string_units(),
                     ));
                 }
                 let mut text = String::new();
@@ -1449,6 +1393,52 @@ impl SourceBackedWorkbook {
 }
 
 impl SourceBackedWorksheet {
+    /// Visit stored scalar values in row-major order, including explicit blanks.
+    ///
+    /// Reads the worksheet stream directly under the workbook's binary-index
+    /// byte, record, cell and string limits. This scan needs no binary index.
+    /// Numbers are raw serial values and formulas return their stored results.
+    /// Returning `ControlFlow::Break` ends decoding at that cell. Callbacks
+    /// can have run when a later record or the final source check fails.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a non-worksheet, invalid framing or coordinates,
+    /// an unreadable cached value, a limit violation, or a source failure.
+    pub fn visit_cached_values<B>(
+        &self,
+        visit: impl FnMut(crate::binary_index::CellOffset, CellValue) -> ControlFlow<B>,
+    ) -> Result<ControlFlow<B>> {
+        let _ = preflight_package(&self.inner.package)?;
+        let result = (|| {
+            if self.metadata().kind != Kind::Worksheet {
+                return Err(Error::UnsupportedFeature(
+                    "cached values require a worksheet tab",
+                ));
+            }
+            let mut limits = self.inner.semantic_limits.binary_index_value().validate()?;
+            limits.raw = crate::raw::Limits::new(
+                limits.raw.payload().min(self.inner.raw_limits.payload()),
+                limits
+                    .raw
+                    .string_units()
+                    .min(self.inner.raw_limits.string_units()),
+            );
+            let part = self.inner.package.part(self.physical_partname()?)?;
+            preflight_indexed_part(
+                &part,
+                limits.source_bytes,
+                crate::binary_index::LimitKind::WorksheetBytes.into(),
+            )?;
+            let data = part.data()?;
+            self.inner.scan_values(data.as_bytes(), limits, visit)
+        })();
+        postflight_package(&self.inner.package)?;
+        let (flow, report) = result?;
+        self.inner.lock_tolerance().append(&report);
+        Ok(flow)
+    }
+
     /// Open this worksheet's binary index for stored scalar value lookups.
     ///
     /// Returns `None` when the worksheet has no index relationship. An invalid

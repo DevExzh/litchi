@@ -414,6 +414,51 @@ fn forge_first_index_offset(index: &[u8]) -> Vec<u8> {
 }
 
 #[test]
+fn sequential_values_use_the_worksheet_and_enforce_cell_limits() {
+    use std::ops::ControlFlow;
+    let path = "test-data/ooxml/xlsb/sample.xlsb";
+    // A sequential scan needs only the worksheet. A broken index still
+    // prevents an indexed lookup on the very same package.
+    let bytes = rewrite_index(&fixture(path), forge_first_index_offset);
+    let workbook = SourceBackedWorkbook::from_reader(Cursor::new(bytes)).unwrap();
+    let sheet = workbook.worksheet_by_index(0).unwrap().unwrap();
+    assert!(sheet.indexed_values().is_err());
+    let mut prefix = Vec::new();
+    let flow = sheet
+        .visit_cached_values(|offset, value| {
+            prefix.push((offset.row, offset.column, value));
+            if prefix.len() == 2 {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        })
+        .unwrap();
+    assert_eq!(flow, ControlFlow::Break(()));
+    assert_eq!(
+        prefix,
+        [
+            (0, 0, CellValue::String("Lorem".into())),
+            (0, 1, CellValue::Float(111.0))
+        ]
+    );
+
+    let limits = BinaryIndexLimits {
+        max_cells: 1,
+        ..BinaryIndexLimits::DEFAULT
+    };
+    let mut visited = 0;
+    let error = limited_sheet(path, limits)
+        .visit_cached_values(|_, _| {
+            visited += 1;
+            ControlFlow::<()>::Continue(())
+        })
+        .unwrap_err();
+    assert!(matches!(error, PackageError::Limit { .. }));
+    assert_eq!(visited, 1);
+}
+
+#[test]
 fn indexed_values_lookup_present_absent_and_formula_cache() {
     let workbook = source_workbook("test-data/ooxml/xlsb/sample.xlsb");
     let sheet = workbook

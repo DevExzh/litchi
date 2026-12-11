@@ -2,11 +2,12 @@
 
 use std::error::Error;
 use std::io::Cursor;
+use std::ops::ControlFlow;
 use std::sync::Arc;
 
 use calamine::{Data, Reader, SheetType, Xlsb};
 use litchi::common::OwnedSource;
-use litchi::common::sheet::{Cell as _, CellValue};
+use litchi::common::sheet::CellValue;
 use litchi::xlsb::{Builder, SourceBackedWorkbook, builder::Worksheet};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -29,25 +30,24 @@ fn litchi_values(bytes: Vec<u8>) -> Result<Vec<Values>> {
     let book = SourceBackedWorkbook::from_read_at(Arc::new(OwnedSource::new(bytes)))?;
     let mut result = Vec::new();
     for sheet in book.worksheets()? {
-        let grid = sheet.grid()?;
         let mut cells = Vec::new();
-        for cell in grid.cells_in("A1:XFD1048576")? {
-            let value = cell.cached_value().unwrap_or_else(|| cell.value());
+        let flow = sheet.visit_cached_values(|offset, value| {
             let value = match value {
-                CellValue::Empty
-                | CellValue::Formula {
-                    cached_value: None, ..
-                } => continue,
-                CellValue::Float(number) | CellValue::DateTime(number) => Scalar::Number(*number),
-                CellValue::Int(number) => Scalar::Number(*number as f64),
-                CellValue::Bool(bit) => Scalar::Bool(*bit),
-                CellValue::String(text) => Scalar::Text(text.clone()),
-                CellValue::Error(error) => Scalar::Error(error.clone()),
+                CellValue::Empty => return ControlFlow::Continue(()),
+                CellValue::Float(number) | CellValue::DateTime(number) => Scalar::Number(number),
+                CellValue::Int(number) => Scalar::Number(number as f64),
+                CellValue::Bool(bit) => Scalar::Bool(bit),
+                CellValue::String(text) => Scalar::Text(text),
+                CellValue::Error(error) => Scalar::Error(error),
                 CellValue::Formula { .. } => {
-                    return Err("unexpected nested XLSB formula cache".into());
+                    return ControlFlow::Break("unexpected formula in scalar scan");
                 },
             };
-            cells.push((cell.row(), cell.column(), value));
+            cells.push((offset.row, offset.column, value));
+            ControlFlow::Continue(())
+        })?;
+        if let ControlFlow::Break(error) = flow {
+            return Err(error.into());
         }
         result.push(Values {
             sheet: sheet.name()?.to_owned(),
