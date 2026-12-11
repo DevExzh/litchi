@@ -221,8 +221,20 @@ impl<'a> Formats<'a> {
         xf.alignment.wrap = cell(FONS, "wrap-option") == Some("wrap");
         xf.alignment.shrink = cell(STYLENS, "shrink-to-fit") == Some("true");
         if let Some(v) = cell(STYLENS, "cell-protect") {
-            xf.locked = v.contains("protected") || v == "hidden-and-protected";
-            xf.hidden = v.contains("hidden");
+            xf.locked = v
+                .split_whitespace()
+                .any(|s| matches!(s, "protected" | "hidden-and-protected"));
+            xf.hidden = v
+                .split_whitespace()
+                .any(|s| matches!(s, "formula-hidden" | "hidden-and-protected"));
+            if v == "hidden-and-protected"
+                || !v
+                    .split_whitespace()
+                    .all(|s| matches!(s, "none" | "protected" | "formula-hidden"))
+            {
+                // Excel hides the formula bar, while Calc can hide the displayed value as well.
+                rec.degraded(Category::Protection, loc, Reason::NotRepresentable)?;
+            }
         }
         let data = prop("", STYLENS, "data-style-name");
         xf.number_format = fallback;

@@ -613,3 +613,17 @@ fn dates_before_the_excel_leap_day_report_the_serial_discontinuity() {
     assert!(matches!(book.sheets[0].cells[0].value, Value::Number(59.0)));
     assert_eq!(report.findings_in(Category::Calculation).count(), 1);
 }
+
+#[test]
+fn hidden_protected_values_report_the_display_loss() {
+    let input = sample(
+        Kind::Spreadsheet,
+        r#"<style:style style:name="hidden" style:family="table-cell"><style:table-cell-properties style:cell-protect="hidden-and-protected"/></style:style>"#,
+        r#"<table:table table:name="S" table:protected="true"><table:table-row><table:table-cell table:style-name="hidden" office:value-type="float" office:value="7"/></table:table-row></table:table>"#,
+    );
+    for target in [FileFormat::Xls, FileFormat::Xlsx] {
+        assert!(
+            matches!(convert(&input,target,&Options::new().on_loss(crate::OnLoss::Fail)), Err(Error::LossRefused{finding}) if finding.category==Category::Protection)
+        );
+    }
+}
