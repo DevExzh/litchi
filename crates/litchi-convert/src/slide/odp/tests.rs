@@ -231,10 +231,15 @@ fn ppt_paragraph_styles_keep_an_explicit_final_empty_paragraph() {
 }
 
 fn odp(styles: &str, page: &str) -> Vec<u8> {
+    let page_style = if styles.contains(r#"style:name="dp1""#) {
+        r#" draw:style-name="dp1""#
+    } else {
+        ""
+    };
     crate::shared::odf::package::sample(
         crate::shared::odf::package::Kind::Presentation,
         styles,
-        &format!(r#"<draw:page draw:name="p1" draw:style-name="dp1">{page}</draw:page>"#),
+        &format!(r#"<draw:page draw:name="p1"{page_style}>{page}</draw:page>"#),
     )
 }
 
@@ -897,4 +902,20 @@ fn referenced_master_outline_selects_level_font_and_bullet_properties() {
             ..
         }
     ));
+}
+
+#[test]
+fn wrong_namespace_style_definitions_cannot_satisfy_a_font_reference() {
+    let styles = r#"<x:font-face xmlns:x="urn:extension" style:name="F" svg:font-family="Alias"/><style:style style:family="text" style:name="S"><style:text-properties style:font-name="F"/></style:style>"#;
+    let input = odp(
+        styles,
+        r#"<draw:rect><text:p><text:span text:style-name="S">one</text:span></text:p></draw:rect>"#,
+    );
+    let (_, report) = deck_of(&input);
+    assert!(
+        report
+            .findings()
+            .iter()
+            .any(|f| format!("{:?}", f.reason).contains("}font-name"))
+    );
 }

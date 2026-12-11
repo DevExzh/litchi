@@ -145,6 +145,6 @@ pub(super) fn read(
     if spec.validate().is_err() {
         return Ok(None);
     }
-    doc.finish("embedded content.xml", FileFormat::Odp, rec)?;
+    doc.finish("embedded content.xml", FileFormat::Odp, None, rec)?;
     Ok(Some(spec))
 }

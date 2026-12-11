@@ -356,9 +356,9 @@ pub(in crate::sheet) fn read_for_target(
             )?;
         }
     }
-    doc.finish("content.xml", FORMAT, rec)?;
-    if let Some(d) = common {
-        d.finish("styles.xml", FORMAT, rec)?;
+    doc.finish("content.xml", FORMAT, Some(&formats.styles), rec)?;
+    if let Some(d) = &common {
+        d.finish("styles.xml", FORMAT, Some(&formats.styles), rec)?;
     }
     crate::shared::odf::read::auxiliary(&pkg, FORMAT, target, rec, |d, r| {
         views::read(d, &mut book, target, r)

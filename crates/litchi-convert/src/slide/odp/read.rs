@@ -319,9 +319,9 @@ pub(in crate::slide) fn read(
             slides,
         });
     }
-    content.finish("content.xml", FORMAT, reader.rec)?;
+    content.finish("content.xml", FORMAT, Some(&styles), reader.rec)?;
     if let Some(d) = &common {
-        d.finish("styles.xml", FORMAT, reader.rec)?;
+        d.finish("styles.xml", FORMAT, Some(&styles), reader.rec)?;
     }
     crate::shared::odf::read::auxiliary(&pkg, FORMAT, target, reader.rec, |_, _| Ok(()))?;
     deck.images = reader.images;

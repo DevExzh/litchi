@@ -72,6 +72,7 @@ impl<'input> Document<'input> {
         &'a self,
         part: &'static str,
         format: FileFormat,
+        styles: Option<&super::read::Styles<'_>>,
         rec: &mut Recorder<'_>,
     ) -> Result<()> {
         // Preserve source order and aggregate equal expanded names. Neither
@@ -143,7 +144,9 @@ impl<'input> Document<'input> {
                 {
                     continue;
                 }
-                if !(consumed(i + 1) && super::consumption_values::mapped(a))
+                if !(consumed(i + 1)
+                    && super::consumption_values::mapped(n, a)
+                    && styles.is_none_or(|s| s.resolves(n, a)))
                     && !irrelevant(n, a, part)
                 {
                     miss(Some((a.namespace(), a.name())))?;

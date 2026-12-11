@@ -115,27 +115,69 @@ impl<'a> Styles<'a> {
                         references.extend(a.value().split_whitespace());
                     }
                 }
-                if n.has_tag_name((STYLENS, "style"))
-                    && n.parent().is_some_and(|p| {
-                        p.has_tag_name((litchi_odf_common::namespace::OFFICENS, "automatic-styles"))
-                    })
-                    && let Some(name) = n.raw.attribute((STYLENS, "name"))
-                {
-                    automatic.push((name, n));
-                }
-                if n.has_tag_name((STYLENS, "style")) || n.has_tag_name((STYLENS, "default-style"))
-                {
-                    if let Some(family) = n.raw.attribute((STYLENS, "family")) {
-                        named.insert(
-                            (family, n.raw.attribute((STYLENS, "name")).unwrap_or("")),
-                            n,
-                        );
+            }
+            use litchi_odf_common::namespace::{DRAWNS, NUMBERNS, OFFICENS, TEXTNS};
+            for group in doc.root().children().filter(|n| {
+                n.tag_name().namespace() == Some(OFFICENS)
+                    && matches!(
+                        n.tag_name().name(),
+                        "styles" | "automatic-styles" | "font-face-decls" | "master-styles"
+                    )
+            }) {
+                for n in group.descendants().skip(1).filter(Node::is_element) {
+                    let tag = n.tag_name();
+                    match (tag.namespace(), tag.name()) {
+                        (Some(STYLENS), "style" | "default-style") => {
+                            let Some(family) = n.raw.attribute((STYLENS, "family")) else {
+                                continue;
+                            };
+                            if !matches!(
+                                family,
+                                "table"
+                                    | "table-cell"
+                                    | "table-row"
+                                    | "table-column"
+                                    | "text"
+                                    | "paragraph"
+                                    | "graphic"
+                                    | "presentation"
+                                    | "drawing-page"
+                            ) {
+                                continue;
+                            }
+                            let name = n.raw.attribute((STYLENS, "name")).unwrap_or("");
+                            if !name.is_empty()
+                                && n.parent() == Some(group)
+                                && group.has_tag_name((OFFICENS, "automatic-styles"))
+                            {
+                                automatic.push((name, n));
+                            }
+                            named.insert((family, name), n);
+                        },
+                        (
+                            Some(NUMBERNS),
+                            "number-style" | "date-style" | "time-style" | "percentage-style"
+                            | "currency-style" | "text-style" | "boolean-style",
+                        )
+                        | (Some(TEXTNS), "list-style")
+                        | (
+                            Some(STYLENS),
+                            "page-layout"
+                            | "presentation-page-layout"
+                            | "font-face"
+                            | "master-page",
+                        ) => {
+                            if let Some(name) = n.raw.attribute((STYLENS, "name")) {
+                                named.insert((tag.name(), name), n);
+                            }
+                        },
+                        (Some(DRAWNS), "gradient" | "fill-image") => {
+                            if let Some(name) = n.raw.attribute((DRAWNS, "name")) {
+                                named.insert((tag.name(), name), n);
+                            }
+                        },
+                        _ => {},
                     }
-                } else if let Some(name) = n.raw.attribute((STYLENS, "name")).or_else(|| {
-                    n.raw
-                        .attribute((litchi_odf_common::namespace::DRAWNS, "name"))
-                }) {
-                    named.insert((n.tag_name().name(), name), n);
                 }
             }
         }
@@ -148,6 +190,50 @@ impl<'a> Styles<'a> {
             named,
             expansion: Expansion::default(),
         }
+    }
+
+    /// Certify the family of a referenced definition. A lookup that fell back
+    /// to the default does not account for a missing or wrong-family style.
+    pub(super) fn resolves(
+        &self,
+        n: roxmltree::Node<'_, '_>,
+        a: roxmltree::Attribute<'_, '_>,
+    ) -> bool {
+        use litchi_odf_common::namespace::*;
+        if !a.name().ends_with("name") {
+            return true;
+        }
+        let family = match (a.namespace(), a.name()) {
+            (Some(TABLENS), "style-name") => match n.tag_name().name() {
+                "table" => "table",
+                "table-cell" | "covered-table-cell" => "table-cell",
+                "table-row" => "table-row",
+                "table-column" => "table-column",
+                _ => return false,
+            },
+            (Some(TABLENS), "default-cell-style-name") => "table-cell",
+            (Some(DRAWNS), "style-name")
+                if n.has_tag_name((DRAWNS, "page")) || n.has_tag_name((STYLENS, "master-page")) =>
+            {
+                "drawing-page"
+            },
+            (Some(DRAWNS), "style-name") => "graphic",
+            (Some(PRESENTATIONNS), "style-name") => "presentation",
+            (Some(PRESENTATIONNS), "presentation-page-layout-name") => "presentation-page-layout",
+            (Some(DRAWNS), "master-page-name") => "master-page",
+            (Some(TEXTNS), "style-name") => match n.tag_name().name() {
+                "p" | "h" => "paragraph",
+                "list" => "list-style",
+                _ => "text",
+            },
+            (Some(STYLENS), "parent-style-name") => n.attribute((STYLENS, "family")).unwrap_or(""),
+            (Some(STYLENS), "page-layout-name") => "page-layout",
+            (Some(STYLENS), "font-name" | "font-name-asian" | "font-name-complex") => "font-face",
+            (Some(DRAWNS), "fill-gradient-name") => "gradient",
+            (Some(DRAWNS), "fill-image-name") => "fill-image",
+            _ => return true,
+        };
+        self.named.contains_key(&(family, a.value()))
     }
 
     pub(crate) fn get(&self, family: &str, name: &str) -> Option<Node<'a, 'a>> {
@@ -315,7 +401,7 @@ pub(crate) fn auxiliary(
                 }
             }
         }
-        doc.finish(part, format, rec)?;
+        doc.finish(part, format, None, rec)?;
     }
     Ok(())
 }

@@ -5,7 +5,7 @@ use super::units::parse_length;
 use litchi_odf_common::namespace::*;
 use roxmltree::Attribute;
 
-pub(super) fn mapped(a: Attribute<'_, '_>) -> bool {
+pub(super) fn mapped(n: roxmltree::Node<'_, '_>, a: Attribute<'_, '_>) -> bool {
     let v = a.value();
     let flag = matches!(v, "true" | "false");
     let length = || parse_length(v).and_then(|l| l.emu()).is_some();
@@ -83,6 +83,15 @@ pub(super) fn mapped(a: Attribute<'_, '_>) -> bool {
         (Some(STYLENS), "text-position") => matches!(v, "0%" | "0% 100%"),
         (Some(STYLENS), "num-format") => matches!(v, "1" | "a" | "A" | "i" | "I"),
         (Some(STYLENS), "num-suffix") => matches!(v, "." | ")"),
+        (Some(FONS), "font-size")
+            if v.ends_with('%')
+                && n.parent()
+                    .is_some_and(|p| p.has_tag_name((TEXTNS, "list-level-style-bullet"))) =>
+        {
+            v.strip_suffix('%')
+                .and_then(|s| s.parse::<u32>().ok())
+                .is_some_and(|n| n.checked_mul(1000).is_some())
+        },
         (Some(FONS), "font-family") => true,
         (
             Some(FONS),
