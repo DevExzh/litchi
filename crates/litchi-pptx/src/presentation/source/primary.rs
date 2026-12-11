@@ -196,6 +196,7 @@ impl Package {
         let owner = SourceBackedPresentationEditor {
             admission: Arc::default(),
             text_boxes: Arc::default(),
+            signature_infrastructure: OnceLock::new(),
             package: inner.package.clone(),
             _presentation: root,
             slides,
@@ -316,6 +317,9 @@ impl Package {
     /// that need revision equality should use [`Self::same_content`].
     #[must_use]
     pub fn same_source_owner(&self, other: &Self) -> bool {
+        if Arc::ptr_eq(&self.owner, &other.owner) {
+            return self.same_deferred(other);
+        }
         self.same_deferred(other)
             && self.owner.package.source_lineage() == other.owner.package.source_lineage()
             && self.owner._presentation.source_partname()
@@ -700,7 +704,7 @@ impl Package {
         crate::source_limits::validate_xml_limits(snapshot.xml.as_bytes(), self.owner.limits)?;
         let original = self.owner.slide_snapshot(snapshot.position)?;
         let changed = !snapshot.same_source(&original);
-        if changed && self.owner.package.has_signature_infrastructure() {
+        if changed && self.owner.has_signature_infrastructure() {
             return Err(litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy.into());
         }
         if changed {
@@ -772,7 +776,7 @@ impl Package {
         if !changed {
             return Ok(self.clone());
         }
-        if self.owner.package.has_signature_infrastructure() {
+        if self.owner.has_signature_infrastructure() {
             return Err(litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy.into());
         }
         validate_source_order_root(

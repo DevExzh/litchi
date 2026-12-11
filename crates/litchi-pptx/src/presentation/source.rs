@@ -1282,6 +1282,7 @@ pub(crate) struct SourceBackedPresentationEditor {
     // A weak payload key lets the OPC cache evict the last edited slide.
     admission: Arc<Mutex<Option<SlideAdmission>>>,
     text_boxes: Arc<crate::opened::TextBoxCache>,
+    signature_infrastructure: OnceLock<bool>,
     pub(super) package: SourceBackedPackage,
     // Retain the catalog validated at open so each selected slide does not
     // reparse the immutable presentation root and rebuild the complete slide
@@ -1716,6 +1717,7 @@ impl SourceBackedPresentation {
         Ok(SourceBackedPresentationEditor {
             admission: Arc::default(),
             text_boxes: Arc::default(),
+            signature_infrastructure: OnceLock::new(),
             package,
             _presentation: presentation,
             slides,
@@ -2031,6 +2033,12 @@ impl std::error::Error for SourceBackedIntoEditorError {
 }
 
 impl SourceBackedPresentationEditor {
+    fn has_signature_infrastructure(&self) -> bool {
+        *self
+            .signature_infrastructure
+            .get_or_init(|| self.package.has_signature_infrastructure())
+    }
+
     /// Open a positional PPTX file under the default finite policies.
     ///
     /// # Errors
@@ -2104,6 +2112,7 @@ impl SourceBackedPresentationEditor {
         Ok(Self {
             admission: Arc::default(),
             text_boxes: Arc::default(),
+            signature_infrastructure: OnceLock::new(),
             package,
             _presentation: catalog.presentation,
             slides: catalog.slides,

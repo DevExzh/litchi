@@ -363,7 +363,7 @@ pub(super) fn apply(package: &Package, data: &Data, shape_removals: bool) -> Res
     let changed = package.root.as_bytes() != data.after_root.as_slice()
         || package.order.as_ref() != data.after_order.as_ref()
         || !data.changes.is_empty();
-    if changed && package.owner.package.has_signature_infrastructure() {
+    if changed && package.owner.has_signature_infrastructure() {
         return Err(litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy.into());
     }
     let reservation = if changed {
