@@ -884,10 +884,36 @@ impl Reader<'_, '_, '_> {
             ))
             .unwrap_or(0)
         };
-        for col in n
-            .children()
-            .filter(|n| n.has_tag_name((TABLENS, "table-column")))
-        {
+        let members = |tag: &'static str| {
+            n.descendants().filter(move |member| {
+                member.has_tag_name((TABLENS, tag))
+                    && member.ancestors().skip(1).take_while(|a| *a != n).all(|a| {
+                        a.tag_name().namespace() == Some(TABLENS)
+                            && matches!(
+                                a.tag_name().name(),
+                                "table-rows"
+                                    | "table-header-rows"
+                                    | "table-row-group"
+                                    | "table-columns"
+                                    | "table-header-columns"
+                                    | "table-column-group"
+                            )
+                    })
+            })
+        };
+        for tag in [
+            "table-header-rows",
+            "table-row-group",
+            "table-header-columns",
+            "table-column-group",
+        ] {
+            if members(tag).next().is_some() {
+                self.rec
+                    .degraded(Category::Tables, loc, Reason::NotRepresentable)?;
+                break;
+            }
+        }
+        for col in members("table-column") {
             let repeat = repeat(col, "number-columns-repeated")?;
             let columns = table.columns.len().saturating_add(repeat);
             if columns > 1_048_576 {
@@ -902,10 +928,7 @@ impl Reader<'_, '_, '_> {
             ));
         }
         let mut total = 0usize;
-        for row in n
-            .children()
-            .filter(|n| n.has_tag_name((TABLENS, "table-row")))
-        {
+        for row in members("table-row") {
             let repeats = repeat(row, "number-rows-repeated")?;
             let h = dimension(row, "table-row", "row-height");
             let mut cells = Vec::new();

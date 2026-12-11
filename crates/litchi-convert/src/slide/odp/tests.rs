@@ -624,6 +624,24 @@ fn circle_and_ellipse_radii_determine_their_bounding_boxes() {
 }
 
 #[test]
+fn wrapped_table_rows_retain_their_document_order() {
+    let row = |text| {
+        format!(
+            "<table:table-row><table:table-cell><text:p>{text}</text:p></table:table-cell></table:table-row>"
+        )
+    };
+    let page = format!(
+        "<draw:frame><table:table><table:table-header-rows>{}</table:table-header-rows><table:table-row-group><table:table-rows>{}</table:table-rows></table:table-row-group>{}</table:table></draw:frame>",
+        row("Head"),
+        row("Group"),
+        row("Tail")
+    );
+    let (deck, report) = deck_of(&odp("", &page));
+    assert_eq!(slide_content(&deck.slides[0]).0, ["Head", "Group", "Tail"]);
+    assert!(report.findings_in(crate::Category::Tables).next().is_some());
+}
+
+#[test]
 fn named_odp_shapes_report_their_missing_names_on_the_legacy_slide_route() {
     let page = BOX.replace(
         "<draw:custom-shape ",
