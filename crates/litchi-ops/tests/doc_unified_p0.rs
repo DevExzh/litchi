@@ -853,3 +853,17 @@ fn assigning_an_equal_bidi_language_repairs_the_old_opcode() {
         edited
     );
 }
+
+#[test]
+fn merge_field_result_refuses_character_formatting_without_publication() {
+    let bytes =
+        include_bytes!("../../../test-data/microsoft-office/word/word-mailmerge-fields.doc")
+            .to_vec();
+    let file = open_bytes(bytes.clone()).unwrap();
+    let path = "/body/p[3]/r[5]";
+    for color in ["yellow", "none"] {
+        let result = file.set(path, props! { litchi_ops::Key::wire("highlight") => color });
+        assert_eq!(result.unwrap_err().code(), Code::UnsupportedCapability);
+    }
+    assert_eq!(file.to_bytes().unwrap(), bytes);
+}

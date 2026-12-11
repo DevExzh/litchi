@@ -581,6 +581,8 @@ pub enum Refusal {
     },
     /// The requested field is nested or lacks one balanced separator/result.
     ComplexField,
+    /// A cached field result can be regenerated using the field's own formatting.
+    FieldResultFormatting,
     /// The requested table cell has multiple paragraphs or structural content.
     ComplexTableCell,
     /// A semantic target is absent from the selected collection.
@@ -709,6 +711,7 @@ impl Refusal {
             | Self::FormattingDependency
             | Self::PositionDependency { .. }
             | Self::StoryLengthChange { .. }
+            | Self::FieldResultFormatting
             | Self::ComplexField
             | Self::ComplexTableCell
             | Self::TransferDependency { .. }
@@ -769,6 +772,9 @@ impl std::fmt::Display for Refusal {
             } => write!(
                 formatter,
                 "{story:?} story replacement changes UTF-16 length from {expected} to {actual}"
+            ),
+            Self::FieldResultFormatting => formatter.write_str(
+                "DOC field result formatting is governed by the field and cannot be edited on its cached text",
             ),
             Self::ComplexField => formatter.write_str(
                 "field result is nested, unbalanced, or otherwise outside the simple field model",
@@ -2678,7 +2684,7 @@ impl Edit {
         property: CharacterValueProperty,
         fragment: Vec<u8>,
     ) -> Result<()> {
-        let span = resolve_target(&self.editor, target)?;
+        let span = resolve_character_target(&self.editor, target)?;
         if span.start_cp == span.end_cp {
             return Err(Error::Refused(Refusal::EmptyParagraph));
         }
@@ -3563,7 +3569,7 @@ impl Edit {
         property: CharacterProperty,
         value: Option<bool>,
     ) -> Result<()> {
-        let span = resolve_target(&self.editor, target)?;
+        let span = resolve_character_target(&self.editor, target)?;
         if span.start_cp == span.end_cp {
             return Err(Error::Refused(Refusal::EmptyParagraph));
         }
@@ -5795,6 +5801,64 @@ fn target_story(target: TextTarget) -> Story {
         | TextTarget::BodySpan { .. }
         | TextTarget::Field { .. } => Story::Main,
     }
+}
+
+/// Test character positions in one story, including nested fields. A
+/// separator without a begin is also unsafe to format until its end.
+pub(crate) fn field_result_overlaps(text: &str, start: u32, end: u32) -> bool {
+    if start >= end || !text.as_bytes().contains(&0x14) {
+        return false;
+    }
+    // A hyperlink's label is ordinary formatted text. Other fields may
+    // regenerate the result using their control or instruction formatting.
+    let mut frames = Vec::new();
+    let mut regenerated = 0usize;
+    let mut cp = 0u64;
+    for (byte, ch) in text.char_indices() {
+        if cp >= u64::from(end) {
+            break;
+        }
+        cp += ch.len_utf16() as u64;
+        match ch {
+            '\x13' => frames.push((byte + 1, false)),
+            '\x14' => match frames.last_mut() {
+                Some((instruction, active)) if !*active => {
+                    let hyperlink = text[*instruction..byte]
+                        .split_whitespace()
+                        .next()
+                        .is_some_and(|name| name.eq_ignore_ascii_case("HYPERLINK"));
+                    if !hyperlink {
+                        *active = true;
+                        regenerated += 1;
+                    }
+                },
+                None => {
+                    frames.push((byte, true));
+                    regenerated += 1;
+                },
+                _ => {},
+            },
+            '\x15' => {
+                if let Some((_, true)) = frames.pop() {
+                    regenerated -= 1;
+                }
+            },
+            _ if regenerated != 0 && cp > u64::from(start) => return true,
+            _ => {},
+        }
+    }
+    false
+}
+
+fn resolve_character_target(editor: &RevisionEditor, target: TextTarget) -> Result<SourceSpan> {
+    let span = resolve_target(editor, target)?;
+    let (origin, text) = editor
+        .story_text(target_story(target).index())
+        .map_err(Error::Invalid)?;
+    if field_result_overlaps(&text, span.start_cp - origin, span.end_cp - origin) {
+        return Err(Error::Refused(Refusal::FieldResultFormatting));
+    }
+    Ok(span)
 }
 
 fn resolve_target(editor: &RevisionEditor, target: TextTarget) -> Result<SourceSpan> {

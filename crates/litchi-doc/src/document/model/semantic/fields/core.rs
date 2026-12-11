@@ -1,6 +1,17 @@
 use super::super::prelude::*;
 
 impl Document {
+    /// Whether a global character range intersects the cached result of a
+    /// main-story field. Word may regenerate its appearance from field controls.
+    #[must_use]
+    pub fn intersects_main_field_result(&self, range: crate::CpRange) -> bool {
+        crate::body_text::field_result_overlaps(
+            self.0.text_extractor.text(),
+            range.start(),
+            range.end(),
+        )
+    }
+
     /// Get access to the fields table (if parsed).
     ///
     /// Contains information about all fields in the main document,

@@ -485,9 +485,21 @@ enum Target {
 
 impl Target {
     fn of(node: &Node<'_>, read_runs: bool) -> Result<Self> {
+        let check_field = |range: Option<litchi_doc::CpRange>| -> Result<()> {
+            if read_runs && range.is_some_and(|r| node.doc.0.reader.intersects_main_field_result(r))
+            {
+                return Err(Error::new(
+                    Code::UnsupportedCapability,
+                    litchi_doc::body_text::Refusal::FieldResultFormatting.to_string(),
+                )
+                .with_format(FileFormat::Doc));
+            }
+            Ok(())
+        };
         if let Some(position) = node.paragraph_position() {
             let mut runs = Vec::new();
             if read_runs && let Some(paragraph) = node.native_paragraph()? {
+                check_field(paragraph.cp_range())?;
                 for run in paragraph.runs()? {
                     let font = font_name(node.doc, &run)?;
                     runs.push((run, font));
@@ -496,6 +508,7 @@ impl Target {
             return Ok(Self::Paragraph { position, runs });
         }
         if let (Some((paragraph, start, end)), Some(run)) = (node.body_run(), node.run()) {
+            check_field(run.cp_range())?;
             return Ok(Self::Run {
                 paragraph,
                 start,

@@ -70,7 +70,7 @@ impl Edit {
         if matches!(value, RunValue::Spacing(v) if !(-31_680..=31_680).contains(&v)) {
             return Err(Error::Refused(Refusal::InvalidProperty));
         }
-        let span = body_text::resolve_target(&self.editor, target)?;
+        let span = body_text::resolve_character_target(&self.editor, target)?;
         if span.start_cp == span.end_cp {
             return Err(Error::Refused(Refusal::EmptyParagraph));
         }
