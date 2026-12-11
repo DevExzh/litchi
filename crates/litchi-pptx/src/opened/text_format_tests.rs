@@ -1149,3 +1149,48 @@ fn strict_percentages_keep_their_units_in_text_frames_and_picture_effects() -> R
     );
     Ok(())
 }
+
+#[test]
+fn outline_uses_drawing_namespace_at_the_insertion_point() -> Result<()> {
+    use quick_xml::{events::Event, name::ResolveResult, reader::NsReader};
+    let dml = "http://schemas.openxmlformats.org/drawingml/2006/main";
+    let source = String::from_utf8(slide_xml(&deck()?)?).unwrap();
+    for (open, close) in [
+        (format!("<xfrm xmlns=\"{dml}\">"), "</xfrm>"),
+        (format!("<draw:xfrm xmlns:draw=\"{dml}\">"), "</draw:xfrm>"),
+    ] {
+        let xml = source
+            .replacen("<a:xfrm>", &open, 1)
+            .replacen("</a:xfrm>", close, 1);
+        assert_ne!(xml, source);
+        let format = super::DrawingFormat {
+            line_width: Some(50_800),
+            ..Default::default()
+        };
+        let (out, _) = super::stage_text_properties_with_limits(
+            xml.as_bytes(),
+            &[TextAssignment::new(
+                shape_target(),
+                TextProperties::default().with_drawing_format(format),
+            )],
+            1 << 20,
+            1 << 20,
+            crate::shape::Limits::DEFAULT,
+        )?;
+        let out = out.unwrap();
+        let mut reader = NsReader::from_reader(out.as_slice());
+        loop {
+            match reader.read_resolved_event().unwrap() {
+                (ns, Event::Start(tag) | Event::Empty(tag))
+                    if tag.local_name().as_ref() == b"ln" =>
+                {
+                    assert!(matches!(ns, ResolveResult::Bound(n) if n.as_ref() == dml.as_bytes()));
+                    break;
+                },
+                (_, Event::Eof) => panic!("outline missing"),
+                _ => {},
+            }
+        }
+    }
+    Ok(())
+}

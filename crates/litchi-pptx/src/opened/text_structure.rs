@@ -137,15 +137,6 @@ fn validate(change: &Change<'_>, max_text_bytes: usize) -> Result<()> {
     Ok(())
 }
 
-/// The `DrawingML` prefix of a text body: that of its `bodyPr` or first
-/// paragraph.
-fn body_prefix(body: &[u8], kids: &[Node]) -> Result<Vec<u8>> {
-    child(body, kids, b"bodyPr")
-        .or_else(|| child(body, kids, b"p"))
-        .map(|node| node.prefix(body).to_vec())
-        .ok_or_else(|| invalid("the text body has no drawing children"))
-}
-
 /// The markup of a new paragraph: its alignment, then one text run per line
 /// (line breaks between them), or, for empty text, the end-of-paragraph
 /// properties carrying the character formatting (as `PowerPoint` sizes an
@@ -206,13 +197,20 @@ fn change_body(body: &[u8], change: &Change<'_>) -> Result<Vec<u8>> {
             if position > paragraphs.len() {
                 return Err(out_of_bounds(position, paragraphs.len()));
             }
-            let prefix = body_prefix(body, &kids)?;
+            let sibling = super::DrawingSibling::new(
+                body,
+                child(body, &kids, b"bodyPr").or_else(|| paragraphs.first().copied()),
+                properties.strict,
+            );
             let at = match (paragraphs.get(position), paragraphs.last()) {
                 (Some(next), _) => next.span.start,
                 (None, Some(last)) => last.span.end,
                 (None, None) => node.close_start,
             };
-            splices.insert(at, new_paragraph(&prefix, properties)?);
+            splices.insert(
+                at,
+                sibling.bind(new_paragraph(sibling.prefix, properties)?)?,
+            );
         },
         Change::RemoveParagraph { paragraph } => {
             let target = paragraphs

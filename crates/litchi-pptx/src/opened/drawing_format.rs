@@ -6,8 +6,8 @@ use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::{Reader, events::Event};
 
 use super::{
-    ChildChange, Node, Result, ShapeFill, Splices, bool_value, child, children, invalid, qualified,
-    rewrite_properties, root, sppr_rank, srgb_fill,
+    ChildChange, DrawingSibling, Node, Result, ShapeFill, Splices, bool_value, child, children,
+    invalid, qualified, rewrite_properties, root, sppr_rank, srgb_fill,
 };
 use crate::Error;
 
@@ -144,14 +144,10 @@ fn line_rank(local: &[u8]) -> u8 {
     }
 }
 
-fn rewrite_line(
-    element: &[u8],
-    prefix: &[u8],
-    format: &DrawingFormat,
-    strict: bool,
-) -> Result<Vec<u8>> {
+fn rewrite_line(element: &[u8], format: &DrawingFormat, strict: bool) -> Result<Vec<u8>> {
     let node = root(element)?;
     let kids = children(element, &node)?;
+    let prefix = node.prefix(element);
     let width = format.line_width.map(|v| v.to_string());
     let mut attrs = Vec::new();
     for (key, value) in [
@@ -221,7 +217,7 @@ fn rewrite_line(
 pub(super) fn shape_properties(
     element: &[u8],
     kids: &[Node],
-    prefix: &[u8],
+    sibling: &DrawingSibling<'_>,
     format: &DrawingFormat,
     strict: bool,
     changes: &mut Vec<ChildChange>,
@@ -256,12 +252,12 @@ pub(super) fn shape_properties(
         });
     }
     if format.has_line() {
-        let empty = empty(prefix, "ln");
+        let empty = sibling.bind(empty(sibling.prefix, "ln"))?;
         let line =
             child(element, kids, b"ln").map_or(empty.as_slice(), |ln| &element[ln.span.clone()]);
         changes.push(ChildChange {
             rank: sppr_rank(b"ln"),
-            bytes: Some(rewrite_line(line, prefix, format, strict)?),
+            bytes: Some(rewrite_line(line, format, strict)?),
         });
     }
     Ok(())
@@ -285,7 +281,8 @@ pub(super) fn crop(
     let blip =
         child(shape, &fill_kids, b"blip").ok_or_else(|| invalid("the picture has no blip"))?;
     let existing = child(shape, &fill_kids, b"srcRect");
-    let blank = empty(blip.prefix(shape), "srcRect");
+    let sibling = DrawingSibling::new(shape, Some(blip), strict);
+    let blank = sibling.bind(empty(sibling.prefix, "srcRect"))?;
     let base = existing.map_or(blank.as_slice(), |rect| &shape[rect.span.clone()]);
     let mut reader = Reader::from_reader(base);
     let tag = match reader

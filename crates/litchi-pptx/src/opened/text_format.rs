@@ -1441,7 +1441,8 @@ fn bool_value(value: bool) -> &'static [u8] {
 }
 
 /// Rewrite an `a:rPr` (or `a:endParaRPr`) element's bytes.
-fn rewrite_rpr(element: &[u8], prefix: &[u8], properties: &TextProperties<'_>) -> Result<Vec<u8>> {
+fn rewrite_rpr(element: &[u8], properties: &TextProperties<'_>) -> Result<Vec<u8>> {
+    let prefix = root(element)?.prefix(element);
     let size;
     let mut attributes: Vec<(&[u8], Option<&[u8]>)> = Vec::new();
     if let Some(bold) = properties.bold {
@@ -1632,14 +1633,14 @@ pub(super) fn rewrite_run(
     if properties.has_run_properties() {
         match child(&body, &kids, b"rPr") {
             Some(rpr) if !kids.is_empty() => {
-                let replaced = rewrite_rpr(&body[rpr.span.clone()], &prefix, properties)?;
+                let replaced = rewrite_rpr(&body[rpr.span.clone()], properties)?;
                 splices.replace(rpr.span.clone(), replaced);
             },
             _ => {
                 let mut empty = b"<".to_vec();
                 empty.extend_from_slice(&qualified(&prefix, "rPr"));
                 empty.extend_from_slice(b"/>");
-                let created = rewrite_rpr(&empty, &prefix, properties)?;
+                let created = rewrite_rpr(&empty, properties)?;
                 splices.insert(node.open_end, created);
             },
         }
@@ -1768,17 +1769,20 @@ fn new_break(prefix: &[u8], rpr: &[u8]) -> Vec<u8> {
 }
 
 /// The raw `a:rPr` of the paragraph's first text run, or an empty slice.
-fn first_run_properties<'x>(paragraph: &'x [u8], kids: &[Node]) -> Result<&'x [u8]> {
+fn first_run_properties(paragraph: &[u8], kids: &[Node]) -> Result<Vec<u8>> {
     for kid in kids {
         if kid.local(paragraph) == b"r" {
             let run_kids = children(paragraph, kid)?;
             if let Some(rpr) = child(paragraph, &run_kids, b"rPr") {
-                return Ok(&paragraph[rpr.span.clone()]);
+                return inherit_declarations(
+                    &paragraph[kid.span.start..kid.open_end],
+                    paragraph[rpr.span.clone()].to_vec(),
+                );
             }
-            return Ok(&[]);
+            return Ok(Vec::new());
         }
     }
-    Ok(&[])
+    Ok(Vec::new())
 }
 
 /// Rewrite one paragraph: alignment, run properties on the selected runs,
@@ -1820,7 +1824,7 @@ fn rewrite_paragraph(
         let before = ppr.map_or(empty.as_slice(), |p| &paragraph[p.span.clone()]);
         let after = paragraph_format::rewrite(
             before,
-            &prefix,
+            root(before)?.prefix(before),
             properties.align,
             &properties.paragraph,
             properties.strict,
@@ -1842,11 +1846,11 @@ fn rewrite_paragraph(
                 empty.extend_from_slice(b"/>");
                 empty
             } else {
-                template.to_vec()
+                template
             };
-            rewrite_rpr(&base, &prefix, properties)?
+            rewrite_rpr(&base, properties)?
         } else {
-            template.to_vec()
+            template
         };
         let mut runs = Vec::new();
         for (index, line) in text.split('\n').enumerate() {
@@ -1896,7 +1900,7 @@ fn rewrite_paragraph(
             let empty = [b"<", name.as_slice(), b"/>"].concat();
             let mark = child(paragraph, &kids, b"endParaRPr");
             let before = mark.map_or(empty.as_slice(), |m| &paragraph[m.span.clone()]);
-            let after = rewrite_rpr(before, &prefix, properties)?;
+            let after = rewrite_rpr(before, properties)?;
             if before != after {
                 if let Some(mark) = mark {
                     splices.replace(mark.span.clone(), after);
@@ -1992,25 +1996,83 @@ fn sppr_rank(local: &[u8]) -> u8 {
     }
 }
 
-/// The `DrawingML` prefix of a shape: that of its `p:spPr` children, else
-/// that of its text body's children.
-fn drawing_prefix(shape: &[u8], kids: &[Node], sppr_kids: &[Node]) -> Result<Vec<u8>> {
-    if let Some(first) = sppr_kids.first() {
-        return Ok(first.prefix(shape).to_vec());
-    }
-    if let Some(body) = child(shape, kids, b"txBody") {
-        let body_kids = children(shape, body)?;
-        if let Some(first) =
-            child(shape, &body_kids, b"bodyPr").or_else(|| child(shape, &body_kids, b"p"))
-        {
-            return Ok(first.prefix(shape).to_vec());
+/// A new DrawingML sibling must carry namespace declarations which were local
+/// to its template. Bind an explicit prefix if the parent has no template.
+struct DrawingSibling<'a> {
+    prefix: &'a [u8],
+    template_tag: &'a [u8],
+}
+
+impl<'a> DrawingSibling<'a> {
+    fn new(xml: &'a [u8], template: Option<&Node>, strict: bool) -> Self {
+        if let Some(node) = template {
+            Self {
+                prefix: node.prefix(xml),
+                template_tag: &xml[node.span.start..node.open_end],
+            }
+        } else {
+            Self {
+                prefix: b"a",
+                template_tag: if strict {
+                    br#"<a:spPr xmlns:a="http://purl.oclc.org/ooxml/drawingml/main"/>"#
+                } else {
+                    br#"<a:spPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"/>"#
+                },
+            }
         }
     }
-    Err(Error::refused(
-        litchi_core::edit::RefusalKind::UnsupportedTarget,
-        "set_text_properties",
-        "the shape has no DrawingML child naming the drawing prefix",
-    ))
+
+    fn bind(&self, child: Vec<u8>) -> Result<Vec<u8>> {
+        inherit_declarations(self.template_tag, child)
+    }
+}
+
+/// Retain the namespace scope when moving a fragment out of its parent.
+/// Declarations on the fragment itself take precedence.
+fn inherit_declarations(from: &[u8], mut fragment: Vec<u8>) -> Result<Vec<u8>> {
+    if !from.windows(5).any(|w| w == b"xmlns") {
+        return Ok(fragment);
+    }
+    let mut inherited = Reader::from_reader(from);
+    let mut target = Reader::from_reader(fragment.as_slice());
+    let (Event::Start(parent) | Event::Empty(parent)) = inherited
+        .read_event()
+        .map_err(|_| invalid("invalid namespace scope"))?
+    else {
+        return Err(invalid("missing namespace scope"));
+    };
+    let (Event::Start(tag) | Event::Empty(tag)) = target
+        .read_event()
+        .map_err(|_| invalid("invalid XML fragment"))?
+    else {
+        return Err(invalid("missing fragment root"));
+    };
+    let mut additions = Vec::new();
+    for attr in parent.checked_attributes() {
+        let attr = attr.map_err(|_| invalid("invalid namespace declaration"))?;
+        let key = attr.key.as_ref();
+        if (key == b"xmlns" || key.starts_with(b"xmlns:"))
+            && tag
+                .try_get_attribute(key)
+                .map_err(|_| invalid("invalid fragment attributes"))?
+                .is_none()
+        {
+            additions.push(b' ');
+            additions.extend_from_slice(key);
+            additions.extend_from_slice(b"=\"");
+            let uri = attr
+                .decoded_and_normalized_value(
+                    quick_xml::XmlVersion::Implicit1_0,
+                    inherited.decoder(),
+                )
+                .map_err(|_| invalid("invalid namespace URI"))?;
+            additions.extend_from_slice(&escape_attribute(&uri));
+            additions.push(b'"');
+        }
+    }
+    let at = 1 + tag.name().as_ref().len();
+    fragment.splice(at..at, additions);
+    Ok(fragment)
 }
 
 /// Rewrite a shape's `p:spPr` for fill and preset-geometry assignments.
@@ -2028,12 +2090,13 @@ fn rewrite_sppr(
             "the shape has no shape properties",
         ))?;
     let sppr_kids = children(shape, sppr)?;
-    let prefix = drawing_prefix(shape, kids, &sppr_kids)?;
+    let sibling = DrawingSibling::new(shape, sppr_kids.first(), properties.strict);
+    let prefix = sibling.prefix;
     let mut changes = Vec::new();
     drawing_format::shape_properties(
         shape,
         &sppr_kids,
-        &prefix,
+        &sibling,
         &properties.drawing,
         properties.strict,
         &mut changes,
@@ -2043,8 +2106,8 @@ fn rewrite_sppr(
             .and_then(|geometry| preset_token(&shape[geometry.span.start..geometry.open_end]));
         let custom = child(shape, &sppr_kids, b"custGeom").is_some();
         if custom || current.as_deref() != Some(preset.token().as_bytes()) {
-            let name = qualified(&prefix, "prstGeom");
-            let list = qualified(&prefix, "avLst");
+            let name = qualified(prefix, "prstGeom");
+            let list = qualified(prefix, "avLst");
             let mut bytes = Vec::with_capacity(48 + preset.token().len());
             bytes.push(b'<');
             bytes.extend_from_slice(&name);
@@ -2057,22 +2120,26 @@ fn rewrite_sppr(
             bytes.push(b'>');
             changes.push(ChildChange {
                 rank: 1,
-                bytes: Some(bytes),
+                bytes: Some(sibling.bind(bytes)?),
             });
         }
     }
     if let Some(fill) = properties.shape_fill {
         changes.push(ChildChange {
             rank: 2,
-            bytes: fill.map(|fill| match fill {
-                ShapeFill::Solid(color) => srgb_fill(&prefix, color),
-                ShapeFill::None => {
-                    let mut bytes = b"<".to_vec();
-                    bytes.extend_from_slice(&qualified(&prefix, "noFill"));
-                    bytes.extend_from_slice(b"/>");
-                    bytes
-                },
-            }),
+            bytes: fill
+                .map(|fill| {
+                    sibling.bind(match fill {
+                        ShapeFill::Solid(color) => srgb_fill(prefix, color),
+                        ShapeFill::None => {
+                            let mut bytes = b"<".to_vec();
+                            bytes.extend_from_slice(&qualified(prefix, "noFill"));
+                            bytes.extend_from_slice(b"/>");
+                            bytes
+                        },
+                    })
+                })
+                .transpose()?,
         });
     }
     if changes.is_empty() {
@@ -2161,15 +2228,7 @@ fn rewrite_shape(
     };
     let element = &shape[body.span.clone()];
     let replaced = match (target, properties.text) {
-        (TextTarget::Shape { .. }, Some(text)) => {
-            let body_node = root(element)?;
-            let body_kids = children(element, &body_node)?;
-            let prefix = child(element, &body_kids, b"bodyPr")
-                .or_else(|| child(element, &body_kids, b"p"))
-                .map(|node| node.prefix(element).to_vec())
-                .ok_or_else(|| invalid("the shape text body has no drawing children"))?;
-            rewrite_body_text(element, &prefix, text, properties)?
-        },
+        (TextTarget::Shape { .. }, Some(text)) => rewrite_body_text(element, text, properties)?,
         _ => rewrite_body(element, paragraph, run, span, properties)?,
     };
     splices.replace(body.span.clone(), replaced);
@@ -2395,8 +2454,8 @@ fn rewrite_cell(cell: &[u8], properties: &TextProperties<'_>) -> Result<Vec<u8>>
     if node.empty {
         return Err(invalid("an empty a:tc cannot hold text properties"));
     }
-    let prefix = node.prefix(cell).to_vec();
     let kids = children(cell, &node)?;
+    let prefix = child(cell, &kids, b"tcPr").unwrap_or(&node).prefix(cell);
     let mut splices = Splices::new();
     let body = child(cell, &kids, b"txBody");
     let formatting = properties.has_body_properties();
@@ -2408,7 +2467,7 @@ fn rewrite_cell(cell: &[u8], properties: &TextProperties<'_>) -> Result<Vec<u8>>
         ))?;
         let element = &cell[body.span.clone()];
         let rewritten = match properties.text {
-            Some(text) => rewrite_body_text(element, &prefix, text, properties)?,
+            Some(text) => rewrite_body_text(element, text, properties)?,
             None => rewrite_body(element, None, None, None, properties)?,
         };
         splices.replace(body.span.clone(), rewritten);
@@ -2418,7 +2477,7 @@ fn rewrite_cell(cell: &[u8], properties: &TextProperties<'_>) -> Result<Vec<u8>>
         if let Some(fill) = properties.fill {
             changes.push(ChildChange {
                 rank: 7,
-                bytes: fill.map(|fill| cell_fill(&prefix, fill)),
+                bytes: fill.map(|fill| cell_fill(prefix, fill)),
             });
         }
         let margins: Vec<Option<String>> = properties
@@ -2448,7 +2507,7 @@ fn rewrite_cell(cell: &[u8], properties: &TextProperties<'_>) -> Result<Vec<u8>>
             },
             None if creates => {
                 let mut empty = b"<".to_vec();
-                empty.extend_from_slice(&qualified(&prefix, "tcPr"));
+                empty.extend_from_slice(&qualified(prefix, "tcPr"));
                 empty.extend_from_slice(b"/>");
                 let created = rewrite_properties(&empty, &attributes, &changes, tcpr_rank)?;
                 // tcPr follows txBody and precedes extLst.
@@ -2465,12 +2524,7 @@ fn rewrite_cell(cell: &[u8], properties: &TextProperties<'_>) -> Result<Vec<u8>>
 /// Replace a text body's paragraphs with one paragraph per line, keeping the
 /// first paragraph's `a:pPr`, its first run's `a:rPr` and its
 /// `a:endParaRPr`.
-fn rewrite_body_text(
-    body: &[u8],
-    prefix: &[u8],
-    text: &str,
-    properties: &TextProperties<'_>,
-) -> Result<Vec<u8>> {
+fn rewrite_body_text(body: &[u8], text: &str, properties: &TextProperties<'_>) -> Result<Vec<u8>> {
     let node = root(body)?;
     let kids = children(body, &node)?;
     let paragraphs: Vec<&Node> = kids.iter().filter(|kid| kid.local(body) == b"p").collect();
@@ -2495,7 +2549,7 @@ fn rewrite_body_text(
             let ppr = child(paragraph, &first_kids, b"pPr")
                 .map_or(&[][..], |ppr| &paragraph[ppr.span.clone()])
                 .to_vec();
-            let rpr = first_run_properties(paragraph, &first_kids)?.to_vec();
+            let rpr = first_run_properties(paragraph, &first_kids)?;
             let end = child(paragraph, &first_kids, b"endParaRPr")
                 .map_or(&[][..], |end| &paragraph[end.span.clone()])
                 .to_vec();
@@ -2503,6 +2557,12 @@ fn rewrite_body_text(
         },
         None => (Vec::new(), Vec::new(), Vec::new()),
     };
+    let template = paragraphs
+        .first()
+        .copied()
+        .or_else(|| child(body, &kids, b"bodyPr"));
+    let sibling = DrawingSibling::new(body, template, properties.strict);
+    let prefix = sibling.prefix;
     let p = qualified(prefix, "p");
     let mut generated = Vec::new();
     for line in text.split('\n') {
@@ -2531,7 +2591,7 @@ fn rewrite_body_text(
         } else {
             paragraph
         };
-        generated.extend_from_slice(&paragraph);
+        generated.extend_from_slice(&sibling.bind(paragraph)?);
     }
     let mut splices = Splices::new();
     match (paragraphs.first(), paragraphs.last()) {
@@ -2625,7 +2685,7 @@ mod property_rewrite_tests {
                 east_asian: Some(Some("Noto Sans CJK JP")),
                 ..CharacterFormat::default()
             });
-        let rewritten = super::rewrite_rpr(rpr, b"a", &properties).unwrap();
+        let rewritten = super::rewrite_rpr(rpr, &properties).unwrap();
         let text = std::str::from_utf8(&rewritten).unwrap();
         assert!(text.contains(r#"<a:latin typeface="Arial"/>"#), "{text}");
         assert!(
