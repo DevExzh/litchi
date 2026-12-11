@@ -881,3 +881,29 @@ fn odt_comment_dates_and_character_borders_use_valid_odf_values() {
         assert!(output.report.findings_in(category).next().is_some());
     }
 }
+
+#[test]
+fn flat_custom_properties_and_rtf_revision_have_fidelity_accounting() {
+    let xml = format!(
+        r#"{PREFIX}<o:meta xmlns:m="urn:oasis:names:tc:opendocument:xmlns:meta:1.0"><m:user-defined m:name="Case">Orchard</m:user-defined></o:meta><o:body><o:text><t:p>Body</t:p></o:text></o:body></o:document>"#
+    );
+    assert!(matches!(
+        convert(
+            xml.as_bytes(),
+            F::Docx,
+            &Options::new().on_loss(OnLoss::Fail)
+        ),
+        Err(Error::LossRefused { .. })
+    ));
+    let mut model = reopen(&convert_as(xml.as_bytes(), F::Docx));
+    model.metadata.revision = Some("17".into());
+    let input = compose::write(&model).unwrap().package.to_bytes().unwrap();
+    let output = convert(&input, F::Rtf, &Options::new()).unwrap();
+    assert_eq!(
+        litchi_rtf::Package::from_bytes(&output.output)
+            .unwrap()
+            .info()
+            .version,
+        Some(17)
+    );
+}

@@ -292,11 +292,42 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
             ("category", &m.category),
             ("company", &m.company),
             ("manager", &m.manager),
+            ("hlinkbase", &m.hyperlink_base),
         ] {
             if let Some(v) = value {
                 put!(self, "{{\\{key} ");
                 self.text(v)?;
                 self.raw("}")?;
+            }
+        }
+        for (key, value) in [
+            ("version", &m.revision),
+            ("vern", &m.version),
+            ("id", &m.identifier),
+        ] {
+            if let Some(value) = value {
+                if let Ok(number) = value.parse::<i32>()
+                    && number >= 0
+                    && number.to_string() == *value
+                {
+                    put!(self, "{{\\{key}{number}}}");
+                } else {
+                    self.loss(Category::Metadata)?;
+                }
+            }
+        }
+        use litchi_core::metadata::Field;
+        for field in [
+            Field::Language,
+            Field::Template,
+            Field::Application,
+            Field::ContentStatus,
+            Field::ContentType,
+            Field::Security,
+            Field::Codepage,
+        ] {
+            if m.is_set(field) {
+                self.loss(Category::Metadata)?;
             }
         }
         for (key, v) in [
@@ -306,7 +337,7 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
             ("buptim", m.last_backup),
         ] {
             if let Some(t) = v {
-                if t.utc().is_some() {
+                if t.utc().is_some() || t.naive().and_utc().timestamp_subsec_nanos() != 0 {
                     self.rec.degraded(
                         Category::Metadata,
                         Location::Document,
@@ -329,12 +360,23 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
             ("nofcharsws", m.character_count_with_spaces),
         ] {
             if let Some(v) = value {
-                put!(self, "{{\\{key}{v}}}");
+                if i32::try_from(v).is_ok() {
+                    put!(self, "{{\\{key}{v}}}");
+                } else {
+                    self.loss(Category::Metadata)?;
+                }
             }
         }
         if !m.keywords.is_empty() {
             self.raw("{\\keywords ")?;
-            self.text(&m.keywords.join(";"))?;
+            let joined = match litchi_core::metadata::keywords::join(&m.keywords) {
+                Ok(text) => text,
+                Err(_) => {
+                    self.loss(Category::Metadata)?;
+                    m.keywords.join(", ")
+                },
+            };
+            self.text(&joined)?;
             self.raw("}")?;
         }
         self.raw("}")?;

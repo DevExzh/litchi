@@ -84,6 +84,22 @@ fn open_options(rec: &Recorder<'_>) -> Result<litchi_odf_common::OpenOptions> {
     Ok(OpenOptions::new().source_limits(bounds))
 }
 
+fn audit_user_properties(dom: &Xml<'_>, rec: &mut Recorder<'_>) -> Result<()> {
+    if let Some(meta) = child(dom.root_element(), OFFICENS, "meta") {
+        for _ in meta
+            .children()
+            .filter(|n| n.has_tag_name((METANS, "user-defined")))
+        {
+            rec.dropped(
+                Category::Metadata,
+                Location::Document,
+                Reason::NotYetSupported,
+            )?;
+        }
+    }
+    Ok(())
+}
+
 pub(in crate::word) fn read(bytes: &[u8], rec: &mut Recorder<'_>) -> Result<Document> {
     let options = open_options(rec)?;
     if bytes.starts_with(litchi_core::detection::utils::ZIP_SIGNATURE) {
@@ -108,16 +124,7 @@ pub(in crate::word) fn read(bytes: &[u8], rec: &mut Recorder<'_>) -> Result<Docu
             && let Ok(s) = std::str::from_utf8(&meta)
         {
             let dom = parse(s)?;
-            for _ in dom
-                .descendants()
-                .filter(|n| n.has_tag_name((METANS, "user-defined")))
-            {
-                rec.dropped(
-                    Category::Metadata,
-                    Location::Document,
-                    Reason::NotYetSupported,
-                )?;
-            }
+            audit_user_properties(&dom, rec)?;
         }
         let content = part("content.xml")?.ok_or_else(|| invalid("missing ODT content.xml"))?;
         let styles = part("styles.xml")?;
@@ -141,6 +148,7 @@ pub(in crate::word) fn read(bytes: &[u8], rec: &mut Recorder<'_>) -> Result<Docu
         let source = litchi_odt::flat::Document::from_bytes_with_options(bytes, options)
             .map_err(read_error)?;
         let content = parse(source.xml())?;
+        audit_user_properties(&content, rec)?;
         lower(
             &content,
             None,

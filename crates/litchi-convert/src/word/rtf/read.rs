@@ -170,6 +170,13 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
         unsupported(rec, Category::CharacterFormatting)?;
     }
     let info = source.info();
+    if !raw.user_properties().is_empty()
+        || (info.document_comment.is_some()
+            && info.comment.is_some()
+            && info.document_comment != info.comment)
+    {
+        unsupported(rec, Category::Metadata)?;
+    }
     let metadata = Metadata {
         title: info.title.as_deref().map(str::to_owned),
         subject: info.subject.as_deref().map(str::to_owned),
@@ -178,17 +185,24 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
         company: info.company.as_deref().map(str::to_owned),
         manager: info.manager.as_deref().map(str::to_owned),
         category: info.category.as_deref().map(str::to_owned),
-        description: info.comment.as_deref().map(str::to_owned),
+        description: info
+            .document_comment
+            .as_deref()
+            .or(info.comment.as_deref())
+            .map(str::to_owned),
+        application: raw.generator().map(|v| v.value.to_string()),
+        identifier: info.id.map(|v| v.to_string()),
         keywords: info
             .keywords
             .as_deref()
-            .map(|s| s.split(';').map(|v| v.trim().to_owned()).collect())
+            .map(litchi_core::metadata::keywords::split)
             .unwrap_or_default(),
-        revision: info.revision.map(|v| v.to_string()),
-        created: info.creation_timestamp.as_ref().and_then(timestamp),
-        modified: info.revision_timestamp.as_ref().and_then(timestamp),
-        last_printed: info.print_timestamp.as_ref().and_then(timestamp),
-        last_backup: info.backup_timestamp.as_ref().and_then(timestamp),
+        revision: info.version.map(|v| v.to_string()),
+        version: info.revision.map(|v| v.to_string()),
+        created: info_time(info.creation_timestamp.as_ref(), rec)?,
+        modified: info_time(info.revision_timestamp.as_ref(), rec)?,
+        last_printed: info_time(info.print_timestamp.as_ref(), rec)?,
+        last_backup: info_time(info.backup_timestamp.as_ref(), rec)?,
         page_count: info.pages,
         word_count: info.words,
         character_count: info.characters,
@@ -1181,6 +1195,22 @@ fn cell_border(b: &r::Border, raw: &r::Tree<'_>) -> Option<Border> {
         color: rgb(raw, b.color_ref),
         shadow: b.shadow,
     })
+}
+
+fn info_time(
+    value: Option<&litchi_rtf::metadata::Timestamp>,
+    rec: &mut Recorder<'_>,
+) -> Result<Option<litchi_core::metadata::Timestamp>> {
+    let Some(value) = value else { return Ok(None) };
+    let result = timestamp(value);
+    if result.is_none() {
+        rec.degraded(
+            Category::Metadata,
+            Location::Document,
+            Reason::UnreadableSource,
+        )?;
+    }
+    Ok(result)
 }
 
 fn timestamp(t: &litchi_rtf::metadata::Timestamp) -> Option<litchi_core::metadata::Timestamp> {
