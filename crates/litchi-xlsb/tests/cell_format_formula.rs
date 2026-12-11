@@ -329,7 +329,7 @@ fn formulas_needing_workbook_context_are_refused_before_staging() {
 
 #[test]
 fn authored_custom_format_ids_are_bounded_and_reused() {
-    let mut writer = litchi_xlsb::builder::StylesWriter::new();
+    let mut writer = builder::StylesWriter::new();
     assert!(writer.intern_number_format("").is_err());
     assert!(writer.intern_number_format(&"😀".repeat(128)).is_err());
     for id in 164..=382 {
