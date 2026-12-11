@@ -1485,6 +1485,7 @@ name = "litchi"
 version = "0.1.0"
 dependencies = [
  "litchi-cfb",
+ "litchi-convert",
  "litchi-core",
  "litchi-doc",
  "litchi-docx",
@@ -2126,6 +2127,7 @@ dependencies = [
  "flate2 1.1.10",
  "litchi-biff",
  "litchi-cfb",
+ "litchi-convert",
  "litchi-core",
  "litchi-crypto",
  "litchi-doc",

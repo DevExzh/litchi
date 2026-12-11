@@ -1,7 +1,7 @@
 //! Facade checks for documents constructed by the format writers.
 
 use litchi::{Code, FileFormat, OpenOptions, open_bytes_with};
-use litchi_convert::{Limits, Options, ReopenLimits, convert};
+use litchi_convert::{Limits, Options, ReopenLimits};
 
 pub fn round_trip(bytes: &[u8], format: FileFormat, sibling: FileFormat) {
     const OUTPUT_LIMIT: u64 = 2 << 20;
@@ -27,13 +27,14 @@ pub fn round_trip(bytes: &[u8], format: FileFormat, sibling: FileFormat) {
     let options = Options::new()
         .limits(
             Limits::new()
-                .max_input_bytes(size)
+                .max_input_bytes(OUTPUT_LIMIT)
                 .max_output_bytes(OUTPUT_LIMIT)
                 .max_findings(128),
         )
         .reopen_limits(ReopenLimits::new().max_input_bytes(OUTPUT_LIMIT));
-    match convert(bytes, sibling, &options) {
+    match doc.convert_to_with(sibling, &options) {
         Ok(converted) => {
+            assert_eq!(converted.target, sibling);
             assert!(converted.output.len() as u64 <= OUTPUT_LIMIT);
             assert!(converted.report.findings().len() <= 128);
             assert_eq!(
@@ -43,8 +44,9 @@ pub fn round_trip(bytes: &[u8], format: FileFormat, sibling: FileFormat) {
                 Some(sibling)
             );
         },
-        Err(litchi_convert::Error::Unsupported { .. })
-            if matches!(format, FileFormat::Rtf | FileFormat::Ods) => {},
+        Err(error) if matches!(format, FileFormat::Rtf | FileFormat::Ods) => {
+            assert_eq!(error.code(), Code::UnsupportedCapability);
+        },
         Err(error) => panic!("generated {format:?} conversion failed: {error}"),
     }
 }

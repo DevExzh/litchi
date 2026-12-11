@@ -93,7 +93,7 @@ bench = false
 litchi-core = { path = "../../litchi-core" }
 soapberry-zip = { path = "../../soapberry-zip" }
 libfuzzer-sys = "0.4.13"
-litchi = { path = "..", default-features = false, features = ["office", "markdown", "eval"] }
+litchi = { path = "..", default-features = false, features = ["office", "markdown", "eval", "conversion"] }
 litchi-convert = { path = "../../litchi-convert", features = ["word", "sheet", "slide", "odt", "ods", "rtf"] }
 
 [profile.release]
