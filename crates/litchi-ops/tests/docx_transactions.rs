@@ -1257,6 +1257,70 @@ fn moving_identical_adjacent_paragraphs_is_unchanged() {
 }
 
 #[test]
+fn grouped_appends_charge_the_original_and_final_xml_sizes() {
+    use litchi_ops::{BatchItem, BatchMode, EditOptions, Key};
+
+    fn xml_size(bytes: &[u8]) -> usize {
+        let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+        usize::try_from(zip.by_name("word/document.xml").unwrap().size()).unwrap()
+    }
+
+    let node = || NewNode::wire("p").prop(Key::wire("text"), "hello");
+    let mut add = BatchItem::new("add");
+    add.parent = Some("/body".into());
+    add.kind = Some("p".into());
+    add.props = Some(Props::from_wire([("text", "hello")]));
+
+    for eager in [false, true] {
+        let file = open(eager).add("/body", node()).unwrap().file;
+        let original = file.to_bytes().unwrap();
+        let mut expected = file.clone();
+        for count in 1..=3 {
+            expected = expected.add("/body", node()).unwrap().file;
+            let bytes = expected.to_bytes().unwrap();
+            let charge = xml_size(&original) + xml_size(&bytes);
+            for bound in [charge, charge - 1] {
+                let limits = SemanticLimits::builder()
+                    .max_snapshot_bytes(bound)
+                    .unwrap()
+                    .build()
+                    .unwrap();
+                let options = EditOptions::new().semantic_limits(limits);
+                let closure = file
+                    .edit_with_options(options, |tx| {
+                        for _ in 0..count {
+                            tx.add("/body", node())?;
+                        }
+                        Ok(())
+                    })
+                    .map(|commit| (*commit.diagnostics(), commit.file().to_bytes().unwrap()));
+                let batch = file
+                    .batch_with_options(vec![add.clone(); count], BatchMode::Atomic, options)
+                    .map(|commit| (*commit.diagnostics(), commit.file().to_bytes().unwrap()));
+                for result in [closure, batch] {
+                    if bound == charge {
+                        let (diagnostics, output) = result.unwrap();
+                        assert_eq!(diagnostics.commits(), 1);
+                        assert_eq!(diagnostics.snapshot_bytes(), charge);
+                        assert_eq!(output, bytes);
+                    } else {
+                        let error = result.unwrap_err();
+                        assert_eq!(
+                            (error.code(), error.item()),
+                            (Code::LimitExceeded, Some(count - 1))
+                        );
+                        assert!(matches!(error.leaf(), Source::Transaction(Error::Limit {
+                            kind: LimitKind::SnapshotBytes, observed, maximum
+                        }) if *observed == charge && *maximum == bound));
+                    }
+                }
+            }
+        }
+        assert_eq!(file.to_bytes().unwrap(), original);
+    }
+}
+
+#[test]
 fn append_admits_each_projected_part_size_before_returning_a_path() {
     let xml = XML.replace("<w:sectPr", &format!("{}<w:sectPr", " ".repeat(1000)));
     let limits = litchi_opc::SourceLimits::builder()

@@ -186,6 +186,43 @@ fn body_indexes_follow_effective_revisions_and_keep_old_values() {
     );
 }
 
+#[test]
+fn indexed_appends_only_seed_from_the_current_package_revision() {
+    use crate::document::{BodyAnchor, NewParagraph, NewRun};
+
+    let bytes = docx(word_document("", "<w:p/>"));
+    let package = Package::from_bytes(&bytes).unwrap();
+    let paragraph = NewParagraph::new().with_run(NewRun::new("added"));
+    let mut edit = package.edit().unwrap();
+    edit.insert_formatted_paragraph(BodyAnchor::End, &paragraph)
+        .unwrap();
+    let package = edit.commit().unwrap().into_package();
+    let blocks = package.document().unwrap().body_blocks().unwrap();
+
+    let mut run = package.edit().unwrap().append_paragraphs().unwrap();
+    assert_eq!(
+        run.try_push_indexed(Some(&blocks), &paragraph).unwrap(),
+        Some(Position::new(2))
+    );
+    assert_eq!(run.push(&paragraph).unwrap(), Position::new(3));
+    assert_eq!(
+        run.try_push_indexed(Some(&blocks), &paragraph).unwrap(),
+        None
+    );
+    let edited = run.finish().unwrap().commit().unwrap().into_package();
+    assert_eq!(edited.document().unwrap().paragraph_count().unwrap(), 4);
+    assert_eq!(package.document().unwrap().paragraph_count().unwrap(), 2);
+
+    let mut edit = package.edit().unwrap();
+    edit.remove_paragraph(Position::new(0)).unwrap();
+    let mut run = edit.append_paragraphs().unwrap();
+    assert_eq!(
+        run.try_push_indexed(Some(&blocks), &paragraph).unwrap(),
+        None
+    );
+    assert_eq!(run.push(&paragraph).unwrap(), Position::new(1));
+}
+
 /// One source revision's unmanaged transaction snapshot is scanned on first
 /// use, shared by every edit and commit started from it, and an edit from the
 /// memo publishes what an edit from a fresh scan publishes.

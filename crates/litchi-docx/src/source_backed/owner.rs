@@ -22,7 +22,8 @@ impl Package {
     /// Append one paragraph to an already indexed ordinary main body. The
     /// returned package shares the untouched part bytes with its predecessor.
     /// Pass the current visible body index to start a run. Later appends to
-    /// the returned package may omit it. A missing proof returns `Ok(None)`.
+    /// the returned package may omit it. The budget covers this package’s main
+    /// XML and the proposed successor. A missing proof returns `Ok(None)`.
     ///
     /// # Errors
     /// Returns checked paragraph, publication, source or protection errors.
@@ -31,6 +32,17 @@ impl Package {
         blocks: Option<&crate::Blocks>,
         paragraph: &crate::document::NewParagraph,
         snapshot_budget: usize,
+    ) -> TransactionResult<Option<(Self, litchi_core::Position)>> {
+        self.try_append_indexed_paragraph_if(blocks, paragraph, &|before, after| {
+            Ok(before.saturating_add(after) <= snapshot_budget)
+        })
+    }
+
+    pub(crate) fn try_append_indexed_paragraph_if(
+        &self,
+        blocks: Option<&crate::Blocks>,
+        paragraph: &crate::document::NewParagraph,
+        admit_size: &dyn Fn(usize, usize) -> TransactionResult<bool>,
     ) -> TransactionResult<Option<(Self, litchi_core::Position)>> {
         self.check_source()?;
         let Some(topology) = &self.effective else {
@@ -60,7 +72,7 @@ impl Package {
             seed = layout;
             &seed
         };
-        let Some((next, fragment)) = layout.append(paragraph, snapshot_budget)? else {
+        let Some((next, fragment)) = layout.append(paragraph, admit_size)? else {
             return Ok(None);
         };
         self.check_document_edit_policy()?;

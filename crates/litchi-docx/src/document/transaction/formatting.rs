@@ -441,7 +441,7 @@ impl AppendLayout {
     pub(crate) fn append(
         &self,
         paragraph: &NewParagraph,
-        budget: usize,
+        admit_size: &dyn Fn(usize, usize) -> Result<bool>,
     ) -> Result<Option<(Self, Arc<Vec<u8>>)>> {
         let position = Position::new(self.count());
         let xml = Arc::new(
@@ -467,7 +467,7 @@ impl AppendLayout {
             || xml.len() > super::MAX_REPLACEMENT_TEXT_BYTES
             || elements > super::MAX_DOCUMENT_NODES
             || shape.max_depth + 2 > super::MAX_DOCUMENT_DEPTH
-            || self.len.saturating_add(len) > budget
+            || !admit_size(self.len, len)?
         {
             return Ok(None);
         }
@@ -521,6 +521,10 @@ impl ParagraphTail {
             bytes: 0,
             nodes: 0,
         })
+    }
+
+    pub(crate) fn starts_at_source(&self) -> bool {
+        self.first_operation == 0 && self.bytes == 0
     }
 
     pub(crate) fn push(&mut self, edit: &mut Edit, paragraph: &NewParagraph) -> Result<Position> {

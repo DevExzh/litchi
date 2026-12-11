@@ -6770,7 +6770,7 @@ impl Edit {
         self.projected.range(position)
     }
 
-    fn admit_snapshot_xml(&self, projected_bytes: usize) -> Result<()> {
+    pub(super) fn admit_snapshot_xml(&self, projected_bytes: usize) -> Result<()> {
         let Some(maximum) = self.snapshot_budget else {
             return Ok(());
         };
