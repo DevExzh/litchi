@@ -250,8 +250,8 @@ impl Writer<'_, '_, '_> {
         } else if let Some(s) = p.shading {
             self.shading(&mut a, s, loc, cat)?;
         }
-        if let Some(b) = p.border {
-            self.border(&mut a, "", b, loc, cat)?;
+        if p.border.is_some() {
+            self.loss(cat, loc)?;
         }
         if p.size == Some(0) || p.size_cs == Some(0) {
             self.loss(cat, loc)?;

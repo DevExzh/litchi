@@ -842,3 +842,42 @@ fn raster_pictures_without_goal_sizes_use_physical_resolution() {
         );
     }
 }
+
+#[test]
+fn odt_comment_dates_and_character_borders_use_valid_odf_values() {
+    for (input, category) in [
+        (
+            include_bytes!(
+                "../../../test-data/libreoffice-core/sw/qa/extras/rtfexport/data/fdo38244.rtf"
+            )
+            .as_slice(),
+            Category::Comments,
+        ),
+        (
+            include_bytes!("../../../test-data/ole/doc/FloatingPictures.doc").as_slice(),
+            Category::CharacterFormatting,
+        ),
+    ] {
+        let output = convert(input, F::Odt, &Options::new()).unwrap();
+        let doc = litchi_odt::Package::from_bytes(&output.output)
+            .unwrap()
+            .document()
+            .unwrap();
+        for part in ["content.xml", "styles.xml"] {
+            let bytes = doc.member_data(part).unwrap().unwrap();
+            let xml = roxmltree::Document::parse(std::str::from_utf8(&bytes).unwrap()).unwrap();
+            for n in xml.descendants().filter(roxmltree::Node::is_element) {
+                if n.has_tag_name((litchi_odf_common::namespace::STYLENS, "text-properties")) {
+                    assert!(
+                        n.attribute((litchi_odf_common::namespace::FONS, "border"))
+                            .is_none()
+                    );
+                }
+                if n.has_tag_name((litchi_odf_common::namespace::DCNS, "date")) {
+                    assert!(litchi_core::metadata::Timestamp::parse(n.text().unwrap()).is_ok());
+                }
+            }
+        }
+        assert!(output.report.findings_in(category).next().is_some());
+    }
+}

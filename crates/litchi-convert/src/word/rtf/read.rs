@@ -299,7 +299,7 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
         doc.comments.push(Comment {
             author: a.author.to_string(),
             initials: a.initials.to_string(),
-            date: a.date.as_deref().and_then(packed_date),
+            date: packed_date(a.date.as_deref(), rec, Category::Comments)?,
             blocks: plain(&a.text, &p),
         });
         if a.has_reference || a.position != a.range_end {
@@ -411,7 +411,7 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
         let revision = Revision {
             kind,
             author: change.author.to_string(),
-            date: change.date.as_deref().and_then(packed_date),
+            date: packed_date(change.date.as_deref(), rec, Category::TrackedChanges)?,
         };
         if kind == RevisionKind::Deleted && change.position == change.range_end {
             events.push((
@@ -623,15 +623,36 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
     Ok(doc)
 }
 
-fn packed_date(s: &str) -> Option<CommentDate> {
-    let d = s.parse::<i32>().ok()? as u32;
-    Some(CommentDate {
-        year: ((d >> 20) & 511) as u16 + 1900,
-        month: ((d >> 16) & 15) as u8,
-        day: ((d >> 11) & 31) as u8,
-        hour: ((d >> 6) & 31) as u8,
-        minute: (d & 63) as u8,
-    })
+fn packed_date(
+    value: Option<&str>,
+    rec: &mut Recorder<'_>,
+    category: Category,
+) -> Result<Option<CommentDate>> {
+    let Some(s) = value else { return Ok(None) };
+    if let Ok(packed) = s.parse::<i32>() {
+        let d = packed as u32;
+        let date = CommentDate {
+            year: ((d >> 20) & 511) as u16 + 1900,
+            month: ((d >> 16) & 15) as u8,
+            day: ((d >> 11) & 31) as u8,
+            hour: ((d >> 6) & 31) as u8,
+            minute: (d & 63) as u8,
+        };
+        if (litchi_rtf::metadata::Timestamp {
+            year: Some(i32::from(date.year)),
+            month: Some(i32::from(date.month)),
+            day: Some(i32::from(date.day)),
+            hour: Some(i32::from(date.hour)),
+            minute: Some(i32::from(date.minute)),
+            second: None,
+        })
+        .is_valid()
+        {
+            return Ok(Some(date));
+        }
+    }
+    rec.degraded(category, Location::Document, Reason::UnreadableSource)?;
+    Ok(None)
 }
 
 fn resources(
