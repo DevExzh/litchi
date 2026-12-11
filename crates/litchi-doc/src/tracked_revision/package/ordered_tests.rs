@@ -104,3 +104,102 @@ fn editor_decodes_surrogates_across_logically_adjacent_unicode_pieces() {
     editor.pieces[1].unicode = false;
     assert!(editor.decode_text_range(0, 4).is_err());
 }
+
+#[test]
+fn a_cancelled_wall_cannot_back_an_ordinary_format_edit() {
+    let mut editor = editor();
+    let group = [
+        0x0c, 0x2a, 7, 0x83, 0x2a, 1, 0x0c, 0x2a, 2, 0x83, 0x2a, 0, 0x89, 0xca, 7, 1, 0, 0, 0, 0,
+        0, 0,
+    ];
+    editor
+        .set_character_sprms(
+            0,
+            1,
+            &[SPRM_C_ICO_HIGHLIGHT, SPRM_C_WALL, SPRM_C_PROP_RMARK_CURRENT],
+            &group,
+        )
+        .unwrap();
+    let file = crate::Package::from_bytes(&editor.finish().unwrap()).unwrap();
+    let target = crate::body_text::TextTarget::body_paragraph(litchi_core::Position::new(0));
+    let attempt = file.edit_with_formatting(
+        Default::default(),
+        &[crate::formatting::Assignment::Run(
+            target,
+            crate::formatting::RunValue::Highlight(crate::parts::chp::HighlightColor::Cyan),
+        )],
+    );
+    assert!(attempt.is_err());
+    let mut review = file.edit_tracked_revisions().unwrap();
+    review.reject(0).unwrap();
+    let (rejected, _) = review.commit().unwrap().into_parts();
+    let para = rejected
+        .document()
+        .body_paragraph(litchi_core::Position::new(0))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        para.iter_runs().next().unwrap().properties().highlight,
+        Some(crate::parts::chp::HighlightColor::Blue)
+    );
+}
+
+#[test]
+fn clearing_a_saved_color_cannot_publish_a_false_automatic_color() {
+    let mut editor = editor();
+    let group = [
+        0x42, 0x2a, 6, 0x83, 0x2a, 1, 0x42, 0x2a, 2, 0x89, 0xca, 7, 1, 0, 0, 0, 0, 0, 0,
+    ];
+    editor
+        .set_character_sprms(
+            0,
+            1,
+            &[
+                crate::sprm_operations::SPRM_C_ICO,
+                SPRM_C_WALL,
+                SPRM_C_PROP_RMARK_CURRENT,
+            ],
+            &group,
+        )
+        .unwrap();
+    let input = editor.finish().unwrap();
+    let file = crate::Package::from_bytes(&input).unwrap();
+    let mut edit = file.edit().unwrap();
+    assert!(
+        edit.set_character_value(
+            crate::body_text::TextTarget::BodySpan {
+                paragraph: litchi_core::Position::new(0),
+                start: 0,
+                end: 1
+            },
+            crate::body_text::CharacterValue::Color(None)
+        )
+        .is_err()
+    );
+    assert_eq!(
+        edit.commit().unwrap().into_package().to_bytes().unwrap(),
+        input
+    );
+}
+
+#[test]
+fn an_empty_character_target_keeps_its_typed_refusal() {
+    let mut builder = crate::Builder::new();
+    builder.add_paragraph("").unwrap();
+    let p = builder.build().unwrap();
+    let target = crate::body_text::TextTarget::body_paragraph(litchi_core::Position::new(0));
+    for value in [
+        crate::formatting::RunValue::Highlight(crate::parts::chp::HighlightColor::Yellow),
+        crate::formatting::RunValue::Underline(crate::parts::chp::UnderlineStyle::Single),
+    ] {
+        assert!(matches!(
+            p.edit_with_formatting(
+                Default::default(),
+                &[crate::formatting::Assignment::Run(target, value)]
+            ),
+            Err(crate::package::edit::Error::Body(
+                crate::body_text::Error::Refused(crate::body_text::Refusal::EmptyParagraph)
+            ))
+        ));
+    }
+}

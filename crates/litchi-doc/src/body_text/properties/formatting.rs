@@ -21,6 +21,9 @@ impl Edit {
             )
         {
             let span = body_text::resolve_target(&self.editor, target)?;
+            if span.start_cp == span.end_cp {
+                return Err(Error::Refused(Refusal::EmptyParagraph));
+            }
             if self
                 .editor
                 .uniform_underline_override(span.start_cp, span.end_cp)
@@ -311,6 +314,7 @@ fn table_property_pointer(sprms: &[crate::sprm::Sprm]) -> Result<Option<(usize, 
     let mut pointer = None;
     for s in sprms {
         if PARAGRAPH_REVISIONS.contains(&s.opcode)
+            || (s.opcode == crate::sprm_operations::SPRM_P_WALL && s.operand_byte() != Some(0))
             || matches!(s.opcode, SPRM_P_HUGE_PAPX | SPRM_T_PROP_RMARK | SPRM_T_WALL)
         {
             return Err(Error::Refused(Refusal::FormattingDependency));

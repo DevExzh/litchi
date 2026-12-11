@@ -1610,6 +1610,59 @@ impl RevisionEditor {
                 .all(|piece| piece.unicode)
     }
 
+    /// A property revision without an active wall has no separate before
+    /// image. Rejection would retain a new ordinary edit instead of the
+    /// original properties.
+    pub(crate) fn has_unrecoverable_character_revision(
+        &self,
+        start: u32,
+        end: u32,
+    ) -> Result<bool> {
+        for group in self.character_groups(start, end)? {
+            let sprms = strict_sprms(group)?;
+            let saved = sprms
+                .iter()
+                .rfind(|s| s.opcode == SPRM_C_WALL)
+                .is_some_and(|s| s.operand_byte() == Some(1));
+            if !saved
+                && [SPRM_C_PROP_RMARK90, SPRM_C_PROP_RMARK_CURRENT]
+                    .iter()
+                    .any(|op| {
+                        sprms
+                            .iter()
+                            .rfind(|s| s.opcode == *op)
+                            .is_some_and(|s| s.operand_bytes().first() == Some(&1))
+                    })
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Removing an override cannot clear a value stored in the saved
+    /// revision prefix: the historical setting would become visible again.
+    pub(crate) fn saved_character_override(
+        &self,
+        start: u32,
+        end: u32,
+        opcodes: &[u16],
+    ) -> Result<bool> {
+        for group in self.character_groups(start, end)? {
+            let sprms = strict_sprms(group)?;
+            if let Some(wall) = sprms.iter().rfind(|s| s.opcode == SPRM_C_WALL)
+                && wall.operand_byte() == Some(1)
+                && sprms
+                    .iter()
+                    .take_while(|s| s.offset < wall.offset)
+                    .any(|s| opcodes.contains(&s.opcode))
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Returns a uniform direct bold override, or `None` when the selected
     /// runs disagree or use a non-literal toggle value.
     pub(crate) fn uniform_bold_override(

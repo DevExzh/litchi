@@ -332,7 +332,8 @@ pub(super) fn restore_before_wall(
     let sprms = strict_sprms(grp)?;
     if let Some(marker) = sprms
         .iter()
-        .rfind(|sprm| sprm.opcode == wall && sprm.operand_byte() == Some(1))
+        .rfind(|sprm| sprm.opcode == wall)
+        .filter(|sprm| sprm.operand_byte() == Some(1))
     {
         Ok(grp[..marker.offset].to_vec())
     } else {

@@ -1,7 +1,7 @@
 use super::super::prelude::*;
 
 impl Document {
-    /// Whether a global character range intersects the cached result of a
+    /// Whether a global character range intersects a regenerable result of a
     /// main-story field. Word may regenerate its appearance from field controls.
     #[must_use]
     pub fn intersects_main_field_result(&self, range: crate::CpRange) -> bool {

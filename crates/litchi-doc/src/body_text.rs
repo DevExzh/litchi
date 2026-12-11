@@ -2697,6 +2697,14 @@ impl Edit {
         if text_revision_intersects(&self.editor, span.start_cp, span.end_cp)? {
             return Err(Error::Refused(Refusal::TrackedText));
         }
+        if fragment.is_empty()
+            && self
+                .editor
+                .saved_character_override(span.start_cp, span.end_cp, property.opcodes())
+                .map_err(Error::Invalid)?
+        {
+            return Err(Error::Refused(Refusal::FormattingDependency));
+        }
         let before = self
             .editor
             .uniform_character_sprms(span.start_cp, span.end_cp, property.opcodes())
@@ -5823,10 +5831,13 @@ pub(crate) fn field_result_overlaps(text: &str, start: u32, end: u32) -> bool {
             '\x13' => frames.push((byte + 1, false)),
             '\x14' => match frames.last_mut() {
                 Some((instruction, active)) if !*active => {
-                    let hyperlink = text[*instruction..byte]
-                        .split_whitespace()
-                        .next()
-                        .is_some_and(|name| name.eq_ignore_ascii_case("HYPERLINK"));
+                    let code = &text[*instruction..byte];
+                    let hyperlink = !code.contains(['\x13', '\x14', '\x15'])
+                        && !code.contains("\\*")
+                        && code
+                            .split_whitespace()
+                            .next()
+                            .is_some_and(|name| name.eq_ignore_ascii_case("HYPERLINK"));
                     if !hyperlink {
                         *active = true;
                         regenerated += 1;
@@ -5852,6 +5863,15 @@ pub(crate) fn field_result_overlaps(text: &str, start: u32, end: u32) -> bool {
 
 fn resolve_character_target(editor: &RevisionEditor, target: TextTarget) -> Result<SourceSpan> {
     let span = resolve_target(editor, target)?;
+    if span.start_cp == span.end_cp {
+        return Err(Error::Refused(Refusal::EmptyParagraph));
+    }
+    if editor
+        .has_unrecoverable_character_revision(span.start_cp, span.end_cp)
+        .map_err(Error::Invalid)?
+    {
+        return Err(Error::Refused(Refusal::TrackedText));
+    }
     let (origin, text) = editor
         .story_text(target_story(target).index())
         .map_err(Error::Invalid)?;

@@ -46,6 +46,9 @@ enum Format {
 impl Format {
     /// Whether `run` already reads as this value.
     fn holds(&self, run: &litchi_doc::Run, font: Option<&str>) -> bool {
+        if run.properties().requires_ordered_format_check {
+            return false;
+        }
         match self {
             Self::Bold(value) => run.bold().unwrap_or(false) == *value,
             Self::Italic(value) => run.italic().unwrap_or(false) == *value,
@@ -394,6 +397,9 @@ fn run_formatting(key: &str, value: &PropValue<'_>) -> Result<Option<RunValue>> 
 
 fn holds_run_value(run: &litchi_doc::Run, value: RunValue) -> bool {
     let p = run.properties();
+    if p.requires_ordered_format_check {
+        return false;
+    }
     match value {
         RunValue::Underline(v) => p.underline == v,
         RunValue::Highlight(v) => p.highlight.unwrap_or(HighlightColor::None) == v,

@@ -547,11 +547,23 @@ impl Edit {
             return Err(Error::Refused(Refusal::TrackedText));
         }
         let grpprl = self.editor.paragraph_grpprl(mark).map_err(Error::Invalid)?;
-        if papx_body_sprms(grpprl.get(2..).unwrap_or_default())?
-            .iter()
-            .any(|sprm| PARAGRAPH_REVISIONS.contains(&sprm.opcode))
-        {
+        let properties = papx_body_sprms(grpprl.get(2..).unwrap_or_default())?;
+        if properties.iter().any(|s| {
+            PARAGRAPH_REVISIONS.contains(&s.opcode)
+                || (s.opcode == crate::sprm_operations::SPRM_P_WALL && s.operand_byte() != Some(0))
+        }) {
             return Err(Error::Refused(Refusal::TrackedText));
+        }
+        if properties.iter().any(|s| {
+            matches!(
+                s.opcode,
+                crate::sprm_operations::SPRM_P_HUGE_PAPX
+                    | 0x6645
+                    | crate::sprm_operations::SPRM_P_TABLE_PROPS
+                    | 0x6462
+            )
+        }) {
+            return Err(Error::Refused(Refusal::FormattingDependency));
         }
         Ok(grpprl)
     }
@@ -575,6 +587,16 @@ impl Edit {
         }
         let (start, mark, grpprl) = self.untracked_paragraph(position)?;
         let before = papx_style(&grpprl)?;
+        if papx_body_sprms(&grpprl[2..])?.iter().any(|s| {
+            matches!(
+                s.opcode,
+                crate::sprm_operations::SPRM_P_ISTD
+                    | crate::sprm_operations::SPRM_P_ISTD_PERMUTE
+                    | crate::sprm_operations::SPRM_P_ISTD_LIST_PERMUTE
+            )
+        }) {
+            return Err(Error::Refused(Refusal::FormattingDependency));
+        }
         if before == istd {
             return Ok(());
         }
@@ -1108,6 +1130,16 @@ impl Edit {
 }
 
 fn encoded_section_values(before: &[u8], values: &[SectionValue]) -> Result<Option<Vec<u8>>> {
+    let stored =
+        crate::sprm::Grpprl::parse(before).map_err(|_framing| invalid("malformed SEPX"))?;
+    // Section revision history, including the individual column geometry,
+    // has to be accepted or rejected before editing its current settings.
+    if stored.iter().any(|s| {
+        (s.opcode == 0x3239 && s.operand_byte() != Some(0))
+            || (s.opcode == 0xd243 && s.operand_bytes().first() != Some(&0))
+    }) {
+        return Err(Error::Refused(Refusal::TrackedText));
+    }
     let mut encoded = Vec::with_capacity(values.len());
     let mut replace_start = false;
     for &value in values {
@@ -1133,8 +1165,6 @@ fn encoded_section_values(before: &[u8], values: &[SectionValue]) -> Result<Opti
     }
     // Omitted flags and the page-number format all have a zero default.
     // Keep the original representation when assigning that default.
-    let stored =
-        crate::sprm::Grpprl::parse(before).map_err(|_framing| invalid("malformed SEPX"))?;
     encoded.retain(|(op, operand)| {
         !matches!(
             *op,
@@ -1144,6 +1174,7 @@ fn encoded_section_values(before: &[u8], values: &[SectionValue]) -> Result<Opti
     });
     let requested_columns = encoded
         .iter()
+        .rev()
         .find(|(opcode, _)| *opcode == SPRM_S_C_COLUMNS)
         .and_then(|(_, operand)| {
             (operand.len() == 2)
@@ -1176,14 +1207,24 @@ fn encoded_section_values(before: &[u8], values: &[SectionValue]) -> Result<Opti
         opcodes.push(SPRM_S_F_EVENLY_SPACED);
         encoded.push((SPRM_S_F_EVENLY_SPACED, vec![1]));
     }
+    if !replace_start
+        && !columns_changed
+        && encoded.iter().all(|(opcode, operand)| {
+            stored
+                .iter()
+                .filter(|s| s.opcode == *opcode)
+                .last()
+                .is_some_and(|s| s.operand_bytes() == operand.as_slice())
+        })
+    {
+        return Ok(None);
+    }
     let mut after = grpprl_without(before, &opcodes)?;
     for (opcode, operand) in &encoded {
         after.extend_from_slice(&opcode.to_le_bytes());
         after.extend_from_slice(operand);
     }
-    // Equal properties with the same encoding are an exact no-op, even
-    // when the stored order differs.
-    if same_sprms(before, &after)? {
+    if before == after {
         return Ok(None);
     }
     Ok(Some(after))
@@ -1217,24 +1258,11 @@ fn section_column_count(grpprl: &[u8]) -> Result<Option<u16>> {
     let count = crate::sprm::parse_sprms(grpprl)
         .map_err(|_error| invalid("malformed grpprl"))?
         .into_iter()
+        .rev()
         .find(|sprm| sprm.opcode == SPRM_S_C_COLUMNS)
         .and_then(|sprm| sprm.operand_word())
         .map(|count_minus_one| count_minus_one.saturating_add(1));
     Ok(count)
-}
-
-/// Whether two grpprls hold the same SPRMs, in any order.
-fn same_sprms(left: &[u8], right: &[u8]) -> Result<bool> {
-    let collect = |grpprl: &[u8]| -> Result<Vec<Vec<u8>>> {
-        let mut sprms = crate::sprm::parse_sprms(grpprl)
-            .map_err(|_error| invalid("malformed grpprl"))?
-            .into_iter()
-            .map(|sprm| grpprl[sprm.offset..sprm.offset + sprm.size].to_vec())
-            .collect::<Vec<_>>();
-        sprms.sort();
-        Ok(sprms)
-    };
-    Ok(collect(left)? == collect(right)?)
 }
 
 /// The span of one part of the main-story field beginning at `start_cp`.
@@ -1306,4 +1334,20 @@ pub(super) fn field_span(
         cp = cp.checked_add(width).ok_or_else(cp_overflow)?;
     }
     Err(Error::Refused(Refusal::FieldNotFound))
+}
+
+#[cfg(test)]
+mod section_order_tests {
+    use super::*;
+
+    #[test]
+    fn section_edits_refuse_saved_history_and_use_the_last_column_count() {
+        let mut properties = vec![0x0b, 0x50, 1, 0, 0x0b, 0x50, 2, 0];
+        assert!(matches!(section_column_count(&properties), Ok(Some(3))));
+        properties.extend_from_slice(&[0x39, 0x32, 1]);
+        assert!(matches!(
+            encoded_section_values(&properties, &[SectionValue::Columns(1)]),
+            Err(Error::Refused(Refusal::TrackedText))
+        ));
+    }
 }

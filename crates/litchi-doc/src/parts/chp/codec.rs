@@ -297,10 +297,12 @@ impl CharacterProperties {
             },
             // Operation 0x31: sprmCIstdPermute - Style permutation
             0x31 => {
+                chp.requires_ordered_format_check = true;
                 // Style permutation for fast saves
             },
             // Operation 0x32: sprmCDefault - Reset to default
             0x32 => {
+                chp.requires_ordered_format_check = true;
                 // Reset formatting to defaults
                 chp.is_bold = Some(false);
                 chp.is_italic = Some(false);
@@ -318,6 +320,7 @@ impl CharacterProperties {
                 // Reset to plain - preserve fSpec
                 let preserve_spec = chp.is_spec;
                 *chp = Self::default();
+                chp.requires_ordered_format_check = true;
                 chp.is_spec = preserve_spec;
             },
             // Operation 0x34: sprmCKcd - Keyboard code
@@ -408,6 +411,7 @@ impl CharacterProperties {
             },
             // Operation 0x40: sprmCDxaSpace - Character spacing
             0x40 => {
+                chp.requires_ordered_format_check = true;
                 if let Some(val) = sprm.operand_i16() {
                     chp.char_spacing = Some(val);
                 }
@@ -451,6 +455,7 @@ impl CharacterProperties {
             },
             // Operation 0x44: sprmCHpsInc - Font size increment
             0x44 => {
+                chp.requires_ordered_format_check = true;
                 if let Some(inc) = sprm.operand_byte() {
                     let current = chp.font_size.unwrap_or(24);
                     chp.font_size = Some((i32::from(current) + i32::from(inc) * 2).max(2) as u16);
@@ -465,10 +470,12 @@ impl CharacterProperties {
             },
             // Operation 0x46: sprmCHpsPosAdj - Position adjustment
             0x46 => {
+                chp.requires_ordered_format_check = true;
                 // Position adjustment
             },
             // Operation 0x47: sprmCMajority - Majority formatting
             0x47 => {
+                chp.requires_ordered_format_check = true;
                 // Complex majority formatting - not commonly used
             },
             // Operation 0x48: sprmCIss - Superscript/subscript
@@ -484,12 +491,14 @@ impl CharacterProperties {
             },
             // Operation 0x49: sprmCHpsNew50 - Font size (Word 6.0)
             0x49 => {
+                chp.requires_ordered_format_check = true;
                 if let Some(hps) = sprm.operand_word() {
                     chp.font_size = Some(hps);
                 }
             },
             // Operation 0x4A: sprmCHpsInc1 - Font size increment
             0x4A => {
+                chp.requires_ordered_format_check = true;
                 if let Some(inc) = sprm.operand_i16() {
                     let current = chp.font_size.unwrap_or(24);
                     chp.font_size = Some((i32::from(current) + i32::from(inc)).max(8) as u16);
@@ -503,10 +512,12 @@ impl CharacterProperties {
             },
             // Operation 0x4C: sprmCMajority50 - Majority formatting (Word 6.0)
             0x4C => {
+                chp.requires_ordered_format_check = true;
                 // Complex majority formatting
             },
             // Operation 0x4D: sprmCHpsMul - Font size multiplier
             0x4D => {
+                chp.requires_ordered_format_check = true;
                 if let Some(multiplier) = sprm.operand_word() {
                     let percentage = f32::from(multiplier) / 100.0;
                     let current = chp.font_size.unwrap_or(24);

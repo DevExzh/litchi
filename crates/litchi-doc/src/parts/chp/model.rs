@@ -114,6 +114,9 @@ pub struct CharacterProperties {
     /// The effective complex-script language came from the legacy 0x4A5F
     /// spelling. Word requires sprmCLidBi (0x485F) for a written override.
     pub legacy_complex_script_language: bool,
+    /// A reset, style permutation, majority or relative size modifier makes
+    /// the stored order significant when deciding whether an edit is a no-op.
+    pub requires_ordered_format_check: bool,
     /// Complex-script indexed text color.
     pub color_index_bidi: Option<u16>,
     /// Complex-script font size in half-points.
