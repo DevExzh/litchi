@@ -141,7 +141,7 @@ impl Sheet<'_> {
             .base
             .sheet(self.position)?
             .ok_or_else(|| invalid("worksheet edit target disappeared"))?;
-        Ok(sheet.store()?.entry(address).map(|stored| {
+        Ok(sheet.store_for_cell(address)?.entry(address).map(|stored| {
             (
                 stored.cell.clone(),
                 stored.inline_rich,

@@ -3,6 +3,7 @@
 mod conflicts;
 mod guard;
 mod order;
+mod scalar;
 mod snapshot;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, btree_map::Entry};
@@ -3287,9 +3288,8 @@ impl Edit {
                 .base
                 .sheet(position)?
                 .ok_or_else(|| invalid("worksheet effect target disappeared"))?;
-            let store = source.store()?;
             for address in addresses {
-                let stored = store.entry(address);
+                let stored = source.store_for_cell(address)?.entry(address);
                 let source_cell = stored.map(|value| &value.cell);
                 let source_style = stored.and_then(|value| value.style);
                 let source_format = source_style
@@ -4029,6 +4029,7 @@ impl Edit {
             Vec::new();
         let mut relationship_changes = Vec::new();
         let mut validated_worksheet_stores = Vec::new();
+        let mut indexed_worksheets = Vec::new();
         let mut needs_recalculation = false;
         let mut drawing_graph = Vec::new();
         let mut svg_parts = Vec::new();
@@ -4297,6 +4298,15 @@ impl Edit {
                 base.inner.sheets.get(position).cloned().ok_or_else(|| {
                     invalid(format!("edited sheet position {position} disappeared"))
                 })?;
+            if drawing.is_none() && requested.len() == 1 && requested.cells.len() == 1
+                && let Some(edit) = scalar::replace(&base, &data, &requested.cells)?
+            {
+                needs_recalculation |= edit.recalculate;
+                indexed_worksheets.push((edit.part.uri.clone(), Arc::clone(&edit.part.after), edit.index));
+                changes.push(edit.change);
+                parts.push(edit.part);
+                continue;
+            }
             let SheetActions {
                 rename: _,
                 visibility: _,
@@ -5845,6 +5855,13 @@ impl Edit {
             codec::validate_web_integrity(&workbook)?;
         }
         workbook.adopt_validated_worksheet_stores(&base, validated_worksheet_stores)?;
+        for (uri, bytes, index) in indexed_worksheets {
+            if let Some(sheet) = workbook.inner.sheets.iter().find(|sheet| sheet.part_uri == uri)
+                && Arc::ptr_eq(&bytes, &workbook.inner.package.get_part(&uri)?.blob_arc())
+            {
+                let _ = sheet.scalar_rows.set(Some(index));
+            }
+        }
         let svg_read_guards = if has_svg_lifecycle {
             svg_plan::read_guards(&base, &workbook, &svg_intents)?
         } else {

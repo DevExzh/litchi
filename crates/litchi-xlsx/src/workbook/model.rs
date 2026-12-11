@@ -111,6 +111,9 @@ pub(super) struct SheetData {
     pub(super) visibility: Visibility,
     pub(super) part_uri: PackURI,
     pub(super) cells: OnceLock<Store>,
+    pub(super) scalar_rows: OnceLock<Option<raw::worksheet::scalar::RowIndex>>,
+    // A direct read of one independently validated row need not warm the whole grid.
+    scalar_row: OnceLock<(litchi_sheet::Row, Store)>,
     pub(super) web_bindings: OnceCell<crate::web::Bindings>,
     /// Exact-source page-break projection identity and bounded cache handle.
     pub(super) page_breaks: Arc<PageBreakProjection>,
@@ -687,6 +690,8 @@ impl Workbook {
                     visibility: codec::visibility(sheet.visibility),
                     part_uri,
                     cells: OnceLock::new(),
+                    scalar_rows: OnceLock::new(),
+                    scalar_row: OnceLock::new(),
                     web_bindings: OnceCell::new(),
                     page_breaks,
                     native_id: sheet.sheet_id,
@@ -1638,7 +1643,7 @@ impl Worksheet {
     /// cells for large merged ranges.
     pub fn cell<'a>(&self, at: impl Into<At<'a>>) -> Result<crate::cell::View<'_>> {
         let address = at.into().resolve()?;
-        Ok(self.store()?.view(address))
+        Ok(self.store_for_cell(address)?.view(address))
     }
 
     /// Exact local style state for a stored cell.
@@ -1958,6 +1963,27 @@ impl Worksheet {
             return Ok(&crate::leniency::CLEAN);
         }
         Ok(self.store()?.tolerance_report())
+    }
+
+    pub(super) fn store_for_cell(&self, address: litchi_sheet::Cell) -> Result<&Store> {
+        if let Some(store) = self.data.cells.get() {
+            return Ok(store);
+        }
+        if let Some(Some(index)) = self.data.scalar_rows.get() {
+            if self.data.scalar_row.get().is_none()
+                && let Some(range) = index.range(address.row())
+            {
+                let part = self.owner.package.get_part(&self.data.part_uri)?;
+                let document = raw::worksheet::scalar::RowIndex::row_document(&part.blob()[range]);
+                if let Some(store) = raw::worksheet::scalar::parse(&document) {
+                    let _ = self.data.scalar_row.set((address.row(), store));
+                }
+            }
+            if let Some((row, store)) = self.data.scalar_row.get() && *row == address.row() {
+                return Ok(store);
+            }
+        }
+        self.store()
     }
 
     pub(super) fn store(&self) -> Result<&Store> {

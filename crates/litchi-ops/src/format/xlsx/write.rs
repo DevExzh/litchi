@@ -429,7 +429,14 @@ impl Xlsx {
         };
         // Promote/admit the native owner before resolving cell state and
         // cloning rich/style payloads in `PreparedCells`.
-        let cells = PreparedCells::new(self, &target, &props, limits)?;
+        // A direct scalar write already requires an admitted native workbook.
+        // Resolve against its validated grid, as the transaction coalescer
+        // does, so lookup and staging share a single worksheet parse.
+        let promoted = matches!(self.0.owner, super::XlsxOwner::Source(_))
+            && self.signature() == super::Signature::Unsigned
+            && target.path().is_some_and(|path| path.path().steps().last().is_some_and(|step| step.cell_ref().is_some()));
+        let resolved = promoted.then(|| self.adopt_workbook(source.clone()));
+        let cells = PreparedCells::new(resolved.as_ref().unwrap_or(self), &target, &props, limits)?;
         let mut edit = edit_with_snapshot_limit(&source, limits.max_snapshot_bytes())?;
         cells.apply(&mut edit)?;
         let native = edit.commit().map_err(native_error)?;
