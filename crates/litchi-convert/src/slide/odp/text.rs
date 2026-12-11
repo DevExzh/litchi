@@ -508,16 +508,13 @@ fn props(mut p: RunProps, styles: &Styles<'_>, family: &str, name: &str) -> RunP
 
 fn paragraph_props(styles: &Styles<'_>, family: &str, name: &str) -> ParaProps {
     let prop = |ns, key| styles.property(family, name, "paragraph-properties", ns, key);
-    let mut result = ParaProps::default();
-    result.align = prop(FONS, "text-align").and_then(|v| match v {
+    let align = prop(FONS, "text-align").and_then(|v| match v {
         "left" | "start" => Some(Align::Left),
         "right" | "end" => Some(Align::Right),
         "center" => Some(Align::Center),
         "justify" => Some(Align::Justify),
         _ => None,
     });
-    result.margin_left = length(prop(FONS, "margin-left"));
-    result.indent = length(prop(FONS, "text-indent"));
     let space = |s: Option<&str>| {
         let v = s?;
         if let Some(p) = v.strip_suffix('%') {
@@ -526,12 +523,16 @@ fn paragraph_props(styles: &Styles<'_>, family: &str, name: &str) -> ParaProps {
             Some(Spacing::Points((length(Some(v))? as f64 / 127.) as u32))
         }
     };
-    result.line_spacing = space(prop(FONS, "line-height"));
-    result.space_before = space(prop(FONS, "margin-top"));
-    result.space_after = space(prop(FONS, "margin-bottom"));
-    result.right_to_left = prop(STYLENS, "writing-mode").map(|s| s == "rl-tb");
-
-    result
+    ParaProps {
+        align,
+        margin_left: length(prop(FONS, "margin-left")),
+        indent: length(prop(FONS, "text-indent")),
+        line_spacing: space(prop(FONS, "line-height")),
+        space_before: space(prop(FONS, "margin-top")),
+        space_after: space(prop(FONS, "margin-bottom")),
+        right_to_left: prop(STYLENS, "writing-mode").map(|s| s == "rl-tb"),
+        ..Default::default()
+    }
 }
 
 fn apply_level(para: &mut ParaProps, level: Option<Node<'_, '_>>, styles: &Styles<'_>) {

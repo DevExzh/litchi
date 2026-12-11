@@ -156,11 +156,10 @@ impl<'input> Document<'input> {
                 {
                     continue;
                 }
-                if !(consumed(i + ATTRIBUTES)
+                let mapped = consumed(i + ATTRIBUTES)
                     && super::consumption_values::mapped(n, a)
-                    && styles.is_none_or(|s| s.resolves(n, a)))
-                    && !irrelevant(n, a, part)
-                {
+                    && styles.is_none_or(|s| s.resolves(n, a));
+                if !(mapped || irrelevant(n, a, part)) {
                     miss(Some((a.namespace(), a.name())))?;
                 }
             }
