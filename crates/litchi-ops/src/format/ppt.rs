@@ -964,7 +964,7 @@ impl Ppt {
         };
         let package = match Package::from_ole_file_or_password_required(
             ole,
-            native_options(options, password),
+            native.defer_pictures(options.retain_source),
         )? {
             Ok(package) => package,
             Err(ole) => return Ok(LegacyOpen::PasswordRequired(Box::new(ole))),

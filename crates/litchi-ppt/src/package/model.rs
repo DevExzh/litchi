@@ -520,6 +520,7 @@ mod limit_tests {
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct OpenOptions<'a> {
+    pub(crate) defer_pictures: bool,
     /// Checked physical source limits.
     pub(crate) source_limits: SourceLimits,
     /// Whether the caller selected the source profile explicitly.
@@ -547,6 +548,7 @@ impl<'a> OpenOptions<'a> {
     #[must_use]
     pub fn new() -> Self {
         Self {
+            defer_pictures: false,
             source_limits: SourceLimits::DEFAULT,
             source_limits_explicit: false,
             #[cfg(feature = "vba-inspection")]
@@ -556,6 +558,16 @@ impl<'a> OpenOptions<'a> {
             password: None,
             leniency: crate::leniency::Leniency::Strict,
         }
+    }
+
+    /// Read the plain Pictures stream of an owned in-memory package on its
+    /// first image query. Its size and chain are checked at open. A
+    /// presentation using this option retains the sealed input bytes.
+    /// Raw readers and encrypted pictures are read eagerly.
+    #[must_use]
+    pub const fn defer_pictures(mut self, defer: bool) -> Self {
+        self.defer_pictures = defer;
+        self
     }
 
     /// Select checked physical source limits.

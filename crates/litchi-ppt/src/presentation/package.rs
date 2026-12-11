@@ -50,6 +50,29 @@ const CURRENT_USER_PATHS: [&[&[&str]]; 2] = [
 /// Per `DOCUMENT_PATHS` entry, the Pictures candidates.
 const PICTURES_PATHS: [&[&[&str]]; 2] = [&[&["PP97_DUALSTORAGE", "Pictures"]], &[&["Pictures"]]];
 
+/// Projection parsed before its owned CFB is sealed. The retained image
+/// descriptor can use that same CFB index once ownership has transferred.
+pub(crate) struct ParsedOlePresentation {
+    data: PresentationData,
+    deferred_pictures: Option<(&'static [&'static str], usize)>,
+}
+
+impl ParsedOlePresentation {
+    pub(crate) fn seal(mut self, shared: &Arc<SharedOleFile>) -> Presentation {
+        if let Some((path, length)) = self.deferred_pictures {
+            self.data.pictures_source = Some(LazyPictures::new(
+                Arc::clone(shared),
+                path,
+                length,
+                self.data.source_limits,
+                #[cfg(feature = "encryption")]
+                None,
+            ));
+        }
+        Presentation::from_data(self.data)
+    }
+}
+
 impl Presentation {
     /// Create a new Presentation from an OLE file with password-to-open options.
     pub(crate) fn from_ole_with_options<R: Read + Seek>(
@@ -57,6 +80,28 @@ impl Presentation {
         options: OpenOptions<'_>,
         source_limits: crate::SourceLimits,
     ) -> Result<Self> {
+        let parsed = Self::read_ole(ole, options, source_limits, false)?;
+        Ok(Self::from_data(parsed.data))
+    }
+
+    pub(crate) fn read_owned_ole(
+        ole: &mut OleFile<std::io::Cursor<Vec<u8>>>,
+        options: OpenOptions<'_>,
+    ) -> Result<ParsedOlePresentation> {
+        Self::read_ole(
+            ole,
+            options,
+            options.source_limits_value(),
+            options.defer_pictures,
+        )
+    }
+
+    fn read_ole<R: Read + Seek>(
+        ole: &mut OleFile<R>,
+        options: OpenOptions<'_>,
+        source_limits: crate::SourceLimits,
+        defer_pictures: bool,
+    ) -> Result<ParsedOlePresentation> {
         // Resolve and charge every declared stream before materializing any
         // payload. This covers metadata and opaque streams that are reachable
         // through the package's raw-property APIs as well as native streams.
@@ -217,19 +262,28 @@ impl Presentation {
             &mut tolerance,
         )?;
 
-        // Try to read Pictures stream for image extraction
-        let pictures_data = if let Some((index, _)) = pictures {
-            #[cfg(feature = "encryption")]
-            {
-                let mut stream = ole.open_stream(PICTURES_PATHS[document.0][index])?;
-                if let Some(encryption) = &encrypted {
+        #[cfg(feature = "encryption")]
+        let defer_pictures = defer_pictures && encrypted.is_none();
+        let mut deferred_pictures = None;
+        let pictures_data = if let Some((index, length)) = pictures {
+            let path = PICTURES_PATHS[document.0][index];
+            if defer_pictures {
+                // The CFB owner checked the allocation chains during open.
+                // Preserve the eager refusal for a damaged Pictures chain.
+                ole.check_stream_readable(path)?;
+                deferred_pictures = Some((path, length));
+                None
+            } else {
+                let stream = ole.open_stream(path)?;
+                #[cfg(feature = "encryption")]
+                let stream = if let Some(encryption) = &encrypted {
+                    let mut stream = stream;
                     decrypt_pictures(&mut stream, &encryption.crypto, source_limits)?;
-                }
+                    stream
+                } else {
+                    stream
+                };
                 Some(stream)
-            }
-            #[cfg(not(feature = "encryption"))]
-            {
-                Some(ole.open_stream(PICTURES_PATHS[document.0][index])?)
             }
         } else {
             None
@@ -240,23 +294,26 @@ impl Presentation {
 
         #[cfg(feature = "encryption")]
         let encryption_profile = encrypted.as_ref().map(|value| value.profile);
-        Ok(Self::from_data(PresentationData {
-            powerpoint_document,
-            parser,
-            persist_mapping,
-            slide_directory,
-            pictures_data,
-            pictures_source: None,
-            source_limits,
-            #[cfg(feature = "vba-inspection")]
-            vba_project_limits: options.vba_project_limits_value(),
-            tolerance,
-            source: None,
-            #[cfg(feature = "encryption")]
-            encryption: encryption_profile,
-            shape_memo: crate::slide::ShapeMemo::default(),
-            equation_memo: crate::equation::Memo::default(),
-        }))
+        Ok(ParsedOlePresentation {
+            deferred_pictures,
+            data: PresentationData {
+                powerpoint_document,
+                parser,
+                persist_mapping,
+                slide_directory,
+                pictures_data,
+                pictures_source: None,
+                source_limits,
+                #[cfg(feature = "vba-inspection")]
+                vba_project_limits: options.vba_project_limits_value(),
+                tolerance,
+                source: None,
+                #[cfg(feature = "encryption")]
+                encryption: encryption_profile,
+                shape_memo: crate::slide::ShapeMemo::default(),
+                equation_memo: crate::equation::Memo::default(),
+            },
+        })
     }
 
     /// Build a presentation from one validated positional CFB index.

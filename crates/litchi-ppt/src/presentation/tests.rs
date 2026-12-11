@@ -15,6 +15,35 @@ fn record_bytes(version: u16, instance: u16, record_type: RecordType, data: &[u8
     bytes
 }
 
+#[test]
+fn deferred_owned_pictures_outlive_the_package_and_match_the_eager_stream() {
+    let bytes = include_bytes!("../../../../test-data/ole/ppt/ppt_with_png.ppt");
+    let eager = crate::Package::from_bytes(bytes)
+        .unwrap()
+        .presentation()
+        .unwrap();
+    let lazy = crate::Package::from_bytes_with_options(
+        bytes,
+        crate::OpenOptions::new().defer_pictures(true),
+    )
+    .unwrap()
+    .presentation()
+    .unwrap();
+    assert!(eager.inner.pictures_data.is_some());
+    assert!(lazy.inner.pictures_data.is_none());
+    assert!(lazy.has_pictures());
+    assert_eq!(lazy.text().unwrap(), eager.text().unwrap());
+    let expected = eager.images().unwrap();
+    let first = lazy.images().unwrap();
+    let again = lazy.images().unwrap();
+    assert!(!expected.is_empty());
+    assert_eq!(first.len(), expected.len());
+    for ((first, again), expected) in first.iter().zip(again.iter()).zip(expected.iter()) {
+        assert_eq!(first.data().unwrap(), expected.data().unwrap());
+        assert!(std::ptr::eq(first.data().unwrap(), again.data().unwrap()));
+    }
+}
+
 #[cfg(feature = "vba-inspection")]
 fn presentation_with_vba_storage() -> Presentation {
     let mut atom_data = Vec::new();

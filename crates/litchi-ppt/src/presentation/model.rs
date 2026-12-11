@@ -44,7 +44,7 @@ pub(super) struct LazyPictures {
     limits: SourceLimits,
     #[cfg(feature = "encryption")]
     crypto: Option<litchi_crypto::rc4::Context>,
-    cache: OnceLock<Arc<[u8]>>,
+    cache: OnceLock<Vec<u8>>,
 }
 
 impl LazyPictures {
@@ -105,11 +105,11 @@ impl LazyPictures {
             // Check again after the potentially expensive decode/decrypt and
             // before publishing the cache entry.
             self.shared.source_version()?;
-            let _ = self.cache.set(data.into());
+            let _ = self.cache.set(data);
         }
         self.cache
             .get()
-            .map(Arc::as_ref)
+            .map(Vec::as_slice)
             .ok_or_else(|| Error::Corrupted("Pictures cache was not published".to_string()))
     }
 }
