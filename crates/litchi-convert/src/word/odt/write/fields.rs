@@ -211,7 +211,9 @@ fn wrapper(code: &str, w: &mut Writer<'_, '_, '_>, loc: Location) -> Result<Opti
         "NUMPAGES" => "text:page-count",
         "DATE" => "text:date",
         "TIME" => "text:time",
-        "AUTHOR" => "text:author-name",
+        "USERNAME" => "text:author-name",
+        "AUTHOR" => "text:initial-creator",
+        "LASTSAVEDBY" => "text:creator",
         "TITLE" => "text:title",
         "TOC" => return Ok(None),
         "HYPERLINK" => {

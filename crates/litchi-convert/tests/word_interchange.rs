@@ -907,3 +907,23 @@ fn flat_custom_properties_and_rtf_revision_have_fidelity_accounting() {
         Some(17)
     );
 }
+
+#[test]
+fn odt_author_fields_distinguish_current_user_from_creator() {
+    let xml = format!(
+        "{PREFIX}<o:body><o:text><t:p><t:author-name>Taylor</t:author-name><t:initial-creator>Ada</t:initial-creator><t:creator>Kim</t:creator></t:p></o:text></o:body></o:document>"
+    );
+    let doc = reopen(&convert_as(xml.as_bytes(), F::Docx));
+    let Block::Paragraph(p) = &doc.body[0] else {
+        panic!()
+    };
+    let instructions: Vec<_> = p
+        .inlines
+        .iter()
+        .filter_map(|i| match i {
+            Inline::FieldCode { code, .. } => Some(code.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(instructions, ["USERNAME", "AUTHOR", "LASTSAVEDBY"]);
+}
