@@ -135,7 +135,9 @@ class GateRunnerTests(unittest.TestCase):
             checkers = Path(os.environ["GATE_PY_VENV"]) / "bin/python"
             subprocess.run([checkers, "-m", "venv", "--without-pip", tools], check=True)
             tools_site = site_packages(tools / "bin/python")
-            (tools_site / "checkers.pth").write_text(f"{site_packages(checkers)}\n")
+            (tools_site / "checkers.pth").write_bytes(subprocess.check_output(
+                [checkers, "-I", "-c", "import sys; print(*sys.path, sep='\\n')"]
+            ))
             with zipfile.ZipFile(write_wheel(root, typed=True)) as archive:
                 archive.extractall(tools_site)
 
