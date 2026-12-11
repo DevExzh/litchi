@@ -332,13 +332,13 @@ impl PackURI {
         let filename = self.filename();
         let base_uri = self.base_uri();
 
-        let rels_filename = format!("{filename}.rels");
-        let rels_uri_str = if base_uri == "/" {
-            format!("/_rels/{rels_filename}")
-        } else {
-            format!("{base_uri}/_rels/{rels_filename}")
-        };
-
+        let directory = if base_uri == "/" { "" } else { base_uri };
+        let mut rels_uri_str =
+            String::with_capacity(directory.len() + filename.len() + "/_rels/.rels".len());
+        rels_uri_str.push_str(directory);
+        rels_uri_str.push_str("/_rels/");
+        rels_uri_str.push_str(filename);
+        rels_uri_str.push_str(".rels");
         Self::new(rels_uri_str)
     }
 
