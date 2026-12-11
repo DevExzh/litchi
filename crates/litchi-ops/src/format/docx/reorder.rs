@@ -94,12 +94,23 @@ impl Run {
                         destination + usize::from(position.get() <= destination),
                     )))
                 };
+                let before = match &self.edit {
+                    WorkEdit::Eager(edit) => edit.projected()?,
+                    WorkEdit::Source(edit) => edit.projected()?,
+                };
                 let moved = match &mut self.edit {
                     WorkEdit::Eager(edit) => edit.move_paragraph(position, anchor),
                     WorkEdit::Source(edit) => edit.move_paragraph(position, anchor),
                 };
                 match moved {
-                    Ok(moved) => moved != position,
+                    Ok(moved) if moved == position => false,
+                    Ok(_) => {
+                        let after = match &self.edit {
+                            WorkEdit::Eager(edit) => edit.projected()?,
+                            WorkEdit::Source(edit) => edit.projected()?,
+                        };
+                        before.xml_bytes() != after.xml_bytes()
+                    },
                     Err(litchi_docx::document::Error::Limit {
                         kind: litchi_docx::document::LimitKind::ReplacementTextBytes,
                         ..

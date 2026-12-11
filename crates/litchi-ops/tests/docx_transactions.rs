@@ -8,6 +8,14 @@ use std::io::{Cursor, Write as _};
 const XML: &str = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>FIRST_PRIVATE</w:t></w:r><w:r><w:t>tail</w:t></w:r></w:p><!--between--><w:p><w:r><w:t>second</w:t></w:r></w:p><w:sectPr/></w:body></w:document>"#;
 
 fn bytes() -> Vec<u8> {
+    bytes_with_document(XML)
+}
+
+fn bytes_with_document(xml: &str) -> Vec<u8> {
+    document_package(xml, false)
+}
+
+fn document_package(xml: &str, protected: bool) -> Vec<u8> {
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let options =
         zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
@@ -20,11 +28,32 @@ fn bytes() -> Vec<u8> {
             "_rels/.rels",
             r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="main" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#,
         ),
-        ("word/document.xml", XML),
+        ("word/document.xml", xml),
         ("opaque.xml", "<opaque>UNTOUCHED_PRIVATE</opaque>"),
     ] {
+        if name == "[Content_Types].xml" && protected {
+            writer.start_file(name, options).unwrap();
+            let types = text.replace("</Types>", r#"<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/></Types>"#);
+            writer.write_all(types.as_bytes()).unwrap();
+            continue;
+        }
         writer.start_file(name, options).unwrap();
         writer.write_all(text.as_bytes()).unwrap();
+    }
+    if protected {
+        for (name, text) in [
+            (
+                "word/settings.xml",
+                r#"<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:documentProtection w:edit="readOnly" w:enforcement="1"/></w:settings>"#,
+            ),
+            (
+                "word/_rels/document.xml.rels",
+                r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="settings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/></Relationships>"#,
+            ),
+        ] {
+            writer.start_file(name, options).unwrap();
+            writer.write_all(text.as_bytes()).unwrap();
+        }
     }
     writer.finish().unwrap().into_inner()
 }
@@ -1171,5 +1200,42 @@ fn ordinal_moves_and_removals_resolve_against_each_staged_paragraph() {
             .unwrap_err();
         assert_eq!(error.item(), Some(1));
         assert_eq!(error.code(), Code::PathNotFound);
+    }
+}
+
+#[test]
+fn moving_identical_adjacent_paragraphs_is_unchanged() {
+    let start = XML.find("<w:p>").unwrap();
+    let end = XML.find("<w:sectPr").unwrap();
+    let xml = format!("{}<w:p/><w:p/>{}", &XML[..start], &XML[end..]);
+    for (mode, protected) in [
+        (SourceMode::Eager, false),
+        (SourceMode::Auto, false),
+        (SourceMode::Eager, true),
+        (SourceMode::Auto, true),
+    ] {
+        let bytes = document_package(&xml, protected);
+        let file =
+            litchi_ops::open_bytes_with(bytes.clone(), &OpenOptions::new().source_mode(mode))
+                .unwrap();
+        if protected {
+            assert_eq!(
+                file.remove("/body/p[1]").unwrap_err().code(),
+                Code::DocumentProtected
+            );
+        }
+        let commit = file
+            .edit(|tx| tx.move_to("/body/p[1]", Placement::End))
+            .unwrap();
+        assert!(!commit.diagnostics().changed());
+        assert!(commit.patch().is_noop());
+        assert_eq!(commit.file().to_bytes().unwrap(), bytes);
+        let mut item = litchi_ops::BatchItem::new("move");
+        item.path = Some("/body/p[1]".into());
+        item.index = Some(1);
+        let result = file.batch(&[item], litchi_ops::BatchMode::Atomic).unwrap();
+        assert!(
+            matches!(result.value(), [litchi_ops::batch::ItemResult::Applied(applied)] if !applied.changed)
+        );
     }
 }
