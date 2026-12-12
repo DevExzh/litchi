@@ -184,9 +184,12 @@ fn apply_sections(
 ) -> Result<litchi_doc::builder::Finalizer> {
     for (index, section) in sections.iter().enumerate() {
         let mut values = section_values(section);
+        let mut page_format = section.page_number_format;
         if let Some(start) = section.page_number_start {
             if start <= SectionValue::MAX_PAGE_START {
                 values.push(SectionValue::PageNumberStart(Some(start)));
+                // A w:pgNumType restart with omitted w:fmt uses decimal numbers.
+                page_format.get_or_insert(crate::word::model::NumberFormat::DECIMAL);
             } else {
                 recorder.dropped(
                     Category::Sections,
@@ -195,7 +198,7 @@ fn apply_sections(
                 )?;
             }
         }
-        if let Some(format) = section.page_number_format {
+        if let Some(format) = page_format {
             if let Ok(format) = litchi_doc::parts::numbering::NumberFormat::try_from(format.0) {
                 values.push(SectionValue::PageNumberFormat(format));
             } else {

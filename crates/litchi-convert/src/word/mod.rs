@@ -919,6 +919,45 @@ mod tests {
     }
 
     #[test]
+    fn page_restart_with_header_defaults_to_decimal() {
+        let mut document = model::Document::default();
+        document
+            .body
+            .push(model::Block::Paragraph(Default::default()));
+        document.sections.push(model::Section {
+            end: 1,
+            props: model::SectionProps {
+                page_number_start: Some(7),
+                ..Default::default()
+            },
+            headers: model::HeaderFooterSet {
+                default: Some(vec![model::Block::Paragraph(model::Paragraph {
+                    inlines: vec![model::Inline::Text {
+                        text: "Header".into(),
+                        props: Default::default(),
+                    }],
+                    ..Default::default()
+                })]),
+                ..Default::default()
+            },
+            footers: Default::default(),
+        });
+        let source = model::write(&document).unwrap().package;
+        let options = Options::new().on_loss(crate::OnLoss::Fail);
+        let converted = docx_to_doc(&source, &options).unwrap();
+        let bytes = converted.output.to_bytes().unwrap();
+        let reopened = litchi_doc::Package::from_bytes(&bytes).unwrap();
+        let doc = reopened.document();
+        let numbering = &doc.sections()[0].page_numbering;
+        assert!(numbering.restart);
+        assert_eq!(numbering.start_at, 7);
+        assert_eq!(
+            numbering.number_format,
+            litchi_doc::parts::numbering::NumberFormat::Arabic
+        );
+    }
+
+    #[test]
     fn a_page_restart_beyond_word97_is_a_section_finding() {
         let mut model = model::Document::default();
         model.sections.push(model::Section {
