@@ -2077,7 +2077,7 @@ fn calc_fixed_print_layout_preserves_physical_dimensions() {
     let book = read(&bytes, &mut rec).unwrap();
     let sheet = &book.sheets[0];
     assert_eq!(sheet.page_setup.paper_size, Some(1));
-    assert_eq!(sheet.page_setup.margins.unwrap()[0], 2.0 / 2.54);
+    assert!((sheet.page_setup.margins.unwrap()[0] - 2.0 / 2.54).abs() < f64::EPSILON);
     assert_eq!(sheet.columns[0].width, Some(1440.0 / 111.0));
     assert!(
         !rec.finish(())

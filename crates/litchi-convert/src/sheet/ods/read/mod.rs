@@ -139,7 +139,16 @@ pub(in crate::sheet) fn read_for_target(
         }
         let explicit_page = print::layout(table, &formats.styles);
         let physical_widths = explicit_page.is_some();
-        if let Some(setup) = explicit_page {
+        if let Some(mut setup) = explicit_page {
+            if target == FileFormat::Xls
+                && let Some(margins) = setup.margins.as_mut()
+            {
+                // Calc's BIFF print path adds one point at the grid origin.
+                // Keep the same physical origin as the XML page layout.
+                for index in [0, 2] {
+                    margins[index] = (margins[index] - 1.0 / 72.0).max(0.0);
+                }
+            }
             sheet.page_setup = setup;
         }
         let mut titles = print::Titles::default();
@@ -187,7 +196,10 @@ pub(in crate::sheet) fn read_for_target(
                         // Calc quantizes physical column widths to twips. Its
                         // Excel import uses 111 twips per digit at 10 pt.
                         if physical_widths {
-                            length.twips().map(|v| v.value as f64 / 111.0)
+                            // BIFF8 truncates the character count to 1/256
+                            // before conversion back to integral twips.
+                            let bias = f64::from(target == FileFormat::Xls);
+                            length.twips().map(|v| (v.value as f64 + bias) / 111.0)
                         } else {
                             length.emu().map(|v| v.value as f64 / (9525.0 * 7.0))
                         }

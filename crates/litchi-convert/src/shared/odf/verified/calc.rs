@@ -35,7 +35,7 @@ fn root(n: Element<'_>, tag: &str) -> bool {
         && n.attribute((OFFICENS, "version")) == Some("1.3")
 }
 
-fn master<'a>(n: Element<'a>) -> Option<&'a str> {
+fn master<'a>(n: Element<'a>, target: FileFormat) -> Option<&'a str> {
     if !root(n, "document-styles") {
         return None;
     }
@@ -66,7 +66,14 @@ fn master<'a>(n: Element<'a>) -> Option<&'a str> {
                         p.attribute((FONS, "page-height"))?
                     ),
                     ("8.5in", "11in") | ("21cm", "29.7cm")
-                ) || p.attribute((FONS, "margin"))? != "2cm"
+                ) || (target != FileFormat::Xlsx
+                    && p.attribute((FONS, "page-width"))? != "8.5in")
+                    || p.attribute((FONS, "margin"))?
+                        != if target == FileFormat::Xls {
+                            "1.5cm"
+                        } else {
+                            "2cm"
+                        }
                 {
                     return None;
                 }
@@ -153,14 +160,25 @@ fn cell_style(n: Element<'_>, target: FileFormat) -> bool {
             return false;
         }
         let ok = match (p.tag_name().namespace(), p.tag_name().name()) {
-            (Some(STYLENS), "text-properties") => typography(p),
+            (Some(STYLENS), "text-properties") => {
+                typography(p)
+                    && (target != FileFormat::Xls
+                        || matches!(
+                            p.attribute((FONS, "color")),
+                            None | Some("#003366" | "#000000" | "#ff0000")
+                        ))
+            },
             (Some(STYLENS), "table-cell-properties") => {
                 let align = (STYLENS, "vertical-align");
-                leaf(p, &[align]) && matches!(p.attribute(align), Some("top" | "middle" | "bottom"))
+                leaf(p, &[align])
+                    && (target != FileFormat::Xls || p.attribute(align) == Some("top"))
+                    && matches!(p.attribute(align), Some("top" | "middle" | "bottom"))
             },
             (Some(STYLENS), "paragraph-properties") => {
                 let align = (FONS, "text-align");
-                leaf(p, &[align]) && matches!(p.attribute(align), Some("start" | "end" | "center"))
+                leaf(p, &[align])
+                    && (target != FileFormat::Xls || p.attribute(align) == Some("start"))
+                    && matches!(p.attribute(align), Some("start" | "end" | "center"))
             },
             _ => false,
         };
@@ -170,7 +188,7 @@ fn cell_style(n: Element<'_>, target: FileFormat) -> bool {
     }
     seen.contains("text-properties")
         && seen.contains("table-cell-properties")
-        && target == FileFormat::Xlsx
+        && (target != FileFormat::Xls || seen.contains("paragraph-properties"))
 }
 
 #[derive(Default)]
@@ -391,7 +409,7 @@ pub(super) fn verified(
     common: &Document<'_>,
     target: FileFormat,
 ) -> Option<usize> {
-    let master = master(common.root().raw)?;
+    let master = master(common.root().raw, target)?;
     let n = doc.root().raw;
     if !root(n, "document-content") {
         return None;
