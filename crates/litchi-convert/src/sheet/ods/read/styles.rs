@@ -75,10 +75,16 @@ impl<'a> Formats<'a> {
                 .property(family, name, "table-cell-properties", FONS, key)
                 .is_some_and(|v| {
                     v != "none"
-                        && !matches!(
-                            v.split_whitespace().nth(1),
-                            Some("solid" | "double" | "dashed" | "dotted" | "none")
-                        )
+                        && (v
+                            .split_whitespace()
+                            .next()
+                            .and_then(parse_length)
+                            .and_then(|l| l.twips())
+                            .is_some_and(|v| v.value > 50)
+                            || !matches!(
+                                v.split_whitespace().nth(1),
+                                Some("solid" | "double" | "dashed" | "dotted" | "none")
+                            ))
                 })
         }) {
             rec.degraded(Category::CellStyles, loc, Reason::Approximated)?;
@@ -746,9 +752,13 @@ fn number_format(n: Node<'_, '_>) -> (String, bool) {
                 if a("grouping") == Some("true") {
                     out.push_str("#,##");
                 }
+                let fraction_only = tag == "number"
+                    && a("decimal-places")
+                        .and_then(|v| v.parse::<u32>().ok())
+                        .is_some_and(|v| v > 0);
                 let integer = a("min-integer-digits")
                     .and_then(|v| v.parse().ok())
-                    .unwrap_or(1usize)
+                    .unwrap_or(usize::from(!fraction_only))
                     .min(30);
                 out.push_str(&"0".repeat(integer));
                 if integer == 0 {
@@ -790,17 +800,20 @@ fn number_format(n: Node<'_, '_>) -> (String, bool) {
                         .and_then(|v| v.parse::<usize>().ok())
                         .unwrap_or(1);
                     loss |= !(1..=30).contains(&width);
-                    out.push_str(if matches!(a("forced-exponent-sign"), Some("true" | "1")) {
-                        "E+"
-                    } else {
-                        "E-"
-                    });
+                    out.push_str(
+                        if !matches!(a("forced-exponent-sign"), Some("false" | "0")) {
+                            "E+"
+                        } else {
+                            "E-"
+                        },
+                    );
                     out.push_str(&"0".repeat(width.clamp(1, 30)));
                 }
                 loss |= a("display-factor").is_some() || p.children().any(|n| n.is_element());
             },
             (Some(NUMBERNS), "text" | "currency-symbol") => {
                 let s = p.text().unwrap_or("");
+                loss |= tag == "currency-symbol" && s.is_empty();
                 // A percent sign scales only a percentage style. A comma
                 // outside quotes can divide the displayed number by 1000.
                 if percentage
@@ -854,19 +867,14 @@ fn number_format(n: Node<'_, '_>) -> (String, bool) {
             },
             (Some(NUMBERNS), "am-pm") => out.push_str("AM/PM"),
             (Some(NUMBERNS), "text-content") => out.push('@'),
-            (Some(NUMBERNS), "boolean") => {},
+            (Some(NUMBERNS), "boolean") => loss = true,
             _ => loss = true,
         }
     }
-    // Three empty numeric sections suppress every sign. Leave Excel's
-    // text section implicit unless Calc also suppresses text.
+    // An empty text-style token does not suppress the source string.
+    // Three empty numeric sections leave Excel's text section implicit.
     if out.is_empty() && !loss && n.children().any(|c| c.has_tag_name((NUMBERNS, "text"))) {
-        let code = if n.has_tag_name((NUMBERNS, "text-style")) {
-            ";;;"
-        } else {
-            ";;"
-        };
-        return (code.into(), false);
+        return (";;".into(), false);
     }
     if out.is_empty() && !n.has_tag_name((NUMBERNS, "boolean-style")) {
         loss = true;

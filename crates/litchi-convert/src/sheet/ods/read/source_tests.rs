@@ -1967,3 +1967,50 @@ fn strict_export_requires_rendered_cell_and_column_combinations() {
         ));
     }
 }
+
+#[test]
+fn calc_number_tokens_preserve_default_fraction_exponent_and_text_display() {
+    for (tag, tokens, expected) in [
+        (
+            "number-style",
+            r#"<number:number number:decimal-places="2"/>"#,
+            "#.00",
+        ),
+        (
+            "number-style",
+            r#"<number:scientific-number number:min-integer-digits="1" number:decimal-places="2" number:min-exponent-digits="2"/>"#,
+            "0.00E+00",
+        ),
+        ("text-style", "<number:text/>", ";;"),
+    ] {
+        let styles = format!(
+            r#"<number:{tag} style:name="N">{tokens}</number:{tag}><style:style style:name="X" style:family="table-cell" style:data-style-name="N"/>"#
+        );
+        let src = sample(
+            Kind::Spreadsheet,
+            &styles,
+            r#"<table:table table:name="S"><table:table-row><table:table-cell table:style-name="X" office:value-type="float" office:value="0.1"/></table:table-row></table:table>"#,
+        );
+        let options = Options::new();
+        let book = read(&src, &mut Recorder::new(&options)).unwrap();
+        let id = book.styles.cell_xfs[book.sheets[0].cells[0].xf as usize].number_format;
+        assert_eq!(
+            book.styles.number_format_code(id).as_deref(),
+            Some(expected)
+        );
+    }
+}
+
+#[test]
+fn missing_currency_identity_does_not_invent_a_dollar_display() {
+    let (book, report) = workbook(
+        r#"<table:table table:name="S"><table:table-row><table:table-cell office:value-type="currency" office:value="125"/></table:table-row></table:table>"#,
+    );
+    let xf = book.styles.cell_xfs[book.sheets[0].cells[0].xf as usize].number_format;
+    assert_eq!(xf, 0);
+    assert!(
+        report
+            .findings_in(Category::NumberFormats)
+            .any(|f| f.reason == Reason::UnreadableSource)
+    );
+}

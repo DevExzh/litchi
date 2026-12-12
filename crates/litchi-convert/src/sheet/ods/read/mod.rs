@@ -1021,22 +1021,35 @@ impl Grid<'_, '_, '_> {
             let width = cells().fold(0_u32, |width, c| {
                 width.saturating_add(repeat(c, "number-columns-repeated"))
             });
-            if sheet.protection.protected
-                && let Some(id) = xf
-            {
-                let row_lock = self.book.styles.cell_xfs[id as usize].locked;
-                if sheet
+            if let Some(id) = xf {
+                let row_format = &self.book.styles.cell_xfs[id as usize];
+                let mut protection = false;
+                let mut display = false;
+                let mut appearance = false;
+                for col in sheet
                     .columns
                     .iter()
                     .take_while(|b| b.first < width)
-                    .any(|band| {
-                        band.xf.is_some_and(|col| {
-                            self.book.styles.cell_xfs[col as usize].locked != row_lock
-                        })
-                    })
+                    .filter_map(|b| b.xf)
+                    .filter(|col| *col != id)
                 {
-                    self.rec
-                        .degraded(Category::Protection, loc, Reason::Approximated)?;
+                    let format = &self.book.styles.cell_xfs[col as usize];
+                    protection |=
+                        format.locked != row_format.locked || format.hidden != row_format.hidden;
+                    display |= format.number_format != row_format.number_format;
+                    appearance |= format.font != row_format.font
+                        || format.fill != row_format.fill
+                        || format.alignment != row_format.alignment
+                        || format.border != row_format.border;
+                }
+                for (uncertain, feature) in [
+                    (protection, Category::Protection),
+                    (display, Category::NumberFormats),
+                    (appearance, Category::CellStyles),
+                ] {
+                    if uncertain {
+                        self.rec.degraded(feature, loc, Reason::Approximated)?;
+                    }
                 }
             }
             if self.inline_columns
@@ -1684,7 +1697,15 @@ fn value(
     let (v, fmt) = match ty {
         Some("float") => (number("value"), 0),
         Some("percentage") => (number("value"), 10),
-        Some("currency") => (number("value"), 7),
+        Some("currency") => {
+            let format = if attr("currency").is_none_or(str::is_empty) {
+                rec.degraded(Category::NumberFormats, loc, Reason::UnreadableSource)?;
+                0
+            } else {
+                7
+            };
+            (number("value"), format)
+        },
         Some("boolean") => (
             attr("boolean-value").and_then(|s| match s {
                 "true" | "1" => Some(Value::Bool(true)),
