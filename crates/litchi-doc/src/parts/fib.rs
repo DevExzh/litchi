@@ -305,6 +305,22 @@ impl FileInformationBlock {
         Some((offset, length))
     }
 
+    /// A bookmark family consists of a name or descriptor table and two
+    /// position tables. Check their lengths together so a document without
+    /// that family need not enter its record parser.
+    pub(crate) fn has_bookmark_tables(
+        &self,
+        indices: [usize; 3],
+        incomplete: &'static str,
+    ) -> Result<bool> {
+        let present = indices.map(|i| self.get_table_pointer(i).is_some_and(|(_, len)| len != 0));
+        match present {
+            [false, false, false] => Ok(false),
+            [true, true, true] => Ok(true),
+            _ => Err(PackageError::Corrupted(incomplete.to_owned())),
+        }
+    }
+
     /// Number of `FibRgFcLcb` offset/length pairs declared by this FIB.
     ///
     /// Returns `None` when the declaration itself or its complete array is
@@ -647,6 +663,30 @@ mod tests {
         let truncated = FileInformationBlock::parse_shared(Arc::new(data), offset).unwrap();
         assert_eq!(truncated.table_pointer_count(), None);
         assert_eq!(truncated.get_table_pointer(0), None);
+    }
+
+    #[test]
+    fn parallel_bookmark_tables_are_all_present_or_all_absent() {
+        for count in 0..=3u16 {
+            for mask in 0..8 {
+                let mut data = vec![0; TABLE_POINTERS_OFFSET + 3 * TABLE_POINTER_SIZE];
+                data[..2].copy_from_slice(&0xa5ecu16.to_le_bytes());
+                data[2..4].copy_from_slice(&WORD_97_NFIB.to_le_bytes());
+                data[TABLE_POINTER_COUNT_OFFSET..TABLE_POINTERS_OFFSET]
+                    .copy_from_slice(&count.to_le_bytes());
+                for index in 0..3 {
+                    data[TABLE_POINTERS_OFFSET + index * TABLE_POINTER_SIZE + 4] =
+                        (mask >> index) & 1;
+                }
+                let fib = FileInformationBlock::parse(&data).unwrap();
+                let present = fib.has_bookmark_tables([0, 1, 2], "incomplete");
+                match mask & ((1 << count) - 1) {
+                    0 => assert!(matches!(present, Ok(false))),
+                    7 => assert!(matches!(present, Ok(true))),
+                    _ => assert!(matches!(present, Err(PackageError::Corrupted(_)))),
+                }
+            }
+        }
     }
 
     #[test]
