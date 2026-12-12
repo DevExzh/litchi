@@ -2068,12 +2068,18 @@ fn verify_selected_archive_info_framing<B: LocalityBudget + ?Sized>(
         .get(selected_message_index)
         .ok_or(AxisSupportError::InvalidSource)?
         .length;
+    // The archive writer keeps the source varint widths only when it retains
+    // a noncanonical source header; otherwise it publishes canonical widths.
+    let retained_widths = source_object
+        .source_headers()
+        .is_some_and(|(original, canonical)| original != canonical);
     compare_archive_info_headers(
         source_header,
         candidate_header,
         selected_message_index,
         source_length,
         candidate_length,
+        retained_widths,
         source.wire_limits().map_err(map_wire_error)?,
         budget,
     )
@@ -2099,6 +2105,7 @@ fn compare_archive_info_headers<B: LocalityBudget + ?Sized>(
     selected_message_index: usize,
     source_length: u32,
     candidate_length: u32,
+    retained_widths: bool,
     limits: WireLimits,
     budget: &mut B,
 ) -> Result<(), AxisSupportError> {
@@ -2128,6 +2135,7 @@ fn compare_archive_info_headers<B: LocalityBudget + ?Sized>(
                     candidate,
                     source_length,
                     candidate_length,
+                    retained_widths,
                     limits,
                     budget,
                 )?;
@@ -2158,6 +2166,7 @@ fn compare_selected_message_info<B: LocalityBudget + ?Sized>(
     candidate: &[u8],
     source_length: u32,
     candidate_length: u32,
+    retained_widths: bool,
     limits: WireLimits,
     budget: &mut B,
 ) -> Result<(), AxisSupportError> {
@@ -2175,6 +2184,7 @@ fn compare_selected_message_info<B: LocalityBudget + ?Sized>(
         candidate_field,
         source_payload.len(),
         candidate_payload.len(),
+        retained_widths,
     )?;
     budget.charge_wire_vector(source_payload.len())?;
     budget.charge_wire_vector(candidate_payload.len())?;
@@ -2246,10 +2256,12 @@ fn compare_selected_message_info<B: LocalityBudget + ?Sized>(
                 candidate_field
                     .payload(candidate_payload)
                     .map_err(map_wire_error)?,
-                source_field
-                    .payload(source_payload)
-                    .map_err(map_wire_error)?
-                    .len(),
+                source_width(
+                    retained_widths,
+                    source_field
+                        .payload(source_payload)
+                        .map_err(map_wire_error)?,
+                ),
             )
         {
             return Err(AxisSupportError::InvalidSource);
@@ -2265,6 +2277,7 @@ fn compare_length_prefix(
     candidate_field: WireField,
     source_payload_length: usize,
     candidate_payload_length: usize,
+    retained_widths: bool,
 ) -> Result<(), AxisSupportError> {
     let source_prefix = source
         .get(source_field.key_end()..source_field.payload_start())
@@ -2289,7 +2302,7 @@ fn compare_length_prefix(
     } else if !varint_matches_source_width(
         u64::try_from(candidate_payload_length).map_err(|_| AxisSupportError::InvalidSource)?,
         candidate_prefix,
-        source_prefix.len(),
+        source_width(retained_widths, source_prefix),
     ) {
         return Err(AxisSupportError::InvalidSource);
     }
@@ -2299,6 +2312,12 @@ fn compare_length_prefix(
 fn exact_varint(bytes: &[u8]) -> Option<u64> {
     let (value, width) = decode_varint_from_bytes(bytes).ok()?;
     (width == bytes.len()).then_some(value)
+}
+
+/// The width a rewritten varint must keep: the source width when the writer
+/// retains a noncanonical header, otherwise none beyond the canonical width.
+fn source_width(retained_widths: bool, source: &[u8]) -> usize {
+    if retained_widths { source.len() } else { 0 }
 }
 
 fn varint_matches_source_width(value: u64, bytes: &[u8], source_width: usize) -> bool {

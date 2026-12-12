@@ -408,6 +408,28 @@ fn longer_chart_title_undo_restores_the_original_message_framing() -> TestResult
 }
 
 #[test]
+fn shortening_a_long_chart_title_publishes_canonical_message_framing() -> TestResult<()> {
+    let long = "Quarterly revenue by region ".repeat(12);
+    let source = synthetic_package_with_states([
+        (Some(true), Some(long.as_str())),
+        (Some(true), Some("Q2")),
+    ])?;
+    let package = Package::from_bytes(&source)?;
+    let commit = package
+        .edit_slide_chart_title(0usize, 0usize)?
+        .set("Q1")?
+        .commit()?;
+    assert_eq!(
+        commit.package().slide_chart_title(0usize, 0usize)?,
+        Some("Q1".to_owned())
+    );
+    let reopened = Package::from_bytes(&exact_bytes(commit.package())?)?;
+    let restored = reopened.apply_slide_chart_title(&commit.patch().inverse())?;
+    assert_eq!(exact_bytes(restored.package())?, exact_bytes(&package)?);
+    Ok(())
+}
+
+#[test]
 fn chart_title_empty_visible_clear_inverse_restores_presence_and_bytes() -> TestResult<()> {
     let bytes = synthetic_package_with_states([(Some(true), None), (Some(true), Some("Costs"))])?;
     let package = Package::from_bytes(&bytes)?;

@@ -582,6 +582,25 @@ mod value_axis {
             ValueAxisSettings::automatic()
         );
         assert_eq!(exact_bytes(restored.package())?, source);
+
+        // A forward edit back to the short message publishes canonical
+        // framing rather than the wider width of the edited source.
+        let shortened = commit_settings(&reopened, ValueAxisSettings::automatic())?;
+        assert_eq!(
+            value_axis(shortened.package())?,
+            ValueAxisSettings::automatic()
+        );
+        let shortened_bytes = exact_bytes(shortened.package())?;
+        assert!(
+            message_payload(
+                &shortened_bytes,
+                VALUE_NON_STYLES[0],
+                AXIS_NON_STYLE_MESSAGE_TYPE
+            )?
+            .len()
+                <= 127
+        );
+        Package::from_bytes(&shortened_bytes)?;
         Ok(())
     }
 
