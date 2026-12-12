@@ -1066,3 +1066,17 @@ fn deleted_manual_breaks_are_owned_at_the_deleted_text_offset() {
         }
     }
 }
+
+#[test]
+fn page_start_requires_an_active_restart() {
+    for (restart, expected) in [("", false), (r"\pgncont", false), (r"\pgnrestart", true)] {
+        let source = format!(
+            r"{{\rtf1\ansi \sectd\pgnstarts5{restart}{{\header Page {{\field{{\*\fldinst PAGE}}{{\fldrslt 1}}}}}}One\page Two}}"
+        );
+        let out = xml(source.as_bytes(), "/word/document.xml");
+        assert_eq!(out.contains("w:start=\"5\""), expected, "{restart} {out}");
+        if !expected {
+            loss(source.as_bytes(), F::Docx, Category::Sections);
+        }
+    }
+}

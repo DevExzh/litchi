@@ -1650,6 +1650,7 @@ fn section_props(
         || !p.balance_columns
         || p.page_number_format != default.page_number_format
         || p.page_number_restart.is_some()
+        || p.page_number_start != default.page_number_start
         || p.page_number_offset_x.is_some()
         || p.page_number_offset_y.is_some()
         || p.page_number_heading != default.page_number_heading
@@ -1662,9 +1663,11 @@ fn section_props(
         unsupported(rec, Category::Sections)?;
     }
     out.props = SectionProps {
-        page_number_start: (p.page_number_start != default.page_number_start)
-            .then(|| u32::try_from(p.page_number_start).ok())
-            .flatten(),
+        // A stored starting number can remain dormant across sections.
+        page_number_start: match p.page_number_restart {
+            Some(r::PageNumberRestart::Restart) => u32::try_from(p.page_number_start).ok(),
+            _ => None,
+        },
         vertical_align: match p.vertical_alignment {
             r::VerticalAlignment::Top => SectionVerticalAlign::Top,
             r::VerticalAlignment::Center => SectionVerticalAlign::Center,
