@@ -111,6 +111,16 @@ fn definitions_require_the_immediately_preceding_anchor_and_cover_each_member() 
             test(&[&normal, &record(typ, &[0])]),
             Err(PackageError::InvalidLength { .. })
         ));
+        for extra in [&[][..], &[7]] {
+            let empty = change(&group, typ, |d| {
+                d.truncate(if typ == kind::SHR_FMLA { 16 } else { 17 });
+                d.extend_from_slice(&formula(&[], extra)[2..]);
+            });
+            assert!(matches!(
+                test(&[&anchor, &empty]),
+                Err(PackageError::InvalidFormula(_))
+            ));
+        }
         let bad_range = change(&group, typ, |d| d[4..8].fill(0));
         assert!(matches!(
             test(&[&anchor, &bad_range]),

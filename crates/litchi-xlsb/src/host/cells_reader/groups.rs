@@ -46,7 +46,7 @@ pub(crate) enum GroupRole<'a, T> {
 pub(crate) struct FormulaSite {
     position: (u32, u32),
     target: Option<(u32, u32)>,
-    empty: bool,
+    expression: crate::formula::Result<()>,
 }
 
 impl FormulaSite {
@@ -54,7 +54,9 @@ impl FormulaSite {
         Ok(Self {
             position,
             target: formula.exp_cell()?,
-            empty: formula.is_empty(),
+            // Check a following definition before reporting an empty body,
+            // preserving the grid's error order.
+            expression: formula.check_expression(),
         })
     }
 
@@ -87,7 +89,7 @@ impl FormulaSite {
                     GroupKind::Shared => "BrtShrFmla range is not anchored",
                 }));
             }
-            require_expression(group.formula.is_empty())?;
+            group.formula.check_expression()?;
             return Ok(GroupRole::Definition(group));
         }
         if let Some(target) = self.target {
@@ -102,16 +104,7 @@ impl FormulaSite {
                     "PtgExp cell has no array/shared formula definition",
                 ));
         }
-        require_expression(self.empty)?;
+        self.expression?;
         Ok(GroupRole::Standalone)
     }
-}
-
-fn require_expression(empty: bool) -> Result<()> {
-    if empty {
-        return Err(Error::InvalidFormula(
-            "formula leaves values on the evaluation stack",
-        ));
-    }
-    Ok(())
 }

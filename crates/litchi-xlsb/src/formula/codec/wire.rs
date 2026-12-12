@@ -98,8 +98,17 @@ impl<'a> FormulaStreams<'a> {
         self.tokens.first() == Some(&ptg_types::PTG_EXP)
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
-        self.tokens.is_empty() && self.ancillary.is_empty()
+    /// A worksheet expression must contain a token. Without one, even a
+    /// correctly framed ancillary stream would be left wholly unconsumed.
+    pub(crate) fn check_expression(&self) -> Result<()> {
+        if !self.tokens.is_empty() {
+            return Ok(());
+        }
+        Err(Error::InvalidFormula(if self.ancillary.is_empty() {
+            "formula leaves values on the evaluation stack"
+        } else {
+            "formula has unconsumed ancillary bytes"
+        }))
     }
 
     /// Return the target cell encoded by a `PtgExp`/`PtgExtraCol` formula.
