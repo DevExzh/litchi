@@ -302,7 +302,7 @@ fn requested(key: &str) -> &'static str {
         "flipH" => "true",
         "flipV" => "true",
         "font.cs" => "Test Sans",
-        "font.ea" => "Test Sans",
+        "font.ea" => "Test\tSans",
         "fontScale" => "80%",
         "headEnd" => "oval",
         "height" => "2in",
@@ -353,6 +353,80 @@ fn requested(key: &str) -> &'static str {
         k if k.starts_with("theme.font.") => "Test Sans",
         k if k.starts_with("border.") => "3pt solid 00FF00",
         _ => panic!("missing fixture value for {key}"),
+    }
+}
+
+// The expected wire spelling comes from the requested literal and its units,
+// independently of the writer and the getter under test.
+fn expected_wire(key: &str) -> &'static str {
+    match key {
+        "x" | "y" | "rowHeight" => "2.54cm",
+        "width" | "height" => "5.08cm",
+        "colWidths" => "2.54cm,5.08cm,2.54cm",
+        "color" | "line" => "#AA3388",
+        "fill" => "#AA33BB",
+        "highlight" => "#FFCC00",
+        "dk1" | "lt1" | "dk2" | "lt2" | "accent1" | "accent2" | "accent3" | "accent4"
+        | "accent5" | "accent6" | "hyperlink" | "followedhyperlink" => "#2288AA",
+        k if k.starts_with("theme.color.") => "#2288AA",
+        k if k.starts_with("border.") => "3pt solid #00FF00",
+        _ => requested(key),
+    }
+}
+
+fn check_readback(file: &File, path: &str, key: &str) {
+    let expected = expected_wire(key);
+    let check = |name: &str, wire: &str| {
+        assert_eq!(
+            value(file, path, name).as_deref(),
+            Some(wire),
+            "{path}.{key} via {name}"
+        );
+    };
+    if key != "padding" {
+        check(key, expected);
+    }
+    match key {
+        "padding" => {
+            for k in [
+                "padding.left",
+                "padding.right",
+                "padding.top",
+                "padding.bottom",
+            ] {
+                check(k, expected);
+            }
+        },
+        "border.all" => {
+            for k in ["border.left", "border.right", "border.top", "border.bottom"] {
+                check(k, expected);
+            }
+        },
+        "crop" => {
+            for (k, v) in [
+                ("cropLeft", "11"),
+                ("cropTop", "0"),
+                ("cropRight", "0"),
+                ("cropBottom", "0"),
+            ] {
+                check(k, v);
+            }
+        },
+        "colWidths" => {
+            for (i, width) in ["2.54cm", "5.08cm", "2.54cm"].iter().enumerate() {
+                let column = format!("{path}/col[{}]", i + 1);
+                assert_eq!(value(file, &column, "width").as_deref(), Some(*width));
+            }
+        },
+        "rowHeight" => {
+            for i in 1..=2 {
+                assert_eq!(
+                    value(file, &format!("{path}/tr[{i}]"), "height").as_deref(),
+                    Some(expected)
+                );
+            }
+        },
+        _ => {},
     }
 }
 
@@ -475,30 +549,15 @@ fn writable_formatting_keys_preserve_equivalent_source_spellings() {
                 let authored = original
                     .set(path, props! { Key::wire(key) => requested(key) })
                     .unwrap();
-                let reported = if key == "padding" {
-                    "padding.left"
-                } else {
-                    key
-                };
-                let expected = value(&authored, path, reported)
-                    .unwrap_or_else(|| panic!("missing {path}.{key}"));
+                check_readback(&authored, path, key);
                 let bytes = edit_part(&authored.to_bytes().unwrap(), &part, alternate_lexicals);
-                let result = (|| -> litchi_ops::Result<bool> {
-                    let file = litchi_ops::open_bytes_with(bytes.clone(), &options)?;
-                    let node = file.get(path)?;
-                    let read = node
-                        .view()
-                        .format()?
-                        .find(|p| p.key() == reported)
-                        .map(|p| p.to_string());
-                    if read.as_ref() != Some(&expected) {
-                        return Ok(false);
-                    }
-                    let after = file.set(path, props! { Key::wire(key) => expected.as_str() })?;
-                    Ok(after.to_bytes()? == bytes && value(&after, path, reported) == read)
-                })();
-                if !matches!(result, Ok(true)) {
-                    failures.push(format!("{path}.{key}={expected}: {result:?}"));
+                let file = litchi_ops::open_bytes_with(bytes.clone(), &options).unwrap();
+                check_readback(&file, path, key);
+                let expected = expected_wire(key);
+                let after = file.set(path, props! {Key::wire(key) => expected}).unwrap();
+                check_readback(&after, path, key);
+                if after.to_bytes().unwrap() != bytes {
+                    failures.push(format!("{path}.{key}={expected} replaced the source"));
                 }
             }
         }
