@@ -36,12 +36,20 @@ fn matches_report(node: &Node<'_>, name: &str, wanted: &crate::PropValue<'_>) ->
     if !spec.access.get || !spec.access.set || spec.raw {
         return false;
     }
-    let Some((index, _)) = kind.prop(spec.name) else {
-        return false;
+    // A chart and other extended projections can report properties
+    // outside the base navigation table. Use the public format iterator
+    // for those, retaining direct access for the hot shape keys.
+    let current = match kind.prop(spec.name) {
+        Some((index, _)) => node.prop_member(index).ok().flatten(),
+        None => node
+            .format_member()
+            .ok()
+            .and_then(|mut format| format.find(|p| p.key() == spec.name))
+            .map(|p| p.into_value()),
     };
-    // A read error is not evidence of equality. Let the ordinary writer
-    // decide whether its particular operation needs the unreadable data.
-    let Ok(Some(current)) = node.prop_member(index) else {
+    // An unreadable property cannot establish equality. Its writer
+    // still decides what dependencies an actual edit requires.
+    let Some(current) = current else {
         return false;
     };
     let requested = wanted.to_string();
