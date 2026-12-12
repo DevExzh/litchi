@@ -134,6 +134,46 @@ fn rewrite_final_transform(bytes: &[u8]) -> Vec<u8> {
 }
 
 #[test]
+fn shape_commands_defer_rewritten_scenes_and_roll_back_a_late_refusal() {
+    let mut package = litchi_opc::OpcPackage::from_bytes(&fixture(3), Default::default()).unwrap();
+    let slide = package
+        .get_part_mut(&litchi_opc::PackURI::new("/ppt/slides/slide1.xml").unwrap())
+        .unwrap();
+    let mut xml = String::from_utf8(slide.blob().to_vec()).unwrap();
+    let last = xml.rfind("<p:sp>").unwrap();
+    let end = last + xml[last..].find("</p:sp>").unwrap() + "</p:sp>".len();
+    let shape = &xml[last..end];
+    let alternate = format!(
+        r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main"><mc:Choice Requires="a14">{shape}</mc:Choice><mc:Fallback>{shape}</mc:Fallback></mc:AlternateContent>"#
+    );
+    xml.replace_range(last..end, &alternate);
+    slide.set_blob(xml.into_bytes());
+    let mut bytes = Vec::new();
+    package.write_to(Cursor::new(&mut bytes)).unwrap();
+    for eager in [false, true] {
+        let source = open(&bytes, eager);
+        let before = source.to_bytes().unwrap();
+        let props = Props::from_wire([("text", "new text")]);
+        let expected = source.set("/slide[1]/shape[1]", props.clone()).unwrap();
+        let item = shape_item(1, props.clone());
+        let applied = source.apply(&item).unwrap();
+        let batch = source.batch([&item], BatchMode::Atomic).unwrap();
+        for edited in [applied.file(), batch.file()] {
+            assert_eq!(edited.to_bytes().unwrap(), expected.to_bytes().unwrap());
+            assert_eq!(text(edited, 1), "new text");
+            assert_eq!(text(edited, 3), text(&source, 3));
+        }
+        let refused = shape_item(3, props);
+        let failure = source
+            .batch([&item, &refused], BatchMode::Atomic)
+            .unwrap_err();
+        assert_eq!(failure.item(), Some(1));
+        assert_eq!(failure.code(), Code::UnsupportedCapability);
+        assert_eq!(source.to_bytes().unwrap(), before);
+    }
+}
+
+#[test]
 fn atomic_batch_coalesces_one_thousand_distinct_shapes_with_per_item_changes() {
     let bytes = fixture(LARGE_SHAPE_COUNT);
     for eager in [false, true] {
