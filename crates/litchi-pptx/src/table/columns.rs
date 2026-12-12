@@ -26,10 +26,10 @@
 
 use std::ops::Range;
 
+use crate::namespace::NsReader;
 use litchi_core::xml::ReaderOrigin;
 use quick_xml::events::Event;
 use quick_xml::name::{Namespace, ResolveResult};
-use quick_xml::reader::NsReader;
 
 use super::GridNode;
 use crate::{Error, Result};
@@ -420,7 +420,8 @@ impl CellIndex {
         let mut reader = quick_xml::Reader::from_reader(&frame[tag.clone()]);
         let mut scope = self.table_scope.clone();
         if let Event::Start(tag) = reader.read_event()? {
-            scope.push(&tag).map_err(|e| Error::Xml(e.to_string()))?;
+            crate::namespace::push_bindings(&mut scope, &tag, tag.decoder())
+                .map_err(|e| Error::Xml(e.to_string()))?;
         }
         Ok(std::borrow::Cow::Owned(scope))
     }

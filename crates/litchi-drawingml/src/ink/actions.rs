@@ -3,12 +3,12 @@
 use std::{fmt, io::Write, sync::Arc};
 
 use litchi_core::xml::ReaderOrigin;
+use litchi_ooxml_common::xml::namespace::NsReader;
 use litchi_ooxml_common::xml_name::is_qualified_name;
 use quick_xml::{
     XmlVersion,
     events::{BytesDecl, BytesRef, BytesStart, Event},
     name::{Namespace, QName, ResolveResult},
-    reader::NsReader,
 };
 
 pub use crate::Error;
@@ -2888,26 +2888,12 @@ fn is_known_action_local(local: &[u8]) -> bool {
 fn namespace_matches<R: std::io::BufRead>(
     resolved: &ResolveResult<'_>,
     expected: &[u8],
-    reader: &NsReader<R>,
+    _reader: &NsReader<R>,
 ) -> Result<bool> {
     let ResolveResult::Bound(Namespace(value)) = resolved else {
         return Ok(false);
     };
-    if *value == expected {
-        return Ok(true);
-    }
-    Ok(decoded_namespace(value, reader)?.as_bytes() == expected)
-}
-
-fn decoded_namespace<R: std::io::BufRead>(value: &[u8], reader: &NsReader<R>) -> Result<String> {
-    let decoded = reader.decoder().decode(value).map_err(xml_error)?;
-    let unescaped = quick_xml::escape::unescape(&decoded).map_err(xml_error)?;
-    let mut result = String::new();
-    result
-        .try_reserve_exact(unescaped.len())
-        .map_err(|_| invalid("ink actions namespace allocation failed"))?;
-    result.push_str(&unescaped);
-    Ok(result)
+    Ok(*value == expected)
 }
 
 fn ensure_profile_character_content(stack: &[ProfileFrame], whitespace: bool) -> Result<()> {
@@ -3486,7 +3472,7 @@ fn expanded_attribute_names_equal<R: std::io::BufRead>(
             if left == right {
                 return Ok(true);
             }
-            Ok(decoded_namespace(left, reader)? == decoded_namespace(right, reader)?)
+            Ok(left == right)
         },
         _ => Ok(false),
     }

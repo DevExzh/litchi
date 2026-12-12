@@ -18,6 +18,7 @@ use std::borrow::Cow;
 use std::mem::size_of;
 use std::sync::Arc;
 
+use crate::namespace::NsReader;
 use litchi_ooxml_common::mce::{
     Error as MceError, LimitKind as MceLimitKind, Limits as MceLimits, process_part,
 };
@@ -26,7 +27,6 @@ use litchi_opc::{
     OpcError, OpcPackage, PackURI, Part, Relationship, SourceLimitKind, SourceLimits,
 };
 use quick_xml::events::BytesStart;
-use quick_xml::reader::NsReader;
 
 use crate::{Error, Result};
 

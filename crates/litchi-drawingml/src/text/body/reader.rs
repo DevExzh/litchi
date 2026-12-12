@@ -45,6 +45,7 @@ use litchi_core::xml::ReaderOrigin;
 use litchi_ooxml_common::XmlError;
 
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
+use litchi_ooxml_common::xml::namespace::NsReader;
 use litchi_ooxml_common::xml::{
     DRAWINGML_NAMESPACE, STRICT_DRAWINGML_NAMESPACE, decode_xml_reference, xsd_token_atom,
 };
@@ -53,7 +54,6 @@ use quick_xml::encoding::Decoder;
 use quick_xml::events::attributes::Attribute;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, NamespaceResolver, ResolveResult};
-use quick_xml::reader::NsReader;
 
 use super::{
     Body, Bullet, BulletColor, BulletFont, BulletSize, Field, Font, Hyperlink, Panose, Paragraph,

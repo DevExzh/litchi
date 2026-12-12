@@ -1,10 +1,12 @@
 //! `PresentationML` namespace and relationship decoding helpers.
 
+use litchi_ooxml_common::mce::{InScopeNamespaces, Limits};
 use litchi_ooxml_common::xml::unqualified_attribute_value;
+pub(crate) use litchi_opc::xml_namespace::{NsReader, push_bindings};
 use quick_xml::encoding::Decoder;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, NamespaceResolver, QName, ResolveResult};
-use quick_xml::reader::NsReader;
+use std::borrow::Cow;
 
 use crate::{Error, Result};
 
@@ -65,4 +67,46 @@ pub(crate) fn presentation_name(xml_bytes: &[u8]) -> Result<Option<String>> {
             _ => {},
         }
     }
+}
+
+/// The shared fragment collector returns lexical bindings. Decode before
+/// passing them to a resolver or escaping them into standalone XML.
+pub(crate) fn inherited(
+    xml: &[u8],
+    start: usize,
+    limits: &Limits,
+) -> crate::Result<InScopeNamespaces> {
+    let scope = InScopeNamespaces::at_offset(xml, start, limits)?;
+    if !scope.iter().any(|(_, value)| {
+        value
+            .iter()
+            .any(|b| matches!(b, b'&' | b'\r' | b'\n' | b'\t'))
+    }) {
+        return Ok(scope);
+    }
+    let decoder = quick_xml::Reader::from_reader(xml).decoder();
+    let mut bindings = Vec::with_capacity(scope.len());
+    for (prefix, value) in scope.iter() {
+        bindings.push((
+            prefix.into(),
+            litchi_opc::xml_namespace::decoded_uri(value, decoder)?
+                .as_bytes()
+                .into(),
+        ));
+    }
+    Ok(InScopeNamespaces::from_declarations(bindings))
+}
+
+pub(crate) fn self_contained_fragment<'a>(
+    xml: &'a [u8],
+    start: usize,
+    len: usize,
+    limits: &Limits,
+) -> crate::Result<Cow<'a, [u8]>> {
+    let fragment = xml
+        .get(start..)
+        .and_then(|tail| tail.get(..len))
+        .filter(|b| b.first() == Some(&b'<'))
+        .ok_or_else(|| crate::Error::Invalid("invalid XML fragment range".into()))?;
+    Ok(inherited(xml, start, limits)?.make_self_contained(fragment, limits)?)
 }

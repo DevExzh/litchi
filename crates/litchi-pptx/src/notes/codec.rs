@@ -7,6 +7,8 @@ use super::{
 };
 #[cfg(test)]
 use super::{MAX_ATTRIBUTE_BYTES, MAX_DEPTH};
+#[cfg(test)]
+use crate::namespace::NsReader;
 use crate::{Error, Result};
 #[cfg(test)]
 use litchi_ooxml_common::mce::process_ooxml;
@@ -15,8 +17,6 @@ use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::NamespaceResolver;
-#[cfg(test)]
-use quick_xml::reader::NsReader;
 
 const NOTES_XML_DECLARATION: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#;
 const NOTES_XML_BODY_PREFIX: &str = concat!(
@@ -520,8 +520,7 @@ fn scan_processed_xml_with_limits(
         }
         match reader.read_event() {
             Ok(Event::Start(element)) => {
-                resolver
-                    .push(&element)
+                crate::namespace::push_bindings(&mut resolver, &element, element.decoder())
                     .map_err(quick_xml::Error::from)
                     .map_err(xml_error)?;
                 nodes = nodes.checked_add(1).ok_or_else(|| {
@@ -568,8 +567,7 @@ fn scan_processed_xml_with_limits(
                 phase = RootPhase::Rooted;
             },
             Ok(Event::Empty(element)) => {
-                resolver
-                    .push(&element)
+                crate::namespace::push_bindings(&mut resolver, &element, element.decoder())
                     .map_err(quick_xml::Error::from)
                     .map_err(xml_error)?;
                 pending_pop = true;

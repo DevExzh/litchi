@@ -12,13 +12,14 @@ use std::{collections::HashSet, ops::Range, sync::Arc};
 
 use litchi_core::xml::ReaderOrigin;
 use litchi_core::xml::escape_xml;
+use litchi_ooxml_common::xml::namespace::NsReader;
 use litchi_ooxml_common::xml_name::{is_ncname, is_qualified_name};
 use quick_xml::{
     XmlVersion,
     escape::{resolve_xml_entity, unescape, unescape_with},
     events::{BytesDecl, BytesEnd, BytesPI, BytesRef, BytesStart, BytesText, Event},
     name::ResolveResult,
-    reader::{NsReader, Reader},
+    reader::Reader,
 };
 
 use crate::{Error, LimitKind, Result};
@@ -904,7 +905,7 @@ fn attribute_projection(
         let (namespace, local) = reader.resolver().resolve_attribute(attribute.key);
         let namespace_matches = match namespace {
             ResolveResult::Bound(namespace) => {
-                normalize_namespace_uri(namespace.into_inner(), limits)? == NAMESPACE.as_bytes()
+                checked_namespace_uri(namespace.into_inner(), limits)? == NAMESPACE.as_bytes()
             },
             ResolveResult::Unbound => false,
             ResolveResult::Unknown(_) => {
@@ -1816,7 +1817,7 @@ fn validate_attributes(
             let (resolved, local) = reader.resolver().resolve_attribute(attribute.key);
             let namespace = match resolved {
                 ResolveResult::Bound(namespace) => {
-                    normalize_namespace_uri(namespace.into_inner(), limits)?
+                    checked_namespace_uri(namespace.into_inner(), limits)?
                 },
                 ResolveResult::Unbound => Vec::new(),
                 ResolveResult::Unknown(prefix) => {
@@ -2193,7 +2194,7 @@ fn validate_declaration(declaration: &BytesDecl<'_>) -> Result<()> {
 
 fn resolved_namespace(resolved: &ResolveResult<'_>, limits: Limits) -> Result<Vec<u8>> {
     match resolved {
-        ResolveResult::Bound(namespace) => normalize_namespace_uri(namespace.into_inner(), limits),
+        ResolveResult::Bound(namespace) => checked_namespace_uri(namespace.into_inner(), limits),
         ResolveResult::Unbound => Ok(Vec::new()),
         ResolveResult::Unknown(prefix) => {
             let prefix_bytes: &[u8] = prefix.as_ref();
@@ -2210,6 +2211,21 @@ fn resolved_namespace(resolved: &ResolveResult<'_>, limits: Limits) -> Result<Ve
             )))
         },
     }
+}
+
+fn checked_namespace_uri(value: &[u8], limits: Limits) -> Result<Vec<u8>> {
+    if value.len() > limits.max_namespace_bytes {
+        return Err(limit(
+            LimitKind::NamespaceBytes,
+            value.len(),
+            limits.max_namespace_bytes,
+        ));
+    }
+    validate_xml_text(
+        std::str::from_utf8(value).map_err(xml_error)?,
+        "formatcode2 namespace URI",
+    )?;
+    Ok(value.to_vec())
 }
 
 fn normalize_namespace_uri(raw: &[u8], limits: Limits) -> Result<Vec<u8>> {

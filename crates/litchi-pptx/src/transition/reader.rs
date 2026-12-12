@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
+use crate::namespace::NsReader;
 use litchi_core::xml::ReaderOrigin;
 use litchi_ooxml_common::mce::{Capabilities, InScopeNamespaces, process_markup_compatibility};
 use litchi_ooxml_common::private::in_scope_declarations;
@@ -11,7 +12,6 @@ use quick_xml::XmlVersion;
 use quick_xml::encoding::Decoder;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, NamespaceResolver, QName, ResolveResult};
-use quick_xml::reader::NsReader;
 
 use crate::leniency::{ToleranceReport, TransitionDefect};
 use crate::time::Offset;

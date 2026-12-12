@@ -10,9 +10,9 @@ use crate::diagram::{DGM_NAMESPACE, DGM_NAMESPACE_STRICT, Limits};
 use crate::{Error, LimitKind, Result};
 use litchi_ooxml_common::mce::process_str;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
+use litchi_ooxml_common::xml::namespace::NsReader;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
-use quick_xml::reader::NsReader;
 
 const MAX_DEFINITION_XML: usize = 4 * 1024 * 1024;
 const MAX_NODES: usize = 100_000;

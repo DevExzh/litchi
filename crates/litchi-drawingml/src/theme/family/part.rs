@@ -29,12 +29,12 @@ use std::{
 
 use litchi_core::xml::ReaderOrigin;
 use litchi_core::xml::escape_xml;
+use litchi_ooxml_common::xml::namespace::NsReader;
 use litchi_ooxml_common::xml_name::is_qualified_name;
 use quick_xml::{
     XmlVersion,
     events::{BytesStart, Event},
     name::{Namespace, ResolveResult},
-    reader::NsReader,
 };
 
 use crate::{Error, LimitKind, Result};

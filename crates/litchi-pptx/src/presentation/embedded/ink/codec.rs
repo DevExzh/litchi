@@ -1,4 +1,5 @@
 use crate::Result;
+use crate::namespace::NsReader;
 use crate::presentation::embedded::{
     MAX_XML_DEPTH, increment_nodes, invalid, is_presentationml_name, limit, relationship_value,
     validate_root,
@@ -6,7 +7,6 @@ use crate::presentation::embedded::{
 use litchi_ooxml_common::mce::{Capabilities, Limits as MceLimits, process_markup_compatibility};
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, QName, ResolveResult};
-use quick_xml::reader::NsReader;
 
 pub(crate) const MAX_SLIDE_BYTES: usize = 32 * 1024 * 1024;
 pub(crate) const MAX_INK_BYTES: usize = 16 * 1024 * 1024;

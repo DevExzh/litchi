@@ -9,12 +9,13 @@ use crate::chart::limits::decoded_attribute_value_bytes;
 use crate::{Error, Result};
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use litchi_ooxml_common::xml::attributes::{SeenNames, first_wins};
+use litchi_ooxml_common::xml::namespace::NsReader;
 use litchi_ooxml_common::xml::{is_drawingml_chart_name, is_drawingml_name};
 use quick_xml::XmlVersion;
 use quick_xml::encoding::Decoder;
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::name::{Namespace, ResolveResult};
-use quick_xml::reader::{Config, NsReader};
+use quick_xml::reader::Config;
 use quick_xml::writer::Writer;
 use std::io::BufRead;
 

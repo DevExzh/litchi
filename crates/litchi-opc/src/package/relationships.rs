@@ -8,6 +8,7 @@ use super::{
 use crate::rel::Relationships;
 use crate::source_backed::escaped_xml_attribute_len;
 use crate::xml_attributes::BytesStartExt as _;
+use crate::xml_namespace::NsReader;
 use crate::{
     OpcError, OwnedElementEdit, OwnedElementUpdate, OwnedXmlPart, PackURI, Result, SourceLimitKind,
     SourceLimits, TargetMode,
@@ -16,7 +17,6 @@ use litchi_core::xml::ReaderOrigin;
 use quick_xml::{
     events::Event,
     name::{Namespace, ResolveResult},
-    reader::NsReader,
 };
 use std::collections::HashSet;
 use std::ops::Range;

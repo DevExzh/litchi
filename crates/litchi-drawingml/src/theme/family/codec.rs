@@ -3,13 +3,13 @@
 use std::{fmt, io::Write, sync::Arc};
 
 use litchi_core::xml::ReaderOrigin;
+use litchi_ooxml_common::xml::namespace::NsReader;
 use litchi_ooxml_common::xml_name::is_qualified_name;
 use quick_xml::{
     XmlVersion,
     escape::resolve_xml_entity,
     events::{BytesDecl, BytesRef, BytesStart, Event},
     name::{Namespace, QName, ResolveResult},
-    reader::NsReader,
 };
 
 use crate::{Error, LimitKind, Result};

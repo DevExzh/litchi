@@ -6,13 +6,13 @@ use super::text_format::paragraphs;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
+use crate::namespace::NsReader;
 use litchi_core::xml::ReaderOrigin;
 use litchi_ooxml_common::xml::{DRAWINGML_NAMESPACE, STRICT_DRAWINGML_NAMESPACE};
 use quick_xml::Reader;
 use quick_xml::encoding::Decoder;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, NamespaceResolver, ResolveResult};
-use quick_xml::reader::NsReader;
 
 use super::model::{Slide, invalid};
 use crate::{Error, Result};

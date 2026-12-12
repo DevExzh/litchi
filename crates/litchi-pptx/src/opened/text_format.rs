@@ -1124,7 +1124,7 @@ fn percent_lexical(n: i64, strict: bool) -> String {
 
 fn strict_part(xml: &[u8]) -> Result<bool> {
     use quick_xml::name::{Namespace, ResolveResult};
-    let mut reader = quick_xml::reader::NsReader::from_reader(xml);
+    let mut reader = crate::namespace::NsReader::from_reader(xml);
     loop {
         let (ns, event) = reader
             .read_resolved_event()
@@ -1178,7 +1178,8 @@ fn element_scope(
     let tag = &xml[node.span.start..node.open_end];
     let mut reader = Reader::from_reader(tag);
     if let Event::Start(tag) | Event::Empty(tag) = reader.read_event()? {
-        scope.push(&tag).map_err(|e| Error::Xml(e.to_string()))?;
+        crate::namespace::push_bindings(&mut scope, &tag, tag.decoder())
+            .map_err(|e| Error::Xml(e.to_string()))?;
     }
     Ok(scope)
 }

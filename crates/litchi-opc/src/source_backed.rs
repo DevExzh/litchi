@@ -21,6 +21,7 @@ use crate::pkgreader::{
 };
 use crate::rel::{Relationship, Relationships, TargetMode};
 use crate::xml_attributes::BytesStartExt as _;
+use crate::xml_namespace::NsReader;
 use crate::xml_splice::SourceXmlPart;
 #[cfg(any(unix, windows))]
 use litchi_core::FileSource;
@@ -31,7 +32,6 @@ use litchi_core::{
 use quick_xml::XmlVersion;
 use quick_xml::events::Event;
 use quick_xml::name::{Namespace, ResolveResult};
-use quick_xml::reader::NsReader;
 use sha2::{Digest as _, Sha256};
 use soapberry_zip::ReaderAt as ZipReaderAt;
 use soapberry_zip::ZipOperationAccounting as LowLevelZipOperationAccounting;

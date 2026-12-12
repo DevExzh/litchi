@@ -1,8 +1,8 @@
 //! Single-pass projection of a table's directly authored layout and interior strokes.
 
+use crate::namespace::NsReader;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{NamespaceResolver, ResolveResult};
-use quick_xml::reader::NsReader;
 
 use super::border::{Stroke, StrokeNode};
 use super::shape::{grid_coordinate, invalid, is_drawingml};

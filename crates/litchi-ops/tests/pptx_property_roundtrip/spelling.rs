@@ -12,8 +12,13 @@ fn reference(s: &str) -> String {
 }
 
 fn variant(tag: &[u8], name: &[u8], value: &str) -> Option<String> {
-    if value.is_empty() || value.contains('&') || name.starts_with(b"xmlns") {
+    if value.is_empty() || value.contains('&') {
         return None;
+    }
+    // Both package relationship namespaces and declarations inherited
+    // by fragments are URI values. Keep the prefix and change only its value.
+    if name == b"xmlns" || name.starts_with(b"xmlns:") {
+        return Some(reference(value));
     }
     let id = name.rsplit(|&b| b == b':').next()?;
     if value.starts_with("rId")
@@ -264,6 +269,119 @@ fn removals_have_the_same_survivors_with_escaped_identifiers() {
             let (right, other) = delete(&variant);
             assert_eq!(left, right);
             assert!(image == other);
+        }
+    }
+}
+
+#[test]
+fn local_and_inherited_bindings_select_the_same_property_and_grid_column() {
+    let dml = "http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n";
+    for (prefix, decl) in [("q:", "xmlns:q"), ("", "xmlns")] {
+        for inherited in [true, false] {
+            let binding = format!(r#" {decl}="{dml}""#);
+            let declare = if inherited { "" } else { binding.as_str() };
+            let bytes = edit_part(&fixture(SHAPES), SLIDE, |xml| {
+                let xml = if inherited {
+                    replace(xml, "<p:sld ", &format!("<p:sld{binding} "))
+                } else {
+                    xml.to_owned()
+                };
+                let xml = replace(
+                    &xml,
+                    "<a:tcPr/>",
+                    &format!(
+                        r#"<{prefix}tcPr{declare} marL="25400"><{prefix}lnL w="25400"><a:solidFill><a:srgbClr val="00FF00"/></a:solidFill></{prefix}lnL></{prefix}tcPr>"#
+                    ),
+                );
+                let xml = replace(
+                    &xml,
+                    r#"<a:gridCol w="1574800"/>"#,
+                    &format!(r#"<{prefix}gridCol{declare} w="1574800"/>"#),
+                );
+                let xml = replace(
+                    &xml,
+                    "<a:spAutoFit/>",
+                    &format!(r#"<{prefix}normAutofit{declare} fontScale="80000"/>"#),
+                );
+                replace(
+                    &xml,
+                    "<a:noFill/></p:spPr>",
+                    &format!(r#"<a:noFill/><{prefix}ln{declare} w="25400"/></p:spPr>"#),
+                )
+            });
+            for original in owners(&bytes) {
+                let mut file = original;
+                for (path, key, old, new, expected) in [
+                    (CELL, "padding.left", "2pt", "4pt", "4pt"),
+                    (
+                        CELL,
+                        "border.left",
+                        "2pt solid #00FF00",
+                        "3pt solid FF0000",
+                        "3pt solid #FF0000",
+                    ),
+                    (SHAPE, "lineWidth", "2pt", "4pt", "4pt"),
+                    (SHAPE, "fontScale", "80%", "55%", "55%"),
+                    (
+                        TABLE,
+                        "colWidths",
+                        "124pt,124pt,124pt",
+                        "1in,1in,1in",
+                        "2.54cm,2.54cm,2.54cm",
+                    ),
+                ] {
+                    assert_eq!(
+                        value(&file, path, key).as_deref(),
+                        Some(old),
+                        "{key} {decl}"
+                    );
+                    let before = file.to_bytes().unwrap();
+                    assert!(
+                        file.set(path, props! {Key::wire(key)=>old})
+                            .unwrap()
+                            .to_bytes()
+                            .unwrap()
+                            == before
+                    );
+                    file = file.set(path, props! {Key::wire(key)=>new}).unwrap();
+                    assert_eq!(value(&file, path, key).as_deref(), Some(expected));
+                }
+                let output = file.to_bytes().unwrap();
+                let pkg = litchi_opc::OpcPackage::from_bytes(&output, Default::default()).unwrap();
+                let part = pkg
+                    .get_part(&litchi_opc::PackURI::new(SLIDE).unwrap())
+                    .unwrap();
+                let xml = std::str::from_utf8(part.blob()).unwrap();
+                let cell = xml
+                    .split_once("<a:tc>")
+                    .unwrap()
+                    .1
+                    .split_once("</a:tc>")
+                    .unwrap()
+                    .0;
+                assert_eq!(
+                    cell.matches("tcPr").count(),
+                    2,
+                    "one start and one end: {cell}"
+                );
+                assert!(xml.contains(r#"cx="2743200""#));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_grid_with_a_missing_column_cannot_shrink_the_frame() {
+    let bytes = edit_part(&fixture(SHAPES), SLIDE, |s| {
+        replace(s, r#"<a:gridCol w="1574800"/>"#, "")
+    });
+    for file in owners(&bytes) {
+        for (path, key, new) in [
+            (TABLE, "colWidths", "1in,2in"),
+            ("/slide[1]/table[1]/col[1]", "width", "1in"),
+        ] {
+            assert!(file.set(path, props! {Key::wire(key)=>new}).is_err());
+            assert!(file.to_bytes().unwrap() == bytes);
         }
     }
 }

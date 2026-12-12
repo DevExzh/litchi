@@ -23,9 +23,9 @@ use std::collections::{HashMap, HashSet};
 
 use litchi_core::xml::escape_xml;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
+use litchi_ooxml_common::xml::namespace::NsReader;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
-use quick_xml::reader::NsReader;
 
 pub use super::Limits;
 use super::{DGM_NAMESPACE, DGM_NAMESPACE_STRICT};

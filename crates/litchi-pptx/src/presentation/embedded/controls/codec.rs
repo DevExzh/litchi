@@ -1,6 +1,7 @@
 use super::model::Persistence;
 use super::{ACTIVEX_NAMESPACE, MAX_CONTROLS, MAX_SLIDE_XML_BYTES};
 use crate::Result;
+use crate::namespace::NsReader;
 use crate::presentation::embedded::{
     MAX_XML_ATTRIBUTES, MAX_XML_DEPTH, bounded, increment_nodes, invalid, is_presentationml_name,
     limit, relationship_value, validate_root,
@@ -12,7 +13,6 @@ use litchi_ooxml_common::xml::unqualified_attribute_value;
 use quick_xml::encoding::Decoder;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, NamespaceResolver, ResolveResult};
-use quick_xml::reader::NsReader;
 
 #[derive(Default)]
 pub(crate) struct Parsed {

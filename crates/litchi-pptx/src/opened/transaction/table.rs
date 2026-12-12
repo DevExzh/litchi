@@ -424,8 +424,27 @@ impl Edit {
         };
         let span = shape.common().span()?.range(xml.len())?;
         let table = frame_table(xml, span.clone())?;
-        let before = table.grid_columns()?.len();
+        let before_widths = table.grid_columns()?;
+        let before = before_widths.len();
         let cells: Vec<usize> = table.rows()?.iter().map(|row| row.cell_count()).collect();
+        if matches!(change, Change::Widths(_) | Change::Width { .. })
+            && shape.transform()?.and_then(|t| t.extent()).is_none()
+        {
+            return Err(crate::Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedTarget,
+                "resize_table_columns",
+                "the table frame has no extent to synchronize",
+            ));
+        }
+        if matches!(change, Change::Widths(_) | Change::Width { .. })
+            && (before == 0 || cells.iter().any(|count| *count != before))
+        {
+            return Err(crate::Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedTarget,
+                "resize_table_columns",
+                "the grid must have one column per table cell in each row",
+            ));
+        }
         let Some(next) = crate::table::columns::change(xml, span, change)? else {
             return Ok(false);
         };
@@ -460,15 +479,24 @@ impl Edit {
         let rows = after.rows()?;
         let staged_cells: Vec<_> = rows.iter().map(|row| Some(row.cell_count())).collect();
         let dimensions_match = match change {
-            Change::Widths(expected) => {
-                widths == expected
+            Change::Widths(_) | Change::Width { .. } => {
+                let matches = match change {
+                    Change::Width { column, width } => widths.iter().enumerate().all(|(i, w)| {
+                        if i == column {
+                            *w == width
+                        } else {
+                            before_widths.get(i) == Some(w)
+                        }
+                    }),
+                    Change::Widths(all) => widths == all,
+                    _ => false,
+                };
+                let total: i128 = widths.iter().copied().map(i128::from).sum();
+                matches
                     && shape
                         .transform()?
                         .and_then(|t| t.extent())
-                        .is_some_and(|size| {
-                            i128::from(size.width().as_emu())
-                                == expected.iter().map(|&w| i128::from(w)).sum::<i128>()
-                        })
+                        .is_some_and(|size| i128::from(size.width().as_emu()) == total)
             },
             Change::UniformRowHeight(expected) => {
                 let mut equal = shape

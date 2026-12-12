@@ -1,10 +1,10 @@
 //! Direct drawing properties in a selected PresentationML scene.
 
+use crate::namespace::NsReader;
 use crate::{Error, Result};
 use litchi_drawingml::text::{Anchor, Autofit, Coordinate32, Direction, Wrap};
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
-use quick_xml::reader::NsReader;
 
 /// A directly authored fill choice projected for a shape outline, shape or slide.
 #[derive(Clone)]

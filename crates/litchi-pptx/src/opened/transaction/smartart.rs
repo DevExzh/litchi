@@ -7,6 +7,7 @@
 //! cached drawing so the data model always names exactly the drawing the
 //! slide relates.
 
+use crate::namespace::NsReader;
 use litchi_drawingml::diagram::authoring::{Spec, colors_xml, quick_style_xml};
 use litchi_drawingml::diagram::{
     DIAGRAM_COLORS_REL, DIAGRAM_DATA_REL, DIAGRAM_LAYOUT_REL, DIAGRAM_QUICK_STYLE_REL, Limits,
@@ -16,7 +17,6 @@ use litchi_opc::constants::content_type as ct;
 use litchi_opc::{BlobPart, OpcPackage, PackURI};
 use quick_xml::events::Event;
 use quick_xml::name::{Namespace, ResolveResult};
-use quick_xml::reader::NsReader;
 
 use super::{Edit, invalid, next_shape_id};
 use crate::Result;

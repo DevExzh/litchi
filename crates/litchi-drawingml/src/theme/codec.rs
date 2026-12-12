@@ -4,9 +4,10 @@ use std::{borrow::Cow, collections::BTreeSet, ops::Range};
 
 use litchi_core::xml::ReaderOrigin;
 use litchi_ooxml_common::mce::process_ooxml;
+use litchi_ooxml_common::xml::namespace::NsReader;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
-use quick_xml::reader::{NsReader, Reader};
+use quick_xml::reader::Reader;
 
 use crate::{Error, LimitKind, Result};
 
@@ -2476,9 +2477,7 @@ fn validate_replacement_attributes(
                 ));
             }
             let namespace = match namespace {
-                ResolveResult::Bound(Namespace(value)) => {
-                    Some(normalized_namespace_name(value, reader.decoder())?)
-                },
+                ResolveResult::Bound(Namespace(value)) => Some(Cow::Borrowed(value)),
                 ResolveResult::Unbound => None,
                 ResolveResult::Unknown(_) => unreachable!("unknown namespace was rejected"),
             };
@@ -2506,19 +2505,6 @@ fn validate_replacement_attributes(
 struct ExpandedAttributeName<'a> {
     namespace: Option<Cow<'a, [u8]>>,
     local: &'a [u8],
-}
-
-fn normalized_namespace_name<'a>(
-    value: &'a [u8],
-    decoder: quick_xml::encoding::Decoder,
-) -> Result<Cow<'a, [u8]>> {
-    let decoded = decoder.decode(value).map_err(xml_error)?;
-    let unescaped = quick_xml::escape::unescape(&decoded).map_err(xml_error)?;
-    if unescaped.as_ref().as_bytes() == value {
-        Ok(Cow::Borrowed(value))
-    } else {
-        Ok(Cow::Owned(unescaped.into_owned().into_bytes()))
-    }
 }
 
 fn optional_attribute_value_range(raw: &[u8], wanted: &[u8]) -> Result<Option<Range<usize>>> {

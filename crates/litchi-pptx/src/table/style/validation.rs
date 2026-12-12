@@ -7,6 +7,7 @@ use super::{
     MAX_PRESENTATION_BYTES, MAX_STYLES, P, PART_NAME_ATTEMPTS, PS, RELATIONSHIP_ID_ATTEMPTS,
     STRICT_REL, allocation, invalid, limit, xml_error,
 };
+use crate::namespace::NsReader;
 use crate::package::signature::{refuse_signed_change, settle_unsigned_change};
 use crate::{Error, Result};
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
@@ -14,7 +15,6 @@ use litchi_opc::part::{BlobPart, Part};
 use litchi_opc::{OpcPackage, PackURI, TargetMode};
 use quick_xml::events::Event;
 use quick_xml::name::{Namespace, ResolveResult};
-use quick_xml::reader::NsReader;
 use std::collections::HashSet;
 
 /// Borrow the optional, fully validated table-style relationship.

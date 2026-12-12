@@ -121,7 +121,8 @@ fn title_text(title: Option<&TitleText>) -> Option<String> {
 /// Read the first DrawingML line and RGB color of preserved chart properties.
 /// Some chart fragments inherit their namespace bindings from the chart.
 fn shape_style(properties: Option<&ShapeProperties>) -> (Option<Argb>, Option<f64>) {
-    use quick_xml::{NsReader, events::Event, name::ResolveResult};
+    use litchi_ooxml_common::xml::namespace::NsReader;
+    use quick_xml::{events::Event, name::ResolveResult};
 
     let Some(properties) = properties else {
         return (None, None);

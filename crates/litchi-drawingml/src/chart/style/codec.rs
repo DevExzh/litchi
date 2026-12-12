@@ -11,10 +11,10 @@ use crate::chart::limits::{
 };
 use crate::{Error, LimitKind, Result};
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
+use litchi_ooxml_common::xml::namespace::NsReader;
 use quick_xml::XmlVersion;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::ResolveResult;
-use quick_xml::reader::NsReader;
 use std::collections::HashSet;
 
 const CS: &str = "http://schemas.microsoft.com/office/drawing/2012/chartStyle";

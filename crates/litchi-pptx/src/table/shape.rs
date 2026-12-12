@@ -4,15 +4,15 @@
 //! compact byte spans are allocated while indexing, so reading a large table
 //! does not duplicate its XML subtrees.
 
+use crate::namespace::NsReader;
 use litchi_core::xml::ReaderOrigin;
-use litchi_ooxml_common::mce::{InScopeNamespaces, Limits as MceLimits};
+use litchi_ooxml_common::mce::Limits as MceLimits;
 use litchi_ooxml_common::xml::{
     DRAWINGML_NAMESPACE, STRICT_DRAWINGML_NAMESPACE, decode_xml_reference,
 };
 use quick_xml::XmlVersion;
 use quick_xml::events::Event;
 use quick_xml::name::{Namespace, NamespaceResolver, PrefixDeclaration, QName, ResolveResult};
-use quick_xml::reader::NsReader;
 
 use super::{CellBorder, CellEdge, GridNode};
 use crate::{Error, Result};
@@ -58,7 +58,7 @@ pub(crate) fn inherited_scope(owner: &[u8], offset: usize) -> Result<NamespaceRe
 
 impl NamespaceContext<'_> {
     fn resolver(self) -> Result<NamespaceResolver> {
-        let scope = InScopeNamespaces::at_offset(self.owner, self.offset, &MceLimits::default())?;
+        let scope = crate::namespace::inherited(self.owner, self.offset, &MceLimits::default())?;
         let mut resolver = NamespaceResolver::default();
         for (prefix, namespace) in scope.iter() {
             let declaration = if prefix.is_empty() {
@@ -777,7 +777,7 @@ fn scan_text_fragment(
         let Ok(Event::Start(root)) = reader.read_event() else {
             return Ok(None);
         };
-        if scope.push(&root).is_err() {
+        if crate::namespace::push_bindings(&mut scope, &root, root.decoder()).is_err() {
             return Ok(None);
         }
         let mut prefixes: Vec<(Vec<u8>, Namespaced)> = Vec::new();

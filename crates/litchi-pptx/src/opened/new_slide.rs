@@ -12,9 +12,9 @@
 use std::collections::HashSet;
 use std::fmt::Write as _;
 
+use crate::namespace::NsReader;
 use quick_xml::events::Event;
 use quick_xml::name::{Namespace, ResolveResult};
-use quick_xml::reader::NsReader;
 
 use crate::master_layout::PlaceholderKind;
 use crate::{Error, Result};

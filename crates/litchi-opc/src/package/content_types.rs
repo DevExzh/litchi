@@ -8,10 +8,10 @@ use crate::limits::SourceLimitKind;
 use crate::source_backed::content_types_plan::collapse_xml_token;
 use crate::source_backed::escaped_xml_attribute_len;
 use crate::xml_attributes::BytesStartExt as _;
+use crate::xml_namespace::NsReader;
 use litchi_core::xml::ReaderOrigin;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
-use quick_xml::reader::NsReader;
 use std::sync::Arc as SharedArc;
 
 /// One borrowed content-type override to add to a source manifest.
