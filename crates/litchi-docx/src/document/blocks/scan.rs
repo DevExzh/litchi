@@ -487,11 +487,12 @@ pub(crate) fn index(
 
     loop {
         let start = offset(reader_origin, reader.buffer_position())?;
-        let event = reader
-            .read_event()
+        let next = reader.read_event();
+        let event = next
+            .as_ref()
             .map_err(|_| Error::Xml("malformed block XML".into()))?;
         let end = offset(reader_origin, reader.buffer_position())?;
-        if let Event::Start(element) | Event::Empty(element) = &event {
+        if let Event::Start(element) | Event::Empty(element) = event {
             scan.enter_scope(element, depth)?;
             nodes = nodes.checked_add(1).ok_or_else(|| {
                 Error::InvalidFormat("block container element counter overflow".into())
@@ -514,15 +515,15 @@ pub(crate) fn index(
         }
         match event {
             Event::Start(element) => {
-                validate_element(&scan.resolver, reader.decoder(), &element)?;
+                validate_element(&scan.resolver, reader.decoder(), element)?;
                 depth = depth.checked_add(1).ok_or_else(depth_error)?;
                 if depth > MAX_DEPTH {
                     return Err(depth_error());
                 }
-                scan.start(&element, depth, start)?;
+                scan.start(element, depth, start)?;
             },
             Event::Empty(element) => {
-                validate_element(&scan.resolver, reader.decoder(), &element)?;
+                validate_element(&scan.resolver, reader.decoder(), element)?;
                 let child_depth = depth.checked_add(1).ok_or_else(depth_error)?;
                 if child_depth > MAX_DEPTH {
                     return Err(depth_error());
@@ -530,7 +531,7 @@ pub(crate) fn index(
                 if depth == 0 {
                     root_phase = RootPhase::Closed;
                 }
-                scan.empty(&element, child_depth, (start, end))?;
+                scan.empty(element, child_depth, (start, end))?;
                 scan.leave_scope(child_depth);
             },
             Event::End(_) => {
@@ -596,7 +597,7 @@ pub(crate) fn index(
                     ));
                 }
                 validate_text(
-                    &litchi_ooxml_common::xml::decode_xml_reference(&reference)
+                    &litchi_ooxml_common::xml::decode_xml_reference(reference)
                         .map_err(|_| Error::Xml("invalid block XML reference".into()))?,
                 )?;
             },
