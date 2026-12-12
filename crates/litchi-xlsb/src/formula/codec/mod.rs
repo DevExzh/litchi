@@ -13,4 +13,4 @@ mod tests;
 
 pub use parser::Parser;
 pub use semantic::{Compiler, Resolution};
-pub(crate) use wire::FormulaStreams;
+pub(crate) use wire::{FormulaStreams, GroupFrame};

@@ -4,6 +4,7 @@
 //! state, stream decoding, semantic conversions, and record validation.
 
 mod codec;
+mod groups;
 mod model;
 mod payload;
 mod semantic;
@@ -12,6 +13,7 @@ mod validation;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use groups::{DataRecord, FormulaSite, GroupRole, orphan_definition};
 pub(crate) use model::CellsReader;
 #[allow(
     unused_imports,

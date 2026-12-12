@@ -4,9 +4,10 @@
 use std::ops::ControlFlow;
 
 use super::{CellValue, Error, Result, SourceInner, Tolerance, ToleranceReport, WorksheetData};
-use crate::binary_index::{CellOffset, LimitKind, Limits, MAX_COLUMN_INDEX, is_cell_kind};
+use crate::binary_index::{CellOffset, LimitKind, Limits, MAX_COLUMN_INDEX};
 use crate::package::cells_reader::{
-    CellContent, Scalar, decode_cell, parse_dimensions, parse_row_info, shared_value,
+    CellContent, DataRecord, FormulaSite, GroupRole, Scalar, decode_cell, orphan_definition,
+    parse_dimensions, parse_row_info, shared_value,
 };
 use crate::raw::kind;
 
@@ -100,6 +101,8 @@ impl SourceInner {
         let cell_xf_count = self.styles()?.cell_xfs.len();
         let mut phase = Phase::Dimensions;
         let mut previous_row = None;
+        let mut formula: Option<FormulaSite> = None;
+        let mut ranges = Vec::new();
         let mut current = Row::default();
         let mut record_count = 0usize;
         let mut cell_count = 0usize;
@@ -124,9 +127,33 @@ impl SourceInner {
                     Phase::Dimensions if typ == kind::WS_DIM => {
                         parse_dimensions(data)?;
                         phase = Phase::BeginData;
+                        return Ok(ControlFlow::Continue(()));
                     },
-                    Phase::BeginData if typ == kind::BEGIN_SHEET_DATA => phase = Phase::Rows,
-                    Phase::Rows if typ == kind::ROW_HDR => {
+                    Phase::BeginData if typ == kind::BEGIN_SHEET_DATA => {
+                        phase = Phase::Rows;
+                        return Ok(ControlFlow::Continue(()));
+                    },
+                    Phase::Rows => {},
+                    Phase::Dimensions | Phase::BeginData | Phase::Finished => {
+                        return Ok(ControlFlow::Continue(()));
+                    },
+                }
+                let next = DataRecord::classify(typ);
+                if let Some(site) = formula.take() {
+                    match site.follow(next, data, limits.raw, &ranges, |range| *range)? {
+                        GroupRole::Definition(frame) => {
+                            ranges.try_reserve(1).map_err(|source| Error::Allocation {
+                                resource: "worksheet formula ranges",
+                                source,
+                            })?;
+                            ranges.push(frame.range);
+                            return Ok(ControlFlow::Continue(()));
+                        },
+                        GroupRole::Member(_) | GroupRole::Standalone => {},
+                    }
+                }
+                match next {
+                    DataRecord::Row => {
                         let info = parse_row_info(
                             data,
                             cell_xf_count,
@@ -143,13 +170,13 @@ impl SourceInner {
                         }
                         previous_row = Some(info.row);
                     },
-                    Phase::Rows if typ == kind::END_SHEET_DATA => {
+                    DataRecord::End => {
                         if let ControlFlow::Break(value) = current.flush(&mut deliver)? {
                             return Ok(ControlFlow::Break(value));
                         }
                         phase = Phase::Finished;
                     },
-                    Phase::Rows if is_cell_kind(typ) => {
+                    DataRecord::Cell => {
                         cell_count += 1;
                         if cell_count > limits.max_cells {
                             if let ControlFlow::Break(value) = current.flush(&mut deliver)? {
@@ -182,17 +209,22 @@ impl SourceInner {
                             record_kind: typ.get(),
                         };
                         let value = match content {
-                            CellContent::Scalar(value)
-                            | CellContent::Formula {
-                                cached_value: value,
+                            CellContent::Scalar(value) => Value::Scalar(value),
+                            CellContent::Formula {
+                                cached_value,
+                                streams,
                                 ..
-                            } => Value::Scalar(value),
+                            } => {
+                                formula = Some(FormulaSite::new((row, header.col), &streams)?);
+                                Value::Scalar(cached_value)
+                            },
                             CellContent::Shared(index) => Value::Shared(index),
                             CellContent::Rich(rich) => Value::Scalar(Scalar::String(rich.text)),
                         };
                         current.push(offset, value)?;
                     },
-                    Phase::Dimensions | Phase::BeginData | Phase::Rows | Phase::Finished => {},
+                    DataRecord::Definition(_) => return Err(orphan_definition()),
+                    DataRecord::Other => {},
                 }
                 Ok(ControlFlow::Continue(()))
             },

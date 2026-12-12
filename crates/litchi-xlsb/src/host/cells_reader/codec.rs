@@ -6,6 +6,7 @@
 //! BIFF12 stream decoding and worksheet feature orchestration.
 
 use super::model::{CellsReader, Dimensions, ParsedFormulaCell};
+use super::{DataRecord, FormulaSite, GroupRole};
 use crate::conditional_formatting::{Formatting, parse_classic_header};
 use crate::hyperlinks::Hyperlink;
 use crate::leniency::{Leniency, Tolerance, ToleranceReport};
@@ -13,7 +14,7 @@ use crate::merged_cells::MergedCell;
 use crate::package::cell::Cell;
 use crate::package::data_validation::parse_collection_settings;
 use crate::package::error::{Error, Result};
-use crate::package::formula::{Context, Group, GroupKind};
+use crate::package::formula::Context;
 use crate::package::records::Stream;
 use crate::package::shared_strings::SharedString;
 use crate::package::web_extension_bindings::Binding;
@@ -156,14 +157,12 @@ where
                 typ
             };
 
-            if typ == kind::END_SHEET_DATA {
-                // BrtEndSheetData - continue to read advanced features
-                self.read_advanced_features()?;
-                return Ok(None);
-            }
-
-            match typ {
-                kind::ROW_HDR => {
+            match DataRecord::classify(typ) {
+                DataRecord::End => {
+                    self.read_advanced_features()?;
+                    return Ok(None);
+                },
+                DataRecord::Row => {
                     let info = super::parse_row_info(
                         &self.buf,
                         self.cell_xf_count,
@@ -175,12 +174,8 @@ where
                     self.last_row = Some(info.row);
                     self.row_infos.push(info);
                 },
-                kind::ARR_FMLA | kind::SHR_FMLA => {
-                    return Err(Error::InvalidFormula(
-                        "array/shared formula definition is not immediately preceded by a formula cell",
-                    ));
-                },
-                typ if crate::binary_index::is_cell_kind(typ) => {
+                DataRecord::Definition(_) => return Err(super::orphan_definition()),
+                DataRecord::Cell => {
                     let row = self.current_row;
                     let (header, content) = super::decode_cell(
                         typ,
@@ -208,81 +203,57 @@ where
                             streams,
                             flags,
                         } => {
+                            let site = FormulaSite::new((row, header.col), &streams)?;
                             let parsed = ParsedFormulaCell {
                                 header,
                                 cached_value: cached_value.into(),
                                 formula: streams.into_owned(),
                                 flags,
                             };
-                            self.resolve_formula_record(parsed)?
+                            self.resolve_formula_record(parsed, site)?
                         },
                     };
                     return Ok(Some(cell));
                 },
-                _ => {},
+                DataRecord::Other => {},
             }
         }
     }
 
-    fn resolve_formula_record(&mut self, parsed: ParsedFormulaCell) -> Result<Cell> {
-        let position = (self.current_row, parsed.header.col);
-        let exp_cell = parsed.formula.exp_cell()?;
-
+    fn resolve_formula_record(
+        &mut self,
+        parsed: ParsedFormulaCell,
+        site: FormulaSite,
+    ) -> Result<Cell> {
         let next_type = self.iter.read_type()?;
         let mut next_data = Vec::new();
         let _ = self.iter.fill_buffer(&mut next_data)?;
-        let new_group = match next_type {
-            kind::ARR_FMLA => Some(Group::parse_array(&next_data, self.raw_limits)?),
-            kind::SHR_FMLA => Some(Group::parse_shared(&next_data, self.raw_limits)?),
-            _ => {
+        let role = site.follow(
+            DataRecord::classify(next_type),
+            &next_data,
+            self.raw_limits,
+            &self.formula_groups,
+            |group| group.range,
+        )?;
+        let group = match role {
+            GroupRole::Definition(frame) => {
+                let group = Arc::new(frame.into_owned());
+                self.formula_groups.push(Arc::clone(&group));
+                Some(group)
+            },
+            GroupRole::Member(group) => {
+                self.pending_record = Some((next_type, next_data));
+                Some(group)
+            },
+            GroupRole::Standalone => {
                 self.pending_record = Some((next_type, next_data));
                 None
             },
         };
 
-        let group = if let Some(group) = new_group {
-            if exp_cell.is_none() {
-                return Err(Error::InvalidFormula(
-                    "formula definition is not preceded by PtgExp",
-                ));
-            }
-            if exp_cell != Some(position) {
-                return Err(Error::InvalidFormula(
-                    "group definition at (, ) is referenced by PtgExp (, )",
-                ));
-            }
-            if group.formula.rgce.first() == Some(&crate::package::formula::ptg_types::PTG_EXP) {
-                return Err(Error::InvalidFormula(
-                    "array/shared formula definition cannot contain PtgExp",
-                ));
-            }
-            match group.kind {
-                GroupKind::Array if group.range.top_left() != position => {
-                    return Err(Error::InvalidFormula("BrtArrFmla range is not anchored"));
-                },
-                GroupKind::Shared if group.range.top_left() != position => {
-                    return Err(Error::InvalidFormula("BrtShrFmla range is not anchored"));
-                },
-                _ => {},
-            }
-            let group = Arc::new(group);
-            self.formula_groups.push(Arc::clone(&group));
-            Some(group)
-        } else if let Some(target) = exp_cell {
-            self.formula_groups
-                .iter()
-                .rev()
-                .find(|group| {
-                    group.range.top_left() == target && group.range.contains(position.0, position.1)
-                })
-                .cloned()
-        } else {
-            None
-        };
-
         if let Some(group) = group {
             Ok(Cell::new_grouped_formula(
-                position.0,
+                self.current_row,
                 parsed.header,
                 parsed.cached_value,
                 parsed.formula,
@@ -291,13 +262,9 @@ where
                 self.formula_context,
                 self.raw_limits,
             )?)
-        } else if exp_cell.is_some() {
-            Err(Error::InvalidFormula(
-                "PtgExp cell has no array/shared formula definition",
-            ))
         } else {
             Ok(Cell::new_formula_binary(
-                position.0,
+                self.current_row,
                 parsed.header,
                 parsed.cached_value,
                 parsed.formula,

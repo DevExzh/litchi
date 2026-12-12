@@ -45,6 +45,6 @@ pub enum Error {
 /// Result type for standalone formula codecs.
 pub type Result<T> = std::result::Result<T, Error>;
 
-pub(crate) use codec::FormulaStreams;
 pub use codec::{Compiler, Parser, Resolution};
+pub(crate) use codec::{FormulaStreams, GroupFrame};
 pub use model::*;
