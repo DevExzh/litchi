@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Render clean Word exports and check refusals for built-in and optional TSV inputs.
 
-The TSV needs source and ext columns. Source paths are relative to one of
+The TSV needs source and ext columns. The optional permissive_code column
+records the result of an earlier export without strict loss refusal.
+Source paths are relative to one of
 --root's directories, or the last three path components of tracked fixtures.
 Requires Poppler and Pillow. A --renderer command takes an absolute input path and a PDF output path.
 """
@@ -42,7 +44,7 @@ def cases(manifest, roots):
                 paths = fixtures[name]
             if len(paths) != 1:
                 raise ValueError(f"Expected one source for {name}, found {paths}")
-            yield paths[0].resolve(), target, row.get("code")
+            yield paths[0].resolve(), target, row.get("permissive_code") or row.get("code")
 
 
 def word_boxes(data, text):
@@ -232,9 +234,14 @@ def check(case, args):
         if failed and strict.read_bytes() != sentinel:
             raise ValueError("strict refusal replaced an existing file")
         if rc:
-            if not failed or normal.exists() or previous in ("ok", "loss", "required", "valid"):
+            if not failed or normal.exists() or previous in ("ok", "required", "valid"):
                 raise ValueError(f"unexpected publication failure {report}")
-            if previous and report.get("code") != previous:
+            # A prior strict loss can precede a writer limit in permissive
+            # mode. Only a permissive baseline establishes the latter.
+            if previous == "loss":
+                if not result.get("error", "").startswith("conversion refused a loss"):
+                    raise ValueError(f"expected loss refusal, received {result}")
+            elif previous and report.get("code") != previous:
                 raise ValueError(f"input error changed from {previous} to {report}")
             if report.get("code") not in {
                 "limit_exceeded", "unsupported_capability", "unsupported_format",

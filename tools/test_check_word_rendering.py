@@ -1,5 +1,6 @@
 """Regression tests for Poppler output and page visibility."""
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from PIL import Image
@@ -33,6 +34,16 @@ class RenderingTests(unittest.TestCase):
         with patch.object(gate, "raster", side_effect=[left, left, left, blank]):
             pages = (None, ["", ""], [[], []], [])
             self.assertIn("page 2", gate.compare(pages, pages))
+
+    def test_strict_loss_can_precede_permissive_writer_limit(self):
+        limited = (1, {"code": "limit_exceeded"})
+        refused = (5, {"error": "conversion refused a loss"})
+        args = SimpleNamespace(cli="unused")
+        with patch.object(gate, "convert", side_effect=[limited, refused]):
+            self.assertEqual(gate.check(("input.rtf", "doc", "loss"), args), "limit_exceeded")
+        with patch.object(gate, "convert", side_effect=[limited, refused]):
+            with self.assertRaisesRegex(ValueError, "unexpected publication failure"):
+                gate.check(("input.rtf", "doc", "ok"), args)
 
     def test_image_extent_uses_resolution(self):
         data = b"page num type\n---\n1 0 image 96 96 rgb 3 8 image no 3 0 96 96 50B 1%\n"
