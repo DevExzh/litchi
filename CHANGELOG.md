@@ -574,6 +574,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- XLSB `visit_cached_values` delivers cells only from completed rows. A limit reached mid-row now returns an error before any callback can see a provisional value.
 - Sequential XLSB reads validate tables and external links even on formula-free worksheets. A single worksheet can now hold a million cells under the default scan limits. Explicit binary-index limits still apply.
 - Sequential XLSB reads now check worksheet features, scenarios, comments and formula references like grid reads. They report worksheet repairs once and return the same error when PivotTable formula context is unavailable.
 - XLSB grids and sequential reads reject truncated cells, inconsistent row or formula lengths and misplaced shared or array formula definitions. Both report ignored trailing cell bytes and keep the last value at a repeated coordinate, including cells before the first row header.
