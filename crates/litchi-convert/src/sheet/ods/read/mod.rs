@@ -122,6 +122,11 @@ pub(in crate::sheet) fn read_for_target(
         }
         sheet.protection.protected =
             matches!(table.copied((TABLENS, "protected")), Some("true" | "1"));
+        if sheet.protection.protected && !book.styles.cell_xfs[0].locked {
+            // Calc can keep an implicit cell locked despite an unlocked
+            // default style. The Excel writers apply the workbook XF.
+            rec.degraded(Category::Protection, loc, Reason::Approximated)?;
+        }
         if has_verifier(table)
             || table
                 .children()
@@ -847,9 +852,38 @@ impl Grid<'_, '_, '_> {
             .copied((TABLENS, "default-cell-style-name"))
             .map(|s| self.formats.xf(s, 0, self.book, loc, self.rec))
             .transpose()?;
+        let cells = || {
+            n.children().filter(|c| {
+                c.has_tag_name((TABLENS, "table-cell"))
+                    || c.has_tag_name((TABLENS, "covered-table-cell"))
+            })
+        };
+        // A Calc row default applies to the declared cells, including blank
+        // ones. An Excel row XF would also affect every undeclared column.
+        let mut inline = false;
+        if xf.is_some_and(|id| id != 0) {
+            let width = cells().fold(0_u32, |width, c| {
+                width.saturating_add(repeat(c, "number-columns-repeated"))
+            });
+            if width <= litchi_sheet::formula::MAX_COLUMN {
+                let copies = u64::from(width) * u64::from(last.saturating_sub(row));
+                if copies.saturating_mul(size_of::<Cell>() as u64)
+                    <= crate::shared::odf::read::MAX_EXPANDED_SPACES
+                {
+                    inline = true;
+                } else {
+                    let category = if sheet.protection.protected {
+                        Category::Protection
+                    } else {
+                        Category::CellStyles
+                    };
+                    self.rec.degraded(category, loc, Reason::Approximated)?;
+                }
+            }
+        }
         let info = RowInfo {
             height,
-            xf,
+            xf: if inline { Some(0) } else { xf },
             hidden: group.hidden || row_hidden(n),
             ..group
         };
@@ -870,10 +904,7 @@ impl Grid<'_, '_, '_> {
         let first_cell = sheet.cells.len();
 
         let mut col = 0u32;
-        for cell in n.children().filter(|c| {
-            c.has_tag_name((TABLENS, "table-cell"))
-                || c.has_tag_name((TABLENS, "covered-table-cell"))
-        }) {
+        for cell in cells() {
             cell.consumed();
             let columns = repeat(cell, "number-columns-repeated");
             let end = col
@@ -918,7 +949,8 @@ impl Grid<'_, '_, '_> {
                 continue;
             }
             let style = cell.copied((TABLENS, "style-name"));
-            if style.is_some()
+            if inline
+                || style.is_some()
                 || cell.children().any(|n| n.is_element())
                 || cell.attributes().any(|a| {
                     matches!(
@@ -955,6 +987,7 @@ impl Grid<'_, '_, '_> {
                         style,
                         Range::new(row, col, last - 1, end - 1),
                         xf,
+                        inline,
                     )?;
                 }
             }
@@ -998,6 +1031,7 @@ impl Grid<'_, '_, '_> {
         style: Option<&str>,
         range: Range,
         row_xf: Option<u32>,
+        inline: bool,
     ) -> Result<()> {
         let (r, c) = (range.first_row, range.first_column);
         let loc = Location::Cell {
@@ -1077,7 +1111,8 @@ impl Grid<'_, '_, '_> {
             self.rec
                 .degraded(Category::Hyperlinks, loc, Reason::NotRepresentable)?;
         }
-        if matches!(value, Value::Blank)
+        if !inline
+            && matches!(value, Value::Blank)
             && formula.is_none()
             && annotation.is_none()
             && link.is_none()

@@ -1246,3 +1246,23 @@ fn inspecting_sheet_fields_cannot_consume_an_attribute_on_a_different_element() 
         assert!(report.findings().iter().any(|f|matches!(&f.reason,Reason::UnmappedOdf{attribute:Some(a),..} if a.ends_with(field))),"{report:?}");
     }
 }
+
+#[test]
+fn partial_unlocked_rows_leave_unwritten_columns_locked() {
+    let input = sample(
+        Kind::Spreadsheet,
+        r#"<style:style style:name="Open" style:family="table-cell"><style:table-cell-properties style:cell-protect="none"/></style:style>"#,
+        r#"<table:table table:name="S" table:protected="true"><table:table-column table:number-columns-repeated="3"/><table:table-row table:default-cell-style-name="Open"><table:table-cell office:value-type="float" office:value="18"/><table:table-cell/></table:table-row></table:table>"#,
+    );
+    let options = Options::new();
+    let book = read(&input, &mut Recorder::new(&options)).unwrap();
+    let sheet = &book.sheets[0];
+    assert_eq!(sheet.cells.len(), 2);
+    assert!(
+        sheet
+            .cells
+            .iter()
+            .all(|c| !book.styles.cell_xfs[c.xf as usize].locked)
+    );
+    assert_eq!(sheet.rows[&0].xf, Some(0));
+}

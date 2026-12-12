@@ -1261,7 +1261,7 @@ fn sheet_data_xml<'a>(
             xml.push_str(r#" hidden="1""#);
         }
         xml.push('>');
-        let styled_row = info.and_then(|row| row.xf).unwrap_or_default() != 0;
+        let styled_row = info.is_some_and(|row| row.xf.is_some());
         while let Some(cell) = cells.next_if(|cell| cell.row == row) {
             let write_style = cell.xf != 0
                 || styled_row
