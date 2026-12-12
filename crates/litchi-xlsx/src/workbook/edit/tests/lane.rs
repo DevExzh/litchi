@@ -5,6 +5,8 @@
 //! once with every lane disabled (which also disables the reduced readback),
 //! and the published bytes or the refusal must be identical.
 
+mod replay;
+
 use litchi_opc::PackURI;
 
 use super::super::super::Workbook;

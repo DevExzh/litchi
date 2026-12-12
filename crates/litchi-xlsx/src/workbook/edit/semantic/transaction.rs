@@ -5686,7 +5686,7 @@ impl Edit {
         for sheet in &created {
             strings.worksheet(None, Some(sheet.graph.part.blob()))?;
         }
-        let shared_reference_count = strings.publish(&mut parts, &changes)?;
+        let (shared_reference_count, string_guard) = strings.publish(&mut parts, &changes)?;
         let mut graph = Vec::new();
         graph
             .try_reserve(
@@ -5930,6 +5930,7 @@ impl Edit {
                 graph: graph.into_boxed_slice(),
                 web: web_patch,
                 style_guard,
+                string_guard,
                 source: Some(base),
                 target: Some(workbook),
                 authority,

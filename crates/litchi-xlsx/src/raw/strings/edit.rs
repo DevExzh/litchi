@@ -68,7 +68,7 @@ pub(crate) fn plain_index(xml: &[u8], values: &[Text]) -> Result<HashMap<Text, u
 }
 
 /// Reference statistics for an immutable table.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct References {
     pub(crate) count: usize,
     /// First index that cannot be assigned safely, including an unproven

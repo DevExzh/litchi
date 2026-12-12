@@ -2349,6 +2349,7 @@ pub struct Patch {
     pub(super) graph: Box<[GraphChange]>,
     pub(super) web: Option<common_web::Patch>,
     pub(super) style_guard: Option<StyleGuard>,
+    pub(super) string_guard: Option<super::strings::Guard>,
     pub(super) source: Option<Workbook>,
     pub(super) target: Option<Workbook>,
     pub(super) svg_read_guards: Box<[SvgReadGuard]>,
@@ -3044,6 +3045,7 @@ impl Patch {
             style_guard: (!style_part_changed)
                 .then(|| self.style_guard.clone())
                 .flatten(),
+            string_guard: self.string_guard,
             source: self.target.clone(),
             target: self.source.clone(),
             authority: self.authority.as_ref().map(PatchAuthority::inverse),
@@ -3099,6 +3101,9 @@ impl Patch {
         let source = workbook.clone();
         if let Some(guard) = &self.style_guard {
             guard.validate(workbook)?;
+        }
+        if let Some(guard) = self.string_guard {
+            guard.validate(self.source()?, workbook)?;
         }
         if self.parts.is_empty()
             && self.relationships.is_empty()
@@ -3229,6 +3234,8 @@ impl Patch {
                 target: workbook.clone(),
             });
         }
+        // The replayed endpoints may retain different unrelated worksheet bytes.
+        patch.retained = std::sync::OnceLock::new();
         patch.source = Some(source);
         patch.target = Some(workbook.clone());
         Ok(Commit::new(workbook, patch))

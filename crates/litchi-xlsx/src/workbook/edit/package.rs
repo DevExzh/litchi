@@ -338,7 +338,7 @@ pub(super) fn commit_removals(edit: Edit) -> Result<Commit> {
             None,
         )?;
     }
-    let shared_reference_count = strings.publish(&mut parts, &changes)?;
+    let (shared_reference_count, string_guard) = strings.publish(&mut parts, &changes)?;
     let mut package = base.inner.package.clone();
     for part in &parts {
         package
@@ -367,6 +367,7 @@ pub(super) fn commit_removals(edit: Edit) -> Result<Commit> {
             graph: graph.into_boxed_slice(),
             web: None,
             style_guard: None,
+            string_guard,
             source: Some(base),
             target: Some(workbook),
             authority: None,
