@@ -209,7 +209,7 @@ impl ParagraphStyle {
         } else {
             (None, None)
         };
-        let Some((level, pf)) = body.paragraph_style_at(offset) else {
+        let Some(style) = body.effective_paragraph(file.reader()?, slide, offset) else {
             return Ok(Self {
                 character,
                 font,
@@ -218,7 +218,8 @@ impl ParagraphStyle {
             });
         };
         use litchi_ppt::text_run::ParagraphAlignment as A;
-        let align = pf.text_alignment().map(|a| match a {
+        let local = body.paragraph_style_at(offset).map(|(_, pf)| pf);
+        let align = style.alignment.map(|a| match a {
             A::Left => "left",
             A::Center => "center",
             A::Right => "right",
@@ -244,10 +245,7 @@ impl ParagraphStyle {
                     .paragraph
                     .effective_auto_number_scheme()
             });
-        let enabled = pf
-            .bullet_flags()
-            .filter(|_| pf.masks() & 1 != 0)
-            .map(|f| f.has_bullet());
+        let enabled = style.bullet.map(|b| b.is_some());
         let list = if enabled == Some(false) {
             Some("none".into())
         } else if let Some(scheme) = auto {
@@ -261,7 +259,11 @@ impl ParagraphStyle {
                 }
                 .to_owned(),
             )
-        } else if let Some(c) = pf.bullet_char().and_then(|c| char::from_u32(u32::from(c))) {
+        } else if let Some(c) = style
+            .bullet
+            .flatten()
+            .or_else(|| char::from_u32(u32::from(local?.bullet_char()?)))
+        {
             Some(match c {
                 '•' | '●' | '○' => "bullet".into(),
                 '-' | '–' | '—' => "dash".into(),
@@ -277,19 +279,17 @@ impl ParagraphStyle {
             character,
             font,
             east_asian,
-            direction: pf.text_direction().map(|v| match v {
+            direction: style.direction.map(|v| match v {
                 litchi_ppt::text_run::ParagraphTextDirection::LeftToRight => "ltr",
                 litchi_ppt::text_run::ParagraphTextDirection::RightToLeft => "rtl",
             }),
-            spacing: [pf.line_spacing(), pf.space_before(), pf.space_after()],
+            spacing: [style.line, style.before, style.after],
             list,
             align,
-            indent: pf
-                .indent()
-                .zip(pf.left_margin())
-                .map(|(first, margin)| i32::from(first) - i32::from(margin)),
-            margin: pf.left_margin(),
-            level: Some(level),
+            indent: local
+                .and_then(|pf| Some(i32::from(pf.indent()?) - i32::from(pf.left_margin()?))),
+            margin: local.and_then(|pf| pf.left_margin()),
+            level: style.level,
         })
     }
 

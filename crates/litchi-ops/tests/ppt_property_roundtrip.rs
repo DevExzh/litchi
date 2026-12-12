@@ -287,6 +287,11 @@ fn inherited_title_format_and_implicit_scalars_are_noops() {
         .unwrap()
         .unwrap();
     assert_eq!(runs.runs()[0].format.font_size(), None);
+    let paragraph = "/slide[1]/shape[1]/paragraph[1]";
+    let aligned = set(&file, paragraph, &["align=center", "spaceAfter=6pt"]);
+    assert_eq!(props(&aligned, paragraph)["align"], "center");
+    assert_eq!(props(&aligned, paragraph)["spaceAfter"], "6pt");
+    same(&aligned, paragraph, &["align=center", "spaceAfter=6pt"]);
     let changed = set(&file, path, &["size=37pt"]);
     assert_eq!(props(&changed, path)["size"], "37pt");
     same(

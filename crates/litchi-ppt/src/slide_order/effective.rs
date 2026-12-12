@@ -183,6 +183,18 @@ impl TextDefaults {
         pf: &TextPFException,
         mut change: ParagraphFormat,
     ) -> ParagraphFormat {
+        let current = self.paragraph_style(change.level.unwrap_or(level), pf);
+        omit(&mut change.level, Some(level));
+        omit(&mut change.alignment, current.alignment);
+        omit(&mut change.direction, current.direction);
+        omit(&mut change.line, current.line);
+        omit(&mut change.before, current.before);
+        omit(&mut change.after, current.after);
+        omit(&mut change.bullet, current.bullet);
+        change
+    }
+
+    pub(crate) fn paragraph_style(&self, level: u16, pf: &TextPFException) -> ParagraphFormat {
         let master = |key| self.lookup(level, |l| l.paragraph.get_value(key));
         let inherited = |key| master(key).map(|v| v as u16);
         let alignment = pf
@@ -200,19 +212,6 @@ impl TextDefaults {
                 .ok()
             })
             .unwrap_or(ParagraphTextDirection::LeftToRight);
-        omit(&mut change.alignment, Some(alignment));
-        omit(&mut change.direction, Some(direction));
-        omit(&mut change.level, Some(level));
-        for (key, explicit, default, request) in [
-            ("linespacing", pf.line_spacing(), 100, &mut change.line),
-            ("spacebefore", pf.space_before(), 0, &mut change.before),
-            ("spaceafter", pf.space_after(), 0, &mut change.after),
-        ] {
-            omit(
-                request,
-                Some(explicit.unwrap_or_else(|| master(key).unwrap_or(default) as i16)),
-            );
-        }
         let enabled = pf
             .bullet_flags()
             .filter(|_| pf.masks() & 1 != 0)
@@ -229,13 +228,18 @@ impl TextDefaults {
             .bullet_char()
             .or_else(|| inherited("bullet.char"))
             .and_then(|c| char::from_u32(u32::from(c)));
-        if let Some(on) = enabled {
-            omit(
-                &mut change.bullet,
-                if on { bullet.map(Some) } else { Some(None) },
-            );
+        let spacing = |explicit: Option<i16>, key, default| {
+            Some(explicit.unwrap_or_else(|| master(key).unwrap_or(default) as i16))
+        };
+        ParagraphFormat {
+            alignment: Some(alignment),
+            direction: Some(direction),
+            level: Some(level),
+            line: spacing(pf.line_spacing(), "linespacing", 100),
+            before: spacing(pf.space_before(), "spacebefore", 0),
+            after: spacing(pf.space_after(), "spaceafter", 0),
+            bullet: enabled.and_then(|on| if on { bullet.map(Some) } else { Some(None) }),
         }
-        change
     }
 }
 

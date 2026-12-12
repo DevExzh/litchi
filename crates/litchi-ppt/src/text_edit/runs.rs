@@ -95,6 +95,24 @@ impl TextRuns {
         Some(run.format.styled(&style))
     }
 
+    /// Paragraph properties after applying the active master style. The
+    /// local exceptions remain available through [`Self::paragraph_style_at`].
+    #[must_use]
+    pub fn effective_paragraph(
+        &self,
+        presentation: &crate::Presentation,
+        slide: &crate::Slide<'_>,
+        offset: usize,
+    ) -> Option<ParagraphFormat> {
+        if offset >= self.runs.last().map_or(0, |run| run.start + run.length) {
+            return None;
+        }
+        let empty = crate::text_format_exception::TextPFException::default();
+        let (level, pf) = self.paragraph_style_at(offset).unwrap_or((0, &empty));
+        let defaults = crate::slide_order::effective::Defaults::for_slide(presentation, slide);
+        Some(defaults.text(self.text_type).paragraph_style(level, pf))
+    }
+
     /// The body's text; paragraphs end at `\r`.
     #[must_use]
     pub fn text(&self) -> &str {

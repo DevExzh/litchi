@@ -221,7 +221,8 @@ impl DrawingDefaults {
             scheme: defaults.scheme,
             ..Self::default()
         };
-        let Some(id) = master_id else {
+        // A zero hspMaster is the null shape reference.
+        let Some(id) = master_id.filter(|id| *id != 0) else {
             return Ok(result);
         };
         for master in &defaults.masters {
@@ -368,8 +369,15 @@ impl Fields<'_> {
                 };
                 let enabled = self.flag(inherited, terminal, mask)?;
                 if let Some([r, g, b]) = rgb {
-                    if self.get(paint)?.or(inherited.scalar(paint)).unwrap_or(0) != 0 {
-                        return Err(unsupported("only solid paint can be recolored"));
+                    match self.get(paint)? {
+                        Some(0) => {},
+                        Some(_) => return Err(unsupported("only solid paint can be recolored")),
+                        // A solid color on a shape with a patterned master
+                        // needs its own paint type. Keep the master intact.
+                        None if inherited.scalar(paint).is_some_and(|v| v != 0) => {
+                            self.set(paint, 0)?
+                        },
+                        None => {},
                     }
                     let current = self
                         .get(color)?
@@ -646,6 +654,20 @@ mod tests {
             ],
         )
         .unwrap()
+    }
+
+    #[test]
+    fn solid_paint_overrides_only_an_inherited_pattern() {
+        let mut fields = Fields::default();
+        let mut defaults =
+            DrawingDefaults::read(Some(0), &Default::default(), Limits::default()).unwrap();
+        defaults.values.insert(Id::FillType.raw(), 7);
+        let change = DrawingChange::Fill(Some([255, 170, 0]));
+        fields.apply(&change, &defaults).unwrap();
+        assert_eq!(fields.get(Id::FillType).unwrap(), Some(0));
+        assert_eq!(defaults.scalar(Id::FillType), Some(7));
+        fields.set(Id::FillType, 7).unwrap();
+        assert!(fields.apply(&change, &defaults).is_err());
     }
 
     #[test]
