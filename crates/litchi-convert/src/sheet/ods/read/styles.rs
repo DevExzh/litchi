@@ -572,15 +572,42 @@ impl<'a> Formats<'a> {
         }
         let xf = self.xf(style, 0, book, loc, rec)?;
         let xf = &book.styles.cell_xfs[xf as usize];
+        // A cell XF has many more fields than a differential format. A
+        // property used when writing a named style still needs a separate
+        // disposition when the same style is applied conditionally.
         let f = &book.styles.fonts[xf.font as usize];
+        let text = |ns, key| {
+            self.styles
+                .property("table-cell", style, "text-properties", ns, key)
+        };
+        let number_format = (xf.number_format != 0)
+            .then(|| {
+                book.styles
+                    .number_format_code(xf.number_format)
+                    .map(|code| (xf.number_format, code))
+            })
+            .flatten();
         let dxf = Dxf {
-            font_color: (f.color != Color::Auto).then_some(f.color),
-            bold: f.bold.then_some(true),
-            italic: f.italic.then_some(true),
+            font_color: text(FONS, "color").and_then(color),
+            bold: text(FONS, "font-weight").map(|_| f.bold),
+            italic: text(FONS, "font-style").map(|_| f.italic),
+            strike: text(STYLENS, "text-line-through-style").map(|_| f.strike),
+            underline: text(STYLENS, "text-underline-style").map(|_| f.underline),
             fill: (xf.fill != 0).then(|| book.styles.fills[xf.fill as usize].clone()),
             border: (xf.border != 0).then(|| book.styles.borders[xf.border as usize]),
-            ..Default::default()
+            number_format,
         };
+        if self
+            .styles
+            .get("table-cell", style)
+            .is_some_and(|node| !conditional_properties_supported(node, &dxf))
+        {
+            rec.degraded(
+                Category::ConditionalFormatting,
+                loc,
+                Reason::NotRepresentable,
+            )?;
+        }
         if let Some(rule) = cond {
             sheet.conditional_formats.push(ConditionalFormat {
                 ranges,
@@ -591,6 +618,38 @@ impl<'a> Formats<'a> {
         }
         Ok(())
     }
+}
+
+fn conditional_properties_supported(style: Node<'_, '_>, dxf: &Dxf) -> bool {
+    if style.attribute((STYLENS, "parent-style-name")).is_some()
+        || (style.attribute((STYLENS, "data-style-name")).is_some() && dxf.number_format.is_none())
+    {
+        return false;
+    }
+    style.children().filter(Node::is_element).all(|node| {
+        if node.has_tag_name((STYLENS, "text-properties")) {
+            node.attributes().all(|a| match (a.namespace(), a.name()) {
+                (Some(FONS), "font-style" | "font-weight") => true,
+                (Some(FONS), "color") => dxf.font_color.is_some(),
+                (Some(STYLENS), "text-line-through-style") => dxf.strike.is_some(),
+                (Some(STYLENS), "text-underline-style" | "text-underline-type") => {
+                    dxf.underline.is_some()
+                },
+                _ => false,
+            })
+        } else if node.has_tag_name((STYLENS, "table-cell-properties")) {
+            node.attributes().all(|a| match (a.namespace(), a.name()) {
+                (Some(FONS), "background-color") => dxf.fill.is_some(),
+                (
+                    Some(FONS),
+                    "border" | "border-top" | "border-right" | "border-left" | "border-bottom",
+                ) => dxf.border.is_some() && a.value() != "none",
+                _ => false,
+            })
+        } else {
+            false
+        }
+    })
 }
 
 fn color(s: &str) -> Option<Color> {

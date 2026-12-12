@@ -337,6 +337,19 @@ pub(in crate::sheet) fn read_for_target(
                 formats.conditional(&mut sheet, &mut book, rule, ranges.clone(), loc, rec)?;
             }
         }
+        // BIFF8's conditional writer only transports font and fill.
+        if target == FileFormat::Xls
+            && sheet
+                .conditional_formats
+                .iter()
+                .any(|cf| cf.style.number_format.is_some() || cf.style.border.is_some())
+        {
+            rec.degraded(
+                Category::ConditionalFormatting,
+                loc,
+                Reason::NotRepresentable,
+            )?;
+        }
         disjoint_merges(&mut sheet.merges, i, rec)?;
         print::settings(table, i, &sheet.name, titles, target, &mut book, rec)?;
         names(table, NameScope::Sheet(i), &mut book, rec)?;

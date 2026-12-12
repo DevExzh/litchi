@@ -1469,3 +1469,68 @@ fn date_functions_and_clock_arithmetic_do_not_silently_display_serials() {
         }
     }
 }
+
+#[test]
+fn conditional_styles_keep_number_formats_and_report_missing_properties() {
+    let body = r#"<table:calculation-settings table:case-sensitive="false"/><table:table table:name="S"><table:table-row><table:table-cell table:style-name="X" office:value-type="float" office:value="3"/></table:table-row></table:table>"#;
+    for (format, expected) in [
+        (
+            r#"<number:number-style style:name="N"><number:text/></number:number-style>"#,
+            ";;",
+        ),
+        (
+            r#"<number:percentage-style style:name="N"><number:number number:decimal-places="0"/><number:text>%</number:text></number:percentage-style>"#,
+            "0%",
+        ),
+    ] {
+        let styles = format!(
+            r#"{format}<style:style style:name="Y" style:family="table-cell" style:data-style-name="N"/><style:style style:name="X" style:family="table-cell"><style:map style:condition="cell-content()&gt;0" style:apply-style-name="Y"/></style:style>"#
+        );
+        let input = sample(Kind::Spreadsheet, &styles, body);
+        let opts = Options::new();
+        let book = read(&input, &mut Recorder::new(&opts)).unwrap();
+        let cf = &book.sheets[0].conditional_formats[0];
+        assert_eq!(
+            cf.style.number_format.as_ref().map(|(_, v)| v.as_str()),
+            Some(expected)
+        );
+        let report = convert(&input, FileFormat::Xls, &opts).unwrap().report;
+        assert!(
+            report
+                .findings_in(Category::ConditionalFormatting)
+                .next()
+                .is_some()
+        );
+    }
+}
+
+#[test]
+fn conditional_properties_are_audited_against_the_differential_format() {
+    let body = r#"<table:calculation-settings table:case-sensitive="false"/><table:table table:name="S"><table:table-row><table:table-cell table:style-name="X" office:value-type="float" office:value="3"/></table:table-row></table:table>"#;
+    for (attr, loss) in [
+        (r#"fo:font-size="28pt""#, true),
+        (r#"style:text-line-through-style="solid""#, false),
+    ] {
+        let styles = format!(
+            r#"<style:style style:name="X" style:family="table-cell"><style:map style:condition="cell-content()&gt;0" style:apply-style-name="Y"/></style:style><style:style style:name="Y" style:family="table-cell"><style:text-properties {attr}/></style:style>"#
+        );
+        let input = sample(Kind::Spreadsheet, &styles, body);
+        let options = Options::new();
+        let mut rec = Recorder::new(&options);
+        let book = read(&input, &mut rec).unwrap();
+        if loss {
+            assert!(
+                rec.finish(())
+                    .report
+                    .findings_in(Category::ConditionalFormatting)
+                    .next()
+                    .is_some()
+            );
+        } else {
+            assert_eq!(
+                book.sheets[0].conditional_formats[0].style.strike,
+                Some(true)
+            );
+        }
+    }
+}
