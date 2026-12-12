@@ -576,7 +576,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- DOCX-to-DOC conversion carries the even-page header and footer setting, checks each section’s header and footer slots individually, and reports unsupported page-number attributes before applying defaults.
+- DOCX-to-DOC conversion preserves the even-page setting and checks each section’s header and footer slots individually. It reports unsupported page-number formats and invalid starts. Strict conversion refuses these settings.
 - Binary Word stores header and footer flags separately from the section’s page-number format. Formatting targets the selected text story, including body and header text boxes. Resets and relative font sizes preserve independent formatting no-ops, and explicit underline assignments replace richer source patterns. The public `CharacterProperties` field set supports existing exhaustive matches.
 - DOC-to-DOCX conversion verifies embedded pictures directly in the output package, avoiding a second copy of their image data.
 - Binary Word edits preserve tracked formatting history, apply properties after resets and keep character spacing independent of font size. Underline patterns, proofing languages and text with split surrogate pairs round-trip. The writer reports unsupported page starts and formatting on regenerated field results or mail-merge instructions before saving.
