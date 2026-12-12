@@ -918,14 +918,21 @@ impl<'a> Parser<'a> {
         const DIGITS: [u8; 256] = {
             let mut digits = [u8::MAX; 256];
             let mut i = 0;
-            while i < 16 {
-                digits[b"0123456789abcdef"[i] as usize] = i as u8;
-                digits[b"0123456789ABCDEF"[i] as usize] = i as u8;
+            let mut slots = digits.as_mut_slice();
+            while let Some((slot, rest)) = slots.split_first_mut() {
+                slots = rest;
+                let digit = i as u8;
+                *slot = match digit {
+                    b'0'..=b'9' => digit - b'0',
+                    b'a'..=b'f' => digit - b'a' + 10,
+                    b'A'..=b'F' => digit - b'A' + 10,
+                    _ => u8::MAX,
+                };
                 i += 1;
             }
             digits
         };
-        let value = DIGITS[usize::from(byte)];
+        let &value = DIGITS.get(usize::from(byte))?;
         (value != u8::MAX).then_some(value)
     }
 }
