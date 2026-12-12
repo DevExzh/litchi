@@ -1,18 +1,19 @@
 #![no_main]
 
-//! Package XML, OpenDocument XML, RTF groups, OpenDocument repeat counts and
-//! BIFF cell ranges generated at and just above their configured limits.
+//! Package XML, OpenDocument XML and RTF groups generated at and just above
+//! their configured limits.
 //!
-//! Where a limit is configurable, the target finds the smallest accepted
-//! value for three sizes of the same document and checks that every smaller
-//! value is refused as a limit and that the accepted value moves in equal
-//! steps with the generated size. Every document then goes through the
+//! For three sizes of the same document the target computes the smallest
+//! limit each one needs, checks that the document opens at that limit and is
+//! refused as a limit one below it, and then sends the document through the
 //! facade contract.
 
 #[path = "../../../soapberry-zip/fuzz/fuzz_targets/structure/budget.rs"]
 mod budget;
 #[path = "structure/contract.rs"]
 mod contract;
+#[path = "structure/rtf_bound.rs"]
+mod rtf_bound;
 #[path = "../../../soapberry-zip/fuzz/fuzz_targets/structure/zip.rs"]
 mod zip;
 
@@ -20,14 +21,9 @@ use libfuzzer_sys::{
     arbitrary::{Result, Unstructured},
     fuzz_target,
 };
-use litchi::{
-    Code, FileFormat, OpenOptions,
-    cfb::{OleFile, OleFileLimits, OleWriter},
-    odf_common::XmlStreamLimits,
-    open_bytes_with, rtf,
-};
+use litchi::{Code, FileFormat, OpenOptions, odf_common::XmlStreamLimits, open_bytes_with, rtf};
 use soapberry_zip::office::StreamingArchiveWriter;
-use std::{fmt::Write as _, io::Cursor};
+use std::fmt::Write as _;
 use zip::Member;
 
 #[global_allocator]
@@ -35,28 +31,30 @@ static ALLOCATOR: budget::Counting = budget::Counting;
 
 const DOCX: &[u8] = include_bytes!("../../../../test-data/ooxml/docx/documentProperties.docx");
 
-/// Smallest `limit` in `low..=high` that `accepts`, checking that the value
-/// below it is refused as a limit. `accepts` returns `None` for any other
-/// error.
-fn threshold(low: usize, high: usize, accepts: &mut dyn FnMut(usize) -> Option<bool>) -> usize {
-    assert_eq!(
-        accepts(high),
-        Some(true),
-        "refused at the generous limit {high}"
-    );
-    let (mut low, mut high) = (low, high);
+/// Checks that a document opens at `expected` and is refused as a limit one
+/// below it. A mismatch is recorded in `mismatches` together with the actual
+/// threshold, so one input reports every formula that disagrees.
+fn at_threshold(
+    mismatches: &mut Vec<String>,
+    what: &str,
+    expected: usize,
+    accepts: &mut dyn FnMut(usize) -> Option<bool>,
+) {
+    let (at, below) = (accepts(expected), accepts(expected - 1));
+    if at == Some(true) && below == Some(false) {
+        return;
+    }
+    let (mut low, mut high) = (1, expected.saturating_mul(4).max(64));
     while low < high {
         let middle = low + (high - low) / 2;
         match accepts(middle) {
             Some(true) => high = middle,
-            Some(false) => low = middle + 1,
-            None => panic!("limit {middle} produced an error other than a limit"),
+            _ => low = middle + 1,
         }
     }
-    if high > 1 {
-        assert_eq!(accepts(high - 1), Some(false));
-    }
-    high
+    mismatches.push(format!(
+        "{what}: expected {expected} ({at:?} at it, {below:?} below), found {high}"
+    ));
 }
 
 fn limit_outcome(result: std::result::Result<litchi::File, litchi::Error>) -> Option<bool> {
@@ -65,15 +63,6 @@ fn limit_outcome(result: std::result::Result<litchi::File, litchi::Error>) -> Op
         Err(error) if error.code() == Code::LimitExceeded => Some(false),
         Err(_) => None,
     }
-}
-
-/// Checks that thresholds for consecutive sizes move in equal, positive steps.
-fn linear(thresholds: [usize; 3], what: &str) {
-    let [a, b, c] = thresholds;
-    assert!(
-        b > a && c - b == b - a,
-        "{what} thresholds {thresholds:?} are not linear"
-    );
 }
 
 fn docx_with(types: &[u8]) -> Vec<u8> {
@@ -158,32 +147,57 @@ fn ooxml(u: &mut Unstructured<'_>) -> Result<()> {
         contract::facade(&bytes, &OpenOptions::new(), FileFormat::Doc);
         return Ok(());
     }
-    let mut thresholds = [[0; 3]; 3];
+    let mut mismatches = Vec::new();
     for step in 0..3 {
-        thresholds[0][step] = threshold(1, 256, &mut |limit| {
-            let types = content_types(depth + step, defaults, value, references, false);
-            limit_outcome(open(types, build(&|b| b.max_depth(limit).unwrap())))
-        });
-        thresholds[1][step] = threshold(1, 1 << 16, &mut |limit| {
-            let types = content_types(depth, defaults + step, value, references, false);
-            limit_outcome(open(types, build(&|b| b.max_events(limit).unwrap())))
-        });
-        thresholds[2][step] = threshold(1, 1 << 14, &mut |limit| {
-            let types = content_types(depth, defaults, value + step, references, false);
-            limit_outcome(open(
-                types,
-                build(&|b| {
-                    b.max_relationship_target_bytes(limit.min(4096))
-                        .unwrap()
-                        .max_xml_attribute_bytes(limit)
-                        .unwrap()
-                }),
-            ))
-        });
+        // The root and every nested foreign element.
+        let expected = depth + step + 1;
+        at_threshold(
+            &mut mismatches,
+            "package XML depth",
+            expected,
+            &mut |limit| {
+                let types = content_types(depth + step, defaults, value, references, false);
+                limit_outcome(open(types, build(&|b| b.max_depth(limit).unwrap())))
+            },
+        );
+        // The declaration, eight overrides, three fixed and `defaults` extra
+        // defaults, the long default, the root's two boundaries, each nested
+        // element's two boundaries, each reference and the end of input.
+        let extra = defaults + step;
+        let expected = 1 + 8 + 3 + extra + 1 + 2 + 2 * depth + 2 * references + 1;
+        at_threshold(
+            &mut mismatches,
+            "package XML events",
+            expected,
+            &mut |limit| {
+                let types = content_types(depth, extra, value, references, false);
+                limit_outcome(open(types, build(&|b| b.max_events(limit).unwrap())))
+            },
+        );
+        // The longest attribute value: the long content type.
+        let expected = "application/x-".len() + value + step;
+        at_threshold(
+            &mut mismatches,
+            "package XML attribute bytes",
+            expected,
+            &mut |limit| {
+                let types = content_types(depth, defaults, value + step, references, false);
+                limit_outcome(open(
+                    types,
+                    build(&|b| {
+                        b.max_relationship_target_bytes(limit.min(4096))
+                            .unwrap()
+                            .max_xml_attribute_bytes(limit)
+                            .unwrap()
+                    }),
+                ))
+            },
+        );
     }
-    linear(thresholds[0], "package XML depth");
-    linear(thresholds[1], "package XML events");
-    linear(thresholds[2], "package XML attribute bytes");
+    assert!(
+        mismatches.is_empty(),
+        "depth {depth}, defaults {defaults}, value {value}, references {references}: {mismatches:#?}"
+    );
     let bytes = docx_with(content_types(depth, defaults, value, references, false).as_bytes());
     contract::facade(&bytes, &OpenOptions::new(), FileFormat::Doc);
     Ok(())
@@ -255,29 +269,61 @@ fn odf(u: &mut Unstructured<'_>) -> Result<()> {
             .odf_options(litchi::odf_common::OpenOptions::new().xml_limits(limits));
         open_bytes_with(odt(&content).as_slice(), &options)
     };
-    let mut thresholds = [[0; 3]; 4];
+    let mut mismatches = Vec::new();
     for step in 0..3 {
-        thresholds[0][step] = threshold(1, 512, &mut |limit| {
-            let content = odt_content(depth + step, spaces, declarations, attributes, false);
-            limit_outcome(open(content, profile(limit, 1 << 20, 1 << 16, 256)))
-        });
-        thresholds[1][step] = threshold(1, 1 << 16, &mut |limit| {
-            let content = odt_content(depth, spaces + step, declarations, attributes, false);
-            limit_outcome(open(content, profile(512, limit, 1 << 16, 256)))
-        });
-        thresholds[2][step] = threshold(1, 256, &mut |limit| {
-            let content = odt_content(depth, spaces, declarations + step, attributes, false);
-            limit_outcome(open(content, profile(512, 1 << 20, 1 << 16, limit)))
-        });
-        thresholds[3][step] = threshold(1, 1 << 16, &mut |limit| {
-            let content = odt_content(depth, spaces, declarations, attributes + step, false);
-            limit_outcome(open(content, profile(512, 1 << 20, limit, 256)))
-        });
+        // The reader counts one level for the document itself, then the
+        // content root, body, text and paragraph elements and every span.
+        let expected = 5 + depth + step;
+        at_threshold(
+            &mut mismatches,
+            "OpenDocument depth",
+            expected,
+            &mut |limit| {
+                let content = odt_content(depth + step, spaces, declarations, attributes, false);
+                limit_outcome(open(content, profile(limit, 1 << 20, 1 << 16, 256)))
+            },
+        );
+        // Both boundaries of the four fixed elements and of every span, the
+        // text, each space element and the end of input.
+        let expected = 8 + 2 * depth + 1 + spaces + step + 1;
+        at_threshold(
+            &mut mismatches,
+            "OpenDocument events",
+            expected,
+            &mut |limit| {
+                let content = odt_content(depth, spaces + step, declarations, attributes, false);
+                limit_outcome(open(content, profile(512, limit, 1 << 16, 256)))
+            },
+        );
+        // The office and text prefixes and the generated declarations.
+        let expected = 2 + declarations + step;
+        at_threshold(
+            &mut mismatches,
+            "OpenDocument namespace declarations",
+            expected,
+            &mut |limit| {
+                let content = odt_content(depth, spaces, declarations + step, attributes, false);
+                limit_outcome(open(content, profile(512, 1 << 20, 1 << 16, limit)))
+            },
+        );
+        // Every attribute in the part: the root's two fixed namespace
+        // declarations, its generated ones and its version, and the
+        // paragraph's generated attributes.
+        let expected = 3 + declarations + attributes + step;
+        at_threshold(
+            &mut mismatches,
+            "OpenDocument attributes",
+            expected,
+            &mut |limit| {
+                let content = odt_content(depth, spaces, declarations, attributes + step, false);
+                limit_outcome(open(content, profile(512, 1 << 20, limit, 256)))
+            },
+        );
     }
-    linear(thresholds[0], "OpenDocument depth");
-    linear(thresholds[1], "OpenDocument events");
-    linear(thresholds[2], "OpenDocument namespace declarations");
-    linear(thresholds[3], "OpenDocument attributes");
+    assert!(
+        mismatches.is_empty(),
+        "depth {depth}, spaces {spaces}, declarations {declarations}, attributes {attributes}: {mismatches:#?}"
+    );
     let bytes = odt(&odt_content(depth, spaces, declarations, attributes, false));
     contract::facade(&bytes, &OpenOptions::new(), FileFormat::Docx);
     let _ = contract::format_reader(&bytes, FileFormat::Odt);
@@ -285,17 +331,16 @@ fn odf(u: &mut Unstructured<'_>) -> Result<()> {
 }
 
 fn rtf_groups(u: &mut Unstructured<'_>) -> Result<()> {
-    // The root group counts towards the fixed nesting ceiling. Inside it the
-    // event budget decides; past it the document is refused before the
-    // groups are parsed.
-    let ceiling = rtf::ValidationLimits::MAX_GROUP_DEPTH;
+    // Within the reader's nesting bound the event budget decides; past it the
+    // document is refused as malformed before the groups are parsed.
+    let bound = rtf_bound::MAX_OPEN_GROUPS;
     let depth = *u.choose(&[
         1usize,
         8,
-        ceiling - 2,
-        ceiling - 1,
-        ceiling,
-        ceiling + 1,
+        bound - 2,
+        bound - 1,
+        bound,
+        bound + 1,
         1_000,
         100_000,
     ])?;
@@ -316,11 +361,14 @@ fn rtf_groups(u: &mut Unstructured<'_>) -> Result<()> {
             rtf::OpenOptions::new().source_limits(limits),
         )
     };
-    // The parser refuses 31 groups inside the root although the lexer and
-    // the published ceiling admit 32 open groups; that depth may go either way.
-    if depth == ceiling - 1 {
-        let _ = open(events);
-    } else if depth < ceiling {
+    if rtf_bound::too_deep(depth) {
+        let refused = open(events);
+        assert!(
+            matches!(refused, Err(rtf::Error::MalformedDocument(_))),
+            "depth {depth}: {:?}",
+            refused.err()
+        );
+    } else {
         let refused = open(events - 1);
         assert!(
             matches!(
@@ -332,161 +380,21 @@ fn rtf_groups(u: &mut Unstructured<'_>) -> Result<()> {
             refused.err()
         );
         assert!(open(events).unwrap().text().contains("Note"));
-    } else {
-        let refused = open(events);
-        assert!(
-            matches!(refused, Err(rtf::Error::MalformedDocument(_))),
-            "depth {depth}: {:?}",
-            refused.err()
-        );
     }
     contract::facade(text.as_bytes(), &OpenOptions::new(), FileFormat::Docx);
     Ok(())
 }
 
-fn ods_repeats(u: &mut Unstructured<'_>) -> Result<()> {
-    // Values around the spreadsheet maxima and the reader's logical maxima.
-    let near = |u: &mut Unstructured<'_>, maxima: [u64; 2]| -> Result<u64> {
-        let max = *u.choose(&maxima)?;
-        Ok(match u.int_in_range(0..=4)? {
-            0 => u.int_in_range(1..=4)?,
-            1 => max - 1,
-            2 => max,
-            3 => max + 1,
-            _ => *u.choose(&[u64::from(u32::MAX), u64::MAX, 1 << 40])?,
-        })
-    };
-    let rows = near(u, [1 << 20, 1 << 24])?;
-    let columns = near(u, [1 << 14, 1 << 20])?;
-    let filled = u.arbitrary::<bool>()?;
-    let cell = if filled {
-        r#"<table:table-cell office:value-type="float" office:value="1"><text:p>1</text:p></table:table-cell>"#
-    } else {
-        "<table:table-cell/>"
-    };
-    let repeated_cell = cell.replacen(
-        "<table:table-cell",
-        &format!(r#"<table:table-cell table:number-columns-repeated="{columns}""#),
-        1,
-    );
-    let xml = format!(
-        r#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.2"><office:body><office:spreadsheet><table:table table:name="Grid"><table:table-row table:number-rows-repeated="{rows}">{repeated_cell}</table:table-row><table:table-row>{cell}</table:table-row></table:table></office:spreadsheet></office:body></office:document-content>"#
-    );
-    let mut zip = StreamingArchiveWriter::new(Default::default());
-    zip.write_stored(
-        "mimetype",
-        b"application/vnd.oasis.opendocument.spreadsheet",
-    )
-    .unwrap();
-    zip.write_deflated("content.xml", xml.as_bytes()).unwrap();
-    zip.write_deflated("META-INF/manifest.xml", br#"<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.2"><manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.spreadsheet"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/></manifest:manifest>"#).unwrap();
-    let bytes = zip.finish_to_bytes().unwrap();
-    if let Ok(package) = litchi::ods::Package::from_bytes(&bytes) {
-        if let Ok(workbook) = package.workbook() {
-            if let Some(sheet) = workbook.sheet("Grid") {
-                assert!(
-                    sheet.logical_row_count() <= 1 << 24,
-                    "rows {}",
-                    sheet.logical_row_count()
-                );
-                assert!(
-                    sheet.logical_column_count() <= 1 << 20,
-                    "columns {}",
-                    sheet.logical_column_count()
-                );
-            }
-        }
-    }
-    contract::facade(&bytes, &OpenOptions::new(), FileFormat::Xlsx);
-    Ok(())
-}
-
-fn record(out: &mut Vec<u8>, kind: u16, data: &[u8]) {
-    out.extend_from_slice(&kind.to_le_bytes());
-    out.extend_from_slice(&(data.len() as u16).to_le_bytes());
-    out.extend_from_slice(data);
-}
-
-fn biff_ranges(u: &mut Unstructured<'_>) -> Result<()> {
-    let mut builder = litchi::xls::Builder::new();
-    let sheet = builder.add_worksheet("Sheet1").unwrap();
-    builder.write_number(sheet, 0, 0, 1.0).unwrap();
-    let original = builder.build().unwrap().to_bytes().unwrap();
-    let mut source = OleFile::open(Cursor::new(original), OleFileLimits::default()).unwrap();
-    let stream = source.open_stream(&["Workbook"]).unwrap();
-    // The last EOF closes the only worksheet; records inserted before it
-    // leave every substream offset in the globals unchanged.
-    let mut at = 0;
-    let mut last_eof = None;
-    while at + 4 <= stream.len() {
-        let kind = u16::from_le_bytes([stream[at], stream[at + 1]]);
-        let length = usize::from(u16::from_le_bytes([stream[at + 2], stream[at + 3]]));
-        if kind == 0x000a {
-            last_eof = Some(at);
-        }
-        at += 4 + length;
-    }
-    let eof = last_eof.unwrap();
-    let mut inserted = Vec::new();
-    for _ in 0..u.int_in_range(1..=4)? {
-        let row: u16 = *u.choose(&[1, 2, 0x3fff, 0xfffe, 0xffff])?;
-        let first: u16 = *u.choose(&[0, 1, 200, 254, 255, 256, 0x3fff, 0xffff])?;
-        let declared_last: u16 = *u.choose(&[0, 1, 255, 256, 0x3fff, 0xfffe, 0xffff])?;
-        // The number of repeated items may agree with the declared range or not.
-        let items = if u.arbitrary()? {
-            usize::from(declared_last.saturating_sub(first)) + 1
-        } else {
-            u.int_in_range(0..=300usize)?
-        };
-        let rk = u.arbitrary::<bool>()?;
-        let width = if rk { 6 } else { 2 };
-        let items = items.min((8224 - 6) / width);
-        let mut data = Vec::new();
-        data.extend_from_slice(&row.to_le_bytes());
-        data.extend_from_slice(&first.to_le_bytes());
-        for i in 0..items {
-            data.extend_from_slice(&15u16.to_le_bytes());
-            if rk {
-                data.extend_from_slice(&(((i as u32) << 2) | 2).to_le_bytes());
-            }
-        }
-        data.extend_from_slice(&declared_last.to_le_bytes());
-        record(&mut inserted, if rk { 0x00bd } else { 0x00be }, &data);
-        if u.arbitrary()? {
-            // A ROW record claiming the same row with the declared range.
-            let mut row_data = Vec::new();
-            row_data.extend_from_slice(&row.to_le_bytes());
-            row_data.extend_from_slice(&first.to_le_bytes());
-            row_data.extend_from_slice(&declared_last.wrapping_add(1).to_le_bytes());
-            row_data.extend_from_slice(&[0x2c, 0x01, 0, 0, 0, 0, 0, 1, 0x0f, 0]);
-            record(&mut inserted, 0x0208, &row_data);
-        }
-    }
-    let mut workbook = stream[..eof].to_vec();
-    workbook.extend_from_slice(&inserted);
-    workbook.extend_from_slice(&stream[eof..]);
-    let mut writer = OleWriter::new();
-    writer.create_stream_owned(&["Workbook"], workbook).unwrap();
-    let mut output = Cursor::new(Vec::new());
-    writer.write_to(&mut output).unwrap();
-    let bytes = output.into_inner();
-    let _ = contract::format_reader(&bytes, FileFormat::Xls);
-    contract::facade(&bytes, &OpenOptions::new(), FileFormat::Xlsx);
-    Ok(())
-}
-
 fuzz_target!(|data: &[u8]| {
     let mut u = Unstructured::new(data);
-    let Ok(kind) = u.int_in_range(0..=4u8) else {
+    let Ok(kind) = u.int_in_range(0..=2u8) else {
         return;
     };
     budget::within(512 << 20, "markup limits", || {
         let _ = match kind {
             0 => ooxml(&mut u),
             1 => odf(&mut u),
-            2 => rtf_groups(&mut u),
-            3 => ods_repeats(&mut u),
-            _ => biff_ranges(&mut u),
+            _ => rtf_groups(&mut u),
         };
     });
 });

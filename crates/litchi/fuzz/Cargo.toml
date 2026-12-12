@@ -124,6 +124,20 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "ods_repeat_limits"
+path = "fuzz_targets/ods_repeat_limits.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "biff_range_limits"
+path = "fuzz_targets/biff_range_limits.rs"
+test = false
+doc = false
+bench = false
+
 [dependencies]
 litchi-biff = { path = "../../litchi-biff" }
 litchi-core = { path = "../../litchi-core" }

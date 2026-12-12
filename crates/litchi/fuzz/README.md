@@ -11,7 +11,9 @@
 | `office_container_limits` | Open, save and convert Office files at their directory and expanded-size limits. |
 | `office_zip_framing` | Open, save and convert Office and OpenDocument files whose ZIP headers disagree with each other. |
 | `office_cfb_tables` | Open, save and convert Word, Excel and PowerPoint compound files with broken sector chains and directory links. |
-| `markup_limits` | Check XML, RTF group, spreadsheet repeat and cell-range limits at and just above their boundaries. |
+| `markup_limits` | Check XML and RTF group limits at and just above their boundaries. |
+| `ods_repeat_limits` | Open OpenDocument spreadsheets whose row and column repeat counts sit around the sheet maxima. |
+| `biff_range_limits` | Open, save and convert Excel workbooks whose cell-range records disagree with their cells. |
 | `package_limits` | Open, publish and convert generated Word packages with different sizes and entry layouts. |
 | `compound_workbook` | Check directory, sector-table and sheet-count limits on compound Excel workbooks. |
 | `odf_grid_limits` | Check XML limits and repeated rows and columns in OpenDocument spreadsheets. |
