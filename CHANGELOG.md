@@ -574,6 +574,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- PPTX edits check connector targets before removing shapes and preserve legacy control identifiers when adding text boxes or replaying patches.
 - PPTX shape additions reserve IDs and references hidden by XML character references. Historical patches can replay safe IDs chosen under the earlier namespace rules.
 - Plain PPTX shape transfers preserve inherited namespaces. Transfers involving compatibility markup, referenced namespace declarations or shape extensions retain the original behavior.
 - PPTX text-box patches accept the earlier whitespace attribute and gaps in historical replacement IDs. Duplicate IDs and additions after the shape-tree extension list are rejected.
