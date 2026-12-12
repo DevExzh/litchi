@@ -481,11 +481,23 @@ impl TreeItem {
     /// first use; `None` for an element without one.
     pub(super) fn body(&self) -> Result<Option<&Arc<Body>>> {
         let read = self.body.get_or_init(|| {
-            self.handle
-                .view()
-                .text_body()
-                .map(|body| body.map(Arc::new))
-                .map_err(Error::from)
+            let shape = self.handle.view();
+            let body = match shape.text_body() {
+                Err(litchi_pptx::Error::Drawing(litchi_drawingml::Error::Invalid(_))) => {
+                    // Retry only the optional scalar projection. Structure
+                    // and limits are still checked by the same body reader.
+                    shape.common().display_paragraphs().map(|paragraphs| {
+                        paragraphs.map(|paragraphs| {
+                            let mut body = Body::default();
+                            body.properties.has_unmodeled_content = true;
+                            body.paragraphs = paragraphs;
+                            body
+                        })
+                    })
+                },
+                result => result,
+            };
+            body.map(|body| body.map(Arc::new)).map_err(Error::from)
         });
         match read {
             Ok(body) => Ok(body.as_ref()),
@@ -1522,7 +1534,7 @@ impl<'f> Node<'f> {
                             .unwrap_or_default(),
                         merge,
                         selected
-                            .map(|c| c.text_body())
+                            .map(|c| c.display_text_body())
                             .transpose()?
                             .flatten()
                             .map(Box::new),
@@ -1739,7 +1751,7 @@ enum PropKind<'a> {
     Cell(
         litchi_pptx::table::CellProperties,
         [Option<i64>; 4],
-        Option<Box<Body>>,
+        Option<Box<litchi_drawingml::text::body::reader::DisplayBody>>,
     ),
     /// A table row's height.
     Row(Option<i64>),
@@ -1922,14 +1934,7 @@ impl<'a> TreeProps<'a> {
             None
         };
         let text = if needs.text {
-            match tree.body() {
-                Ok(body) => body.map(|body| text::Facts::Borrowed(body.as_ref())),
-                Err(e) if e.code() == crate::Code::InvalidValue => shape
-                    .common()
-                    .display_paragraphs()?
-                    .map(text::Facts::Projected),
-                Err(e) => return Err(e),
-            }
+            tree.body()?.map(|body| text::Facts(body.as_ref()))
         } else {
             None
         };
@@ -2465,23 +2470,24 @@ impl<'a> Props<'a> {
             },
             PropKind::Cell(properties, merge, body) => match CellKey::at(index)? {
                 CellKey::Baseline => {
-                    text::uniform_character(&body.as_ref()?.paragraphs, RunKey::Baseline)
+                    text::uniform_character(&body.as_ref()?.body.paragraphs, RunKey::Baseline)
                         .map(Value::into_owned)
                 },
-                CellKey::Wrap => body.as_ref().map(|b| {
-                    Value::Bool(b.properties.wrap == litchi_drawingml::text::Wrap::Square)
-                }),
+                CellKey::Wrap => body
+                    .as_ref()?
+                    .wrap
+                    .map(|wrap| Value::Bool(wrap == litchi_drawingml::text::Wrap::Square)),
                 CellKey::Direction => {
-                    text::uniform_paragraph_value(body.as_ref()?, ParagraphKey::Direction)
+                    text::uniform_paragraph_value(&body.as_ref()?.body, ParagraphKey::Direction)
                 },
                 CellKey::LineSpacing => {
-                    text::uniform_paragraph_value(body.as_ref()?, ParagraphKey::LineSpacing)
+                    text::uniform_paragraph_value(&body.as_ref()?.body, ParagraphKey::LineSpacing)
                 },
                 CellKey::SpaceBefore => {
-                    text::uniform_paragraph_value(body.as_ref()?, ParagraphKey::SpaceBefore)
+                    text::uniform_paragraph_value(&body.as_ref()?.body, ParagraphKey::SpaceBefore)
                 },
                 CellKey::SpaceAfter => {
-                    text::uniform_paragraph_value(body.as_ref()?, ParagraphKey::SpaceAfter)
+                    text::uniform_paragraph_value(&body.as_ref()?.body, ParagraphKey::SpaceAfter)
                 },
                 CellKey::Colspan => merge[0].map(Value::Int),
                 CellKey::Rowspan => merge[1].map(Value::Int),

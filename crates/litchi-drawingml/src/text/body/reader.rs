@@ -168,7 +168,7 @@ impl Default for Limits {
 ///
 /// The errors of [`read`], under `limits`.
 pub fn read(xml: &[u8], scope: NamespaceResolver, limits: Limits) -> Result<Body> {
-    read_with(xml, scope, limits, false)
+    read_with(xml, scope, limits, false).map(|view| view.body)
 }
 
 /// Read paragraph and run formatting for display without inferring values
@@ -182,10 +182,35 @@ pub fn paragraphs_for_display(
     scope: NamespaceResolver,
     limits: Limits,
 ) -> Result<Vec<Paragraph>> {
-    read_with(xml, scope, limits, true).map(|b| b.paragraphs)
+    for_display(xml, scope, limits).map(|view| view.body.paragraphs)
 }
 
-fn read_with(xml: &[u8], scope: NamespaceResolver, limits: Limits, display: bool) -> Result<Body> {
+/// Text and local formatting for display. Only the paragraphs and the explicit
+/// wrap projection are intended for use. Other frame values belong to the host.
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct DisplayBody {
+    /// Paragraphs in document order. Invalid optional scalars are omitted.
+    pub body: Body,
+    /// Local or default wrapping, absent for an unusable explicit value.
+    pub wrap: Option<crate::text::Wrap>,
+}
+
+/// Project local character and paragraph values independently of one another.
+/// Use [`read`] for transformations requiring a fully modeled body.
+///
+/// # Errors
+/// Rejects structural markup errors, malformed XML and exceeded limits.
+pub fn for_display(xml: &[u8], scope: NamespaceResolver, limits: Limits) -> Result<DisplayBody> {
+    read_with(xml, scope, limits, true)
+}
+
+fn read_with(
+    xml: &[u8],
+    scope: NamespaceResolver,
+    limits: Limits,
+    display: bool,
+) -> Result<DisplayBody> {
     if xml.len() > limits.input_bytes {
         return Err(Error::limit(
             crate::LimitKind::InputBytes,
@@ -293,7 +318,15 @@ fn read_with(xml: &[u8], scope: NamespaceResolver, limits: Limits, display: bool
     if !root_closed || depth != 0 {
         return Err(invalid("text body XML is not one complete element"));
     }
-    builder.finish()
+    let valid_wrap = !builder.invalid_wrap;
+    let mut body = builder.finish()?;
+    if display {
+        body.properties.has_unmodeled_content = true;
+    }
+    Ok(DisplayBody {
+        wrap: valid_wrap.then_some(body.properties.wrap),
+        body,
+    })
 }
 
 /// Apply the attributes of one `a:bodyPr` element to `properties`.
@@ -426,6 +459,7 @@ enum Frame {
 /// yields the body.
 pub struct Builder<'x> {
     display: bool,
+    invalid_wrap: bool,
     document: &'x [u8],
     limits: Limits,
     body: Body,
@@ -457,6 +491,7 @@ impl<'x> Builder<'x> {
         }
         Ok(Self {
             display: false,
+            invalid_wrap: false,
             document,
             limits,
             body: Body::default(),
@@ -902,8 +937,20 @@ impl<'x> Builder<'x> {
     ) -> Result<Option<Frame>> {
         match local {
             b"bodyPr" => {
-                // Frame attributes are projected separately by the host.
-                if !self.display {
+                if self.display {
+                    // Decode even attributes whose values the host projects
+                    // separately. Malformed references are structural errors.
+                    for_each_attribute(element, |local, attribute| {
+                        let value = crate::lexical::decode(b"bodyPr", &attribute, decoder)?;
+                        if local == b"wrap" {
+                            match value.parse() {
+                                Ok(wrap) => self.body.properties.wrap = wrap,
+                                Err(_) => self.invalid_wrap = true,
+                            }
+                        }
+                        Ok(())
+                    })?;
+                } else {
                     apply_body_properties(&mut self.body.properties, element, decoder)?;
                 }
                 Ok(Some(Frame::BodyProperties))
@@ -1521,9 +1568,9 @@ impl<'x> Builder<'x> {
                     font.typeface = decoded.to_owned();
                     typeface = true;
                 },
-                b"panose" => font.panose = self.checked(parse_panose(decoded))?,
+                b"panose" => font.panose = self.optional_scalar(parse_panose(decoded))?,
                 b"pitchFamily" => {
-                    font.pitch_family = self.checked(bounded_integer(
+                    font.pitch_family = self.optional_scalar(bounded_integer(
                         decoded,
                         "font pitch family",
                         i8::MIN,
@@ -1531,7 +1578,7 @@ impl<'x> Builder<'x> {
                     ))?;
                 },
                 b"charset" => {
-                    font.charset = self.checked(bounded_integer(
+                    font.charset = self.optional_scalar(bounded_integer(
                         decoded,
                         "font character set",
                         i8::MIN,

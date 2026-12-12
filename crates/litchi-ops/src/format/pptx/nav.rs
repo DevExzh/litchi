@@ -375,7 +375,7 @@ impl<'f> Nav<'f> {
         cell: &TableItem,
         select: Select<'_>,
     ) -> Result<Lookup<Node<'f>, GapSpec>> {
-        let Some(body) = text::cell_body(cell)? else {
+        let Some(body) = text::display_cell_body(cell)? else {
             return Ok(Lookup::Missing);
         };
         let Some(packed) = CellRef::new(cell.row, cell.column) else {

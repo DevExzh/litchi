@@ -1518,3 +1518,73 @@ fn smartart_disconnected_content_cannot_be_discarded_by_a_layout_edit() {
         assert!(file.to_bytes().unwrap() == bytes);
     }
 }
+
+#[test]
+fn cell_format_and_run_paths_omit_invalid_optional_values_independently() {
+    const CELL4: &str = "/slide[4]/table[1]/tr[1]/tc[1]";
+    for (old, new) in [
+        (
+            r#"<a:endParaRPr lang="en-US" b="1""#,
+            r#"<a:endParaRPr lang="en-US" b="garbage""#,
+        ),
+        (
+            r#"<a:rPr lang="en-US" b="1""#,
+            r#"<a:rPr lang="en-US" b="garbage" sz="bad""#,
+        ),
+        (
+            "<a:p>",
+            r#"<a:p><a:pPr rtl="bad" lvl="bad"><a:lnSpc><a:spcPct val="bad"/></a:lnSpc></a:pPr>"#,
+        ),
+        (
+            "<a:bodyPr/>",
+            r#"<a:bodyPr wrap="bad" anchor="bad" lIns="bad"/>"#,
+        ),
+    ] {
+        let bytes = edit_part(&fixture(SHAPES), "/ppt/slides/slide4.xml", |s| {
+            replace(s, old, new)
+        });
+        for file in owners(&bytes) {
+            let run = format!("{CELL4}/paragraph[1]/run[1]");
+            assert_eq!(value(&file, &run, "lang").as_deref(), Some("en-US"));
+            if new.starts_with("<a:rPr") {
+                assert_eq!(value(&file, &run, "bold"), None);
+            }
+            if new.contains("wrap=") {
+                assert_eq!(value(&file, CELL4, "wrap"), None);
+            }
+            let after = file
+                .set(CELL4, props! {Key::wire("text")=>"Updated"})
+                .unwrap();
+            let reopened = open_bytes(after.to_bytes().unwrap()).unwrap();
+            for (f, text) in [(&file, "header1"), (&reopened, "Updated")] {
+                let cell = f.get(CELL4).unwrap();
+                assert_eq!(cell.view().text().unwrap().as_deref(), Some(text));
+                let _ = cell.view().format().unwrap().count();
+            }
+        }
+    }
+}
+
+#[test]
+fn display_text_keeps_structural_and_resource_errors() {
+    use litchi_drawingml::text::body::reader::{Limits, for_display};
+    use quick_xml::name::NamespaceResolver;
+    let xml=br#"<a:txBody xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:p><a:r><a:rPr b="bad"/><a:t>abc</a:t></a:r></a:p></a:txBody>"#;
+    assert!(for_display(xml, NamespaceResolver::default(), Limits::DEFAULT).is_ok());
+    assert!(
+        for_display(
+            &xml[..xml.len() - 10],
+            NamespaceResolver::default(),
+            Limits::DEFAULT
+        )
+        .is_err()
+    );
+    assert!(matches!(
+        for_display(
+            xml,
+            NamespaceResolver::default(),
+            Limits::new(1, 1, 1, 1).unwrap()
+        ),
+        Err(litchi_drawingml::Error::Limit { .. })
+    ));
+}

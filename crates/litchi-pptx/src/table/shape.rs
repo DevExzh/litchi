@@ -1379,6 +1379,29 @@ impl<'a> Cell<'a> {
         self,
         shared: Option<&NamespaceResolver>,
     ) -> Result<Option<litchi_drawingml::text::body::Body>> {
+        self.read_body(shared, litchi_drawingml::text::body::reader::read)
+    }
+
+    /// Read the cell text for display. An invalid optional scalar omits only
+    /// that formatting value. Use [`Self::text_body`] for strict editing.
+    ///
+    /// # Errors
+    /// Rejects duplicate bodies, malformed XML and exceeded resource limits.
+    pub fn display_text_body(
+        self,
+    ) -> Result<Option<litchi_drawingml::text::body::reader::DisplayBody>> {
+        self.read_body(None, litchi_drawingml::text::body::reader::for_display)
+    }
+
+    fn read_body<T>(
+        self,
+        shared: Option<&NamespaceResolver>,
+        read: impl FnOnce(
+            &[u8],
+            NamespaceResolver,
+            litchi_drawingml::text::body::reader::Limits,
+        ) -> litchi_drawingml::Result<T>,
+    ) -> Result<Option<T>> {
         let xml = self.xml()?;
         let mut reader = self.scoped_reader(shared)?;
         let origin = ReaderOrigin::of(xml);
@@ -1414,7 +1437,7 @@ impl<'a> Cell<'a> {
             }
         }
         body.map(|span| {
-            litchi_drawingml::text::body::reader::read(
+            read(
                 &xml[span],
                 scope,
                 litchi_drawingml::text::body::reader::Limits::DEFAULT,

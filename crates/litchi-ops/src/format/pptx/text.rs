@@ -98,6 +98,15 @@ pub(crate) fn cell_body(item: &TableItem) -> Result<Option<Body>> {
     }
 }
 
+/// The same projection used by the cell format and its run addresses.
+pub(super) fn display_cell_body(item: &TableItem) -> Result<Option<Body>> {
+    let table = table(&item.table.handle)?;
+    match table.cell(item.row as usize, item.column as usize)? {
+        Some(cell) => Ok(cell.display_text_body()?.map(|view| view.body)),
+        None => Ok(None),
+    }
+}
+
 /// The value of a table cell property.
 pub(crate) fn cell_value(
     properties: &litchi_pptx::table::CellProperties,
@@ -183,10 +192,7 @@ pub(crate) fn table_cells(handle: &ShapeHandle) -> Result<Vec<String>> {
 // ---------------------------------------------------------------------------
 
 /// A shape reports only values shared by every target of the corresponding edit.
-pub(crate) enum Facts<'a> {
-    Borrowed(&'a Body),
-    Projected(Vec<Paragraph>),
-}
+pub(crate) struct Facts<'a>(pub(super) &'a Body);
 
 /// A broadcast edits every run, break and field. A paragraph without any
 /// runs targets its paragraph mark, even if the edit would create that mark.
@@ -218,14 +224,7 @@ pub(super) fn uniform_character<'a>(
 
 impl<'a> Facts<'a> {
     pub(crate) fn value(&self, key: ShapeKey) -> Option<Value<'a>> {
-        match self {
-            Self::Borrowed(body) => Self::from_paragraphs(&body.paragraphs, key),
-            Self::Projected(paragraphs) => {
-                Self::from_paragraphs(paragraphs, key).map(Value::into_owned)
-            },
-        }
-    }
-    fn from_paragraphs(paragraphs: &[Paragraph], key: ShapeKey) -> Option<Value<'_>> {
+        let paragraphs = &self.0.paragraphs;
         let character = |key| uniform_character(paragraphs, key);
         let paragraph = |key| uniform_paragraph(paragraphs, key);
         match key {

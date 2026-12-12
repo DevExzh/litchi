@@ -128,47 +128,60 @@ fn malformed_optional_scalars_leave_unrelated_facts_and_edits_available() {
     }
 }
 
-// The strict text-body and chart decoders reject malformed native scalars.
-// They must never expose a fabricated zero, empty token or false value.
 #[test]
-fn malformed_strict_scalars_keep_their_error_class() {
-    for (path, old, new, expected) in [
-        (
-            RUN,
-            r#"lang="en-US""#,
-            r#"lang="en-US" sz="bad""#,
-            Code::InvalidValue,
-        ),
-        (
-            RUN,
-            r#"lang="en-US""#,
-            r#"lang="en-US" b="maybe""#,
-            Code::InvalidValue,
-        ),
+fn optional_text_scalars_do_not_mask_siblings() {
+    for (path, old, new, key) in [
+        (RUN, r#"lang="en-US""#, r#"lang="en-US" sz="bad""#, "size"),
+        (RUN, r#"lang="en-US""#, r#"lang="en-US" b="maybe""#, "bold"),
         (
             RUN,
             r#"lang="en-US""#,
             r#"lang="en-US" baseline="1e2%""#,
-            Code::InvalidValue,
+            "baseline",
         ),
         (
             RUN,
             r#"lang="en-US""#,
             r#"lang="en-US" cap="invalid""#,
-            Code::InvalidValue,
+            "cap",
         ),
         (
             PARA,
             "<a:p><a:r>",
             r#"<a:p><a:pPr lvl="bad"/><a:r>"#,
-            Code::InvalidValue,
+            "level",
         ),
         (
             PARA,
             "<a:p><a:r>",
             r#"<a:p><a:pPr><a:spcBef><a:spcPct val="bad"/></a:spcBef></a:pPr><a:r>"#,
-            Code::InvalidValue,
+            "spaceBefore",
         ),
+    ] {
+        for mode in [SourceMode::Auto, SourceMode::Eager] {
+            let file = open_bytes_with(
+                rewritten(path, old, new),
+                &OpenOptions::new().source_mode(mode),
+            )
+            .unwrap();
+            let node = file.get(path).unwrap();
+            assert!(
+                !node.view().format().unwrap().any(|p| p.key() == key),
+                "{new}"
+            );
+            assert!(
+                node.view()
+                    .format()
+                    .unwrap()
+                    .any(|p| p.key() == "lang" && p.to_string() == "en-US")
+            );
+        }
+    }
+}
+
+#[test]
+fn malformed_strict_scalars_keep_their_error_class() {
+    for (path, old, new, expected) in [
         (SHAPE, r#"x="914400""#, r#"x="bad""#, Code::CorruptFile),
         (SHAPE, r#"cx="2286000""#, r#"cx="1in""#, Code::CorruptFile),
         (
