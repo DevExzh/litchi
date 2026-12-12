@@ -6068,3 +6068,42 @@ fn extended_charts_are_chartex_parts_with_their_companions() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn shape_transfer_preserves_inherited_drawing_namespace_and_text() -> Result<()> {
+    let mut source = opened_plain_slide_package()?;
+    rewrite_slide_xml(&mut source, 0, |xml| {
+        xml.replace("xmlns:a=", "xmlns=")
+            .replace("<a:", "<")
+            .replace("</a:", "</")
+    })?;
+    let source = source.opened_presentation()?;
+    let destination = opened_plain_slide_package()?;
+    let mut edit = destination.edit()?;
+    let id = edit.transfer_shape(&source, 0usize, 0usize, 0usize)?;
+    let changed = edit.commit()?.into_package();
+    let reopened = Package::from_bytes(&changed.to_bytes()?)?;
+    let xml = reopened
+        .opc
+        .get_part(&PackURI::new("/ppt/slides/slide1.xml").map_err(Error::Uri)?)?
+        .blob();
+    let scene = crate::shape::Scene::read(xml, crate::shape::Limits::DEFAULT)?;
+    let copied = scene.iter().find(|shape| shape.id() == Some(id)).unwrap();
+    assert_eq!(copied.text(), Some("Copy source"));
+    Ok(())
+}
+
+#[test]
+fn shape_transfer_refuses_mixed_conformance_without_publication() -> Result<()> {
+    let mut source = opened_plain_slide_package()?;
+    make_package_strict(&mut source)?;
+    let source = source.opened_presentation()?;
+    let destination = opened_plain_slide_package()?;
+    let mut edit = destination.edit()?;
+    assert_refused_kind!(
+        edit.transfer_shape(&source, 0usize, 0usize, 0usize),
+        litchi_core::edit::RefusalKind::UnsupportedContent
+    );
+    assert!(edit.commit()?.patch().is_noop());
+    Ok(())
+}

@@ -2688,8 +2688,14 @@ fn write_remapped_shape_start(
             Ok((source_id, destination_id))
         })
         .transpose()?;
+    // A self-contained fragment with no default namespace must also stay
+    // unqualified beneath a destination that declares a default.
+    let reset_default = output.is_empty() && !attributes.iter().any(|(key, _)| key == b"xmlns");
     output.push(b'<');
     output.extend_from_slice(element.name().as_ref());
+    if reset_default {
+        output.extend_from_slice(br#" xmlns="""#);
+    }
     for (key, decoded) in attributes {
         output.push(b' ');
         output.extend_from_slice(&key);

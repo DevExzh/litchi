@@ -1479,7 +1479,8 @@ impl Edit {
     /// connectors pull in the complete top-level owner of each endpoint,
     /// including grouped children and their dependency relationships. Unknown
     /// shape kinds and unresolved endpoint identities remain explicit refusal
-    /// boundaries.
+    /// boundaries. The slides must use the same PresentationML conformance.
+    /// Each copied subtree retains its inherited namespace bindings.
     ///
     /// # Errors
     ///
@@ -1495,13 +1496,7 @@ impl Edit {
         let source_slide = resolve_snapshot_slide(source, source_slide.into())?;
         let destination = self.resolve_slide(destination_slide.into())?;
         let source_owner = source.package.get_part(&source_slide.part_name)?;
-        let source_shape_limits = source
-            .owner_state
-            .semantic_limits
-            .as_deref()
-            .copied()
-            .unwrap_or_default()
-            .shape();
+        let source_shape_limits = source.semantic_limits().shape();
         let source_scene = crate::shape::Scene::read(source_owner.blob(), source_shape_limits)?;
         let key = source_shape.into();
         let shape = source_scene.shape(key)?;
@@ -1527,6 +1522,12 @@ impl Edit {
                 }
             }
         }
+        let mut fragment_limits = litchi_ooxml_common::mce::Limits {
+            max_input_bytes: source_shape_limits.input_bytes(),
+            max_depth: source_shape_limits.depth(),
+            max_output_bytes: self.semantic_limits().shape().output_bytes(),
+            ..Default::default()
+        };
         let mut pending = VecDeque::from([selected_root]);
         let mut included_roots = BTreeSet::new();
         let mut planned_roots = Vec::new();
@@ -1548,14 +1549,32 @@ impl Edit {
                 .copied()
                 .ok_or_else(|| invalid("opened-presentation transferred shape root disappeared"))?;
             collect_transfer_shape_ids(root, &mut source_shape_ids)?;
-            let span = crate::tag::shape::selected_raw_span_with_limits(
+            // Resolve aliases in the original owner before interpreting links
+            // or moving the raw subtree into a different namespace scope.
+            let span = crate::tag::shape::selected_raw_span_for_shape(
                 source_owner.blob(),
-                crate::shape::Key::Index(root.common().index()),
-                source_shape_limits,
+                &source_scene,
+                root,
             )?;
-            let fragment = super::xml::span_bytes(source_owner.blob(), span.clone())?;
-            relationship_ids.extend(shape_relationship_ids(fragment, source_owner.rels())?);
-            for connected_id in super::xml::connector_connection_ids(fragment)? {
+            let fragment = litchi_ooxml_common::mce::self_contained_fragment(
+                source_owner.blob(),
+                span.start,
+                span.len(),
+                &fragment_limits,
+            )?;
+            // Bound the sum even when many roots inherit long declarations.
+            fragment_limits.max_output_bytes = fragment_limits
+                .max_output_bytes
+                .checked_sub(fragment.len())
+                .ok_or(Error::Limit {
+                    kind: crate::opened::LimitKind::Codec(
+                        crate::opened::CodecLimitKind::OutputBytes,
+                    ),
+                    observed: fragment.len(),
+                    maximum: fragment_limits.max_output_bytes,
+                })?;
+            relationship_ids.extend(shape_relationship_ids(&fragment, source_owner.rels())?);
+            for connected_id in super::xml::connector_connection_ids(&fragment)? {
                 let endpoint_root =
                     root_by_shape_id
                         .get(&connected_id)
@@ -1568,7 +1587,7 @@ impl Edit {
                         })?;
                 pending.push_back(endpoint_root);
             }
-            planned_roots.push((root_index, root, span));
+            planned_roots.push((root_index, root, fragment));
         }
         planned_roots.sort_unstable_by_key(|(root_index, _, _)| *root_index);
         let source_shape_id = shape.id().ok_or_else(|| {
@@ -1604,6 +1623,28 @@ impl Edit {
         let destination_xml = candidate.get_part(&destination.part_name)?.blob();
         let destination_scene =
             crate::shape::Scene::read(destination_xml, self.semantic_limits().shape())?;
+        let destination_len = destination_scene.len();
+        let source_conformance = crate::media_parts::document_conformance_with_limits(
+            source_owner.blob(),
+            source
+                .semantic_limits()
+                .media_parts()
+                .constrained_by_source(source.package.read_limits()),
+        )?;
+        if source_conformance
+            != crate::media_parts::document_conformance_with_limits(
+                destination_xml,
+                self.semantic_limits()
+                    .media_parts()
+                    .constrained_by_source(candidate.read_limits()),
+            )?
+        {
+            return Err(Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedContent,
+                "transfer_shape",
+                "shape transfer requires matching source and destination slide namespaces",
+            ));
+        }
         let shape_id_mapping = plan_shape_identity_transfer(
             shape_id_floor(&destination_scene, destination_xml)?,
             &source_shape_ids,
@@ -1628,7 +1669,7 @@ impl Edit {
             relationship_mapping.insert(relationship.r_id().to_owned(), new_id);
         }
         let mut xml = candidate.get_part(&destination.part_name)?.blob().to_vec();
-        for (_root_index, root, span) in planned_roots {
+        for (_root_index, root, fragment) in planned_roots {
             let root_source_id = root.id().ok_or_else(|| {
                 invalid("opened-presentation transferred root has no non-visual identity")
             })?;
@@ -1640,7 +1681,7 @@ impl Edit {
                 root.name().unwrap_or("Shape")
             );
             let fragment = super::xml::remap_shape_fragment(
-                super::xml::span_bytes(source_owner.blob(), span)?,
+                &fragment,
                 root_source_id,
                 &name,
                 &shape_id_mapping,
@@ -1652,12 +1693,24 @@ impl Edit {
                 self.semantic_limits().shape().output_bytes(),
             )?;
         }
-        ensure_shape_id(
-            &xml,
-            shape_id,
-            "transferred shape",
-            self.semantic_limits().shape(),
-        )?;
+        // Check every copied root and descendant in source order. An ID
+        // alone cannot prove the destination still recognizes the text body.
+        let published = crate::shape::Scene::read(&xml, self.semantic_limits().shape())?;
+        let expected = source_scene.iter().filter_map(|shape| {
+            let id = *shape_id_mapping.get(&shape.id()?)?;
+            Some((Some(id), shape.text()))
+        });
+        let actual = published
+            .iter()
+            .skip(destination_len)
+            .map(|shape| (shape.id(), shape.text()));
+        if published.len().checked_sub(destination_len) != Some(shape_id_mapping.len())
+            || !expected.eq(actual)
+        {
+            return Err(invalid(
+                "transferred shapes did not retain their identities and text",
+            ));
+        }
         candidate
             .get_part_mut(&destination.part_name)?
             .set_blob(xml);
