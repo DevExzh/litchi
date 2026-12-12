@@ -968,7 +968,7 @@ mod limit_tests {
         ));
         for spelling in [b"amp".as_slice(), b"#65"] {
             assert!(matches!(reader.read_resolved_event().unwrap().1,
-                Event::GeneralRef(reference) if reference.as_ref() == spelling));
+                Event::GeneralRef(reference) if &*reference == spelling));
         }
         assert!(matches!(
             reader.read_resolved_event().unwrap().1,
