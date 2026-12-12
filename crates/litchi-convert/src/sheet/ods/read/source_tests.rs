@@ -287,7 +287,7 @@ fn outline_groups_collapse_and_covered_text_is_reported() {
     }
     assert!(!sheet.rows.get(&3).is_some_and(|row| row.collapsed));
     assert_eq!(sheet.columns[0].outline, 1);
-    assert!(sheet.columns[0].hidden);
+    assert!(!sheet.columns[0].hidden);
     assert!(
         report
             .findings()
@@ -1873,5 +1873,27 @@ fn indirect_keeps_literal_dialect_and_never_treats_a_sheet_name_as_a_link() {
                 .findings_in(Category::Formulas)
                 .any(|finding| finding.reason == Reason::ReferenceNotTranslatable)
         );
+    }
+}
+
+#[test]
+fn column_outlines_do_not_hide_implicitly_visible_members() {
+    for visibility in [
+        "",
+        r#" table:visibility="visible""#,
+        r#" table:visibility="collapse""#,
+    ] {
+        let body = format!(
+            r#"<table:table table:name="S"><table:table-column/><table:table-column-group table:display="false"><table:table-column{visibility}/></table:table-column-group><table:table-column/><table:table-row><table:table-cell/><table:table-cell office:value-type="string"><text:p>BUDGET</text:p></table:table-cell></table:table-row></table:table>"#
+        );
+        let (book, report) = workbook(&body);
+        let cols = &book.sheets[0].columns;
+        let hidden = visibility.contains("collapse");
+        assert_eq!(cols[1].outline, 1);
+        assert_eq!(cols[1].hidden, hidden);
+        assert_eq!(cols[2].collapsed, hidden);
+        if !hidden {
+            assert!(report.findings_in(Category::Dimensions).next().is_some());
+        }
     }
 }

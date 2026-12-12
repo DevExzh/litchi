@@ -139,6 +139,7 @@ pub(in crate::sheet) fn read_for_target(
         let mut titles = print::Titles::default();
         let mut first = 0u32;
         let mut conditional_columns = Vec::new();
+        let mut column_groups = Outline::default();
         for col in members(table, "table-column") {
             col.consumed();
             let count = repeat(col, "number-columns-repeated");
@@ -146,7 +147,21 @@ pub(in crate::sheet) fn read_for_target(
                 .saturating_add(count)
                 .min(litchi_sheet::formula::MAX_COLUMN + 1);
             titles.include(col, table, first..end, false, rec, loc)?;
-            let (outline, collapsed) = grouping(col, table, "table-column-group");
+            let hidden = col
+                .copied((TABLENS, "visibility"))
+                .is_some_and(|s| s != "visible");
+            let (outline, summary, ambiguous) =
+                column_groups.member(col, table, "table-column-group", first, hidden);
+            if ambiguous {
+                rec.degraded(
+                    Category::Dimensions,
+                    Location::Column {
+                        sheet: i,
+                        column: first,
+                    },
+                    Reason::Approximated,
+                )?;
+            }
             if outline > 7 {
                 rec.degraded(Category::Dimensions, loc, Reason::NotRepresentable)?;
             }
@@ -176,12 +191,9 @@ pub(in crate::sheet) fn read_for_target(
                     last: end - 1,
                     width,
                     xf,
-                    hidden: collapsed
-                        || col
-                            .copied((TABLENS, "visibility"))
-                            .is_some_and(|s| s != "visible"),
+                    hidden,
                     outline: outline.min(7) as u8,
-                    collapsed: false,
+                    collapsed: summary,
                 });
             }
             first = end;
@@ -264,36 +276,17 @@ pub(in crate::sheet) fn read_for_target(
             target,
         };
         let mut row = 0u32;
-        let mut folded = std::collections::HashMap::new();
+        let mut row_groups = Outline::default();
         for n in members(table, "table-row") {
-            let (outline, collapsed) = grouping(n, table, "table-row-group");
+            let (outline, summary, ambiguous) =
+                row_groups.member(n, table, "table-row-group", row, row_hidden(n));
             if outline > 7 {
                 grid.rec
                     .degraded(Category::Dimensions, loc, Reason::NotRepresentable)?;
             }
-            // In Excel a summary marker can hide the preceding group
-            // even if the members explicitly say hidden="0". Track each
-            // enclosing group until its last row, including nested groups.
-            if collapsed {
-                let hidden = row_hidden(n);
-                if !hidden {
-                    ambiguous_outline.get_or_insert(Location::Row { sheet: i, row });
-                }
-                for group in n.ancestors().take_while(|a| *a != table).filter(|a| {
-                    a.has_tag_name((TABLENS, "table-row-group"))
-                        && matches!(a.attribute((TABLENS, "display")), Some("false" | "0"))
-                }) {
-                    let state = folded.entry(group.id()).or_insert((row, true));
-                    state.0 = row;
-                    state.1 &= hidden;
-                }
+            if ambiguous {
+                ambiguous_outline.get_or_insert(Location::Row { sheet: i, row });
             }
-            let mut summary = false;
-            folded.retain(|_, (last, all_hidden)| {
-                let active = *last == row;
-                summary |= !active && *all_hidden;
-                active
-            });
             let group = RowInfo {
                 outline: outline.min(7) as u8,
                 collapsed: summary,
@@ -535,19 +528,51 @@ fn disjoint_merges(merges: &mut Vec<Range>, sheet: usize, rec: &mut Recorder<'_>
     Ok(())
 }
 
-/// How many `tag` groups of `table` enclose `n`, and whether one is collapsed.
-fn grouping(n: Node<'_, '_>, table: Node<'_, '_>, tag: &str) -> (usize, bool) {
-    n.ancestors()
-        .skip(1)
-        .take_while(|a| *a != table)
-        .filter(|a| a.has_tag_name((TABLENS, tag)))
-        .fold((0, false), |(depth, collapsed), g| {
-            g.consumed();
-            (
-                depth + 1,
-                collapsed || matches!(g.copied((TABLENS, "display")), Some("false" | "0")),
-            )
-        })
+/// Excel's collapsed marker on the following row or column can hide
+/// visible members. Emit it only when each member was explicitly hidden.
+#[derive(Default)]
+struct Outline {
+    folded: std::collections::HashMap<roxmltree::NodeId, (u32, bool)>,
+}
+
+impl Outline {
+    /// Returns depth, whether this member hosts a summary marker and whether
+    /// the source requested a collapsed outline with visible members.
+    fn member(
+        &mut self,
+        n: Node<'_, '_>,
+        table: Node<'_, '_>,
+        tag: &str,
+        index: u32,
+        hidden: bool,
+    ) -> (usize, bool, bool) {
+        let mut depth = 0;
+        let mut ambiguous = false;
+        for group in n
+            .ancestors()
+            .skip(1)
+            .take_while(|a| *a != table)
+            .filter(|a| a.has_tag_name((TABLENS, tag)))
+        {
+            depth += 1;
+            if matches!(
+                group.consumed().copied((TABLENS, "display")),
+                Some("false" | "0")
+            ) {
+                ambiguous |= !hidden;
+                let state = self.folded.entry(group.id()).or_insert((index, true));
+                state.0 = index;
+                state.1 &= hidden;
+            }
+        }
+        let mut summary = false;
+        self.folded.retain(|_, (last, all_hidden)| {
+            let active = *last == index;
+            summary |= !active && *all_hidden;
+            active
+        });
+        (depth, summary, ambiguous)
+    }
 }
 
 /// Walk structural table wrappers without scanning the contents of every cell.
