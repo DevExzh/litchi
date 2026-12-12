@@ -925,3 +925,64 @@ fn formula_xml_preserves_carriage_returns_inside_validation_items() {
         litchi_xlsx::data_validation::ListSource::Formula(formula) if formula.as_str() == "\"New York\r NY,Boston\""
     ));
 }
+
+#[test]
+fn disjoint_validation_and_conditional_formulas_use_individual_wrap_origins() {
+    let input = std::fs::read(fixture("biff8/unordered-rule-ranges.xls")).unwrap();
+    for (ranges, box_range, operand, first, cf, dv) in [
+        (
+            [65534, 65534, 2, 2, 5, 5, 5, 5],
+            [5, 65534, 2, 5],
+            [2, 0, 1, 128],
+            "C65535",
+            "$B8",
+            "$B8",
+        ),
+        (
+            [2, 2, 254, 254, 5, 5, 5, 5],
+            [2, 5, 5, 254],
+            [1, 0, 2, 64],
+            "IU3",
+            "H$2",
+            "H$2",
+        ),
+    ] {
+        let input = edited_records(&input, |kind, body| {
+            if !matches!(kind, 0x1b0 | 0x1b1 | 0x1be) {
+                return;
+            }
+            let words = |values: &[u16]| {
+                values
+                    .iter()
+                    .flat_map(|v| v.to_le_bytes())
+                    .collect::<Vec<_>>()
+            };
+            let mut replace = |old: &[u8], new: &[u8]| {
+                while let Some(i) = body.windows(old.len()).position(|v| v == old) {
+                    body[i..i + old.len()].copy_from_slice(new);
+                }
+            };
+            replace(&words(&[5, 7, 3, 4, 2, 3, 1, 1]), &words(&ranges));
+            if kind == 0x1b0 {
+                replace(&words(&[2, 7, 1, 4]), &words(&box_range));
+            }
+            replace(&[255, 255, 255, 192], &operand);
+        });
+        let out = convert(
+            &input,
+            FileFormat::Xlsx,
+            &Options::new().on_loss(litchi_convert::OnLoss::Fail),
+        )
+        .unwrap();
+        let pkg = open(&out.output);
+        let sheet = xml(&pkg, "/xl/worksheets/sheet1.xml");
+        for expected in [
+            format!("sqref=\"{first}\""),
+            "sqref=\"F6\"".into(),
+            format!("<formula>{cf}&gt;Rate"),
+            format!("<formula1>{dv}+Rate"),
+        ] {
+            assert!(sheet.contains(&expected), "{expected} in {sheet}");
+        }
+    }
+}

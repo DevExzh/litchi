@@ -1007,40 +1007,15 @@ impl crate::Worksheet {
     ) -> Vec<(ConditionalFormat, VisualDetails)> {
         let palette = workbook.palette();
         let extensions = self.conditional_format_extensions();
-        let mut formats = Vec::new();
-        let origin = |ranges: &[crate::ConditionalFormatRange]| {
-            let mut origin = FormulaOrigin::new(Some(workbook.cf_formula_context()), ranges);
-            origin.decode = context;
-            if context.is_some()
-                && let Some(first) = ranges
-                    .iter()
-                    .min_by_key(|r| (r.first_column(), r.first_row()))
-            {
-                origin.output = (first.first_row(), first.first_column());
-            }
-            origin
-        };
-        let mut add = |ranges: &[crate::ConditionalFormatRange], future, (rule, details)| {
-            let mut ranges: Vec<_> = ranges.iter().map(area_of).collect();
-            if context.is_some() {
-                ranges.sort_by_key(|r| (r.first_column, r.first_row, r.last_column, r.last_row));
-            }
-            formats.push((
-                ConditionalFormat {
-                    ranges,
-                    future,
-                    rule_count: 1,
-                    rule,
-                },
-                details,
-            ));
-        };
-        let future_rule = |r: &crate::ConditionalRule12,
-                           ranges: &[crate::ConditionalFormatRange]| {
-            let mut details = VisualDetails::default();
-            let rule = rule12(r, palette, Some(&mut details), origin(ranges));
-            (rule, details)
-        };
+        enum Source<'a> {
+            Classic(
+                &'a crate::ConditionalRule,
+                u16,
+                Option<&'a crate::ConditionalExtension>,
+            ),
+            Future(&'a crate::ConditionalRule12),
+        }
+        let mut sources = Vec::new();
         let mut ordinal = 0_u16;
         for group in self.conditional_formattings() {
             for (index, rule) in group.rules().iter().enumerate() {
@@ -1050,26 +1025,86 @@ impl crate::Worksheet {
                         && ext.legacy_rule_index().map(usize::from) == Some(index)
                 });
                 let priority = extension.map_or(ordinal, crate::ConditionalExtension::priority);
-                add(
-                    group.ranges(),
-                    false,
-                    (
-                        legacy_rule(rule, priority, extension, palette, origin(group.ranges())),
-                        VisualDetails::default(),
-                    ),
-                );
+                sources.push((group.ranges(), Source::Classic(rule, priority, extension)));
             }
             for rule in extensions
                 .iter()
                 .filter(|ext| ext.identifier() == group.identifier())
                 .filter_map(crate::ConditionalExtension::future_rule)
             {
-                add(group.ranges(), true, future_rule(rule, group.ranges()));
+                sources.push((group.ranges(), Source::Future(rule)));
             }
         }
         for group in self.conditional_formattings12() {
             for rule in group.rules() {
-                add(group.ranges(), true, future_rule(rule, group.ranges()));
+                sources.push((group.ranges(), Source::Future(rule)));
+            }
+        }
+        let canonical = |ranges: &[crate::ConditionalFormatRange]| {
+            let mut key = ranges.to_vec();
+            key.sort_by_key(|v| {
+                (
+                    v.first_column(),
+                    v.first_row(),
+                    v.last_column(),
+                    v.last_row(),
+                )
+            });
+            key
+        };
+        let mut split_ranges = std::collections::HashSet::new();
+        if let Some(ctx) = context {
+            for (ranges, rule) in &sources {
+                if ranges.len() < 2 {
+                    continue;
+                }
+                let operands = match rule {
+                    Source::Classic(r, ..) => [r.formula1_tokens(), r.formula2_tokens()],
+                    Source::Future(r) => [r.formula1_tokens(), r.formula2_tokens()],
+                };
+                let origins = ranges
+                    .iter()
+                    .flat_map(|v| {
+                        [
+                            (v.first_row().into(), v.first_column().into()),
+                            (v.last_row().into(), v.last_column().into()),
+                        ]
+                    })
+                    .collect::<Vec<_>>();
+                if crate::formula_expr::rule_needs_separate_origins(&operands, &origins, ctx) {
+                    split_ranges.insert(canonical(ranges));
+                }
+            }
+        }
+        let mut formats = Vec::new();
+        for (ranges, rule) in sources {
+            let split = !split_ranges.is_empty() && split_ranges.contains(&canonical(ranges));
+            for part in ranges.chunks(if split { 1 } else { ranges.len().max(1) }) {
+                let mut origin = FormulaOrigin::new(Some(workbook.cf_formula_context()), ranges);
+                origin.decode = context;
+                origin.split = split;
+                let mut output: Vec<_> = part.iter().map(area_of).collect();
+                if context.is_some() {
+                    output
+                        .sort_by_key(|r| (r.first_column, r.first_row, r.last_column, r.last_row));
+                    origin.output = (output[0].first_row, output[0].first_column as u8);
+                }
+                let mut details = VisualDetails::default();
+                let converted = match rule {
+                    Source::Classic(r, priority, ext) => {
+                        legacy_rule(r, priority, ext, palette, origin)
+                    },
+                    Source::Future(r) => rule12(r, palette, Some(&mut details), origin),
+                };
+                formats.push((
+                    ConditionalFormat {
+                        ranges: output,
+                        future: matches!(rule, Source::Future(_)),
+                        rule_count: 1,
+                        rule: converted,
+                    },
+                    details,
+                ));
             }
         }
         formats.sort_by_key(|(format, _)| format.rule.as_ref().map(|rule| rule.priority));
@@ -1323,6 +1358,7 @@ struct FormulaOrigin<'a> {
     row: u16,
     column: u8,
     output: (u16, u8),
+    split: bool,
 }
 
 impl<'a> FormulaOrigin<'a> {
@@ -1336,12 +1372,18 @@ impl<'a> FormulaOrigin<'a> {
             row,
             column,
             output: (row, column),
+            split: false,
         }
     }
 
     fn render(self, tokens: &[u8]) -> Option<String> {
         if let Some(context) = self.decode {
-            let expr = crate::formula_expr::decode_rebased_rule(
+            let decode = if self.split {
+                crate::formula_expr::decode_rule_area
+            } else {
+                crate::formula_expr::decode_rebased_rule
+            };
+            let expr = decode(
                 tokens,
                 (self.row.into(), self.column.into()),
                 (self.output.0.into(), self.output.1.into()),

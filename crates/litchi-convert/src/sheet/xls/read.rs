@@ -1511,80 +1511,95 @@ fn read_validations(
                 .map_or((0, 0), |range| (range.first_row, range.first_column))
         };
         let source = origin(&ranges);
+        let split = ranges.len() > 1 && {
+            let corners = ranges
+                .iter()
+                .flat_map(|r| [(r.first_row, r.first_column), (r.last_row, r.last_column)])
+                .collect::<Vec<_>>();
+            let operands = [rule.formula1(), rule.formula2()]
+                .map(|f| f.map_or(&[][..], litchi_xls::DataValidationFormula::tokens));
+            biff8::rule_needs_separate_origins(&operands, &corners, context)
+        };
         ranges.sort_by_key(|r| (r.first_column, r.first_row, r.last_column, r.last_row));
-        let target = origin(&ranges);
-        let decode = |formula: &litchi_xls::DataValidationFormula| {
-            biff8::decode_rebased_rule(formula.tokens(), source, target, context)
-        };
-        let (Ok(mut formula1), Ok(formula2)) = (
-            rule.formula1().map(decode).transpose(),
-            rule.formula2().map(decode).transpose(),
-        ) else {
-            recorder.dropped(
-                Category::DataValidation,
-                Location::Sheet { sheet: sheet_index },
-                Reason::FormulaNotTranslatable,
-            )?;
-            continue;
-        };
-        if rule.explicit_list()
-            && let Some(crate::sheet::formula::Expr::Text(list)) = &mut formula1
-        {
-            // BIFF separates items with NUL. SpreadsheetML uses comma with
-            // no escape for a comma inside an item.
-            if list.contains(',') {
+        for ranges in ranges.chunks(if split { 1 } else { ranges.len().max(1) }) {
+            let target = origin(ranges);
+            let decode = |formula: &litchi_xls::DataValidationFormula| {
+                if split {
+                    biff8::decode_rule_area(formula.tokens(), source, target, context)
+                } else {
+                    biff8::decode_rebased_rule(formula.tokens(), source, target, context)
+                }
+            };
+            let (Ok(mut formula1), Ok(formula2)) = (
+                rule.formula1().map(decode).transpose(),
+                rule.formula2().map(decode).transpose(),
+            ) else {
                 recorder.dropped(
                     Category::DataValidation,
                     Location::Sheet { sheet: sheet_index },
-                    Reason::NotRepresentable,
+                    Reason::FormulaNotTranslatable,
                 )?;
                 continue;
+            };
+            if rule.explicit_list()
+                && let Some(crate::sheet::formula::Expr::Text(list)) = &mut formula1
+            {
+                // BIFF separates items with NUL. SpreadsheetML uses comma with
+                // no escape for a comma inside an item.
+                if list.contains(',') {
+                    recorder.dropped(
+                        Category::DataValidation,
+                        Location::Sheet { sheet: sheet_index },
+                        Reason::NotRepresentable,
+                    )?;
+                    continue;
+                }
+                *list = list.replace('\0', ",");
             }
-            *list = list.replace('\0', ",");
+            let message = |value: Option<&str>| {
+                value
+                    .filter(|value| !value.is_empty() && *value != "\0")
+                    .map(str::to_owned)
+            };
+            sheet.validations.push(Validation {
+                ranges: ranges.to_vec(),
+                kind: match rule.kind() {
+                    K::Any => DvKind::Any,
+                    K::Whole => DvKind::Whole,
+                    K::Decimal => DvKind::Decimal,
+                    K::List => DvKind::List,
+                    K::Date => DvKind::Date,
+                    K::Time => DvKind::Time,
+                    K::TextLength => DvKind::TextLength,
+                    K::Custom => DvKind::Custom,
+                },
+                operator: match rule.operator() {
+                    O::Between => CompareOp::Between,
+                    O::NotBetween => CompareOp::NotBetween,
+                    O::Equal => CompareOp::Equal,
+                    O::NotEqual => CompareOp::NotEqual,
+                    O::GreaterThan => CompareOp::Greater,
+                    O::LessThan => CompareOp::Less,
+                    O::GreaterOrEqual => CompareOp::GreaterOrEqual,
+                    O::LessOrEqual => CompareOp::LessOrEqual,
+                },
+                error_style: match rule.error_style() {
+                    S::Stop => 0,
+                    S::Warning => 1,
+                    S::Information => 2,
+                },
+                allow_blank: rule.allow_blank(),
+                show_dropdown: !rule.suppress_dropdown(),
+                show_input: rule.show_input_message(),
+                show_error: rule.show_error_message(),
+                prompt_title: message(rule.prompt_title()),
+                prompt: message(rule.prompt()),
+                error_title: message(rule.error_title()),
+                error: message(rule.error()),
+                formula1,
+                formula2,
+            });
         }
-        let message = |value: Option<&str>| {
-            value
-                .filter(|value| !value.is_empty() && *value != "\0")
-                .map(str::to_owned)
-        };
-        sheet.validations.push(Validation {
-            ranges,
-            kind: match rule.kind() {
-                K::Any => DvKind::Any,
-                K::Whole => DvKind::Whole,
-                K::Decimal => DvKind::Decimal,
-                K::List => DvKind::List,
-                K::Date => DvKind::Date,
-                K::Time => DvKind::Time,
-                K::TextLength => DvKind::TextLength,
-                K::Custom => DvKind::Custom,
-            },
-            operator: match rule.operator() {
-                O::Between => CompareOp::Between,
-                O::NotBetween => CompareOp::NotBetween,
-                O::Equal => CompareOp::Equal,
-                O::NotEqual => CompareOp::NotEqual,
-                O::GreaterThan => CompareOp::Greater,
-                O::LessThan => CompareOp::Less,
-                O::GreaterOrEqual => CompareOp::GreaterOrEqual,
-                O::LessOrEqual => CompareOp::LessOrEqual,
-            },
-            error_style: match rule.error_style() {
-                S::Stop => 0,
-                S::Warning => 1,
-                S::Information => 2,
-            },
-            allow_blank: rule.allow_blank(),
-            show_dropdown: !rule.suppress_dropdown(),
-            show_input: rule.show_input_message(),
-            show_error: rule.show_error_message(),
-            prompt_title: message(rule.prompt_title()),
-            prompt: message(rule.prompt()),
-            error_title: message(rule.error_title()),
-            error: message(rule.error()),
-            formula1,
-            formula2,
-        });
     }
     Ok(())
 }

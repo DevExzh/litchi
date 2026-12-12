@@ -130,21 +130,27 @@ pub fn decode_rebased_rule(
     context: &dyn DecodeContext,
 ) -> Result<Expr, DecodeError> {
     let mut expr = decode_rule(rgce, source, context)?;
-    if source == target {
-        return Ok(expr);
+    if source != target {
+        rebase_rule(&mut expr, source, target, false)?;
     }
-    let shift = |value: &mut u32, from, to, max| {
-        let Some(new) = value
-            .checked_add(to)
-            .and_then(|n| n.checked_sub(from))
-            .filter(|n| *n <= max)
-        else {
-            return false;
-        };
-        *value = new;
-        true
-    };
-    let mut valid = true;
+    Ok(expr)
+}
+
+/// Decode an individual area of a disjoint rule. A BIFF displacement can
+/// cross row 65536 or column IV at just one area. Preserve its signed offset
+/// across the upper edge and the source anchor's resolved lower-edge wrap.
+pub fn decode_rule_area(
+    tokens: &[u8],
+    source: (u32, u32),
+    target: (u32, u32),
+    context: &dyn DecodeContext,
+) -> Result<Expr, DecodeError> {
+    let mut expr = decode_rule(tokens, source, context)?;
+    rebase_rule(&mut expr, source, target, true)?;
+    Ok(expr)
+}
+
+fn relative_axes(expr: &mut Expr, mut visit: impl FnMut(&mut u32, usize)) {
     expr.walk_mut(&mut |node| {
         if let Expr::Reference(reference) = node {
             let (cells, rows, columns) = match &mut reference.target {
@@ -156,25 +162,85 @@ pub fn decode_rebased_rule(
             };
             for cell in cells.into_iter().flatten() {
                 if rows && !cell.row_absolute {
-                    valid &= shift(
-                        &mut cell.row,
-                        source.0,
-                        target.0,
-                        litchi_sheet::formula::MAX_ROW,
-                    );
+                    visit(&mut cell.row, 0);
                 }
                 if columns && !cell.column_absolute {
-                    valid &= shift(
-                        &mut cell.column,
-                        source.1,
-                        target.1,
-                        litchi_sheet::formula::MAX_COLUMN,
-                    );
+                    visit(&mut cell.column, 1);
                 }
             }
         }
     });
-    valid.then_some(expr).ok_or(DecodeError::Invalid)
+}
+
+fn rebase_rule(
+    expr: &mut Expr,
+    source: (u32, u32),
+    target: (u32, u32),
+    split: bool,
+) -> Result<(), DecodeError> {
+    let mut valid = true;
+    relative_axes(expr, |value, axis| {
+        let size = i64::from([MAX_ROW + 1, MAX_COLUMN + 1][axis]);
+        let mut delta = i64::from(*value) - i64::from([source.0, source.1][axis]);
+        if split && delta < -size / 2 {
+            delta += size;
+        }
+        let mut shifted = i64::from([target.0, target.1][axis]) + delta;
+        if split && shifted < 0 {
+            shifted = shifted.rem_euclid(size);
+        }
+        let maximum = [
+            litchi_sheet::formula::MAX_ROW,
+            litchi_sheet::formula::MAX_COLUMN,
+        ][axis];
+        if let Ok(new) = u32::try_from(shifted)
+            && new <= maximum
+        {
+            *value = new;
+        } else {
+            valid = false;
+        }
+    });
+    valid.then_some(()).ok_or(DecodeError::Invalid)
+}
+
+/// Whether disjoint ranges need individual formula origins. The first origin
+/// is the anchor encoded by the source. Comparing the bounding origins keeps
+/// the check linear in the number of ranges and formula tokens.
+pub fn rule_needs_separate_origins(
+    operands: &[&[u8]],
+    origins: &[(u32, u32)],
+    context: &dyn DecodeContext,
+) -> bool {
+    if origins.len() < 2 {
+        return false;
+    }
+    let source = origins[0];
+    let mut lo = [source.0, source.1];
+    let mut hi = lo;
+    for &(r, c) in origins {
+        lo = [lo[0].min(r), lo[1].min(c)];
+        hi = [hi[0].max(r), hi[1].max(c)];
+    }
+    operands.iter().any(|tokens| {
+        let Ok(mut expr) = decode_rule(tokens, source, context) else {
+            return false;
+        };
+        let mut split = false;
+        relative_axes(&mut expr, |value, axis| {
+            let size = i64::from([MAX_ROW + 1, MAX_COLUMN + 1][axis]);
+            let delta = i64::from(*value) - i64::from([source.0, source.1][axis]);
+            let offset = if delta < -size / 2 {
+                delta + size
+            } else {
+                delta
+            };
+            let low = i64::from(lo[axis]) + offset;
+            let high = i64::from(hi[axis]) + offset;
+            split |= low < 0 || (offset <= size / 2 && low < size && high >= size);
+        });
+        split
+    })
 }
 
 fn decode_with_origin(
