@@ -274,7 +274,7 @@ impl Pptx {
             ));
         }
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
-        let (edit, geometry) = admit_set(self, &which, &tree, props, limits)?;
+        let (edit, geometry) = admit_set(self, &node, &which, &tree, props, limits)?;
         let position = tree.handle.position().get();
         let source = self.editable_owner_for_write()?;
         let base = eager(&source, self.0.ooxml_limits)?;
@@ -365,6 +365,7 @@ fn eager(source: &Editable, limits: litchi_opc::SourceLimits) -> Result<Arc<litc
 /// geometry `[x, y, width, height]` it moves to.
 fn admit_set(
     file: &Pptx,
+    node: &super::Node<'_>,
     which: &SetTarget,
     tree: &TreeItem,
     props: &Props<'_>,
@@ -402,6 +403,23 @@ fn admit_set(
                 let name = entry.spec.name;
                 entry.prepare(Operation::Set, value, |setter, scalar| {
                     charge(&scalar)?;
+                    // A reported chart value may require a full rebuild if it
+                    // changes. Preserve producer charts outside that subset on
+                    // an exact reapplication, including their cached workbook.
+                    if scalar.is_some()
+                        && matches!(
+                            setter,
+                            ChartSetter::ChartType
+                                | ChartSetter::Categories
+                                | ChartSetter::Legend
+                                | ChartSetter::Format(_)
+                        )
+                        && node
+                            .prop_member(index)?
+                            .is_some_and(|current| current.to_string() == value.to_string())
+                    {
+                        return Ok(());
+                    }
                     match setter {
                         ChartSetter::Title => edit.title = Some(text(scalar)),
                         ChartSetter::Legend => {

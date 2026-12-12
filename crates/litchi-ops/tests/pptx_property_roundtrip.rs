@@ -1239,3 +1239,24 @@ fn invalid_optional_table_scalars_leave_independent_properties_and_edits_intact(
         );
     }
 }
+
+#[test]
+fn reapplying_a_producer_chart_or_diagram_does_not_require_rebuilding_it() {
+    for (source, path, keys) in [
+        (
+            "microsoft-office/powerpoint/powerpoint-visual-objects.pptx",
+            "/slide[4]/chart[1]",
+            "chartType gapWidth overlap legend categories",
+        ),
+        (
+            "ooxml/pptx/SmartArt.pptx",
+            "/slide[1]/smartart[1]",
+            "layout",
+        ),
+    ] {
+        let bytes = fixture(source);
+        for key in keys.split_whitespace() {
+            assert_reapply(&bytes, path, key);
+        }
+    }
+}
