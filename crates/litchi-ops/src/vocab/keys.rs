@@ -138,6 +138,9 @@ pub const BOOKMARK_NAME: PropKey<Text> = PropKey::new("bookmarkName");
 /// `bottom` (bool): conditionalFormatting in ods, xls, xlsb, xlsx.
 pub const BOTTOM: PropKey<bool> = PropKey::new("bottom");
 
+/// `brightness` (int): picture in ppt.
+pub const BRIGHTNESS: PropKey<i64> = PropKey::new("brightness");
+
 /// `c1` (string): tr in ppt, pptx.
 pub const C1: PropKey<Text> = PropKey::new("c1");
 
@@ -305,6 +308,9 @@ pub const CONTEXTUAL_SPACING: PropKey<bool> = PropKey::new("contextualSpacing");
 
 /// `continue` (bool): num in docx.
 pub const CONTINUE: PropKey<bool> = PropKey::new("continue");
+
+/// `contrast` (int): picture in ppt.
+pub const CONTRAST: PropKey<i64> = PropKey::new("contrast");
 
 /// `count` (int, read only): footnotes, styles in doc, docx, pages.
 pub const COUNT: PropKey<i64> = PropKey::new("count");
@@ -5284,9 +5290,17 @@ pub mod picture {
     /// Declared by docx.
     pub const BEHIND_TEXT: PropKey<bool> = PropKey::new("behindText");
 
+    /// `brightness` (int), scoped to the `picture` element.
+    /// Declared by ppt.
+    pub const BRIGHTNESS: PropKey<i64> = PropKey::new("brightness");
+
     /// `contentType` (string, read only), scoped to the `picture` element.
     /// Declared by ods, xls, xlsb, xlsx.
     pub const CONTENT_TYPE: PropKey<Text> = PropKey::new("contentType");
+
+    /// `contrast` (int), scoped to the `picture` element.
+    /// Declared by ppt.
+    pub const CONTRAST: PropKey<i64> = PropKey::new("contrast");
 
     /// `crop` (string), scoped to the `picture` element.
     /// Declared by docx, ods, ppt, pptx, xls, xlsb, xlsx.
@@ -7895,7 +7909,7 @@ pub mod table {
     /// Declared by docx.
     pub const ALIGN: PropKey<tokens::table::Align> = PropKey::new("align");
 
-    /// `alt` (string), scoped to the `table` element.
+    /// `alt` (string, read only), scoped to the `table` element.
     /// Declared by ppt.
     pub const ALT: PropKey<Text> = PropKey::new("alt");
 
