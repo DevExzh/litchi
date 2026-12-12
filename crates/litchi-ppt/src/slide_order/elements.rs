@@ -56,14 +56,9 @@ impl Transaction {
             }
         }
         let insert = change.print.is_some() && crate::PrintOptions::parse(root)?.is_none();
-        let show = if let Some(flags) = change.show {
-            let mut settings =
-                crate::SlideShowSettings::parse(root)?.ok_or_else(|| missing("slide show"))?;
-            settings.flags = flags;
-            Some(settings.to_record_bytes()?)
-        } else {
-            None
-        };
+        if change.show.is_some() && crate::SlideShowSettings::parse(root)?.is_none() {
+            return Err(missing("slide show"));
+        }
         self.stage_records(None, true, |view| {
             let original = view.document.ok_or_else(missing_record)?;
             let mut output = original.to_vec();
@@ -90,11 +85,11 @@ impl Transaction {
                         data[46] = u8::from(rtl);
                     }
                 } else if ty == RecordType::SlideShowDocInfoAtom.as_u16()
-                    && let Some(encoded) = &show
+                    && let Some(flags) = change.show
                 {
-                    data.get_mut(84..86)
-                        .ok_or_else(|| missing("slide show"))?
-                        .copy_from_slice(&encoded[84..86]);
+                    let bits = data.get_mut(84..86).ok_or_else(|| missing("slide show"))?;
+                    let old = u16::from_le_bytes([bits[0], bits[1]]);
+                    bits.copy_from_slice(&flags.merge(old)?.to_le_bytes());
                 } else if ty == RecordType::PrintOptionsAtom.as_u16()
                     && let Some(print) = change.print
                 {
@@ -700,7 +695,7 @@ impl Transaction {
         style: &crate::text_edit::TextStyle,
     ) -> Result<()> {
         self.require_position(target.slide())?;
-        if text.contains(['\r', '\u{b}'])
+        if text.contains(['\r', '\n', '\u{b}'])
             || (text.is_empty() && *style != Default::default())
             || style.paragraph != Default::default()
         {
@@ -1001,7 +996,13 @@ impl Transaction {
                 persist_id,
                 shape_id,
                 &|records| {
-                    crate::text_edit::runs::link_body(records, start, end, container.as_deref())
+                    crate::text_edit::runs::link_body(
+                        records,
+                        start,
+                        end,
+                        container.as_deref(),
+                        &source_limits,
+                    )
                 },
             )?;
             let document = match outline {

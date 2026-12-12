@@ -569,8 +569,8 @@ fn whole_body_and_paragraph_edits_check_each_run_independently() {
 #[test]
 fn new_and_replaced_text_clicks_keep_neighbor_destinations() {
     let first = "/slide[1]/shape[2]/paragraph[1]/run[1]";
-    let second = "/slide[1]/shape[2]/paragraph[2]/run[1]";
-    let third = "/slide[1]/shape[2]/paragraph[4]/run[1]";
+    let second = "/slide[1]/shape[2]/paragraph[2]/run[1]/hyperlink";
+    let third = "/slide[1]/shape[2]/paragraph[4]/run[1]/hyperlink";
     let f = open(LINKS);
     let old = props(&f, third)["link"].clone();
     let next = set(&f, first, &["link=https://example.org/second"]);

@@ -89,9 +89,6 @@ pub struct SlideShowFlags {
 
 impl SlideShowFlags {
     fn parse(bits: u16) -> Result<Self> {
-        if bits & !KNOWN_FLAGS != 0 {
-            return corrupted("SlideShowDocInfoAtom has nonzero reserved flag bits");
-        }
         let flags = Self {
             auto_advance: bits & (1 << 0) != 0,
             will_skip_builds: bits & (1 << 1) != 0,
@@ -105,6 +102,12 @@ impl SlideShowFlags {
         };
         flags.validate()?;
         Ok(flags)
+    }
+
+    /// Update only the nine defined bits. Producers can set bits which
+    /// [MS-PPT] 2.6.1 requires readers to ignore.
+    pub(crate) fn merge(self, original: u16) -> Result<u16> {
+        Ok((original & !KNOWN_FLAGS) | self.bits()?)
     }
 
     fn bits(self) -> Result<u16> {
@@ -415,11 +418,27 @@ mod tests {
     }
 
     #[test]
+    fn ignored_show_bits_survive_a_flag_edit() {
+        let mut original = settings().to_record_bytes().unwrap();
+        original[85] |= 0xfe;
+        let record = Record::parse(&original, 0, &crate::SourceLimits::default())
+            .unwrap()
+            .0;
+        let mut flags = SlideShowSettings::parse(&root(vec![record]))
+            .unwrap()
+            .unwrap()
+            .flags;
+        let old = u16::from_le_bytes([original[84], original[85]]);
+        flags.loop_continuously = !flags.loop_continuously;
+        assert_eq!(flags.merge(old).unwrap(), old ^ 0x80);
+    }
+
+    #[test]
     fn rejects_invalid_headers_color_flags_ranges_and_names() {
         let valid = settings().to_record().unwrap();
         assert!(SlideShowSettings::parse(&root(vec![valid.clone(), valid])).is_err());
         let mut bytes = settings().to_record_bytes().unwrap();
-        for (offset, replacement) in [(0, 0u8), (8 + 3, 0x08), (8 + 77, 0x02)] {
+        for (offset, replacement) in [(0, 0u8), (8 + 3, 0x08)] {
             let mut hostile = bytes.clone();
             hostile[offset] = replacement;
             let record = Record::parse(&hostile, 0, &crate::SourceLimits::default())

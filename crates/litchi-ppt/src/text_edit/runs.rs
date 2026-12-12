@@ -21,8 +21,7 @@ use crate::text_format_exception::TextCFException;
 use super::{
     Error, OFFICEART_CLIENT_TEXTBOX, OFFICEART_SP_CONTAINER, Refusal, Result, TextKind, children,
     decode_utf16, drawing_payload, find_ppt_record, for_each_outline_body, outline_reference,
-    rebuild, record_instance, record_type, record_version, rewrite_ppt_record, shape_id_of,
-    slide_list_of,
+    rebuild, record_type, record_version, rewrite_ppt_record, shape_id_of, slide_list_of,
 };
 
 /// One character-formatting run of a text body.
@@ -871,57 +870,86 @@ pub(crate) fn link_body(
     start: usize,
     end: usize,
     click: Option<&[u8]>,
+    limits: &SourceLimits,
 ) -> Result<Option<Vec<u8>>> {
-    let units = text_units(records)?;
-    if start >= end || end > units + 1 {
-        return Err(Error::Refused(Refusal::DependencyClosure));
-    }
-    let mut data =
-        Vec::with_capacity(records.iter().map(|record| record.len()).sum::<usize>() + 48);
-    let mut changed = false;
-    let mut index = 0;
-    while index < records.len() {
-        let record = records[index];
-        let is_click_pair = record_type(record)? == RecordType::InteractiveInfo as u16
-            && record_instance(record)? == 0
-            && records.get(index + 1).is_some_and(|next| {
-                record_type(next).ok() == Some(RecordType::TextInteractiveInfoAtom as u16)
-                    && record_instance(next).ok() == Some(0)
-            });
-        if is_click_pair {
-            let atom = drawing_payload(records[index + 1])?;
-            let range = |offset: usize| -> usize {
-                atom.get(offset..offset + 4)
-                    .and_then(|bytes| bytes.try_into().ok())
-                    .and_then(|bytes: [u8; 4]| usize::try_from(i32::from_le_bytes(bytes)).ok())
-                    .unwrap_or(usize::MAX)
-            };
-            let (pair_start, pair_end) = (range(0), range(4));
-            if (pair_start, pair_end) == (start, end) {
-                changed = true;
-                index += 2;
-                continue;
-            }
-            if pair_start < end && pair_end > start {
+    use crate::text_interaction::{TextInteraction, TextRange};
+    let units = u32::try_from(text_units(records)?)
+        .map_err(|_| Error::Refused(Refusal::DependencyClosure))?;
+    let position = |v| u32::try_from(v).map_err(|_| Error::Refused(Refusal::DependencyClosure));
+    let range = TextRange::new(position(start)?, position(end)?)?;
+    range.validate_for_text(units)?;
+    let bounds = crate::text_interaction::limits_for_source(*limits);
+    let mut parsed = records
+        .iter()
+        .map(|bytes| crate::Record::parse_strict_with_limits(bytes, 0, *limits).map(|(r, _)| r))
+        .collect::<crate::package::Result<Vec<_>>>()?;
+    let pairs = TextInteraction::parse_records(&parsed, units, bounds)?;
+    let mut owner = None;
+    let first = parsed
+        .iter()
+        .position(|r| r.record_type == RecordType::InteractiveInfo);
+    // Producers also put TextSpecInfoAtom after the interaction block.
+    // Insert in that block, never past an existing terminal record.
+    let mut insert = first.map_or_else(
+        || {
+            parsed
+                .iter()
+                .rposition(|r| {
+                    !matches!(
+                        r.record_type,
+                        RecordType::TextRulerAtom
+                            | RecordType::TextSpecInfoAtom
+                            | RecordType::MasterTextPropAtom
+                    )
+                })
+                .map_or(0, |i| i + 1)
+        },
+        |at| at + 2 * pairs.len(),
+    );
+    for (i, pair) in pairs.iter().enumerate() {
+        let at = first.ok_or(Error::Refused(Refusal::DependencyClosure))? + i * 2;
+        if pair.range.begin() > range.begin() {
+            insert = insert.min(at);
+        }
+        if pair.interaction.trigger != crate::InteractionTrigger::Click {
+            continue;
+        }
+        if pair.range == range {
+            if owner.replace(at).is_some() {
                 return Err(Error::Refused(Refusal::DependencyClosure));
             }
+        } else if pair.range.begin() < range.end() && pair.range.end() > range.begin() {
+            return Err(Error::Refused(Refusal::DependencyClosure));
         }
-        data.extend_from_slice(record);
-        index += 1;
     }
-    if let Some(click) = click {
-        let mut atom = Vec::with_capacity(16);
-        atom.extend_from_slice(&0u16.to_le_bytes());
-        atom.extend_from_slice(&(RecordType::TextInteractiveInfoAtom as u16).to_le_bytes());
-        atom.extend_from_slice(&8u32.to_le_bytes());
-        let to_i32 = |value: usize| {
-            i32::try_from(value).map_err(|_err| Error::Refused(Refusal::DependencyClosure))
-        };
-        atom.extend_from_slice(&to_i32(start)?.to_le_bytes());
-        atom.extend_from_slice(&to_i32(end)?.to_le_bytes());
-        data.extend_from_slice(click);
-        data.extend_from_slice(&atom);
-        changed = true;
+    if owner.is_none() && click.is_none() {
+        return Ok(None);
     }
-    Ok(changed.then_some(data))
+    let at = owner.unwrap_or(insert);
+    let next = at + if owner.is_some() { 2 } else { 0 };
+    let replacement = if let Some(click) = click {
+        let interaction = Interaction::parse_bytes(click, &bounds.interaction)?;
+        TextInteraction::new(range, interaction)?.to_bytes_for_text(units, bounds)?
+    } else {
+        Vec::new()
+    };
+    let incoming = super::ChildRecords {
+        payload: &replacement,
+        offset: 0,
+    }
+    .map(|bytes| {
+        crate::Record::parse_strict_with_limits(bytes?, 0, *limits).map(|(record, _)| record)
+    })
+    .collect::<crate::package::Result<Vec<_>>>()?;
+    parsed.splice(at..next, incoming);
+    TextInteraction::parse_records(&parsed, units, bounds)?;
+    let mut data = Vec::new();
+    for r in &records[..at] {
+        data.extend_from_slice(r);
+    }
+    data.extend_from_slice(&replacement);
+    for r in &records[next..] {
+        data.extend_from_slice(r);
+    }
+    Ok(Some(data))
 }
