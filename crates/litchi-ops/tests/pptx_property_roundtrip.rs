@@ -1418,3 +1418,30 @@ fn an_empty_decimal_percentage_does_not_zero_or_hide_text_formatting() {
         }
     }
 }
+
+#[test]
+fn existing_signed_cell_insets_are_retained_without_narrowing() {
+    for spelling in ["-1", "-1pt", "2147483648", "-2147483649"] {
+        let bytes = edit_part(&fixture(SHAPES), SLIDE, |s| {
+            replace(
+                s,
+                "<a:tcPr/>",
+                &format!(r#"<a:tcPr marL="{spelling}" marT="12700"/>"#),
+            )
+        });
+        for file in owners(&bytes) {
+            let inset = value(&file, CELL, "padding.left").unwrap();
+            assert!(
+                file.set(CELL, props! {Key::wire("padding.left")=>inset.as_str()})
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap()
+                    == bytes
+            );
+            let edited = file
+                .set(CELL, props! {Key::wire("padding.top")=>"3pt"})
+                .unwrap();
+            assert_eq!(value(&edited, CELL, "padding.left"), Some(inset));
+        }
+    }
+}

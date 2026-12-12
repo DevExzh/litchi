@@ -1516,12 +1516,10 @@ impl<'a> Cell<'a> {
                         [&b"marL"[..], b"marR", b"marT", b"marB"].iter().enumerate()
                     {
                         if let Some(margin) = value(name)? {
-                            properties.margins[index] = std::str::from_utf8(&margin)
-                                .ok()
-                                .and_then(|value| {
+                            properties.margins[index] =
+                                std::str::from_utf8(&margin).ok().and_then(|value| {
                                     litchi_drawingml::coordinate::Coordinate::parse_emu(value).ok()
-                                })
-                                .filter(|n| (0..=i64::from(i32::MAX)).contains(n));
+                                });
                         }
                     }
                 },

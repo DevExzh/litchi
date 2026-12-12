@@ -341,7 +341,7 @@ impl Pptx {
             }
         })
     }
-    // Signed grid dimensions and zero extents can occur in source documents.
+    // Signed grid sizes, zero extents and signed insets can occur in source documents.
     // A positive resize still needs normal admission to synchronize the frame.
     fn retains_source_dimension(
         &self,
@@ -360,22 +360,35 @@ impl Pptx {
             return Ok(false);
         };
         let key = key.as_str();
-        if !matches!(key, "width" | "height" | "rowHeight" | "colWidths") {
+        let inset = matches!(
+            key,
+            "padding.left" | "padding.right" | "padding.top" | "padding.bottom"
+        );
+        if !inset && !matches!(key, "width" | "height" | "rowHeight" | "colWidths") {
             return Ok(false);
         }
         let wire = match value {
             crate::PropValue::Text(s) => s.clone(),
-            crate::PropValue::Length(v) if v.emu() <= 0 => std::borrow::Cow::Owned(v.to_string()),
+            crate::PropValue::Length(v) => std::borrow::Cow::Owned(v.to_string()),
             _ => return Ok(false),
         };
-        if !wire
-            .split(',')
-            .any(|part| Length::parse_in(part, LengthContext::Emu).is_ok_and(|n| n.emu() <= 0))
-        {
+        if !wire.split(',').any(|part| {
+            Length::parse_in(part, LengthContext::Emu).is_ok_and(|n| {
+                if inset {
+                    n.emu() < 0 || n.emu() > i64::from(i32::MAX)
+                } else {
+                    n.emu() <= 0
+                }
+            })
+        }) {
             return Ok(false);
         }
         let node = crate::path::resolve::get(&Nav::new(self), path)?;
         match (node.item(), key) {
+            (Item::Cell(cell), _)
+                if inset
+                    && cell.table.container.slide().is_some()
+                    && !cell.table.handle.scene().is_rewritten() => {},
             (Item::Row(_), "height") | (Item::Column(_), "width") => {},
             (Item::Tree(tree), _)
                 if tree.container.slide().is_some()
