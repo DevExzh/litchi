@@ -1216,6 +1216,12 @@ impl Grid<'_, '_, '_> {
                 None
             },
         };
+        if range.last_row > r && formula.is_some() {
+            // Calc can reject a repeated formula row even when the expression
+            // is constant. Expanding it into independent rows is a repair.
+            self.rec
+                .degraded(Category::Formulas, loc, Reason::Approximated)?;
+        }
         if let Some(Expr::Error(error)) = formula {
             value = Value::Error(error);
         }

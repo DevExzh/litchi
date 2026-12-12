@@ -1640,3 +1640,14 @@ fn formula_strings_follow_renames_and_dynamic_references_require_findings() {
             }));
     }
 }
+
+#[test]
+fn repeating_a_formula_row_is_a_reported_expansion() {
+    let src = ods(
+        r#"<table:table table:name="S"><table:table-row table:number-rows-repeated="2"><table:table-cell table:number-columns-repeated="2" table:formula="of:=LEN(&quot;North region&quot;)" office:value-type="float" office:value="12"/></table:table-row></table:table>"#,
+    );
+    let opts = Options::new().on_loss(crate::OnLoss::Fail);
+    assert!(
+        matches!(convert(&src,FileFormat::Xlsx,&opts), Err(Error::LossRefused{finding}) if finding.category==Category::Formulas)
+    );
+}
