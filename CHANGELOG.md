@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- Binary Word sections support editing page-number starts and formats, reading direction, right-side gutters and column separators. DOCX-to-DOC conversion keeps page restarts from 0 through 32766 and defaults an omitted number format to decimal. Word conversion preserves hyperlink bases and custom timestamps and reports unsupported custom properties.
+- Binary Word sections support editing page-number starts and formats, reading direction, right-side gutters and column separators. DOCX-to-DOC conversion stores restarts from 0 through 32766 and defaults an omitted format to decimal. LibreOffice can render some stored page formats differently on DOC import, including `decimalZero` (`07` in DOCX, `7` in DOC). Word conversion preserves hyperlink bases and custom timestamps and reports unsupported custom properties.
 - Binary Word edits support run highlighting, hidden text, double strikethrough, underline patterns, character spacing and proofing languages. Paragraphs support outline levels, and tables support default borders on each side.
 - Binary PowerPoint edits can resize the slide canvas, mirror shapes and pictures, and flip text placeholders vertically. PPT-to-PPTX conversion preserves the original embedded Microsoft Graph object and its picture preview when a plot cannot be written as a native chart.
 - DOCX section nodes expose page setup. Floating shapes, picture placement and crop, embedded OLE descriptors, and content-control type and lock are available through the unified API.
@@ -576,7 +576,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- Binary Word stores header and footer flags separately from the section’s page-number format. Formatting targets the selected text story, including body and header text boxes. Relative font sizes preserve unrelated formatting, and explicit underline assignments replace richer source patterns. The public `CharacterProperties` field set supports existing exhaustive matches.
+- DOCX-to-DOC conversion carries the even-page header and footer setting, checks each section’s header and footer slots individually, and reports unsupported page-number attributes before applying defaults.
+- Binary Word stores header and footer flags separately from the section’s page-number format. Formatting targets the selected text story, including body and header text boxes. Resets and relative font sizes preserve independent formatting no-ops, and explicit underline assignments replace richer source patterns. The public `CharacterProperties` field set supports existing exhaustive matches.
 - DOC-to-DOCX conversion verifies embedded pictures directly in the output package, avoiding a second copy of their image data.
 - Binary Word edits preserve tracked formatting history, apply properties after resets and keep character spacing independent of font size. Underline patterns, proofing languages and text with split surrogate pairs round-trip. The writer reports unsupported page starts and formatting on regenerated field results or mail-merge instructions before saving.
 - Source-backed DOCX appends check XML publication limits at each item. A malformed later command preserves the first pending edit error.
