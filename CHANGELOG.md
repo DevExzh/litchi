@@ -573,8 +573,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- Strict ODS and ODP conversions catch more misplaced style and drawing attributes. Calc reports filtered rows, discarded formats on covered cells and worksheet names that need changing for Excel.
-- Calc exports preserve literal percent and comma suffixes, hidden numeric displays, date-time values and links to dotted names. XLSX retains explicit cell locks over unlocked rows and columns, including on blank cells.
+- Calc exports bound inherited formats to declared cells, preserve visible outline members in subtotals and update literal references after worksheet renaming. Strict exports report conflicting locks, filtered rows, discarded covered-cell formats and uncertain formula displays.
+- XLSX exports carry conditional number formats and inherited conditional ranges. Calc exports preserve literal percent and comma suffixes and keep text visible when a numeric format hides numbers.
+- ODS creation and append reject control characters in new worksheet names. Sheet copies retain XML whitespace. ODP preserves spaces next to tabs and line breaks and reports unresolved embedded chart addresses.
 - Impress links to named pages become internal slide links in PPTX. Unresolved page links produce a hyperlink finding.
 - Calc exports preserve print areas and titles in XLS and XLSX, inherited date formatting and scientific notation. XLSB keeps the default cell lock on protected sheets.
 - Impress exports retain speaker cues, compose drawing transforms in order and preserve rounded rectangles and dashed table borders in PPTX.
