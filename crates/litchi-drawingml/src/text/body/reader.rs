@@ -1431,7 +1431,7 @@ impl<'x> Builder<'x> {
                     properties.strike = self.checked(token::<Strike>(decoded, "strike"))?;
                 },
                 b"baseline" => {
-                    properties.baseline = self.checked(color::parse_scaled(decoded, "baseline"))?;
+                    properties.baseline = self.checked(crate::lexical::percentage(decoded))?;
                 },
                 b"spc" => {
                     properties.spacing =
@@ -1680,11 +1680,9 @@ where
 /// Parse a thousandth-of-a-percent value (or Office's percent-sign form)
 /// within `min..=max`.
 fn bounded_percent(value: &str, description: &'static str, min: u32, max: u32) -> Result<u32> {
-    let parsed = color::parse_scaled(value, description)?;
-    u32::try_from(parsed)
-        .ok()
-        .filter(|parsed| *parsed >= min && *parsed <= max)
-        .ok_or_else(|| invalid(format!("invalid DrawingML {description}")))
+    crate::lexical::percentage_in(value, min as i32, max as i32)
+        .map(|n| n as u32)
+        .map_err(|_| invalid(format!("invalid DrawingML {description}")))
 }
 
 fn non_negative(value: TextPoint, _raw: &str, description: &str) -> Result<TextPoint> {

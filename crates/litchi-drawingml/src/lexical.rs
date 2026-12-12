@@ -27,7 +27,8 @@ fn domain(element: &[u8], name: &[u8]) -> Domain {
         (b"spcPts", b"val") | (b"cNvPr", b"id") | (b"ph", b"idx") => Domain::Integer,
         (
             b"spcPct" | b"alpha" | b"alphaMod" | b"alphaOff" | b"shade" | b"tint" | b"lumMod"
-            | b"lumOff" | b"satMod" | b"satOff",
+            | b"lumOff" | b"satMod" | b"satOff" | b"sat" | b"lum" | b"hueMod" | b"red" | b"redMod"
+            | b"redOff" | b"green" | b"greenMod" | b"greenOff" | b"blue" | b"blueMod" | b"blueOff",
             b"val",
         )
         | (b"srcRect", b"l" | b"t" | b"r" | b"b")
@@ -94,17 +95,45 @@ pub fn boolean(value: &str) -> Option<bool> {
 /// # Errors
 /// Returns an error for an invalid or out-of-range lexical form.
 pub fn percentage(value: &str) -> Result<i32> {
+    percentage_in(value, i32::MIN, i32::MAX)
+}
+
+/// Read an XML percentage within inclusive bounds expressed in thousandths.
+/// Check the exact decimal against the bounds before rounding to the nearest
+/// thousandth. A bare XML integer already uses thousandths of a percent.
+///
+/// # Errors
+/// Returns an error if the value is malformed or outside the specified range.
+pub fn percentage_in(value: &str, min: i32, max: i32) -> Result<i32> {
+    let invalid = || Error::Invalid("invalid or out-of-range DrawingML percentage".into());
     let value = scalar(value);
-    crate::color::parse_scaled(value, "percentage").or_else(|error| {
-        let scaled = (percent_value(value).ok_or(error)? * 1000.0).round();
-        if (f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&scaled) {
-            Ok(scaled as i32)
-        } else {
-            Err(Error::Invalid(
-                "DrawingML percentage is out of range".into(),
-            ))
-        }
-    })
+    let Some(decimal) = value.strip_suffix('%') else {
+        let n = integer::<i32>(value)?;
+        return (min..=max).contains(&n).then_some(n).ok_or_else(invalid);
+    };
+    let (negative, whole, fraction) = decimal_parts(decimal).ok_or_else(invalid)?;
+    let mut magnitude = if whole.is_empty() {
+        0
+    } else {
+        integer::<i64>(whole)?
+    };
+    let mut digits = fraction.bytes().map(|b| i64::from(b - b'0'));
+    for _ in 0..3 {
+        magnitude = magnitude
+            .checked_mul(10)
+            .and_then(|n| n.checked_add(digits.next().unwrap_or(0)))
+            .ok_or_else(invalid)?;
+    }
+    let sign = if negative { -1 } else { 1 };
+    let truncated = i32::try_from(sign * magnitude).map_err(|_| invalid())?;
+    let next = digits.next().unwrap_or(0);
+    let remainder = next != 0 || digits.any(|n| n != 0);
+    if !(min..=max).contains(&truncated)
+        || (remainder && ((negative && truncated == min) || (!negative && truncated == max)))
+    {
+        return Err(invalid());
+    }
+    Ok(truncated + if next >= 5 { sign as i32 } else { 0 })
 }
 
 /// Read a percentage in percent units, retaining fractional precision.
@@ -112,22 +141,26 @@ pub fn percent_value(value: &str) -> Option<f64> {
     let v = scalar(value);
     let n = match v.strip_suffix('%') {
         Some(decimal) => {
-            let digits = decimal.strip_prefix(['+', '-']).unwrap_or(decimal);
-            let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
-            if digits.is_empty()
-                || (whole.is_empty() && fraction.is_empty())
-                || !whole
-                    .bytes()
-                    .chain(fraction.bytes())
-                    .all(|c| c.is_ascii_digit())
-            {
-                return None;
-            }
+            decimal_parts(decimal)?;
             decimal.parse::<f64>().ok()?
         },
-        None => f64::from(v.parse::<i32>().ok()?) / 1000.0,
+        None => f64::from(integer::<i32>(v).ok()?) / 1000.0,
     };
     n.is_finite().then_some(n)
+}
+
+fn decimal_parts(decimal: &str) -> Option<(bool, &str, &str)> {
+    let digits = decimal.strip_prefix(['+', '-']).unwrap_or(decimal);
+    let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
+    if (whole.is_empty() && fraction.is_empty())
+        || !whole
+            .bytes()
+            .chain(fraction.bytes())
+            .all(|c| c.is_ascii_digit())
+    {
+        return None;
+    }
+    Some((decimal.starts_with('-'), whole, fraction))
 }
 
 fn normalize<'a>(element: &[u8], name: &[u8], value: Cow<'a, str>) -> Cow<'a, str> {
@@ -222,6 +255,25 @@ pub fn equivalent(element: &[u8], name: &[u8], left: &str, right: &str) -> bool 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn percentage_precision_does_not_bypass_owner_bounds() {
+        for value in [" +080.000000% ", "00080000", "80%"] {
+            assert_eq!(percentage_in(value, 0, 100_000).unwrap(), 80_000);
+        }
+        assert_eq!(percentage("-0.0005%").unwrap(), -1);
+        assert_eq!(percentage("2147483.647000%").unwrap(), i32::MAX);
+        for invalid in [
+            "1e3%",
+            ".%",
+            "100.000001%",
+            "-0.0001%",
+            "100001",
+            "12345678901234567890123%",
+        ] {
+            assert!(percentage_in(invalid, 0, 100_000).is_err(), "{invalid}");
+        }
+    }
 
     #[test]
     fn integers_check_the_signed_value_before_narrowing() {

@@ -108,23 +108,14 @@ pub(super) fn positive_angle(value: u32) -> Result<u32> {
 }
 
 pub(super) fn parse_percentage(value: &str, kind: &'static str) -> Result<i32> {
-    let value = parse_scaled(value, kind)?;
-    percentage(value, kind)
+    crate::lexical::percentage_in(value, -MAX_PERCENTAGE, MAX_PERCENTAGE)
+        .map_err(|_| Error::Invalid(format!("invalid DrawingML {kind}")))
 }
 
 pub(super) fn parse_positive_percentage(value: &str, kind: &'static str) -> Result<u32> {
-    let value = parse_scaled(value, kind)?;
-    if value < 0 {
-        return Err(Error::Invalid(format!(
-            "DrawingML {kind} cannot be negative"
-        )));
-    }
-    let value = u32::try_from(value).map_err(|error| {
-        Error::Invalid(format!(
-            "DrawingML {kind} cannot be represented as a positive percentage: {error}"
-        ))
-    })?;
-    positive_percentage(value, kind)
+    crate::lexical::percentage_in(value, 0, MAX_PERCENTAGE)
+        .map(|n| n as u32)
+        .map_err(|_| Error::Invalid(format!("invalid DrawingML {kind}")))
 }
 
 pub(super) fn parse_angle(value: &str) -> Result<i32> {
@@ -142,83 +133,6 @@ pub(super) fn parse_positive_angle(value: &str) -> Result<u32> {
         ))
     })?;
     positive_angle(value)
-}
-
-/// Parse the `DrawingML` percentage lexical union.
-///
-/// The standard stores values as thousandths of a percent. Office also reads
-/// a human-readable percent sign form; accepting both keeps the shared owner
-/// useful for real-world files while always writing the canonical integer form.
-pub(crate) fn parse_scaled(value: &str, kind: &'static str) -> Result<i32> {
-    let value = value.trim();
-    if let Some(value) = value.strip_suffix('%') {
-        let value = value.trim();
-        if value.is_empty() {
-            return Err(Error::Invalid(format!(
-                "DrawingML {kind} has an empty percent value"
-            )));
-        }
-
-        let (negative, value) = match value.as_bytes().first() {
-            Some(b'-') => (true, &value[1..]),
-            Some(b'+') => (false, &value[1..]),
-            _ => (false, value),
-        };
-        if value.is_empty() {
-            return Err(Error::Invalid(format!(
-                "DrawingML {kind} has an empty percent value"
-            )));
-        }
-
-        let (whole, fraction) = value.split_once('.').unwrap_or((value, ""));
-        if fraction.len() > 3 || !fraction.bytes().all(|byte| byte.is_ascii_digit()) {
-            return Err(Error::Invalid(format!(
-                "DrawingML {kind} percent values have at most three fractional digits"
-            )));
-        }
-        let whole = if whole.is_empty() {
-            0
-        } else {
-            whole.parse::<u64>().map_err(|_error| {
-                Error::Invalid(format!("invalid DrawingML {kind} percent: {value:?}%"))
-            })?
-        };
-        let fraction = if fraction.is_empty() {
-            0
-        } else {
-            let parsed = fraction.parse::<u32>().map_err(|_error| {
-                Error::Invalid(format!("invalid DrawingML {kind} percent: {value:?}%"))
-            })?;
-            let digits = u32::try_from(fraction.len()).map_err(|error| {
-                Error::Invalid(format!(
-                    "DrawingML {kind} percent precision is invalid: {error}"
-                ))
-            })?;
-            parsed * 10_u32.pow(3 - digits)
-        };
-        let scaled = whole
-            .checked_mul(1000)
-            .and_then(|whole| whole.checked_add(u64::from(fraction)))
-            .ok_or_else(|| Error::Invalid(format!("DrawingML {kind} percent overflows")))?;
-        let signed = i64::try_from(scaled)
-            .ok()
-            .and_then(|scaled| {
-                if negative {
-                    scaled.checked_neg()
-                } else {
-                    Some(scaled)
-                }
-            })
-            .and_then(|scaled| i32::try_from(scaled).ok())
-            .ok_or_else(|| Error::Invalid(format!("DrawingML {kind} percent overflows")))?;
-        return Ok(signed);
-    }
-
-    value.parse::<i32>().map_err(|_error| {
-        Error::Invalid(format!(
-            "DrawingML {kind} must be an integer thousandth of a percent: {value:?}"
-        ))
-    })
 }
 
 /// Where the fragment check is relative to the fragment's one element.

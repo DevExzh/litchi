@@ -698,3 +698,37 @@ fn signed_zero_and_padded_integers_survive_reapplication() {
         }
     }
 }
+
+#[test]
+fn text_and_color_percentages_accept_redundant_fractional_zeros() {
+    let run = "/slide[1]/shape[1]/paragraph[1]/run[1]";
+    for (line, pct) in [
+        ("125.0000%", "80.000000%"),
+        ("125000", "+00080000"),
+        ("&#49;25.0&#37;", "80%"),
+    ] {
+        let bytes = edit_part(&fixture(SHAPES), SLIDE, |xml| {
+            let xml = replace(
+                xml,
+                "<a:p><a:r>",
+                &format!(r#"<a:p><a:pPr><a:lnSpc><a:spcPct val="{line}"/></a:lnSpc></a:pPr><a:r>"#),
+            );
+            replace(
+                &xml,
+                r#"<a:rPr lang="en-US" dirty="0" smtClean="0"/>"#,
+                &format!(
+                    r#"<a:rPr baseline="{pct}"><a:highlight><a:schemeClr val="accent1"><a:lumMod val="{pct}"/></a:schemeClr></a:highlight></a:rPr>"#
+                ),
+            )
+        });
+        let file = open_bytes(bytes.clone()).unwrap();
+        for (path, key, expected) in [
+            (SHAPE, "lineSpacing", "1.25x"),
+            (run, "baseline", "80%"),
+            (run, "highlight", "accent1+lumMod80"),
+        ] {
+            assert_eq!(value(&file, path, key).as_deref(), Some(expected));
+            assert_reapply(&bytes, path, key);
+        }
+    }
+}
