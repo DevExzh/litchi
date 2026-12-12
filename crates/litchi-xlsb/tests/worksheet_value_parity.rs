@@ -12,6 +12,11 @@ use soapberry_zip::office::{
 use std::io::Cursor;
 use std::ops::ControlFlow;
 
+#[path = "worksheet_value_parity/groups.rs"]
+mod groups;
+#[path = "worksheet_value_parity/records.rs"]
+mod records;
+
 const SAMPLE: &[u8] = include_bytes!("../../../test-data/ooxml/xlsb/sample.xlsb");
 const SHEET: &str = "xl/worksheets/sheet1.bin";
 const NUMBER: [u8; 8] = 42.5f64.to_le_bytes();
@@ -61,7 +66,11 @@ fn sheet() -> Vec<u8> {
 }
 
 fn package(sheet: &[u8], deflate: bool, hidden: bool) -> Vec<u8> {
-    let archive = ArchiveReader::new(SAMPLE, ArchiveLimits::default()).unwrap();
+    repackage(SAMPLE, sheet, deflate, hidden)
+}
+
+fn repackage(source: &[u8], sheet: &[u8], deflate: bool, hidden: bool) -> Vec<u8> {
+    let archive = ArchiveReader::new(source, ArchiveLimits::default()).unwrap();
     let mut writer = StreamingArchiveWriter::new(StreamingArchiveLimits::default());
     for name in archive.file_names() {
         let bytes = match name {
@@ -102,6 +111,15 @@ fn row(index: u32) -> Vec<u8> {
 
 fn rk(column: u32, value: i32) -> Vec<u8> {
     cell(kind::CELL_RK, column, &((value << 2) | 2).to_le_bytes())
+}
+
+fn formula(tokens: &[u8], extra: &[u8]) -> Vec<u8> {
+    let mut frame = vec![2, 0];
+    for stream in [tokens, extra] {
+        frame.extend(u32::try_from(stream.len()).unwrap().to_le_bytes());
+        frame.extend(stream);
+    }
+    frame
 }
 
 type Values = Vec<(u32, u32, CellValue)>;
