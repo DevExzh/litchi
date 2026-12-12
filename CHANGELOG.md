@@ -309,7 +309,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
-- DOCX text, paragraph queries and Markdown export reuse XML and namespace data. XLSB worksheets store ordinary cells more compactly.
+- DOCX text, paragraph queries and Markdown export reuse XML and namespace data. XLSB worksheets store ordinary cells more compactly. OOXML readers resolve ordinary relative paths with a single allocation.
 - PPT opens and text reads reuse parsed records. Presentations can borrow a contiguous document stream from sealed input when the retained buffer capacity is at most twice the document size. Retained in-memory PPT files share one deferred picture load across concurrent image queries. Native callers can opt in with `litchi_ppt::OpenOptions::defer_pictures`.
 - Separate source-backed DOCX paragraph appends share unchanged XML and paragraph indexes. Atomic edits group consecutive appends, removals and moves. Native DOC edits reuse paragraph positions across text changes and appends.
 - Format detection and opening skip the flat OpenDocument XML probe on inputs with ZIP, compound-file or RTF signatures.
