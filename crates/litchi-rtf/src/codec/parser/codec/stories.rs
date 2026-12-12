@@ -521,79 +521,34 @@ impl<'a> Parser<'a> {
         &mut self,
         first_code: i32,
     ) -> crate::Result<String> {
-        let encoding = self.current_state()?.encoding;
-        self.parse_destination_unicode_sequence_with_encoding(first_code, encoding)
+        let state = self.current_state()?;
+        let (encoding, skip) = (state.encoding, state.unicode_skip);
+        let (decoded, remainder) = self.parse_unicode_with_remainder(first_code, skip)?;
+        self.append_unicode_tail(decoded, remainder, encoding)
     }
 
     pub(super) fn parse_destination_unicode_sequence_for_current_font(
         &mut self,
         first_code: i32,
     ) -> crate::Result<String> {
-        let encoding = {
-            let state = self.current_state()?;
-            self.effective_text_encoding(state)?
-        };
-        self.parse_destination_unicode_sequence_with_encoding(first_code, encoding)
+        let state = self.current_state()?;
+        let encoding = self.effective_text_encoding(state)?;
+        let skip = state.unicode_skip.max(0) as usize;
+        let mut utf16 = super::unicode::UnicodeRun::default();
+        let awaiting = self.collect_unicode_run(first_code, skip, &mut utf16, true)?;
+        let remainder = self
+            .story_fallback(skip.saturating_mul(awaiting), true)?
+            .unwrap_or_default();
+        let decoded = self.decode_bounded_utf16(&utf16, "RTF destination Unicode")?;
+        self.append_unicode_tail(decoded, remainder, encoding)
     }
 
-    fn parse_destination_unicode_sequence_with_encoding(
-        &mut self,
-        first_code: i32,
+    fn append_unicode_tail(
+        &self,
+        mut decoded: String,
+        remainder: String,
         encoding: RtfEncoding,
     ) -> crate::Result<String> {
-        let skip_count = self.current_state()?.unicode_skip.max(0).cast_unsigned() as usize;
-        let mut utf16 = super::unicode::UnicodeRun::default();
-        let awaiting_fallback =
-            self.collect_unicode_run(first_code, skip_count, &mut utf16, true)?;
-
-        let mut fallback_skip = skip_count.saturating_mul(awaiting_fallback);
-        let mut remainder = String::new();
-        while fallback_skip > 0 && self.pos < self.tokens.len() {
-            match self.tokens.get(self.pos) {
-                Some(Token::Text(text)) => {
-                    let count = text.chars().count();
-                    if count <= fallback_skip {
-                        fallback_skip -= count;
-                    } else {
-                        let tail = text.chars().skip(fallback_skip);
-                        let additional = tail
-                            .clone()
-                            .map(char::len_utf8)
-                            .try_fold(0usize, |total, length| total.checked_add(length))
-                            .ok_or_else(|| ceiling::UNICODE_FALLBACK_TEXT.exceeded(usize::MAX))?;
-                        let observed = remainder
-                            .len()
-                            .checked_add(additional)
-                            .ok_or_else(|| ceiling::UNICODE_FALLBACK_TEXT.exceeded(usize::MAX))?;
-                        ceiling::UNICODE_FALLBACK_TEXT.check(observed)?;
-                        remainder.try_reserve_exact(additional).map_err(|_error| {
-                            crate::Error::AllocationFailed {
-                                resource: "RTF Unicode fallback text",
-                                requested: observed,
-                            }
-                        })?;
-                        remainder.extend(tail);
-                        fallback_skip = 0;
-                    }
-                    self.pos += 1;
-                },
-                Some(Token::Control(ControlWord::Unicode(_))) | None => break,
-                Some(Token::Control(control)) if control_symbol_text(control).is_some() => {
-                    fallback_skip = fallback_skip.saturating_sub(1);
-                    self.pos += 1;
-                },
-                Some(
-                    Token::OpenBrace | Token::CloseBrace | Token::Binary(_) | Token::Control(_),
-                ) => {
-                    // Only plain text and the finite control-symbol
-                    // vocabulary can be a Unicode fallback character.  Leave
-                    // active controls for the owning story parser instead of
-                    // consuming them as fallback bytes.
-                    break;
-                },
-            }
-        }
-        let mut decoded = self.decode_bounded_utf16(&utf16, "RTF destination Unicode")?;
         let fallback = self.decode_transport_text_strict_with_encoding(&remainder, encoding)?;
         let observed = decoded
             .len()

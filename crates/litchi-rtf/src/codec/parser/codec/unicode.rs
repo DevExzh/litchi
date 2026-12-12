@@ -144,6 +144,49 @@ impl Parser<'_> {
         }
     }
 
+    /// In a text story each control word or symbol (including a whole
+    /// binary token) counts as one fallback character. An unescaped brace
+    /// ends the window and remains for the group parser. Restricted
+    /// destinations instead use their own finite grammar.
+    pub(super) fn story_fallback(
+        &mut self,
+        mut owed: usize,
+        bounded: bool,
+    ) -> crate::Result<Option<String>> {
+        while owed != 0 {
+            match self.tokens.get(self.pos) {
+                None
+                | Some(
+                    Token::OpenBrace | Token::CloseBrace | Token::Control(ControlWord::Unicode(_)),
+                ) => break,
+                Some(Token::Control(_) | Token::Binary(_)) => owed -= 1,
+                Some(Token::Text(text)) => {
+                    for (offset, _) in text.char_indices() {
+                        if owed == 0 {
+                            let tail = &text[offset..];
+                            if bounded {
+                                ceiling::UNICODE_FALLBACK_TEXT.check(tail.len())?;
+                            }
+                            let mut remainder = String::new();
+                            remainder.try_reserve_exact(tail.len()).map_err(|_| {
+                                crate::Error::AllocationFailed {
+                                    resource: "RTF Unicode fallback text",
+                                    requested: tail.len(),
+                                }
+                            })?;
+                            remainder.push_str(tail);
+                            self.pos += 1;
+                            return Ok(Some(remainder));
+                        }
+                        owed -= 1;
+                    }
+                },
+            }
+            self.pos += 1;
+        }
+        Ok(None)
+    }
+
     /// Parse Unicode character sequence with fallback handling.
     ///
     /// RTF Unicode format: `\uN` where N is a signed 16-bit decimal value
@@ -151,47 +194,15 @@ impl Parser<'_> {
     ///
     /// Handles compound Unicode characters (surrogate pairs for emoji, etc.)
     pub(super) fn parse_unicode_sequence(&mut self, first_code: i32) -> crate::Result<()> {
-        let skip_count = self.current_state()?.unicode_skip as usize;
+        let skip_count = self.current_state()?.unicode_skip.max(0) as usize;
 
         // Collect consecutive Unicode values, joining surrogate pairs.
         let mut unicode_values = UnicodeRun::default();
         let awaiting_fallback =
             self.collect_unicode_run(first_code, skip_count, &mut unicode_values, false)?;
 
-        // Skip fallback characters based on unicode_skip count
-        // Fallback chars are for non-Unicode readers (usually hex escapes or plain ASCII)
-        let mut fallback_skip = skip_count * awaiting_fallback;
-        let mut fallback_remainder = None;
-
-        // Handle fallback: skip the next N characters/tokens
-        while fallback_skip > 0 {
-            let Some(token) = self.tokens.get(self.pos) else {
-                break;
-            };
-            match token {
-                Token::Text(text) => {
-                    let character_count = text.chars().count();
-                    if character_count <= fallback_skip {
-                        fallback_skip -= character_count;
-                        self.pos += 1;
-                    } else {
-                        fallback_remainder =
-                            Some(text.chars().skip(fallback_skip).collect::<String>());
-                        fallback_skip = 0;
-                        self.pos += 1;
-                    }
-                },
-                Token::Control(ControlWord::Unicode(_)) => {
-                    // Next unicode, don't skip
-                    break;
-                },
-                Token::OpenBrace | Token::CloseBrace | Token::Control(_) | Token::Binary(_) => {
-                    // Treat other tokens as single character
-                    fallback_skip = fallback_skip.saturating_sub(1);
-                    self.pos += 1;
-                },
-            }
-        }
+        let fallback_remainder =
+            self.story_fallback(skip_count.saturating_mul(awaiting_fallback), false)?;
 
         // Convert Unicode values to UTF-8 string
         let mut unicode_str = String::with_capacity(unicode_values.len().saturating_mul(3));

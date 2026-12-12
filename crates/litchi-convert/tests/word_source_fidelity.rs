@@ -1317,3 +1317,38 @@ fn an_unreferenced_master_does_not_pass_the_rendering_contract() {
         loss(&input, target, Category::HeadersFooters);
     }
 }
+
+#[test]
+fn unicode_fallback_counts_controls_and_stops_at_group_boundaries() {
+    for (input, part) in [
+        (
+            br"{\rtf1\ansi\uc2\u233?\b Plain}".as_slice(),
+            "/word/document.xml",
+        ),
+        (
+            br"{\rtf1\ansi{\header\uc2\u233?\b Plain}Body}",
+            "/word/header1.xml",
+        ),
+        (
+            br"{\rtf1\ansi Body{\footnote\uc2\u233?\b Plain}}",
+            "/word/footnotes.xml",
+        ),
+    ] {
+        let out = xml(input, part);
+        assert!(
+            out.contains("é") && out.contains("Plain") && !out.contains("<w:b/>"),
+            "{out}"
+        );
+    }
+    let out = xml(
+        br"{\rtf1\ansi\uc1\u233{\b Bold}Plain{\i\u233}End}",
+        "/word/document.xml",
+    );
+    assert!(
+        out.contains("<w:b/>")
+            && out.contains("Bold")
+            && out.contains("Plain")
+            && out.contains("End"),
+        "{out}"
+    );
+}
