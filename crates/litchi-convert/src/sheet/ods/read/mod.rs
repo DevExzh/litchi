@@ -974,6 +974,28 @@ impl Grid<'_, '_, '_> {
                         Category::CellStyles
                     };
                     self.rec.dropped(category, loc, Reason::NotYetSupported)?;
+                } else {
+                    let first = sheet.columns.partition_point(|b| b.last < col);
+                    let mut inherited = xf.is_some_and(|id| id != 0);
+                    let mut protection = false;
+                    for id in xf.into_iter().chain(
+                        sheet.columns[first..]
+                            .iter()
+                            .take_while(|band| band.first < end)
+                            .filter_map(|band| band.xf),
+                    ) {
+                        inherited |= id != 0;
+                        let format = &self.book.styles.cell_xfs[id as usize];
+                        protection |= !format.locked || format.hidden;
+                    }
+                    if sheet.protection.protected && protection {
+                        self.rec
+                            .dropped(Category::Protection, loc, Reason::NotYetSupported)?;
+                    }
+                    if inherited {
+                        self.rec
+                            .dropped(Category::CellStyles, loc, Reason::NotYetSupported)?;
+                    }
                 }
                 if cell.children().any(|c| c.is_element())
                     || cell.attribute((OFFICENS, "value-type")).is_some()

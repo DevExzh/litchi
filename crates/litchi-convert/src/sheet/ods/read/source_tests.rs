@@ -1367,3 +1367,48 @@ fn conflicting_lock_defaults_require_a_protection_finding() {
         }
     }
 }
+
+#[test]
+fn inherited_covered_cells_report_each_missing_lock_and_fill() {
+    for (protection, property, category) in [
+        ("true", r#"style:cell-protect="none""#, Category::Protection),
+        (
+            "false",
+            r##"fo:background-color="#0000ff""##,
+            Category::CellStyles,
+        ),
+    ] {
+        for origin in ["row", "column"] {
+            let styles = format!(
+                r#"<style:style style:name="X" style:family="table-cell"><style:table-cell-properties {property}/></style:style>"#
+            );
+            let default = |kind| {
+                if kind == origin {
+                    r#" table:default-cell-style-name="X""#
+                } else {
+                    ""
+                }
+            };
+            let body = format!(
+                r#"<table:table table:name="S" table:protected="{protection}"><table:table-column table:number-columns-repeated="3"{}/><table:table-row{}><table:table-cell table:number-columns-spanned="2" office:value-type="string"><text:p>Merged</text:p></table:table-cell><table:covered-table-cell/><table:table-cell office:value-type="float" office:value="11"/></table:table-row></table:table>"#,
+                default("column"),
+                default("row")
+            );
+            let input = sample(Kind::Spreadsheet, &styles, &body);
+            let opts = Options::new();
+            let mut rec = Recorder::new(&opts);
+            read(&input, &mut rec).unwrap();
+            assert!(
+                rec.finish(())
+                    .report
+                    .findings_in(category)
+                    .any(|f| f.location
+                        == Location::Cell {
+                            sheet: 0,
+                            row: 0,
+                            column: 1
+                        })
+            );
+        }
+    }
+}
