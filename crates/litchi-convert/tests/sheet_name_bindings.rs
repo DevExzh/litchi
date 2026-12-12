@@ -1760,3 +1760,30 @@ fn catalog_changes_compare_lexical_scopes_across_a_moved_alias_and_ignore_positi
         proposed
     );
 }
+
+#[test]
+fn replay_rechecks_formula_bindings_on_the_recipient() {
+    use std::sync::Arc;
+    let mut book = alias_book("37");
+    let target = xlsx_bytes(&book);
+    book.sheets[0].cells.clear();
+    book.sheets[0].conditional_formats.clear();
+    book.sheets[0].validations.clear();
+    let base = xlsx_bytes(&book);
+    let pkg = litchi_xlsx::Package::from_bytes(&base).unwrap();
+    let mut proposed = pkg.workbook_ref().defined_names().to_vec();
+    proposed.pop();
+    let mut edit = pkg.edit().unwrap();
+    edit.replace_defined_names(proposed.clone()).unwrap();
+    let commit = edit.commit().unwrap();
+    let receiver = litchi_xlsx::Package::from_bytes(&target).unwrap();
+    assert!(receiver.apply(commit.patch()).is_err());
+    let open = |b| {
+        litchi_xlsx::SourceBackedWorkbook::from_read_at(Arc::new(litchi_core::OwnedSource::new(b)))
+            .unwrap()
+    };
+    let mut edit = open(base).edit_defined_names().unwrap();
+    edit.replace(proposed).unwrap();
+    let commit = edit.commit().unwrap();
+    assert!(open(target).apply_defined_names(commit.patch()).is_err());
+}
