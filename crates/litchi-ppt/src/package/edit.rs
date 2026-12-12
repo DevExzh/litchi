@@ -747,6 +747,25 @@ impl Edit {
         self.stage(1, |inner| inner.replace_run(target, range, text, style))
     }
 
+    /// Set a shape's text ruler, or one paragraph's level when unshared.
+    /// Both lengths are master units. Indent is relative to the left margin.
+    ///
+    /// # Errors
+    ///
+    /// Refuses an ambiguous owner, an unrepresentable offset or a change
+    /// that would also affect an unselected paragraph.
+    pub fn set_text_indentation(
+        &mut self,
+        target: Target,
+        paragraph: Option<Position>,
+        margin: Option<i16>,
+        indent: Option<i16>,
+    ) -> Result<()> {
+        self.stage(1, |inner| {
+            inner.set_text_indentation(target, paragraph, margin, indent)
+        })
+    }
+
     /// Apply direct style changes to an existing UTF-16 range of a shape
     /// or table cell. The terminal paragraph mark occupies one unit.
     ///

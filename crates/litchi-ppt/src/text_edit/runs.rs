@@ -52,6 +52,7 @@ pub struct TextLink {
 /// The text, character runs and hyperlinks of one text body.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextRuns {
+    ruler: Option<Box<crate::TextRuler>>,
     text_type: u16,
     text: String,
     runs: Vec<CharacterRun>,
@@ -172,6 +173,52 @@ impl TextRuns {
             }
         }
         common
+    }
+
+    /// Common left margin and relative first-line indentation, in master
+    /// units. A mixed or unavailable value is omitted.
+    #[must_use]
+    pub fn indentation(
+        &self,
+        presentation: &crate::Presentation,
+        slide: &crate::Slide<'_>,
+        index: Option<usize>,
+    ) -> (Option<i16>, Option<i32>) {
+        let defaults = crate::slide_order::effective::Defaults::for_slide(presentation, slide);
+        let styles = defaults.text(self.text_type);
+        let Some(range) = self.paragraph_range(index) else {
+            return (None, None);
+        };
+        let mut at = range.start;
+        let mut common = None;
+        while at < range.end {
+            let idx = self.paragraphs.partition_point(|(end, _, _)| *end <= at);
+            let para = self.paragraphs.get(idx);
+            let level = para.map_or(0, |(_, l, _)| *l);
+            let local = self
+                .ruler
+                .as_ref()
+                .and_then(|r| r.levels.get(usize::from(level)));
+            let (margin, first) = styles.offsets(level);
+            let margin = para
+                .and_then(|(_, _, pf)| pf.left_margin())
+                .or_else(|| local?.left_margin)
+                .unwrap_or(margin);
+            let first = para
+                .and_then(|(_, _, pf)| pf.indent())
+                .or_else(|| local?.indent)
+                .unwrap_or(first);
+            let indent = i32::from(first) - i32::from(margin);
+            let (left, delta) = common.get_or_insert((Some(margin), Some(indent)));
+            if *left != Some(margin) {
+                *left = None;
+            }
+            if *delta != Some(indent) {
+                *delta = None;
+            }
+            at = para.map_or(range.end, |(end, _, _)| *end);
+        }
+        common.unwrap_or_default()
     }
 
     /// The body's text; paragraphs end at `\r`.
@@ -437,6 +484,7 @@ fn parse_body<'a>(
         .and_then(|n| crate::text_interaction::TextType::parse(n).ok())
         .map_or(4, |t| t.value() as u16);
     Ok(TextRuns {
+        ruler: None,
         text_type: kind,
         text,
         runs,
@@ -514,7 +562,9 @@ pub(crate) fn read(
     let Some(Some(textbox)) = found else {
         return Ok(None);
     };
-    if let Some(index) = outline_index(textbox)? {
+    let local = children(textbox)?.collect::<crate::package::Result<Vec<_>>>()?;
+    let limits = interaction_limits_for_source(source_limits);
+    let mut runs = if let Some(index) = outline_index(textbox)? {
         let Some(body) = outline.get(index) else {
             return Ok(None);
         };
@@ -523,10 +573,28 @@ pub(crate) fn read(
             offset: 0,
         }
         .collect::<crate::package::Result<Vec<_>>>()?;
-        return parse_body(records, interaction_limits_for_source(source_limits)).map(Some);
+        parse_body(records, limits)?
+    } else {
+        parse_body(local.iter().copied(), limits)?
+    };
+    runs.ruler = local_ruler(&local).ok().flatten().map(Box::new);
+    Ok(Some(runs))
+}
+
+fn local_ruler(records: &[&[u8]]) -> Result<Option<crate::TextRuler>> {
+    let mut result = None;
+    for record in records {
+        if record_type(record)? == RecordType::TextRulerAtom as u16 {
+            if result.is_some()
+                || record_version(record)? != 0
+                || crate::record_wire::record_instance(record)? != 0
+            {
+                return Err(Error::Refused(Refusal::DependencyClosure));
+            }
+            result = Some(crate::TextRuler::parse(drawing_payload(record)?)?);
+        }
     }
-    let records = children(textbox)?.collect::<crate::package::Result<Vec<_>>>()?;
-    parse_body(records, interaction_limits_for_source(source_limits)).map(Some)
+    Ok(result)
 }
 
 /// The text-body rewrite of an element edit: the new body records, or
@@ -581,6 +649,10 @@ pub(crate) fn rewrite(
         return rewrite_outline(document, slide_persist_id, body, edit)
             .map(|document| (None, document));
     }
+    rewrite_textbox(slide, shape_id, edit).map(|slide| (slide, None))
+}
+
+fn rewrite_textbox(slide: &[u8], shape_id: u32, edit: BodyEdit<'_>) -> Result<Option<Vec<u8>>> {
     let drawing = find_ppt_record(slide, RecordType::PPDrawing as u16, 0)?
         .ok_or(Error::Refused(Refusal::ShapeNotFound))?;
     let mut matches = 0usize;
@@ -599,7 +671,7 @@ pub(crate) fn rewrite(
         _ => return Err(Error::Refused(Refusal::AmbiguousShape)),
     }
     if !changed {
-        return Ok((None, None));
+        return Ok(None);
     }
     let drawing_record = rebuild(drawing, &data)?;
     let slide = rewrite_ppt_record(slide, 0, &mut |record| {
@@ -608,7 +680,103 @@ pub(crate) fn rewrite(
         }
         Ok(None)
     })?;
-    Ok((slide, None))
+    Ok(slide)
+}
+
+/// The ruler belongs to the shape's ClientTextbox even when the
+/// corresponding text and formatting live in the slide-list outline.
+pub(crate) fn rewrite_ruler(
+    slide: &[u8],
+    shape_id: u32,
+    body: &TextRuns,
+    defaults: &crate::slide_order::effective::Defaults<'_>,
+    paragraph: Option<usize>,
+    margin: Option<i16>,
+    indent: Option<i16>,
+) -> Result<Option<Vec<u8>>> {
+    if let Some(index) = outline_reference(slide, shape_id)? {
+        let drawing = find_ppt_record(slide, RecordType::PPDrawing as u16, 0)?
+            .ok_or(Error::Refused(Refusal::ShapeNotFound))?;
+        if outline_owners(drawing_payload(drawing)?, index, 0)? != 1 {
+            return Err(Error::Refused(Refusal::AmbiguousTextbox));
+        }
+    }
+    let styles = defaults.text(body.text_type);
+    let mut selected = 0u8;
+    let mut others = 0u8;
+    let mut offset = 0;
+    for (index, line) in body.text.split('\r').enumerate() {
+        let para = body.paragraph_style_at(offset);
+        let level = para.map_or(0, |(l, _)| l);
+        if level > 4 {
+            return Err(Error::Refused(Refusal::DependencyClosure));
+        }
+        if paragraph.is_none_or(|n| n == index) {
+            // Some producers place master-only offsets in a TextPFRun.
+            // A ruler must not compete with those local overrides.
+            if para.is_some_and(|(_, pf)| pf.left_margin().is_some() || pf.indent().is_some()) {
+                return Err(Error::Refused(Refusal::UnsupportedDependency));
+            }
+            selected |= 1 << level;
+        } else {
+            others |= 1 << level;
+        }
+        offset += line.encode_utf16().count() + 1;
+    }
+    if selected == 0 || selected & others != 0 {
+        return Err(Error::Refused(Refusal::DependencyClosure));
+    }
+    rewrite_textbox(slide, shape_id, &|records| {
+        let original = local_ruler(records)?;
+        let mut ruler = match original.as_ref() {
+            Some(r) => r.clone(),
+            None => crate::TextRuler::parse(&[0; 4])?,
+        };
+        for (i, entry) in ruler.levels.iter_mut().enumerate() {
+            if selected & (1 << i) == 0 {
+                continue;
+            }
+            let (left, first) = styles.offsets(i as u16);
+            let old = entry.left_margin.unwrap_or(left);
+            let old_first = entry.indent.unwrap_or(first);
+            let new = margin.unwrap_or(old);
+            let relative = indent.map_or(i32::from(old_first) - i32::from(old), i32::from);
+            let first = i16::try_from(i32::from(new) + relative)
+                .ok()
+                .filter(|&v| v >= 0)
+                .ok_or(Error::Refused(Refusal::UnsupportedDependency))?;
+            if old != new {
+                entry.left_margin = Some(new);
+            }
+            if first != old_first {
+                entry.indent = Some(first);
+            }
+        }
+        let encoded = ruler.encode_record()?;
+        let mut out = Vec::new();
+        for record in records {
+            if record_type(record)? == RecordType::TextRulerAtom as u16 {
+                if original
+                    .as_ref()
+                    .ok_or(Error::Refused(Refusal::DependencyClosure))?
+                    .encode_record()?
+                    != *record
+                {
+                    return Err(Error::Refused(Refusal::DependencyClosure));
+                }
+                out.extend_from_slice(&encoded);
+            } else {
+                out.extend_from_slice(record);
+            }
+        }
+        if original.is_none() {
+            if encoded.len() == 12 {
+                return Ok(None);
+            }
+            out.extend_from_slice(&encoded);
+        }
+        Ok(Some(out))
+    })
 }
 
 fn rewrite_officeart(

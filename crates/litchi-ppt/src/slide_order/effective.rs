@@ -195,6 +195,14 @@ impl TextDefaults {
         }
     }
 
+    pub(crate) fn offsets(&self, level: u16) -> (i16, i16) {
+        let value = |key| {
+            self.lookup(level, |l| l.paragraph.get_value(key))
+                .unwrap_or_default() as i16
+        };
+        (value("text.offset"), value("bullet.offset"))
+    }
+
     pub(crate) fn paragraph(
         &self,
         level: u16,
