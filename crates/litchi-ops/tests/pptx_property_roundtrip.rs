@@ -153,3 +153,413 @@ fn equivalent_line_width_leaves_the_package_intact() {
     });
     assert_reapply(&bytes, SHAPE, "lineWidth");
 }
+
+/// Re-encode existing attributes using other XML Schema lexical forms.
+/// This fixture encoder is independent of the formatting decoder being tested.
+fn alternate_value(tag: &[u8], key: &[u8], raw: &[u8]) -> Option<String> {
+    let raw = std::str::from_utf8(raw).unwrap();
+    if raw.is_empty() || raw.contains('&') {
+        return None;
+    }
+    let reference = |s: &str| {
+        let first = s.chars().next().unwrap();
+        format!("&#{};{}", u32::from(first), &s[first.len_utf8()..])
+    };
+    if tag != b"srcRect"
+        && matches!(
+            key,
+            b"flipH" | b"flipV" | b"rtl" | b"b" | b"i" | b"bandRow" | b"firstRow"
+        )
+    {
+        return match raw {
+            "0" | "false" => Some(" f&#97;lse ".into()),
+            "1" | "true" => Some(" tr&#117;e ".into()),
+            _ => None,
+        };
+    }
+    if (tag == b"srgbClr" && key == b"val") || key == b"lastClr" {
+        return Some(format!(" {} ", reference(&raw.to_ascii_lowercase())));
+    }
+    if matches!(
+        key,
+        b"w" | b"h"
+            | b"cx"
+            | b"cy"
+            | b"x"
+            | b"y"
+            | b"rot"
+            | b"spc"
+            | b"kern"
+            | b"baseline"
+            | b"lIns"
+            | b"rIns"
+            | b"tIns"
+            | b"bIns"
+            | b"marL"
+            | b"marR"
+            | b"marT"
+            | b"marB"
+            | b"indent"
+            | b"lvl"
+            | b"fontScale"
+            | b"lnSpcReduction"
+            | b"numCol"
+            | b"lim"
+            | b"amt"
+            | b"bright"
+            | b"contrast"
+            | b"sz"
+    ) || (tag == b"srcRect" && matches!(key, b"l" | b"t" | b"r" | b"b"))
+        || (matches!(tag, b"spcPts" | b"spcPct") && key == b"val")
+    {
+        let digits = raw.strip_prefix('-').unwrap_or(raw);
+        if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+            let sign = if raw.starts_with('-') { "-" } else { "" };
+            return Some(format!("&#x9;{sign}00{} ", reference(digits)));
+        }
+    }
+    if matches!(
+        key,
+        b"name"
+            | b"descr"
+            | b"lang"
+            | b"typeface"
+            | b"type"
+            | b"val"
+            | b"cap"
+            | b"anchor"
+            | b"wrap"
+            | b"vert"
+            | b"algn"
+            | b"cmpd"
+            | b"cstate"
+            | b"char"
+    ) {
+        return Some(reference(raw));
+    }
+    None
+}
+
+fn alternate_lexicals(xml: &str) -> String {
+    use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
+    use quick_xml::events::Event;
+    let mut reader = quick_xml::Reader::from_str(xml);
+    let mut writer = quick_xml::Writer::new(Vec::new());
+    loop {
+        let event = reader.read_event().unwrap();
+        let empty = matches!(event, Event::Empty(_));
+        match event {
+            Event::Eof => break,
+            Event::Start(mut tag) | Event::Empty(mut tag) => {
+                let local = tag.local_name();
+                let attrs: Vec<_> = tag
+                    .checked_attributes()
+                    .map(|attr| {
+                        let attr = attr.unwrap();
+                        let v = alternate_value(local.as_ref(), attr.key.as_ref(), &attr.value)
+                            .map_or_else(|| attr.value.into_owned(), String::into_bytes);
+                        (attr.key.as_ref().to_vec(), v)
+                    })
+                    .collect();
+                tag.clear_attributes();
+                for (name, value) in &attrs {
+                    tag.push_attribute((name.as_slice(), value.as_slice()));
+                }
+                writer
+                    .write_event(if empty {
+                        Event::Empty(tag)
+                    } else {
+                        Event::Start(tag)
+                    })
+                    .unwrap();
+            },
+            other => writer.write_event(other).unwrap(),
+        }
+    }
+    String::from_utf8(writer.into_inner()).unwrap()
+}
+
+fn requested(key: &str) -> &'static str {
+    match key {
+        "alt" => "Reviewed",
+        "autoFit" => "normal",
+        "baseline" => "25%",
+        "brightness" => "12",
+        "cap" => "all",
+        "cmpd" => "dbl",
+        "colWidths" => "1in;2in;1in",
+        "color" => "AA3388",
+        "columns" => "2",
+        "compressionState" => "screen",
+        "contrast" => "-14",
+        "crop" => "11,0,0,0",
+        "cropBottom" => "11",
+        "cropLeft" => "11",
+        "cropRight" => "11",
+        "cropTop" => "11",
+        "direction" => "rtl",
+        "fill" => "AA33BB",
+        "flipH" => "true",
+        "flipV" => "true",
+        "font.cs" => "Test Sans",
+        "font.ea" => "Test Sans",
+        "fontScale" => "80%",
+        "headEnd" => "oval",
+        "height" => "2in",
+        "highlight" => "FFCC00",
+        "indent" => "2pt",
+        "kern" => "1500",
+        "lang" => "en-GB",
+        "level" => "2",
+        "line" => "AA3388",
+        "lineAlign" => "in",
+        "lineCap" => "round",
+        "lineDash" => "dash",
+        "lineJoin" => "miter",
+        "lineSpacing" => "1.25x",
+        "lineWidth" => "3pt",
+        "list" => "numbered",
+        "lnSpcReduction" => "10%",
+        "margin" => "2pt",
+        "marginLeft" => "3pt",
+        "marginRight" => "4pt",
+        "miterLimit" => "200000",
+        "name" => "Reviewed",
+        "opacity" => "0.5",
+        "padding" => "3pt",
+        "padding.bottom" => "3pt",
+        "padding.left" => "3pt",
+        "padding.right" => "3pt",
+        "padding.top" => "3pt",
+        "rotation" => "15",
+        "rowHeight" => "1in",
+        "spaceAfter" => "5pt",
+        "spaceBefore" => "4pt",
+        "spacing" => "2.5",
+        "style" => "medium2-accent2",
+        "tailEnd" => "diamond",
+        "textDirection" => "vertical90",
+        "valign" => "bottom",
+        "width" => "2in",
+        "wrap" => "false",
+        "x" => "1in",
+        "y" => "1in",
+        "firstRow" | "lastRow" | "firstCol" | "lastCol" | "bandedRows" | "bandedCols" => "true",
+        "dk1" | "lt1" | "dk2" | "lt2" | "accent1" | "accent2" | "accent3" | "accent4"
+        | "accent5" | "accent6" | "hyperlink" | "followedhyperlink" => "2288AA",
+        "headingFont" | "bodyFont" | "headingFont.ea" | "bodyFont.ea" | "headingFont.cs"
+        | "bodyFont.cs" => "Test Sans",
+        k if k.starts_with("theme.color.") => "2288AA",
+        k if k.starts_with("theme.font.") => "Test Sans",
+        k if k.starts_with("border.") => "3pt solid 00FF00",
+        _ => panic!("missing fixture value for {key}"),
+    }
+}
+
+#[test]
+fn writable_formatting_keys_preserve_equivalent_source_spellings() {
+    // Each row is a fixture, its addressed node and the local properties it can set.
+    let cases = [
+        (
+            "microsoft-office/powerpoint/powerpoint-media-objects.pptx",
+            "/slide[3]/audio[1]",
+            "name alt x y width height",
+        ),
+        (
+            "microsoft-office/powerpoint/powerpoint-visual-objects.pptx",
+            "/slide[4]/chart[1]",
+            "name alt",
+        ),
+        (
+            "ooxml/pptx/connectorConnection.pptx",
+            "/slide[1]/connector[1]",
+            "name alt x y width height rotation flipH flipV color lineWidth lineDash lineJoin miterLimit headEnd tailEnd",
+        ),
+        (
+            "microsoft-office/powerpoint/powerpoint-visual-objects.pptx",
+            "/slide[5]/group[1]",
+            "name alt x y width height rotation flipH flipV",
+        ),
+        (
+            "microsoft-office/powerpoint/powerpoint-media-objects.pptx",
+            "/slide[2]/media[1]",
+            "name alt x y width height",
+        ),
+        (
+            "poi/test-data/slideshow/45545_Comment.pptx",
+            "/slide[1]/ole[1]",
+            "name alt x y width height",
+        ),
+        (
+            "ooxml/pptx/shapes.pptx",
+            "/slide[1]/shape[1]/paragraph[1]",
+            "level indent marginLeft marginRight direction lineSpacing spaceBefore spaceAfter list lang",
+        ),
+        (
+            "ooxml/pptx/shapes.pptx",
+            "/slide[1]/picture[1]",
+            "name rotation flipH flipV crop cropLeft cropTop cropRight cropBottom opacity brightness contrast compressionState",
+        ),
+        (
+            "poi/test-data/slideshow/45545_Comment.pptx",
+            "/slide[1]/placeholder[1]",
+            "name alt font.ea font.cs cap highlight spacing flipH flipV rotation lineSpacing spaceBefore spaceAfter indent marginLeft marginRight direction list line lineWidth lang kern valign textDirection wrap columns margin autoFit fontScale lnSpcReduction lineDash lineCap lineJoin miterLimit cmpd lineAlign headEnd tailEnd",
+        ),
+        (
+            "ooxml/pptx/shapes.pptx",
+            "/",
+            "theme.color.dk1 theme.color.lt1 theme.color.dk2 theme.color.lt2 theme.color.accent1 theme.color.accent2 theme.color.accent3 theme.color.accent4 theme.color.accent5 theme.color.accent6 theme.color.hlink theme.color.folHlink theme.font.major.latin theme.font.minor.latin theme.font.major.eastAsia theme.font.minor.eastAsia",
+        ),
+        (
+            "ooxml/pptx/shapes.pptx",
+            "/slide[1]/shape[1]/paragraph[1]/run[1]",
+            "font.ea font.cs spacing baseline highlight cap kern lang",
+        ),
+        (
+            "ooxml/pptx/shapes.pptx",
+            "/slide[1]/shape[1]",
+            "name alt font.ea font.cs cap highlight spacing flipH flipV rotation lineSpacing spaceBefore spaceAfter indent marginLeft marginRight direction list line lineWidth lang kern valign textDirection wrap columns margin autoFit fontScale lnSpcReduction lineDash lineCap lineJoin miterLimit cmpd lineAlign headEnd tailEnd",
+        ),
+        (
+            "ooxml/pptx/SmartArt.pptx",
+            "/slide[1]/smartart[1]",
+            "name x y",
+        ),
+        (
+            "ooxml/pptx/shapes.pptx",
+            "/slide[1]/table[1]",
+            "style x y alt colWidths rowHeight border.horizontal border.vertical name firstRow lastRow firstCol lastCol bandedRows bandedCols",
+        ),
+        (
+            "ooxml/pptx/shapes.pptx",
+            "/slide[1]/table[1]/tr[2]/tc[1]",
+            "direction lineSpacing spaceBefore spaceAfter border.all border.left border.right border.top border.bottom textDirection baseline fill padding.left padding.right padding.top padding.bottom padding valign",
+        ),
+        (
+            "microsoft-office/powerpoint/powerpoint-media-objects.pptx",
+            "/slide[2]/video[1]",
+            "name alt x y width height",
+        ),
+        (
+            SHAPES,
+            "/theme",
+            "name dk1 lt1 dk2 lt2 accent1 accent2 accent3 accent4 accent5 accent6 hyperlink followedhyperlink headingFont bodyFont headingFont.ea bodyFont.ea headingFont.cs bodyFont.cs",
+        ),
+        (SHAPES, "/slide[1]/table[1]/tr[1]", "height"),
+        (SHAPES, "/slide[1]/table[1]/col[1]", "width"),
+    ];
+    let mut failures = Vec::new();
+    for (src, path, keys) in cases {
+        let original = open_bytes(fixture(src)).unwrap();
+        let part = path
+            .strip_prefix("/slide[")
+            .and_then(|s| s.split_once(']'))
+            .map_or_else(
+                || "/ppt/theme/theme1.xml".to_owned(),
+                |(slide, _)| format!("/ppt/slides/slide{slide}.xml"),
+            );
+        for key in keys.split_ascii_whitespace() {
+            // Exercise sparse producer properties before also testing the freshly authored value.
+            if let Some(current) = value(&original, path, key) {
+                match original.set(path, props! { Key::wire(key) => current.as_str() }) {
+                    Ok(after) if after.to_bytes().unwrap() == original.to_bytes().unwrap() => {},
+                    Ok(_) => failures.push(format!("original {path}.{key}={current} changed")),
+                    Err(error) => {
+                        failures.push(format!("original {path}.{key}={current}: {error}"))
+                    },
+                }
+            }
+            let authored = original
+                .set(path, props! { Key::wire(key) => requested(key) })
+                .unwrap();
+            let reported = if key == "padding" {
+                "padding.left"
+            } else {
+                key
+            };
+            let expected =
+                value(&authored, path, reported).unwrap_or_else(|| panic!("missing {path}.{key}"));
+            let bytes = edit_part(&authored.to_bytes().unwrap(), &part, alternate_lexicals);
+            let result = (|| -> litchi_ops::Result<bool> {
+                let file = open_bytes(bytes.clone())?;
+                let node = file.get(path)?;
+                let read = node
+                    .view()
+                    .format()?
+                    .find(|p| p.key() == reported)
+                    .map(|p| p.to_string());
+                if read.as_ref() != Some(&expected) {
+                    return Ok(false);
+                }
+                let after = file.set(path, props! { Key::wire(key) => expected.as_str() })?;
+                Ok(after.to_bytes()? == bytes && value(&after, path, reported) == read)
+            })();
+            if !matches!(result, Ok(true)) {
+                failures.push(format!("{path}.{key}={expected}: {result:?}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn sparse_and_aliased_properties_round_trip() {
+    let bytes = edit_part(&fixture(SHAPES), SLIDE, |s| {
+        let s = replace(
+            s,
+            "<p:sld ",
+            r#"<p:sld xmlns:q="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
+        );
+        let s = replace(&s, r#"wrap="square""#, r#"lIns="40001" wrap="square""#);
+        let s = replace(
+            &s,
+            r#"</a:blip><a:stretch>"#,
+            r#"</a:blip><a:srcRect l=" 0011000 "/><a:stretch>"#,
+        );
+        let s = replace(
+            &s,
+            "<a:p><a:r>",
+            r#"<a:p><a:pPr><q:spcBef><q:spcPts val="&#52;00"/></q:spcBef></a:pPr><a:r>"#,
+        );
+        replace(
+            &s,
+            r#"<a:rPr lang="en-US" dirty="0" smtClean="0"/>"#,
+            r#"<a:rPr lang="en-US" dirty="0" smtClean="0"><q:highlight><q:srgbClr val="cc00ff"/></q:highlight></a:rPr>"#,
+        )
+    });
+    for (path, key) in [
+        (SHAPE, "margin"),
+        ("/slide[1]/picture[1]", "crop"),
+        ("/slide[1]/shape[1]/paragraph[1]", "spaceBefore"),
+        ("/slide[1]/shape[1]/paragraph[1]/run[1]", "highlight"),
+    ] {
+        assert_reapply(&bytes, path, key);
+    }
+}
+
+#[test]
+fn a_reported_transformed_highlight_keeps_its_paint() {
+    let run = "/slide[1]/shape[1]/paragraph[1]/run[1]";
+    let bytes = edit_part(&fixture(SHAPES), SLIDE, |s| {
+        replace(
+            s,
+            r#"<a:rPr lang="en-US" dirty="0" smtClean="0"/>"#,
+            r#"<a:rPr lang="en-US"><a:highlight><a:srgbClr val="cc00ff"><a:shade val="0%"/></a:srgbClr></a:highlight></a:rPr>"#,
+        )
+    });
+    assert_reapply(&bytes, run, "highlight");
+    let file = open_bytes(bytes).unwrap();
+    let color = value(&file, run, "highlight").unwrap();
+    let altered = file
+        .set(
+            run,
+            props! {Key::wire("highlight") => color.as_str(), Key::wire("lang") => "en-GB"},
+        )
+        .unwrap();
+    assert_eq!(value(&altered, run, "highlight"), Some(color));
+    assert_eq!(value(&altered, run, "lang").as_deref(), Some("en-GB"));
+    let flat = altered
+        .set(run, props! {Key::wire("highlight") => "CC00FF"})
+        .unwrap();
+    assert_eq!(value(&flat, run, "highlight").as_deref(), Some("#CC00FF"));
+}
