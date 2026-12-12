@@ -169,12 +169,18 @@ impl<'a> Catalog<'a> {
         }
         budget.charge(retained::run_heap(&run))?;
         if n.has_tag_name((STYLENS, "default-style")) {
-            if family == "paragraph" || family == "text" {
-                if family == "paragraph" {
-                    self.default_bidi = para.bidi.unwrap_or(false);
-                    self.default_alignment = alignment_name(n);
-                    resolve(&mut para, self.default_alignment, self.default_bidi);
-                }
+            if family == "text" {
+                // Writer does not use the text family default as the base
+                // for unstyled paragraphs. Word has no matching scope.
+                rec.degraded(
+                    Category::CharacterFormatting,
+                    Location::Document,
+                    Reason::NotRepresentable,
+                )?;
+            } else if family == "paragraph" {
+                self.default_bidi = para.bidi.unwrap_or(false);
+                self.default_alignment = alignment_name(n);
+                resolve(&mut para, self.default_alignment, self.default_bidi);
                 overlay_run(&mut doc.defaults.run, &run);
                 overlay_paragraph(&mut doc.defaults.paragraph, &para);
             } else {

@@ -1393,3 +1393,19 @@ fn page_break_before_obeys_explicit_zero() {
         );
     }
 }
+
+#[test]
+fn default_character_style_does_not_recolor_unstyled_paragraphs() {
+    let input = odt(
+        r##"<o:styles xmlns:f="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><s:default-style s:family="text"><s:text-properties f:color="#ffffff"/></s:default-style></o:styles>"##,
+        "<t:p>Amount due</t:p><t:p>USD 3500</t:p>",
+    );
+    assert!(
+        !xml(&input, "/word/styles.xml")
+            .to_lowercase()
+            .contains("ffffff")
+    );
+    for target in [F::Docx, F::Doc] {
+        loss(&input, target, Category::CharacterFormatting);
+    }
+}
