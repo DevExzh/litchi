@@ -459,6 +459,44 @@ fn sequential_values_use_the_worksheet_and_enforce_cell_limits() {
 }
 
 #[test]
+fn worksheet_stream_matches_the_pinned_scan_across_record_boundaries() {
+    use std::ops::ControlFlow;
+
+    let mut sheet = builder::Worksheet::new("Values");
+    for row in 0..2_500 {
+        sheet.set_cell(row, 1, "shared text");
+        sheet.set_cell(row, 3, f64::from(row) + 0.25);
+        sheet.set_cell(row, 5, row % 2 == 0);
+    }
+    let mut builder = Builder::new();
+    builder.add_worksheet(sheet);
+    let bytes = builder.build().unwrap().to_bytes().unwrap();
+    let workbook = SourceBackedWorkbook::from_reader(Cursor::new(bytes)).unwrap();
+    let sheet = workbook.worksheet_by_index(0).unwrap().unwrap();
+    let mut streamed = Vec::new();
+    let result = sheet
+        .visit_cached_values(|offset, value| {
+            streamed.push((offset, value));
+            ControlFlow::<()>::Continue(())
+        })
+        .unwrap();
+    assert!(result.is_continue());
+    assert_eq!(streamed.len(), 7_500);
+    assert!(streamed.last().unwrap().0.offset > 65_536);
+
+    let indexed = sheet.indexed_values().unwrap().unwrap();
+    let mut expected = streamed.into_iter();
+    let result = indexed
+        .visit_cached_values(|offset, value| {
+            assert_eq!(expected.next(), Some((offset, value)));
+            ControlFlow::<()>::Continue(())
+        })
+        .unwrap();
+    assert!(result.is_continue());
+    assert_eq!(expected.next(), None);
+}
+
+#[test]
 fn indexed_values_lookup_present_absent_and_formula_cache() {
     let workbook = source_workbook("test-data/ooxml/xlsb/sample.xlsb");
     let sheet = workbook
