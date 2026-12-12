@@ -573,7 +573,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- Strict ODS and ODP exports now require a combination of features and target format verified by rendering tests. Populated sheets and slides with objects receive findings and require the default loss policy to export.
+- Strict Calc exports now accept tested layouts with populated sheets, explicit styling, simple arithmetic and horizontal merges. Strict Impress exports can include positioned PNG pictures, rectangular custom shapes, title and body placeholders and speaker notes. See the [conversion guide](docs/guide/converting.md) for layout limits.
+- Calc exports use page margins from supported blank masters to position printed cells. Converting repeated styled blanks to XLSB now checks binary grid storage before expanding the rows.
 - Calc keeps visible columns in collapsed groups and leaves `INDIRECT` string arguments intact when renaming worksheets. XLSB retains hidden blank rows. Impress collapses ordinary paragraph whitespace across spans and reports uncertain shape fills and outlines.
 - XLSX exports carry conditional number formats and inherited conditional ranges. Calc exports preserve literal percent and comma suffixes and keep text visible when a numeric format hides numbers.
 - ODS creation and append reject control characters in new worksheet names. Sheet copies retain XML whitespace. ODP preserves spaces next to tabs and line breaks and reports unresolved embedded chart addresses.
