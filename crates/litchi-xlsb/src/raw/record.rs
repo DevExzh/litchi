@@ -245,12 +245,6 @@ pub struct Record<'a> {
 }
 
 impl<'a> Record<'a> {
-    /// Translate a chunk-local offset into a worksheet stream offset.
-    pub(crate) fn at_base(mut self, base: usize) -> Self {
-        self.offset += base;
-        self
-    }
-
     /// Typed record kind.
     #[must_use]
     pub const fn kind(&self) -> Kind {

@@ -39,8 +39,7 @@ impl From<Scalar> for CellValue {
     }
 }
 
-/// A checked cell still borrows its formula streams. Only the grid needs to
-/// keep them or resolve their tokens.
+/// A checked cell borrows its formula streams from the current record window.
 pub(crate) enum CellContent<'a> {
     Scalar(Scalar),
     Shared(u32),
@@ -104,22 +103,24 @@ pub(crate) fn decode_cell<'a>(
     let mut tolerance = Tolerance::recording_with(report, leniency);
     let header =
         validation::decode_cell_header_with(data, cell_xf_count, typ, row, tolerance.reborrow())?;
-    let (content, used) = match typ {
-        kind::CELL_BLANK => (CellContent::Scalar(Scalar::Empty), 8),
+    let (value, used) = match typ {
+        kind::CELL_BLANK => (Scalar::Empty, 8),
         kind::CELL_RK => {
             require(data, 12)?;
             let mut cursor = Cursor::new(&data[8..], "BrtCellRk", limits);
             let value = Scalar::Rk(cursor.read_rk()?);
-            (CellContent::Scalar(value), 12)
+            (value, 12)
         },
         kind::CELL_ISST => {
             require(data, 12)?;
-            (CellContent::Shared(binary::read_u32_le_at(data, 8)?), 12)
+            let index = binary::read_u32_le_at(data, 8)?;
+            trailing(&mut tolerance, typ, row, data.len(), 12)?;
+            return Ok((header, CellContent::Shared(index)));
         },
         kind::CELL_R_STRING => {
             require(data, 9)?;
             let rich = SharedString::parse_with(&data[8..], &mut tolerance, typ, row, limits)?;
-            (CellContent::Rich(rich), data.len())
+            return Ok((header, CellContent::Rich(rich)));
         },
         kind::CELL_REAL | kind::FMLA_NUM => {
             require(data, if typ == kind::FMLA_NUM { 18 } else { 16 })?;
@@ -134,13 +135,13 @@ pub(crate) fn decode_cell<'a>(
             } else {
                 Scalar::Float(number)
             };
-            (CellContent::Scalar(cached), 16)
+            (cached, 16)
         },
         kind::CELL_BOOL | kind::FMLA_BOOL => {
             require(data, if typ == kind::FMLA_BOOL { 11 } else { 9 })?;
             let mut cursor = Cursor::new(&data[8..], "BrtCellBool", limits);
             let value = tolerance.read_bool8(&mut cursor, typ, row)?;
-            (CellContent::Scalar(Scalar::Bool(value)), 9)
+            (Scalar::Bool(value), 9)
         },
         kind::CELL_ERROR | kind::FMLA_ERROR => {
             require(data, if typ == kind::FMLA_ERROR { 11 } else { 9 })?;
@@ -154,13 +155,13 @@ pub(crate) fn decode_cell<'a>(
                     || Error::InvalidFormat("invalid BErr value"),
                 )?;
             }
-            (CellContent::Scalar(Scalar::Error(text)), 9)
+            (Scalar::Error(text), 9)
         },
         kind::CELL_ST | kind::FMLA_STRING => {
             require(data, 12)?;
             let (text, consumed) =
                 decode_string_with(&data[8..], &mut tolerance, typ, row, limits)?;
-            (CellContent::Scalar(Scalar::String(text)), 8 + consumed)
+            (Scalar::String(text), 8 + consumed)
         },
         _ => return Err(Error::InvalidRecordType(typ.get())),
     };
@@ -169,9 +170,6 @@ pub(crate) fn decode_cell<'a>(
         typ,
         kind::FMLA_NUM | kind::FMLA_BOOL | kind::FMLA_ERROR | kind::FMLA_STRING
     ) {
-        let CellContent::Scalar(cached_value) = content else {
-            return Err(Error::InvalidFormula("missing scalar formula result"));
-        };
         let formula_start = used
             .checked_add(2)
             .ok_or(Error::InvalidFormula("formula record offset overflow"))?;
@@ -196,15 +194,26 @@ pub(crate) fn decode_cell<'a>(
         return Ok((
             header,
             CellContent::Formula {
-                cached_value,
+                cached_value: value,
                 streams,
                 flags: flags & DEFINED,
             },
         ));
     }
-    tolerance.tolerate_trailing(typ, row, data.len() - used, || Error::InvalidLength {
-        expected: used,
-        found: data.len(),
-    })?;
-    Ok((header, content))
+    trailing(&mut tolerance, typ, row, data.len(), used)?;
+    Ok((header, CellContent::Scalar(value)))
+}
+
+#[inline]
+fn trailing(
+    tolerance: &mut Tolerance<'_>,
+    typ: Kind,
+    row: u32,
+    found: usize,
+    expected: usize,
+) -> Result<()> {
+    tolerance.tolerate_trailing(typ, row, found - expected, || Error::InvalidLength {
+        expected,
+        found,
+    })
 }

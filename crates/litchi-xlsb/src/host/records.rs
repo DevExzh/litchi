@@ -116,7 +116,7 @@ impl<R: Read> Stream<R> {
                     let kind = record.kind();
                     let frame = Frame {
                         kind,
-                        offset: record.at_base(self.base + self.at).offset(),
+                        offset: self.base + self.at,
                         len: record.len(),
                     };
                     self.at += records.offset();
