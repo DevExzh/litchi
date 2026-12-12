@@ -1377,7 +1377,7 @@
         "alt": {
           "add": false,
           "get": true,
-          "set": true,
+          "set": false,
           "type": "string"
         },
         "columns": {
@@ -1395,7 +1395,7 @@
         "name": {
           "add": false,
           "get": true,
-          "set": true,
+          "set": false,
           "type": "string"
         },
         "rows": {
@@ -2787,7 +2787,7 @@
         "name": {
           "add": false,
           "get": true,
-          "set": true,
+          "set": false,
           "type": "string"
         },
         "width": {
@@ -2854,7 +2854,7 @@
         "name": {
           "add": false,
           "get": true,
-          "set": true,
+          "set": false,
           "type": "string"
         },
         "width": {
@@ -2921,7 +2921,7 @@
         "name": {
           "add": false,
           "get": true,
-          "set": true,
+          "set": false,
           "type": "string"
         },
         "width": {
@@ -3767,6 +3767,33 @@
       "code": "unsupported_path",
       "followUp": "none: out of scope",
       "reason": "OfficeCLI's diagram renders Mermaid text into shapes or a picture; rendering is outside the unified API, and SmartArt is the smartart element"
+    },
+    {
+      "code": "unsupported_capability",
+      "context": "print-options-creation",
+      "element": "presentation",
+      "followUp": "Set all five properties together to create print settings",
+      "reason": "A presentation without a PrintOptionsAtom needs print.what, print.colorMode, print.hiddenSlides, print.scaleToFitPaper and print.frameSlides in one set. Existing settings accept individual changes.",
+      "subject": "operation",
+      "verb": "set"
+    },
+    {
+      "code": "unsupported_capability",
+      "context": "metadata-and-preferences",
+      "element": "presentation",
+      "followUp": "Use separate set operations in one transaction",
+      "reason": "OLE metadata and slide dimensions, print or slide show preferences have separate native owners and cannot be set in the same operation.",
+      "subject": "operation",
+      "verb": "set"
+    },
+    {
+      "code": "unsupported_capability",
+      "context": "media-frame-name",
+      "element": "picture",
+      "followUp": "Set the description with alt",
+      "reason": "Media frame names are replaced on import, including when selected as pictures.",
+      "subject": "operation",
+      "verb": "set"
     },
     {
       "subject": "operation",

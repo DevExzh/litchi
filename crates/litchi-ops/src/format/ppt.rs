@@ -112,6 +112,36 @@ pub(crate) fn capability_props(name: &str) -> Option<&'static [PropSpec]> {
 pub(crate) const WRITE_GAPS: &[GapSpec] = &[
     GapSpec {
         subject: Subject::OperationWire {
+            verb: "set",
+            element: "presentation",
+            context: "print-options-creation",
+        },
+        code: Code::UnsupportedCapability,
+        follow_up: "Set all five properties together to create print settings",
+        reason: "A presentation without a PrintOptionsAtom needs print.what, print.colorMode, print.hiddenSlides, print.scaleToFitPaper and print.frameSlides in one set. Existing settings accept individual changes.",
+    },
+    GapSpec {
+        subject: Subject::OperationWire {
+            verb: "set",
+            element: "presentation",
+            context: "metadata-and-preferences",
+        },
+        code: Code::UnsupportedCapability,
+        follow_up: "Use separate set operations in one transaction",
+        reason: "OLE metadata and slide dimensions, print or slide show preferences have separate native owners and cannot be set in the same operation.",
+    },
+    GapSpec {
+        subject: Subject::OperationWire {
+            verb: "set",
+            element: "picture",
+            context: "media-frame-name",
+        },
+        code: Code::UnsupportedCapability,
+        follow_up: "Set the description with alt",
+        reason: "Media frame names are replaced on import, including when selected as pictures.",
+    },
+    GapSpec {
+        subject: Subject::OperationWire {
             verb: "add",
             element: "ole",
             context: "object-storage",

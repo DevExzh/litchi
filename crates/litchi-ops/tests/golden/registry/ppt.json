@@ -518,6 +518,10 @@
         },
         "rotation": {
           "type": "number",
+          "constraint": {
+            "min": -360.0,
+            "max": 360.0
+          },
           "add": false,
           "set": true,
           "get": true
@@ -555,6 +559,10 @@
         "lineWidth": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 20116800
+          },
           "add": false,
           "set": true,
           "get": true
@@ -580,6 +588,10 @@
         "size": {
           "type": "font-size",
           "unit": "pt",
+          "constraint": {
+            "minEmu": 12700,
+            "maxEmu": 50800000
+          },
           "add": false,
           "set": true,
           "get": true
@@ -676,6 +688,10 @@
         },
         "miterLimit": {
           "type": "number",
+          "constraint": {
+            "min": 1.0,
+            "max": 32767.99998474121
+          },
           "add": false,
           "set": true,
           "get": true
@@ -706,6 +722,10 @@
         },
         "lineOpacity": {
           "type": "number",
+          "constraint": {
+            "min": 0.0,
+            "max": 100.0
+          },
           "add": false,
           "set": true,
           "get": true
@@ -925,6 +945,10 @@
         },
         "rotation": {
           "type": "number",
+          "constraint": {
+            "min": -360.0,
+            "max": 360.0
+          },
           "add": false,
           "set": true,
           "get": true
@@ -962,6 +986,10 @@
         "size": {
           "type": "font-size",
           "unit": "pt",
+          "constraint": {
+            "minEmu": 12700,
+            "maxEmu": 50800000
+          },
           "add": false,
           "set": true,
           "get": true
@@ -1013,6 +1041,10 @@
         "lineWidth": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 20116800
+          },
           "add": false,
           "set": true,
           "get": true
@@ -1227,6 +1259,10 @@
         },
         "rotation": {
           "type": "number",
+          "constraint": {
+            "min": -360.0,
+            "max": 360.0
+          },
           "add": false,
           "set": true,
           "get": true
@@ -1257,24 +1293,40 @@
         },
         "cropLeft": {
           "type": "number",
+          "constraint": {
+            "min": -100.0,
+            "max": 99.99847412109375
+          },
           "add": false,
           "set": true,
           "get": true
         },
         "cropTop": {
           "type": "number",
+          "constraint": {
+            "min": -100.0,
+            "max": 99.99847412109375
+          },
           "add": false,
           "set": true,
           "get": true
         },
         "cropRight": {
           "type": "number",
+          "constraint": {
+            "min": -100.0,
+            "max": 99.99847412109375
+          },
           "add": false,
           "set": true,
           "get": true
         },
         "cropBottom": {
           "type": "number",
+          "constraint": {
+            "min": -100.0,
+            "max": 99.99847412109375
+          },
           "add": false,
           "set": true,
           "get": true
@@ -1344,13 +1396,13 @@
         "name": {
           "type": "string",
           "add": false,
-          "set": true,
+          "set": false,
           "get": true
         },
         "alt": {
           "type": "string",
           "add": false,
-          "set": true,
+          "set": false,
           "get": true
         },
         "rows": {
@@ -1650,6 +1702,10 @@
         "padding": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 51206400
+          },
           "add": false,
           "set": true,
           "get": true
@@ -1657,6 +1713,10 @@
         "padding.left": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 51206400
+          },
           "add": false,
           "set": true,
           "get": true
@@ -1664,6 +1724,10 @@
         "padding.top": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 51206400
+          },
           "add": false,
           "set": true,
           "get": true
@@ -1671,6 +1735,10 @@
         "padding.right": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 51206400
+          },
           "add": false,
           "set": true,
           "get": true
@@ -1678,6 +1746,10 @@
         "padding.bottom": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 51206400
+          },
           "add": false,
           "set": true,
           "get": true
@@ -1735,6 +1807,10 @@
         "size": {
           "type": "font-size",
           "unit": "pt",
+          "constraint": {
+            "minEmu": 12700,
+            "maxEmu": 50800000
+          },
           "add": false,
           "set": true,
           "get": true
@@ -2026,6 +2102,10 @@
         },
         "rotation": {
           "type": "number",
+          "constraint": {
+            "min": -360.0,
+            "max": 360.0
+          },
           "add": false,
           "set": true,
           "get": true
@@ -2165,6 +2245,10 @@
         "lineWidth": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 20116800
+          },
           "add": false,
           "set": true,
           "get": true
@@ -2229,12 +2313,20 @@
         },
         "miterLimit": {
           "type": "number",
+          "constraint": {
+            "min": 1.0,
+            "max": 32767.99998474121
+          },
           "add": false,
           "set": true,
           "get": true
         },
         "rotation": {
           "type": "number",
+          "constraint": {
+            "min": -360.0,
+            "max": 360.0
+          },
           "add": false,
           "set": true,
           "get": true
@@ -2461,6 +2553,10 @@
         },
         "level": {
           "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 4
+          },
           "add": false,
           "set": true,
           "get": true
@@ -2474,6 +2570,10 @@
         "size": {
           "type": "font-size",
           "unit": "pt",
+          "constraint": {
+            "minEmu": 12700,
+            "maxEmu": 50800000
+          },
           "add": false,
           "set": true,
           "get": true
@@ -2601,6 +2701,10 @@
         "size": {
           "type": "font-size",
           "unit": "pt",
+          "constraint": {
+            "minEmu": 12700,
+            "maxEmu": 50800000
+          },
           "add": false,
           "set": true,
           "get": true
@@ -2856,7 +2960,7 @@
         "name": {
           "type": "string",
           "add": false,
-          "set": true,
+          "set": false,
           "get": true
         },
         "x": {
@@ -2935,7 +3039,7 @@
         "name": {
           "type": "string",
           "add": false,
-          "set": true,
+          "set": false,
           "get": true
         },
         "x": {
@@ -3014,7 +3118,7 @@
         "name": {
           "type": "string",
           "add": false,
-          "set": true,
+          "set": false,
           "get": true
         },
         "x": {
@@ -3821,6 +3925,33 @@
       "code": "unsupported_path",
       "followUp": "none: out of scope",
       "reason": "OfficeCLI's diagram renders Mermaid text into shapes or a picture; rendering is outside the unified API, and SmartArt is the smartart element"
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
+      "element": "presentation",
+      "context": "print-options-creation",
+      "code": "unsupported_capability",
+      "followUp": "Set all five properties together to create print settings",
+      "reason": "A presentation without a PrintOptionsAtom needs print.what, print.colorMode, print.hiddenSlides, print.scaleToFitPaper and print.frameSlides in one set. Existing settings accept individual changes."
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
+      "element": "presentation",
+      "context": "metadata-and-preferences",
+      "code": "unsupported_capability",
+      "followUp": "Use separate set operations in one transaction",
+      "reason": "OLE metadata and slide dimensions, print or slide show preferences have separate native owners and cannot be set in the same operation."
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
+      "element": "picture",
+      "context": "media-frame-name",
+      "code": "unsupported_capability",
+      "followUp": "Set the description with alt",
+      "reason": "Media frame names are replaced on import, including when selected as pictures."
     },
     {
       "subject": "operation",

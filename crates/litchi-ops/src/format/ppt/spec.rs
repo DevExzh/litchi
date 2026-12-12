@@ -777,6 +777,10 @@ const fn paragraph_entries() -> [crate::registry::Entry<()>; PARAGRAPH_FORMAT.le
     while i < entries.len() {
         entries[i] = crate::registry::Entry::read(PARAGRAPH_FORMAT[i]);
         entries[i].access = crate::registry::Access::Set(());
+        if same_name(PARAGRAPH_FORMAT[i].name, "level") {
+            entries[i].constraint = crate::registry::Constraint::Int { min: 0, max: 4 };
+        }
+
         i += 1;
     }
     entries
@@ -1424,6 +1428,53 @@ const fn drawing_key(name: &str) -> bool {
     false
 }
 
+const fn drawing_constraint(name: &str) -> crate::registry::Constraint {
+    use crate::registry::Constraint;
+    use crate::value::Length;
+    if same_name(name, "rotation") {
+        Constraint::Number {
+            min: -360.0,
+            max: 360.0,
+        }
+    } else if same_name(name, "lineOpacity") {
+        Constraint::Number {
+            min: 0.0,
+            max: 100.0,
+        }
+    } else if same_name(name, "miterLimit") {
+        Constraint::Number {
+            min: 1.0,
+            max: i32::MAX as f64 / 65536.0,
+        }
+    } else if same_name(name, "cropLeft")
+        || same_name(name, "cropRight")
+        || same_name(name, "cropTop")
+        || same_name(name, "cropBottom")
+    {
+        Constraint::Number {
+            min: -100.0,
+            max: 65535.0 * 100.0 / 65536.0,
+        }
+    } else if same_name(name, "lineWidth") {
+        Constraint::Length {
+            min: Length::from_emu(0),
+            max: Length::from_emu(20_116_800),
+        }
+    } else if same_name(name, "padding")
+        || same_name(name, "padding.left")
+        || same_name(name, "padding.right")
+        || same_name(name, "padding.top")
+        || same_name(name, "padding.bottom")
+    {
+        Constraint::Length {
+            min: Length::from_emu(0),
+            max: Length::from_emu(51_206_400),
+        }
+    } else {
+        Constraint::None
+    }
+}
+
 const fn shape_write_entries<const N: usize>(
     readable: &[PropSpec],
     kind: Kind,
@@ -1442,8 +1493,10 @@ const fn shape_write_entries<const N: usize>(
     let mut index = 0;
     while index < readable.len() {
         entries[index] = Entry::read(readable[index]);
-        let setter = if matches!(kind, Kind::Placeholder) && same_name(readable[index].name, "name")
-        {
+        let label_read_only = (matches!(kind, Kind::Placeholder | Kind::Table | Kind::Media)
+            && same_name(readable[index].name, "name"))
+            || (matches!(kind, Kind::Table) && same_name(readable[index].name, "alt"));
+        let setter = if label_read_only {
             None
         } else if drawing_key(readable[index].name)
             || matches!(kind, Kind::Connector) && same_name(readable[index].name, "color")
@@ -1470,6 +1523,7 @@ const fn shape_write_entries<const N: usize>(
         };
         if let Some(setter) = setter {
             entries[index].access = WriteAccess::Set(setter);
+            entries[index].constraint = drawing_constraint(readable[index].name);
             if matches!(setter, ShapeSetter::Width | ShapeSetter::Height) {
                 entries[index].constraint = Constraint::Length {
                     min: crate::value::Length::from_emu(0),
@@ -1693,6 +1747,7 @@ const fn cell_entries() -> [crate::registry::Entry<ShapeSetter>; CELL_WRITE_COUN
             && !same_name(CELL_PROPS[index].name, "rowspan")
         {
             entries[index].access = crate::registry::Access::Set(ShapeSetter::Drawing);
+            entries[index].constraint = drawing_constraint(CELL_PROPS[index].name);
         }
         index += 1;
     }
@@ -1848,7 +1903,14 @@ const fn run_write_entries() -> [crate::registry::Entry<RunSetter>; RUN_WRITE_CO
             Some(setter) => Entry {
                 spec,
                 access: WriteAccess::Set(setter),
-                constraint: Constraint::None,
+                constraint: if matches!(setter, RunSetter::Size) {
+                    Constraint::Length {
+                        min: crate::value::Length::from_points(1),
+                        max: crate::value::Length::from_points(4000),
+                    }
+                } else {
+                    Constraint::None
+                },
                 clear: false,
             },
             None => Entry::read(spec),

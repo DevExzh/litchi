@@ -92,6 +92,12 @@ impl Transaction {
                 Name(_) if matches!(shape, ShapeEnum::Placeholder(_)) => {
                     return Err(unsupported("placeholder names are lost on import"));
                 },
+                Name(_) if shape.as_media_frame().is_some() => {
+                    return Err(unsupported("media names are replaced on import"));
+                },
+                Name(_) | Description(_) if matches!(shape, ShapeEnum::Table(_)) => {
+                    return Err(unsupported("table labels are lost on import"));
+                },
                 Name(_) | Description(_) => cell.is_none(),
                 Preset(_) => cell.is_none() && matches!(shape, ShapeEnum::AutoShape(_)),
                 LockAspect(_) => matches!(shape, ShapeEnum::Group(_)),
