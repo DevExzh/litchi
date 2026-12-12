@@ -235,9 +235,12 @@ impl<'a> Reader<'a, '_, '_> {
         parent.consume();
         for n in parent.children() {
             let mut props = base.clone();
-            if let Some((_, revision)) = self.active_changes.last() {
-                props.revision = Some(revision.clone());
-            }
+            // A nested span inherits styling, but its revision may have
+            // ended since entry into the span.
+            props.revision = self
+                .active_changes
+                .last()
+                .map(|(_, revision)| revision.clone());
             if n.is_text() {
                 let s = n.text().unwrap_or("");
                 line.ordinary(s, &props, &mut self.budget)?;

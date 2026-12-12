@@ -631,3 +631,62 @@ fn dormant_even_rtf_headers_are_reported_before_binary_publication() {
     let readback = xml(&output.output, "/word/header1.xml");
     assert!(readback.contains("OnlyOdd") && !readback.contains("OnlyEven"));
 }
+
+fn tracked_odt(kind: &str, content: &str) -> Vec<u8> {
+    let (deleted, body) = if kind == "deletion" {
+        (
+            format!("<t:p>{content}</t:p>"),
+            r#"<t:change t:change-id="a"/>"#.to_owned(),
+        )
+    } else {
+        (
+            String::new(),
+            format!(r#"<t:change-start t:change-id="a"/>{content}<t:change-end t:change-id="a"/>"#),
+        )
+    };
+    odt(
+        "",
+        &format!(
+            r#"<t:tracked-changes><t:changed-region xml:id="a"><t:{kind}><o:change-info><dc:creator>Lee</dc:creator></o:change-info>{deleted}</t:{kind}></t:changed-region></t:tracked-changes><t:p>Prefix{body}Suffix</t:p>"#
+        ),
+    )
+}
+
+fn decide(input: &[u8], accept: bool) -> String {
+    let output = convert(input, F::Docx, &Options::new()).unwrap();
+    let package = Package::from_bytes(&output.output).unwrap();
+    let mut changes = package.edit_tracked_revisions();
+    if accept {
+        changes.accept_all().unwrap();
+    } else {
+        changes.reject_all().unwrap();
+    }
+    let committed = changes.commit().unwrap();
+    let xml = committed
+        .package()
+        .part_xml("/word/document.xml")
+        .unwrap()
+        .unwrap();
+    String::from_utf8(xml.as_ref().clone()).unwrap()
+}
+
+#[test]
+fn ending_an_insertion_inside_a_span_releases_following_text_and_fields() {
+    for after in ["KEEP", "<t:page-number>1</t:page-number>KEEP"] {
+        let input = odt(
+            "",
+            &format!(
+                r#"<t:tracked-changes><t:changed-region xml:id="a"><t:insertion><o:change-info><dc:creator>Lee</dc:creator></o:change-info></t:insertion></t:changed-region></t:tracked-changes><t:p>Prefix<t:change-start t:change-id="a"/>Add<t:span>More<t:change-end t:change-id="a"/>{after}</t:span>Suffix</t:p>"#
+            ),
+        );
+        for accept in [true, false] {
+            let result = decide(&input, accept);
+            assert!(
+                result.contains("KEEP") && result.contains("Prefix") && result.contains("Suffix"),
+                "{result}"
+            );
+            assert_eq!(result.contains("More"), accept);
+            assert_eq!(result.contains("PAGE"), after.starts_with('<'));
+        }
+    }
+}
