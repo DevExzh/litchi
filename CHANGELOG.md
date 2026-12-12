@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- Binary PowerPoint edits now support shape fills and outlines, picture cropping, text and table cell formatting, row values, hyperlinks, speaker notes, slide timing, metadata and print settings. Placeholder names are read-only because LibreOffice drops them on import. Alternative text remains editable.
+- Binary PowerPoint edits now support shape fills, outlines and rotation, picture cropping, brightness and contrast, text and table cell formatting, row values, hyperlinks, speaker notes, slide timing, metadata and print settings. Reapplying a displayed value preserves the original file bytes. LibreOffice discards custom placeholder, table and media names and table descriptions on import, so these fields are read-only. Placeholder and media descriptions remain editable.
 - Generated-input fuzz targets exercise OPC packages, compound workbooks, OpenDocument spreadsheet grids, and RTF groups from open through publication.
 - Added fuzz coverage for Office editing and conversion, encrypted packages, spreadsheet formulas, OpenDocument round trips, iWork framing, and embedded equations.
 - Raw-input fuzz targets read arbitrary bytes as encrypted OOXML packages, VBA projects, OpenDocument spreadsheets and presentations, IWA snappy streams, DrawingML themes, OLE equation objects and facade documents under tight limits. Signature-checked parse targets start from small seed documents.
