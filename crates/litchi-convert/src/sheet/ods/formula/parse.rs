@@ -79,10 +79,12 @@ fn node(n: od::Node<'_>, base_sheet: Option<&str>) -> Translated<Expr> {
             if matches!(upper.as_str(), "TRUE" | "FALSE") && n.child_count() == 0 {
                 return Ok(Expr::Bool(upper == "TRUE"));
             }
-            let mut args = n
-                .children()
-                .map(|n| node(n, base_sheet))
-                .collect::<Translated<Vec<_>>>()?;
+            // These vectors live as long as the workbook. Reserve the known
+            // arity so unary calls do not retain spare expression slots.
+            let mut args = Vec::with_capacity(n.child_count());
+            for child in n.children() {
+                args.push(node(child, base_sheet)?);
+            }
             if matches!(upper.as_str(), "CEILING" | "FLOOR") {
                 return rounding(&upper, args);
             }

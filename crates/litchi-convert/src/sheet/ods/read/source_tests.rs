@@ -1836,3 +1836,19 @@ fn mixed_visibility_outlines_do_not_emit_an_excel_hide_marker() {
     assert!(!rows.get(&2).is_some_and(|r| r.collapsed));
     assert!(report.findings_in(Category::Dimensions).next().is_some());
 }
+
+#[test]
+fn unary_formula_arguments_do_not_retain_spare_expression_slots() {
+    let (book, _) = workbook(
+        r#"<table:table table:name="S"><table:table-row><table:table-cell table:formula="of:=EXP(EXP([.A2]))+EXP([.B2])" office:value-type="float" office:value="4"/></table:table-row></table:table>"#,
+    );
+    let expr = &book.sheets[0].cells[0].formula.as_ref().unwrap().expr;
+    let mut calls = 0;
+    expr.walk(&mut |node| {
+        if let Expr::Call(_, args) = node {
+            assert_eq!(args.capacity(), 1);
+            calls += 1;
+        }
+    });
+    assert_eq!(calls, 3);
+}
