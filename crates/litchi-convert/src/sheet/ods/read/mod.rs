@@ -502,14 +502,16 @@ pub(in crate::sheet) fn read_for_target(
         d.finish("styles.xml", FORMAT, Some(&formats.styles), rec)?;
     }
     let mut rendering = crate::shared::odf::verified::Rendering::new(FORMAT, target);
-    rendering.grid(
-        book.sheets.iter().any(|s| !s.cells.is_empty()),
-        has_formulas,
-        book.sheets.iter().any(|s| !s.merges.is_empty()),
-    );
-    rendering.part("content.xml", &doc);
-    if let Some(d) = &common {
-        rendering.part("styles.xml", d);
+    if !rendering.fixed_sheets(&doc, common.as_ref()) {
+        rendering.grid(
+            book.sheets.iter().any(|s| !s.cells.is_empty()),
+            has_formulas,
+            book.sheets.iter().any(|s| !s.merges.is_empty()),
+        );
+        rendering.part("content.xml", &doc);
+        if let Some(d) = &common {
+            rendering.part("styles.xml", d);
+        }
     }
     crate::shared::odf::read::auxiliary(&pkg, FORMAT, target, rec, &mut rendering, |d, r| {
         views::read(d, &mut book, target, r)

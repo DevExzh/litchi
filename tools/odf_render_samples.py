@@ -33,14 +33,16 @@ def document(root, content):
             f'</office:document-{root}>')
 
 
-def package(path: Path, body, styles="", media=None):
+def package(path: Path, body, styles="", media=None, *, master=None):
     kind = "spreadsheet" if path.suffix == ".ods" else "presentation"
     mime = "application/vnd.oasis.opendocument." + kind
+    if master is None:
+        master = MASTER if kind == "presentation" else ""
     parts = {
         "content.xml": document("content", f'<office:automatic-styles>{styles}'
                                 f'</office:automatic-styles><office:body><office:{kind}>'
                                 f'{body}</office:{kind}></office:body>'),
-        "styles.xml": document("styles", "<office:styles/>" + (MASTER if kind == "presentation" else "")),
+        "styles.xml": document("styles", "<office:styles/>" + master),
     }
     types = {"/": mime, "content.xml": "text/xml", "styles.xml": "text/xml"}
     if media:

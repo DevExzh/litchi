@@ -396,7 +396,9 @@ def compare(cli, files, office, work, group, required=None):
             counts["matched"] += 1
     print(json.dumps({"group": group, **counts}, sort_keys=True), flush=True)
     assert not counts["different"], counts
-    if required is not None:
+    if group == "outside":
+        assert counts["loss"] == counts["requests"] > 0, counts
+    elif required is not None:
         assert counts["matched"] == counts["requests"] > 0, counts
     if group == "regressions":
         # A malformed-input error must not count as a loss-policy refusal.
@@ -406,9 +408,9 @@ def compare(cli, files, office, work, group, required=None):
 
 def controls(cli, office, work):
     if __package__:
-        from . import odf_render_samples as samples
+        from . import odf_render_samples as samples, odf_render_profiles as profiles
     else:
-        import odf_render_samples as samples
+        import odf_render_samples as samples, odf_render_profiles as profiles
 
     pairs = [(left, [right]) for left, right in samples.controls(work)]
     assert len(pairs) == 18
@@ -419,7 +421,10 @@ def controls(cli, office, work):
     print(json.dumps({"group": "controls", "distinguished": len(pairs), "raster_changes": changed}))
     # Guard against a policy that just refuses all inputs.
     required = dict(samples.accepted(work))
+    required.update(profiles.accepted(work))
     compare(cli, list(required), office, work, "positive", required)
+    outside = dict(profiles.refused(work))
+    compare(cli, list(outside), office, work, "outside", outside)
     compare(cli, list(samples.regression_inputs(work)), office, work, "regressions")
 
 

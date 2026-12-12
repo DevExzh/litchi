@@ -2087,3 +2087,53 @@ fn calc_fixed_print_layout_preserves_physical_dimensions() {
             .any(|f| matches!(f.reason, Reason::UnmappedOdf { .. }))
     );
 }
+
+#[test]
+fn strict_fixed_grid_checks_styles_direct_references_and_covered_cells() {
+    use crate::shared::odf::package::{StylesXml, sample_with_styles};
+    let styles = StylesXml {
+        automatic_styles:r#"<style:page-layout style:name="Paper"><style:page-layout-properties fo:page-width="8.5in" fo:page-height="11in" fo:margin="2cm"/></style:page-layout>"#.into(),
+        master_styles:r#"<style:master-page style:name="Default" style:page-layout-name="Paper"/>"#.into(),
+        ..Default::default()
+    };
+    let auto = r##"<style:style style:name="T" style:family="table" style:master-page-name="Default"/>
+        <style:style style:name="W" style:family="table-column"><style:table-column-properties style:column-width="3cm"/></style:style>
+        <style:style style:name="H" style:family="table-row"><style:table-row-properties style:row-height="18pt"/></style:style>
+        <style:style style:name="X" style:family="table-cell"><style:table-cell-properties style:vertical-align="bottom"/><style:paragraph-properties fo:text-align="end"/><style:text-properties fo:font-family="Liberation Sans" fo:font-size="10pt" fo:font-weight="bold" fo:color="#324655"/></style:style>"##;
+    let table = r#"<table:table table:name="Budget" table:style-name="T">
+        <table:table-column table:style-name="W" table:number-columns-repeated="4"/>
+        <table:table-row table:style-name="H">
+        <table:table-cell table:style-name="X" table:number-columns-spanned="2" office:value-type="string"><text:p>Total</text:p></table:table-cell><table:covered-table-cell/>
+        <table:table-cell table:style-name="X" office:value-type="float" office:value="25"/>
+        <table:table-cell table:style-name="X" office:value-type="float" office:value="50" table:formula="of:=[.C1]+[.C1]"/>
+        </table:table-row></table:table>"#;
+    let strict = Options::new().on_loss(crate::OnLoss::Fail);
+    for (a, b, ok) in [
+        ("Budget", "Budget", true),
+        ("[.C1]+[.C1]", "INDIRECT(&quot;C1&quot;)", false),
+        ("[.C1]+[.C1]", "[.B1]+[.C1]", false),
+        (
+            "covered-table-cell/",
+            "covered-table-cell table:style-name=\"X\"/",
+            false,
+        ),
+        ("table:style-name=\"W\"", "", false),
+        (
+            "table:style-name=\"H\"",
+            "table:style-name=\"H\" table:visibility=\"filter\"",
+            false,
+        ),
+    ] {
+        let input = sample_with_styles(Kind::Spreadsheet, auto, &table.replace(a, b), &styles);
+        let result = convert(&input, FileFormat::Xlsx, &strict);
+        if ok {
+            result.unwrap();
+        } else {
+            assert!(
+                matches!(result, Err(Error::LossRefused { .. })),
+                "{b}: {:?}",
+                result.err()
+            );
+        }
+    }
+}

@@ -46,6 +46,24 @@ impl Rendering {
         }
     }
 
+    /// Check content and page definitions together before falling back
+    /// to the empty-grid rules. Settings and metadata are checked separately.
+    #[cfg(feature = "ods")]
+    pub(crate) fn fixed_sheets(
+        &mut self,
+        doc: &Document<'_>,
+        common: Option<&Document<'_>>,
+    ) -> bool {
+        if self.target == FileFormat::Xlsx
+            && let Some(pages) = common.and_then(|c| calc::verified(doc, c, self.target))
+        {
+            self.pages = pages;
+            self.rows = 1;
+            return true;
+        }
+        false
+    }
+
     /// Accumulate the materialized features before checking layout. A
     /// visible row can be rejected as a unit without a second pass over
     /// the cells, including ones inside a large repeated run.
@@ -353,4 +371,41 @@ fn bind(slot: &mut Option<String>, name: Option<&str>) -> bool {
 /// Reusing a label can cause a target reader to generate a different name.
 fn unique(names: &mut BTreeSet<String>, name: Option<&str>) -> bool {
     names.len() < 32 && name.is_some_and(|s| simple_name(s) && names.insert(s.to_owned()))
+}
+
+#[cfg(feature = "ods")]
+mod calc;
+
+/// Closed attribute sets for the profiles below. Required values are checked
+/// by each owner. Whitespace between elements has no effect on the layout.
+fn fields(n: Node<'_, '_>, allowed: &[(&str, &str)]) -> bool {
+    n.attributes().all(|a| {
+        a.namespace()
+            .is_some_and(|ns| allowed.contains(&(ns, a.name())))
+    }) && n
+        .children()
+        .filter(Node::is_text)
+        .all(|t| t.text().unwrap_or_default().trim().is_empty())
+}
+
+fn leaf(n: Node<'_, '_>, allowed: &[(&str, &str)]) -> bool {
+    fields(n, allowed) && !n.children().any(|c| c.is_element())
+}
+
+fn hex_color(v: &str) -> bool {
+    v.len() == 7 && v.starts_with('#') && v.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)
+}
+
+fn positive_points(value: &str, range: std::ops::RangeInclusive<u16>) -> Option<u16> {
+    let points = value.strip_suffix("pt")?.parse().ok()?;
+    range.contains(&points).then_some(points)
+}
+
+fn plain(s: &str, max: usize) -> bool {
+    !s.is_empty()
+        && s.len() <= max
+        && s.trim() == s
+        && !s.contains("  ")
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b" .,-".contains(&b))
 }
