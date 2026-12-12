@@ -96,6 +96,27 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "office_zip_framing"
+path = "fuzz_targets/office_zip_framing.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "office_cfb_tables"
+path = "fuzz_targets/office_cfb_tables.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "markup_limits"
+path = "fuzz_targets/markup_limits.rs"
+test = false
+doc = false
+bench = false
+
 [dependencies]
 litchi-biff = { path = "../../litchi-biff" }
 litchi-core = { path = "../../litchi-core" }
