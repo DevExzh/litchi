@@ -573,6 +573,8 @@ enum PropKind<'a> {
         timing: Option<litchi_ppt::ParsedSlideTiming>,
         background: Option<String>,
         transition: Option<&'static str>,
+        speed: Option<&'static str>,
+        notes: Option<Arc<str>>,
     },
     Shape {
         kind: Kind,
@@ -604,16 +606,20 @@ impl<'a> Props<'a> {
                     .reader()?
                     .slide_at(slide.position)?
                     .ok_or_else(|| missing_slide(slide.position))?;
+                let effect = selected.transition()?.filter(|t| t.has_effect());
                 PropKind::Slide {
                     number: selected.slide_number(),
                     slide_id: selected.slide_id(),
                     persist_id: selected.persist_id(),
                     timing: selected.timing(),
                     background: visual::background(&selected)?,
-                    transition: selected
-                        .transition()?
-                        .filter(|t| t.has_effect())
-                        .map(|t| transition(t.transition_type)),
+                    transition: effect.as_ref().map(|t| transition(t.transition_type)),
+                    speed: effect.map(|t| match t.speed {
+                        litchi_ppt::TransitionSpeed::Slow => "slow",
+                        litchi_ppt::TransitionSpeed::Medium => "medium",
+                        litchi_ppt::TransitionSpeed::Fast => "fast",
+                    }),
+                    notes: super::nav::slide_notes(node.file, slide.position)?,
                 }
             },
             Item::Shape(item) => {
@@ -702,10 +708,16 @@ impl<'a> Props<'a> {
                 timing,
                 background,
                 transition,
+                speed,
+                notes,
             } => match Kind::Slide.spec().props.get(index)?.name {
                 "background" => background
                     .as_deref()
                     .map(|s| Value::Text(Cow::Owned(s.to_owned()))),
+                "transitionSpeed" => speed.map(Value::Token),
+                "notes" => notes
+                    .as_ref()
+                    .map(|s| Value::Text(Cow::Owned(s.to_string()))),
                 "transition" => transition.map(|s| Value::Text(Cow::Borrowed(s))),
                 "slideNumber" => Some(Value::Int(i64::try_from(*number).unwrap_or(i64::MAX))),
                 "slideId" => Some(Value::Int(i64::from(*slide_id))),

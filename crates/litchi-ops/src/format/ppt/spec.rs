@@ -352,6 +352,7 @@ pub(super) const PRESENTATION_TABLE: crate::registry::Table<DimensionSetter, 29,
     );
 const PRESENTATION_PROPS: &[PropSpec] = &PRESENTATION_TABLE.readable();
 
+static SPEED: Tokens = Tokens::new("transition speed", &["slow", "medium", "fast"], &[]);
 const SLIDE_PROPS: &[PropSpec] = &[
     PropSpec::new("slideNumber", ValueType::Int),
     raw("slideId", ValueType::Int),
@@ -361,6 +362,8 @@ const SLIDE_PROPS: &[PropSpec] = &[
     PropSpec::new("transition", ValueType::Text),
     PropSpec::new("advanceTime", ValueType::Int),
     PropSpec::new("advanceClick", ValueType::Bool),
+    PropSpec::new("transitionSpeed", ValueType::Token(&SPEED)),
+    PropSpec::new("notes", ValueType::Text),
 ];
 
 const SHAPE_PROPS: &[PropSpec] = &[
@@ -1373,6 +1376,8 @@ pub(super) enum ShapeSetter {
 /// Setter key for the fixed-width slide visibility owner.
 #[derive(Clone, Copy)]
 pub(super) enum SlideSetter {
+    Speed,
+    Notes,
     Hidden,
     AdvanceTime,
     AdvanceClick,
@@ -1612,6 +1617,10 @@ const fn slide_write_entries() -> [crate::registry::Entry<SlideSetter>; SLIDE_WR
                 min: 0,
                 max: litchi_ppt::slide_order::MAX_SLIDE_ADVANCE_MS as i64,
             };
+        } else if same_name(SLIDE_PROPS[index].name, "transitionSpeed") {
+            entries[index].access = WriteAccess::Set(SlideSetter::Speed);
+        } else if same_name(SLIDE_PROPS[index].name, "notes") {
+            entries[index].access = WriteAccess::Set(SlideSetter::Notes);
         } else if same_name(SLIDE_PROPS[index].name, "transition") {
             entries[index].access = WriteAccess::Set(SlideSetter::Transition);
         }

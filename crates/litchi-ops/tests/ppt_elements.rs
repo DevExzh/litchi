@@ -1190,3 +1190,42 @@ fn picture_crop_round_trips_and_rejects_empty_and_overlapping_edges() {
         f.to_bytes().unwrap()
     );
 }
+
+#[test]
+fn slide_properties_update_existing_notes_and_effect_speed() {
+    use litchi_ops::props::wire_entries;
+    let mut writer = litchi_ppt::writer::Builder::new();
+    let slide = writer.add_slide().unwrap();
+    writer
+        .set_slide_timing(slide, litchi_ppt::writer::SlideTiming::default())
+        .unwrap();
+    writer.set_slide_notes(slide, "Before").unwrap();
+    let mut output = std::io::Cursor::new(Vec::new());
+    litchi_ppt::raw::encode(&mut writer, &mut output).unwrap();
+    each_owner(&output.into_inner(), |source| {
+        let fields = ["notes=New notes", "transition=wipe", "transitionSpeed=fast"];
+        let f = reopen(&source.set("/slide[1]", wire_entries(&fields[..])).unwrap());
+        assert_eq!(text(&f, "/slide[1]/notes"), "New notes");
+        assert_eq!(prop(&f, "/slide[1]", "notes").as_deref(), Some("New notes"));
+        assert_eq!(
+            prop(&f, "/slide[1]", "transitionSpeed").as_deref(),
+            Some("fast")
+        );
+        assert_eq!(
+            f.set("/slide[1]", wire_entries(&fields[..]))
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            f.to_bytes().unwrap()
+        );
+        assert!(
+            source
+                .set(
+                    "/slide[1]",
+                    wire_entries(&["notes=Discard", "transitionSpeed=fast", "transition=none"][..])
+                )
+                .is_err()
+        );
+        assert_eq!(text(&source, "/slide[1]/notes"), "Before");
+    });
+}

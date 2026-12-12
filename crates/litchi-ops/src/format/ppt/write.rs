@@ -114,8 +114,10 @@ impl ShapeValues {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 struct SlideValues {
+    speed: Option<litchi_ppt::TransitionSpeed>,
+    notes: Option<String>,
     hidden: Option<bool>,
     advance_click: Option<bool>,
     advance_time: Option<Option<u32>>,
@@ -1062,7 +1064,11 @@ fn build_plans(
             return Ok(Vec::new());
         }
         let values = admit_slide_props(props, limits)?;
-        let per_target = size_of::<SlideValues>() + 2 * size_of::<usize>();
+        let per_target = values
+            .notes
+            .as_ref()
+            .map_or(0, String::len)
+            .saturating_add(size_of::<SlideValues>() + 2 * size_of::<usize>());
         let staged = nodes
             .len()
             .checked_mul(per_target)
@@ -1084,6 +1090,7 @@ fn build_plans(
             if values.advance_click.is_some()
                 || values.advance_time.is_some()
                 || values.effect.is_some()
+                || values.speed.is_some()
             {
                 let slide = node
                     .file()
@@ -1102,21 +1109,40 @@ fn build_plans(
                             .map_err(|_| invalid_geometry("invalid slide advance delay"))?,
                     );
                 }
-                if let Some((kind, default_dir)) = values.effect {
+                if values.effect.is_some() || values.speed.is_some() {
                     let current = slide.transition()?.ok_or_else(|| {
                         unsupported_target("the slide has no editable transition record")
                     })?;
+                    let (kind, default_dir) = values
+                        .effect
+                        .unwrap_or((current.transition_type, current.direction));
+                    if values.speed.is_some() && kind == litchi_ppt::TransitionType::None {
+                        return Err(unsupported_target(
+                            "transition speed requires a slide effect",
+                        ));
+                    }
                     let dir = if current.transition_type == kind {
                         current.direction
                     } else {
                         default_dir
                     };
                     visual = Some(
-                        SlideTransitionVisual::new(kind, dir, current.speed).map_err(|_| {
+                        SlideTransitionVisual::new(
+                            kind,
+                            dir,
+                            values.speed.unwrap_or(current.speed),
+                        )
+                        .map_err(|_| {
                             unsupported_target("this transition has no exact binary representation")
                         })?,
                     );
                 }
+            }
+            if let Some(text) = &values.notes {
+                plans.push(Plan::Notes(NotesPlan {
+                    position,
+                    text: text.clone(),
+                }));
             }
             plans.push(Plan::Slide(SlidePlan {
                 position,
@@ -1410,7 +1436,7 @@ fn admit_shape_props_from_table<const N: usize, const A: usize>(
     Ok(values)
 }
 
-fn admit_slide_props(props: &Props<'_>, _limits: &SemanticLimits) -> Result<SlideValues> {
+fn admit_slide_props(props: &Props<'_>, limits: &SemanticLimits) -> Result<SlideValues> {
     let mut values = SlideValues::default();
     let mut seen_properties = 0_u128;
     for (key, value) in props.iter() {
@@ -1453,6 +1479,28 @@ fn admit_slide_props(props: &Props<'_>, _limits: &SemanticLimits) -> Result<Slid
                         None => None,
                         _ => unreachable!("delay type"),
                     });
+                    Ok(())
+                },
+                SlideSetter::Speed => {
+                    use litchi_ppt::TransitionSpeed;
+                    values.speed = Some(match value {
+                        Some(Scalar::Token("slow")) => TransitionSpeed::Slow,
+                        Some(Scalar::Token("medium")) => TransitionSpeed::Medium,
+                        Some(Scalar::Token("fast")) => TransitionSpeed::Fast,
+                        _ => return Err(invalid_geometry("unknown slide transition speed")),
+                    });
+                    Ok(())
+                },
+                SlideSetter::Notes => {
+                    let Some(Scalar::Text(text)) = value else {
+                        return Err(invalid_geometry("expected speaker notes text"));
+                    };
+                    bound(
+                        LimitKind::StagedBytes,
+                        text.len(),
+                        limits.max_staged_bytes(),
+                    )?;
+                    values.notes = Some(text.to_owned());
                     Ok(())
                 },
                 SlideSetter::Transition => {
