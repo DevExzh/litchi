@@ -18,10 +18,7 @@ pub(super) fn irrelevant_element(n: Raw<'_, '_>) -> bool {
         (OFFICENS, "scripts") => !n.children().any(|v| v.is_element()),
         (TEXTNS, "soft-page-break") => true,
         // The row itself carries the repeating header flag.
-        (
-            TABLENS,
-            "table-header-rows" | "table-rows" | "table-columns" | "table-header-columns",
-        ) => true,
+        (TABLENS, "table-header-rows" | "table-rows" | "table-columns") => true,
         _ => false,
     }
 }
@@ -379,30 +376,7 @@ pub(super) fn auxiliary(root: Element<'_>, m: &mut Metadata, rec: &mut Recorder<
                 ) => {
                     n.consume().attribute((CONFIGNS, "name"));
                 },
-                (CONFIGNS, "config-item")
-                    if matches!(
-                        n.raw.attribute((CONFIGNS, "name")),
-                        Some(
-                            "ViewId"
-                                | "VisibleRight"
-                                | "VisibleBottom"
-                                | "ZoomFactor"
-                                | "ZoomType"
-                                | "ViewLayoutBookMode"
-                                | "ViewLayoutColumns"
-                                | "ViewAreaTop"
-                                | "ViewAreaLeft"
-                                | "ViewAreaWidth"
-                                | "ViewAreaHeight"
-                                | "VisibleTop"
-                                | "VisibleLeft"
-                                | "VisibleWidth"
-                                | "VisibleHeight"
-                                | "CursorPositionX"
-                                | "CursorPositionY"
-                        )
-                    ) =>
-                {
+                (CONFIGNS, "config-item") if view_setting(n.raw, settings.raw) => {
                     n.consume().attribute((CONFIGNS, "name"));
                     n.attribute((CONFIGNS, "type"));
                     n.text();
@@ -412,4 +386,58 @@ pub(super) fn auxiliary(root: Element<'_>, m: &mut Metadata, rec: &mut Recorder<
         }
     }
     Ok(())
+}
+
+fn view_setting<'a>(n: Raw<'a, 'a>, settings: Raw<'a, 'a>) -> bool {
+    let Some(mut group) = n.parent_element() else {
+        return false;
+    };
+    if key(group) == (CONFIGNS, "config-item-map-entry") {
+        let Some(views) = group.parent_element() else {
+            return false;
+        };
+        if key(views) != (CONFIGNS, "config-item-map-indexed")
+            || views.attribute((CONFIGNS, "name")) != Some("Views")
+        {
+            return false;
+        }
+        let Some(set) = views.parent_element() else {
+            return false;
+        };
+        group = set;
+    }
+    if group.parent_element() != Some(settings)
+        || key(group) != (CONFIGNS, "config-item-set")
+        || group.attribute((CONFIGNS, "name")) != Some("ooo:view-settings")
+    {
+        return false;
+    }
+    let Some(value) = n.text().map(str::trim) else {
+        return false;
+    };
+    match (
+        n.attribute((CONFIGNS, "name")),
+        n.attribute((CONFIGNS, "type")),
+    ) {
+        (Some("ViewId"), Some("string")) => !value.is_empty(),
+        (Some("ZoomType" | "ZoomFactor" | "ViewLayoutColumns"), Some("short")) => {
+            value.parse::<i16>().is_ok()
+        },
+        (Some("ViewLayoutBookMode"), Some("boolean")) => {
+            matches!(value, "true" | "false" | "0" | "1")
+        },
+        (
+            Some(
+                "ViewAreaTop" | "ViewAreaLeft" | "ViewAreaWidth" | "ViewAreaHeight" | "VisibleTop"
+                | "VisibleLeft" | "VisibleWidth" | "VisibleHeight" | "VisibleBottom"
+                | "VisibleRight" | "CursorPositionX" | "CursorPositionY",
+            ),
+            Some(ty),
+        ) => match ty {
+            "int" => value.parse::<i32>().is_ok(),
+            "long" => value.parse::<i64>().is_ok(),
+            _ => false,
+        },
+        _ => false,
+    }
 }

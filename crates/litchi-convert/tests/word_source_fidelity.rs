@@ -568,3 +568,36 @@ fn related_style_properties_are_order_independent_and_loss_aware() {
     assert_eq!(xml(&a, "/word/document.xml"), xml(&b, "/word/document.xml"));
     loss(&a, F::Docx, Category::ParagraphFormatting);
 }
+
+#[test]
+fn header_columns_are_not_just_column_containers() {
+    let input = odt(
+        "",
+        r#"<c:table><c:table-header-columns><c:table-column/></c:table-header-columns><c:table-row><c:table-cell><t:p>Header</t:p></c:table-cell></c:table-row></c:table>"#,
+    );
+    for target in [F::Doc, F::Docx] {
+        loss(&input, target, Category::Tables);
+    }
+}
+
+#[test]
+fn only_typed_view_settings_in_the_view_group_are_exempt() {
+    for (group, ty, value, exempt) in [
+        ("Writer", "short", "100", false),
+        ("ooo:view-settings", "string", "100", false),
+        ("ooo:view-settings", "short", "bad", false),
+        ("ooo:view-settings", "short", "100", true),
+    ] {
+        let input = odt(
+            &format!(
+                r#"<o:settings xmlns:g="urn:oasis:names:tc:opendocument:xmlns:config:1.0"><g:config-item-set g:name="{group}"><g:config-item g:name="ZoomFactor" g:type="{ty}">{value}</g:config-item></g:config-item-set></o:settings>"#
+            ),
+            "<t:p>Body</t:p>",
+        );
+        if exempt {
+            convert(&input, F::Docx, &Options::new().on_loss(OnLoss::Fail)).unwrap();
+        } else {
+            loss(&input, F::Docx, Category::Settings);
+        }
+    }
+}
