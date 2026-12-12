@@ -1114,7 +1114,7 @@ fn repeating_column_formats_survive_style_cache_collisions() {
     book.sheets.push(sheet);
     let options = Options::new();
     let styles = styles::Styles::new(&book, &mut Recorder::new(&options)).unwrap();
-    assert_eq!(styles.cell(0).1, numfmt::Kind::Number);
-    assert_eq!(styles.cell(1).1, numfmt::Kind::Date);
-    assert_eq!(styles.cell(65).1, numfmt::Kind::Percentage);
+    assert!(styles.cell(0).1 == numfmt::Kind::Number);
+    assert!(styles.cell(1).1 == numfmt::Kind::Date);
+    assert!(styles.cell(65).1 == numfmt::Kind::Percentage);
 }
