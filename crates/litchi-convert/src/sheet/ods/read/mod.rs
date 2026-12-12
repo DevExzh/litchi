@@ -1158,11 +1158,20 @@ impl Grid<'_, '_, '_> {
             repeat(n, "number-matrix-rows-spanned"),
             repeat(n, "number-matrix-columns-spanned"),
         );
-        let fallback=match formula.as_ref(){
-            Some(Expr::Call(litchi_sheet::formula::Function::Named(name),_)) if fallback==0 && name=="TIME"=>19,
-            Some(Expr::Binary(op,a,b)) if fallback==0 && matches!(op,litchi_sheet::formula::BinaryOp::Add|litchi_sheet::formula::BinaryOp::Sub)
-                && [a,b].iter().all(|v|matches!(v.as_ref(),Expr::Call(litchi_sheet::formula::Function::Named(name),_) if name=="TIME"))=>21,
-            _=>fallback
+        let mut uncertain_display = false;
+        let fallback = if fallback == 0
+            && let Some(expr) = &formula
+        {
+            if let Some(format) = temporal_format(expr) {
+                format
+            } else {
+                // Date subtraction may be a duration and a numeric offset can
+                // change a clock into a date. General is unsafe for either.
+                expr.walk(&mut |part| uncertain_display |= temporal_format(part).is_some());
+                0
+            }
+        } else {
+            fallback
         };
         if matches!(self.target, FileFormat::Xls | FileFormat::Xlsb)
             && matches!(value, Value::Bool(_))
@@ -1311,6 +1320,11 @@ impl Grid<'_, '_, '_> {
             } else {
                 xf
             };
+            if uncertain_display && self.book.styles.cell_xfs[xf as usize].number_format == 0 {
+                self.rec
+                    .degraded(Category::NumberFormats, loc, Reason::Approximated)?;
+                uncertain_display = false;
+            }
             let formula = formula.as_ref().map(|expr| {
                 let mut expr = expr.clone();
                 shift(&mut expr, 0, column - c);
@@ -1374,6 +1388,20 @@ impl Grid<'_, '_, '_> {
         }
         self.rec.converted(Category::Cells, cells);
         Ok(())
+    }
+}
+
+/// Excel built-ins for calls with an unambiguous calendar or clock result.
+fn temporal_format(expr: &Expr) -> Option<u16> {
+    use litchi_sheet::formula::Function;
+    let Expr::Call(Function::Named(name), _) = expr else {
+        return None;
+    };
+    match name.as_str() {
+        "DATE" | "DATEVALUE" | "TODAY" | "EDATE" | "EOMONTH" | "WORKDAY" => Some(14),
+        "TIME" | "TIMEVALUE" => Some(19),
+        "NOW" => Some(22),
+        _ => None,
     }
 }
 

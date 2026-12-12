@@ -1449,3 +1449,23 @@ fn empty_numeric_sections_still_display_text() {
     }
     assert_eq!(book.strings[0].text, "Hi");
 }
+
+#[test]
+fn date_functions_and_clock_arithmetic_do_not_silently_display_serials() {
+    for (formula, cache) in [
+        ("DATE(2020;5;14)", "43965"),
+        ("TIME(22;0;0)+1", "1.91666667"),
+        ("DATE(2020;5;14)+TIME(12;15;0)", "43965.51041667"),
+    ] {
+        let body = format!(
+            r#"<table:table table:name="S"><table:table-row><table:table-cell table:formula="of:={formula}" office:value-type="float" office:value="{cache}"/></table:table-row></table:table>"#
+        );
+        let (book, report) = workbook(&body);
+        let cell = &book.sheets[0].cells[0];
+        if formula.contains('+') {
+            assert!(report.findings_in(Category::NumberFormats).next().is_some());
+        } else {
+            assert_eq!(book.styles.cell_xfs[cell.xf as usize].number_format, 14);
+        }
+    }
+}
