@@ -41,7 +41,6 @@ use litchi_pptx::presentation::modern_comments::{
 use litchi_pptx::presentation::related::{Comment, Comments};
 use litchi_pptx::shape::Shape;
 use litchi_pptx::shape::owned::{Handle, Handles, Scene as SharedScene};
-use litchi_pptx::table::Properties as TableProperties;
 
 use super::Pptx;
 use super::children::{Children, Listing};
@@ -1452,12 +1451,7 @@ impl<'f> Node<'f> {
                         TABLE_PROPS,
                         PropKind::Table(Box::new(TableProps {
                             tree: TreeProps::read(tree, false)?,
-                            rows: layout.rows,
-                            cols: layout.first_row_cells,
-                            widths: layout.widths,
-                            uniform_height: layout.uniform_height,
-                            inner_borders: layout.inner_borders,
-                            properties: layout.properties,
+                            layout,
                         })),
                     )
                 },
@@ -2172,30 +2166,27 @@ fn is_content(handle: &Handle) -> bool {
 /// style switches.
 struct TableProps<'a> {
     tree: TreeProps<'a>,
-    rows: usize,
-    cols: usize,
-    properties: Option<TableProperties>,
-    widths: Vec<i64>,
-    uniform_height: Option<i64>,
-    inner_borders: [Option<litchi_pptx::table::CellBorder>; 2],
+    layout: litchi_pptx::table::Layout,
 }
 
 impl<'a> TableProps<'a> {
     fn value(&self, key: TableKey) -> Option<Value<'a>> {
+        let layout = &self.layout;
+        let [first_row, first_col, last_row, last_col, band_row, band_col] = layout.switches;
         let switch = |on: bool| on.then_some(Value::Bool(true));
-        let properties = self.properties.as_ref();
         match key {
             TableKey::Name => Some(self.tree.name()),
             TableKey::HorizontalBorder | TableKey::VerticalBorder => {
                 let border =
-                    self.inner_borders[usize::from(matches!(key, TableKey::VerticalBorder))]?;
+                    layout.inner_borders[usize::from(matches!(key, TableKey::VerticalBorder))]?;
                 super::borders::display(border).map(|value| Value::Text(Cow::Owned(value)))
             },
             TableKey::Alt => self.tree.alt(),
-            TableKey::RowHeight => self.uniform_height.map(length),
-            TableKey::ColWidths => (!self.widths.is_empty()).then(|| {
+            TableKey::RowHeight => layout.uniform_height.map(length),
+            TableKey::ColWidths => (!layout.widths.is_empty()).then(|| {
                 Value::Text(Cow::Owned(
-                    self.widths
+                    layout
+                        .widths
                         .iter()
                         .map(|&w| Length::from_emu(w).to_string())
                         .collect::<Vec<_>>()
@@ -2203,18 +2194,18 @@ impl<'a> TableProps<'a> {
                 ))
             }),
             TableKey::Id => None,
-            TableKey::Rows => Some(count(self.rows)),
-            TableKey::Cols => Some(count(self.cols)),
-            TableKey::Style => super::rows::style_name(properties?.style_id.as_deref()?)
+            TableKey::Rows => Some(count(layout.rows)),
+            TableKey::Cols => Some(count(layout.first_row_cells)),
+            TableKey::Style => super::rows::style_name(layout.style_id.as_deref()?)
                 .map(|name| Value::Text(Cow::Borrowed(name))),
             // OfficeCLI always reports the header-row and banded-row switches
             // of a table with properties, and the others when they are on.
-            TableKey::FirstRow => properties.map(|properties| Value::Bool(properties.first_row)),
-            TableKey::BandedRows => properties.map(|properties| Value::Bool(properties.band_row)),
-            TableKey::LastRow => switch(properties?.last_row),
-            TableKey::FirstCol => switch(properties?.first_col),
-            TableKey::LastCol => switch(properties?.last_col),
-            TableKey::BandedCols => switch(properties?.band_col),
+            TableKey::FirstRow => first_row.map(Value::Bool),
+            TableKey::BandedRows => band_row.map(Value::Bool),
+            TableKey::LastRow => switch(last_row?),
+            TableKey::FirstCol => switch(first_col?),
+            TableKey::LastCol => switch(last_col?),
+            TableKey::BandedCols => switch(band_col?),
             TableKey::X => self.tree.x(),
             TableKey::Y => self.tree.y(),
             TableKey::Width => self.tree.width(),

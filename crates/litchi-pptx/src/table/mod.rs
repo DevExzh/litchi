@@ -58,25 +58,38 @@ pub(crate) struct Merge {
     pub(crate) v_merge: bool,
 }
 
+fn unknown_merge() -> crate::Error {
+    crate::Error::refused(
+        litchi_core::edit::RefusalKind::UnsupportedTarget,
+        "table_edit",
+        "the edit needs unambiguous table cell merge information",
+    )
+}
+
 impl Merge {
     pub(crate) fn read(tag: &quick_xml::events::BytesStart<'_>) -> crate::Result<Self> {
+        Self::for_cell(tag, true)
+    }
+
+    pub(crate) fn for_cell(
+        tag: &quick_xml::events::BytesStart<'_>,
+        check_spans: bool,
+    ) -> crate::Result<Self> {
         use litchi_drawingml::lexical::attribute;
         let span = |name| -> crate::Result<u32> {
+            if !check_spans {
+                return Ok(1);
+            }
             match attribute(tag, name, tag.decoder())? {
                 None => Ok(1),
-                Some(v) => litchi_drawingml::lexical::integer(&v)
-                    .map_err(|_| crate::Error::Invalid("invalid table cell span".into())),
+                Some(v) => litchi_drawingml::lexical::integer(&v).map_err(|_| unknown_merge()),
             }
         };
         let flag = |name| -> crate::Result<bool> {
             let value = attribute(tag, name, tag.decoder())?;
             value
                 .as_deref()
-                .map(|v| {
-                    litchi_drawingml::lexical::boolean(v).ok_or_else(|| {
-                        crate::Error::Invalid("invalid table cell merge flag".into())
-                    })
-                })
+                .map(|v| litchi_drawingml::lexical::boolean(v).ok_or_else(|| unknown_merge()))
                 .transpose()
                 .map(Option::unwrap_or_default)
         };

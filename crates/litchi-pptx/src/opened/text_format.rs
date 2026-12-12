@@ -2748,7 +2748,7 @@ fn check_cell_target(cell: &[u8], borders: bool) -> Result<()> {
     else {
         return Err(invalid("missing table cell"));
     };
-    let merge = crate::table::Merge::read(&tag)?;
+    let merge = crate::table::Merge::for_cell(&tag, borders)?;
     if merge.h_merge || merge.v_merge || (borders && (merge.grid_span != 1 || merge.row_span != 1))
     {
         return Err(Error::refused(

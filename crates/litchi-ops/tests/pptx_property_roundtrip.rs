@@ -1217,3 +1217,25 @@ fn malformed_grid_dimensions_are_local_to_the_affected_descriptor() {
         }
     }
 }
+
+#[test]
+fn invalid_optional_table_scalars_leave_independent_properties_and_edits_intact() {
+    let bytes = edit_part(&fixture(SHAPES), SLIDE, |s| {
+        let s = replace(s, r#"bandRow="1""#, r#"bandRow="broken""#);
+        let s = replace(&s, "<a:tc>", r#"<a:tc gridSpan="bad">"#);
+        replace(&s, "<a:tcPr/>", r#"<a:tcPr marL="bad" marR="25400"/>"#)
+    });
+    for file in owners(&bytes) {
+        assert_eq!(value(&file, TABLE, "bandedRows"), None);
+        assert_eq!(value(&file, TABLE, "firstRow").as_deref(), Some("true"));
+        assert_eq!(value(&file, CELL, "padding.left"), None);
+        assert_eq!(value(&file, CELL, "padding.right").as_deref(), Some("2pt"));
+        let edited = file
+            .set(CELL, props! {Key::wire("text")=>"Retained"})
+            .unwrap();
+        assert_eq!(
+            value(&edited, CELL, "padding.right").as_deref(),
+            Some("2pt")
+        );
+    }
+}

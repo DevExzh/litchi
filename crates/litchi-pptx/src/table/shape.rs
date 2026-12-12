@@ -1273,12 +1273,11 @@ impl<'a> Row<'a> {
     }
 
     /// The row's height (`a:tr@h`) in EMU; `None` when the attribute is
-    /// absent.
+    /// absent or unusable.
     ///
     /// # Errors
     ///
-    /// Returns an error for malformed row XML or a height that is not a
-    /// valid DrawingML coordinate.
+    /// Returns an error for malformed row XML.
     pub fn height(self) -> Result<Option<i64>> {
         let xml = self.xml()?;
         let mut reader = quick_xml::Reader::from_reader(xml);
@@ -1288,9 +1287,12 @@ impl<'a> Row<'a> {
                 .map_err(|_| invalid("malformed table row XML"))?
             {
                 Event::Start(start) | Event::Empty(start) => {
-                    return litchi_drawingml::lexical::attribute(&start, b"h", reader.decoder())?
-                        .map(|s| grid_coordinate(&s))
-                        .transpose();
+                    return Ok(litchi_drawingml::lexical::attribute(
+                        &start,
+                        b"h",
+                        reader.decoder(),
+                    )?
+                    .and_then(|s| grid_coordinate(&s).ok()));
                 },
                 Event::Eof => return Ok(None),
                 _ => {},
@@ -1458,8 +1460,8 @@ impl<'a> Cell<'a> {
     ///
     /// # Errors
     ///
-    /// Returns an error if the cell XML is malformed, an inset is not an
-    /// integer, or an RGB value is not six hexadecimal digits.
+    /// Returns an error for malformed cell XML or an invalid RGB value.
+    /// An unusable optional inset has no local descriptor.
     pub fn properties(self) -> Result<CellProperties> {
         self.properties_in(None)
     }
@@ -1514,16 +1516,12 @@ impl<'a> Cell<'a> {
                         [&b"marL"[..], b"marR", b"marT", b"marB"].iter().enumerate()
                     {
                         if let Some(margin) = value(name)? {
-                            properties.margins[index] = Some(
-                                std::str::from_utf8(&margin)
-                                    .ok()
-                                    .and_then(|value| {
-                                        litchi_drawingml::coordinate::Coordinate::parse_emu(value)
-                                            .ok()
-                                    })
-                                    .filter(|n| i32::try_from(*n).is_ok())
-                                    .ok_or_else(|| invalid("invalid table cell inset"))?,
-                            );
+                            properties.margins[index] = std::str::from_utf8(&margin)
+                                .ok()
+                                .and_then(|value| {
+                                    litchi_drawingml::coordinate::Coordinate::parse_emu(value).ok()
+                                })
+                                .filter(|n| (0..=i64::from(i32::MAX)).contains(n));
                         }
                     }
                 },
@@ -2012,29 +2010,42 @@ fn parse_properties(
     Ok(properties)
 }
 
-pub(super) fn style_switches(element: &quick_xml::events::BytesStart<'_>) -> Result<Properties> {
-    let decoder = element.decoder();
-    Ok(Properties {
-        first_row: on_off(element, b"firstRow", decoder)?,
-        first_col: on_off(element, b"firstCol", decoder)?,
-        last_row: on_off(element, b"lastRow", decoder)?,
-        last_col: on_off(element, b"lastCol", decoder)?,
-        band_row: on_off(element, b"bandRow", decoder)?,
-        band_col: on_off(element, b"bandCol", decoder)?,
-        style_id: None,
-    })
+// The editing model needs complete flags. Projection can expose each usable
+// flag independently. A missing switch has the schema default of false.
+pub(super) fn switches(element: &quick_xml::events::BytesStart<'_>) -> Result<[Option<bool>; 6]> {
+    let mut result = [None; 6];
+    for (slot, key) in result.iter_mut().zip([
+        b"firstRow".as_slice(),
+        b"firstCol",
+        b"lastRow",
+        b"lastCol",
+        b"bandRow",
+        b"bandCol",
+    ]) {
+        *slot = match super::decoded_attribute(element, key, litchi_drawingml::lexical::on_off)? {
+            Some(value) => value,
+            None => Some(false),
+        };
+    }
+    Ok(result)
 }
 
-fn on_off(
-    element: &quick_xml::events::BytesStart<'_>,
-    name: &[u8],
-    decoder: quick_xml::encoding::Decoder,
-) -> Result<bool> {
-    match litchi_drawingml::lexical::attribute(element, name, decoder)? {
-        None => Ok(false),
-        Some(value) => litchi_drawingml::lexical::on_off(value.as_str())
-            .ok_or_else(|| invalid(format!("invalid table property value '{value}'"))),
-    }
+pub(super) fn style_switches(element: &quick_xml::events::BytesStart<'_>) -> Result<Properties> {
+    properties_from_switches(switches(element)?)
+        .ok_or_else(|| invalid("invalid table property switch"))
+}
+
+pub(super) fn properties_from_switches(values: [Option<bool>; 6]) -> Option<Properties> {
+    let [first_row, first_col, last_row, last_col, band_row, band_col] = values;
+    Some(Properties {
+        first_row: first_row?,
+        first_col: first_col?,
+        last_row: last_row?,
+        last_col: last_col?,
+        band_row: band_row?,
+        band_col: band_col?,
+        style_id: None,
+    })
 }
 
 fn extract_text(xml: &[u8], context: Option<NamespaceContext<'_>>) -> Result<String> {

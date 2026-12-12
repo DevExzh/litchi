@@ -23,7 +23,12 @@ pub struct Layout {
     pub uniform_height: Option<i64>,
     /// Horizontal and vertical dividers, when uniform on both facing edges.
     pub inner_borders: [Option<CellBorder>; 2],
-    /// The table's local style switches and style identifier.
+    /// Individually readable first row, first column, last row, last column,
+    /// banded row and banded column switches. Unusable switches are absent.
+    pub switches: [Option<bool>; 6],
+    /// The style identifier, including when a switch is malformed.
+    pub style_id: Option<String>,
+    /// The complete style properties when all switches are readable.
     pub properties: Option<Properties>,
 }
 
@@ -53,6 +58,7 @@ fn include<T: Copy + Eq>(uniform: &mut Option<Option<T>>, sample: Option<T>) {
 #[derive(Default)]
 struct Projection {
     layout: Layout,
+    seen_properties: bool,
     seen_grid: bool,
     incomplete_widths: bool,
     style: String,
@@ -73,10 +79,13 @@ impl Projection {
         Ok(match (parent, local.as_ref()) {
             (None, b"tbl") => Table,
             (Some(Table), b"tblPr") => {
-                if self.layout.properties.is_some() {
+                if self.seen_properties {
                     return Err(invalid("table has multiple tblPr elements"));
                 }
-                self.layout.properties = Some(super::shape::style_switches(tag)?);
+                self.seen_properties = true;
+                self.layout.switches = super::shape::switches(tag)?;
+                self.layout.properties =
+                    super::shape::properties_from_switches(self.layout.switches);
                 Properties
             },
             (Some(Properties), b"tableStyleId") => {
@@ -150,8 +159,9 @@ impl Projection {
             Node::StyleId => {
                 let s = self.style.trim();
                 if s.is_empty() {
-                    return Err(invalid("tableStyleId must not be empty"));
+                    return Ok(());
                 }
+                self.layout.style_id = Some(s.to_owned());
                 if let Some(properties) = &mut self.layout.properties {
                     properties.style_id = Some(s.to_owned());
                 }
