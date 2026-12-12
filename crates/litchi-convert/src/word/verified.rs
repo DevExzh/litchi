@@ -2,12 +2,15 @@
 //! source context exercised in tools/gate/check_word_rendering.py by
 //! rendering_contracts and word_contexts.py. Each reader checks the source
 //! scope before this shared pass checks the effective Word layout.
+mod effective;
 #[cfg(feature = "rtf")]
 mod rtf;
 use super::model::{Block, BreakKind, Document, Inline, Paragraph};
 use crate::error::Result;
 use crate::report::{Category, Location, Reason, Recorder};
 use litchi_core::FileFormat;
+#[cfg(feature = "rtf")]
+pub(in crate::word) use rtf::Mark;
 use std::collections::BTreeSet;
 
 #[derive(Default)]
@@ -125,14 +128,14 @@ fn supported_text(text: &str) -> bool {
     })
 }
 
-fn face(name: &str, binary: bool) -> bool {
+fn face(name: &str) -> bool {
     matches!(
         name,
         "Arial" | "Calibri" | "Times New Roman" | "Courier New" | "Liberation Mono"
-    ) || (!binary && name == "Tahoma")
+    )
 }
 
-fn hyperlink(code: &str, local_only: bool, bookmark: Option<&str>) -> bool {
+fn hyperlink(code: &str, bookmark: Option<&str>) -> bool {
     let Some(rest) = code.strip_prefix("HYPERLINK ") else {
         return false;
     };
@@ -147,9 +150,6 @@ fn hyperlink(code: &str, local_only: bool, bookmark: Option<&str>) -> bool {
                     && v.bytes().all(|x| x.is_ascii_alphanumeric() || x == b'_')
             });
     }
-    if local_only {
-        return false;
-    }
     let Some((url, tail)) = rest.strip_prefix('"').and_then(|v| v.split_once('"')) else {
         return false;
     };
@@ -159,64 +159,35 @@ fn hyperlink(code: &str, local_only: bool, bookmark: Option<&str>) -> bool {
         && matches!(tail.trim(), "" | r#"\t "_blank""#)
 }
 
-#[cfg(feature = "rtf")]
-fn simple_list(doc: &Document, binary: bool) -> bool {
-    use super::model::{LevelSuffix, LevelText, NumberFormat};
-    let [definition] = doc.numbering.definitions.as_slice() else {
-        return false;
-    };
-    let [level] = definition.levels.as_slice() else {
-        return false;
-    };
-    let label = match (level.format, level.text.as_slice()) {
-        (NumberFormat::DECIMAL, [LevelText::Level(0), LevelText::Literal(end)]) => end == ".",
-        (NumberFormat(23), [LevelText::Literal(bullet)]) => !binary && bullet == "•",
-        _ => false,
-    };
-    let indent = level.paragraph.indent_left;
-    label
-        && doc.numbering.instances.len() == 1
-        && level.start == 1
-        && level.suffix == LevelSuffix::Tab
-        && matches!(indent, Some(360 | 720))
-        && level.paragraph.indent_first_line == indent.map(|x| -x)
-        && doc.body.iter().all(|block| {
-            let Block::Paragraph(p) = block else {
-                return false;
-            };
-            p.props
-                .numbering
-                .is_some_and(|r| r.instance == Some(0) && r.level == 0)
-                && p.props.indent_left == indent
-                && p.props.indent_first_line == level.paragraph.indent_first_line
-        })
-}
-
-// The table cases are flat grids with short labels. Sum all runs in
-// each cell so splitting a long label across spans cannot evade the bound.
-fn simple_cell(cell: &super::model::Cell) -> bool {
-    let [Block::Paragraph(p)] = cell.blocks.as_slice() else {
-        return false;
-    };
-    let mut bytes = 0usize;
-    cell.props.grid_span <= 1
-        && cell.props.vertical_merge.is_none()
-        && p.inlines.iter().all(|item| {
-            let Inline::Text { text, .. } = item else {
-                return false;
-            };
-            bytes = bytes.saturating_add(text.len());
-            bytes <= 12 && supported_text(text)
-        })
-}
-
 impl Rendering {
+    fn is_rtf(&self) -> bool {
+        #[cfg(feature = "rtf")]
+        {
+            self.rtf.active
+        }
+        #[cfg(not(feature = "rtf"))]
+        {
+            false
+        }
+    }
+
     fn layout(&mut self, doc: &Document) {
         if doc.sections.len() != 1 || doc.body.is_empty() || doc.body.len() > 1024 {
             self.uncertain.insert(Category::ParagraphFormatting);
         }
+        if !doc.numbering.instances.is_empty()
+            || doc
+                .body
+                .iter()
+                .any(|b| matches!(b,Block::Paragraph(p) if p.props.numbering.is_some()))
+        {
+            if !self.list(doc) {
+                self.uncertain.insert(Category::Numbering);
+            }
+            return;
+        }
         #[cfg(feature = "rtf")]
-        if self.rtf.assigned_list && !simple_list(doc, self.binary) {
+        if self.rtf.assigned_list {
             self.uncertain.insert(Category::Numbering);
         }
         let mut bookmark = None;
@@ -232,188 +203,205 @@ impl Rendering {
             }
         }
         let mut previous_space = 0;
-        let mut tables = 0;
-        let mut other_content = false;
-        for b in &doc.body {
-            match b {
+        for block in &doc.body {
+            match block {
                 Block::Paragraph(p) => {
-                    // Word collapses adjacent paragraph margins. The RTF
-                    // source viewer adds them for ordinary body paragraphs.
                     if previous_space > 0 && p.props.space_before.unwrap_or(0) > 0 {
                         self.uncertain.insert(Category::ParagraphFormatting);
                     }
-                    other_content |= !p.inlines.is_empty();
                     previous_space = p.props.space_after.unwrap_or(0);
                     self.paragraph(p, doc, bookmark);
                 },
                 Block::Table(t) => {
-                    tables += 1;
-                    previous_space = 0;
-                    let columns = t.grid.len();
-                    let automatic_pair = !self.binary && t.grid == [0, 0];
-                    if tables > 1
-                        || !(1..=4).contains(&columns)
-                        || t.rows.is_empty()
-                        || t.rows.len() > 12
-                        || (!automatic_pair && t.grid.iter().any(|&w| w < 1440))
-                        || t.grid.iter().map(|&w| i64::from(w)).sum::<i64>() > 9360
-                    {
+                    if doc.body.len() != 1 || !self.grid(t, doc) {
                         self.uncertain.insert(Category::Tables);
-                    }
-                    for row in &t.rows {
-                        if row.cells.len() != columns || !row.cells.iter().all(simple_cell) {
-                            self.uncertain.insert(Category::Tables);
-                        }
                     }
                 },
             }
         }
-        if self.binary && tables > 0 && other_content {
-            self.uncertain.insert(Category::Tables);
-        }
     }
 
     fn paragraph(&mut self, p: &Paragraph, doc: &Document, bookmark: Option<&str>) {
-        let mut size = 0usize;
-        let mut fields = 0usize;
-        let mut pages = 0;
-        let mut images = 0;
-        let mut first = true;
+        use effective::{Geometry as G, Ink};
+        let geometry = self.geometry(doc, &p.props);
+        // The RTF parser has no mark run for an ordinary paragraph.
+        // Its actual mark was checked at the terminator in the source
+        // group. An empty paragraph still needs a plain inherited mark.
+        let mark = if self.is_rtf() && !p.inlines.is_empty() && p.mark == Default::default() {
+            Some(Ink::Plain)
+        } else {
+            self.ink(doc, &p.mark)
+        };
+        if geometry.is_none() || mark != Some(Ink::Plain) {
+            self.uncertain.insert(Category::ParagraphFormatting);
+        }
+        // Empty paragraphs are drawn entirely from their mark. RTF
+        // also checks this at the terminator while the source frame lives.
+        if p.inlines.is_empty() {
+            if geometry != Some(G::Plain) {
+                self.uncertain.insert(Category::ParagraphFormatting);
+            }
+            return;
+        }
+        let mut bytes = 0usize;
         let mut trailing = false;
-        for (index, i) in p.inlines.iter().enumerate() {
-            match i {
+        let mut run_family = None;
+        let mut events = 0;
+        let mut field = false;
+        for (index, item) in p.inlines.iter().enumerate() {
+            match item {
                 Inline::Text { text, props } => {
-                    let font = props.fonts.ascii.as_deref().or(doc
-                        .defaults
-                        .run
-                        .fonts
-                        .ascii
-                        .as_deref());
-                    #[cfg(feature = "rtf")]
-                    let japanese = self.rtf.japanese
-                        && font == Some("Arial Unicode MS")
-                        && text.chars().all(|ch| matches!(ch, '\u{4e00}'..='\u{9fff}'));
-                    #[cfg(not(feature = "rtf"))]
-                    let japanese = false;
-                    if !japanese
-                        && (!supported_text(text) || font.is_some_and(|f| !face(f, self.binary)))
-                    {
+                    let ink = self.ink(doc, props);
+                    let text_ok = if ink == Some(Ink::Japanese) {
+                        text.chars().all(|c| matches!(c, '\u{4e00}'..='\u{9fff}'))
+                    } else {
+                        supported_text(text)
+                    };
+                    if !text_ok {
                         self.uncertain.insert(Category::Fonts);
                     }
-                    if props.hidden == Some(true)
-                        || props.size.is_some_and(|s| !(16..=48).contains(&s))
+                    if ink.is_none() {
+                        self.uncertain.insert(Category::CharacterFormatting);
+                    }
+                    if let Some(kind) = ink
+                        && kind != Ink::Plain
+                        && let Some(prior) = run_family.replace(kind)
+                        && prior != kind
                     {
                         self.uncertain.insert(Category::CharacterFormatting);
                     }
-                    // The RTF reader preserves typographic spaces that
-                    // some consumers skip. Only terminal padding on a
-                    // left-aligned line is visually inert.
-                    if let Some(pos) = text.find(|v| matches!(v, '\u{2000}'..='\u{200a}'))
+                    if field && ink != Some(Ink::Plain) {
+                        self.uncertain.insert(Category::Fields);
+                    }
+                    if index == 0 && text.starts_with(' ') || text.contains("  ") {
+                        self.uncertain.insert(Category::ParagraphFormatting);
+                    }
+                    if let Some(pos) = text.find(|c| matches!(c, '\u{2000}'..='\u{200a}'))
                         && (index + 1 != p.inlines.len()
                             || text.get(pos..).is_none_or(|tail| tail.chars().count() != 1)
-                            || p.props
-                                .alignment
-                                .is_some_and(|a| a != super::model::Alignment::Left))
+                            || !matches!(geometry, Some(G::Plain | G::WordProcessor)))
                     {
                         self.uncertain.insert(Category::ParagraphFormatting);
                     }
-                    if first && text.starts_with(' ') || text.contains("  ") {
-                        self.uncertain.insert(Category::ParagraphFormatting);
-                    }
-                    first = false;
                     trailing = text.ends_with(' ');
-                    size = size.saturating_add(text.len());
+                    bytes = bytes.saturating_add(text.len());
                 },
-                Inline::Tab(props) => {
-                    if self.binary
-                        && (p
-                            .props
-                            .alignment
-                            .is_some_and(|a| a != super::model::Alignment::Left)
-                            || p.props.indent_left.unwrap_or(0) != 0
-                            || p.props.indent_first_line.unwrap_or(0) != 0
-                            || props.size.unwrap_or(24) > 24)
+                Inline::Tab(props)
+                | Inline::Break {
+                    kind: BreakKind::Line,
+                    props,
+                } => {
+                    // The paired tab and line tests cover a single separator,
+                    // default origin, with plain text on both sides.
+                    let explicit = matches!(item, Inline::Tab(_)) && geometry == Some(G::TabStop);
+                    let plain = (explicit || geometry == Some(G::Plain))
+                        && self.ink(doc, props) == Some(Ink::Plain);
+                    let calibrated = geometry == Some(G::WordProcessor)
+                        && self.ink(doc, props) == Some(Ink::Calibri11);
+                    if (!plain && !calibrated)
+                        || trailing
+                        || index == 0
+                        || index + 1 == p.inlines.len()
                     {
                         self.uncertain.insert(Category::ParagraphFormatting);
                     }
-                    first = false;
+                    events += 1;
                     trailing = false;
                 },
-                Inline::Break {
-                    kind: BreakKind::Line,
-                    ..
-                } => {
-                    if trailing || p.props.alignment == Some(super::model::Alignment::Justify) {
+                Inline::Break { kind, props } => {
+                    let location = match kind {
+                        BreakKind::Page => index == 1 && p.inlines.len() == 3,
+                        BreakKind::Column => index == 0 && p.inlines.len() == 2,
+                        _ => false,
+                    };
+                    if self.binary
+                        || !location
+                        || geometry != Some(G::Plain)
+                        || self.ink(doc, props) != Some(Ink::Plain)
+                    {
                         self.uncertain.insert(Category::ParagraphFormatting);
                     }
-                    first = false;
-                    trailing = false;
+                    events += 1;
                 },
-                Inline::Break {
-                    kind: BreakKind::Page,
-                    ..
-                } => {
-                    pages += 1;
-                    first = false;
-                    trailing = false;
-                },
-                Inline::Break {
-                    kind: BreakKind::Column,
-                    ..
-                } if !self.binary => {},
                 Inline::Picture(pic) => {
-                    images += 1;
-                    first = false;
-                    if pic.floating.is_some()
-                        || !(91_440..=1_828_800).contains(&pic.width)
-                        || !(91_440..=1_828_800).contains(&pic.height)
+                    // A half-inch PNG on its own line at the default type
+                    // size. Neighboring lines have different baseline rules.
+                    if doc.body.len() != 1
+                        || p.inlines.len() != 1
+                        || geometry != Some(G::Plain)
+                        || mark != Some(Ink::Plain)
+                        || self.ink(doc, &pic.props) != Some(Ink::Plain)
+                        || pic.floating.is_some()
+                        || pic.width != 457_200
+                        || pic.height != 457_200
                         || !doc
                             .images
                             .get(pic.image)
-                            .is_some_and(|img| img.kind == super::model::ImageKind::Png)
+                            .is_some_and(|v| v.kind == super::model::ImageKind::Png)
                     {
                         self.uncertain.insert(Category::Images);
                     }
                 },
-                Inline::FieldBegin(_) => {
-                    fields += 1;
-                    first = false;
+                Inline::FieldBegin(props)
+                | Inline::FieldSeparator(props)
+                | Inline::FieldEnd(props) => {
+                    if self.ink(doc, props) != Some(Ink::Plain) || geometry != Some(G::Plain) {
+                        self.uncertain.insert(Category::Fields);
+                    }
+                    field = !matches!(item, Inline::FieldEnd(_));
                 },
-                Inline::FieldCode { code, .. } => {
+                Inline::FieldCode { code, props } => {
                     #[cfg(feature = "rtf")]
                     let counter = self.rtf.counter;
                     #[cfg(not(feature = "rtf"))]
                     let counter = false;
-                    // DOC refreshes external links differently when the
-                    // field has a display run. Local links require an
-                    // actual bookmark in this document.
                     let empty = matches!(
                         p.inlines.get(index + 1..),
                         Some([Inline::FieldSeparator(_), Inline::FieldEnd(_), ..])
                     );
-                    if !counter && !hyperlink(code.trim(), self.binary && !empty, bookmark) {
+                    if !field
+                        || self.ink(doc, props) != Some(Ink::Plain)
+                        || (!counter
+                            && ((self.binary && !empty) || !hyperlink(code.trim(), bookmark)))
+                    {
                         self.uncertain.insert(Category::Fields);
                     }
+                    events += 1;
                 },
-                Inline::FieldSeparator(_) | Inline::FieldEnd(_) => {},
                 Inline::BookmarkStart { .. } | Inline::BookmarkEnd { .. } => {},
                 _ => {
                     self.uncertain.insert(Category::ParagraphFormatting);
                 },
             }
         }
-        if images > 1 || (images > 0 && size > 0) {
-            self.uncertain.insert(Category::Images);
-        }
-        if fields > 1 || (fields > 0 && images > 0) {
-            self.uncertain.insert(Category::Fields);
-        }
-        if trailing
-            || size > 4096
-            || pages > 1
-            || (pages != 0
-                && (self.binary || !matches!(p.inlines.first(), Some(Inline::Text { .. }))))
-        {
+
+        // No Cartesian product of independently verified features.
+        // Ordinary geometry admits one text family. Other line, spacing
+        // and alignment cases require the plain default run.
+        let verified = matches!(
+            (geometry, run_family, events),
+            (Some(G::Plain), None, 0 | 1)
+                | (
+                    Some(G::Plain),
+                    Some(
+                        Ink::Emphasis
+                            | Ink::Size
+                            | Ink::Face
+                            | Ink::Calibri11
+                            | Ink::Japanese
+                            | Ink::Revision
+                    ),
+                    0
+                )
+                | (
+                    Some(G::Aligned | G::Spaced | G::Leading | G::Indented | G::Page),
+                    None,
+                    0
+                )
+                | (Some(G::WordProcessor), Some(Ink::Calibri11), 0 | 1)
+                | (Some(G::TabStop), None, 1)
+        );
+        if !verified || bytes > 4096 || trailing || field {
             self.uncertain.insert(Category::ParagraphFormatting);
         }
     }

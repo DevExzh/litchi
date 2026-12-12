@@ -47,7 +47,10 @@ pub(in crate::word) enum Destination {
 #[derive(Clone, Copy, Default)]
 pub(in crate::word) struct Frame {
     pub(in crate::word) no_fallback: bool,
-    pub(in crate::word) selected_font: Option<u16>,
+    pub(in crate::word) mark: crate::word::verified::Mark,
+    pub(in crate::word) content: bool,
+    pub(in crate::word) list: bool,
+    pub(in crate::word) paragraph_controls: bool,
     pub(in crate::word) story: Story,
     pub(in crate::word) dest: Destination,
     pub(in crate::word) cell: bool,
@@ -77,6 +80,12 @@ pub(super) fn open(
     let mut status = Ok(());
     let pkg = litchi_rtf::Package::from_bytes_with_control_visitor(bytes, options, |item| {
         if status.is_ok() {
+            if matches!(item, SourceToken::GroupEnd)
+                && tracker.stack.len() == 1
+                && tracker.state.content
+            {
+                rendering.rtf_mark(&tracker.state);
+            }
             status = tracker.visit(item, rec);
             rendering.rtf_token(item, &mut tracker.state, tracker.stack.len());
         }
@@ -153,6 +162,7 @@ pub(in crate::word) fn produces_content(item: SourceToken<'_>) -> bool {
 impl Tracker {
     fn visit(&mut self, item: SourceToken<'_>, rec: &mut Recorder<'_>) -> Result<()> {
         if self.state.dest == Destination::Text && produces_content(item) {
+            self.state.content = true;
             if self.state.story == Story::Body && !self.state.cell {
                 self.pending_body = true;
             }
@@ -164,7 +174,22 @@ impl Tracker {
                 self.state.first = true;
                 self.state.starred = false;
             },
-            SourceToken::GroupEnd => self.state = self.stack.pop().unwrap_or_default(),
+            SourceToken::GroupEnd => {
+                let inner = self.state;
+                self.state = self.stack.pop().unwrap_or_default();
+                // Group-local formatting is restored. Visible content
+                // written in the same paragraph stays written.
+                if inner.story == self.state.story
+                    && inner.cell == self.state.cell
+                    && self.state.dest == Destination::Text
+                    && matches!(
+                        inner.dest,
+                        Destination::Text | Destination::Field | Destination::Picture
+                    )
+                {
+                    self.state.content |= inner.content;
+                }
+            },
             SourceToken::Symbol(b'*') if self.state.first => self.state.starred = true,
             SourceToken::Text => self.state.first = false,
             SourceToken::Symbol(c) => {
@@ -620,7 +645,7 @@ fn run_control(name: &str) -> bool {
             | "fcs"
     )
 }
-fn paragraph_control(name: &str) -> bool {
+pub(in crate::word) fn paragraph_control(name: &str) -> bool {
     matches!(
         name,
         "s" | "ql"

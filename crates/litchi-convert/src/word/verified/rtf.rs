@@ -2,25 +2,72 @@
 //! visits the original tokens, including fallback controls omitted from runs.
 use super::Rendering;
 use crate::report::Category;
-use crate::word::rtf::coverage::{Destination as D, Frame, Story};
+use crate::word::rtf::coverage::{Destination as D, Frame, Story, paragraph_control};
 use litchi_rtf::read::SourceToken as Token;
+
+// Paragraph marks do not necessarily have a run in the native projection.
+// Keep their source character state on the same stack as RTF groups.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(in crate::word) struct Mark {
+    font: Option<u16>,
+    size: Option<i32>,
+    language: Option<i32>,
+    color: Option<i32>,
+    bold: bool,
+    italic: bool,
+    underline: bool,
+    hidden: bool,
+}
+
+impl Mark {
+    fn apply(&mut self, name: &str, value: Option<i32>) {
+        match name {
+            "plain" => *self = Self::default(),
+            "f" => self.font = value.and_then(|n| n.try_into().ok()),
+            "fs" => self.size = value.filter(|&v| v != 24),
+            "lang" => self.language = value,
+            "cf" => self.color = value.filter(|&v| v != 0),
+            "b" => self.bold = value != Some(0),
+            "i" => self.italic = value != Some(0),
+            "ul" => self.underline = value != Some(0),
+            "ulnone" => self.underline = false,
+            "v" => self.hidden = value != Some(0),
+            _ => {},
+        }
+    }
+
+    fn ordinary(self) -> bool {
+        let emphasis = u8::from(self.bold)
+            + u8::from(self.italic)
+            + u8::from(self.underline)
+            + u8::from(self.color.is_some());
+        !self.hidden
+            && (emphasis == 0
+                || (emphasis == 1
+                    && self.font.is_none()
+                    && self.size.is_none()
+                    && self.language.is_none()))
+    }
+}
 
 #[derive(Default)]
 pub(in crate::word) struct Rtf {
-    paragraph_text: bool,
+    pub(super) active: bool,
     after_page: bool,
     pub(super) assigned_list: bool,
     page: bool,
     pub(super) japanese: bool,
-    mark_format: bool,
     pub(super) counter: bool,
     fonts: bool,
+    selected: bool,
     pending_fallback: bool,
+    last_text: Mark,
     body: bool,
 }
 
 impl Rendering {
     pub(in crate::word) fn start_rtf(&mut self, bytes: &[u8]) {
+        self.rtf.active = true;
         // Standalone counters have no switches, formatting, metadata,
         // surrounding text or stale results.
         self.rtf.counter = matches!(
@@ -79,16 +126,28 @@ impl Rendering {
         }
         let v = arg.and_then(|s| s.parse::<i32>().ok());
         if scope.story == Story::Body && scope.dest == D::Text {
-            match name {
-                "par" => {
-                    if !self.rtf.paragraph_text && self.rtf.mark_format {
-                        self.uncertain.insert(Category::ParagraphFormatting);
-                    }
-                    self.rtf.paragraph_text = false;
-                },
-                "plain" => self.rtf.mark_format = false,
-                "fs" | "b" | "i" | "ul" | "cf" | "v" => self.rtf.mark_format = true,
-                _ => {},
+            if name == "par" {
+                self.rtf_mark(scope);
+                self.rtf.last_text = Mark::default();
+                scope.content = false;
+            } else if matches!(name, "row" | "cell" | "nestrow" | "nestcell") {
+                self.rtf.last_text = Mark::default();
+                scope.content = false;
+            } else if name == "pard" || paragraph_control(name) {
+                if scope.content {
+                    self.uncertain.insert(Category::ParagraphFormatting);
+                }
+                scope.paragraph_controls = name != "pard";
+                if name == "pard" {
+                    scope.list = false;
+                }
+                if name == "ls" {
+                    scope.list = true;
+                }
+            }
+            scope.mark.apply(name, v);
+            if scope.cell && (scope.paragraph_controls || scope.mark != Mark::default()) {
+                self.uncertain.insert(Category::Tables);
             }
         }
         let verified = match (scope.story, scope.dest) {
@@ -107,14 +166,8 @@ impl Rendering {
                 },
                 // An explicit selection is inherited by formatting
                 // groups and invalidated by a character reset.
-                "f" => {
-                    scope.selected_font = v.and_then(|n| n.try_into().ok());
-                    scope.selected_font.is_some()
-                },
-                "plain" => {
-                    scope.selected_font = None;
-                    arg.is_none()
-                },
+                "f" => scope.mark.font.is_some(),
+                "plain" => arg.is_none(),
                 "ls" => {
                     self.rtf.assigned_list = true;
                     root && v.is_some_and(|x| x > 0)
@@ -262,21 +315,56 @@ impl Rendering {
         {
             self.uncertain.insert(Category::Images);
         }
+        // A failed lookup must not look like an ordinary default face or
+        // an automatic color after lowering the source run.
+        let raw = source.raw();
+        for block in raw.blocks() {
+            let f = &block.formatting;
+            if self.rtf.selected && raw.font_table().get(f.font_ref).is_none() {
+                self.uncertain.insert(Category::Fonts);
+            }
+            if f.color_ref != 0 && raw.color_table().get(f.color_ref).is_none() {
+                self.uncertain.insert(Category::CharacterFormatting);
+            }
+        }
         // A run can inherit the default face even if the direct run
         // properties omit it after computing differences from defaults.
         if source.fonts().iter().any(|f| {
-            !(super::face(f.name(), self.binary)
-                || (self.rtf.japanese && f.name() == "Arial Unicode MS"))
+            !(super::face(f.name()) || (self.rtf.japanese && f.name() == "Arial Unicode MS"))
         }) {
             self.uncertain.insert(Category::Fonts);
         }
     }
 
+    pub(in crate::word) fn rtf_mark(&mut self, scope: &Frame) {
+        if !self.enabled {
+            return;
+        }
+        if !scope.mark.ordinary()
+            || (scope.mark != Mark::default()
+                && (!scope.content || self.rtf.last_text != scope.mark))
+        {
+            self.uncertain.insert(Category::ParagraphFormatting);
+        }
+        if scope.list && scope.mark != Mark::default() {
+            self.uncertain.insert(Category::Numbering);
+        }
+    }
+
     fn visible(&mut self, scope: &Frame) {
+        self.rtf.selected |= scope.mark.font.is_some();
+        self.rtf.last_text = scope.mark;
+        if scope.mark != Mark::default() {
+            if scope.cell {
+                self.uncertain.insert(Category::Tables);
+            }
+            if scope.list {
+                self.uncertain.insert(Category::Numbering);
+            }
+        }
         self.rtf.body = true;
         self.rtf.after_page = false;
-        self.rtf.paragraph_text = true;
-        if self.rtf.fonts && scope.selected_font.is_none() {
+        if self.rtf.fonts && scope.mark.font.is_none() {
             self.uncertain.insert(Category::Fonts);
         }
     }

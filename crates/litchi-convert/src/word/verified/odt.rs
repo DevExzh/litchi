@@ -134,7 +134,7 @@ pub(super) fn allowed(n: Node<'_, '_>, a: Option<Attribute<'_, '_>>, binary: boo
             Some((FONS, "color")) => value.len() == 7 && value.starts_with('#'),
             Some((STYLENS, "text-underline-style")) => matches!(value, "solid" | "none"),
             Some((FONS, "font-family") | (STYLENS, "font-name")) => {
-                super::face(value.trim_matches('\''), binary)
+                super::face(value.trim_matches('\''))
             },
             _ => false,
         },

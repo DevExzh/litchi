@@ -1663,3 +1663,77 @@ fn explicit_rtf_text_contexts_publish_in_strict_mode() {
         }
     }
 }
+
+#[test]
+fn rtf_mark_state_survives_groups_and_late_paragraph_controls_are_refused() {
+    for body in [
+        r"\fs48 {\plain X}\par\par\plain Next",
+        r"\b {\plain X}\par\par\plain Next",
+        r"First\li1440\par\pard Last",
+        r"{\i First}\sa240\par\pard Last",
+        r"\'41\sl480\par\pard Last",
+        r"\bullet\fi360 Last",
+    ] {
+        let input = format!(r"{{\rtf1\ansi {body}}}");
+        for target in [F::Docx, F::Doc] {
+            loss(input.as_bytes(), target, Category::ParagraphFormatting);
+        }
+    }
+}
+
+#[test]
+fn independent_lists_and_formatted_labels_require_numbering_findings() {
+    let styles = r##"<o:automatic-styles xmlns:f="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><t:list-style s:name="Steps"><t:list-level-style-number t:level="1" s:num-format="1" s:num-suffix="."><s:list-level-properties t:list-level-position-and-space-mode="label-alignment"><s:list-level-label-alignment t:label-followed-by="listtab" t:list-tab-stop-position="0.5in" f:margin-left="0.5in" f:text-indent="-0.5in"/></s:list-level-properties></t:list-level-style-number></t:list-style><s:style s:name="White" s:family="paragraph"><s:text-properties f:color="#ffffff"/></s:style></o:automatic-styles>"##;
+    let list =
+        r#"<t:list t:style-name="Steps"><t:list-item><t:p>Fruit</t:p></t:list-item></t:list>"#;
+    let formatted = list.replace("<t:p>", r#"<t:p t:style-name="White">"#);
+    for body in [
+        list.repeat(2),
+        format!("{list}<t:p>Next</t:p>{list}"),
+        formatted,
+    ] {
+        for target in [F::Docx, F::Doc] {
+            loss(&odt(styles, &body), target, Category::Numbering);
+        }
+    }
+    let input=br"{\rtf1\ansi {\*\listtable{\list\listtemplateid1\listsimple{\listlevel\levelnfc0\leveljc0\levelfollow0\levelstartat1{\leveltext\'02\'00.;}{\levelnumbers\'01;}\li720\fi-720}\listid1}}{\*\listoverridetable{\listoverride\listid1\listoverridecount0\ls1}}\pard\li720\fi-720\ls1\ilvl0 \fs48 First\par}";
+    for target in [F::Docx, F::Doc] {
+        loss(input, target, Category::Numbering);
+    }
+}
+
+#[test]
+fn cell_layout_tabs_and_empty_marks_are_checked_in_their_own_context() {
+    let styles = r#"<o:automatic-styles xmlns:f="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><s:style s:name="Break" s:family="paragraph"><s:paragraph-properties f:break-before="page"/></s:style><s:style s:name="Indent" s:family="paragraph"><s:paragraph-properties f:margin-left="0.25in"/></s:style><s:style s:name="Large" s:family="paragraph"><s:text-properties f:font-size="24pt"/></s:style></o:automatic-styles>"#;
+    let table = r#"<c:table><c:table-column/><c:table-column/><c:table-row><c:table-cell><t:p t:style-name="Break">A</t:p></c:table-cell><c:table-cell><t:p>B</t:p></c:table-cell></c:table-row></c:table>"#;
+    loss(&odt(styles, table), F::Docx, Category::Tables);
+    for body in [
+        r#"<t:p t:style-name="Indent">A<t:tab/>B</t:p>"#,
+        r#"<t:p t:style-name="Large"/>"#,
+    ] {
+        for target in [F::Docx, F::Doc] {
+            loss(&odt(styles, body), target, Category::ParagraphFormatting);
+        }
+    }
+    let local=br#"{\rtf1\ansi {\field{\*\fldinst HYPERLINK \\l "Here"}{\fldrslt First}}\par {\*\bkmkstart Here}Next{\*\bkmkend Here}}"#;
+    loss(local, F::Doc, Category::Fields);
+}
+
+#[test]
+fn individually_verified_properties_do_not_authorize_unverified_combinations() {
+    for target in [F::Docx, F::Doc] {
+        for body in [
+            r"\qc\fs36 Enlarged center",
+            r"\li720\tx1440 First\tab Last",
+            r"\qr One\tab Two",
+        ] {
+            let data = format!(r"{{\rtf1\ansi {body}}}");
+            loss(data.as_bytes(), target, Category::ParagraphFormatting);
+        }
+        let original = String::from_utf8(image("", r#"t:anchor-type="as-char""#, "")).unwrap();
+        let small = original
+            .replace("2in", "0.1in")
+            .replace("height=\"1in\"", "height=\"0.1in\"");
+        loss(small.as_bytes(), target, Category::Images);
+    }
+}
