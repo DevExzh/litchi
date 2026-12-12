@@ -20,8 +20,8 @@ pub(in crate::word) fn read(
 ) -> Result<Composition> {
     let mut rendering = crate::word::verified::Rendering::new(target);
     let source = super::coverage::open(bytes, &mut rendering, rec)?;
-    let doc = lower(&source, rec, target)?;
-    rendering.finish(&doc.0, rec)?;
+    let mut doc = lower(&source, rec, target)?;
+    rendering.finish(&mut doc.0, rec)?;
     bridge::count(&doc.0, rec);
     Ok(doc)
 }

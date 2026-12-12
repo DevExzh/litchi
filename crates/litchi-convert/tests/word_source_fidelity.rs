@@ -1542,3 +1542,16 @@ fn rendering_contract_excludes_relative_sizes_implicit_anchors_and_aligned_space
         loss(&trailing, target, Category::ParagraphFormatting);
     }
 }
+
+#[test]
+fn source_pair_kerning_is_explicit_in_word_defaults() {
+    for input in [
+        br"{\rtf1\ansi Word Two}".as_slice(),
+        &odt("", "<t:p>Word Two</t:p>"),
+    ] {
+        let styles = xml(input, "/word/styles.xml");
+        assert!(styles.contains(r#"<w:kern w:val="1""#), "{styles}");
+    }
+    let setting = xml(br"{\rtf1\ansi\kerning24 Word}", "/word/document.xml");
+    assert!(setting.contains(r#"<w:kern w:val="24""#));
+}

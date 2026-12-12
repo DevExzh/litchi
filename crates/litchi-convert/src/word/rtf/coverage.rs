@@ -74,6 +74,13 @@ pub(super) fn open(
     let mut status = Ok(());
     let pkg = litchi_rtf::Package::from_bytes_with_control_visitor(bytes, options, |item| {
         if status.is_ok() {
+            rendering.explicit_kerning |= matches!(
+                item,
+                SourceToken::Word {
+                    name: "kerning",
+                    ..
+                }
+            );
             status = tracker.visit(item, rec);
             if unverified && let SourceToken::Word { name, .. } = item {
                 let category = match tracker.category() {

@@ -11,6 +11,7 @@ use std::collections::BTreeSet;
 #[derive(Default)]
 pub(in crate::word) struct Rendering {
     enabled: bool,
+    pub(in crate::word) explicit_kerning: bool,
     // At most one finding per feature, regardless of source repetitions.
     uncertain: BTreeSet<Category>,
 }
@@ -130,6 +131,9 @@ impl Rendering {
         }
         let ns = n.tag_name().namespace().unwrap_or_default();
         let local = n.tag_name().name();
+        if attr.is_some_and(|a| a.namespace() == Some(STYLENS) && a.name() == "letter-kerning") {
+            self.explicit_kerning = true;
+        }
         if attr.is_none() && plain_body(n) {
             return;
         }
@@ -170,9 +174,18 @@ impl Rendering {
         self.uncertain.insert(category);
     }
 
-    pub(in crate::word) fn finish(mut self, doc: &Document, rec: &mut Recorder<'_>) -> Result<()> {
+    pub(in crate::word) fn finish(
+        mut self,
+        doc: &mut Document,
+        rec: &mut Recorder<'_>,
+    ) -> Result<()> {
         if !self.enabled {
             return Ok(());
+        }
+        // Both source formats render pair kerning by default. Word
+        // otherwise changes the width of pairs such as Wo, Tw and AV.
+        if !self.explicit_kerning {
+            doc.defaults.run.kerning.get_or_insert(1);
         }
         if !matches!(doc.body.as_slice(), [Block::Paragraph(_)]) || doc.sections.len() != 1 {
             self.uncertain.insert(Category::ParagraphFormatting);

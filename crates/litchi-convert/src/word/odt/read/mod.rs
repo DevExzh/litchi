@@ -239,7 +239,7 @@ fn lower<'a>(
     for dom in styles.into_iter().chain(std::iter::once(content)) {
         dom.finish(reader.rec, &mut reader.rendering)?;
     }
-    reader.rendering.finish(&reader.doc, reader.rec)?;
+    reader.rendering.finish(&mut reader.doc, reader.rec)?;
     bridge::count(&reader.doc, reader.rec);
     Ok((reader.doc, reader.resources))
 }
