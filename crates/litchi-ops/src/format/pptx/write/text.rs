@@ -161,6 +161,10 @@ impl TextValues {
             || self.character() != CharacterFormat::default()
     }
 
+    pub(super) fn assigns_rgb(&self) -> bool {
+        self.color.flatten().is_some()
+    }
+
     /// Whether a coalesced formatting run can stage these assignments and
     /// tell their change from the reader's model: run and
     /// paragraph character formatting, alignment and run text, but no

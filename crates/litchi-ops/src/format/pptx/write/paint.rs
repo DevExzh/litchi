@@ -2,7 +2,7 @@
 use super::*;
 use crate::value::{Base, Color, ColorContext};
 
-fn rich_color(key: &str, value: &crate::PropValue<'_>) -> Option<Color> {
+fn paint_color(key: &str, value: &crate::PropValue<'_>) -> Option<Color> {
     if !["line", "highlight", "color", "fill"]
         .iter()
         .any(|k| key.eq_ignore_ascii_case(k))
@@ -14,15 +14,17 @@ fn rich_color(key: &str, value: &crate::PropValue<'_>) -> Option<Color> {
         crate::PropValue::Text(s) => Color::parse(s, ColorContext::Drawing).ok()?,
         _ => return None,
     };
-    (!matches!(color.base(), Base::Rgb(rgb) if rgb.alpha() == 255)
-        || !color.transforms().is_empty())
-    .then_some(color)
+    Some(color)
+}
+
+fn direct_rgb(color: &Color) -> bool {
+    matches!(color.base(),Base::Rgb(rgb) if rgb.alpha()==255) && color.transforms().is_empty()
 }
 
 pub(super) fn has_rich_color(props: &Props<'_>) -> bool {
     props
         .iter()
-        .any(|(k, v)| rich_color(k.as_str(), v).is_some())
+        .any(|(k, v)| paint_color(k.as_str(), v).is_some_and(|c| !direct_rgb(&c)))
 }
 
 impl Pptx {
@@ -32,13 +34,20 @@ impl Pptx {
         props: &Props<'_>,
         limits: &SemanticLimits,
     ) -> Result<Option<Commit>> {
-        if !has_rich_color(props) {
-            return Ok(None);
-        }
         let mut colors: Vec<_> = props
             .iter()
-            .filter_map(|(k, v)| Some((k.as_str(), rich_color(k.as_str(), v)?)))
+            .filter_map(|(k, v)| Some((k.as_str(), paint_color(k.as_str(), v)?)))
             .collect();
+        if colors.is_empty() {
+            return Ok(None);
+        }
+        let mut seen = HashSet::new();
+        if !props
+            .iter()
+            .all(|(k, _)| seen.insert(k.as_str().to_ascii_lowercase()))
+        {
+            return Ok(None);
+        }
         let mut count = 0;
         let mut visit = |node: super::super::Node<'_>| -> Result<()> {
             count += 1;
@@ -53,9 +62,7 @@ impl Pptx {
                 {
                     (tree.kind, tree)
                 },
-                Item::Run(run) if run.cell == super::super::node::CellRef::NONE => {
-                    (Kind::Run, &run.shape)
-                },
+                Item::Run(run) if !run.is_covered_cell()? => (Kind::Run, &run.shape),
                 _ => {
                     colors.clear();
                     return Ok(());
@@ -65,14 +72,18 @@ impl Pptx {
                 colors.clear();
                 return Ok(());
             }
+            // Ordinary RGB stays on the native formatting path. A preset is
+            // reported as RGB and retains its source spelling on an equal write.
+            if colors.iter().all(|(_, c)| direct_rgb(c)) && !has_preset(tree.handle.view().xml()?) {
+                colors.clear();
+                return Ok(());
+            }
             // Leave alias resolution, duplicate assignments and unsupported keys to ordinary admission.
-            let mut seen = HashSet::new();
             if !props.iter().all(|(k, _)| {
                 kind.spec()
                     .props
                     .iter()
                     .any(|p| p.name.eq_ignore_ascii_case(k.as_str()))
-                    && seen.insert(k.as_str().to_ascii_lowercase())
             }) {
                 colors.clear();
                 return Ok(());
@@ -127,6 +138,7 @@ impl Pptx {
             return Ok(None);
         }
         let mut remaining = Props::new();
+        let mut retained_bytes = 0usize;
         for (k, v) in props.iter() {
             if !colors
                 .iter()
@@ -134,9 +146,13 @@ impl Pptx {
             {
                 remaining.push(k.reborrow(), v.reborrow());
             } else {
+                retained_bytes = retained_bytes.saturating_add(match v {
+                    crate::PropValue::Text(t) => t.len(),
+                    _ => size_of::<Color>(),
+                });
                 super::super::structure::bound(
                     LimitKind::StagedBytes,
-                    v.to_string().len(),
+                    retained_bytes,
                     limits.max_staged_bytes(),
                 )?;
             }
@@ -147,4 +163,9 @@ impl Pptx {
             self.set_inner(target.clone(), remaining, limits).map(Some)
         }
     }
+}
+
+/// A fast admission hint only. The scoped color projection confirms equality.
+pub(super) fn has_preset(xml: &[u8]) -> bool {
+    memchr::memmem::find(xml, b"prstClr").is_some()
 }

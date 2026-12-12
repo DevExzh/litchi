@@ -195,7 +195,6 @@ pub(crate) struct Facts<'a> {
     mixed_color: bool,
     mixed_bold: bool,
     mixed_italic: bool,
-    paragraph: Option<&'a ParagraphProperties>,
 }
 
 impl<'a> Facts<'a> {
@@ -230,7 +229,6 @@ impl<'a> Facts<'a> {
             mixed_color,
             mixed_bold,
             mixed_italic,
-            paragraph: paragraph.map(|paragraph| &paragraph.properties),
         }
     }
 
@@ -248,7 +246,7 @@ impl<'a> Facts<'a> {
 
     /// The value of a shape key read from the text.
     pub(crate) fn value(&self, key: ShapeKey) -> Option<Value<'a>> {
-        if let Some(paragraph) = self.paragraph {
+        if !self.body.paragraphs.is_empty() {
             let paragraph_key = match key {
                 ShapeKey::List => Some(ParagraphKey::List),
                 ShapeKey::Align => Some(ParagraphKey::Align),
@@ -262,17 +260,7 @@ impl<'a> Facts<'a> {
                 _ => None,
             };
             if let Some(paragraph_key) = paragraph_key {
-                let reported = paragraph_properties_value(paragraph, paragraph_key)?;
-                return self
-                    .body
-                    .paragraphs
-                    .iter()
-                    .skip(1)
-                    .all(|p| {
-                        paragraph_properties_value(&p.properties, paragraph_key).as_ref()
-                            == Some(&reported)
-                    })
-                    .then_some(reported);
+                return uniform_paragraph_value(self.body, paragraph_key);
             }
         }
         if let Some(first) = self.first {
@@ -415,6 +403,14 @@ pub(super) fn paragraph_properties_value(
 }
 
 /// OfficeCLI reads exact spacing (`a:spcPts`) only.
+pub(super) fn uniform_paragraph_value(body: &Body, key: ParagraphKey) -> Option<Value<'static>> {
+    let mut paragraphs = body.paragraphs.iter();
+    let reported = paragraph_properties_value(&paragraphs.next()?.properties, key)?;
+    paragraphs
+        .all(|p| paragraph_properties_value(&p.properties, key).as_ref() == Some(&reported))
+        .then_some(reported)
+}
+
 fn points_spacing(spacing: Option<Spacing>) -> Option<Value<'static>> {
     match spacing? {
         Spacing::Points(points) => Some(centipoints(i64::from(points))),
@@ -560,9 +556,12 @@ pub(crate) fn drawing_color(value: &drawing::Value) -> Option<Color> {
                             if color.transforms().is_empty() {
                                 let channel = (f64::from(alpha) * 255.0 / 100_000.0).round();
                                 let channel = channel.clamp(0.0, 255.0) as u8;
-                                color =
-                                    Color::new(crate::value::Base::Rgb(rgba.with_alpha(channel)));
-                                continue;
+                                if channel != 255 {
+                                    color = Color::new(crate::value::Base::Rgb(
+                                        rgba.with_alpha(channel),
+                                    ));
+                                    continue;
+                                }
                             }
                         }
                         (TransformKind::Alpha, alpha)

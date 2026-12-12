@@ -449,53 +449,57 @@ fn writable_formatting_keys_preserve_equivalent_source_spellings() {
         (SHAPES, "/slide[1]/table[1]/col[1]", "width"),
     ];
     let mut failures = Vec::new();
-    for (src, path, keys) in cases {
-        let original = open_bytes(fixture(src)).unwrap();
-        let part = path
-            .strip_prefix("/slide[")
-            .and_then(|s| s.split_once(']'))
-            .map_or_else(
-                || "/ppt/theme/theme1.xml".to_owned(),
-                |(slide, _)| format!("/ppt/slides/slide{slide}.xml"),
-            );
-        for key in keys.split_ascii_whitespace() {
-            // Exercise sparse producer properties before also testing the freshly authored value.
-            if let Some(current) = value(&original, path, key) {
-                match original.set(path, props! { Key::wire(key) => current.as_str() }) {
-                    Ok(after) if after.to_bytes().unwrap() == original.to_bytes().unwrap() => {},
-                    Ok(_) => failures.push(format!("original {path}.{key}={current} changed")),
-                    Err(error) => {
-                        failures.push(format!("original {path}.{key}={current}: {error}"))
-                    },
+    for mode in [litchi_ops::SourceMode::Auto, litchi_ops::SourceMode::Eager] {
+        let options = litchi_ops::OpenOptions::new().source_mode(mode);
+        for (src, path, keys) in cases {
+            let original = litchi_ops::open_bytes_with(fixture(src), &options).unwrap();
+            let part = path
+                .strip_prefix("/slide[")
+                .and_then(|s| s.split_once(']'))
+                .map_or_else(
+                    || "/ppt/theme/theme1.xml".to_owned(),
+                    |(slide, _)| format!("/ppt/slides/slide{slide}.xml"),
+                );
+            for key in keys.split_ascii_whitespace() {
+                // Exercise sparse producer properties before also testing the freshly authored value.
+                if let Some(current) = value(&original, path, key) {
+                    match original.set(path, props! { Key::wire(key) => current.as_str() }) {
+                        Ok(after) if after.to_bytes().unwrap() == original.to_bytes().unwrap() => {
+                        },
+                        Ok(_) => failures.push(format!("original {path}.{key}={current} changed")),
+                        Err(error) => {
+                            failures.push(format!("original {path}.{key}={current}: {error}"))
+                        },
+                    }
                 }
-            }
-            let authored = original
-                .set(path, props! { Key::wire(key) => requested(key) })
-                .unwrap();
-            let reported = if key == "padding" {
-                "padding.left"
-            } else {
-                key
-            };
-            let expected =
-                value(&authored, path, reported).unwrap_or_else(|| panic!("missing {path}.{key}"));
-            let bytes = edit_part(&authored.to_bytes().unwrap(), &part, alternate_lexicals);
-            let result = (|| -> litchi_ops::Result<bool> {
-                let file = open_bytes(bytes.clone())?;
-                let node = file.get(path)?;
-                let read = node
-                    .view()
-                    .format()?
-                    .find(|p| p.key() == reported)
-                    .map(|p| p.to_string());
-                if read.as_ref() != Some(&expected) {
-                    return Ok(false);
+                let authored = original
+                    .set(path, props! { Key::wire(key) => requested(key) })
+                    .unwrap();
+                let reported = if key == "padding" {
+                    "padding.left"
+                } else {
+                    key
+                };
+                let expected = value(&authored, path, reported)
+                    .unwrap_or_else(|| panic!("missing {path}.{key}"));
+                let bytes = edit_part(&authored.to_bytes().unwrap(), &part, alternate_lexicals);
+                let result = (|| -> litchi_ops::Result<bool> {
+                    let file = litchi_ops::open_bytes_with(bytes.clone(), &options)?;
+                    let node = file.get(path)?;
+                    let read = node
+                        .view()
+                        .format()?
+                        .find(|p| p.key() == reported)
+                        .map(|p| p.to_string());
+                    if read.as_ref() != Some(&expected) {
+                        return Ok(false);
+                    }
+                    let after = file.set(path, props! { Key::wire(key) => expected.as_str() })?;
+                    Ok(after.to_bytes()? == bytes && value(&after, path, reported) == read)
+                })();
+                if !matches!(result, Ok(true)) {
+                    failures.push(format!("{path}.{key}={expected}: {result:?}"));
                 }
-                let after = file.set(path, props! { Key::wire(key) => expected.as_str() })?;
-                Ok(after.to_bytes()? == bytes && value(&after, path, reported) == read)
-            })();
-            if !matches!(result, Ok(true)) {
-                failures.push(format!("{path}.{key}={expected}: {result:?}"));
             }
         }
     }
@@ -562,4 +566,56 @@ fn a_reported_transformed_highlight_keeps_its_paint() {
         .set(run, props! {Key::wire("highlight") => "CC00FF"})
         .unwrap();
     assert_eq!(value(&flat, run, "highlight").as_deref(), Some("#CC00FF"));
+}
+
+#[test]
+fn alternate_color_models_survive_readback_for_shapes_and_cell_runs() {
+    let run = "/slide[1]/shape[1]/paragraph[1]/run[1]";
+    let cell_run = "/slide[1]/table[1]/tr[1]/tc[1]/paragraph[1]/run[1]";
+    for color in [
+        r#"<a:prstClr val="red"/>"#,
+        r#"<a:schemeClr val="accent1"><a:tint val="30000"/></a:schemeClr>"#,
+        r#"<a:srgbClr val="123456"><a:alpha val="100%"/></a:srgbClr>"#,
+    ] {
+        let bytes = edit_part(&fixture(SHAPES), SLIDE, |xml| {
+            replace(
+                xml,
+                "<a:noFill/></p:spPr>",
+                &format!("<a:noFill/><a:ln><a:solidFill>{color}</a:solidFill></a:ln></p:spPr>"),
+            )
+            .replace(
+                r#"<a:rPr lang="en-US" dirty="0" smtClean="0"/>"#,
+                &format!("<a:rPr lang=\"en-US\"><a:highlight>{color}</a:highlight></a:rPr>"),
+            )
+            .replace(
+                r#"<a:rPr lang="en-US" dirty="0"/>"#,
+                &format!("<a:rPr lang=\"en-US\"><a:highlight>{color}</a:highlight></a:rPr>"),
+            )
+        });
+        for (path, key) in [(SHAPE, "line"), (run, "highlight"), (cell_run, "highlight")] {
+            assert_reapply(&bytes, path, key);
+        }
+    }
+}
+
+#[test]
+fn a_mixed_paragraph_property_is_absent_from_the_broadcast_target() {
+    let bytes = edit_part(&fixture(SHAPES), SLIDE, |s| {
+        let first = s.find("<a:tc>").unwrap();
+        let after = s[first..].find("</a:p>").unwrap() + first;
+        let mut xml = s.to_owned();
+        xml.insert_str(
+            after + 6,
+            r#"<a:p><a:pPr rtl="0"/><a:r><a:t>Second</a:t></a:r></a:p>"#,
+        );
+        let para = xml[first..].find("<a:p>").unwrap() + first;
+        xml.insert_str(para + 5, r#"<a:pPr rtl="true"/>"#);
+        xml
+    });
+    let file = open_bytes(bytes).unwrap();
+    assert_eq!(value(&file, CELL, "direction"), None);
+    let after = file
+        .set(CELL, props! {Key::wire("direction") => "rtl"})
+        .unwrap();
+    assert_eq!(value(&after, CELL, "direction").as_deref(), Some("rtl"));
 }

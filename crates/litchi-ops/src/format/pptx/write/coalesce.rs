@@ -224,6 +224,7 @@ enum BatchKind {
 
 #[derive(Clone)]
 struct CachedScene {
+    preset_colors: std::sync::OnceLock<bool>,
     // Notes have their own scene. Planning them must not read unrelated
     // slide shapes (which can legitimately lie outside the edit profile).
     scene: Option<Scene>,
@@ -237,6 +238,16 @@ struct CachedScene {
     /// The notes page's body placeholder: its notes-scene position and
     /// body; `Some(None)` when the slide has none.
     notes: Option<NotesBody>,
+}
+
+impl CachedScene {
+    fn has_preset_color(&self) -> bool {
+        *self.preset_colors.get_or_init(|| {
+            self.scene.as_ref().is_some_and(|scene| {
+                super::paint::has_preset(litchi_pptx::shape::owned::raw::xml(scene))
+            })
+        })
+    }
 }
 
 /// A notes page's body placeholder: its notes-scene position and the
@@ -825,6 +836,9 @@ fn format_plan(
             "PPTX shape scene cache was lost during admission",
         ));
     };
+    if values.assigns_rgb() && cached.has_preset_color() {
+        return Ok(None);
+    }
     let Some(handle) = direct_handle(cached, kind, ordinal)? else {
         return Ok(None);
     };
@@ -1031,6 +1045,7 @@ fn story_plan(
     }) {
         let cached = if notes {
             CachedScene {
+                preset_colors: Default::default(),
                 scene: None,
                 shapes: Box::default(),
                 placeholders: Box::default(),
@@ -1052,6 +1067,9 @@ fn story_plan(
             "PPTX shape scene cache was lost during admission",
         ));
     };
+    if !notes && values.assigns_rgb() && cached.has_preset_color() {
+        return Ok(None);
+    }
     let (shape, target, scope, original_text) = match story.cell {
         None => {
             let notes_was_cached = cached.notes.is_some();
@@ -1317,6 +1335,7 @@ fn cache_scene(scene: Scene) -> Result<CachedScene> {
         }
     }
     Ok(CachedScene {
+        preset_colors: Default::default(),
         scene: Some(scene),
         shapes: shapes.into_boxed_slice(),
         placeholders: placeholders.into_boxed_slice(),

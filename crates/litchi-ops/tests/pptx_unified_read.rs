@@ -763,10 +763,15 @@ fn authored_shape_slide_crop_and_merge_properties_reach_both_owners() {
     let mut out = Vec::new();
     package.write_to(std::io::Cursor::new(&mut out)).unwrap();
     for file in files(out) {
+        // The two paragraphs use different lists. Each retains its own
+        // descriptor; the shape cannot supply one list to reapply to both.
+        assert_eq!(
+            property(&file.get("/slide[1]/shape[2]").unwrap(), "list"),
+            None
+        );
         for (path, key, expected) in [
             ("/slide[1]", "background", "#123456"),
             ("/slide[1]", "transition", "fade"),
-            ("/slide[1]/shape[2]", "list", "bullet"),
             ("/slide[1]/shape[2]/paragraph[1]", "list", "bullet"),
             ("/slide[1]/shape[2]/paragraph[2]", "list", "romanLc"),
             ("/slide[1]/shape[3]", "geometry", "rect"),

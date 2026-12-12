@@ -659,6 +659,18 @@ impl CellRef {
 }
 
 impl TextItem {
+    pub(super) fn is_covered_cell(&self) -> Result<bool> {
+        let Some((row, column)) = self.cell.get() else {
+            return Ok(false);
+        };
+        let table = self.shape.handle.table()?;
+        let Some(cell) = table.cell(row as usize, column as usize)? else {
+            return Ok(true);
+        };
+        let merge = visual::cell_merge(cell.xml()?)?;
+        Ok(merge[2].is_some() || merge[3].is_some())
+    }
+
     /// The steps of the node whose body holds the text: the shape, the
     /// table cell, or the notes node.
     pub(super) fn owner_steps(&self, canonical: bool) -> Builder {
@@ -2470,22 +2482,18 @@ impl<'a> Props<'a> {
                 CellKey::Wrap => body.as_ref().map(|b| {
                     Value::Bool(b.properties.wrap == litchi_drawingml::text::Wrap::Square)
                 }),
-                CellKey::Direction => text::paragraph_properties_value(
-                    &body.as_ref()?.paragraphs.first()?.properties,
-                    ParagraphKey::Direction,
-                ),
-                CellKey::LineSpacing => text::paragraph_properties_value(
-                    &body.as_ref()?.paragraphs.first()?.properties,
-                    ParagraphKey::LineSpacing,
-                ),
-                CellKey::SpaceBefore => text::paragraph_properties_value(
-                    &body.as_ref()?.paragraphs.first()?.properties,
-                    ParagraphKey::SpaceBefore,
-                ),
-                CellKey::SpaceAfter => text::paragraph_properties_value(
-                    &body.as_ref()?.paragraphs.first()?.properties,
-                    ParagraphKey::SpaceAfter,
-                ),
+                CellKey::Direction => {
+                    text::uniform_paragraph_value(body.as_ref()?, ParagraphKey::Direction)
+                },
+                CellKey::LineSpacing => {
+                    text::uniform_paragraph_value(body.as_ref()?, ParagraphKey::LineSpacing)
+                },
+                CellKey::SpaceBefore => {
+                    text::uniform_paragraph_value(body.as_ref()?, ParagraphKey::SpaceBefore)
+                },
+                CellKey::SpaceAfter => {
+                    text::uniform_paragraph_value(body.as_ref()?, ParagraphKey::SpaceAfter)
+                },
                 CellKey::Colspan => merge[0].map(Value::Int),
                 CellKey::Rowspan => merge[1].map(Value::Int),
                 CellKey::Hmerge => merge[2].map(|_| Value::Bool(true)),

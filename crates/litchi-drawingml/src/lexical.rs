@@ -199,6 +199,35 @@ pub fn equivalent(element: &[u8], name: &[u8], left: &str, right: &str) -> bool 
             .ok()
             .zip(crate::coordinate::Coordinate::parse_emu(right).ok())
             .is_some_and(|(a, b)| a == b),
-        Domain::Token | Domain::String => false,
+        Domain::Token => {
+            normalize(element, name, Cow::Borrowed(left))
+                == normalize(element, name, Cow::Borrowed(right))
+        },
+        Domain::String => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decoding_respects_the_attribute_type_and_xml_whitespace() {
+        let mut reader = quick_xml::Reader::from_str(r#"<a:ea typeface="  A&#x9;B  "/>"#);
+        let quick_xml::events::Event::Empty(tag) = reader.read_event().unwrap() else {
+            unreachable!()
+        };
+        assert_eq!(
+            attribute(&tag, b"typeface", reader.decoder())
+                .unwrap()
+                .as_deref(),
+            Some("  A\tB  ")
+        );
+        assert!(!equivalent(b"ea", b"typeface", "001", "1"));
+        assert!(!equivalent(b"ln", b"w", "x", "y"));
+        assert!(equivalent(b"spcPct", b"val", " 80.0% ", "0080000"));
+        assert!(equivalent(b"bodyPr", b"lIns", "1in", "914400"));
+        assert!(!equivalent(b"ext", b"cx", "1in", "914400"));
+        assert_eq!(boolean("\u{a0}true"), None);
     }
 }
