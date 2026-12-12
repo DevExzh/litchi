@@ -63,9 +63,8 @@ def accepted(folder):
     ]:
         targets = ("xlsx",) if "paper" in options else ("xlsx", "xlsb")
         yield bill(folder, name, **options), targets
-    yield bill(folder, "legacy", margin="1.5cm"), ("xls",)
-    yield bill(folder, "regional", margin="1.5cm", hidden=True, second=True), ("xls",)
-
+    yield bill(folder, "legacy", margin="1.5cm"), ("xls", "xlsx", "xlsb")
+    yield bill(folder, "regional", margin="1.5cm", hidden=True, second=True), ("xls", "xlsx", "xlsb")
 
     for name, options in [
         ("title", dict(outline=False, shape=None)),
@@ -77,6 +76,12 @@ def accepted(folder):
 
 
 def refused(folder):
+    yield bill(folder, "large-font", margin="1.5cm", size=16, height=20, weight="bold",
+               font="Arial", title="Value", amount="0", second=True), ("xls",)
+    yield bill(folder, "tight-row", margin="1.5cm", size=14, height=16, weight="bold",
+               title="Start Range", amount="1"), ("xls",)
+    yield bill(folder, "biff-margin"), ("xls",)
+    yield bill(folder, "binary-a4", paper="a4"), ("xlsb",)
     yield deck(folder, "leading", line="100%"), ("pptx",)
     yield deck(folder, "missing-paint", fill=None), ("pptx",)
     yield deck(folder, "ellipse", shape="ellipse"), ("pptx",)

@@ -68,12 +68,10 @@ fn master<'a>(n: Element<'a>, target: FileFormat) -> Option<&'a str> {
                     ("8.5in", "11in") | ("21cm", "29.7cm")
                 ) || (target != FileFormat::Xlsx
                     && p.attribute((FONS, "page-width"))? != "8.5in")
-                    || p.attribute((FONS, "margin"))?
-                        != if target == FileFormat::Xls {
-                            "1.5cm"
-                        } else {
-                            "2cm"
-                        }
+                    || !matches!(
+                        (target, p.attribute((FONS, "margin"))?),
+                        (_, "1.5cm") | (FileFormat::Xlsx | FileFormat::Xlsb, "2cm")
+                    )
                 {
                     return None;
                 }
@@ -161,7 +159,13 @@ fn cell_style(n: Element<'_>, target: FileFormat) -> bool {
         }
         let ok = match (p.tag_name().namespace(), p.tag_name().name()) {
             (Some(STYLENS), "text-properties") => {
+                // BIFF8 has additional horizontal padding. Large fonts can
+                // clip a date even when both readers report the same width.
                 typography(p)
+                    && (target != FileFormat::Xls
+                        || p.attribute((FONS, "font-size"))
+                            .and_then(|s| positive_points(s, 8..=10))
+                            .is_some())
                     && (target != FileFormat::Xls
                         || matches!(
                             p.attribute((FONS, "color")),
@@ -228,6 +232,7 @@ fn styles<'a>(n: Element<'a>, master: &str, target: FileFormat) -> Option<Styles
                 let width = length.emu()?.value;
                 if !leaf(p, &[WIDTH])
                     || !(360_000..=4_320_000).contains(&width)
+                    || target == FileFormat::Xls && width < 1_080_000
                     || width % 3600 != 0
                 {
                     return None;
@@ -239,9 +244,17 @@ fn styles<'a>(n: Element<'a>, master: &str, target: FileFormat) -> Option<Styles
                 if !leaf(p, &[HEIGHT]) {
                     return None;
                 }
-                result
-                    .heights
-                    .insert(name, positive_points(p.attribute(HEIGHT)?, 12..=48)?);
+                result.heights.insert(
+                    name,
+                    positive_points(
+                        p.attribute(HEIGHT)?,
+                        if target == FileFormat::Xls {
+                            18..=48
+                        } else {
+                            12..=48
+                        },
+                    )?,
+                );
             },
             "table-cell" if fields(node, &[NAME, FAMILY, DATA]) && cell_style(node, target) => {
                 let display = match node.attribute(DATA) {
