@@ -641,7 +641,7 @@ fn historical_allocation_allows_a_higher_noncolliding_tree_id_only_for_legacy_bo
         assert_eq!(edit.add_text_box(0, "New", (0, 0, 100, 100)).unwrap(), 43);
         for (tail, forged_id, legacy) in [
             ("", id, false),
-            ("", id + 1, true),
+            ("", if remove { 2 } else { id + 1 }, true),
             (
                 r#"<p:extLst><p:ext uri="urn:test"><p:spTgt spid="5"/></p:ext></p:extLst>"#,
                 5,
@@ -666,4 +666,70 @@ fn replacement_suffix_cannot_restore_an_invalid_box_as_a_reversed_deletion() {
             assert!(Patch::from_bytes(&wrapped).is_err());
         }
     }
+}
+#[test]
+fn historical_replacements_check_surviving_ids_across_gaps() {
+    for root in [1, 5, 6, 42] {
+        let (bytes, forward, inverse) = text_box_pair(root, true, "", 4, true);
+        let header = b"LPSX0004";
+        let (before, after) = xmls(&forward[header.len()..]);
+        let xml = std::str::from_utf8(after).unwrap();
+        let start = xml.rfind("<p:sp ").unwrap();
+        let end = xml.rfind("</p:spTree>").unwrap();
+        // The original editor could add three boxes and remove the middle
+        // one. Only the two remaining IDs have to be free.
+        let extra = xml[start..end]
+            .replace("Text Box 4", "Text Box 6")
+            .replace(r#"id="4""#, r#"id="6""#);
+        let after = format!("{}{}{}", &xml[..end], extra, &xml[end..]);
+        let add = [
+            header.as_slice(),
+            &with_xmls(&forward[header.len()..], before, after.as_bytes()),
+        ]
+        .concat();
+        let undo = [
+            header.as_slice(),
+            &with_xmls(&inverse[header.len()..], after.as_bytes(), before),
+        ]
+        .concat();
+        if root == 6 {
+            assert!(Patch::from_bytes(&add).is_err());
+            assert!(Patch::from_bytes(&undo).is_err());
+            continue;
+        }
+        let source = fresh(bytes.clone());
+        let changed = source
+            .apply(&Patch::from_bytes(&add).unwrap())
+            .unwrap()
+            .into_package();
+        let inverse = Patch::from_bytes(&undo).unwrap();
+        assert_eq!(
+            changed
+                .apply(&inverse)
+                .unwrap()
+                .into_package()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+        let _ = fresh(changed.to_bytes().unwrap()).apply(&inverse).unwrap();
+    }
+}
+
+#[test]
+fn historical_replacement_can_add_before_removing_the_largest_shape() {
+    let (bytes, add, undo) = text_box_pair(42, true, "", 5, true);
+    let changed = fresh(bytes.clone())
+        .apply(&Patch::from_bytes(&add).unwrap())
+        .unwrap()
+        .into_package();
+    assert_eq!(
+        changed
+            .apply(&Patch::from_bytes(&undo).unwrap())
+            .unwrap()
+            .into_package()
+            .to_bytes()
+            .unwrap(),
+        bytes
+    );
 }

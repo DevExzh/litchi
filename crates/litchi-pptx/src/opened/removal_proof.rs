@@ -251,9 +251,9 @@ pub(super) fn strip_text_box_suffix(
         return Ok(None);
     };
     let mut last_id = first_id;
-    // Temporary additions followed by removals may leave gaps in a current
-    // replacement. The older allocation exception requires the exact sequence.
-    let consecutive = append_source.is_some() || legacy;
+    // A replacement can remove an original or a temporary shape after
+    // allocating its successors. Only pure appends require consecutive IDs.
+    let consecutive = append_source.is_some();
     for shape in &added[1..] {
         let next = shape.span()?.range(candidate.len())?;
         let Some(id) = shape.id() else {
@@ -284,7 +284,11 @@ pub(super) fn strip_text_box_suffix(
     let mut collision = false;
     let reference = super::transaction::visit_shape_ids(retained, |id| {
         if legacy {
-            collision |= (first_id..=last_id).contains(&id);
+            // The suffix is strictly increasing. A gap can contain the
+            // tree's own ID without any of the surviving boxes using it.
+            collision |= added
+                .binary_search_by_key(&Some(id), |shape| shape.id())
+                .is_ok();
         } else {
             floor = floor.max(id);
         }
