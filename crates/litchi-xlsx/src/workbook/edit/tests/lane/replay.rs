@@ -179,7 +179,7 @@ fn matching_reuse_replays_like_the_ordinary_writer_and_keeps_disjoint_changes() 
 }
 
 #[test]
-fn indexed_numeric_edit_still_guards_the_table_used_to_resolve_its_row() {
+fn indexed_numeric_edit_does_not_depend_on_an_unchanged_neighbor() {
     let original = book();
     let mut edit = original.edit().unwrap();
     edit.sheet("Sheet1")
@@ -190,7 +190,18 @@ fn indexed_numeric_edit_still_guards_the_table_used_to_resolve_its_row() {
     let changed = edit.commit().unwrap();
     let table = original.inner.shared_strings_uri.as_ref().unwrap();
     let foreign = replace_xml(&original, table, "Sales", "Different");
-    assert_conflict(&foreign, changed.patch());
+    let applied = foreign.apply(changed.patch()).unwrap();
+    check_text(applied.package(), "Sheet1", "A1", "Different");
+    assert_eq!(
+        applied
+            .package()
+            .apply(&applied.patch().inverse())
+            .unwrap()
+            .into_package()
+            .to_bytes()
+            .unwrap(),
+        foreign.to_bytes().unwrap()
+    );
     let matching = Package::from_bytes(&original.to_bytes().unwrap()).unwrap();
     let replay = matching.apply(changed.patch()).unwrap();
     assert_eq!(
@@ -256,5 +267,154 @@ fn a_shared_dependency_conflict_rejects_all_actions_of_a_transaction() {
             .to_bytes()
             .unwrap(),
         commit.package().to_bytes().unwrap()
+    );
+}
+
+fn other_grid(body: &str) -> Package {
+    let source = book();
+    let mut opc = source.inner.package.clone();
+    let uri = &source.sheet("Other").unwrap().unwrap().data.part_uri;
+    opc.get_part_mut(uri).unwrap().set_blob(format!(r#"<worksheet xmlns="{MAIN}"><sheetData><row r="1">{body}</row></sheetData></worksheet>"#).into_bytes());
+    Package::from_opc(opc).unwrap()
+}
+
+#[test]
+fn restored_sheet_must_keep_all_its_unresolved_indices() {
+    let source = other_grid(r#"<c r="A1" t="s"><v>4</v></c><c r="B1" t="s"><v>8</v></c>"#);
+    let mut edit = source.edit().unwrap();
+    edit.remove("Other").unwrap().unwrap();
+    let removed = edit.commit().unwrap();
+    let restore = removed.patch().inverse();
+    let restored = removed.package().apply(&restore).unwrap();
+    check_text(restored.package(), "Other", "A1", "");
+    let branch = set(removed.package(), "Sheet1", "C1", "NewLabel");
+    assert_conflict(branch.package(), &restore);
+    assert_conflict(
+        &Package::from_bytes(&branch.package().to_bytes().unwrap()).unwrap(),
+        &restore,
+    );
+    check_text(branch.package(), "Sheet1", "C1", "NewLabel");
+}
+
+#[test]
+fn removing_a_sheet_allows_unrelated_growth_before_the_first_missing_index() {
+    let original = other_grid(r#"<c r="A1" t="s"><v>6</v></c><c r="B1" t="s"><v>2</v></c>"#);
+    let mut edit = original.edit().unwrap();
+    edit.remove("Other").unwrap().unwrap();
+    let removed = edit.commit().unwrap();
+    let branch = set(removed.package(), "Sheet1", "C1", "NewLabel");
+    let restored = branch.package().apply(&removed.patch().inverse()).unwrap();
+    check_text(restored.package(), "Other", "A1", "");
+    check_text(restored.package(), "Other", "B1", "Existing");
+    check_text(restored.package(), "Sheet1", "C1", "NewLabel");
+    let previous = restored
+        .package()
+        .apply(&restored.patch().inverse())
+        .unwrap();
+    assert_eq!(
+        previous.package().to_bytes().unwrap(),
+        branch.package().to_bytes().unwrap()
+    );
+}
+
+#[test]
+fn numeric_only_replay_and_inverse_allow_a_sibling_string_edit() {
+    let original = other_grid(r#"<c r="D1"><v>44</v></c>"#);
+    let mut edit = original.edit().unwrap();
+    edit.sheet("Other").unwrap().unwrap().set("D1", 42).unwrap();
+    let numeric = edit.commit().unwrap();
+    assert!(numeric.patch().string_guard.is_none());
+    for label in ["Sales", "NewLabel"] {
+        let sibling = set(&original, "Sheet1", "C1", label);
+        let applied = sibling.package().apply(numeric.patch()).unwrap();
+        let later = set(numeric.package(), "Sheet1", "C1", label);
+        assert_eq!(
+            applied.package().to_bytes().unwrap(),
+            later.package().to_bytes().unwrap()
+        );
+        let undone = later.package().apply(&numeric.patch().inverse()).unwrap();
+        assert_eq!(
+            undone.package().to_bytes().unwrap(),
+            sibling.package().to_bytes().unwrap()
+        );
+    }
+}
+
+#[test]
+fn additional_empty_sheet_is_independent_of_an_append_in_both_directions() {
+    let original = book();
+    let add_blank = |book: &Package| {
+        let mut edit = book.edit().unwrap();
+        edit.add("Third").unwrap();
+        edit.commit().unwrap().into_package()
+    };
+    let append = set(&original, "Sheet1", "B1", "NewLabel");
+    let sibling = add_blank(&original);
+    let result = sibling.apply(append.patch()).unwrap();
+    check_text(result.package(), "Sheet1", "B1", "NewLabel");
+    assert!(result.package().sheet("Third").unwrap().is_some());
+    let later = add_blank(append.package());
+    let restored = later.apply(&append.patch().inverse()).unwrap();
+    assert_eq!(
+        restored.package().to_bytes().unwrap(),
+        sibling.to_bytes().unwrap()
+    );
+}
+
+#[test]
+fn replay_rewrites_only_its_items_and_refreshes_the_recipient_counts() {
+    let original = book();
+    let table = original.inner.shared_strings_uri.as_ref().unwrap();
+    let unrelated = replace_xml(&original, table, "Spare", "Unrelated");
+    for label in ["Existing", "NewLabel"] {
+        let edit = set(&original, "Sheet1", "B1", label);
+        let sibling = set(&unrelated, "Other", "B1", "Sales");
+        let applied = sibling.package().apply(edit.patch()).unwrap();
+        let expected = set(sibling.package(), "Sheet1", "B1", label);
+        assert_eq!(
+            applied.package().to_bytes().unwrap(),
+            expected.package().to_bytes().unwrap()
+        );
+        let undo = applied.package().apply(&applied.patch().inverse()).unwrap();
+        assert_eq!(
+            undo.package().to_bytes().unwrap(),
+            sibling.package().to_bytes().unwrap()
+        );
+        let later = set(edit.package(), "Other", "B1", "Sales");
+        let inverse = later.package().apply(&edit.patch().inverse()).unwrap();
+        let before = set(&original, "Other", "B1", "Sales");
+        assert_eq!(
+            inverse.package().to_bytes().unwrap(),
+            before.package().to_bytes().unwrap()
+        );
+    }
+}
+
+#[test]
+fn append_guard_distinguishes_equal_minima_at_different_coordinates() {
+    let original = other_grid(r#"<c r="A1" t="s"><v>6</v></c><c r="B1" t="s"><v>8</v></c>"#);
+    let append = set(&original, "Sheet1", "B1", "NewLabel");
+    let sheet = original.sheet("Other").unwrap().unwrap();
+    let moved = replace_xml(&original, &sheet.data.part_uri, "B1", "C1");
+    let shifted = replace_xml(&original, &sheet.data.part_uri, "<v>8</v>", "<v>7</v>");
+    assert_conflict(&moved, append.patch());
+    assert_conflict(&shifted, append.patch());
+}
+
+#[test]
+fn undo_keeps_an_independent_unreferenced_tail_at_its_original_index() {
+    let original = book();
+    let append = set(&original, "Sheet1", "B1", "NewLabel");
+    let used = set(append.package(), "Other", "B1", "Later");
+    assert_conflict(used.package(), &append.patch().inverse());
+    let unused = set(used.package(), "Other", "B1", "Sales");
+    let undo = unused.package().apply(&append.patch().inverse()).unwrap();
+    check_text(undo.package(), "Other", "B1", "Sales");
+    let items = undo.package().inner.shared_strings().unwrap().unwrap();
+    assert_eq!(items[5].as_str(), "Later");
+    let redo = undo.package().apply(&undo.patch().inverse()).unwrap();
+    assert_eq!(
+        redo.package().to_bytes().unwrap(),
+        unused.package().to_bytes().unwrap()
     );
 }

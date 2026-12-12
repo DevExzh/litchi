@@ -10,31 +10,32 @@ use quick_xml::reader::NsReader;
 use std::collections::HashMap;
 use std::io::Write as _;
 
-/// Index only simple items. Rich runs, phonetic text and extensions belong
-/// to the existing cell and must never be adopted by a plain string set.
-pub(crate) fn plain_index(xml: &[u8], values: &[Text]) -> Result<HashMap<Text, usize>> {
-    // Inspect physical items as well as the already-decoded values. An ignored
-    // extension or an alternate representation still belongs to its source cell.
+/// Visit direct shared items, preserving the exact spans of rich and
+/// phonetic payloads. Callers use the physical table to splice, and the
+/// selected compatibility projection to compare item identities.
+fn visit_items(
+    xml: &[u8],
+    mut visit: impl FnMut(usize, std::ops::Range<usize>, bool) -> Result<()>,
+) -> Result<usize> {
     let mut reader = NsReader::from_reader(xml);
-    let mut index = HashMap::new();
     let mut depth = 0usize;
     let mut items = 0usize;
     let mut current = None;
     loop {
+        let start = xml.len() - reader.get_ref().len();
         let (ns, event) = reader
             .read_resolved_event()
             .map_err(|e| invalid(e.to_string()))?;
         match &event {
             Event::Start(tag) | Event::Empty(tag) => {
                 if depth == 1 && is_spreadsheetml_name(&ns, tag.name(), b"si") {
-                    current = Some(tag.attributes_raw().is_empty());
-                    items += 1;
-                } else if let Some(plain) = &mut current {
+                    current = Some((start, tag.attributes_raw().is_empty()));
+                } else if let Some((_, plain)) = &mut current {
                     *plain &= depth == 2
                         && is_spreadsheetml_name(&ns, tag.name(), b"t")
                         && tag
                             .checked_attributes()
-                            .all(|a| a.is_ok_and(|a| a.key.as_ref() == b"xml:space"));
+                            .all(|attr| attr.is_ok_and(|a| a.key.as_ref() == b"xml:space"));
                 }
                 if matches!(event, Event::Start(_)) {
                     depth += 1;
@@ -44,27 +45,87 @@ pub(crate) fn plain_index(xml: &[u8], values: &[Text]) -> Result<HashMap<Text, u
             Event::End(_) => {
                 depth = depth
                     .checked_sub(1)
-                    .ok_or_else(|| invalid("invalid shared-string depth"))?;
+                    .ok_or_else(|| invalid("invalid shared-string depth"))?
             },
             Event::Eof => break,
             _ => continue,
         }
-        if depth == 1 && current.take() == Some(true) {
-            let Some(value) = values.get(items - 1) else {
-                return Ok(HashMap::new());
-            };
+        if depth == 1
+            && let Some((begin, plain)) = current.take()
+        {
+            visit(items, begin..xml.len() - reader.get_ref().len(), plain)?;
+            items += 1;
+        }
+    }
+    Ok(items)
+}
+
+/// Index only simple items. Rich runs, phonetic text and extensions belong
+/// to the existing cell and must never be adopted by a plain string set.
+pub(crate) fn plain_index(xml: &[u8], values: &[Text]) -> Result<HashMap<Text, usize>> {
+    let mut index = HashMap::new();
+    let items = visit_items(xml, |position, _, plain| {
+        if plain && let Some(value) = values.get(position) {
             index
                 .try_reserve(1)
                 .map_err(|e| allocation("plain shared-string index", e))?;
-            index.entry(value.clone()).or_insert(items - 1);
+            index.entry(value.clone()).or_insert(position);
         }
-    }
+        Ok(())
+    })?;
+    // A compatibility wrapper can change the relationship between direct
+    // physical items and selected indices.
     if items != values.len() {
-        // Markup compatibility selected items nested in a wrapper. Direct raw
-        // offsets alone cannot identify which decoded value belongs to each item.
         index.clear();
     }
     Ok(index)
+}
+
+pub(crate) fn matching_items(before: &[u8], current: &[u8], indexes: &[usize]) -> Result<bool> {
+    fn selected<'a>(xml: &'a [u8], indexes: &[usize]) -> Result<Vec<Option<&'a [u8]>>> {
+        let mut result = Vec::new();
+        let mut requested = indexes.iter().copied().peekable();
+        visit_items(xml, |position, span, plain| {
+            if requested.next_if_eq(&position).is_some() {
+                result
+                    .try_reserve(1)
+                    .map_err(|e| allocation("shared-string item dependencies", e))?;
+                // The caller has already compared decoded text. Plain strings
+                // can differ in spelling, whereas formatting is significant.
+                result.push((!plain).then(|| &xml[span]));
+            }
+            Ok(())
+        })?;
+        Ok(result)
+    }
+    let left = litchi_ooxml_common::mce::process_ooxml(before)?;
+    let right = litchi_ooxml_common::mce::process_ooxml(current)?;
+    Ok(selected(&left, indexes)? == selected(&right, indexes)?)
+}
+
+/// Remove the plain suffix created by an append while preserving the
+/// recipient's own prefix and extension bytes.
+pub(crate) fn remove_appended(xml: &[u8], keep: usize, total: usize) -> Result<Vec<u8>> {
+    let mut output = Vec::new();
+    output
+        .try_reserve_exact(xml.len())
+        .map_err(|e| allocation("shared-string prefix", e))?;
+    let mut copied = 0;
+    let items = visit_items(xml, |index, span, plain| {
+        if index >= keep {
+            if !plain {
+                return Err(invalid("expected a plain appended string"));
+            }
+            output.extend_from_slice(&xml[copied..span.start]);
+            copied = span.end;
+        }
+        Ok(())
+    })?;
+    if items != total {
+        return Err(invalid("shared-string item count mismatch"));
+    }
+    output.extend_from_slice(&xml[copied..]);
+    Ok(output)
 }
 
 /// Reference statistics for an immutable table.
@@ -90,6 +151,38 @@ impl References {
 }
 
 pub(crate) fn scan_references(xml: &[u8], table_len: usize) -> Result<References> {
+    scan_grid(xml, table_len, None, false)
+}
+
+/// A reference is identified by the sheet part, the physical cell coordinate
+/// and the index in its value, including an index that does not yet resolve.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) struct Reference {
+    pub(crate) cell: litchi_sheet::Cell,
+    pub(crate) index: usize,
+}
+
+pub(crate) fn grid_references(xml: &[u8], from: usize) -> Result<Vec<Reference>> {
+    selected_references(xml, from, false)
+}
+
+pub(crate) fn append_references(xml: &[u8], from: usize) -> Result<Vec<Reference>> {
+    selected_references(xml, from, true)
+}
+
+fn selected_references(xml: &[u8], from: usize, require_complete: bool) -> Result<Vec<Reference>> {
+    let mut selected = Vec::new();
+    scan_grid(xml, from, Some(&mut selected), require_complete)?;
+    selected.sort_unstable();
+    Ok(selected)
+}
+
+fn scan_grid(
+    xml: &[u8],
+    table_len: usize,
+    mut selected: Option<&mut Vec<Reference>>,
+    require_complete: bool,
+) -> Result<References> {
     let semantic = litchi_ooxml_common::mce::process_markup_compatibility(
         xml,
         &Default::default(),
@@ -103,9 +196,13 @@ pub(crate) fn scan_references(xml: &[u8], table_len: usize) -> Result<References
     // A different consumer may select the discarded cells. Keep new text
     // inline when their dependencies cannot be proved from this projection.
     if semantic.report.alternate_content_count != 0 || semantic.report.ignored_elements != 0 {
+        if require_complete {
+            return Err(invalid("unproven references in compatibility markup"));
+        }
         result.first_missing = Some(table_len);
     }
     let mut value = String::new();
+    let (mut row, mut column) = (0u32, 0u32);
     loop {
         let decoder = reader.decoder();
         let (ns, event) = reader
@@ -124,6 +221,35 @@ pub(crate) fn scan_references(xml: &[u8], table_len: usize) -> Result<References
                         .is_some_and(|name| is_spreadsheetml_name(&ns, tag.name(), name))
                 };
                 if depth == path && matches_path {
+                    if selected.is_some() && matches!(depth, 2 | 3) {
+                        let reference = litchi_ooxml_common::xml::unqualified_attribute_value(
+                            tag, b"r", decoder,
+                        )?;
+                        if depth == 2 {
+                            row = match reference {
+                                Some(r) => crate::raw::worksheet::parse_one_based_row(&r)?,
+                                None => row
+                                    .checked_add(1)
+                                    .ok_or_else(|| invalid("worksheet row overflow"))?,
+                            };
+                            column = 0;
+                        } else {
+                            column = match reference {
+                                Some(at) => {
+                                    let (r, c) = crate::raw::worksheet::parse_a1(&at)?;
+                                    if row != r {
+                                        return Err(invalid(
+                                            "cell reference outside worksheet row",
+                                        ));
+                                    }
+                                    c
+                                },
+                                None => column
+                                    .checked_add(1)
+                                    .ok_or_else(|| invalid("worksheet column overflow"))?,
+                            };
+                        }
+                    }
                     let shared = depth != 3
                         || litchi_ooxml_common::xml::unqualified_attribute_value(
                             tag, b"t", decoder,
@@ -164,6 +290,14 @@ pub(crate) fn scan_references(xml: &[u8], table_len: usize) -> Result<References
                     if index < table_len {
                         result.count += 1;
                     } else {
+                        if let Some(refs) = selected.as_deref_mut() {
+                            refs.try_reserve(1)
+                                .map_err(|e| allocation("worksheet string references", e))?;
+                            refs.push(Reference {
+                                cell: litchi_sheet::Cell::at(row - 1, column - 1)?,
+                                index,
+                            });
+                        }
                         result.first_missing =
                             Some(result.first_missing.map_or(index, |old| old.min(index)));
                     }

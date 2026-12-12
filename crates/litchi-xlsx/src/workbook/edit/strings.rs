@@ -5,78 +5,14 @@ use super::{
     Action, Change, Content, PartChange, Payload, Result, SheetActions, Workbook, allocation,
     codec, invalid, raw,
 };
+use crate::WorksheetKind;
 use crate::cell::{Text, Value};
 use crate::raw::strings::edit::References;
 use crate::workbook::model::StringCensus;
-use crate::{Error, WorksheetKind};
 use std::collections::HashMap;
-use std::sync::Arc;
 
-/// The patch already retains both exact workbook images. They supply the
-/// table bytes (including rich runs) and the original grids in either
-/// direction, so capturing these dependencies costs no per-cell allocation.
-#[derive(Clone, Copy, Debug)]
-pub(super) enum Guard {
-    Table,
-    /// Compare references against the vocabulary *before* any append, even
-    /// for the inverse. A later reuse of a new item can leave count unchanged.
-    Census {
-        existing_items: usize,
-    },
-}
-
-impl Guard {
-    pub(super) fn validate(self, expected: &Workbook, recipient: &Workbook) -> Result<()> {
-        if Arc::ptr_eq(&expected.inner, &recipient.inner) {
-            return Ok(());
-        }
-        let actual = &recipient.inner;
-        let conflict = || Error::PatchConflict {
-            part: expected
-                .inner
-                .shared_strings_uri
-                .as_ref()
-                .unwrap_or(&expected.inner.workbook_uri)
-                .to_string(),
-        };
-        if !crate::workbook::package::same_shared_string_table(
-            expected,
-            &actual.package,
-            actual.shared_strings_uri.as_ref(),
-        )? {
-            return Err(conflict());
-        }
-        let Self::Census { existing_items } = self else {
-            return Ok(());
-        };
-        if expected.inner.sheets.len() != actual.sheets.len() {
-            return Err(conflict());
-        }
-        for (original, other) in expected.inner.sheets.iter().zip(&actual.sheets) {
-            if original.part_uri != other.part_uri || original.kind != other.kind {
-                return Err(conflict());
-            }
-            if !has_grid(original.kind) {
-                continue;
-            }
-            let before = expected.inner.package.get_part(&original.part_uri)?.blob();
-            let current = actual.package.get_part(&other.part_uri)?.blob();
-            if std::ptr::eq(before, current) || before == current {
-                continue;
-            }
-            // The changed parts still have their exact byte preconditions.
-            // An unrelated edit on another sheet may preserve all the facts
-            // needed to publish this table and its counts.
-            let references = |xml: &[u8]| {
-                raw::strings::edit::scan_references(xml, existing_items).map_err(|_| conflict())
-            };
-            if references(before)? != references(current)? {
-                return Err(conflict());
-            }
-        }
-        Ok(())
-    }
-}
+mod guard;
+pub(super) use guard::Guard;
 
 fn has_grid(kind: WorksheetKind) -> bool {
     matches!(
@@ -90,6 +26,7 @@ pub(super) struct SharedStrings<'a> {
     values: Option<Vec<Text>>,
     added: HashMap<Text, usize>,
     reference_delta: isize,
+    grid_indexes: Vec<usize>,
 }
 
 impl<'a> SharedStrings<'a> {
@@ -99,6 +36,7 @@ impl<'a> SharedStrings<'a> {
             values: None,
             added: HashMap::new(),
             reference_delta: 0,
+            grid_indexes: Vec::new(),
         }
     }
 
@@ -192,6 +130,13 @@ impl<'a> SharedStrings<'a> {
         let mut after = 0;
         for (_, old, new) in changes.iter().filter_map(Change::cell) {
             let refs = |state: &super::State| match state {
+                // The tolerant reader also exposes unresolved references as
+                // empty text. Only the XML distinguishes those from inline text.
+                super::State::Cell {
+                    content: crate::Cell::Value(Value::Text(text)),
+                    shared_string: None,
+                    ..
+                } if text.as_str().is_empty() => None,
                 super::State::Cell {
                     content: crate::Cell::Value(_),
                     shared_string,
@@ -210,17 +155,35 @@ impl<'a> SharedStrings<'a> {
     }
 
     pub(super) fn worksheet(&mut self, before: Option<&[u8]>, after: Option<&[u8]>) -> Result<()> {
-        if self.base.inner.shared_strings_uri.is_some() {
-            let old_len = self.base.inner.shared_strings()?.map_or(0, <[Text]>::len);
-            let new_len = self.values.as_ref().map_or(old_len, Vec::len);
-            let count = |xml: Option<&[u8]>, len| {
-                xml.map_or(Ok(0), |xml| {
-                    raw::strings::edit::scan_references(xml, len).map(|refs| refs.count)
-                })
-            };
-            self.adjust(count(before, old_len)?, count(after, new_len)?)?;
+        let references = |xml: Option<&[u8]>| {
+            xml.map_or_else(
+                || Ok(Vec::new()),
+                |bytes| raw::strings::edit::grid_references(bytes, 0),
+            )
+        };
+        let old = references(before)?;
+        let new = references(after)?;
+        if old == new {
+            return Ok(());
         }
-        Ok(())
+        // A zero count delta can still detach a dangling index. Preserve
+        // the identities that enter or leave the grid in either direction.
+        for (items, other) in [(&old, &new), (&new, &old)] {
+            for item in items {
+                if other.binary_search(item).is_err() {
+                    self.grid_indexes
+                        .try_reserve(1)
+                        .map_err(|e| allocation("worksheet string dependencies", e))?;
+                    self.grid_indexes.push(item.index);
+                }
+            }
+        }
+        let old_len = self.base.inner.shared_strings()?.map_or(0, <[Text]>::len);
+        let new_len = self.values.as_ref().map_or(old_len, Vec::len);
+        self.adjust(
+            old.iter().filter(|r| r.index < old_len).count(),
+            new.iter().filter(|r| r.index < new_len).count(),
+        )
     }
 
     fn census(&self, uri: &litchi_opc::PackURI, table_len: usize) -> Result<&StringCensus> {
@@ -260,7 +223,7 @@ impl<'a> SharedStrings<'a> {
     }
 
     pub(super) fn publish(
-        &self,
+        mut self,
         parts: &mut Vec<PartChange>,
         changes: &[Change],
     ) -> Result<(Option<StringCensus>, Option<Guard>)> {
@@ -270,16 +233,27 @@ impl<'a> SharedStrings<'a> {
                 super::State::Missing => None,
             }
         }
+        let mut changed_key = false;
+        for (_, before, after) in changes.iter().filter_map(Change::cell) {
+            let keys = [shared_key(before), shared_key(after)];
+            changed_key |= keys[0] != keys[1];
+            for key in keys.into_iter().flatten() {
+                self.grid_indexes
+                    .try_reserve(1)
+                    .map_err(|e| allocation("cell string dependencies", e))?;
+                self.grid_indexes.push(key.raw());
+            }
+        }
+        self.grid_indexes
+            .try_reserve(self.added.len())
+            .map_err(|e| allocation("appended string dependencies", e))?;
+        self.grid_indexes.extend(self.added.values().copied());
+        let mut guard = Guard::new(
+            std::mem::take(&mut self.grid_indexes),
+            !self.added.is_empty(),
+        );
         let same_counts = self.reference_delta == 0 && self.added.is_empty();
-        if same_counts
-            && !changes
-                .iter()
-                .filter_map(Change::cell)
-                .any(|(_, before, after)| shared_key(before) != shared_key(after))
-        {
-            let guard = (self.base.inner.shared_strings_uri.is_some()
-                && changes.iter().any(|change| change.cell().is_some()))
-            .then_some(Guard::Table);
+        if same_counts && !changed_key {
             return Ok((self.base.inner.string_references.get().copied(), guard));
         }
         let owner = &self.base.inner;
@@ -291,17 +265,18 @@ impl<'a> SharedStrings<'a> {
             .shared_strings()?
             .ok_or_else(|| invalid("missing shared-string table"))?;
         let census = *self.census(uri, original.len())?;
-        let guard = Some(Guard::Census {
-            existing_items: original.len(),
-        });
-        if same_counts && census.hints_match {
-            return Ok((Some(census), guard));
-        }
         let mut references = census.references;
         references.count = references
             .count
             .checked_add_signed(self.reference_delta)
             .ok_or_else(|| invalid("invalid shared-string reference count"))?;
+        guard
+            .as_mut()
+            .ok_or_else(|| invalid("missing shared-string dependency"))?
+            .counts = Some((census.references.count, references.count));
+        if same_counts && census.hints_match {
+            return Ok((Some(census), guard));
+        }
         let values = self.values.as_deref().unwrap_or(original);
         codec::compose_part_optional(parts, self.base, uri, |source| {
             let original_bytes = owner.package.get_part(uri)?.blob();
