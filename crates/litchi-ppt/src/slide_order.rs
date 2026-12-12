@@ -681,6 +681,7 @@ mod blank;
 mod drawing;
 pub(crate) mod effective;
 mod elements;
+mod link_cache;
 pub use drawing::{DrawingChange, DrawingDefaults};
 pub use elements::Preferences;
 pub(crate) mod records;

@@ -457,3 +457,44 @@ fn every_displayed_writable_property_round_trips_without_an_edit() {
         failures.join("\n")
     );
 }
+
+#[test]
+fn outline_hyperlinks_extend_the_existing_office_link_cache() {
+    use litchi_ole_common::property_set::{
+        Binding, PropertySetReader, USER_DEFINED_PROPERTIES_FMTID,
+        user_defined::{Limits, Properties},
+    };
+    let cached = |file: &File| {
+        let bytes = file.to_bytes().unwrap();
+        let mut ole = litchi_cfb::OleFile::open(
+            std::io::Cursor::new(bytes),
+            litchi_cfb::OleFileLimits::default(),
+        )
+        .unwrap();
+        let summary = ole
+            .property_set(Binding::DocumentSummaryInformation)
+            .unwrap();
+        let section = summary.section(USER_DEFINED_PROPERTIES_FMTID).unwrap();
+        Properties::new(section, Limits::default())
+            .unwrap()
+            .hyperlinks()
+            .unwrap()
+            .unwrap()
+    };
+    for name in [PREFS, LINKS] {
+        let file = open(name);
+        let before = cached(&file);
+        let path = "/slide[1]/shape[1]/paragraph[1]/run[1]";
+        let request = ["link=https://example.org/start"];
+        let edited = set(&file, path, &request);
+        let after = cached(&edited);
+        assert_eq!(after.len(), before.len() + 1);
+        assert_eq!(&after.links()[..before.len()], before.links());
+        assert_eq!(
+            after.links().last().unwrap().target(),
+            "https://example.org/start"
+        );
+        same(&edited, path, &request);
+        assert_eq!(cached(&file), before);
+    }
+}

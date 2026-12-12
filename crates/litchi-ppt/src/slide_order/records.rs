@@ -199,8 +199,24 @@ pub(crate) fn publish(snapshot: &Snapshot, rewrites: &[Rewrite]) -> Result<Snaps
         }
         editor.replace_persisted_record(persist_id, rewrite.after.to_vec())?;
     }
+    let mut related = None;
+    if let Some(document) = rewrites.iter().find(|r| r.owner == Owner::Document)
+        && let Some(source) = editor.presentation_stream(super::link_cache::STREAM)
+        && let Some(updated) =
+            super::link_cache::update(source, &document.before, &document.after, &snapshot.limits)?
+    {
+        let path = editor.presentation_stream_path(super::link_cache::STREAM);
+        editor.replace_presentation_stream(super::link_cache::STREAM, updated.clone())?;
+        related = Some((path, updated));
+    }
     let bytes = editor.finish()?;
-    crate::font::validate_unrelated_streams(snapshot.bytes(), &bytes)?;
+    crate::font::validate_streams(
+        snapshot.bytes(),
+        &bytes,
+        related
+            .as_ref()
+            .map(|(path, bytes)| (path.as_slice(), bytes.as_slice())),
+    )?;
     let published = Snapshot::from_bytes_with_options(bytes, snapshot.open_options())?;
     if published.document.slides() != snapshot.document.slides()
         && !same_outline_content(snapshot, &published)

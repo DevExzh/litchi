@@ -1,0 +1,146 @@
+//! Match the optional Office hyperlink cache to the live ExObjList order.
+//! Some importers pair cached destinations and hyperlink IDs by position.
+use super::{Error, Refusal, Result};
+use crate::record_wire as wire;
+use crate::{Record, RecordType, SourceLimits};
+use litchi_ole_common::property_set::{
+    Stream, USER_DEFINED_PROPERTIES_FMTID,
+    user_defined::{Edit, Hyperlink, Hyperlinks, Limits, Properties},
+};
+
+pub(super) const STREAM: &str = "\x05DocumentSummaryInformation";
+
+fn ambiguous() -> Error {
+    Error::Refused(Refusal::UnsupportedElement {
+        element: "hyperlink",
+        reason: "the Office hyperlink cache cannot be matched to the live definitions",
+    })
+}
+
+fn definitions(document: &[u8]) -> Result<Vec<&[u8]>> {
+    let mut result = Vec::new();
+    for child in wire::children(document)? {
+        let child = child?;
+        if wire::record_type(child)? != RecordType::ExObjList as u16 {
+            continue;
+        }
+        for entry in wire::children(child)? {
+            let entry = entry?;
+            if wire::record_type(entry)? == RecordType::ExternalHyperlink as u16 {
+                result.push(entry);
+            }
+        }
+    }
+    Ok(result)
+}
+
+/// An ordinary hyperlink set appends one definition. Its inverse removes
+/// precisely that suffix. Removing a click leaves the definition intact.
+pub(super) fn update(
+    summary: &[u8],
+    before: &[u8],
+    after: &[u8],
+    limits: &SourceLimits,
+) -> Result<Option<Vec<u8>>> {
+    let old = definitions(before)?;
+    let new = definitions(after)?;
+    if old == new {
+        return Ok(None);
+    }
+    let mut stream = Stream::parse(summary).map_err(|_| ambiguous())?;
+    let last = stream
+        .sections
+        .last()
+        .is_some_and(|s| s.format_identifier == USER_DEFINED_PROPERTIES_FMTID);
+    let Some(section) = stream.section_mut(USER_DEFINED_PROPERTIES_FMTID) else {
+        return Ok(None);
+    };
+    let bounds = Limits::default();
+    let Some(cache) = Properties::new(section, bounds)
+        .and_then(|p| p.hyperlinks())
+        .map_err(|_| ambiguous())?
+    else {
+        return Ok(None);
+    };
+    let parse = |data: &[u8]| -> Result<crate::hyperlink::Hyperlink> {
+        let (record, _) = Record::parse(data, 0, limits)?;
+        Ok(crate::hyperlink::Hyperlink::parse(&record, limits)?)
+    };
+    if old.len() != cache.len() {
+        return Err(ambiguous());
+    }
+    for (data, entry) in old.iter().zip(cache.iter()) {
+        let link = parse(data)?;
+        if link.target.as_deref().unwrap_or_default() != entry.target()
+            || link.location.as_deref().unwrap_or_default() != entry.location()
+        {
+            return Err(ambiguous());
+        }
+    }
+    let mut links = cache.links().to_vec();
+    if new.len() == old.len() + 1 && new.starts_with(&old) {
+        let link = parse(new[old.len()])?;
+        // PowerPoint link, no associated OfficeArt ID, normal hyperlink.
+        links.push(
+            Hyperlink::new(
+                6,
+                0,
+                7,
+                link.target.unwrap_or_default(),
+                link.location.unwrap_or_default(),
+            )
+            .map_err(|_| ambiguous())?,
+        );
+    } else if old.len() == new.len() + 1 && old.starts_with(&new) {
+        links.pop();
+    } else {
+        return Err(ambiguous());
+    }
+    let original = Stream::new(section.clone())
+        .to_bytes()
+        .map_err(|_| ambiguous())?;
+    Edit::new(section, bounds)
+        .and_then(|mut edit| edit.set_hyperlinks(Hyperlinks::new(links)))
+        .map_err(|_| ambiguous())?;
+    // Preserve the document summary section and any allocation padding.
+    // Only splice the final section when the shared codec reproduces it
+    // exactly. A single-section stream has a 28-byte header followed by
+    // one 20-byte FMTID/offset entry ([MS-OLEPS] 2.21).
+    let updated = Stream::new(section.clone())
+        .to_bytes()
+        .map_err(|_| ambiguous())?;
+    let section_data = |bytes: &[u8]| bytes.iter().rposition(|&b| b != 0);
+    const HEADER: usize = 28 + 20;
+    let old = &original[HEADER..];
+    let new = &updated[HEADER..];
+    let Some(start) = section_data(summary)
+        .and_then(|end| end.checked_sub(section_data(old)?))
+        .filter(|&start| last && summary.get(start + 4..start + old.len()) == Some(&old[4..]))
+    else {
+        return Err(ambiguous());
+    };
+    // Some readers bound a property by the section size minus its stream
+    // offset. Reserve a zero-filled tail inside the section so they see
+    // the entire vector. Offsets of unrelated properties stay unchanged.
+    let size = start
+        .checked_add(new.len())
+        .and_then(|n| u32::try_from(n).ok())
+        .ok_or_else(ambiguous)?;
+    let total = start
+        .checked_add(size as usize)
+        .ok_or_else(ambiguous)?
+        .max(summary.len());
+    if total > limits.max_package_bytes {
+        return Err(ambiguous());
+    }
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(total).map_err(|_| ambiguous())?;
+    bytes.extend_from_slice(&summary[..start]);
+    bytes.extend_from_slice(&size.to_le_bytes());
+    bytes.extend_from_slice(&new[4..]);
+    bytes.resize(total, 0);
+    if Stream::parse(&bytes).map_err(|_| ambiguous())? != stream {
+        return Err(ambiguous());
+    }
+    Ok(Some(bytes))
+}
