@@ -2138,7 +2138,6 @@ NamedrangeProps = TypedDict(
         "name": str,
         "ref": str,
         "scope": str,
-        "volatile": bool,
     },
     total=False,
 )
