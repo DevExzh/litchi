@@ -25,6 +25,7 @@
 use std::collections::BTreeMap;
 
 use litchi_core::{FileFormat, Position};
+use litchi_pages::footnote::Kind as NoteKind;
 use litchi_pages::header_footer::{HeaderFooterSelector, Kind as HeaderKind, Template};
 use litchi_pages::section::text_style::CharacterProperties;
 use litchi_pages::{BodyChartSelector, BodyTableSelector, Package};
@@ -61,6 +62,8 @@ kinds! {
         Footer => "footer",
         Footnotes => "footnotes",
         Footnote => "footnote",
+        Endnotes => "endnotes",
+        Endnote => "endnote",
         Chart => "chart",
     }
 }
@@ -166,7 +169,13 @@ const FOOTNOTES_PROPS: &[PropSpec] = &[PropSpec::new("count", ValueType::Int)];
 
 const FOOTNOTE_PROPS: &[PropSpec] = &[
     addable("text", ValueType::Text),
-    PropSpec::new("mark", ValueType::Text),
+    readable_add("mark", ValueType::Text),
+];
+
+const ENDNOTE_PROPS: &[PropSpec] = &[
+    addable("text", ValueType::Text),
+    readable_add("mark", ValueType::Text),
+    readable_add("scope", ValueType::Text),
 ];
 
 static GAPS: [GapSpec; 2] = [
@@ -240,7 +249,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             "document",
             &["document"],
             &[],
-            &[Kind::Body, Kind::Section, Kind::Footnotes],
+            &[Kind::Body, Kind::Section, Kind::Footnotes, Kind::Endnotes],
             &["/"],
             DOCUMENT_PROPS,
         ),
@@ -335,6 +344,24 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             FOOTNOTE_PROPS,
         ),
         element(
+            Kind::Endnotes,
+            "endnotes",
+            &["endnotes"],
+            &[Kind::Document],
+            &[Kind::Endnote],
+            &["/endnotes"],
+            FOOTNOTES_PROPS,
+        ),
+        element(
+            Kind::Endnote,
+            "endnote",
+            &["endnote"],
+            &[Kind::Endnotes],
+            &[],
+            &["/endnotes/endnote[N]"],
+            ENDNOTE_PROPS,
+        ),
+        element(
             Kind::Chart,
             "chart",
             &["chart"],
@@ -357,16 +384,16 @@ impl Flavor for Pages {
     const FORMAT: FileFormat = FileFormat::Pages;
     const SPEC: &'static FormatSpec<Kind> = &SPEC;
     const TOP: &'static [Kind] = &[Kind::Body];
-    const SINGLETONS: &'static [Kind] = &[Kind::Body, Kind::Footnotes];
+    const SINGLETONS: &'static [Kind] = &[Kind::Body, Kind::Footnotes, Kind::Endnotes];
 }
 
 /// The elements `set` writes, `add` creates and `remove` deletes.
 pub(crate) static WRITES: super::Writes = super::Writes {
     settable: &[
-        "p", "section", "tc", "header", "footer", "footnote", "chart",
+        "p", "section", "tc", "header", "footer", "footnote", "endnote", "chart",
     ],
-    addable: &["p", "footnote", "section", "tbl"],
-    removable: &["p", "tbl", "footnote", "section"],
+    addable: &["p", "footnote", "endnote", "section", "tbl"],
+    removable: &["p", "tbl", "footnote", "endnote", "section"],
     movable: &["p"],
     gaps: &OPERATION_GAPS,
 };
@@ -390,6 +417,7 @@ pub(crate) enum Patch {
     HeaderFooter(litchi_pages::header_footer::text::Patch),
     Footnote(litchi_pages::footnote::text::Patch),
     Footnotes(litchi_pages::footnote::body::transaction::Patch),
+    Settings(litchi_pages::document_settings::Patch),
     Metadata(litchi_pages::metadata::Patch),
     TextStyle(litchi_pages::section::text_style::Patch),
     ChartFontSize(litchi_pages::chart::font::Patch),
@@ -416,6 +444,7 @@ impl Patch {
             Self::HeaderFooter(patch) => patch.is_noop(),
             Self::Footnote(patch) => patch.is_noop(),
             Self::Footnotes(patch) => patch.is_noop(),
+            Self::Settings(patch) => patch.is_noop(),
             Self::Metadata(patch) => patch.is_noop(),
             Self::TextStyle(patch) => patch.is_noop(),
             Self::ChartFontSize(patch) => patch.is_noop(),
@@ -571,18 +600,43 @@ fn build_with(package: &Package, regions: bool) -> Result<(super::Tree, Box<[sup
             .done();
         section_indices.push(section);
     }
-    if let Ok(footnotes) = package.body_footnotes() {
-        let container = tree
+    if let Ok(notes) = package.body_footnotes()
+        && let Ok(kind) = package.body_note_kind()
+    {
+        let scope = match kind {
+            NoteKind::DocumentEndnotes => Some("document"),
+            NoteKind::SectionEndnotes => Some("section"),
+            _ => None,
+        };
+        // An empty collection remains a valid insertion target.
+        let footnotes = tree
             .push(ROOT, Kind::Footnotes)
-            .prop("count", count(footnotes.len()))
+            .prop(
+                "count",
+                count(if scope.is_none() { notes.len() } else { 0 }),
+            )
             .done();
-        for (index, footnote) in footnotes.iter().enumerate() {
-            tree.push(container, Kind::Footnote)
-                .prop("text", text(Some(&footnote.text)))
-                .prop("mark", text(footnote.custom_mark.as_deref()))
-                .text(footnote.text.as_ref())
-                .leaf([index, 0, 0, 0])
-                .done();
+        let endnotes = tree
+            .push(ROOT, Kind::Endnotes)
+            .prop(
+                "count",
+                count(if scope.is_some() { notes.len() } else { 0 }),
+            )
+            .done();
+        let (container, item) = if scope.is_some() {
+            (endnotes, Kind::Endnote)
+        } else {
+            (footnotes, Kind::Footnote)
+        };
+        for (index, note) in notes.iter().enumerate() {
+            let mut entry = tree
+                .push(container, item)
+                .prop("text", text(Some(&note.text)))
+                .prop("mark", text(note.custom_mark.as_deref()));
+            if scope.is_some() {
+                entry = entry.prop("scope", text(scope));
+            }
+            entry.text(note.text.as_ref()).leaf([index, 0, 0, 0]).done();
         }
     }
     tree.root()
@@ -1088,7 +1142,7 @@ pub(crate) fn set(
                         Patch::HeaderFooter(patch),
                     );
                 },
-                ("footnote", "text") => {
+                ("footnote" | "endnote", "text") => {
                     pending.flush(&mut chain)?;
                     let value = super::write::text(value, "text")?.unwrap_or_default();
                     let error = |error| failure(LeafError::PagesFootnote(error));
@@ -1120,7 +1174,7 @@ pub(crate) fn set(
                     ));
                 },
                 ("cell", _) => return Err(key_refusal(node, key)),
-                ("paragraph" | "section" | "header" | "footer" | "footnote", _) => {
+                ("paragraph" | "section" | "header" | "footer" | "footnote" | "endnote", _) => {
                     return Err(key_refusal(node, key));
                 },
                 ("chart", _) => return Err(key_refusal(node, key)),
@@ -1355,8 +1409,8 @@ pub(crate) fn add(
     file.checked_tree()?;
     let parent_node = super::write::node_at::<Pages>(file, parent)?;
     let kind = node.kind_name().to_ascii_lowercase();
-    if kind == "footnote" {
-        return add_footnote(file, package, &parent_node, node, limits);
+    if matches!(kind.as_str(), "footnote" | "endnote") {
+        return add_note(file, package, &parent_node, node, limits);
     }
     if kind == "section" {
         return add_section(file, package, &parent_node, node, limits);
@@ -1642,45 +1696,78 @@ fn paragraph_end(package: &Package, section: usize, line: usize) -> Result<usize
     ))
 }
 
-/// Add a body footnote anchored at the end of the parent paragraph (or of
-/// the last paragraph for `/footnotes`).
-fn add_footnote(
+/// Pages places every body note alike. The first note may select a
+/// placement, and subsequent notes must agree with it.
+fn add_note(
     file: &Iwork,
     package: &Package,
     parent: &Node<'_>,
     node: &NewNode<'_>,
     limits: &SemanticLimits,
 ) -> Result<(Commit, Path<'static>)> {
-    // The anchor: the end of the parent paragraph, or of the body's last
-    // paragraph when the footnote is added to `/footnotes`.
+    let endnote = node.kind_name().eq_ignore_ascii_case("endnote");
+    let (element, group) = if endnote {
+        ("endnote", "endnotes")
+    } else {
+        ("footnote", "footnotes")
+    };
     let leaf = match parent.item().type_name() {
         "paragraph" => parent.item().leaf().map(|value| value as usize),
-        "footnotes" => {
+        name if name == group => {
             let (section, line) = paragraph_positions(file).last().copied().unwrap_or((0, 0));
             [section, line, 0, 0]
         },
         _ => {
             return Err(refusal(
                 Code::InvalidArgument,
-                "a Pages footnote is added to the paragraph whose end anchors it",
-            )
-            .with_suggestion("add(\"/body/p[N]\", footnote)"));
+                "add the note to its paragraph or matching notes collection",
+            ));
         },
     };
     let mut value = String::new();
     let mut mark = None;
+    let mut scope = None;
     for (key, prop) in node.props().iter() {
         match key.as_str() {
             "text" => value = super::write::text(prop, "text")?.unwrap_or_default(),
             "mark" => mark = super::write::text(prop, "mark")?,
-            other => return Err(super::write::unwritable("footnote", other)),
+            "scope" if endnote => scope = super::write::text(prop, "scope")?,
+            other => return Err(super::write::unwritable(element, other)),
         }
     }
+    let settings_error = |error| failure(LeafError::PagesSettings(error));
+    let kind = if endnote {
+        match scope.as_deref() {
+            Some("section") => NoteKind::SectionEndnotes,
+            Some("document") => NoteKind::DocumentEndnotes,
+            None if package.body_note_kind().map_err(settings_error)?
+                == NoteKind::SectionEndnotes =>
+            {
+                NoteKind::SectionEndnotes
+            },
+            None => NoteKind::DocumentEndnotes,
+            Some(_) => {
+                return Err(refusal(
+                    Code::InvalidValue,
+                    "endnote scope must be document or section",
+                ));
+            },
+        }
+    } else {
+        NoteKind::Footnotes
+    };
     let end = paragraph_end(package, leaf[SECTION], leaf[LINE])?;
     let position = litchi_pages::footnote::body::Position::from_utf16_index(end)
         .map_err(|_| refusal(Code::OutOfRange, "the footnote anchor is outside the body"))?;
     let error = |error| failure(LeafError::PagesFootnotes(error));
-    let commit = package
+    let mut chain = Chain::new(package.clone());
+    let settings = package.prepare_body_notes(kind).map_err(settings_error)?;
+    if !settings.patch().is_noop() {
+        let (next, patch) = settings.into_parts();
+        push(&mut chain, next, Patch::Settings(patch));
+    }
+    let commit = chain
+        .package
         .insert_body_footnote(position, &value, mark.as_deref())
         .map_err(error)?;
     let patch = commit.patch().clone();
@@ -1691,7 +1778,12 @@ fn add_footnote(
         .iter()
         .position(|footnote| footnote.position == position)
         .ok_or_else(|| refusal(Code::InternalError, "the added footnote is missing"))?;
-    let mut chain = Chain::new(package.clone());
+    if next.body_note_kind().map_err(settings_error)? != kind {
+        return Err(refusal(
+            Code::InternalError,
+            "the added note has the wrong placement",
+        ));
+    }
     push(&mut chain, next, Patch::Footnotes(patch));
     let commit = finish(
         file,
@@ -1701,7 +1793,7 @@ fn add_footnote(
         1,
         limits,
     )?;
-    let path = Path::parse(&format!("/footnotes/footnote[{}]", ordinal + 1))?.into_owned();
+    let path = Path::parse(&format!("/{group}/{element}[{}]", ordinal + 1))?.into_owned();
     Ok((commit, path))
 }
 
@@ -1722,7 +1814,7 @@ pub(crate) fn remove(
         match node.item().type_name() {
             "paragraph" => lines.entry(leaf[SECTION]).or_default().push(leaf[LINE]),
             "table" => tables.push(leaf[0]),
-            "footnote" => footnotes.push(leaf[0]),
+            "footnote" | "endnote" => footnotes.push(leaf[0]),
             "section" => sections.push(leaf[SECTION]),
             _ => return Err(element_refusal("remove", node)),
         }

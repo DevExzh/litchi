@@ -1303,3 +1303,65 @@ fn body_tables_are_added_with_seeded_text() {
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidArgument);
 }
+
+#[test]
+fn endnotes_follow_the_native_document_or_section_placement() {
+    let original = read("pages/basic.pages");
+    let before = original.to_bytes().unwrap();
+    for scope in ["document", "section"] {
+        let node = NewNode::wire("endnote")
+            .prop(litchi_ops::Key::wire("scope"), scope)
+            .prop(litchi_ops::Key::wire("text"), "Source α");
+        let added = original.add("/body/p[2]", node).unwrap();
+        let path = "/endnotes/endnote[1]";
+        assert_eq!(added.path.to_string(), path);
+        let file = reopen(&added.file);
+        assert_eq!(text(&file, path).as_deref(), Some("Source α"));
+        assert_eq!(prop(&file, path, "scope").as_deref(), Some(scope));
+        assert_eq!(file.query("endnote").unwrap().count(), 1);
+        assert_eq!(file.query("footnote").unwrap().count(), 0);
+        let same = file
+            .set(path, props! {litchi_ops::Key::wire("text") => "Source α"})
+            .unwrap();
+        assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
+        let conflict = file
+            .add(
+                "/body/p[1]",
+                NewNode::wire("footnote").prop(litchi_ops::Key::wire("text"), "mixed"),
+            )
+            .unwrap_err();
+        assert_eq!(conflict.code(), Code::UnsupportedCapability);
+        let changed = file
+            .set(path, props! {litchi_ops::Key::wire("text") => "Revised"})
+            .unwrap();
+        assert_eq!(text(&reopen(&changed), path).as_deref(), Some("Revised"));
+        let removed = reopen(&changed.remove(path).unwrap());
+        assert_eq!(prop(&removed, "/endnotes", "count").as_deref(), Some("0"));
+        assert_eq!(paragraphs(&removed), paragraphs(&original));
+    }
+    let items = litchi_ops::batch::from_bytes(
+        br#"[
+        {"command":"add","parent":"/endnotes","type":"endnote","props":{"text":"First"}},
+        {"command":"set","path":"/endnotes/endnote[1]","props":{"text":"Updated"}}
+    ]"#,
+        &Default::default(),
+    )
+    .unwrap();
+    let commit = original
+        .batch(&items, litchi_ops::BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(
+        text(&reopen(commit.file()), "/endnotes/endnote[1]").as_deref(),
+        Some("Updated")
+    );
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(commit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        before
+    );
+}

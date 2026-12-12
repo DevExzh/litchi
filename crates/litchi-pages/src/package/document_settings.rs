@@ -128,6 +128,12 @@ pub enum Refusal {
     /// The source cannot publish a preservation-safe changed edit.
     #[error("the Pages package source does not support exact document-settings editing")]
     UnsupportedSource,
+    /// The document already contains notes in a different location.
+    #[error("Pages uses one note placement for the entire document")]
+    MixedNoteKinds,
+    /// A newer placement cannot be interpreted or replaced implicitly.
+    #[error("the Pages note placement is unknown")]
+    UnknownNoteKind,
 }
 
 impl Refusal {
@@ -136,7 +142,9 @@ impl Refusal {
     pub const fn kind(&self) -> litchi_core::edit::RefusalKind {
         use litchi_core::edit::RefusalKind;
         match self {
-            Self::UnsupportedSource { .. } => RefusalKind::UnsupportedContent,
+            Self::UnsupportedSource | Self::MixedNoteKinds | Self::UnknownNoteKind => {
+                RefusalKind::UnsupportedContent
+            },
         }
     }
 }
@@ -466,6 +474,49 @@ impl Package {
     /// root and selected settings payload without modifying the package.
     pub fn document_settings(&self) -> Result<Settings, Error> {
         document_settings(self)
+    }
+
+    /// Placement of all the notes returned by [`Self::body_footnotes`].
+    /// Footnotes and both kinds of endnotes use the same anchored objects.
+    ///
+    /// # Errors
+    ///
+    /// Returns the settings read error or a refusal for an unknown placement.
+    pub fn body_note_kind(&self) -> Result<footnote::Kind, Error> {
+        match self.document_settings()?.footnotes().kind {
+            Some(footnote::Kind::Unknown(_)) => Err(Refusal::UnknownNoteKind.into()),
+            kind => Ok(kind.unwrap_or(footnote::Kind::Footnotes)),
+        }
+    }
+
+    /// Select where the first body note will appear. Use
+    /// [`Self::insert_body_footnote`] on the resulting package to insert the
+    /// anchor and text. The same edit and removal operations address endnotes.
+    ///
+    /// # Errors
+    ///
+    /// Refuses to change the placement of existing notes or interpret an
+    /// unknown placement. Propagates settings and note graph errors.
+    pub fn prepare_body_notes(&self, kind: footnote::Kind) -> Result<Commit, Error> {
+        let edit = self.edit_document_settings()?;
+        let mut settings = edit.settings();
+        let mut notes = settings.footnotes();
+        let current = notes.kind.unwrap_or(footnote::Kind::Footnotes);
+        if matches!(kind, footnote::Kind::Unknown(_))
+            || matches!(current, footnote::Kind::Unknown(_))
+        {
+            return Err(Refusal::UnknownNoteKind.into());
+        }
+        if current != kind {
+            if !self.body_footnotes().map_err(map_package_error)?.is_empty() {
+                return Err(Refusal::MixedNoteKinds.into());
+            }
+            notes.kind = Some(kind);
+            settings
+                .set_footnotes(notes)
+                .map_err(Error::InvalidSettings)?;
+        }
+        edit.set(settings).commit()
     }
 
     /// Start a document-wide immutable settings edit.
