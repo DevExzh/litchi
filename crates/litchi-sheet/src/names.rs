@@ -69,7 +69,10 @@ impl BuiltinName {
     }
 
     pub fn from_name(name: &str) -> Option<Self> {
-        let bare = name.strip_prefix("_xlnm.").unwrap_or(name);
+        let bare = name
+            .split_once('.')
+            .filter(|(prefix, _)| prefix.eq_ignore_ascii_case("_xlnm"))
+            .map_or(name, |(_, bare)| bare);
         Self::ALL
             .into_iter()
             .find(|builtin| builtin.name().eq_ignore_ascii_case(bare))
@@ -140,6 +143,15 @@ enum NameKey {
     Builtin(BuiltinName),
 }
 
+/// The spelling convention used by a formula's source.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NameSyntax {
+    /// Built-ins use the reserved `_xlnm.` prefix.
+    SpreadsheetMl,
+    /// Native Lbl formulas also accept bare built-in names.
+    Biff,
+}
+
 /// An ordered table and its scope-sensitive, case-insensitive text index.
 /// Duplicate spellings in the same scope cannot be resolved by text.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -208,6 +220,26 @@ impl NameTable {
         self.find(scope, allow_global, &key, None)
     }
 
+    /// Bind a formula operand. A sheet qualifier selects that specific
+    /// scope. Unqualified operands can fall back to the workbook.
+    pub fn resolve(
+        &self,
+        operand: &NameRef,
+        current: NameScope,
+        sheet_index: impl FnOnce(&str) -> Option<usize>,
+        syntax: NameSyntax,
+    ) -> Option<&NameBinding> {
+        let (scope, global) = match &operand.scope {
+            SheetScope::Local => (current, true),
+            SheetScope::Sheet(sheet) => (NameScope::Sheet(sheet_index(sheet)?), false),
+            _ => return None,
+        };
+        match syntax {
+            NameSyntax::SpreadsheetMl => self.lookup(&operand.name, scope, global),
+            NameSyntax::Biff => self.lookup_biff(&operand.name, scope, global),
+        }
+    }
+
     /// PtgName is interoperable for a workbook declaration. Excel-compatible
     /// readers can evaluate the same ordinal naming a sheet-local BrtName as
     /// #NAME?, even on the declaring tab. Keep the declaration, and report
@@ -250,20 +282,19 @@ impl NameTable {
         key: &NameKey,
         fallback: Option<NameKey>,
     ) -> Option<&NameBinding> {
-        let find = |s| {
-            self.by_scope.get(&s).and_then(|names| {
-                names
-                    .get(key)
-                    .or_else(|| fallback.as_ref().and_then(|k| names.get(k)))
+        // The bare BIFF spelling is only a compatibility fallback. A local
+        // built-in must not hide a workbook user name with that spelling.
+        let visible = |key: &NameKey| {
+            let at = |s| self.by_scope.get(&s).and_then(|names| names.get(key));
+            at(scope).or_else(|| {
+                if allow_global {
+                    at(NameScope::Workbook)
+                } else {
+                    None
+                }
             })
         };
-        let ordinal = find(scope).or_else(|| {
-            if allow_global {
-                find(NameScope::Workbook)
-            } else {
-                None
-            }
-        })?;
+        let ordinal = visible(key).or_else(|| fallback.as_ref().and_then(visible))?;
         self.indexed((*ordinal)?)
     }
 }

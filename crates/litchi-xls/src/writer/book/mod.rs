@@ -548,16 +548,19 @@ impl EncodeContext for Links<'_> {
 
     fn name(&mut self, name: &NameRef) -> Option<NameToken> {
         match &name.scope {
-            SheetScope::Local => {
-                let scope = litchi_sheet::names::NameScope::from_sheet(self.current_sheet);
-                let index = self.bindings.lookup_biff(&name.name, scope, true)?.ordinal;
-                Some(NameToken::Name(u16_of(index + 1)))
-            },
-            SheetScope::Sheet(sheet) => {
-                let scope = litchi_sheet::names::NameScope::Sheet(self.book.sheet_index(sheet)?);
-                let index = self.bindings.lookup_biff(&name.name, scope, false)?.ordinal;
-                let ixti = self.ixti(&name.scope)?;
-                Some(NameToken::NameX(ixti, u16_of(index + 1)))
+            SheetScope::Local | SheetScope::Sheet(_) => {
+                let binding = self.bindings.resolve(
+                    name,
+                    litchi_sheet::names::NameScope::from_sheet(self.current_sheet),
+                    |sheet| self.book.sheet_index(sheet),
+                    litchi_sheet::names::NameSyntax::Biff,
+                )?;
+                let index = u16::try_from(binding.ordinal + 1).ok()?;
+                if name.scope == SheetScope::Local {
+                    Some(NameToken::Name(index))
+                } else {
+                    Some(NameToken::NameX(self.ixti(&name.scope)?, index))
+                }
             },
             SheetScope::External { book, .. } => {
                 let book_index = self.external_book(*book)?;
@@ -605,9 +608,9 @@ impl EncodeContext for Links<'_> {
         }
         let future = format!("_xlfn.{bare}");
         let index = self
-            .names
-            .iter()
-            .position(|record| record.scope.is_none() && record.name == future)
+            .bindings
+            .lookup(&future, litchi_sheet::names::NameScope::Workbook, false)
+            .map(|binding| binding.ordinal)
             .unwrap_or_else(|| {
                 self.bindings.push(
                     litchi_sheet::names::NameScope::Workbook,

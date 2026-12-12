@@ -671,3 +671,102 @@ fn group_formulas_resolve_the_original_brtname_ordinal() {
         assert_eq!(formulas, if kind == GroupKind::Array { 1 } else { 2 });
     }
 }
+
+use litchi_xlsx::authoring as xml;
+
+fn declaration(spelling: &str, scope: xml::NameScope, formula: &str) -> xml::DefinedName {
+    xml::DefinedName {
+        name: spelling.into(),
+        scope,
+        builtin: None,
+        hidden: false,
+        function: false,
+        comment: None,
+        formula: Some(text::parse(formula).unwrap()),
+    }
+}
+
+fn operand_cell(column: u32, formula: &str, cached: f64) -> xml::Cell {
+    xml::Cell {
+        row: 0,
+        column,
+        xf: 0,
+        value: xml::Value::Number(cached),
+        formula: Some(Box::new(xml::Formula {
+            expr: text::parse(formula).unwrap(),
+            kind: xml::FormulaKind::Normal,
+        })),
+    }
+}
+
+fn xlsx_bytes(book: &xml::Workbook) -> Vec<u8> {
+    xml::write(book, &xml::Options::default()).unwrap()
+}
+
+fn strict_export(input: &[u8], target: FileFormat) -> Vec<u8> {
+    convert(input, target, &Options::new().on_loss(OnLoss::Fail))
+        .unwrap()
+        .output
+}
+
+fn biff_name_operands(input: &[u8]) -> Vec<u32> {
+    let mut ole = litchi_cfb::OleFile::open(Cursor::new(input), Default::default()).unwrap();
+    let stream = ole.open_stream(&["Workbook"]).unwrap();
+    let mut rest = stream.as_slice();
+    let mut operands = Vec::new();
+    while rest.len() >= 4 {
+        let kind = u16::from_le_bytes(rest[..2].try_into().unwrap());
+        let length = u16::from_le_bytes(rest[2..4].try_into().unwrap()) as usize;
+        let payload = &rest[4..4 + length];
+        if kind == 6 {
+            // These scalar formulas all start with a PtgName.
+            assert_eq!(payload[22] & 0x1f, 3);
+            operands.push(u32::from_le_bytes(payload[23..27].try_into().unwrap()));
+        }
+        rest = &rest[4 + length..];
+    }
+    operands
+}
+
+#[test]
+fn xls_export_disambiguates_user_and_builtin_names_before_scope_fallback() {
+    for builtin in [
+        xml::BuiltinName::Criteria,
+        xml::BuiltinName::Extract,
+        xml::BuiltinName::FilterDatabase,
+        xml::BuiltinName::PrintArea,
+        xml::BuiltinName::PrintTitles,
+    ] {
+        for shadow in 0..2 {
+            let bare = builtin.name();
+            let mut book = xml::Workbook::default();
+            book.names.push(declaration(
+                bare,
+                xml::NameScope::Workbook,
+                "East!$C$1:$C$3",
+            ));
+            let mut local = declaration(bare, xml::NameScope::Sheet(shadow), "East!$C$1:$C$8");
+            local.builtin = Some(builtin);
+            book.names.push(local);
+            for (index, name) in TABS.iter().enumerate() {
+                let mut sheet = xml::Sheet::new(*name);
+                sheet
+                    .cells
+                    .push(operand_cell(0, &format!("ROWS({bare})"), 3.));
+                if index == shadow {
+                    sheet
+                        .cells
+                        .push(operand_cell(1, &format!("ROWS(_xlnm.{bare})"), 8.));
+                }
+                book.sheets.push(sheet);
+            }
+            let bytes = strict_export(&xlsx_bytes(&book), FileFormat::Xls);
+            let expected = if shadow == 0 { [1, 2, 1] } else { [1, 1, 2] };
+            assert_eq!(
+                biff_name_operands(&bytes),
+                expected,
+                "{builtin:?} on tab {shadow}"
+            );
+        }
+    }
+}
