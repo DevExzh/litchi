@@ -76,6 +76,32 @@ impl Guard {
             .unwrap_or_default();
         let after = target.inner.shared_strings()?.unwrap_or_default();
         let append = before.len()..after.len();
+        // On undo of a structural removal, an index that used to read
+        // empty may now name a real string. Move only those missing slots
+        // past the recipient's vocabulary, leaving its existing cells alone.
+        let occupied = before.len()..current.len();
+        if !self.appended
+            && self.indexes.iter().any(|i| occupied.contains(i))
+            && patch
+                .changes
+                .iter()
+                .any(|c| matches!(c, Change::Create { .. }))
+            && !patch.changes.iter().any(|c| c.cell().is_some())
+        {
+            let first_unused = self
+                .indexes
+                .last()
+                .copied()
+                .unwrap_or_default()
+                .checked_add(1)
+                .ok_or_else(conflict)?
+                .max(current.len());
+            first_unused
+                .checked_add(occupied.len())
+                .ok_or_else(conflict)?;
+            self.relocate(patch, target, recipient, occupied, first_unused)
+                .map_err(|_| conflict())?;
+        }
         // New slots are outputs of the patch. Only existing items and
         // dangling inputs are preconditions on the recipient's vocabulary.
         if !same {
@@ -197,7 +223,8 @@ impl Guard {
         };
         let limits = recipient.inner.package.read_limits();
         for change in &mut patch.parts {
-            if grid(&change.uri)
+            if self.appended
+                && grid(&change.uri)
                 && let Some(xml) = edit::relocate(&change.after, range.clone(), start, &limits)?
             {
                 if change.after_source.is_some() {

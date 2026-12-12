@@ -315,12 +315,44 @@ fn restored_sheet_must_keep_all_its_unresolved_indices() {
     let restored = removed.package().apply(&restore).unwrap();
     check_text(restored.package(), "Other", "A1", "");
     let branch = set(removed.package(), "Sheet1", "C1", "NewLabel");
-    assert_conflict(branch.package(), &restore);
-    assert_conflict(
-        &Package::from_bytes(&branch.package().to_bytes().unwrap()).unwrap(),
-        &restore,
-    );
-    check_text(branch.package(), "Sheet1", "C1", "NewLabel");
+    let recipient = branch.package().to_bytes().unwrap();
+    for book in [
+        branch.package().clone(),
+        Package::from_bytes(&recipient).unwrap(),
+    ] {
+        let result = book.apply(&restore).unwrap();
+        let reopened = Package::from_bytes(&result.package().to_bytes().unwrap()).unwrap();
+        check_text(&reopened, "Sheet1", "C1", "NewLabel");
+        check_text(&reopened, "Other", "A1", "");
+        check_text(&reopened, "Other", "B1", "");
+        let undo = reopened.apply(&result.patch().inverse()).unwrap();
+        assert_eq!(undo.package().to_bytes().unwrap(), recipient);
+        assert_eq!(book.to_bytes().unwrap(), recipient);
+    }
+}
+
+#[test]
+fn restoring_a_mixed_sheet_moves_missing_indices_and_keeps_item_checks() {
+    let source = other_grid(r#"<c r="A1" t="s"><v>4</v></c><c r="B1" t="s"><v>2</v></c>"#);
+    let mut edit = source.edit().unwrap();
+    edit.remove("Other").unwrap().unwrap();
+    let removed = edit.commit().unwrap();
+    let sibling = set(removed.package(), "Sheet1", "C1", "NewLabel");
+    let restore = removed.patch().inverse();
+    let result = sibling.package().apply(&restore).unwrap();
+    check_text(result.package(), "Other", "A1", "");
+    check_text(result.package(), "Other", "B1", "Existing");
+    let table = source.inner.shared_strings_uri.as_ref().unwrap();
+    let xml = result
+        .package()
+        .inner
+        .package
+        .get_part(table)
+        .unwrap()
+        .blob();
+    assert!(crate::raw::strings::edit::counts_match(xml, 4202, 5).unwrap());
+    let foreign = replace_xml(sibling.package(), table, "Existing", "Different");
+    assert_conflict(&foreign, &restore);
 }
 
 #[test]
