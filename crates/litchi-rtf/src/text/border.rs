@@ -590,16 +590,10 @@ impl Default for TabStop {
 pub const MAX_PARAGRAPH_TAB_STOPS: usize = 64;
 
 /// Fixed-capacity custom tab stops for a paragraph or paragraph style.
-#[derive(Debug, Clone, Copy, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TabStops {
     entries: [TabStop; MAX_PARAGRAPH_TAB_STOPS],
     len: u8,
-}
-
-impl PartialEq for TabStops {
-    fn eq(&self, other: &Self) -> bool {
-        self.as_slice() == other.as_slice()
-    }
 }
 
 impl TabStops {
@@ -684,7 +678,7 @@ impl TabStops {
     /// Remove all custom tab stops.
     #[inline]
     pub fn clear(&mut self) {
-        self.len = 0;
+        *self = Self::new();
     }
 }
 
@@ -777,7 +771,14 @@ mod tests {
             })
             .unwrap();
         stops.clear();
-        assert_eq!(stops, TabStops::new());
+        const EMPTY: TabStops = TabStops::new();
+        assert_eq!(stops, EMPTY);
+        assert!(matches!(stops, EMPTY));
+
+        stops.push(TabStop::new(360)).unwrap();
+        let mut fresh = TabStops::new();
+        fresh.push(TabStop::new(360)).unwrap();
+        assert_eq!(stops, fresh);
     }
 
     #[test]
