@@ -1274,6 +1274,11 @@ impl Grid<'_, '_, '_> {
             self.rec
                 .degraded(Category::NumberFormats, loc, Reason::Approximated)?;
         }
+        let fallback = self.formats.clock_format(&mut self.book.styles, fallback);
+        let mut extra_precision = fallback >= 164
+            && n.attribute((OFFICENS, "date-value"))
+                .and_then(|s| s.split_once('T'))
+                .is_some_and(|(_, clock)| !clock.trim_end_matches('Z').ends_with(":00"));
         let explicit = style
             .map(|s| self.formats.xf(s, fallback, self.book, loc, self.rec))
             .transpose()?;
@@ -1412,6 +1417,11 @@ impl Grid<'_, '_, '_> {
             } else {
                 xf
             };
+            if extra_precision && self.book.styles.cell_xfs[xf as usize].number_format == fallback {
+                self.rec
+                    .degraded(Category::NumberFormats, loc, Reason::Approximated)?;
+                extra_precision = false;
+            }
             if uncertain_display && self.book.styles.cell_xfs[xf as usize].number_format == 0 {
                 self.rec
                     .degraded(Category::NumberFormats, loc, Reason::Approximated)?;

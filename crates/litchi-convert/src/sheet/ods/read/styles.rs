@@ -16,6 +16,8 @@ pub(super) struct Formats<'a> {
     resolved: HashMap<String, Vec<(u16, u32)>>,
     named_xfs: HashMap<String, u32>,
     fallback_formats: HashMap<(u32, u16), u32>,
+    clock: Option<u16>,
+    timestamp: Option<u16>,
     audited: HashSet<Node<'a, 'a>>,
 }
 
@@ -26,6 +28,8 @@ impl<'a> Formats<'a> {
             resolved: HashMap::new(),
             named_xfs: HashMap::new(),
             fallback_formats: HashMap::new(),
+            clock: None,
+            timestamp: None,
             audited: HashSet::new(),
         }
     }
@@ -389,6 +393,20 @@ impl<'a> Formats<'a> {
             }
         }
         Ok(xf)
+    }
+
+    /// The built-in Excel clocks can drop hour padding or switch to a
+    /// 24-hour display. Preserve Calc's implicit clock when no style wins.
+    pub(super) fn clock_format(&mut self, styles: &mut Styles, fallback: u16) -> u16 {
+        match fallback {
+            19 | 21 => *self
+                .clock
+                .get_or_insert_with(|| format_id(styles, "hh:mm:ss AM/PM")),
+            22 => *self
+                .timestamp
+                .get_or_insert_with(|| format_id(styles, "mm/dd/yy hh:mm AM/PM")),
+            _ => fallback,
+        }
     }
 
     pub(super) fn with_number_format(
@@ -756,6 +774,9 @@ fn number_format(n: Node<'_, '_>) -> (String, bool) {
                     .and_then(|v| v.parse().ok())
                     .unwrap_or(places)
                     .min(places);
+                // Suppressing optional fractional digits can select a
+                // different built-in display in Calc.
+                loss |= min < places;
                 if places > 0 {
                     out.push('.');
                     out.push_str(&"0".repeat(min));
@@ -823,6 +844,9 @@ fn number_format(n: Node<'_, '_>) -> (String, bool) {
                     .and_then(|v| v.parse().ok())
                     .unwrap_or(0usize)
                     .min(9);
+                // Suppressing optional fractional digits can select a
+                // different built-in display in Calc.
+                loss |= min < places;
                 if places > 0 {
                     out.push('.');
                     out.push_str(&"0".repeat(places));

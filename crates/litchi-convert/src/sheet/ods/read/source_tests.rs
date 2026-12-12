@@ -1176,7 +1176,10 @@ fn dates_with_a_clock_get_a_datetime_format_without_a_data_style() {
         .iter()
         .map(|c| book.styles.cell_xfs[c.xf as usize].number_format)
         .collect::<Vec<_>>();
-    assert_eq!(formats[0], 22);
+    assert_eq!(
+        book.styles.number_format_code(formats[0]).as_deref(),
+        Some("mm/dd/yy hh:mm AM/PM")
+    );
     assert_eq!(formats[2], 14);
     assert!(
         book.styles
@@ -1281,7 +1284,12 @@ fn a_general_time_formula_carries_a_clock_format_into_binary_workbooks() {
         r#"<table:table table:name="S"><table:table-row><table:table-cell table:formula="of:=TIME(25;5;0)" office:value-type="float" office:value="0.0451388889"/></table:table-row></table:table>"#,
     );
     let xf = book.sheets[0].cells[0].xf;
-    assert_eq!(book.styles.cell_xfs[xf as usize].number_format, 19);
+    assert_eq!(
+        book.styles
+            .number_format_code(book.styles.cell_xfs[xf as usize].number_format)
+            .as_deref(),
+        Some("hh:mm:ss AM/PM")
+    );
 }
 
 #[test]
@@ -1649,5 +1657,31 @@ fn repeating_a_formula_row_is_a_reported_expansion() {
     let opts = Options::new().on_loss(crate::OnLoss::Fail);
     assert!(
         matches!(convert(&src,FileFormat::Xlsx,&opts), Err(Error::LossRefused{finding}) if finding.category==Category::Formulas)
+    );
+}
+
+#[test]
+fn general_clocks_preserve_padded_hours_and_optional_precision_is_reported() {
+    let (book, report) = workbook(
+        r#"<table:table table:name="S"><table:table-row><table:table-cell office:value-type="time" office:time-value="PT1H2M3S"/><table:table-cell office:value-type="date" office:date-value="2025-03-02T10:21:45"/></table:table-row></table:table>"#,
+    );
+    let xf = &book.styles.cell_xfs[book.sheets[0].cells[0].xf as usize];
+    assert_eq!(
+        book.styles.number_format_code(xf.number_format).as_deref(),
+        Some("hh:mm:ss AM/PM")
+    );
+    assert!(report.findings_in(Category::NumberFormats).next().is_some());
+    let input = sample(
+        Kind::Spreadsheet,
+        r#"<number:number-style style:name="N"><number:number number:decimal-places="2" number:min-decimal-places="0"/></number:number-style><style:style style:name="X" style:family="table-cell" style:data-style-name="N"/>"#,
+        r#"<table:table table:name="S"><table:table-row><table:table-cell table:style-name="X" office:value-type="float" office:value="12345"/></table:table-row></table:table>"#,
+    );
+    let result = convert(&input, FileFormat::Xlsx, &Options::new()).unwrap();
+    assert!(
+        result
+            .report
+            .findings_in(Category::NumberFormats)
+            .next()
+            .is_some()
     );
 }
