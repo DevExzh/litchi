@@ -108,13 +108,26 @@ pub(super) fn build_to(
         .map_err(std::io::Error::other)
 }
 
-/// Escapes text for an XML element or attribute, dropping characters XML
-/// 1.0 cannot hold and writing the rest as `_xHHHH_` escapes where
-/// SpreadsheetML expects them.
+/// Escape ordinary XML without interpreting formula text as an Xstring.
 pub(super) fn escape(text: &str) -> String {
+    encode::<false>(text)
+}
+
+/// ST_Xstring fields have a second escape layer. A literal escape sequence
+/// must encode its first underscore, including when sequences overlap.
+pub(super) fn xstring(text: &str) -> String {
+    encode::<true>(text)
+}
+
+fn encode<const XSTRING: bool>(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
+    for (index, c) in text.char_indices() {
         match c {
+            '_' if XSTRING
+                && crate::raw::strings::spreadsheet_escape_at(text.as_bytes(), index).is_some() =>
+            {
+                out.push_str("_x005F_")
+            },
             '&' => out.push_str("&amp;"),
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),

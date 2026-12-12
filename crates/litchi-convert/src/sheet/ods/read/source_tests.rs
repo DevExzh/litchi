@@ -2014,3 +2014,18 @@ fn missing_currency_identity_does_not_invent_a_dollar_display() {
             .any(|f| f.reason == Reason::UnreadableSource)
     );
 }
+
+#[test]
+fn spreadsheet_escape_sequences_remain_literal_in_xlsx_names_and_strings() {
+    for literal in ["_x0041_", "a_x0061_", "_x005F_x0041_", "_x000A_"] {
+        let src = ods(&format!(
+            r#"<table:table table:name="{literal}"><table:table-row><table:table-cell office:value-type="string"><text:p>{literal}</text:p></table:table-cell></table:table-row></table:table>"#
+        ));
+        let options = Options::new();
+        let output = convert(&src, FileFormat::Xlsx, &options).unwrap().output;
+        let package = litchi_xlsx::Package::from_bytes(&output).unwrap();
+        let back = crate::sheet::xlsx::read::read(&package, &mut Recorder::new(&options)).unwrap();
+        assert_eq!(back.sheets[0].name, literal);
+        assert_eq!(back.strings[0].text, literal);
+    }
+}

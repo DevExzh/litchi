@@ -438,7 +438,7 @@ fn push_t(xml: &mut String, text: &str) {
     } else {
         xml.push_str("<t>");
     }
-    xml.push_str(&escape(text));
+    xml.push_str(&opc::xstring(text));
     xml.push_str("</t>");
 }
 
@@ -490,7 +490,7 @@ fn workbook_xml(
         let _ = write!(
             xml,
             "<sheet name=\"{}\" sheetId=\"{}\"{state} r:id=\"rId{}\"/>",
-            escape(&sheet.name),
+            opc::xstring(&sheet.name),
             index + 1,
             index + 1
         );
@@ -1347,7 +1347,7 @@ fn cell_xml<'a>(
             };
             let text = text_of(*index).unwrap_or(&EMPTY);
             if cell.formula.is_some() {
-                let _ = write!(xml, "<v>{}</v>", escape(&text.text));
+                let _ = write!(xml, "<v>{}</v>", opc::xstring(&text.text));
             } else {
                 let _ = write!(xml, "<v>{}</v>", strings.add(text));
             }
