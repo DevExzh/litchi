@@ -12,6 +12,105 @@ fn editor() -> RevisionEditor {
 }
 
 #[test]
+fn formatting_one_story_preserves_every_other_story() {
+    use crate::body_text::{Story, TextTarget};
+    use crate::formatting::{Assignment, RunValue};
+    use crate::parts::chp::HighlightColor;
+
+    // One two-CP paragraph per FIB slot, including the retired macro story.
+    let mut builder = crate::Builder::new();
+    for text in ["a", "b", "c", "d", "e", "f", "g", "h"] {
+        builder.add_paragraph(text).unwrap();
+    }
+    let mut source = RevisionEditor::open(
+        builder.build().unwrap().to_bytes().unwrap(),
+        Limits::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        source.main_story_text().unwrap(),
+        "a\rb\rc\rd\re\rf\rg\rh\r"
+    );
+    source.main_ccp = 2;
+    for slot in 0..8 {
+        put_u32(&mut source.word, FIB_CCP_TEXT + slot * 4, 2).unwrap();
+    }
+    source.commit_in_place().unwrap();
+    let bytes = source.finish().unwrap();
+    let file = crate::Package::from_bytes(&bytes).unwrap();
+    let before = RevisionEditor::open(bytes, Limits::default()).unwrap();
+    for (story, start) in Story::ALL.into_iter().zip([0, 2, 4, 8, 10, 12, 14]) {
+        let target = TextTarget::StoryParagraph {
+            story,
+            position: litchi_core::Position::new(0),
+        };
+        let edit = file
+            .edit_with_formatting(
+                Default::default(),
+                &[Assignment::Run(
+                    target,
+                    RunValue::Highlight(HighlightColor::Cyan),
+                )],
+            )
+            .unwrap();
+        let output = edit.commit().unwrap().into_package().to_bytes().unwrap();
+        let after = RevisionEditor::open(output, Limits::default()).unwrap();
+        assert_eq!(
+            before.decode_text_range(0, 16).unwrap(),
+            after.decode_text_range(0, 16).unwrap()
+        );
+        for cp in 0..16 {
+            let mut expected = before.character_grpprl_at(cp).unwrap();
+            if cp == start {
+                expected.extend_from_slice(&[0x0c, 0x2a, 3]);
+            }
+            assert_eq!(
+                after.character_grpprl_at(cp).unwrap(),
+                expected,
+                "{story:?} at CP {cp}"
+            );
+        }
+    }
+}
+
+#[test]
+fn absent_header_textbox_never_selects_the_body_textbox() {
+    use crate::body_text::{Error, Refusal, Story, TextTarget};
+    use crate::formatting::{Assignment, RunValue};
+    use crate::parts::chp::HighlightColor;
+
+    let bytes =
+        include_bytes!("../../../../../test-data/microsoft-office/word/word-visual-objects.doc");
+    let file = crate::Package::from_bytes(bytes).unwrap();
+    let format = |story| {
+        Assignment::Run(
+            TextTarget::StoryParagraph {
+                story,
+                position: litchi_core::Position::new(0),
+            },
+            RunValue::Highlight(HighlightColor::Cyan),
+        )
+    };
+    assert!(matches!(
+        file.edit_with_formatting(Default::default(), &[format(Story::HeaderTextbox)]),
+        Err(crate::package::edit::Error::Body(Error::Refused(
+            Refusal::TargetNotFound
+        )))
+    ));
+    let edited = file
+        .edit_with_formatting(Default::default(), &[format(Story::Textbox)])
+        .unwrap()
+        .commit()
+        .unwrap()
+        .into_package();
+    let paragraphs = edited.document().story_paragraphs(Story::Textbox).unwrap();
+    let run = paragraphs[0].iter_runs().next().unwrap();
+    assert_eq!(run.text().unwrap(), "SHAPE_TEXTBOX_007");
+    assert_eq!(run.properties().highlight, Some(HighlightColor::Cyan));
+    assert_eq!(file.to_bytes().unwrap(), bytes);
+}
+
+#[test]
 fn run_edits_preserve_history_and_rejection_restores_it() {
     let mut editor = editor();
     let history = [0x0c, 0x2a, 7, 0x35, 0x08, 1];

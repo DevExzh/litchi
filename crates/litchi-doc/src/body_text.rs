@@ -261,18 +261,6 @@ impl Story {
         }
     }
 
-    const fn index(self) -> usize {
-        match self {
-            Self::Main => 0,
-            Self::Footnote => 1,
-            Self::Header => 2,
-            Self::Comment => 3,
-            Self::Endnote => 4,
-            Self::Textbox => 5,
-            Self::HeaderTextbox => 6,
-        }
-    }
-
     const fn wire_name(self) -> &'static str {
         match self {
             Self::Main => "main",
@@ -5884,7 +5872,7 @@ fn resolve_character_target(editor: &RevisionEditor, target: TextTarget) -> Resu
         return Err(Error::Refused(Refusal::TrackedText));
     }
     let (origin, text) = editor
-        .story_text(target_story(target).index())
+        .story_text(target_story(target))
         .map_err(Error::Invalid)?;
     if field_controls_character_format(&text, span.start_cp - origin, span.end_cp - origin) {
         return Err(Error::Refused(Refusal::FieldResultFormatting));
@@ -6002,7 +5990,7 @@ fn items_from_spans(spans: Vec<SourceSpan>) -> Vec<TextItem> {
 }
 
 fn story_paragraph_spans(editor: &RevisionEditor, story: Story) -> Result<Vec<SourceSpan>> {
-    let (origin, text) = editor.story_text(story.index()).map_err(Error::Invalid)?;
+    let (origin, text) = editor.story_text(story).map_err(Error::Invalid)?;
     let mut output = Vec::new();
     let mut start_cp = origin;
     let mut start_byte = 0usize;

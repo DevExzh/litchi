@@ -13,6 +13,7 @@ use super::codec::{
     undefined_table_char_cache, validate_metadata, validate_range,
 };
 use super::model::{CpTable, FcRun, PapxRun, RawPiece, Revision, RevisionKind, RevisionMetadata};
+use crate::body_text::Story;
 use crate::package::{Error as PackageError, Result};
 use crate::parts::dofr::{DofrArray, Patch as DofrPatch};
 use crate::parts::fib::FileInformationBlock;
@@ -1428,18 +1429,17 @@ impl RevisionEditor {
     }
 
     /// Returns one of the seven FIB story ranges in global piece-table CPs.
-    pub(crate) fn story_range(&self, story_index: usize) -> Result<(u32, u32)> {
-        if story_index >= 7 {
-            return Err(corrupted("story index is out of range"));
-        }
+    fn story_range(&self, story: Story) -> Result<(u32, u32)> {
+        let slot = story.character_count_slot();
         let mut start = 0u32;
-        for index in 0..story_index {
+        // The retired macro slot still contributes to subsequent CP origins.
+        for index in 0..slot {
             start = start
-                .checked_add(self.story_length(index)?)
+                .checked_add(self.character_count(index)?)
                 .ok_or_else(|| corrupted("story CP range overflow"))?;
         }
         let end = start
-            .checked_add(self.story_length(story_index)?)
+            .checked_add(self.character_count(slot)?)
             .ok_or_else(|| corrupted("story CP range overflow"))?;
         if self.pieces.last().is_none_or(|piece| piece.end < end) {
             return Err(corrupted("piece table does not cover selected story"));
@@ -1448,8 +1448,8 @@ impl RevisionEditor {
     }
 
     /// Strict text for one FIB story, plus its global CP origin.
-    pub(crate) fn story_text(&self, story_index: usize) -> Result<(u32, String)> {
-        let (start, end) = self.story_range(story_index)?;
+    pub(crate) fn story_text(&self, story: Story) -> Result<(u32, String)> {
+        let (start, end) = self.story_range(story)?;
         self.decode_text_range(start, end).map(|text| (start, text))
     }
 
@@ -1550,11 +1550,11 @@ impl RevisionEditor {
         Ok(output)
     }
 
-    fn story_length(&self, story_index: usize) -> Result<u32> {
-        if story_index == 0 {
+    fn character_count(&self, slot: usize) -> Result<u32> {
+        if slot == Story::Main.character_count_slot() {
             Ok(self.main_ccp)
         } else {
-            u32_at(&self.word, FIB_CCP_TEXT + story_index * 4)
+            u32_at(&self.word, FIB_CCP_TEXT + slot * 4)
         }
     }
 
@@ -2968,7 +2968,7 @@ impl RevisionEditor {
         reason = "picture collision checks are a checked legacy-codec boundary"
     )]
     pub(crate) fn has_empty_picture_graph(&self) -> Result<bool> {
-        for story in 0..7 {
+        for story in Story::ALL {
             let (_origin, text) = self.story_text(story)?;
             if text
                 .chars()
