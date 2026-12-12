@@ -1268,7 +1268,7 @@ impl Grid<'_, '_, '_> {
             .copied((TABLENS, "formula"))
             .map(formula::parse)
             .transpose();
-        let mut formula = match formula {
+        let formula = match formula {
             Ok(v) => v,
             Err(e) => {
                 self.rec.degraded(Category::Formulas, loc, e)?;
@@ -1513,14 +1513,10 @@ impl Grid<'_, '_, '_> {
                     .degraded(Category::NumberFormats, loc, Reason::Approximated)?;
                 uncertain_display = false;
             }
-            // Only additional copies need allocation. Consume the original
-            // on the last column, including the common single-cell case.
-            let expression = if column == range.last_column {
-                formula.take()
-            } else {
-                formula.clone()
-            };
-            let formula = expression.map(|mut expr| {
+            // Keep retained trees compact and separate from temporary
+            // parser allocations, even for a single-cell run.
+            let formula = formula.as_ref().map(|expr| {
+                let mut expr = expr.clone();
                 shift(&mut expr, 0, column - c);
                 Box::new(Formula {
                     expr,
