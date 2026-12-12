@@ -812,3 +812,58 @@ fn outline_ruler_is_owned_by_the_shape() {
     assert_eq!(f.text().unwrap(), changed.text().unwrap());
     same(&changed, path, &values);
 }
+
+#[test]
+fn scoped_formatting_filters_each_selected_range_separately() {
+    use litchi_core::selector::{Path, Query, Scope};
+    let query = || {
+        Query::parse("paragraph")
+            .unwrap()
+            .into_owned()
+            .with_scope(Scope::Path(Box::new(
+                Path::parse("/slide[1]/shape[2]").unwrap(),
+            )))
+    };
+    let a = "/slide[1]/shape[2]/paragraph[1]";
+    let b = "/slide[1]/shape[2]/paragraph[2]";
+    let f = set(&open(TEXT), a, &["bold=true", "align=left"]);
+    let f = set(&f, b, &["bold=false", "align=right"]);
+    let values = ["bold=true", "align=right"];
+    let edited = f.set(query(), wire_entries(&values[..])).unwrap();
+    for path in [a, b] {
+        let current = props(&edited, path);
+        assert_eq!(current["align"], "right");
+        assert_eq!(current["bold"], "true");
+    }
+    assert_eq!(
+        edited
+            .set(query(), wire_entries(&values[..]))
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        edited.to_bytes().unwrap()
+    );
+}
+
+#[test]
+fn review_history_identity_still_applies_the_snapshot_budget() {
+    use litchi_ops::transaction::SemanticLimits;
+    let original = set(&open("govdocs1/ppt/123307.ppt"), "/", &["author=Reporter"]);
+    let before = original.to_bytes().unwrap();
+    let limits = SemanticLimits::builder()
+        .max_snapshot_bytes(1)
+        .unwrap()
+        .build()
+        .unwrap();
+    let error = original
+        .edit_with_options(
+            litchi_ops::EditOptions::new().semantic_limits(limits),
+            |edit| {
+                edit.set("/", wire_entries(&["author=Reporter"][..]))?;
+                Ok(())
+            },
+        )
+        .unwrap_err();
+    assert_eq!(error.code(), Code::LimitExceeded);
+    assert_eq!(original.to_bytes().unwrap(), before);
+}
