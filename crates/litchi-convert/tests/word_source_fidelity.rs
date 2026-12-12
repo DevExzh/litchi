@@ -518,3 +518,25 @@ fn embedded_equations_audit_each_mathml_occurrence() {
         }
     }
 }
+
+#[test]
+fn physical_alignment_obeys_direct_and_inherited_writing_directions() {
+    for (physical, logical) in [
+        ("right", "left"),
+        ("left", "right"),
+        ("start", "left"),
+        ("end", "right"),
+    ] {
+        for (parent, local) in [("lr-tb", r#"s:writing-mode="rl-tb""#), ("rl-tb", "")] {
+            let styles = format!(
+                r#"<o:styles><s:style s:name="Base" s:family="paragraph"><s:paragraph-properties s:writing-mode="{parent}"/></s:style></o:styles><o:automatic-styles><s:style s:name="Line" s:family="paragraph" s:parent-style-name="Base"><s:paragraph-properties xmlns:f="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" f:text-align="{physical}" {local}/></s:style></o:automatic-styles>"#
+            );
+            let input = odt(&styles, r#"<t:p t:style-name="Line">Berry</t:p>"#);
+            let result = xml(&input, "/word/document.xml");
+            assert!(
+                result.contains(&format!(r#"<w:jc w:val="{logical}""#)),
+                "{result}"
+            );
+        }
+    }
+}

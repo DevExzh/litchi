@@ -9,6 +9,8 @@ pub(super) struct Catalog<'a> {
     pub(super) fonts: HashMap<&'a str, &'a str>,
     entries: HashMap<(&'a str, &'a str, Part), Entry<'a>>,
     named: Vec<Element<'a>>,
+    default_bidi: bool,
+    default_alignment: Option<&'a str>,
     relative_sizes: Vec<Element<'a>>,
 }
 
@@ -87,6 +89,28 @@ pub(super) fn border(value: &str) -> Option<Border> {
     })
 }
 
+fn alignment_name(n: Element<'_>) -> Option<&str> {
+    child(n, STYLENS, "paragraph-properties")?.attribute((FONS, "text-align"))
+}
+
+// Word interprets left/right relative to paragraph direction. ODF start/end
+// are logical, but an explicit physical side must stay fixed in RTL text.
+fn physical_side(name: Option<&str>, rtl: bool) -> Option<Alignment> {
+    match name? {
+        "right" => Some(if rtl {
+            Alignment::Left
+        } else {
+            Alignment::Right
+        }),
+        "left" => Some(if rtl {
+            Alignment::Right
+        } else {
+            Alignment::Left
+        }),
+        _ => None,
+    }
+}
+
 impl<'a> Catalog<'a> {
     pub(super) fn add(
         &mut self,
@@ -137,6 +161,13 @@ impl<'a> Catalog<'a> {
         budget.charge(retained::run_heap(&run))?;
         if n.has_tag_name((STYLENS, "default-style")) {
             if family == "paragraph" || family == "text" {
+                if family == "paragraph" {
+                    self.default_bidi = para.bidi.unwrap_or(false);
+                    self.default_alignment = alignment_name(n);
+                    if let Some(side) = physical_side(self.default_alignment, self.default_bidi) {
+                        para.alignment = Some(side);
+                    }
+                }
                 overlay_run(&mut doc.defaults.run, &run);
                 overlay_paragraph(&mut doc.defaults.paragraph, &para);
             } else {
@@ -231,6 +262,26 @@ impl<'a> Catalog<'a> {
                     Location::Document,
                     Reason::UnreadableSource,
                 )?;
+            }
+        }
+        for (index, node) in self.named.iter().copied().enumerate() {
+            if doc.styles[index].kind != StyleKind::Paragraph {
+                continue;
+            }
+            let mut rtl = doc.styles[index].paragraph.bidi;
+            let mut side = alignment_name(node);
+            let mut parent = doc.styles[index].based_on;
+            for _ in 0..128 {
+                let Some(i) = parent else { break };
+                rtl = rtl.or(doc.styles[i].paragraph.bidi);
+                side = side.or_else(|| alignment_name(self.named[i]));
+                parent = doc.styles[i].based_on;
+            }
+            if let Some(side) = physical_side(
+                side.or(self.default_alignment),
+                rtl.unwrap_or(self.default_bidi),
+            ) {
+                doc.styles[index].paragraph.alignment = Some(side);
             }
         }
         for node in std::mem::take(&mut self.relative_sizes) {
@@ -384,7 +435,15 @@ impl<'a> Catalog<'a> {
                 .attribute((STYLENS, "parent-style-name"))
                 .and_then(|v| self.entries.get(&(family, v, Part::Common)));
         }
+        let mut rtl = self.default_bidi;
+        let mut side = self.default_alignment;
         for e in chain[..len].iter().rev().flatten() {
+            if family == "paragraph" {
+                rtl = e.para.bidi.unwrap_or(rtl);
+                if e.para.alignment.is_some() {
+                    side = alignment_name(e.node);
+                }
+            }
             // Named style properties are inherited in the target. Automatic
             // paragraph/run styles become direct properties on top of them.
             if let Some(i) = e.index {
@@ -397,6 +456,12 @@ impl<'a> Catalog<'a> {
                 overlay_run(run, &e.run);
                 overlay_paragraph(para, &e.para);
             }
+        }
+        if family == "paragraph"
+            && chain[0].is_some_and(|e| e.index.is_none())
+            && let Some(side) = physical_side(side, rtl)
+        {
+            para.alignment = Some(side);
         }
         true
     }
