@@ -7,6 +7,7 @@ use litchi_ops::{Code, File, Key, NewNode, open_bytes, props};
 
 const TABLE: &str = "/slide[1]/table[1]";
 const SHAPE: &str = "/slide[1]/shape[1]";
+const CELL: &str = "/slide[1]/table[1]/tr[1]/tc[1]";
 const SLIDE: &str = "/ppt/slides/slide1.xml";
 const SHAPES: &str = "ooxml/pptx/shapes.pptx";
 
@@ -116,5 +117,21 @@ fn a_frame_extent_without_an_offset_can_be_resized() {
             Some(expected)
         );
         assert_reapply(&after, TABLE, key);
+    }
+}
+#[test]
+fn modified_cell_colors_do_not_report_a_flat_fill() {
+    for color in [
+        r#"<a:srgbClr val="FF0000"><a:shade val="0%"/></a:srgbClr>"#,
+        r#"<a:schemeClr val="accent1"><a:alpha val="0"/></a:schemeClr>"#,
+    ] {
+        let bytes = edit_part(&fixture(SHAPES), SLIDE, |xml| {
+            replace(
+                xml,
+                "<a:tcPr/>",
+                &format!("<a:tcPr><a:solidFill>{color}</a:solidFill></a:tcPr>"),
+            )
+        });
+        assert_eq!(value(&open_bytes(bytes).unwrap(), CELL, "fill"), None);
     }
 }

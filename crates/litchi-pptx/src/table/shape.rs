@@ -6,7 +6,6 @@
 
 use litchi_core::xml::ReaderOrigin;
 use litchi_ooxml_common::mce::{InScopeNamespaces, Limits as MceLimits};
-use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use litchi_ooxml_common::xml::{
     DRAWINGML_NAMESPACE, STRICT_DRAWINGML_NAMESPACE, decode_xml_reference,
     unqualified_attribute_value,
@@ -1531,21 +1530,9 @@ impl<'a> Cell<'a> {
                 (2, Some(b"tcPr"), b"noFill") => {
                     properties.fill = Some(crate::opened::CellFill::None);
                 },
-                (3, Some(b"tcPr"), b"srgbClr") if path[2].as_slice() == b"solidFill" => {
-                    let rgb =
-                        value(b"val")?.ok_or_else(|| invalid("table cell colour has no value"))?;
-                    properties.fill = Some(crate::opened::CellFill::Rgb(crate::opened::Rgb(
-                        parse_rgb(&rgb)?,
-                    )));
-                },
-                (3, Some(b"tcPr"), b"schemeClr") if path[2].as_slice() == b"solidFill" => {
-                    properties.fill = value(b"val")?
-                        .and_then(|token| {
-                            litchi_drawingml::color::Scheme::from_token(
-                                std::str::from_utf8(&token).ok()?,
-                            )
-                        })
-                        .map(crate::opened::CellFill::Scheme);
+                (2, Some(b"tcPr"), b"solidFill") if !empty => {
+                    properties.fill = flat_cell_paint(&mut reader)?;
+                    continue;
                 },
                 _ => {},
             }
@@ -1610,24 +1597,64 @@ impl<'a> Cell<'a> {
                 continue;
             }
             let local = start.local_name().as_ref().to_vec();
-            let inside = path.len() == 3
-                && path[1].as_slice() == b"tcPr"
-                && path[2].as_slice() == b"solidFill";
-            if inside && local.as_slice() == b"srgbClr" {
-                for attribute in start.checked_attributes() {
-                    let attribute = attribute.map_err(|_| invalid("malformed table cell XML"))?;
-                    if attribute.key.as_ref() == b"val" {
-                        let decoded = attribute
-                            .decoded_and_normalized_value(XmlVersion::Explicit1_0, start.decoder())
-                            .map_err(|_| invalid("invalid cell color attribute"))?;
-                        return parse_rgb(decoded.as_bytes()).map(Some);
-                    }
-                }
-                return Err(invalid("table cell colour has no value"));
+            if path.len() == 2 && path[1] == b"tcPr" && local == b"solidFill" && !empty {
+                return Ok(match flat_cell_paint(&mut reader)? {
+                    Some(crate::opened::CellFill::Rgb(rgb)) => Some(rgb.0),
+                    _ => None,
+                });
             }
             if !empty {
                 path.push(local);
             }
+        }
+    }
+}
+
+/// Project a solid fill only when its color can be reapplied without removing a transform.
+fn flat_cell_paint(reader: &mut NsReader<&[u8]>) -> Result<Option<crate::opened::CellFill>> {
+    use crate::opened::{CellFill, Rgb};
+    let mut paint = None;
+    let mut depth = 0;
+    let mut seen = false;
+    let mut modified = false;
+    loop {
+        let (ns, event) = reader.read_resolved_event()?;
+        let empty = matches!(event, Event::Empty(_));
+        match event {
+            Event::Start(tag) | Event::Empty(tag) => {
+                let local = tag.local_name();
+                if depth == 0 && is_drawingml(&ns, tag.name(), local.as_ref(), &None, false) {
+                    modified |= seen;
+                    seen = true;
+                    let value = litchi_drawingml::lexical::attribute(&tag, b"val", tag.decoder())?;
+                    paint = match local.as_ref() {
+                        b"srgbClr" => {
+                            let value =
+                                value.ok_or_else(|| invalid("table cell colour has no value"))?;
+                            Some(CellFill::Rgb(Rgb(parse_rgb(value.as_bytes())?)))
+                        },
+                        b"schemeClr" => value
+                            .as_deref()
+                            .and_then(litchi_drawingml::color::Scheme::from_token)
+                            .map(CellFill::Scheme),
+                        _ => None,
+                    };
+                } else if depth == 0 {
+                    if !empty {
+                        reader.read_to_end(tag.name())?;
+                    }
+                    continue;
+                } else {
+                    modified = true;
+                }
+                if !empty {
+                    depth += 1;
+                }
+            },
+            Event::End(_) if depth == 0 => return Ok(if modified { None } else { paint }),
+            Event::End(_) => depth -= 1,
+            Event::Eof => return Err(invalid("unterminated table cell fill")),
+            _ => {},
         }
     }
 }
