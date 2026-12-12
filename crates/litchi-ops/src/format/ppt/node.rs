@@ -558,6 +558,7 @@ pub(crate) struct Props<'a> {
 enum PropKind<'a> {
     Root {
         slide_count: usize,
+        size: Option<litchi_ppt::DocumentDimensions>,
     },
     /// Notes, whose only property is their text.
     Text(Cow<'a, str>),
@@ -590,6 +591,7 @@ impl<'a> Props<'a> {
         let kind = match &node.item {
             Item::Presentation => PropKind::Root {
                 slide_count: node.file.slide_count()?,
+                size: node.file.slide_dimensions()?,
             },
             Item::Slide(slide) if node.file.powerpoint95().is_some() => {
                 PropKind::LegacySlide(slide.position + 1)
@@ -629,7 +631,7 @@ impl<'a> Props<'a> {
                     kind,
                     shape,
                     space: enclosing_space(&item.source, &item.path),
-                    style: if matches!(kind, Kind::Picture | Kind::Shape) {
+                    style: if matches!(kind, Kind::Picture | Kind::Shape | Kind::Placeholder) {
                         visual::ShapeStyle::read(&slide, shape.id())?
                     } else {
                         Default::default()
@@ -662,8 +664,10 @@ impl<'a> Props<'a> {
             PropKind::LegacySlide(number) => {
                 (Kind::Slide.spec().props.get(index)?.name == "slideNumber").then(|| count(*number))
             },
-            PropKind::Root { slide_count } => {
+            PropKind::Root { slide_count, size } => {
                 match Kind::Presentation.spec().props.get(index)?.name {
+                    "slideWidth" => size.map(|s| length(s.width)),
+                    "slideHeight" => size.map(|s| length(s.height)),
                     "slideCount" => {
                         Some(Value::Int(i64::try_from(*slide_count).unwrap_or(i64::MAX)))
                     },

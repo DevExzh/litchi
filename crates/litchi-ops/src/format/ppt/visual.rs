@@ -16,6 +16,8 @@ pub(super) struct ShapeStyle {
     line: Option<String>,
     width: Option<i32>,
     geometry: Option<u16>,
+    flip_h: bool,
+    flip_v: bool,
     crop: Option<[f64; 4]>,
 }
 
@@ -37,6 +39,8 @@ impl ShapeStyle {
                 .map(|id| props.get_int(id));
                 return Ok(Self {
                     geometry: Some(shape.native_kind().raw()),
+                    flip_h: shape.flags().contains(odraw::Flags::FLIP_H),
+                    flip_v: shape.flags().contains(odraw::Flags::FLIP_V),
                     width: props.get_int(Id::LineWidth),
                     fill: color(slide, shape, Id::FillColor, Id::Filled)?,
                     line: color(slide, shape, Id::LineColor, Id::AnyLine)?,
@@ -58,6 +62,8 @@ impl ShapeStyle {
             "lineWidth" => self
                 .width
                 .map(|v| Value::Length(Length::from_emu(i64::from(v)))),
+            "flipH" => self.flip_h.then_some(Value::Bool(true)),
+            "flipV" => self.flip_v.then_some(Value::Bool(true)),
             "geometry" => self.geometry.map(|v| Value::Text(geometry::name(v))),
             "crop" => Some(Value::Text(Cow::Owned(
                 self.crop?

@@ -49,7 +49,7 @@ use spec::{
 
 /// PPT elements the unified `set` verb writes.
 pub(crate) const SETTABLE: &[&str] = &[
-    "picture",
+    "presentation",
     "table",
     "group",
     "connector",
@@ -61,6 +61,7 @@ pub(crate) const SETTABLE: &[&str] = &[
     "slide",
     "shape",
     "placeholder",
+    "picture",
     "notes",
     "paragraph",
     "comment",
@@ -81,7 +82,6 @@ pub(crate) const REMOVABLE: &[&str] = &["slide", "comment", "hyperlink", "equati
 /// registry differs from its read table.
 pub(crate) fn capability_props(name: &str) -> Option<&'static [PropSpec]> {
     Some(match name {
-        "picture" => const { &spec::PICTURE_FRAME.readable() },
         "table" => const { &spec::TABLE_FRAME.readable() },
         "group" => const { &spec::GROUP_FRAME.readable() },
         "connector" => const { &spec::CONNECTOR_FRAME.readable() },
@@ -91,6 +91,7 @@ pub(crate) fn capability_props(name: &str) -> Option<&'static [PropSpec]> {
         "audio" => const { &spec::MEDIA_FRAME.readable() },
         "media" => const { &spec::MEDIA_FRAME.readable() },
         "shape" => SHAPE_CAPABILITY_PROPS,
+        "picture" => spec::PICTURE_CAPABILITY_PROPS,
         "placeholder" => PLACEHOLDER_CAPABILITY_PROPS,
         "slide" => SLIDE_CAPABILITY_PROPS,
         "notes" => NOTES_CAPABILITY_PROPS,
@@ -979,7 +980,7 @@ impl Ppt {
         };
         let package = match Package::from_ole_file_or_password_required(
             ole,
-            native_options(options, password),
+            native.defer_pictures(options.retain_source),
         )? {
             Ok(package) => package,
             Err(ole) => return Ok(LegacyOpen::PasswordRequired(Box::new(ole))),
@@ -1192,6 +1193,14 @@ impl Ppt {
             PptReader::Native(presentation) => Ok(presentation.collect_tolerance_report()?),
             PptReader::PowerPoint95(presentation) => Ok(presentation.tolerance_report().clone()),
         }
+    }
+
+    fn slide_dimensions(&self) -> Result<Option<litchi_ppt::DocumentDimensions>> {
+        if let Some(legacy) = self.powerpoint95() {
+            let size = legacy.slide_size();
+            return Ok(litchi_ppt::DocumentDimensions::new(size.width, size.height).ok());
+        }
+        Ok(self.reader()?.slide_dimensions()?)
     }
 
     /// The PowerPoint 97 reader for nodes backed by OfficeArt records.

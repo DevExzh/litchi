@@ -76,10 +76,11 @@ pub(crate) struct WriteCommit {
     pub(crate) snapshot_bytes: usize,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 struct ShapeValues {
     text: Option<String>,
     geometry: [Option<i64>; 4],
+    flips: [Option<bool>; 2],
 }
 
 impl ShapeValues {
@@ -93,6 +94,11 @@ impl ShapeValues {
             .map_or(0, String::len)
             .saturating_add(if self.has_geometry() {
                 4 * size_of::<i64>()
+            } else {
+                0
+            })
+            .saturating_add(if self.flips != [None; 2] {
+                size_of::<[Option<bool>; 2]>()
             } else {
                 0
             })
@@ -113,6 +119,7 @@ struct ShapePlan {
     target: NativeTarget,
     text: Option<String>,
     anchor: Option<Anchor>,
+    flips: [Option<bool>; 2],
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -131,6 +138,7 @@ struct NotesPlan {
 
 #[derive(Debug, Clone)]
 enum Plan {
+    Dimensions(litchi_ppt::DocumentDimensions),
     Shape(ShapePlan),
     Slide(SlidePlan),
     Notes(NotesPlan),
@@ -138,6 +146,7 @@ enum Plan {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum TargetIdentity {
+    Presentation,
     Slide(usize),
     Shape {
         slide: usize,
@@ -705,6 +714,7 @@ fn append_node<'f>(
     limits: &SemanticLimits,
 ) -> Result<()> {
     let identity = match node.element() {
+        Kind::Presentation => TargetIdentity::Presentation,
         Kind::Slide => TargetIdentity::Slide(
             node.slide_position()
                 .ok_or_else(|| unsupported_target("slide target has no position"))?,
@@ -821,11 +831,71 @@ fn append_node<'f>(
     Ok(())
 }
 
+fn dimension_plan(
+    root: &Node<'_>,
+    props: &Props<'_>,
+    limits: &SemanticLimits,
+) -> Result<Vec<Plan>> {
+    use super::spec::{DimensionSetter, PRESENTATION_TABLE};
+    if props.is_empty() {
+        return Ok(Vec::new());
+    }
+    bound(
+        LimitKind::StagedBytes,
+        size_of::<litchi_ppt::DocumentDimensions>(),
+        limits.max_staged_bytes(),
+    )?;
+    let mut size = root
+        .file()
+        .slide_dimensions()?
+        .ok_or_else(|| unsupported_target("PPT presentation has no unique slide dimensions"))?;
+    let mut assigned = 0u8;
+    for (key, value) in props.iter() {
+        let (index, entry) = PRESENTATION_TABLE.resolve(key.as_str()).map_err(|e| {
+            e.with_format(FileFormat::Ppt)
+                .with_property_wire(key.as_str().to_owned())
+        })?;
+        if assigned & (1 << index) != 0 {
+            return Err(Error::new(
+                Code::InvalidArgument,
+                "a PPT slide dimension was assigned more than once",
+            )
+            .with_format(FileFormat::Ppt)
+            .with_property_wire(entry.spec.name));
+        }
+        assigned |= 1 << index;
+        entry
+            .prepare(Operation::Set, value, |setter, value| {
+                let Some(Scalar::Length(length)) = value else {
+                    unreachable!("PPT dimension coercion requires a length")
+                };
+                let master = master_from_emu(length.emu(), entry.spec.name)?;
+                let native = i32::try_from(master)
+                    .map_err(|_| invalid_geometry("PPT dimension exceeds the native range"))?;
+                match setter {
+                    DimensionSetter::Width => size.width = native,
+                    DimensionSetter::Height => size.height = native,
+                }
+                Ok(())
+            })
+            .map_err(|e| {
+                e.with_format(FileFormat::Ppt)
+                    .with_property_wire(entry.spec.name)
+            })?;
+    }
+    Ok(vec![Plan::Dimensions(size)])
+}
+
 fn build_plans(
     nodes: Vec<Node<'_>>,
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<Vec<Plan>> {
+    if let [root] = nodes.as_slice()
+        && root.element() == Kind::Presentation
+    {
+        return dimension_plan(root, props, limits);
+    }
     let class = nodes.first().map_or(TargetClass::Shape, TargetClass::of);
     if nodes.iter().any(|node| TargetClass::of(node) != class) {
         return Err(unsupported_target(
@@ -899,12 +969,13 @@ fn build_plans(
             plans.push(Plan::Shape(ShapePlan {
                 target,
                 text: values.text.clone(),
+                flips: values.flips,
                 anchor,
             }));
         }
         plans.sort_by_key(|plan| match plan {
             Plan::Shape(plan) => (plan.target.slide().get(), plan.target.shape().get()),
-            Plan::Slide(_) | Plan::Notes(_) => (usize::MAX, usize::MAX),
+            _ => (usize::MAX, usize::MAX),
         });
         Ok(plans)
     } else {
@@ -985,7 +1056,7 @@ fn build_plans(
         }
         plans.sort_by_key(|plan| match plan {
             Plan::Slide(plan) => plan.position.get(),
-            Plan::Shape(_) | Plan::Notes(_) => usize::MAX,
+            _ => usize::MAX,
         });
         Ok(plans)
     }
@@ -1075,7 +1146,7 @@ fn build_notes_plans(
     }
     plans.sort_by_key(|plan| match plan {
         Plan::Notes(plan) => plan.position.get(),
-        Plan::Shape(_) | Plan::Slide(_) => usize::MAX,
+        _ => usize::MAX,
     });
     Ok(plans)
 }
@@ -1141,6 +1212,7 @@ fn build_paragraph_plans(
             target,
             text: Some(paragraphs.join("\r")),
             anchor: None,
+            flips: [None; 2],
         }));
     }
     Ok(plans)
@@ -1153,8 +1225,10 @@ fn admit_shape_props(
 ) -> Result<ShapeValues> {
     match kind {
         Kind::Placeholder => admit_shape_props_from_table(props, &PLACEHOLDER_WRITE_TABLE, limits),
+        Kind::Picture => {
+            admit_shape_props_from_table(props, &super::spec::PICTURE_WRITE_TABLE, limits)
+        },
         Kind::Shape => admit_shape_props_from_table(props, &SHAPE_WRITE_TABLE, limits),
-        Kind::Picture => admit_shape_props_from_table(props, &super::spec::PICTURE_FRAME, limits),
         Kind::Table => admit_shape_props_from_table(props, &super::spec::TABLE_FRAME, limits),
         Kind::Group => admit_shape_props_from_table(props, &super::spec::GROUP_FRAME, limits),
         Kind::Connector => {
@@ -1174,10 +1248,7 @@ fn admit_shape_props_from_table<const N: usize, const A: usize>(
     table: &crate::registry::Table<ShapeSetter, N, A>,
     limits: &SemanticLimits,
 ) -> Result<ShapeValues> {
-    let mut values = ShapeValues {
-        text: None,
-        geometry: [None; 4],
-    };
+    let mut values = ShapeValues::default();
     let mut seen_properties = 0_u128;
     for (key, value) in props.iter() {
         let (index, entry) = table.resolve(key.as_str()).map_err(|error| {
@@ -1222,6 +1293,13 @@ fn admit_shape_props_from_table<const N: usize, const A: usize>(
                     values.text = Some(owned);
                     Ok(())
                 },
+                ShapeSetter::FlipH | ShapeSetter::FlipV => {
+                    let Some(Scalar::Bool(value)) = value else {
+                        unreachable!("PPT mirror flag requires a boolean");
+                    };
+                    values.flips[usize::from(matches!(setter, ShapeSetter::FlipV))] = Some(value);
+                    Ok(())
+                },
                 ShapeSetter::X | ShapeSetter::Y | ShapeSetter::Width | ShapeSetter::Height => {
                     let Some(Scalar::Length(value)) = value else {
                         unreachable!("PPT geometry coercion returned a non-length scalar");
@@ -1231,7 +1309,7 @@ fn admit_shape_props_from_table<const N: usize, const A: usize>(
                         ShapeSetter::Y => 1,
                         ShapeSetter::Width => 2,
                         ShapeSetter::Height => 3,
-                        ShapeSetter::Text => unreachable!("PPT text setter in geometry branch"),
+                        _ => unreachable!("PPT non-geometry setter in geometry branch"),
                     };
                     values.geometry[index] = Some(value.emu());
                     Ok(())
@@ -1239,7 +1317,7 @@ fn admit_shape_props_from_table<const N: usize, const A: usize>(
             })
             .map_err(|error| error.with_format(FileFormat::Ppt))?;
     }
-    if values.text.is_none() && !values.has_geometry() {
+    if values.text.is_none() && !values.has_geometry() && values.flips == [None; 2] {
         return Err(Error::new(
             Code::InvalidArgument,
             "the PPT shape write has no writable property",
@@ -1482,14 +1560,16 @@ fn stage_plans(
         .iter()
         .map(|plan| match plan {
             Plan::Shape(plan) => {
-                usize::from(plan.text.is_some()) + usize::from(plan.anchor.is_some())
+                usize::from(plan.text.is_some())
+                    + usize::from(plan.anchor.is_some())
+                    + usize::from(plan.flips != [None; 2])
             },
             Plan::Slide(plan) => {
                 usize::from(plan.hidden.is_some())
                     + usize::from(plan.advance.is_some())
                     + usize::from(plan.visual.is_some())
             },
-            Plan::Notes(_) => 1,
+            Plan::Notes(_) | Plan::Dimensions(_) => 1,
         })
         .sum::<usize>()
         .saturating_add(spans.len());
@@ -1523,6 +1603,7 @@ fn stage_plans(
                 Plan::Shape(ShapePlan {
                     text: Some(_),
                     anchor: None,
+                    flips: [None, None],
                     ..
                 })
             )
@@ -1558,11 +1639,16 @@ fn stage_plans(
                     edit.set_shape_text(plan.target, text)
                         .map_err(native_edit_error)?;
                 }
+                if plan.flips != [None; 2] {
+                    edit.set_shape_flip(plan.target, plan.flips[0], plan.flips[1])
+                        .map_err(native_edit_error)?;
+                }
                 if let Some(anchor) = plan.anchor {
                     edit.set_shape_anchor(plan.target, anchor)
                         .map_err(native_edit_error)?;
                 }
             },
+            Plan::Dimensions(size) => edit.set_slide_dimensions(size).map_err(native_edit_error)?,
             Plan::Slide(plan) => {
                 if let Some(v) = plan.hidden {
                     edit.set_slide_hidden(plan.position, v)

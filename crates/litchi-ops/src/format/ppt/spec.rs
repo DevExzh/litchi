@@ -185,7 +185,39 @@ const fn length(name: &'static str, ty: LengthSpec) -> PropSpec {
     PropSpec::new(name, ValueType::Length(ty))
 }
 
-const PRESENTATION_PROPS: &[PropSpec] = &[PropSpec::new("slideCount", ValueType::Int)];
+#[derive(Clone, Copy)]
+pub(super) enum DimensionSetter {
+    Width,
+    Height,
+}
+
+const fn dimension(
+    name: &'static str,
+    setter: DimensionSetter,
+) -> crate::registry::Entry<DimensionSetter> {
+    use crate::value::Length;
+    crate::registry::Entry {
+        spec: length(name, LengthSpec::EXTENT),
+        access: crate::registry::Access::Set(setter),
+        // [MS-PPT] 2.4.2 permits 1 through 56 inches on each side.
+        constraint: crate::registry::Constraint::Length {
+            min: Length::from_emu(914_400),
+            max: Length::from_emu(51_206_400),
+        },
+        clear: false,
+    }
+}
+
+pub(super) const PRESENTATION_TABLE: crate::registry::Table<DimensionSetter, 3, 0> =
+    crate::registry::Table::new(
+        [
+            crate::registry::Entry::read(PropSpec::new("slideCount", ValueType::Int)),
+            dimension("slideWidth", DimensionSetter::Width),
+            dimension("slideHeight", DimensionSetter::Height),
+        ],
+        [],
+    );
+const PRESENTATION_PROPS: &[PropSpec] = &PRESENTATION_TABLE.readable();
 
 const SLIDE_PROPS: &[PropSpec] = &[
     PropSpec::new("slideNumber", ValueType::Int),
@@ -209,6 +241,8 @@ const SHAPE_PROPS: &[PropSpec] = &[
     length("width", LengthSpec::EXTENT),
     length("height", LengthSpec::EXTENT),
     PropSpec::new("rotation", ValueType::Number),
+    PropSpec::new("flipH", ValueType::Bool),
+    PropSpec::new("flipV", ValueType::Bool),
     PropSpec::new("hidden", ValueType::Bool),
     PropSpec::new("fill", ValueType::Text),
     PropSpec::new("line", ValueType::Text),
@@ -234,6 +268,8 @@ const PLACEHOLDER_PROPS: &[PropSpec] = &[
     length("width", LengthSpec::EXTENT),
     length("height", LengthSpec::EXTENT),
     PropSpec::new("rotation", ValueType::Number),
+    PropSpec::new("flipH", ValueType::Bool),
+    PropSpec::new("flipV", ValueType::Bool),
     PropSpec::new("hidden", ValueType::Bool),
     PropSpec::new("list", ValueType::Text),
     RUN_PROPS[1],
@@ -254,6 +290,8 @@ const PICTURE_PROPS: &[PropSpec] = &[
     length("width", LengthSpec::EXTENT),
     length("height", LengthSpec::EXTENT),
     PropSpec::new("rotation", ValueType::Number),
+    PropSpec::new("flipH", ValueType::Bool),
+    PropSpec::new("flipV", ValueType::Bool),
     PropSpec::new("hidden", ValueType::Bool),
     PropSpec::new("crop", ValueType::Text),
     PropSpec::new("cropLeft", ValueType::Number),
@@ -1030,6 +1068,8 @@ const _: () = assert!(SPEC.elements.len() <= 128);
 #[derive(Clone, Copy)]
 pub(super) enum ShapeSetter {
     Text,
+    FlipH,
+    FlipV,
     X,
     Y,
     Width,
@@ -1047,6 +1087,7 @@ pub(super) enum SlideSetter {
 
 const fn shape_write_entries<const N: usize>(
     readable: &[PropSpec],
+    kind: Kind,
 ) -> [crate::registry::Entry<ShapeSetter>; N] {
     use crate::registry::{Access as WriteAccess, Constraint, Entry};
 
@@ -1062,7 +1103,15 @@ const fn shape_write_entries<const N: usize>(
     let mut index = 0;
     while index < readable.len() {
         entries[index] = Entry::read(readable[index]);
-        let setter = if same_name(readable[index].name, "x") {
+        let setter = if same_name(readable[index].name, "flipH") {
+            if matches!(kind, Kind::Placeholder) {
+                None
+            } else {
+                Some(ShapeSetter::FlipH)
+            }
+        } else if same_name(readable[index].name, "flipV") {
+            Some(ShapeSetter::FlipV)
+        } else if same_name(readable[index].name, "x") {
             Some(ShapeSetter::X)
         } else if same_name(readable[index].name, "y") {
             Some(ShapeSetter::Y)
@@ -1092,15 +1141,15 @@ const fn shape_write_entries<const N: usize>(
 
 /// Frame edits use the same native ClientAnchor transaction as ordinary shapes.
 macro_rules! frame_tables {
-    ($($table:ident: $props:ident),+ $(,)?) => {$(
+    ($($table:ident: $props:ident => $kind:ident),+ $(,)?) => {$(
         pub(super) const $table: crate::registry::Table<ShapeSetter, { $props.len() }, 0> =
-            crate::registry::Table::new(shape_write_entries($props), []);
+            crate::registry::Table::new(shape_write_entries($props, Kind::$kind), []);
     )+};
 }
 frame_tables! {
-    PICTURE_FRAME: PICTURE_PROPS, TABLE_FRAME: TABLE_PROPS, GROUP_FRAME: GROUP_PROPS,
-    CONNECTOR_FRAME: CONNECTOR_PROPS, CHART_FRAME: CHART_PROPS,
-    OLE_FRAME: OLE_PROPS, MEDIA_FRAME: MEDIA_PROPS,
+    TABLE_FRAME: TABLE_PROPS => Table, GROUP_FRAME: GROUP_PROPS => Group,
+    CONNECTOR_FRAME: CONNECTOR_PROPS => Connector, CHART_FRAME: CHART_PROPS => Chart,
+    OLE_FRAME: OLE_PROPS => Ole, MEDIA_FRAME: MEDIA_PROPS => Media,
 }
 
 pub(super) fn is_character_key(key: &str) -> bool {
@@ -1145,7 +1194,10 @@ const SHAPE_WRITE_COUNT: usize = SHAPE_PROPS.len() + 1;
 const PLACEHOLDER_WRITE_COUNT: usize = PLACEHOLDER_PROPS.len() + 1;
 
 pub(super) const SHAPE_WRITE_TABLE: crate::registry::Table<ShapeSetter, SHAPE_WRITE_COUNT, 0> =
-    crate::registry::Table::new(shape_write_entries::<SHAPE_WRITE_COUNT>(SHAPE_PROPS), []);
+    crate::registry::Table::new(
+        shape_write_entries::<SHAPE_WRITE_COUNT>(SHAPE_PROPS, Kind::Shape),
+        [],
+    );
 pub(crate) const SHAPE_CAPABILITY_PROPS: &[PropSpec] =
     &body_capabilities(SHAPE_WRITE_TABLE.readable());
 
@@ -1154,11 +1206,18 @@ pub(super) const PLACEHOLDER_WRITE_TABLE: crate::registry::Table<
     PLACEHOLDER_WRITE_COUNT,
     0,
 > = crate::registry::Table::new(
-    shape_write_entries::<PLACEHOLDER_WRITE_COUNT>(PLACEHOLDER_PROPS),
+    shape_write_entries::<PLACEHOLDER_WRITE_COUNT>(PLACEHOLDER_PROPS, Kind::Placeholder),
     [],
 );
 pub(crate) const PLACEHOLDER_CAPABILITY_PROPS: &[PropSpec] =
     &body_capabilities(PLACEHOLDER_WRITE_TABLE.readable());
+
+pub(super) const PICTURE_WRITE_TABLE: crate::registry::Table<
+    ShapeSetter,
+    { PICTURE_PROPS.len() },
+    0,
+> = crate::registry::Table::new(shape_write_entries(PICTURE_PROPS, Kind::Picture), []);
+pub(crate) const PICTURE_CAPABILITY_PROPS: &[PropSpec] = &PICTURE_WRITE_TABLE.readable();
 
 const SLIDE_WRITE_COUNT: usize = SLIDE_PROPS.len();
 const fn slide_write_entries() -> [crate::registry::Entry<SlideSetter>; SLIDE_WRITE_COUNT] {

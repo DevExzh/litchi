@@ -695,6 +695,35 @@ impl Edit {
         self.stage(1, |inner| inner.set_shape_anchor(target, anchor))
     }
 
+    /// Mirror a shape horizontally or vertically within its existing anchor.
+    /// Each supplied flag sets one axis and an omitted axis keeps its value.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a missing or ambiguous shape, a changed signed source, and
+    /// horizontal mirror changes on text placeholders.
+    pub fn set_shape_flip(
+        &mut self,
+        target: Target,
+        horizontal: Option<bool>,
+        vertical: Option<bool>,
+    ) -> Result<()> {
+        self.stage(1, |inner| {
+            inner.set_shape_flip(target, horizontal, vertical)
+        })
+    }
+
+    /// Resize the slide canvas in master units (576 per inch). A change
+    /// selects the custom slide-size type and preserves the shapes' anchors.
+    ///
+    /// # Errors
+    ///
+    /// Refuses dimensions outside the native range, a signed source that
+    /// would change, or a document without an editable size record.
+    pub fn set_slide_dimensions(&mut self, dimensions: crate::DocumentDimensions) -> Result<()> {
+        self.stage(1, |inner| inner.set_slide_dimensions(dimensions))
+    }
+
     /// Set one slide's hidden state.
     pub fn set_slide_hidden(&mut self, position: Position, hidden: bool) -> Result<()> {
         self.stage(1, |inner| inner.set_slide_hidden(position, hidden))
