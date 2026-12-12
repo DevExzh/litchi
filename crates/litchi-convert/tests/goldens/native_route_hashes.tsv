@@ -119,7 +119,7 @@ xlsb	xlsx	excel-revisions	4149	62bd083e13b699e8
 xlsb	xlsx	excel-values-formulas-chart	5853	4dc62380c53df862
 xlsb	xlsx	excel-visual-analytics	5516	8dd379bfea2859b2
 xlsx	xls	excel-chart-families	18432	2b68e80c003c02a9
-xlsx	xls	excel-conditional-drawings	5632	1f5e4219c3befdb9
+xlsx	xls	excel-conditional-drawings	5632	2fbebf88e92ead77
 xlsx	xls	excel-connections	5120	ae4c1c15bd89d0cd
 xlsx	xls	excel-date1904-breaks	5632	c16f3d0c8efbf35b
 xlsx	xls	excel-encrypted	error	the source is encrypted and requires a password or decryption support

@@ -1200,6 +1200,7 @@ fn read_features(
         },
     };
     let mut cf_index = 0;
+    let mut projected = Vec::new();
     for formatting in formattings {
         let ranges = ranges_of(formatting.ranges.iter().map(|range| range.as_str()));
         for rule in &formatting.rules {
@@ -1273,14 +1274,21 @@ fn read_features(
                 Some(DifferentialRef::Inline(inline)) => differential(inline),
                 None => crate::sheet::model::Dxf::default(),
             };
-            sheet.conditional_formats.push(ConditionalFormat {
-                ranges: ranges.clone(),
-                rule: model,
-                style,
-                stop_if_true: rule.stop_if_true,
-            });
+            projected.push((
+                rule.priority.unwrap_or(i32::MAX),
+                ConditionalFormat {
+                    ranges: ranges.clone(),
+                    rule: model,
+                    style,
+                    stop_if_true: rule.stop_if_true,
+                },
+            ));
         }
     }
+    // Priorities are worksheet-wide, even for rules stored in separate
+    // range groups. Preserve document order only to break ties.
+    projected.sort_by_key(|(priority, _)| *priority);
+    sheet.conditional_formats = projected.into_iter().map(|(_, rule)| rule).collect();
     if let Some(filter) = worksheet.auto_filter()? {
         sheet.autofilter = filter
             .reference()

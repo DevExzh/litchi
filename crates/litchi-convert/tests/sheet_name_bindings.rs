@@ -1073,3 +1073,58 @@ fn macro_and_function_declarations_cannot_become_ordinary_values() {
         assert_unavailable_consumers(&source, FileFormat::Xlsx);
     }
 }
+
+#[test]
+fn rule_priorities_override_xml_order_across_groups() {
+    let mut book = xml::Workbook::default();
+    let mut sheet = xml::Sheet::new("East");
+    for (col, value) in [(3, 1), (4, 2), (3, 3)] {
+        sheet.conditional_formats.push(xml::ConditionalFormat {
+            ranges: vec![xml::Range::new(3, col, 3, col)],
+            rule: xml::CfRule::Expression(text::parse(&format!("A1>{value}")).unwrap()),
+            style: Default::default(),
+            stop_if_true: true,
+        });
+    }
+    book.sheets.push(sheet);
+    let input = edit_part(&xlsx_bytes(&book), "/xl/worksheets/sheet1.xml", |bytes| {
+        let s = String::from_utf8(std::mem::take(bytes)).unwrap();
+        *bytes = s.replace("priority=\"1\"", "priority=\"4\"").into_bytes();
+    });
+    let binary = strict_export(&input, FileFormat::Xlsb);
+    let pkg = litchi_xlsb::Package::from_bytes(&binary).unwrap();
+    let wb = pkg.workbook().unwrap();
+    let sheet = wb.worksheet(0).unwrap();
+    let mut rules = sheet
+        .conditional_formattings()
+        .iter()
+        .flat_map(|g| &g.rules)
+        .collect::<Vec<_>>();
+    rules.sort_by_key(|r| r.priority);
+    let order = rules
+        .iter()
+        .map(|r| r.formula_texts[0].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(order, ["(A1>2)", "(A1>3)", "(A1>1)"]);
+    let back = strict_export(&binary, FileFormat::Xlsx);
+    let pkg = litchi_xlsx::Package::from_bytes(&back).unwrap();
+    let mut rules = pkg
+        .workbook_ref()
+        .sheets()
+        .next()
+        .unwrap()
+        .conditional_formattings()
+        .unwrap()
+        .into_iter()
+        .flat_map(|g| g.rules)
+        .collect::<Vec<_>>();
+    rules.sort_by_key(|r| r.priority);
+    assert_eq!(
+        rules
+            .iter()
+            .map(|r| r.formulas[0].clone())
+            .collect::<Vec<_>>(),
+        order
+    );
+    assert!(rules.iter().all(|r| r.stop_if_true));
+}
