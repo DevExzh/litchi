@@ -58,7 +58,7 @@ def pairs():
     yield "link-empty", (r'{\field{\*\fldinst HYPERLINK "https://example.org"}'
                          r'{\fldrslt }}End'), (r'{\field{\*\fldinst HYPERLINK "https://example.org"'
                                                r' \\o "Hint"}{\fldrslt }}End')
-    yield "anchor", (r'{\field{\*\fldinst HYPERLINK \\l "Here"}{\fldrslt First}}\par '
+    yield "anchor-docx", (r'{\field{\*\fldinst HYPERLINK \\l "Here"}{\fldrslt First}}\par '
                      r'{\*\bkmkstart Here}Next{\*\bkmkend Here}'), (
                          r'{\field{\*\fldinst HYPERLINK \\l "Missing"}{\fldrslt First}}')
     yield "before", r"\sb120 First\par Next", r"\sb120\sa240 First\par Next"

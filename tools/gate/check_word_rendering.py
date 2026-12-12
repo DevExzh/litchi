@@ -263,18 +263,19 @@ def rendering_contracts(directory):
 
 def context_cases(directory):
     """Exercise source combinations that can change visibility and layout."""
-    fixtures = Path(__file__).resolve().parents[2] / "test-data/word/rendering/contexts.zip"
+    fixtures = Path(__file__).resolve().parents[2] / "test-data/word/rendering"
     # One source has two top-level groups. A field in a tracked insertion
     # can also be rejected as unsupported content by the native reader.
     exceptions = {
         "parameters/fallback-end.rtf": "corrupt_file",
         "stories/revision-field.rtf": "unsupported_capability",
     }
-    with ZipFile(fixtures) as package:
-        for name in package.namelist():
-            source = Path(package.extract(name, directory))
-            for target in ("docx", "doc"):
-                yield source, target, exceptions.get(name, "valid")
+    for archive in ("contexts", "combinations"):
+        with ZipFile(fixtures / f"{archive}.zip") as package:
+            for name in package.namelist():
+                source = Path(package.extract(name, directory / archive))
+                for target in ("docx", "doc"):
+                    yield source, target, exceptions.get(name, "valid")
 
 
 def convert(cli, source, destination, strict=False):

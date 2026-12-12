@@ -1,5 +1,7 @@
 """Regression tests for Poppler output and page visibility."""
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -9,6 +11,16 @@ from tools.gate import check_word_rendering as gate
 
 
 class RenderingTests(unittest.TestCase):
+    def test_all_property_combinations_require_a_finding_or_a_matching_render(self):
+        with tempfile.TemporaryDirectory() as temp:
+            combinations = [(path, target, expected)
+                            for path, target, expected in gate.context_cases(Path(temp))
+                            if "combinations" in path.parts]
+            self.assertEqual(len(combinations), 1542)
+            self.assertEqual(len({path for path, _, _ in combinations}), 771)
+            self.assertTrue(all(path.is_file() and expected == "valid"
+                                for path, _, expected in combinations))
+
     def test_namespaced_boxes_and_a_late_word(self):
         xml = b'<html xmlns="http://www.w3.org/1999/xhtml"><page width="612" height="792">' + (
             b'<word xMin="72" xMax="96" yMin="60" yMax="72">Pear</word>' * 101
