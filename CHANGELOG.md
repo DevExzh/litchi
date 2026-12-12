@@ -576,7 +576,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- Binary Word formatting targets the selected text story, including body and header text boxes. Relative font sizes preserve unrelated formatting, and explicit underline assignments replace richer source patterns. The public `CharacterProperties` field set supports existing exhaustive matches.
+- Binary Word stores header and footer flags separately from the section’s page-number format. Formatting targets the selected text story, including body and header text boxes. Relative font sizes preserve unrelated formatting, and explicit underline assignments replace richer source patterns. The public `CharacterProperties` field set supports existing exhaustive matches.
 - DOC-to-DOCX conversion verifies embedded pictures directly in the output package, avoiding a second copy of their image data.
 - Binary Word edits preserve tracked formatting history, apply properties after resets and keep character spacing independent of font size. Underline patterns, proofing languages and text with split surrogate pairs round-trip. The writer reports unsupported page starts and formatting on regenerated field results or mail-merge instructions before saving.
 - Source-backed DOCX appends check XML publication limits at each item. A malformed later command preserves the first pending edit error.
