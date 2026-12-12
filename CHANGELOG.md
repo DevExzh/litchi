@@ -574,6 +574,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- PPTX shape additions reserve the shape-tree ID, keep extension lists last and emit schema-valid text. Command and batch text edits now agree with direct edits on slides containing alternate content.
+- Removing a PPTX slide inserted by an earlier commit produces a reversible patch that survives serialization.
 - Source-backed DOCX appends check XML publication limits at each item. A malformed later command preserves the first pending edit error.
 - RTF pictures decode mixed-case hexadecimal payloads in chunks, including byte pairs split across whitespace and token boundaries.
 
