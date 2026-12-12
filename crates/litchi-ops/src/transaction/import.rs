@@ -240,12 +240,9 @@ fn origin(file: &File, path: &crate::path::PathArg<'_>) -> Result<import::Origin
 fn unsupported(file: &File) -> crate::Error {
     let error = crate::Error::new(
         Code::UnsupportedCapability,
-        "import writes worksheets of XLSX, XLSB and XLS workbooks",
+        "import requires an XLSX, XLSB, XLS or ODS worksheet or an existing Numbers table",
     );
     match file.format() {
-        Some(litchi_core::FileFormat::Ods) => error
-            .with_format(litchi_core::FileFormat::Ods)
-            .with_suggestion("ODS has no unified write path yet"),
         Some(format) => error.with_format(format),
         None => error,
     }

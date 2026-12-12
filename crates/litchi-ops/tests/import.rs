@@ -384,3 +384,13 @@ fn large_imports_fit_every_format_in_one_unified_commit() {
         );
     }
 }
+
+#[test]
+fn unsupported_import_lists_sheet_and_table_destinations() {
+    let doc = litchi_ops::create(FileFormat::Docx).unwrap();
+    let error = doc.import("/body", b"1", &Options::csv()).unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedCapability);
+    for format in ["XLSX", "XLSB", "XLS", "ODS", "Numbers"] {
+        assert!(error.message().contains(format));
+    }
+}
