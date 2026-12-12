@@ -23,6 +23,21 @@ fn decks(dir: &Path, files: &mut Vec<PathBuf>) {
     }
 }
 
+// The scatter chart has a non-numeric point ("1st Qtr"). The comments
+// fixture has an incomplete theme. Verify those strict read errors and
+// continue testing all readable nodes in each package.
+fn check_unreadable(path: &Path, node: &str, error: &litchi_ops::Error) {
+    match (
+        path.file_name().and_then(|s| s.to_str()),
+        node,
+        error.code(),
+    ) {
+        (Some("scatter-chart.pptx"), "/slide[1]/chart[1]", litchi_ops::Code::CorruptFile)
+        | (Some("modern-comments.pptx"), "/" | "/theme", litchi_ops::Code::InvalidValue) => {},
+        _ => panic!("{} {node}: {error}", path.display()),
+    }
+}
+
 #[test]
 fn every_reported_writable_property_preserves_the_fixture_package() {
     let mut files = Vec::new();
@@ -69,9 +84,13 @@ fn every_reported_writable_property_preserves_the_fixture_package() {
                 if !seen.insert(p.clone()) {
                     continue;
                 }
-                let node = file
-                    .get(p.as_str())
-                    .unwrap_or_else(|e| panic!("{} {mode:?} {p}: {e}", path.display()));
+                let node = match file.get(p.as_str()) {
+                    Ok(node) => node,
+                    Err(e) => {
+                        check_unreadable(&path, &p, &e);
+                        continue;
+                    },
+                };
                 let kind = node.kind().as_str();
                 let element = spec["elements"]
                     .as_array()
@@ -79,11 +98,14 @@ fn every_reported_writable_property_preserves_the_fixture_package() {
                     .iter()
                     .find(|v| v["element"] == kind);
                 if let Some(element) = element {
-                    let format = node
-                        .view()
-                        .format()
-                        .unwrap_or_else(|e| panic!("{} {mode:?} {p}: {e}", path.display()));
-                    for prop in format {
+                    let format = match node.view().format() {
+                        Ok(format) => Some(format),
+                        Err(e) => {
+                            check_unreadable(&path, &p, &e);
+                            None
+                        },
+                    };
+                    for prop in format.into_iter().flatten() {
                         let key = prop.key();
                         if element["properties"][key]["set"] != true {
                             continue;
@@ -105,9 +127,10 @@ fn every_reported_writable_property_preserves_the_fixture_package() {
                     }
                 }
                 for child in node.children() {
-                    let child =
-                        child.unwrap_or_else(|e| panic!("{} {mode:?} {p}: {e}", path.display()));
-                    pending.push(child.positional_path().to_string());
+                    match child {
+                        Ok(child) => pending.push(child.positional_path().to_string()),
+                        Err(e) => check_unreadable(&path, &p, &e),
+                    }
                 }
             }
             assert!(
