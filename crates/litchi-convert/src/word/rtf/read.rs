@@ -191,6 +191,28 @@ fn page_paragraphs(
     rec: &mut Recorder<'_>,
 ) -> Result<()> {
     let page = |i: &Inline| matches!(i,Inline::Break{kind:BreakKind::Page,props} if props.revision.is_none());
+    // Splitting a tracked break creates an untracked paragraph boundary
+    // that survives rejection. Keep the range intact and flag the layout.
+    for (index, item) in para.inlines.iter().enumerate() {
+        if matches!(item, Inline::Break{kind:BreakKind::Page,props} if props.revision.is_some())
+            && para.inlines.get(index + 1).is_none_or(|next| {
+                matches!(
+                    next,
+                    Inline::Break {
+                        kind: BreakKind::Page,
+                        ..
+                    }
+                )
+            })
+        {
+            rec.degraded(
+                Category::TrackedChanges,
+                Location::Document,
+                Reason::Approximated,
+            )?;
+            break;
+        }
+    }
     let binary = target == FileFormat::Doc;
     let split_pages = match target {
         FileFormat::Doc => para.inlines.iter().any(page),
@@ -963,6 +985,19 @@ pub(super) fn lower(
                         separated = true;
                     },
                     Event::Section(next) => {
+                        if matches!(
+                            paragraph.inlines.last(),
+                            Some(Inline::Break {
+                                kind: BreakKind::Page,
+                                ..
+                            })
+                        ) {
+                            rec.degraded(
+                                Category::ParagraphFormatting,
+                                Location::Document,
+                                Reason::Approximated,
+                            )?;
+                        }
                         if !paragraph.inlines.is_empty() {
                             budget.reserve(&mut doc.body, 1)?;
                             doc.body

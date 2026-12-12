@@ -1080,3 +1080,23 @@ fn page_start_requires_an_active_restart() {
         }
     }
 }
+
+#[test]
+fn tracked_blank_pages_and_section_adjacent_breaks_have_pagination_findings() {
+    for body in [
+        r"Before{\revised\revauth1 B\page\page C}After",
+        r"Before{\revised\revauth1 B\page}",
+    ] {
+        let rtf = format!(
+            r"{{\rtf1\ansi {{\*\revtbl {{Unknown;}}{{Lee;}}}}{{\header Page {{\field{{\*\fldinst PAGE}}{{\fldrslt 1}}}}}}{body}}}"
+        );
+        loss(rtf.as_bytes(), F::Docx, Category::TrackedChanges);
+        assert!(!decide(rtf.as_bytes(), false).contains("<w:br"));
+        assert!(decide(rtf.as_bytes(), true).contains("<w:br"));
+    }
+    loss(
+        br"{\rtf1\ansi Before\page\sect After}",
+        F::Docx,
+        Category::ParagraphFormatting,
+    );
+}
