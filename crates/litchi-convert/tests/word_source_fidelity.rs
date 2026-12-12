@@ -756,3 +756,16 @@ fn tracked_notes_and_pictures_are_typed_unsupported_content() {
         }
     }
 }
+
+#[test]
+fn stale_equation_annotations_cannot_replace_presentation_content() {
+    let input = odt(
+        "",
+        r#"<t:p><d:frame t:anchor-type="as-char"><d:object><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>x</mi><annotation encoding="application/x-tex">z</annotation></semantics></math></d:object></d:frame></t:p>"#,
+    );
+    let out = xml(&input, "/word/document.xml");
+    assert!(out.contains(">x<") && !out.contains(">z<"), "{out}");
+    for target in [F::Docx, F::Doc] {
+        loss(&input, target, Category::Equations);
+    }
+}

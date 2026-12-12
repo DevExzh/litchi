@@ -240,21 +240,32 @@ impl<'a> Reader<'a, '_, '_> {
                 _ => {},
             }
         }
-        let latex = n
+        // MathML semantics selects the first child for presentation.
+        // A cached TeX annotation can describe an older version of it.
+        let presentation = n
+            .document()
+            .input_text()
+            .get(n.range())
+            .and_then(|xml| {
+                litchi_equation::mathml_to_latex(xml, &self.rec.options().equation_limits).ok()
+            })
+            .filter(|s| !s.trim().is_empty());
+        let annotation = n
             .descendants()
             .find(|v| {
                 v.has_tag_name((MATHNS, "annotation"))
                     && v.raw.attribute("encoding") == Some("application/x-tex")
             })
-            .and_then(|n| {
-                n.attribute("encoding");
-                n.text()
-            })
-            .map(str::to_owned)
-            .or_else(|| {
-                let xml = n.document().input_text().get(n.range())?;
-                litchi_equation::mathml_to_latex(xml, &self.rec.options().equation_limits).ok()
+            .and_then(|a| {
+                a.attribute("encoding");
+                a.text()
             });
+        if let Some(tex) = annotation
+            && presentation.as_deref().map(str::trim) != Some(tex.trim())
+        {
+            self.loss(Category::Equations)?;
+        }
+        let latex = presentation.or_else(|| annotation.map(str::to_owned));
         if let Some(latex) = latex {
             self.budget.push_inline(
                 &mut line.inlines,
