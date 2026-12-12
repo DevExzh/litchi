@@ -1023,3 +1023,12 @@ fn style_chains_report_consumer_dependent_visibility_and_direction() {
     loss(&input, F::Docx, Category::CharacterFormatting);
     loss(&input, F::Docx, Category::ParagraphFormatting);
 }
+
+#[test]
+fn implicit_math_rows_report_grouping_approximations() {
+    let input = odt(
+        "",
+        r#"<t:p><d:frame t:anchor-type="as-char"><d:object><math xmlns="http://www.w3.org/1998/Math/MathML"><mi>x</mi><mo>+</mo><mi>y</mi></math></d:object></d:frame></t:p>"#,
+    );
+    loss(&input, F::Docx, Category::Equations);
+}

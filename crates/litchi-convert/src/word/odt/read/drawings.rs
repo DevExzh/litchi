@@ -222,6 +222,12 @@ impl<'a> Reader<'a, '_, '_> {
         line: &mut Line,
     ) -> Result<()> {
         n.consume();
+        // A sequence directly under math is an implicit row. Readers can
+        // group it differently from an explicit mrow.
+        if n.children().filter(Element::is_element).nth(1).is_some() {
+            self.rec
+                .degraded(Category::Equations, self.location(), Reason::Approximated)?;
+        }
         // Equation conversion consumes presentation tokens, not arbitrary
         // metadata, annotations or presentation attributes. Keep those
         // occurrences visible to the same audit for inline and linked math.
