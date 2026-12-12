@@ -314,6 +314,12 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- **Breaking** Rust matches on `litchi_numbers::cell::Value` (also exposed as
+  `litchi_iwa_common::table::cell::value::Value`),
+  `litchi_numbers_wire::cell_value::ValueSource` and
+  `litchi_numbers_wire::ScalarValue` now need a `Decimal(amount)` arm.
+  Keep `amount` for exact arithmetic or use its `Display` implementation
+  for text. `Value::as_number()` can round, underflow or return `None`.
 - Rasterizing an SVG that contains only shapes now skips system font loading.
 - PPT opens and text reads reuse parsed records. Presentations can borrow a contiguous document stream from sealed input when the retained buffer capacity is at most twice the document size. Retained in-memory PPT files share one deferred picture load across concurrent image queries. Native callers can opt in with `litchi_ppt::OpenOptions::defer_pictures`.
 - Separate source-backed DOCX paragraph appends share unchanged XML and paragraph indexes. Atomic edits group consecutive appends, removals and moves. Native DOC edits reuse paragraph positions across text changes and appends.
@@ -902,8 +908,12 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Numbers imports preserve exact decimal128 values and signed zero. Numbers
   that would require rounding stay as text. Imports can replace formulas
   and update cells beside unchanged formulas while refreshing dependents.
-  They reject duplicate formula prefixes and report the actual resource
-  limits reached during calculation and reopening.
+  Displayed amounts round-trip on reimport. Formulas that depend on decimals
+  the engine cannot represent, or that need a new storage tile, are refused
+  before publication. Multi-range formulas and wide rows of constant formulas
+  account for their dependency records. Imports reject duplicate formula
+  prefixes and report the resource limits reached during calculation and
+  reopening.
 - Pages rejects unsupported note placements, reports unknown note placement
   on note reads and counts retained formatter changes toward the edit budget.
 - Pages table queries report a corrupt table catalog consistently with the
