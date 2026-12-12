@@ -793,14 +793,13 @@ fn attribute_value(element: &BytesStart<'_>, name: &[u8]) -> Result<Option<Strin
     for attribute in element.checked_attributes() {
         let attribute = attribute.map_err(|error| Error::Xml(error.to_string()))?;
         if attribute.key.local_name().as_ref() == name {
-            return Ok(Some(
-                crate::lexical::decode(
-                    element.local_name().as_ref(),
-                    &attribute,
-                    element.decoder(),
-                )?
-                .into_owned(),
-            ));
+            let value = crate::lexical::decode(
+                element.local_name().as_ref(),
+                &attribute,
+                element.decoder(),
+            )?
+            .into_owned();
+            return Ok(Some(super::attribute_identity(name, value)));
         }
     }
     Ok(None)

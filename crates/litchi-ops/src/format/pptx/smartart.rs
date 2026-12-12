@@ -217,7 +217,12 @@ fn apply(parts: &SmartArtParts, change: Change, extents: (i64, i64)) -> Result<S
     let limits = Limits::default();
     let corrupt =
         |error: litchi_drawingml::Error| leaf_error(drawing_code(&error, Code::CorruptFile), error);
-    let outline = Outline::read(&parts.data, &limits).map_err(corrupt)?;
+    let outline = if matches!(change, Change::Rebuild { .. }) {
+        Outline::for_rebuild(&parts.data,&limits).map_err(corrupt)?.ok_or_else(||
+            error(Code::UnsupportedCapability, "a SmartArt rebuild requires a unique document root and all content points in its outline"))?
+    } else {
+        Outline::read(&parts.data, &limits).map_err(corrupt)?
+    };
     let authored =
         Spec::recognize(&outline, &parts.data, &parts.layout, &limits).map_err(corrupt)?;
     let regenerate = |spec: &Spec, all: bool| -> Result<SmartArtParts> {

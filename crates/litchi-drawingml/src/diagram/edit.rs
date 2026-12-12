@@ -51,7 +51,7 @@ pub const DRAWING_NAMESPACE: &str = "http://schemas.microsoft.com/office/drawing
 /// One content node of an [`Outline`], in document order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
-    /// The point's `modelId`, as written.
+    /// The point's canonical `modelId`.
     pub id: String,
     /// The node's text: its paragraphs joined with `\n`.
     pub text: String,
@@ -90,6 +90,32 @@ impl Outline {
         Ok(Parsed::read(xml, limits)?.outline)
     }
 
+    /// Read an outline for a layout change. An incomplete tree can still
+    /// be displayed, but regenerating it would drop disconnected nodes.
+    /// Returns `None` if the outline cannot represent every content point
+    /// exactly once under a unique document root.
+    ///
+    /// # Errors
+    /// Returns the same parse and limit errors as [`Self::read`].
+    pub fn for_rebuild(xml: &[u8], limits: &Limits) -> Result<Option<Self>> {
+        limits.validate()?;
+        let parsed = Parsed::read(xml, limits)?;
+        let mut ids = HashSet::new();
+        let mut roots = 0;
+        let mut content = 0;
+        for point in &parsed.points {
+            if point.id.is_empty() || !ids.insert(point.id.as_str()) {
+                return Ok(None);
+            }
+            match point.kind.as_str() {
+                "doc" => roots += 1,
+                "pres" | "parTrans" | "sibTrans" => {},
+                _ => content += 1,
+            }
+        }
+        Ok((roots == 1 && content == parsed.outline.entries.len()).then_some(parsed.outline))
+    }
+
     /// The indexes of the children of `parent` (`None`: the top level).
     pub fn children(&self, parent: Option<usize>) -> impl Iterator<Item = usize> + '_ {
         self.entries
@@ -102,6 +128,7 @@ impl Outline {
     /// The index of the entry with `modelId` `id`.
     #[must_use]
     pub fn position(&self, id: &str) -> Option<usize> {
+        let id = super::model_id(id);
         self.entries.iter().position(|entry| entry.id == id)
     }
 }
@@ -225,6 +252,7 @@ fn attributes(element: &BytesStart<'_>) -> Result<Vec<(String, String)>> {
         let value =
             crate::lexical::decode(element.local_name().as_ref(), &attribute, element.decoder())?
                 .into_owned();
+        let value = super::attribute_identity(raw, value);
         values.push((name, value));
     }
     Ok(values)
@@ -1259,7 +1287,7 @@ pub fn set_text(xml: &[u8], id: &str, text: &str, limits: &Limits) -> Result<Vec
         return Ok(xml.to_vec());
     }
     let point = parsed
-        .point(id)
+        .point(&parsed.outline.entries[index].id)
         .ok_or_else(|| invalid(format!("diagram node {id} was not found")))?;
     let a_namespace = parsed.a_namespace();
     let dgm_prefix = parsed.root_prefix.clone();
@@ -1657,6 +1685,7 @@ pub fn drawing_text(
     let Some(index) = parsed.outline.position(id) else {
         return Ok(None);
     };
+    let id = parsed.outline.entries[index].id.as_str();
     let current = parsed.outline.entries[index].text.clone();
     let presented: HashSet<&str> = parsed
         .connections

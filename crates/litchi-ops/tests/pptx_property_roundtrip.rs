@@ -1445,3 +1445,76 @@ fn existing_signed_cell_insets_are_retained_without_narrowing() {
         }
     }
 }
+
+fn smartart_source(document: &str, source: &str) -> Vec<u8> {
+    const ROOT: &str = "{A7EA3B7F-5B3F-4C63-9F69-E81A4AD882F8}";
+    edit_part(
+        &fixture("ooxml/pptx/SmartArt.pptx"),
+        "/ppt/diagrams/data1.xml",
+        |xml| {
+            let mut xml = xml.replace(ROOT, "0");
+            xml = replace(&xml, r#"modelId="0""#, &format!(r#"modelId="{document}""#));
+            xml = xml.replace(r#"srcId="0""#, &format!(r#"srcId="{source}""#));
+            let mut start = 0;
+            for i in 1..=5 {
+                let pos = start + xml[start..].find(r#"phldr="1""#).unwrap();
+                let end = pos + xml[pos..].find("<a:endParaRPr").unwrap();
+                let label = format!("<a:r><a:t>Revenue {i}</a:t></a:r>");
+                xml.insert_str(end, &label);
+                start = end + label.len();
+            }
+            xml.replace(r#"phldr="1""#, r#"phldr="0""#)
+        },
+    )
+}
+
+#[test]
+fn smartart_layout_keeps_all_content_after_identity_normalization() {
+    let guid = "{A7EA3B7F-5B3F-4C63-9F69-E81A4AD882F8}";
+    for (root, source) in [
+        ("-0", "0"),
+        ("+000", "0"),
+        (" 0 ", "&#48;"),
+        ("0", " +000 "),
+        (&format!("&#9;{guid} "), guid),
+        (guid, &format!(" {guid} ")),
+    ] {
+        let bytes = smartart_source(root, source);
+        for file in owners(&bytes) {
+            let path = "/slide[1]/smartart[1]";
+            let edited = file
+                .set(path, props! {Key::wire("layout")=>"process"})
+                .unwrap();
+            let after = open_bytes(edited.to_bytes().unwrap()).unwrap();
+            for f in [&file, &after] {
+                assert_eq!(value(f, path, "nodeCount").as_deref(), Some("5"));
+                let text = f
+                    .get(path)
+                    .unwrap()
+                    .view()
+                    .text()
+                    .unwrap()
+                    .unwrap()
+                    .into_owned();
+                for i in 1..=5 {
+                    assert!(text.contains(&format!("Revenue {i}")), "{text}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn smartart_disconnected_content_cannot_be_discarded_by_a_layout_edit() {
+    let bytes = smartart_source("0", "999");
+    for file in owners(&bytes) {
+        let err = file
+            .set(
+                "/slide[1]/smartart[1]",
+                props! {Key::wire("layout")=>"process"},
+            )
+            .unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedCapability);
+        assert!(file.to_bytes().unwrap() == bytes);
+    }
+}
