@@ -17,7 +17,7 @@ const TABLE_POINTER_COUNT_OFFSET: usize = 152;
 /// Offset of the first `FibRgFcLcb` pair in Word 97 and newer FIBs.
 const TABLE_POINTERS_OFFSET: usize = 154;
 /// Word 6/95 omit `cbRgFcLcb` and contain this fixed number of pairs.
-const LEGACY_TABLE_POINTER_COUNT: usize = 74;
+const LEGACY_TABLE_POINTER_COUNT: u16 = 74;
 /// One `fc`/`lcb` pair consists of two 32-bit integers.
 const TABLE_POINTER_SIZE: usize = 8;
 /// Word 8 and newer use the counted `FibRgFcLcb` representation.
@@ -50,6 +50,8 @@ pub struct FileInformationBlock {
     which_table_stream: bool,
     /// Language ID
     lid: u16,
+    /// Number of complete table pointers, absent if the declared array is truncated.
+    table_pointer_count: Option<u16>,
     /// `WordDocument` bytes this FIB reads through, shared with whoever owns them.
     stream: Arc<Vec<u8>>,
     /// Byte offset of this FIB within `stream`.
@@ -141,6 +143,7 @@ impl FileInformationBlock {
             l_key,
             which_table_stream,
             lid,
+            table_pointer_count: Self::validated_pointer_count(nfib, data),
             stream: word_document,
             offset,
         })
@@ -286,14 +289,15 @@ impl FileInformationBlock {
     /// entry is outside the FIB-declared array or that array is truncated.
     #[must_use]
     pub fn get_table_pointer(&self, index: usize) -> Option<(u32, u32)> {
-        let (base_offset, count) = self.table_pointer_layout()?;
-        if index >= count {
+        if index >= self.table_pointer_count()? {
             return None;
         }
-        let entry_offset = base_offset.checked_add(index.checked_mul(TABLE_POINTER_SIZE)?)?;
+        // The declared count is a u16 and the complete array was checked
+        // when parsing the immutable FIB.
+        let entry_offset = Self::table_pointer_start(self.nfib) + index * TABLE_POINTER_SIZE;
         let entry = self
             .data()
-            .get(entry_offset..entry_offset.checked_add(TABLE_POINTER_SIZE)?)?;
+            .get(entry_offset..entry_offset + TABLE_POINTER_SIZE)?;
 
         let offset = U32::<LE>::read_from_bytes(&entry[..4]).map_or(0, U32::get);
         let length = U32::<LE>::read_from_bytes(&entry[4..]).map_or(0, U32::get);
@@ -308,28 +312,34 @@ impl FileInformationBlock {
     /// bytes in the `WordDocument` stream.
     #[must_use]
     pub fn table_pointer_count(&self) -> Option<usize> {
-        self.table_pointer_layout().map(|(_, count)| count)
+        self.table_pointer_count.map(usize::from)
     }
 
-    fn table_pointer_layout(&self) -> Option<(usize, usize)> {
-        let (offset, count) = if self.nfib < COUNTED_TABLE_POINTER_NFIB {
-            (TABLE_POINTER_COUNT_OFFSET, LEGACY_TABLE_POINTER_COUNT)
+    fn table_pointer_start(nfib: u16) -> usize {
+        if nfib < COUNTED_TABLE_POINTER_NFIB {
+            TABLE_POINTER_COUNT_OFFSET
         } else {
-            let count_bytes = self
-                .data()
-                .get(TABLE_POINTER_COUNT_OFFSET..TABLE_POINTERS_OFFSET)?;
-            let count = usize::from(U16::<LE>::read_from_bytes(count_bytes).map_or(0, U16::get));
-            (TABLE_POINTERS_OFFSET, count)
+            TABLE_POINTERS_OFFSET
+        }
+    }
+
+    fn validated_pointer_count(nfib: u16, data: &[u8]) -> Option<u16> {
+        let count = if nfib < COUNTED_TABLE_POINTER_NFIB {
+            LEGACY_TABLE_POINTER_COUNT
+        } else {
+            let bytes = data.get(TABLE_POINTER_COUNT_OFFSET..TABLE_POINTERS_OFFSET)?;
+            U16::<LE>::read_from_bytes(bytes).ok()?.get()
         };
-        let byte_len = count.checked_mul(TABLE_POINTER_SIZE)?;
-        let end = offset.checked_add(byte_len)?;
-        (end <= self.data().len()).then_some((offset, count))
+        let bytes = usize::from(count).checked_mul(TABLE_POINTER_SIZE)?;
+        let end = Self::table_pointer_start(nfib).checked_add(bytes)?;
+        (end <= data.len()).then_some(count)
     }
 
     /// Minimum byte extent occupied by this FIB through its declared pointer array.
     pub(crate) fn minimum_serialized_size(&self) -> Option<usize> {
-        let (offset, count) = self.table_pointer_layout()?;
-        offset.checked_add(count.checked_mul(TABLE_POINTER_SIZE)?)
+        Some(
+            Self::table_pointer_start(self.nfib) + self.table_pointer_count()? * TABLE_POINTER_SIZE,
+        )
     }
 
     /// Get access to the raw FIB data.
@@ -618,6 +628,28 @@ mod tests {
     }
 
     #[test]
+    fn shared_pointer_count_uses_the_secondary_fib_offset() {
+        let offset = 512;
+        let mut data = vec![0; offset + TABLE_POINTERS_OFFSET + TABLE_POINTER_SIZE];
+        let fib = &mut data[offset..];
+        fib[..2].copy_from_slice(&0xA5ECu16.to_le_bytes());
+        fib[2..4].copy_from_slice(&WORD_97_NFIB.to_le_bytes());
+        fib[TABLE_POINTER_COUNT_OFFSET..TABLE_POINTERS_OFFSET].copy_from_slice(&1u16.to_le_bytes());
+        fib[TABLE_POINTERS_OFFSET..].copy_from_slice(&[7, 0, 0, 0, 9, 0, 0, 0]);
+        let complete = FileInformationBlock::parse_shared(Arc::new(data.clone()), offset).unwrap();
+        assert_eq!(
+            complete.minimum_serialized_size(),
+            Some(data.len() - offset)
+        );
+        assert_eq!(complete.get_table_pointer(0), Some((7, 9)));
+        assert_eq!(complete.get_table_pointer(usize::MAX), None);
+        data.pop();
+        let truncated = FileInformationBlock::parse_shared(Arc::new(data), offset).unwrap();
+        assert_eq!(truncated.table_pointer_count(), None);
+        assert_eq!(truncated.get_table_pointer(0), None);
+    }
+
+    #[test]
     fn truncated_declared_table_pointer_array_is_unavailable() {
         let mut data = vec![0u8; TABLE_POINTERS_OFFSET + TABLE_POINTER_SIZE];
         data[0..2].copy_from_slice(&0xA5ECu16.to_le_bytes());
@@ -632,8 +664,11 @@ mod tests {
 
     #[test]
     fn word_95_uses_its_fixed_uncounted_pointer_array() {
-        let mut data =
-            vec![0u8; TABLE_POINTER_COUNT_OFFSET + LEGACY_TABLE_POINTER_COUNT * TABLE_POINTER_SIZE];
+        let mut data = vec![
+            0u8;
+            TABLE_POINTER_COUNT_OFFSET
+                + usize::from(LEGACY_TABLE_POINTER_COUNT) * TABLE_POINTER_SIZE
+        ];
         data[0..2].copy_from_slice(&0xA5DCu16.to_le_bytes());
         data[2..4].copy_from_slice(&0x0067u16.to_le_bytes());
         data[TABLE_POINTER_COUNT_OFFSET..TABLE_POINTER_COUNT_OFFSET + 4]
@@ -642,7 +677,10 @@ mod tests {
             .copy_from_slice(&37u32.to_le_bytes());
 
         let fib = FileInformationBlock::parse(&data).unwrap();
-        assert_eq!(fib.table_pointer_count(), Some(LEGACY_TABLE_POINTER_COUNT));
+        assert_eq!(
+            fib.table_pointer_count(),
+            Some(usize::from(LEGACY_TABLE_POINTER_COUNT))
+        );
         assert_eq!(fib.get_table_pointer(0), Some((31, 37)));
     }
 }
