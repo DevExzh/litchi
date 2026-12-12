@@ -14,14 +14,39 @@ use litchi_core::sheet::CellValue;
 
 use super::{semantic, validation};
 
+/// A cached scalar has no expression or array range. Keep it compact while
+/// ordering a row and allocate error text only for delivered cells.
+pub(crate) enum Scalar {
+    Empty,
+    Rk(f64),
+    Float(f64),
+    Bool(bool),
+    String(String),
+    Error(&'static str),
+}
+
+impl From<Scalar> for CellValue {
+    #[inline(always)]
+    fn from(value: Scalar) -> Self {
+        match value {
+            Scalar::Empty => Self::Empty,
+            Scalar::Rk(number) => semantic::cell_value_from_number(number),
+            Scalar::Float(number) => Self::Float(number),
+            Scalar::Bool(bit) => Self::Bool(bit),
+            Scalar::String(text) => Self::String(text),
+            Scalar::Error(text) => Self::Error(text.to_owned()),
+        }
+    }
+}
+
 /// A checked cell still borrows its formula streams. Only the grid needs to
 /// keep them or resolve their tokens.
 pub(crate) enum CellContent<'a> {
-    Scalar(CellValue),
+    Scalar(Scalar),
     Shared(u32),
     Rich(SharedString),
     Formula {
-        cached_value: CellValue,
+        cached_value: Scalar,
         flags: u16,
         streams: FormulaStreams<'a>,
     },
@@ -66,7 +91,7 @@ pub(crate) fn shared_value(
     Ok(CellValue::String(text))
 }
 
-#[inline]
+#[inline(always)]
 pub(crate) fn decode_cell<'a>(
     typ: Kind,
     data: &'a [u8],
@@ -80,11 +105,11 @@ pub(crate) fn decode_cell<'a>(
     let header =
         validation::decode_cell_header_with(data, cell_xf_count, typ, row, tolerance.reborrow())?;
     let (content, used) = match typ {
-        kind::CELL_BLANK => (CellContent::Scalar(CellValue::Empty), 8),
+        kind::CELL_BLANK => (CellContent::Scalar(Scalar::Empty), 8),
         kind::CELL_RK => {
             require(data, 12)?;
             let mut cursor = Cursor::new(&data[8..], "BrtCellRk", limits);
-            let value = semantic::cell_value_from_number(cursor.read_rk()?);
+            let value = Scalar::Rk(cursor.read_rk()?);
             (CellContent::Scalar(value), 12)
         },
         kind::CELL_ISST => {
@@ -103,11 +128,11 @@ pub(crate) fn decode_cell<'a>(
                 match tolerance.cached_number(number, typ, row, || {
                     Error::InvalidFormat("non-normal cached number")
                 })? {
-                    CachedNumber::Number(value) => CellValue::Float(value),
-                    CachedNumber::NumError => CellValue::Error("#NUM!".to_owned()),
+                    CachedNumber::Number(value) => Scalar::Float(value),
+                    CachedNumber::NumError => Scalar::Error("#NUM!"),
                 }
             } else {
-                CellValue::Float(number)
+                Scalar::Float(number)
             };
             (CellContent::Scalar(cached), 16)
         },
@@ -115,7 +140,7 @@ pub(crate) fn decode_cell<'a>(
             require(data, if typ == kind::FMLA_BOOL { 11 } else { 9 })?;
             let mut cursor = Cursor::new(&data[8..], "BrtCellBool", limits);
             let value = tolerance.read_bool8(&mut cursor, typ, row)?;
-            (CellContent::Scalar(CellValue::Bool(value)), 9)
+            (CellContent::Scalar(Scalar::Bool(value)), 9)
         },
         kind::CELL_ERROR | kind::FMLA_ERROR => {
             require(data, if typ == kind::FMLA_ERROR { 11 } else { 9 })?;
@@ -129,13 +154,13 @@ pub(crate) fn decode_cell<'a>(
                     || Error::InvalidFormat("invalid BErr value"),
                 )?;
             }
-            (CellContent::Scalar(CellValue::Error(text.to_owned())), 9)
+            (CellContent::Scalar(Scalar::Error(text)), 9)
         },
         kind::CELL_ST | kind::FMLA_STRING => {
             require(data, 12)?;
             let (text, consumed) =
                 decode_string_with(&data[8..], &mut tolerance, typ, row, limits)?;
-            (CellContent::Scalar(CellValue::String(text)), 8 + consumed)
+            (CellContent::Scalar(Scalar::String(text)), 8 + consumed)
         },
         _ => return Err(Error::InvalidRecordType(typ.get())),
     };

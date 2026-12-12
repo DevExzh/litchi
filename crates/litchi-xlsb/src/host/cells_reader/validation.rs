@@ -1384,6 +1384,7 @@ pub(crate) fn parse_row_info(
     })
 }
 
+#[inline(always)]
 pub(super) fn decode_cell_header_with(
     data: &[u8],
     cell_xf_count: usize,

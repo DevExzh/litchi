@@ -192,7 +192,9 @@ where
                         &mut self.tolerance,
                     )?;
                     let cell = match content {
-                        super::CellContent::Scalar(value) => Cell::new_styled(row, header, value),
+                        super::CellContent::Scalar(value) => {
+                            Cell::new_styled(row, header, value.into())
+                        },
                         super::CellContent::Shared(index) => {
                             let value =
                                 super::shared_value(self.shared_strings, index, self.raw_limits)?;
@@ -208,7 +210,7 @@ where
                         } => {
                             let parsed = ParsedFormulaCell {
                                 header,
-                                cached_value,
+                                cached_value: cached_value.into(),
                                 formula: streams.into_owned(),
                                 flags,
                             };

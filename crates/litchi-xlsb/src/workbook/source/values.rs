@@ -6,7 +6,7 @@ use std::ops::ControlFlow;
 use super::{CellValue, Error, Result, SourceInner, Tolerance, ToleranceReport, WorksheetData};
 use crate::binary_index::{CellOffset, LimitKind, Limits, MAX_COLUMN_INDEX, is_cell_kind};
 use crate::package::cells_reader::{
-    CellContent, decode_cell, parse_dimensions, parse_row_info, shared_value,
+    CellContent, Scalar, decode_cell, parse_dimensions, parse_row_info, shared_value,
 };
 use crate::raw::kind;
 
@@ -20,7 +20,7 @@ enum Phase {
 /// Defer SST expansion until delivery. Repeated references to a long string
 /// must not multiply the memory held by a single row.
 enum Value {
-    Scalar(CellValue),
+    Scalar(Scalar),
     Shared(u32),
 }
 
@@ -31,6 +31,7 @@ struct Row {
 }
 
 impl Row {
+    #[inline(always)]
     fn push(&mut self, offset: CellOffset, value: Value) -> Result<()> {
         // The checked view of the complete grid ends at XFD.
         if offset.column > MAX_COLUMN_INDEX {
@@ -85,7 +86,7 @@ impl SourceInner {
         let mut strings = None;
         let mut deliver = |offset, value| {
             let value = match value {
-                Value::Scalar(value) => value,
+                Value::Scalar(value) => value.into(),
                 Value::Shared(index) => {
                     let table = match &strings {
                         Some(table) => table,
@@ -102,90 +103,94 @@ impl SourceInner {
         let mut current = Row::default();
         let mut record_count = 0usize;
         let mut cell_count = 0usize;
-        let flow = worksheet.visit(limits, |record| {
-            record_count += 1;
-            if record_count > limits.max_records {
-                if let ControlFlow::Break(value) = current.flush(&mut deliver)? {
-                    return Ok(ControlFlow::Break(value));
-                }
-                return Err(Error::limit(
-                    LimitKind::WorksheetRecords,
-                    record_count,
-                    limits.max_records,
-                ));
-            }
-            let typ = record.kind();
-            let data = record.payload();
-            match phase {
-                Phase::Dimensions if typ == kind::WS_DIM => {
-                    parse_dimensions(data)?;
-                    phase = Phase::BeginData;
-                },
-                Phase::BeginData if typ == kind::BEGIN_SHEET_DATA => phase = Phase::Rows,
-                Phase::Rows if typ == kind::ROW_HDR || typ == kind::END_SHEET_DATA => {
+        let flow = worksheet.visit(
+            limits,
+            #[inline(always)]
+            |record| {
+                record_count += 1;
+                if record_count > limits.max_records {
                     if let ControlFlow::Break(value) = current.flush(&mut deliver)? {
                         return Ok(ControlFlow::Break(value));
                     }
-                    if typ == kind::END_SHEET_DATA {
-                        phase = Phase::Finished;
-                    } else {
-                        let info = parse_row_info(
-                            data,
-                            cell_xf_count,
-                            previous_row,
-                            Tolerance::recording(&mut report),
-                            false,
-                        )?;
-                        previous_row = Some(info.row);
-                    }
-                },
-                Phase::Rows if is_cell_kind(typ) => {
-                    cell_count += 1;
-                    if cell_count > limits.max_cells {
+                    return Err(Error::limit(
+                        LimitKind::WorksheetRecords,
+                        record_count,
+                        limits.max_records,
+                    ));
+                }
+                let typ = record.kind();
+                let data = record.payload();
+                match phase {
+                    Phase::Dimensions if typ == kind::WS_DIM => {
+                        parse_dimensions(data)?;
+                        phase = Phase::BeginData;
+                    },
+                    Phase::BeginData if typ == kind::BEGIN_SHEET_DATA => phase = Phase::Rows,
+                    Phase::Rows if typ == kind::ROW_HDR || typ == kind::END_SHEET_DATA => {
                         if let ControlFlow::Break(value) = current.flush(&mut deliver)? {
                             return Ok(ControlFlow::Break(value));
                         }
-                        return Err(Error::limit(
-                            LimitKind::WorksheetCells,
-                            cell_count,
-                            limits.max_cells,
-                        ));
-                    }
-                    let row = previous_row.unwrap_or(0);
-                    let (header, content) = decode_cell(
-                        typ,
-                        data,
-                        row,
-                        cell_xf_count,
-                        limits.raw,
-                        self.leniency,
-                        &mut report,
-                    )?;
-                    let offset = CellOffset {
-                        row,
-                        column: header.col,
-                        offset: u64::try_from(record.offset()).map_err(|_source| {
-                            Error::CapacityOverflow {
-                                resource: "worksheet cell offset",
+                        if typ == kind::END_SHEET_DATA {
+                            phase = Phase::Finished;
+                        } else {
+                            let info = parse_row_info(
+                                data,
+                                cell_xf_count,
+                                previous_row,
+                                Tolerance::recording(&mut report),
+                                false,
+                            )?;
+                            previous_row = Some(info.row);
+                        }
+                    },
+                    Phase::Rows if is_cell_kind(typ) => {
+                        cell_count += 1;
+                        if cell_count > limits.max_cells {
+                            if let ControlFlow::Break(value) = current.flush(&mut deliver)? {
+                                return Ok(ControlFlow::Break(value));
                             }
-                        })?,
-                        record_kind: typ.get(),
-                    };
-                    let value = match content {
-                        CellContent::Scalar(value)
-                        | CellContent::Formula {
-                            cached_value: value,
-                            ..
-                        } => Value::Scalar(value),
-                        CellContent::Shared(index) => Value::Shared(index),
-                        CellContent::Rich(rich) => Value::Scalar(CellValue::String(rich.text)),
-                    };
-                    current.push(offset, value)?;
-                },
-                Phase::Dimensions | Phase::BeginData | Phase::Rows | Phase::Finished => {},
-            }
-            Ok(ControlFlow::Continue(()))
-        })?;
+                            return Err(Error::limit(
+                                LimitKind::WorksheetCells,
+                                cell_count,
+                                limits.max_cells,
+                            ));
+                        }
+                        let row = previous_row.unwrap_or(0);
+                        let (header, content) = decode_cell(
+                            typ,
+                            data,
+                            row,
+                            cell_xf_count,
+                            limits.raw,
+                            self.leniency,
+                            &mut report,
+                        )?;
+                        let offset = CellOffset {
+                            row,
+                            column: header.col,
+                            offset: u64::try_from(record.offset()).map_err(|_source| {
+                                Error::CapacityOverflow {
+                                    resource: "worksheet cell offset",
+                                }
+                            })?,
+                            record_kind: typ.get(),
+                        };
+                        let value = match content {
+                            CellContent::Scalar(value)
+                            | CellContent::Formula {
+                                cached_value: value,
+                                ..
+                            } => Value::Scalar(value),
+                            CellContent::Shared(index) => Value::Shared(index),
+                            CellContent::Rich(rich) => Value::Scalar(Scalar::String(rich.text)),
+                        };
+                        current.push(offset, value)?;
+                    },
+                    Phase::Dimensions | Phase::BeginData | Phase::Rows | Phase::Finished => {},
+                }
+                Ok(ControlFlow::Continue(()))
+            },
+        )?;
         if flow.is_continue() && !matches!(phase, Phase::Finished) {
             return Err(Error::UnexpectedEndOfStream("BIFF12 record header"));
         }
