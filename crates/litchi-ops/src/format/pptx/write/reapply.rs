@@ -47,7 +47,7 @@ fn matches_report(node: &Node<'_>, name: &str, wanted: &crate::PropValue<'_>) ->
     let requested = wanted.to_string();
     current.as_scalar().display(Some(spec.ty)).to_string() == requested
         || current.to_string() == requested
-        || super::paint::equivalent(spec.name, wanted, &current)
+        || paint::equivalent(spec.name, wanted, &current)
 }
 
 pub(super) fn any_reported(node: &Node<'_>, props: &Props<'_>) -> bool {

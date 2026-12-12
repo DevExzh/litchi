@@ -670,18 +670,6 @@ impl CellRef {
 }
 
 impl TextItem {
-    pub(super) fn is_covered_cell(&self) -> Result<bool> {
-        let Some((row, column)) = self.cell.get() else {
-            return Ok(false);
-        };
-        let table = self.shape.handle.table()?;
-        let Some(cell) = table.cell(row as usize, column as usize)? else {
-            return Ok(true);
-        };
-        let merge = visual::cell_merge(cell.xml()?)?;
-        Ok(merge[2].is_some() || merge[3].is_some())
-    }
-
     /// The steps of the node whose body holds the text: the shape, the
     /// table cell, or the notes node.
     pub(super) fn owner_steps(&self, canonical: bool) -> Builder {

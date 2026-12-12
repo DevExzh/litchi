@@ -38,6 +38,42 @@ fn check_unreadable(path: &Path, node: &str, error: &litchi_ops::Error) {
     }
 }
 
+// Some settable descendants are addressable only by path. Ordinary
+// children omit notes, comments, aliases and table cell text runs.
+fn supplemental_paths(file: &litchi_ops::File, path: &str, kind: &str, pending: &mut Vec<String>) {
+    let children: &[&str] = match kind {
+        "presentation" => {
+            pending.push("/theme".to_owned());
+            return;
+        },
+        "slide" => &[
+            "notes",
+            "comment",
+            "modernComment",
+            "placeholder",
+            "equation",
+        ],
+        "modernComment" => &["reply"],
+        "table" => &["col"],
+        "notes" | "tc" => &["paragraph"],
+        "shape" | "run" => &["hyperlink"],
+        _ => &[],
+    };
+    for child in children {
+        for i in 1.. {
+            let p = format!("{path}/{child}[{i}]");
+            match file.get(p.as_str()) {
+                Ok(_) => pending.push(p),
+                Err(e) if e.code() == litchi_ops::Code::PathNotFound => break,
+                Err(e) => panic!("{p}: {e}"),
+            }
+            if matches!(*child, "hyperlink" | "notes") {
+                break;
+            }
+        }
+    }
+}
+
 #[test]
 fn every_reported_writable_property_preserves_the_fixture_package() {
     let mut files = Vec::new();
@@ -86,6 +122,9 @@ fn every_reported_writable_property_preserves_the_fixture_package() {
                 }
                 let node = match file.get(p.as_str()) {
                     Ok(node) => node,
+                    Err(e) if p == "/theme" && e.code() == litchi_ops::Code::PathNotFound => {
+                        continue;
+                    },
                     Err(e) => {
                         check_unreadable(&path, &p, &e);
                         continue;
@@ -97,6 +136,7 @@ fn every_reported_writable_property_preserves_the_fixture_package() {
                     .unwrap()
                     .iter()
                     .find(|v| v["element"] == kind);
+                supplemental_paths(&file, &p, kind, &mut pending);
                 if let Some(element) = element {
                     let format = match node.view().format() {
                         Ok(format) => Some(format),
