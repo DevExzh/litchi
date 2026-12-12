@@ -200,9 +200,10 @@ fn optional_arguments_are_completed_or_the_formula_is_refused() {
         "SUMIFS(A1:A3,A1:A3,\">1\")"
     );
     assert_eq!(formula("of:=DAYS(2;1)").unwrap(), "_xlfn.DAYS(2,1)");
+    // Literal sheet addresses are bound after all worksheet names are known.
     assert_eq!(
-        formula("of:=INDIRECT(\"Data.A1\")"),
-        Err(Reason::ReferenceNotTranslatable)
+        formula("of:=INDIRECT(\"Data.A1\")").unwrap(),
+        "INDIRECT(\"Data.A1\")"
     );
     assert_eq!(formula("of:=INDIRECT(\"A1\")").unwrap(), "INDIRECT(\"A1\")");
 }
@@ -1609,4 +1610,33 @@ fn generated_sheet_names_cannot_capture_unresolved_internal_links() {
     assert_eq!(links.len(), 1);
     assert_eq!(links[0].range.first_column, 1);
     assert_eq!(links[0].location.as_deref(), Some("Sheet1!A1"));
+}
+
+#[test]
+fn formula_strings_follow_renames_and_dynamic_references_require_findings() {
+    let name = "VeryLongWorksheetNameDomesticSales2025";
+    let body = format!(
+        r##"<table:table table:name="S"><table:table-row>
+    <table:table-cell table:formula="of:=INDIRECT(ADDRESS(1;1;1;1;&quot;{name}&quot;))" office:value-type="float" office:value="125"/>
+    <table:table-cell table:formula="of:=HYPERLINK(&quot;#'{name}'.A1&quot;;&quot;Go&quot;)" office:value-type="string" office:string-value="Go"/>
+    <table:table-cell table:formula="of:=INDIRECT(&quot;'{name}'.A1&quot;)" office:value-type="float" office:value="125"/>
+    <table:table-cell table:formula="of:=INDIRECT([.B1])" office:value-type="float" office:value="125"/>
+    <table:table-cell table:formula="of:=HYPERLINK([.B1];&quot;Jump&quot;)" office:value-type="string" office:string-value="Jump"/>
+    </table:table-row></table:table><table:table table:name="{name}"><table:table-row><table:table-cell office:value-type="float" office:value="125"/></table:table-row></table:table>"##
+    );
+    let (book, report) = workbook(&body);
+    let print = |c: usize| {
+        litchi_sheet::formula::text::print(&book.sheets[0].cells[c].formula.as_ref().unwrap().expr)
+    };
+    assert_eq!(print(0), r#"INDIRECT(ADDRESS(1,1,1,1,"Sheet1"))"#);
+    assert_eq!(print(1), r##"HYPERLINK("#Sheet1!A1","Go")"##);
+    assert_eq!(print(2), r#"INDIRECT("Sheet1!A1")"#);
+    for (column, category) in [(3, Category::Formulas), (4, Category::Hyperlinks)] {
+        assert!(report.findings_in(category).any(|f| f.location
+            == Location::Cell {
+                sheet: 0,
+                row: 0,
+                column
+            }));
+    }
 }

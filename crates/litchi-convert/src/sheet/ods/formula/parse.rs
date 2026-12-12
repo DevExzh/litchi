@@ -248,13 +248,6 @@ fn function(upper: &str, args: &mut Vec<Expr>) -> Translated<String> {
         "FINV" => return future("F.INV", 3, 3),
         "DAYS" => return future("DAYS", 2, 2),
         "ROUND" | "ROUNDUP" | "ROUNDDOWN" if count == 1 => args.push(Expr::Number(0.)),
-        "INDIRECT"
-            if matches!(args.first(), Some(Expr::Text(text))
-                if text.contains('.') && address(text).is_ok()) =>
-        {
-            // Excel reads the OpenFormula sheet separator as part of a name.
-            return Err(Reason::ReferenceNotTranslatable);
-        },
         _ => {},
     }
     let name = match upper {

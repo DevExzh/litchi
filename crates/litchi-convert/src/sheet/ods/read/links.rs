@@ -6,16 +6,6 @@ use std::collections::{HashMap, HashSet};
 
 pub(super) fn resolve(book: &mut Workbook, rec: &mut Recorder<'_>) -> Result<()> {
     let renames = sheet_names(book, rec)?;
-    if !renames.is_empty() {
-        rewrite_references(book, &renames);
-    }
-    if !book
-        .sheets
-        .iter()
-        .any(|s| s.hyperlinks.iter().any(|l| l.location.is_some()))
-    {
-        return Ok(());
-    }
     let names: HashSet<_> = book
         .names
         .iter()
@@ -29,7 +19,8 @@ pub(super) fn resolve(book: &mut Workbook, rec: &mut Recorder<'_>) -> Result<()>
         .filter(|s| !generated.contains(&s.name))
         .map(|s| (s.name.clone(), s.name.clone()))
         .collect();
-    tabs.extend(renames);
+    tabs.extend(renames.clone());
+    rewrite_references(book, &renames, &tabs, &names, rec)?;
     for (i, sheet) in book.sheets.iter_mut().enumerate() {
         for mut link in std::mem::take(&mut sheet.hyperlinks) {
             if let Some(fragment) = link.location.as_mut() {
@@ -138,14 +129,73 @@ fn sheet_names(book: &mut Workbook, rec: &mut Recorder<'_>) -> Result<HashMap<St
     Ok(renames)
 }
 
-fn rewrite_references(book: &mut Workbook, renames: &HashMap<String, String>) {
+fn rewrite_references(
+    book: &mut Workbook,
+    renames: &HashMap<String, String>,
+    tabs: &HashMap<String, String>,
+    names: &HashSet<(NameScope, String)>,
+    rec: &mut Recorder<'_>,
+) -> Result<()> {
     let rename = |name: &mut String| {
         if let Some(new) = renames.get(name) {
             name.clone_from(new);
         }
     };
-    let rewrite = |expr: &mut Expr| {
+    let mut rewrite = |expr: &mut Expr, scope: NameScope, loc: Location| -> Result<()> {
+        let mut formula_loss = false;
+        let mut link_loss = false;
         expr.walk_mut(&mut |node| {
+            if let Expr::Call(Function::Named(function), args) = node {
+                let named = |key: &str| {
+                    let key = key.to_ascii_uppercase();
+                    names.contains(&(scope, key.clone()))
+                        || names.contains(&(NameScope::Workbook, key))
+                };
+                match function.as_str() {
+                    "ADDRESS" => match args.get_mut(4) {
+                        Some(Expr::Text(name)) => {
+                            if let Some(new) = tabs.get(name) {
+                                name.clone_from(new);
+                            } else {
+                                formula_loss = true;
+                            }
+                        },
+                        Some(_) => formula_loss = true,
+                        None => {},
+                    },
+                    "INDIRECT" => match args.first_mut() {
+                        Some(Expr::Text(address)) if !named(address) => {
+                            if let Some(new) = location(address, tabs) {
+                                *address = new;
+                            } else {
+                                formula_loss = true;
+                            }
+                        },
+                        Some(Expr::Text(_)) => {},
+                        // walk_mut visits the nested ADDRESS first.
+                        Some(Expr::Call(Function::Named(inner), _)) if inner == "ADDRESS" => {},
+                        _ => formula_loss = true,
+                    },
+                    "HYPERLINK" => match args.first_mut() {
+                        Some(Expr::Text(uri)) => {
+                            if let Some(key) = uri.strip_prefix('#')
+                                && !named(key)
+                            {
+                                if let Some(new) = location(key, tabs) {
+                                    *uri = format!("#{new}");
+                                } else {
+                                    link_loss = true;
+                                }
+                            }
+                        },
+                        _ => link_loss = true,
+                    },
+                    _ => {},
+                }
+            }
+            if renames.is_empty() {
+                return;
+            }
             let scope = match node {
                 Expr::Reference(r) => &mut r.scope,
                 Expr::Name(n) | Expr::Call(Function::Custom(n), _) => &mut n.scope,
@@ -159,25 +209,47 @@ fn rewrite_references(book: &mut Workbook, renames: &HashMap<String, String>) {
                 },
                 _ => {},
             }
-        })
+        });
+        if formula_loss {
+            rec.degraded(Category::Formulas, loc, Reason::ReferenceNotTranslatable)?;
+        }
+        if link_loss {
+            rec.degraded(Category::Hyperlinks, loc, Reason::ReferenceNotTranslatable)?;
+        }
+        Ok(())
     };
     for name in &mut book.names {
         if let Some(expr) = &mut name.formula {
-            rewrite(expr);
+            rewrite(expr, name.scope, Location::Document)?;
         }
     }
-    for sheet in &mut book.sheets {
+    for (i, sheet) in book.sheets.iter_mut().enumerate() {
+        let scope = NameScope::Sheet(i);
         for cell in &mut sheet.cells {
             if let Some(f) = &mut cell.formula {
-                rewrite(&mut f.expr);
+                rewrite(
+                    &mut f.expr,
+                    scope,
+                    Location::Cell {
+                        sheet: i,
+                        row: cell.row,
+                        column: cell.column,
+                    },
+                )?;
             }
         }
         for cf in &mut sheet.conditional_formats {
+            let loc = Location::Sheet { sheet: i };
             match &mut cf.rule {
-                CfRule::Expression(e) => rewrite(e),
-                CfRule::CellIs { formulas, .. } => formulas.iter_mut().for_each(rewrite),
+                CfRule::Expression(e) => rewrite(e, scope, loc)?,
+                CfRule::CellIs { formulas, .. } => {
+                    for e in formulas {
+                        rewrite(e, scope, loc)?;
+                    }
+                },
                 CfRule::Top { .. } => {},
             }
         }
     }
+    Ok(())
 }
