@@ -847,9 +847,6 @@ fn number_format(n: Node<'_, '_>) -> (String, bool) {
                     .and_then(|v| v.parse().ok())
                     .unwrap_or(0usize)
                     .min(9);
-                // Suppressing optional fractional digits can select a
-                // different built-in display in Calc.
-                loss |= min < places;
                 if places > 0 {
                     out.push('.');
                     out.push_str(&"0".repeat(places));
