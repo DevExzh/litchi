@@ -1198,9 +1198,16 @@ fn hyperlink_targets_resolve_dotted_names_before_sheet_qualified_addresses() {
 #[test]
 fn unresolved_spreadsheet_fragments_require_a_link_finding() {
     let (_, report) = workbook(
-        r##"<table:table table:name="S"><table:table-row><table:table-cell office:value-type="string"><text:p><text:a xlink:href="#Missing.A1">Jump</text:a></text:p></table:table-cell></table:table-row></table:table>"##,
+        r##"<table:table table:name="S"><table:table-row><table:table-cell office:value-type="string"><text:p><text:span><text:a xlink:href="#Missing.A1">Jump</text:a></text:span></text:p></table:table-cell></table:table-row></table:table>"##,
     );
-    assert!(report.findings_in(Category::Hyperlinks).next().is_some());
+    assert!(report.findings_in(Category::Hyperlinks).any(|f| f.reason
+        == Reason::ReferenceNotTranslatable
+        && f.location
+            == Location::Cell {
+                sheet: 0,
+                row: 0,
+                column: 0
+            }));
 }
 
 #[test]
