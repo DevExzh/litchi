@@ -383,6 +383,81 @@ fn section_headers_follow_the_document_even_page_setting() {
 }
 
 #[test]
+fn decimal_zero_page_fields_keep_the_stored_format_across_word_versions() {
+    use litchi_doc::parts::numbering::NumberFormat;
+    use litchi_docx::compose::{
+        self, Block, HeaderFooterSet, Inline, Paragraph, Section, SectionProps,
+    };
+
+    // A consumer can redisplay the PAGE field differently on DOC import.
+    // Check the stored format independently of the cached result.
+    let page = Block::Paragraph(Paragraph {
+        inlines: vec![
+            Inline::FieldBegin(Default::default()),
+            Inline::FieldCode {
+                code: " PAGE ".into(),
+                props: Default::default(),
+            },
+            Inline::FieldSeparator(Default::default()),
+            Inline::Text {
+                text: "07".into(),
+                props: Default::default(),
+            },
+            Inline::FieldEnd(Default::default()),
+        ],
+        ..Default::default()
+    });
+    let footer = Block::Paragraph(Paragraph {
+        inlines: vec![Inline::Text {
+            text: "Footer".into(),
+            props: Default::default(),
+        }],
+        ..Default::default()
+    });
+    let mut document = compose::Document::default();
+    document.body.push(Block::Paragraph(Paragraph::default()));
+    document.sections.push(Section {
+        end: 1,
+        props: SectionProps {
+            title_page: true,
+            page_number_start: Some(7),
+            page_number_format: Some(compose::NumberFormat(22)),
+            ..Default::default()
+        },
+        headers: HeaderFooterSet {
+            first: Some(vec![page]),
+            ..Default::default()
+        },
+        footers: HeaderFooterSet {
+            default: Some(vec![footer]),
+            ..Default::default()
+        },
+    });
+    let source = compose::write(&document)
+        .unwrap()
+        .package
+        .to_bytes()
+        .unwrap();
+    let strict = Options::new().on_loss(OnLoss::Fail);
+    let binary = convert(&source, FileFormat::Doc, &strict).unwrap();
+    let doc = litchi_doc::Package::from_bytes(&binary.output)
+        .unwrap()
+        .document();
+    let numbering = &doc.sections()[0].page_numbering;
+    assert_eq!(numbering.number_format, NumberFormat::DecimalZero);
+    assert!(numbering.restart);
+    assert_eq!(numbering.start_at, 7);
+    let result = convert(&binary.output, FileFormat::Docx, &Options::new()).unwrap();
+    let package = litchi_docx::Package::from_bytes(&result.output).unwrap();
+    let (reopened, _) = compose::read(&package).unwrap();
+    assert_eq!(
+        reopened.sections[0].props.page_number_format,
+        Some(compose::NumberFormat(22))
+    );
+    assert_eq!(reopened.sections[0].props.page_number_start, Some(7));
+}
+
+#[test]
 fn section_page_numbers_and_direction_survive_docx_round_trip() {
     use litchi_core::Position;
     use litchi_doc::body_text::SectionValue;

@@ -122,6 +122,10 @@ fn main() -> litchi::Result<()> {
 
 Binary DOC section edits accept `pageStart` from 0 through 32766, or `off` to continue numbering.
 
+DOCX-to-DOC conversion uses decimal page numbers when `w:pgNumType` omits `w:fmt`. Explicit formats or starts that cannot be represented produce a section finding. Strict conversion refuses these values before publishing the DOC.
+
+LibreOffice can display the same stored page-number format differently when importing DOC and DOCX. For example, Litchi preserves `decimalZero` as DOC format code 22, but LibreOffice can display page seven as `07` in DOCX and `7` in DOC. Check the printed page numbers in the application that will render the document.
+
 Character formatting on a regenerable field result or a mail-merge field instruction returns `unsupported_capability`. Ordinary hyperlink labels support direct formatting.
 
 Character spacing accepts signed lengths in whole twips. A `font` assignment uses an exact font name from the document's font table. Proofing languages accept Windows locale names such as `fr-FR`. Use `lang.ea` for East Asian text and `lang.cs` for complex scripts. An ordinary paragraph's `outlineLvl` accepts 0 through 8 for the nine outline levels and 9 for body text. Built-in Heading 1 through Heading 9 styles determine their own levels.
