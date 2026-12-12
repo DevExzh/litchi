@@ -70,11 +70,29 @@ pub(super) fn open(
 ) -> Result<litchi_rtf::Package> {
     let options = open_options(rec.options())?;
     let mut tracker = Tracker::default();
+    let unverified = rendering.outside_rtf_core(bytes);
     let mut status = Ok(());
     let pkg = litchi_rtf::Package::from_bytes_with_control_visitor(bytes, options, |item| {
         if status.is_ok() {
-            rendering.rtf(item);
             status = tracker.visit(item, rec);
+            if unverified && let SourceToken::Word { name, .. } = item {
+                let category = match tracker.category() {
+                    Category::Other => match name {
+                        "rtf" | "ansi" => return,
+                        "deff" | "f" => Category::Fonts,
+                        "uc" | "u" | "plain" => Category::CharacterFormatting,
+                        "par" | "line" | "pard" | "page" => Category::ParagraphFormatting,
+                        "field" | "fldinst" | "fldrslt" => Category::Fields,
+                        _ if run_control(name) => Category::CharacterFormatting,
+                        _ if paragraph_control(name) => Category::ParagraphFormatting,
+                        _ if section_control(name) => Category::Sections,
+                        _ if table_control(name) => Category::Tables,
+                        _ => Category::Other,
+                    },
+                    feature => feature,
+                };
+                rendering.rtf_feature(category);
+            }
         }
     })
     .map_err(|e| Error::read(FileFormat::Rtf, e))?;
@@ -465,9 +483,9 @@ impl Tracker {
         }
     }
 
-    fn unmapped(&self, name: &str, rec: &mut Recorder<'_>) -> Result<()> {
+    fn category(&self) -> Category {
         let f = self.state;
-        let category = match f.dest {
+        match f.dest {
             Destination::Fonts | Destination::FontDetail => Category::Fonts,
             Destination::LatentStyles | Destination::LatentException => Category::Styles,
             Destination::Colors | Destination::Styles => Category::Styles,
@@ -489,7 +507,12 @@ impl Tracker {
                 Story::Comment => Category::Comments,
                 Story::Body => Category::Other,
             },
-        };
+        }
+    }
+
+    fn unmapped(&self, name: &str, rec: &mut Recorder<'_>) -> Result<()> {
+        let f = self.state;
+        let category = self.category();
         let context = if f.cell {
             "cell"
         } else if f.inserted {

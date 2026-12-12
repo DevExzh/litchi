@@ -631,7 +631,11 @@ fn relative_font_sizes_follow_the_chain_and_refuse_an_unknown_base() {
     };
     let named = r#"<s:style s:name="Largest" s:family="paragraph" s:parent-style-name="Larger"><s:text-properties f:font-size="200%"/></s:style><s:style s:name="Larger" s:family="paragraph" s:parent-style-name="Base"><s:text-properties f:font-size="150%"/></s:style><s:style s:name="Base" s:family="paragraph"><s:text-properties f:font-size="10pt"/></s:style>"#;
     let strict = Options::new().on_loss(OnLoss::Fail);
-    let out = convert(flat(named, "Largest").as_bytes(), F::Docx, &strict).unwrap();
+    let largest = flat(named, "Largest");
+    assert!(
+        matches!(convert(largest.as_bytes(),F::Docx,&strict),Err(Error::LossRefused{finding}) if finding.reason == litchi_convert::Reason::UnverifiedRendering)
+    );
+    let out = convert(largest.as_bytes(), F::Docx, &Options::new()).unwrap();
     let d = reopen(&out.output);
     let size = |name: &str| d.styles.iter().find(|v| v.name == name).unwrap().run.size;
     assert_eq!(size("Larger"), Some(30));
@@ -849,8 +853,11 @@ fn raster_pictures_without_goal_sizes_use_physical_resolution() {
             .unwrap();
         assert!((913700..=914400).contains(&pic.width) && pic.height == pic.width);
         assert_eq!(
-            out.report.findings_in(Category::Images).next().is_none(),
-            declared
+            out.report.findings_in(Category::Images).any(|f| matches!(
+                f.reason,
+                litchi_convert::Reason::AssumedImageDpi { dpi: 96 }
+            )),
+            !declared
         );
     }
 }
@@ -955,19 +962,17 @@ fn odt_unsupported_case_transforms_report_character_formatting() {
         assert_eq!(
             out.report
                 .findings_in(Category::CharacterFormatting)
-                .next()
-                .is_some(),
+                .any(|f| f.reason != litchi_convert::Reason::UnverifiedRendering),
             loss
         );
-        assert_eq!(
+        assert!(matches!(
             convert(
                 xml.as_bytes(),
                 F::Docx,
                 &Options::new().on_loss(OnLoss::Fail)
-            )
-            .is_err(),
-            loss
-        );
+            ),
+            Err(Error::LossRefused { .. })
+        ));
     }
 }
 
@@ -1037,7 +1042,12 @@ fn odt_review_dates_normalize_offsets_and_report_minute_precision() {
                 (d.year, d.month, d.day, d.hour, d.minute),
                 (2020, 5, 16, 23, 45)
             );
-            assert_eq!(out.report.findings_in(category).next().is_some(), loss);
+            assert_eq!(
+                out.report
+                    .findings_in(category)
+                    .any(|f| f.reason != litchi_convert::Reason::UnverifiedRendering),
+                loss
+            );
         }
     }
 }

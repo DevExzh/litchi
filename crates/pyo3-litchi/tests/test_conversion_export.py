@@ -30,6 +30,14 @@ class ConversionExportTests(unittest.TestCase):
             document.export(path)
             self.assertIn("from RTF Ω", L.open(path).text())
 
+    def test_word_rendering_uncertainty_is_typed(self) -> None:
+        source = L.open_bytes(br"{\rtf1\ansi \pagebb0 One\par Two}")
+        for target in (L.FileFormat.Doc, L.FileFormat.Docx):
+            findings = source.convert_to(target).report.findings
+            self.assertIn(L.ReasonKind.UnverifiedRendering, [f.reason.kind for f in findings])
+            with self.assertRaises(L.LitchiError):
+                source.convert_to(target, on_loss=L.OnLoss.Fail, verify_output=False)
+
     def test_spreadsheet_finding_vocabulary(self) -> None:
         def findings(path: str, target: L.FileFormat) -> list[L.ConversionFinding]:
             return L.open(fixture(path)).convert_to(target).report.findings

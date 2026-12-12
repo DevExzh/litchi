@@ -41,6 +41,15 @@ Use `ConversionOnLoss::Fail` when a conversion must stop at the first degradatio
 Unsupported family pairs, disabled conversion features, protected inputs and
 resource-limit failures return typed errors before publication.
 
+For ODT and RTF imports into DOC or DOCX, strict mode also refuses layouts
+whose rendering has not been verified. The supported strict subset covers
+one short paragraph of Latin letters, digits and single spaces. RTF also
+allows a single initial bold, italic, center or right alignment control,
+or a standalone `PAGE` or `NUMPAGES` field with a cached value of one.
+Other contexts can produce an `UnverifiedRendering` finding even when the
+text and formatting are mapped. Use the default policy to inspect those
+outputs before deciding whether to publish them.
+
 For DOC → DOCX, use `litchi::ConversionOptions::limits` with
 `litchi::ConversionLimits::max_xml_attributes` to choose the XML publication
 ceiling. The DOC converter forwards that ceiling to generated OOXML. If it is

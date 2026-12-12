@@ -507,6 +507,8 @@ pub enum Reason {
     NotYetSupported,
     /// Mapped to the nearest construct the target offers.
     Approximated,
+    /// The source context has no verified rendering contract for the target.
+    UnverifiedRendering,
     /// A colour was replaced by the nearest entry of a fixed palette.
     PaletteMapped,
     /// A measurement was rounded to the target's unit.

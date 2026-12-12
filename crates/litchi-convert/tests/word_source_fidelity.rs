@@ -22,6 +22,26 @@ fn loss(input: &[u8], target: F, category: Category) {
     ));
 }
 
+// These mapped features can be inspected after permissive conversion.
+// A change in the actual mapping must still fail the test even when the
+// rendering contract independently calls for strict refusal.
+fn mapped(input: &[u8], target: F) -> litchi_convert::Converted<Vec<u8>> {
+    let out = convert(input, target, &Options::new()).unwrap();
+    assert!(!out.report.findings().is_empty());
+    assert!(
+        out.report
+            .findings()
+            .iter()
+            .all(|f| f.reason == litchi_convert::Reason::UnverifiedRendering),
+        "{:?}",
+        out.report.findings()
+    );
+    assert!(
+        matches!(convert(input,target,&Options::new().on_loss(OnLoss::Fail)),Err(Error::LossRefused{finding}) if finding.reason == litchi_convert::Reason::UnverifiedRendering)
+    );
+    out
+}
+
 fn xml(input: &[u8], part: &str) -> String {
     let output = convert(input, F::Docx, &Options::new()).unwrap().output;
     let pkg = Package::from_bytes(&output).unwrap();
@@ -139,8 +159,8 @@ fn picture_title_and_description_survive_docx_and_are_audited_for_doc() {
         .unwrap();
     assert_eq!(props.attribute("title"), Some("Cultivar"));
     assert_eq!(props.attribute("descr"), Some("Red apple"));
-    let strict = convert(&input, F::Docx, &Options::new().on_loss(OnLoss::Fail)).unwrap();
-    let package = Package::from_bytes(&strict.output).unwrap();
+    let converted = mapped(&input, F::Docx);
+    let package = Package::from_bytes(&converted.output).unwrap();
     let (_, extra, notices) =
         litchi_docx::compose::read_with_resources(&package, &Default::default()).unwrap();
     assert_eq!(
@@ -206,7 +226,7 @@ fn equal_offset_rtf_events_preserve_their_source_order() {
 #[test]
 fn rtf_font_definitions_round_trip_through_both_word_tables() {
     let input = br"{\rtf1\ansi{\fonttbl{\f0\fswiss\fcharset0\fprq2 Orchard;}}\f0 Pear}";
-    let output = convert(input, F::Docx, &Options::new().on_loss(OnLoss::Fail)).unwrap();
+    let output = mapped(input, F::Docx);
     let pkg = Package::from_bytes(&output.output).unwrap();
     let fonts = pkg.fonts().unwrap().unwrap();
     let face = fonts.get("Orchard").unwrap().unwrap();
@@ -229,7 +249,7 @@ fn rtf_font_definitions_round_trip_through_both_word_tables() {
 #[test]
 fn rtf_latent_style_defaults_and_exceptions_have_a_docx_representation() {
     let input=br"{\rtf1{\*\latentstyles\lsdstimax156\lsdlockeddef0\lsdsemihiddendef1\lsdunhideuseddef1\lsdqformatdef0\lsdprioritydef99{\lsdlockedexcept \lsdqformat1\lsdpriority0 Normal;}}Body}";
-    let out = convert(input, F::Docx, &Options::new().on_loss(OnLoss::Fail)).unwrap();
+    let out = mapped(input, F::Docx);
     let pkg = Package::from_bytes(&out.output).unwrap();
     let styles = pkg.part_xml("/word/styles.xml").unwrap().unwrap();
     let tree = roxmltree::Document::parse(std::str::from_utf8(&styles).unwrap()).unwrap();
@@ -278,10 +298,10 @@ fn unvisited_source_items_cannot_pass_strict_conversion() {
 }
 
 #[test]
-fn common_rtf_controls_reach_the_output_instead_of_producing_a_loss() {
+fn common_rtf_controls_reach_the_output_with_a_rendering_warning() {
     let input =
         br"{\rtf1\ansi\deflang1033\pard\lin720\rin360\sbauto1\contextualspace Hello\emdash World}";
-    let converted = convert(input, F::Docx, &Options::new().on_loss(OnLoss::Fail)).unwrap();
+    let converted = mapped(input, F::Docx);
     let pkg = Package::from_bytes(&converted.output).unwrap();
     let model = litchi_docx::compose::read(&pkg).unwrap().0;
     assert_eq!(model.defaults.run.language.latin, Some(1033));
@@ -304,12 +324,7 @@ fn common_rtf_controls_reach_the_output_instead_of_producing_a_loss() {
 #[test]
 fn odt_tab_interval_and_script_languages_survive_in_docx() {
     let styles = r#"<o:styles><s:default-style s:family="paragraph"><s:paragraph-properties s:tab-stop-distance="0.5in"/><s:text-properties s:language-asian="ja" s:country-asian="JP" s:language-complex="ar" s:country-complex="SA"/></s:default-style></o:styles>"#;
-    let converted = convert(
-        &odt(styles, "<t:p>Text</t:p>"),
-        F::Docx,
-        &Options::new().on_loss(OnLoss::Fail),
-    )
-    .unwrap();
+    let converted = mapped(&odt(styles, "<t:p>Text</t:p>"), F::Docx);
     let pkg = Package::from_bytes(&converted.output).unwrap();
     let model = litchi_docx::compose::read(&pkg).unwrap().0;
     assert_eq!(model.settings.default_tab_stop, Some(720));
@@ -321,7 +336,7 @@ fn odt_tab_interval_and_script_languages_survive_in_docx() {
 fn nested_groups_restore_the_control_owner_and_binary_payloads_are_not_controls() {
     let input =
         br"{\rtf1\ansi {\header Header}Body{\field{\*\fldinst AUTHOR}{\fldrslt Plain}}\b Bold}";
-    let out = convert(input, F::Docx, &Options::new().on_loss(OnLoss::Fail)).unwrap();
+    let out = mapped(input, F::Docx);
     assert!(!out.output.is_empty());
     let mut names = Vec::new();
     let input = br"{\rtf1\ansi\bin7 \future\par}";
@@ -378,7 +393,7 @@ fn packaged_metadata_settings_and_styles_are_audited_independently() {
 #[test]
 fn a_bookmark_enclosing_an_rtf_field_has_nonempty_binary_word_positions() {
     let input=br"{\rtf1\ansi A{\*\bkmkstart Fruit}{\field{\*\fldinst AUTHOR}{\fldrslt Lee}}{\*\bkmkend Fruit}Z}";
-    let converted = convert(input, F::Doc, &Options::new().on_loss(OnLoss::Fail)).unwrap();
+    let converted = mapped(input, F::Doc);
     let doc = litchi_doc::Package::from_bytes(&converted.output)
         .unwrap()
         .document();
@@ -434,12 +449,7 @@ fn hidden_field_occurrences_cannot_expose_text_in_strict_output() {
         }
         for reset in [r"\v0", r"\plain"] {
             let input = format!(r"{{\rtf1\ansi A{{\v{reset}{field}}}Z}}");
-            convert(
-                input.as_bytes(),
-                F::Docx,
-                &Options::new().on_loss(OnLoss::Fail),
-            )
-            .unwrap();
+            mapped(input.as_bytes(), F::Docx);
         }
     }
 }
@@ -475,12 +485,16 @@ fn facing_pages_is_independent_of_available_header_slots() {
             let rtf = format!(r"{{\rtf1\ansi{control}{slot} Body}}");
             let settings = xml(rtf.as_bytes(), "/word/settings.xml");
             assert_eq!(settings.contains("evenAndOddHeaders"), alternating, "{rtf}");
-            convert(
-                rtf.as_bytes(),
-                F::Docx,
-                &Options::new().on_loss(OnLoss::Fail),
-            )
-            .unwrap();
+            if control.is_empty() && slot.is_empty() {
+                convert(
+                    rtf.as_bytes(),
+                    F::Docx,
+                    &Options::new().on_loss(OnLoss::Fail),
+                )
+                .unwrap();
+            } else {
+                mapped(rtf.as_bytes(), F::Docx);
+            }
         }
     }
 }
@@ -607,7 +621,7 @@ fn only_typed_view_settings_in_the_view_group_are_exempt() {
             "<t:p>Body</t:p>",
         );
         if exempt {
-            convert(&input, F::Docx, &Options::new().on_loss(OnLoss::Fail)).unwrap();
+            mapped(&input, F::Docx);
         } else {
             loss(&input, F::Docx, Category::Settings);
         }
@@ -1265,10 +1279,16 @@ fn binary_table_record_limits_are_measured_in_bytes() {
 
 #[test]
 fn rendered_word_contracts_distinguish_decoding_from_layout() {
-    let simple = odt("", "<t:p>Apple</t:p>");
+    let simple = format!(
+        "<?xml version=\"1.0\"?>{}",
+        String::from_utf8(odt("", "<t:p>Apple</t:p>"))
+            .unwrap()
+            .replace("o:", "office:")
+            .replace("xmlns:o=", "xmlns:office=")
+    );
     let wide = odt("", &format!("<t:p>{}</t:p>", "Apple ".repeat(90)));
     for target in [F::Docx, F::Doc] {
-        for accepted in [br"{\rtf1\ansi Apple}".as_slice(), &simple] {
+        for accepted in [br"{\rtf1\ansi Apple}".as_slice(), simple.as_bytes()] {
             let clean = convert(accepted, target, &Options::new().on_loss(OnLoss::Fail)).unwrap();
             assert_eq!(
                 clean.output,
@@ -1433,5 +1453,69 @@ fn nested_named_character_styles_retain_enclosing_color() {
     assert!(run.descendants().any(|n| n.tag_name().name() == "i"));
     for target in [F::Docx, F::Doc] {
         loss(&input, target, Category::CharacterFormatting);
+    }
+}
+
+#[test]
+fn rendering_contract_excludes_context_sensitive_rtf() {
+    use Category::*;
+    for (control, category) in [
+        (r"{\uc1 A\u233\v HiddenText}Visible", CharacterFormatting),
+        (r"\uc1 \u233\b Bold", CharacterFormatting),
+        (r"\pagebb0 One\par Two\par Three", ParagraphFormatting),
+        (r"\pagebb One\par Two", ParagraphFormatting),
+        (r"\sbauto1 One\par Two", ParagraphFormatting),
+        (r"\saauto1 One\par Two", ParagraphFormatting),
+        (r"One\par\fs48\par Two", ParagraphFormatting),
+        (r"One\par\v\par\v0 Two", ParagraphFormatting),
+        (r"Alpha{\qr Beta}Delta\par End", ParagraphFormatting),
+        (r"Alpha{\qc Beta\par Delta}End", ParagraphFormatting),
+        (
+            r"{\header \qr \super {\field{\*\fldinst PAGE}{\fldrslt 1}}}One\page Two",
+            HeadersFooters,
+        ),
+        (r"{\footer \qr \sub Footer}Body", HeadersFooters),
+        (
+            r"\deff1{\fonttbl{\f0 Arial;}{\f1 Courier New;}}Implicit",
+            Fonts,
+        ),
+        (
+            r"\deff1{\fonttbl{\f0 Arial;}{\f1 Courier New;}}\f0 First\plain Reset",
+            Fonts,
+        ),
+        (
+            r#"{\info{\title Fruit}}Pre {\field{\*\fldinst TITLE "Spring"}{\fldrslt Stored}} Post"#,
+            Fields,
+        ),
+        (r"{\field{\*\fldinst PAGE \\* ROMAN}{\fldrslt 1}}", Fields),
+        (r"\qj Before\line End", ParagraphFormatting),
+        (
+            r"{\colortbl;\red255\green0\blue0;}\ul\ulc1 Underlined",
+            CharacterFormatting,
+        ),
+    ] {
+        let input = format!(r"{{\rtf1\ansi {control}}}");
+        for target in [F::Docx, F::Doc] {
+            loss(input.as_bytes(), target, category);
+        }
+    }
+}
+
+#[test]
+fn rendering_contract_excludes_relative_sizes_implicit_anchors_and_aligned_spaces() {
+    let relative = odt(
+        r#"<o:styles xmlns:f="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><s:style s:family="paragraph" s:name="Parent"><s:text-properties f:font-size="20pt"/></s:style><s:style s:family="paragraph" s:name="Child" s:parent-style-name="Parent"><s:text-properties f:font-size="50%"/></s:style></o:styles>"#,
+        r#"<t:p t:style-name="Child">Berry</t:p>"#,
+    );
+    let trailing = odt(
+        r#"<o:automatic-styles xmlns:f="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><s:style s:family="paragraph" s:name="Right"><s:paragraph-properties f:text-align="right"/></s:style></o:automatic-styles>"#,
+        r#"<t:p t:style-name="Right">Price<t:s t:c="6"/></t:p>"#,
+    );
+    let implicit = image("", "", "");
+    assert!(xml(&implicit, "/word/document.xml").contains("<wp:anchor"));
+    for target in [F::Docx, F::Doc] {
+        loss(&relative, target, Category::CharacterFormatting);
+        loss(&implicit, target, Category::Images);
+        loss(&trailing, target, Category::ParagraphFormatting);
     }
 }

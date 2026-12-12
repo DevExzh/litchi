@@ -216,7 +216,7 @@ def check(case, args):
         if failed and strict.read_bytes() != sentinel:
             raise ValueError("strict refusal replaced an existing file")
         if rc:
-            if not failed or normal.exists() or previous in ("ok", "required"):
+            if not failed or normal.exists() or previous in ("ok", "loss", "required"):
                 raise ValueError(f"unexpected publication failure {report}")
             if report.get("code") not in {
                 "limit_exceeded", "unsupported_capability", "unsupported_format",
