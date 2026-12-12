@@ -24,8 +24,6 @@ use std::sync::Arc;
 
 /// The immutable state retained by one canonical package.
 struct PackageInner {
-    /// A successful projection from the same property-set walk over the sealed input.
-    metadata: Option<Box<Metadata>>,
     shared: Arc<SharedOleFile>,
     presentation: Presentation,
     source_limits: SourceLimits,
@@ -218,8 +216,8 @@ impl Package {
         }
         let parsed = Presentation::read_owned_ole(reader.ole_file(), options)?;
         let shared = seal_ole_file(reader.into_ole_file())?;
-        let (presentation, metadata) = parsed.seal(&shared);
-        Ok(Self::from_parts(shared, presentation, options, metadata))
+        let presentation = parsed.seal(&shared);
+        Ok(Self::from_parts(shared, presentation, options))
     }
 
     /// Adopt an already-parsed CFB file while preserving a password handoff.
@@ -247,13 +245,8 @@ impl Package {
             Err(error) => return Err(error),
         };
         let shared = seal_ole_file(reader.into_ole_file())?;
-        let (presentation, metadata) = parsed.seal(&shared);
-        Ok(Ok(Self::from_parts(
-            shared,
-            presentation,
-            options,
-            metadata,
-        )))
+        let presentation = parsed.seal(&shared);
+        Ok(Ok(Self::from_parts(shared, presentation, options)))
     }
 
     /// Adopt a validated positional package under explicit policies.
@@ -269,7 +262,6 @@ impl Package {
         shared.source_version()?;
         Ok(Self {
             inner: Arc::new(PackageInner {
-                metadata: None,
                 shared,
                 presentation,
                 source_limits: limits,
@@ -312,8 +304,8 @@ impl Package {
         }
         let parsed = Presentation::read_owned_ole(reader.ole_file(), options)?;
         let shared = seal_ole_file(reader.into_ole_file())?;
-        let (presentation, metadata) = parsed.seal(&shared);
-        Ok(Self::from_parts(shared, presentation, options, metadata))
+        let presentation = parsed.seal(&shared);
+        Ok(Self::from_parts(shared, presentation, options))
     }
 
     fn from_sealed_reader(
@@ -326,7 +318,7 @@ impl Package {
             options,
             options.source_limits_value(),
         )?;
-        Ok(Self::from_parts(shared, presentation, options, None))
+        Ok(Self::from_parts(shared, presentation, options))
     }
 
     pub(super) fn append_edit_report(
@@ -348,12 +340,10 @@ impl Package {
         shared: Arc<SharedOleFile>,
         presentation: Presentation,
         options: OpenOptions<'_>,
-        metadata: Option<Box<Metadata>>,
     ) -> Self {
         let source_limits = presentation.source_limits();
         Self {
             inner: Arc::new(PackageInner {
-                metadata,
                 shared,
                 presentation,
                 source_limits,
@@ -457,10 +447,6 @@ impl Package {
     /// unreadable (see [`Self::unreadable_property_set`]), a property-set
     /// read error, or a source-change error.
     pub fn metadata(&self) -> Result<Metadata> {
-        if let Some(metadata) = self.inner.metadata.as_deref() {
-            return Ok(metadata.clone());
-        }
-
         let expected = self.inner.shared.source_version()?;
         let metadata =
             <SharedOleFile as SharedPropertySetReader>::get_metadata(self.inner.shared.as_ref())
@@ -480,10 +466,6 @@ impl Package {
     ///
     /// Returns a property-set read error or a source-change error.
     pub fn readable_metadata(&self) -> Result<Metadata> {
-        if let Some(metadata) = self.inner.metadata.as_deref() {
-            return Ok(metadata.clone());
-        }
-
         let expected = self.inner.shared.source_version()?;
         let metadata = <SharedOleFile as SharedPropertySetReader>::readable_metadata(
             self.inner.shared.as_ref(),
@@ -647,16 +629,22 @@ pub(crate) fn exact_bytes(shared: &SharedOleFile) -> Result<Vec<u8>> {
     bytes
         .try_reserve_exact(length)
         .map_err(|_| Error::AllocationFailed("PPT package output"))?;
-    // Initialize each output slice immediately before the positional read.
-    // A separate zero-fill of the entire file evicts the first slices before
-    // the source fills them, particularly when saving large picture streams.
-    while bytes.len() < length {
-        let start = bytes.len();
-        let end = start + (length - start).min(64 * 1024);
-        bytes.resize(end, 0);
+    bytes.resize(length, 0);
+    let mut offset = 0_u64;
+    while offset < u64::try_from(length).unwrap_or(u64::MAX) {
+        let remaining = u64::try_from(length).unwrap_or(u64::MAX) - offset;
+        let count = usize::try_from(remaining.min(64 * 1024)).unwrap_or(64 * 1024);
+        let offset_usize = usize::try_from(offset).map_err(|_| Error::Limit {
+            kind: super::SourceLimitKind::InputBytes,
+            observed: usize::MAX,
+            maximum: SourceLimits::MAX_INPUT_BYTES,
+        })?;
         source
-            .read_exact_at(start as u64, &mut bytes[start..end])
+            .read_exact_at(offset, &mut bytes[offset_usize..offset_usize + count])
             .map_err(|error| source_read_error(shared, expected, error))?;
+        offset = offset
+            .checked_add(u64::try_from(count).unwrap_or(u64::MAX))
+            .ok_or_else(|| Error::Io(io::Error::other("PPT source offset overflow")))?;
     }
     ensure_source_version(shared, expected)?;
     Ok(bytes)

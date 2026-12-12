@@ -1090,3 +1090,18 @@ fn placeholder_names_are_read_only_on_both_paths_and_in_native_edits() {
         }
     });
 }
+
+#[test]
+fn plain_save_keeps_the_entire_compound_file_before_and_after_property_reads() {
+    let input = include_bytes!("../../../test-data/poi/test-data/slideshow/41246-1.ppt");
+    each_owner(input, |file| {
+        assert_eq!(file.to_bytes().unwrap(), input);
+        let metadata = file.metadata().unwrap();
+        let title = property(&file, "/", "title");
+        assert_eq!(title, metadata.and_then(|m| m.title));
+        let mut out = Vec::new();
+        assert_eq!(file.write_to(&mut out).unwrap(), input.len() as u64);
+        assert_eq!(out, input);
+        assert_eq!(file.clone().to_bytes().unwrap(), input);
+    });
+}

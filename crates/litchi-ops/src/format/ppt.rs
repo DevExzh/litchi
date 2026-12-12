@@ -14,7 +14,7 @@
 
 use std::io::{Cursor, Write};
 use std::mem::size_of;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use litchi_cfb::OleFile;
 use litchi_core::{FileFormat, Metadata};
@@ -319,10 +319,10 @@ struct PptState {
     /// The reader every read goes through, built at open exactly as the
     /// facade builds it.
     presentation: PptReader,
-    /// Positional and released sources capture the projection at open.
-    /// A retained byte buffer is immutable and can defer the same result,
-    /// including an unreadable property-set error, until the first request.
-    metadata: OnceLock<Result<Option<Metadata>>>,
+    /// The OLE property-set projection, read at open as the facade reads it:
+    /// `None` when the streams are absent or empty, and the native error when
+    /// a stream cannot be read; see [`Ppt::metadata`].
+    metadata: Result<Option<Metadata>>,
     /// The source limits the reader was built under, inherited by editors.
     source_limits: SourceLimits,
     /// Whether the opened package carries password-to-open encryption.  This
@@ -447,7 +447,7 @@ impl Ppt {
 
     fn eager_state(package: Package) -> Result<PptState> {
         let presentation = package.presentation()?;
-        let metadata = OnceLock::new();
+        let metadata = native_metadata(&package);
         let source_limits = package.source_limits();
         let encrypted = package.is_encrypted();
         Ok(PptState {
@@ -869,7 +869,7 @@ impl Ppt {
         let package = Package::from_source(package, native_options(options, None))?;
         let presentation = package.presentation()?;
         let source_limits = package.source_limits();
-        let metadata = OnceLock::from(native_metadata(&package));
+        let metadata = native_metadata(&package);
         let encrypted = package.is_encrypted();
         let owner = if options.retain_source {
             PptOwner::Source(package)
@@ -896,7 +896,7 @@ impl Ppt {
         let metadata = Ok(Some(presentation.metadata().clone()).filter(Metadata::has_data));
         Ok(Self(Opened::new(PptState {
             presentation: PptReader::PowerPoint95(presentation),
-            metadata: OnceLock::from(metadata),
+            metadata,
             source_limits,
             encrypted: false,
             owner: PptOwner::PowerPoint95,
@@ -946,7 +946,7 @@ impl Ppt {
     /// Opens the presentation from the OLE file byte detection already parsed
     /// (the facade's `DetectedFormat::Ppt` arm).
     ///
-    /// The PPT package adopts the parse,
+    /// The PPT package adopts the parse, the metadata streams are projected,
     /// and the reader is built (with `password` when [`Locked::unlock`]
     /// supplies one). Then the parse moves into the retained source; no byte
     /// is copied and the container is not indexed again. This keeps the
@@ -989,11 +989,7 @@ impl Ppt {
             Err(ole) => return Ok(LegacyOpen::PasswordRequired(Box::new(ole))),
         };
         let presentation = package.presentation()?;
-        let metadata = if options.retain_source {
-            OnceLock::new()
-        } else {
-            OnceLock::from(native_metadata(&package))
-        };
+        let metadata = native_metadata(&package);
         let source_limits = package.source_limits();
         let encrypted = package.is_encrypted();
         let owner = if options.retain_source {
@@ -1175,7 +1171,7 @@ impl Ppt {
         })
     }
 
-    /// The presentation's OLE property-set metadata, cached across reads. `None`
+    /// The presentation's OLE property-set metadata, read at open; `None`
     /// when the presentation carries none.
     ///
     /// # Errors
@@ -1185,17 +1181,7 @@ impl Ppt {
     /// broken, and the native error when the streams cannot be read
     /// otherwise; empty metadata is never returned for an unreadable stream.
     pub fn metadata(&self) -> Result<Option<Metadata>> {
-        self.0
-            .metadata
-            .get_or_init(|| match &self.0.owner {
-                PptOwner::Eager(package) => native_metadata(package),
-                _ => Err(crate::Error::new(
-                    Code::InternalError,
-                    "missing captured presentation metadata",
-                )
-                .with_format(FileFormat::Ppt)),
-            })
-            .clone()
+        self.0.metadata.clone()
     }
 
     /// Everything the reader repaired: the open, then every main master's,
@@ -1337,21 +1323,6 @@ mod tests {
         "text-margins.ppt",
         "ppt_with_png.ppt",
     ];
-
-    #[test]
-    fn sealed_metadata_is_projected_on_demand_and_released_metadata_survives() {
-        let name = "SampleShow.ppt";
-        let ppt = open_bytes(fixture(name), &OpenOptions::new()).unwrap();
-        assert!(ppt.0.metadata.get().is_none());
-        ppt.text().unwrap();
-        assert!(ppt.0.metadata.get().is_none());
-        let expected = leaf(name).1;
-        assert_eq!(ppt.clone().metadata().unwrap(), expected);
-        assert!(ppt.0.metadata.get().is_some());
-        let released = open_bytes(fixture(name), &OpenOptions::new().retain_source(false)).unwrap();
-        assert_eq!(released.metadata().unwrap(), expected);
-        assert!(released.0.metadata.get().is_some());
-    }
 
     fn assert_matches_leaf(ppt: &Ppt, name: &str) {
         let (presentation, metadata) = leaf(name);
@@ -1581,7 +1552,7 @@ mod tests {
         let retained = Ppt::from_package(package.clone()).unwrap();
         let released = Ppt(Opened::new(PptState {
             presentation: PptReader::Native(package.presentation().unwrap()),
-            metadata: OnceLock::from(Ok(None)),
+            metadata: Ok(None),
             source_limits: package.source_limits(),
             encrypted: false,
             owner: PptOwner::Released,
