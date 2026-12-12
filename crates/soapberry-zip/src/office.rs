@@ -11820,6 +11820,45 @@ mod tests {
     }
 
     #[test]
+    fn zip64_entry_limits_compare_the_full_width_before_reading_data() {
+        let wide = u64::from(u32::MAX) + 1;
+        let limits = ArchiveLimits {
+            max_entry_size: 8,
+            max_compressed_size: 8,
+            ..ArchiveLimits::default()
+        };
+        for (expanded, compressed, resource) in [
+            (wide, 0, LimitResource::EntrySize),
+            (0, wide, LimitResource::CompressedSize),
+        ] {
+            let extra = zip64_sizes(expanded, compressed);
+            let bytes = fixture(&[FixtureEntry {
+                extra: &extra,
+                compressed_size: u32::MAX,
+                uncompressed_size: u32::MAX,
+                ..FixtureEntry::stored(b"wide", b"")
+            }]);
+            assert_limit(
+                ArchiveReader::new(&bytes, limits).unwrap_err(),
+                resource,
+                wide,
+                8,
+            );
+            assert_limit(
+                IndexedArchive::from_reader(
+                    std::io::Cursor::new(&bytes),
+                    bytes.len() as u64,
+                    limits,
+                )
+                .unwrap_err(),
+                resource,
+                wide,
+                8,
+            );
+        }
+    }
+
+    #[test]
     fn rejects_archives_exceeding_configured_resource_limits() {
         let mut writer = StreamingArchiveWriter::new(StreamingArchiveLimits::default());
         writer.write_deflated("first.xml", b"1234").unwrap();
