@@ -111,6 +111,26 @@ impl TextDefaults {
         }
     }
 
+    fn source_color(&self, level: u16, cf: &TextCFException) -> Option<ColorIndex> {
+        cf.color().or_else(|| {
+            let raw = self.lookup(level, |l| l.character.get_value("font.color"))?;
+            ColorIndex::parse_bytes(&raw.to_le_bytes()).ok()
+        })
+    }
+
+    pub(crate) fn scheme_color(
+        &self,
+        level: u16,
+        cf: &TextCFException,
+        rgb: [u8; 3],
+    ) -> Option<ColorIndex> {
+        let original = self.source_color(level, cf)?;
+        let scheme = self.scheme?;
+        scheme.rgb(original.kind as u8)?;
+        let slot = scheme.unique_slot(rgb)?;
+        ColorIndex::parse_bytes(&[0, 0, 0, slot]).ok()
+    }
+
     pub(crate) fn character(
         &self,
         level: u16,
@@ -151,9 +171,7 @@ impl TextDefaults {
                 .and_then(|v| u16::try_from(v).ok())
                 .filter(|&f| f != u16::MAX)
         };
-        let color = cf
-            .color()
-            .or_else(|| ColorIndex::parse_bytes(&master("font.color")?.to_le_bytes()).ok());
+        let color = self.source_color(level, cf);
         TextStyle {
             character: crate::text_edit::RunFormat {
                 bold: flag(1, flags.bold()),

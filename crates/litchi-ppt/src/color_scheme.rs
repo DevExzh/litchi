@@ -88,6 +88,14 @@ impl ColorScheme {
         Some([color.red, color.green, color.blue])
     }
 
+    /// A changed scheme-bound property can follow the new slot only
+    /// when the displayed RGB identifies one entry unambiguously.
+    pub(crate) fn unique_slot(&self, rgb: [u8; 3]) -> Option<u8> {
+        let mut matches = (0..8).filter(|&slot| self.rgb(slot) == Some(rgb));
+        let first = matches.next()?;
+        matches.next().is_none().then_some(first)
+    }
+
     fn as_array(&self) -> [SchemeColor; COLOR_SCHEME_COLOR_COUNT] {
         [
             self.background,

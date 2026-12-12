@@ -159,6 +159,12 @@ impl TextCFException {
     }
 
     /// This exception with an explicit sRGB text color.
+    pub(crate) fn with_color_index(mut self, color: ColorIndex) -> Self {
+        self.masks |= CF_MASK_COLOR;
+        self.color = Some(color);
+        self
+    }
+
     pub(crate) fn with_rgb(&self, [red, green, blue]: [u8; 3]) -> Self {
         let mut changed = self.clone();
         changed.masks |= CF_MASK_COLOR;

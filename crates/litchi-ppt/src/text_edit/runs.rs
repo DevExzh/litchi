@@ -761,6 +761,10 @@ pub(crate) fn style_body(
     let effective = |cf: &TextCFException, selected: std::ops::Range<usize>| {
         let mut offset = selected.start;
         let mut change = TextStyle::default();
+        let mut scheme_color = style.character.color.and_then(|rgb| {
+            let level = body.paragraph_style_at(offset).map_or(0, |(l, _)| l);
+            defaults.scheme_color(level, cf, rgb)
+        });
         while offset < selected.end {
             let idx = body
                 .paragraphs
@@ -770,6 +774,11 @@ pub(crate) fn style_body(
                 .get(idx)
                 .map_or((selected.end, 0), |(e, l, _)| (*e, *l));
             let local = defaults.character(style.paragraph.level.unwrap_or(level), cf, *style);
+            if let Some(rgb) = style.character.color
+                && defaults.scheme_color(level, cf, rgb) != scheme_color
+            {
+                scheme_color = None;
+            }
             // A character run can cross paragraph levels. Only omit an
             // assignment when all intersecting levels already supply it.
             change.character.bold = change.character.bold.or(local.character.bold);
@@ -782,7 +791,12 @@ pub(crate) fn style_body(
             change.baseline = change.baseline.or(local.baseline);
             offset = end;
         }
-        cf.styled(&change)
+        let applied = cf.styled(&change);
+        if let Some(index) = scheme_color.filter(|_| change.character.color.is_some()) {
+            applied.with_color_index(index)
+        } else {
+            applied
+        }
     };
     let mut style_bytes = if pf
         && (original.is_some()
