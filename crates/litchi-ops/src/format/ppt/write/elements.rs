@@ -664,14 +664,45 @@ pub(super) fn add_hyperlink(
     Ok((commit, path))
 }
 
-fn admit_run(
-    file: &Ppt,
-    props: &Props<'_>,
-    limits: &SemanticLimits,
-) -> Result<(litchi_ppt::text_edit::TextStyle, Option<String>)> {
+struct RunValues {
+    style: litchi_ppt::text_edit::TextStyle,
+    text: Option<String>,
+    script: Option<Script>,
+}
+
+struct Script {
+    subscript: bool,
+    enabled: bool,
+}
+
+impl RunValues {
+    fn style_at(&self, current: i16) -> litchi_ppt::text_edit::TextStyle {
+        let mut style = self.style;
+        if let Some(script) = &self.script {
+            let active = if script.subscript {
+                current < 0
+            } else {
+                current > 0
+            };
+            if active != script.enabled {
+                style.baseline = Some(if !script.enabled {
+                    0
+                } else if script.subscript {
+                    -25
+                } else {
+                    30
+                });
+            }
+        }
+        style
+    }
+}
+
+fn admit_run(file: &Ppt, props: &Props<'_>, limits: &SemanticLimits) -> Result<RunValues> {
     use super::super::spec::{RUN_WRITE_TABLE, RunSetter};
     let mut style = litchi_ppt::text_edit::TextStyle::default();
     let format = &mut style.character;
+    let mut script = None;
     let mut text = None;
     let mut assigned = 0_u32;
     for (key, value) in props.iter() {
@@ -719,6 +750,9 @@ fn admit_run(
                         }
                     },
                     (RunSetter::Baseline, Some(value)) => {
+                        if script.is_some() || style.baseline.is_some() {
+                            return Err(invalid("overlapping baseline assignments"));
+                        }
                         let n = match value {
                             Scalar::Text(s) => crate::value::parse_integer(
                                 s.strip_suffix('%').unwrap_or(s),
@@ -728,18 +762,20 @@ fn admit_run(
                             .ok_or_else(|| {
                                 invalid("baseline is an integral percentage between -100 and 100")
                             })? as i16,
-                            Scalar::Bool(false) => 0,
-                            Scalar::Bool(true) if entry.spec.name == "subscript" => -25,
-                            Scalar::Bool(true) => 30,
+                            Scalar::Bool(enabled) => {
+                                script = Some(Script {
+                                    subscript: entry.spec.name == "subscript",
+                                    enabled,
+                                });
+                                return Ok(());
+                            },
                             _ => {
                                 return Err(invalid(
                                     "baseline is an integral percentage between -100 and 100",
                                 ));
                             },
                         };
-                        if style.baseline.replace(n).is_some() {
-                            return Err(invalid("overlapping baseline assignments"));
-                        }
+                        style.baseline = Some(n);
                     },
                     (RunSetter::Text, scalar) => {
                         let value = match scalar {
@@ -785,7 +821,11 @@ fn admit_run(
             })
             .map_err(|error| error.with_format(FileFormat::Ppt))?;
     }
-    Ok((style, text))
+    Ok(RunValues {
+        style,
+        text,
+        script,
+    })
 }
 
 fn spacing(text: &str) -> Result<i16> {
@@ -936,7 +976,7 @@ pub(super) fn body_formats<'a>(
             "set the text and its character formatting in separate edits",
         ));
     }
-    let (mut format, _) = admit_run(nodes[0].file(), &character, limits)?;
+    let mut format = admit_run(nodes[0].file(), &character, limits)?.style;
     format.paragraph = pf;
     bound(
         LimitKind::StagedBytes,
@@ -998,8 +1038,8 @@ pub(super) fn set_runs(
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<WriteCommit> {
-    let (format, text) = admit_run(file, props, limits)?;
-    let formatted = format != litchi_ppt::text_edit::TextStyle::default();
+    let values = admit_run(file, props, limits)?;
+    let text = &values.text;
     let mut formats = Vec::new();
     let mut texts = std::collections::BTreeMap::<
         (usize, usize),
@@ -1013,8 +1053,9 @@ pub(super) fn set_runs(
                 "nested PPT group run writes are not integrated",
             ));
         };
-        if formatted {
-            formats.push((target, piece.start, piece.end - piece.start));
+        let format = values.style_at(body.runs()[piece.format].format.position().unwrap_or(0));
+        if format != litchi_ppt::text_edit::TextStyle::default() {
+            formats.push((target, piece.start, piece.end - piece.start, format));
         }
         if text.is_some() {
             let entry = texts
@@ -1024,7 +1065,7 @@ pub(super) fn set_runs(
         }
     }
     let mut replacements = Vec::with_capacity(texts.len());
-    if let Some(text) = &text {
+    if let Some(text) = text {
         let units = text.encode_utf16().collect::<Vec<_>>();
         for (target, mut body, mut ranges) in texts.into_values() {
             ranges.sort_unstable_by(|left, right| right.cmp(left));
@@ -1036,8 +1077,8 @@ pub(super) fn set_runs(
     }
     let operations = formats.len() + replacements.len();
     let native = stage_structural(file, operations, limits, |edit| {
-        for (target, start, length) in &formats {
-            edit.set_text_style(*target, None, *start..*start + *length, &format)?;
+        for (target, start, length, format) in &formats {
+            edit.set_text_style(*target, None, *start..*start + *length, format)?;
         }
         for (target, text) in replacements {
             edit.set_shape_text(target, text)?;
