@@ -179,14 +179,10 @@ fn rewrite_references(
                         None => {},
                     },
                     "INDIRECT" => match args.first_mut() {
-                        Some(Expr::Text(address)) if !named(address) => {
-                            if let Some(new) = location(address, tabs) {
-                                *address = new;
-                            } else {
-                                formula_loss = true;
-                            }
-                        },
-                        Some(Expr::Text(_)) => {},
+                        // INDIRECT interprets text in the caller's formula
+                        // dialect. Rewriting it as a hyperlink can turn an
+                        // invalid expression into a reference to a real cell.
+                        Some(Expr::Text(_)) => formula_loss = true,
                         // walk_mut visits the nested ADDRESS first.
                         Some(Expr::Call(Function::Named(inner), _)) if inner == "ADDRESS" => {},
                         _ => formula_loss = true,

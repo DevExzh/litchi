@@ -1643,7 +1643,10 @@ fn formula_strings_follow_renames_and_dynamic_references_require_findings() {
     };
     assert_eq!(print(0), r#"INDIRECT(ADDRESS(1,1,1,1,"Sheet1"))"#);
     assert_eq!(print(1), r##"HYPERLINK("#Sheet1!A1","Go")"##);
-    assert_eq!(print(2), r#"INDIRECT("Sheet1!A1")"#);
+    assert_eq!(
+        print(2),
+        r#"INDIRECT("'VeryLongWorksheetNameDomesticSales2025'.A1")"#
+    );
     for (column, category) in [(3, Category::Formulas), (4, Category::Hyperlinks)] {
         assert!(report.findings_in(category).any(|f| f.location
             == Location::Cell {
@@ -1851,4 +1854,24 @@ fn unary_formula_arguments_do_not_retain_spare_expression_slots() {
         }
     });
     assert_eq!(calls, 3);
+}
+
+#[test]
+fn indirect_keeps_literal_dialect_and_never_treats_a_sheet_name_as_a_link() {
+    for address in ["Data.A1", "Data.A1:Data.A2", "Data", ".A1", "Data!A1"] {
+        let body = format!(
+            r#"<table:table table:name="S"><table:table-row><table:table-cell table:formula="of:=INDIRECT(&quot;{address}&quot;)" office:value-type="float" office:value="125"/></table:table-row></table:table><table:table table:name="Data"><table:table-row><table:table-cell office:value-type="float" office:value="125"/></table:table-row></table:table>"#
+        );
+        let (book, report) = workbook(&body);
+        let expr = &book.sheets[0].cells[0].formula.as_ref().unwrap().expr;
+        assert_eq!(
+            litchi_sheet::formula::text::print(expr),
+            format!(r#"INDIRECT("{address}")"#)
+        );
+        assert!(
+            report
+                .findings_in(Category::Formulas)
+                .any(|finding| finding.reason == Reason::ReferenceNotTranslatable)
+        );
+    }
 }
