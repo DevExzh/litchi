@@ -89,7 +89,7 @@ impl Merge {
             let value = attribute(tag, name, tag.decoder())?;
             value
                 .as_deref()
-                .map(|v| litchi_drawingml::lexical::boolean(v).ok_or_else(|| unknown_merge()))
+                .map(|v| litchi_drawingml::lexical::boolean(v).ok_or_else(unknown_merge))
                 .transpose()
                 .map(Option::unwrap_or_default)
         };

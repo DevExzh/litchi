@@ -115,9 +115,9 @@ fn malformed_optional_scalars_leave_unrelated_facts_and_edits_available() {
             };
             let saved = read(&file);
             let edit = file.set(SHAPE, props! {litchi_ops::Key::wire("bold")=>"true"});
-            // The transition reader tolerates a defective advance time, but
-            // publication still requires a slide with a valid transition.
-            if path == "/slide[1]" {
+            // Both owners can read this transition. Source-backed
+            // publication additionally validates the original transition.
+            if path == "/slide[1]" && matches!(mode, SourceMode::Auto) {
                 assert_eq!(edit.unwrap_err().code(), Code::CorruptFile);
                 assert!(file.to_bytes().unwrap() == bytes);
                 continue;
