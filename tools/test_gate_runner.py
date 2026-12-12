@@ -225,115 +225,38 @@ class GateRunnerTests(unittest.TestCase):
             self.assertEqual(result.returncode, 127)
             self.assertIn("real cargo not found", result.stderr)
 
-    def test_custom_target_dir_gets_a_gate_owned_target(self) -> None:
+    def test_inherited_target_dir_is_ignored(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
             root = Path(scratch)
+            checkout = root / "checkout"
+            (checkout / "tools").mkdir(parents=True)
+            (checkout / "tools/gate").symlink_to(ROOT / "tools/gate")
             bin_dir = root / "cargo-home/bin"
             bin_dir.mkdir(parents=True)
+            seen = root / "seen-target"
             for tool in ("cargo", "rustc"):
                 fake = bin_dir / tool
-                fake.write_text("#!/bin/sh\nexit 0\n")
+                fake.write_text(f'#!/bin/sh\nprintf %s "$CARGO_TARGET_DIR" > {seen}\n')
                 fake.chmod(0o755)
-            cases = [
-                (f"{root}/build-cache", root / "build-cache/target"),
-                (f"{root}/slash-cache/", root / "slash-cache/target"),
-                (f"{root}/kept/target", root / "kept/target"),
-            ]
-            for index, (given, expected) in enumerate(cases):
-                out = root / f"out-{index}"
-                env = {
-                    "PATH": "/usr/bin:/bin",
-                    "HOME": str(root),
-                    "CARGO_HOME": str(root / "cargo-home"),
-                    "LITCHI_REAL_CARGO": str(bin_dir / "cargo"),
-                    "LITCHI_GATE_NO_SCOPE": "1",
-                    "CARGO_TARGET_DIR": given,
-                    "GATE_OUT": str(out),
-                    "GATE_TMPDIR": str(root / f"tmp-{index}"),
-                }
-                subprocess.run(
-                    ["/bin/bash", str(RUNNER), "custom-target", "ppt-alone"],
-                    cwd="/", env=env, capture_output=True, text=True,
-                )
-                summary = (out / "summary.txt").read_text()
-                self.assertIn("ppt-alone=0", summary, given)
-                self.assertTrue(expected.is_dir(), given)
-                self.assertFalse((expected / "target").exists(), given)
-
-    def fake_toolchain(self, root: Path) -> Path:
-        bin_dir = root / "cargo-home/bin"
-        bin_dir.mkdir(parents=True)
-        for tool in ("cargo", "rustc"):
-            fake = bin_dir / tool
-            fake.write_text("#!/bin/sh\nexit 0\n")
-            fake.chmod(0o755)
-        return bin_dir
-
-    def run_gate_row(self, root: Path, index: int, target: str, cwd: str = "/",
-                     max_gb: str | None = None) -> tuple[subprocess.CompletedProcess[str], Path]:
-        bin_dir = root / "cargo-home/bin"
-        out = root / f"out-{index}"
-        env = {
-            "PATH": "/usr/bin:/bin",
-            "HOME": str(root),
-            "CARGO_HOME": str(root / "cargo-home"),
-            "LITCHI_REAL_CARGO": str(bin_dir / "cargo"),
-            "LITCHI_GATE_NO_SCOPE": "1",
-            "CARGO_TARGET_DIR": target,
-            "GATE_OUT": str(out),
-            "GATE_TMPDIR": str(root / f"tmp-{index}"),
-        }
-        if max_gb is not None:
-            env["GATE_TARGET_MAX_GB"] = max_gb
-        result = subprocess.run(
-            ["/bin/bash", str(RUNNER), "custom-target", "ppt-alone"],
-            cwd=cwd, env=env, capture_output=True, text=True,
-        )
-        return result, out
-
-    def test_forced_cleanup_prunes_only_gate_owned_targets(self) -> None:
-        with tempfile.TemporaryDirectory() as scratch:
-            root = Path(scratch)
-            self.fake_toolchain(root)
-            # A symlinked target pointing at another `target` is refused, and
-            # the directory it points at keeps its contents.
-            sentinel = root / "other/target/debug/keep"
-            sentinel.parent.mkdir(parents=True)
-            sentinel.write_text("keep")
-            (root / "cache").mkdir()
-            (root / "cache/target").symlink_to(root / "other/target")
-            result, _ = self.run_gate_row(root, 0, f"{root}/cache", max_gb="0")
-            self.assertEqual(result.returncode, 2, result.stderr)
-            self.assertIn("symbolic link", result.stderr)
-            self.assertTrue(sentinel.is_file())
-            # A pre-existing custom target without the marker is measured only.
-            foreign = root / "foreign/target/debug/keep"
-            foreign.parent.mkdir(parents=True)
-            foreign.write_text("keep")
-            _, out = self.run_gate_row(root, 1, f"{root}/foreign/target", max_gb="0")
+            out = root / "out"
+            env = {
+                "PATH": "/usr/bin:/bin",
+                "HOME": str(root),
+                "CARGO_HOME": str(root / "cargo-home"),
+                "LITCHI_REAL_CARGO": str(bin_dir / "cargo"),
+                "LITCHI_GATE_NO_SCOPE": "1",
+                "GATE_DIR": str(checkout),
+                "CARGO_TARGET_DIR": str(root / "build-cache"),
+                "GATE_OUT": str(out),
+                "GATE_TMPDIR": str(root / "tmp"),
+            }
+            subprocess.run(
+                ["/bin/bash", str(RUNNER), "inherited-target", "ppt-alone"],
+                cwd=root, env=env, capture_output=True, text=True,
+            )
             self.assertIn("ppt-alone=0", (out / "summary.txt").read_text())
-            self.assertTrue(foreign.is_file())
-            self.assertIn("no .litchi-gate-owned marker", (out / "headroom.out").read_text())
-            # A target the gate created is its own to prune.
-            owned = root / "owned/target"
-            _, out = self.run_gate_row(root, 2, f"{root}/owned")
-            self.assertTrue((owned / ".litchi-gate-owned").is_file())
-            (owned / "debug").mkdir()
-            (owned / "debug/cache").write_text("x" * 4096)
-            _, out = self.run_gate_row(root, 3, f"{root}/owned", max_gb="0")
-            self.assertIn("ppt-alone=0", (out / "summary.txt").read_text())
-            self.assertFalse((owned / "debug").exists())
-            self.assertTrue(sentinel.is_file() and foreign.is_file())
-
-    def test_relative_target_dir_is_made_absolute_from_the_caller(self) -> None:
-        with tempfile.TemporaryDirectory() as scratch:
-            root = Path(scratch)
-            self.fake_toolchain(root)
-            (root / "work").mkdir()
-            _, out = self.run_gate_row(root, 0, "cache", cwd=str(root / "work"))
-            self.assertIn("ppt-alone=0", (out / "summary.txt").read_text())
-            self.assertTrue((root / "work/cache/target/.litchi-gate-owned").is_file())
-            self.assertFalse((ROOT / "cache").exists())
+            self.assertEqual(seen.read_text(), str(checkout / "target"))
+            self.assertFalse((root / "build-cache").exists())
 
     def test_shim_is_first_on_the_gate_path(self) -> None:
         text = RUNNER.read_text()
