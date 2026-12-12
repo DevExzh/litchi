@@ -1071,6 +1071,21 @@ impl Grid<'_, '_, '_> {
             repeat(n, "number-matrix-rows-spanned"),
             repeat(n, "number-matrix-columns-spanned"),
         );
+        let fallback=match formula.as_ref(){
+            Some(Expr::Call(litchi_sheet::formula::Function::Named(name),_)) if fallback==0 && name=="TIME"=>19,
+            Some(Expr::Binary(op,a,b)) if fallback==0 && matches!(op,litchi_sheet::formula::BinaryOp::Add|litchi_sheet::formula::BinaryOp::Sub)
+                && [a,b].iter().all(|v|matches!(v.as_ref(),Expr::Call(litchi_sheet::formula::Function::Named(name),_) if name=="TIME"))=>21,
+            _=>fallback
+        };
+        if matches!(self.target, FileFormat::Xls | FileFormat::Xlsb)
+            && matches!(value, Value::Bool(_))
+            && formula.is_some()
+        {
+            // The binary importers can display a recalculated logical result
+            // as zero or one rather than its localized boolean label.
+            self.rec
+                .degraded(Category::NumberFormats, loc, Reason::Approximated)?;
+        }
         let explicit = style
             .map(|s| self.formats.xf(s, fallback, self.book, loc, self.rec))
             .transpose()?;
@@ -1144,6 +1159,12 @@ impl Grid<'_, '_, '_> {
             }
         }
         let cells = u64::from(range.last_row - r + 1) * u64::from(range.last_column - c + 1);
+        if inline && matches!(value, Value::Blank) && formula.is_none() {
+            self.formats
+                .styles
+                .expansion
+                .charge(cells.saturating_mul(size_of::<Cell>() as u64), FORMAT)?;
+        }
         *self.retained = self.retained.saturating_add(cells);
         let maximum = litchi_odf_common::SemanticLimits::default().max_cached_cells();
         if *self.retained > maximum {

@@ -1266,3 +1266,12 @@ fn partial_unlocked_rows_leave_unwritten_columns_locked() {
     );
     assert_eq!(sheet.rows[&0].xf, Some(0));
 }
+
+#[test]
+fn a_general_time_formula_carries_a_clock_format_into_binary_workbooks() {
+    let (book, _) = workbook(
+        r#"<table:table table:name="S"><table:table-row><table:table-cell table:formula="of:=TIME(25;5;0)" office:value-type="float" office:value="0.0451388889"/></table:table-row></table:table>"#,
+    );
+    let xf = book.sheets[0].cells[0].xf;
+    assert_eq!(book.styles.cell_xfs[xf as usize].number_format, 19);
+}

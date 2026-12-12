@@ -653,6 +653,7 @@ fn number_format(n: Node<'_, '_>) -> (String, bool) {
                 }
                 if a("decimal-places").is_none()
                     && tag == "number"
+                    && n.has_tag_name((NUMBERNS, "number-style"))
                     && !a("grouping").is_some_and(|s| matches!(s, "true" | "1"))
                     && integer == 1
                     && out == "0"
@@ -705,7 +706,9 @@ fn number_format(n: Node<'_, '_>) -> (String, bool) {
                     out.push('%');
                     scaled = true;
                     literal(&mut out, right);
-                } else if matches!(s, "/" | "-" | ":" | " ") {
+                } else if matches!(s, "/" | "-" | ":")
+                    && matches!(n.tag_name().name(), "date-style" | "time-style")
+                {
                     out.push_str(s);
                 } else {
                     literal(&mut out, s);
@@ -753,6 +756,9 @@ fn number_format(n: Node<'_, '_>) -> (String, bool) {
     // uses four empty sections for this, including the text section.
     if out.is_empty() && !loss && n.children().any(|c| c.has_tag_name((NUMBERNS, "text"))) {
         return (";;;".into(), false);
+    }
+    if out.is_empty() && !n.has_tag_name((NUMBERNS, "boolean-style")) {
+        loss = true;
     }
     (out, loss || (percentage && !scaled))
 }
