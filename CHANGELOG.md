@@ -310,7 +310,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 - XLSX opens and reads small workbooks faster and applies sparse cell edits across rows with Excel view and layout metadata. XLSB cell edits copy less data.
 - XLSX sparse edits preserve validated cell styles. Text stays inline when appending a shared string could resolve a dangling reference. Effective shared-string edits correct stale counts using resolved cell values.
-- XLSX patch replay and undo return `PatchConflict` if the shared-string table or the reference counts and index bounds the edit relied on have changed. Undoing an append now protects cells on other sheets that reused the new item.
+- In-memory XLSX patches allow replay and undo across independent numeric and text edits or the addition of a blank sheet. They check the shared strings used by the edit and all references at or above an append position. Restoring a worksheet returns `PatchConflict` if a previously unresolved index now has a value.
 - Repeated DOCX text extraction uses bounded ZIP reads for larger in-memory documents.
 - ODT Markdown checks hyperlink, footnote and image placement together. XLSX-to-XLS conversion uses less peak memory.
 - Improved DOC Markdown extraction, PPT slide text extraction, RTF control-word parsing, XLS formula reads with repeated numeric operands and ODF manifest and worksheet parsing.
