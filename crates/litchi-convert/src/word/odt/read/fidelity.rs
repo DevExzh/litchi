@@ -118,7 +118,14 @@ pub(super) fn mapped_value(n: Raw<'_, '_>, a: Attribute<'_, '_>) -> bool {
             .is_some(),
         ((STYLENS, "text-properties"), Some(STYLENS), "text-underline-style") => matches!(
             a.value(),
-            "none" | "solid" | "dotted" | "dash" | "dot-dash" | "dot-dot-dash" | "wave"
+            "none"
+                | "solid"
+                | "dotted"
+                | "dash"
+                | "long-dash"
+                | "dot-dash"
+                | "dot-dot-dash"
+                | "wave"
         ),
         ((STYLENS, "text-properties"), Some(STYLENS), "text-line-through-style") => {
             matches!(a.value(), "none" | "solid")

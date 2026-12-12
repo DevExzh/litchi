@@ -540,3 +540,31 @@ fn physical_alignment_obeys_direct_and_inherited_writing_directions() {
         }
     }
 }
+
+#[test]
+fn related_style_properties_are_order_independent_and_loss_aware() {
+    let make = |run: &str, para: &str| {
+        odt(
+            &format!(
+                r#"<o:automatic-styles xmlns:f="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><s:style s:name="Line" s:family="paragraph"><s:text-properties {run}/><s:paragraph-properties {para}/></s:style></o:automatic-styles>"#
+            ),
+            r#"<t:p t:style-name="Line">Berry</t:p>"#,
+        )
+    };
+    for attrs in [
+        r#"s:text-underline-type="double" s:text-underline-style="wave""#,
+        r#"s:text-underline-style="wave" s:text-underline-type="double""#,
+    ] {
+        assert!(xml(&make(attrs, ""), "/word/document.xml").contains("wavyDouble"));
+    }
+    for attr in [
+        r##"f:text-shadow="#0000ff 1pt 1pt""##,
+        r#"s:text-underline-type="double" s:text-underline-style="dotted""#,
+    ] {
+        loss(&make(attr, ""), F::Docx, Category::CharacterFormatting);
+    }
+    let a = make("", r#"f:widows="2" f:orphans="1""#);
+    let b = make("", r#"f:orphans="1" f:widows="2""#);
+    assert_eq!(xml(&a, "/word/document.xml"), xml(&b, "/word/document.xml"));
+    loss(&a, F::Docx, Category::ParagraphFormatting);
+}

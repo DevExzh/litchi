@@ -467,6 +467,35 @@ impl<'a> Catalog<'a> {
     }
 
     fn run_props(&self, n: Element<'_>, p: &mut RunProps, rec: &mut Recorder<'_>) -> Result<()> {
+        let style = n.attribute((STYLENS, "text-underline-style"));
+        let kind = n.attribute((STYLENS, "text-underline-type"));
+        if style.is_some() || kind.is_some() {
+            p.underline = Some(match (style.unwrap_or("solid"), kind.unwrap_or("single")) {
+                ("none", "single" | "none") => Underline::None,
+                ("solid", "none") if style.is_none() => Underline::None,
+                ("wave", "double") => Underline::WavyDouble,
+                ("solid", "double") => Underline::Double,
+                ("solid", "single") => Underline::Single,
+                ("dotted", "single") => Underline::Dotted,
+                ("dash", "single") => Underline::Dash,
+                ("long-dash", "single") => Underline::DashLong,
+                ("dot-dash", "single") => Underline::DotDash,
+                ("dot-dot-dash", "single") => Underline::DotDotDash,
+                ("wave", "single") => Underline::Wave,
+                (_, ty) => {
+                    rec.degraded(
+                        Category::CharacterFormatting,
+                        Location::Document,
+                        Reason::NotRepresentable,
+                    )?;
+                    if ty == "double" {
+                        Underline::Double
+                    } else {
+                        Underline::Single
+                    }
+                },
+            });
+        }
         for a in n.properties() {
             let v = a.value();
             let font = || {
@@ -536,23 +565,7 @@ impl<'a> Catalog<'a> {
                     p.color = Some(None)
                 },
                 (FONS, "background-color") => p.shading = shade(v),
-                (STYLENS, "text-underline-style") => {
-                    p.underline = Some(match v {
-                        "none" => Underline::None,
-                        "dotted" => Underline::Dotted,
-                        "dash" => Underline::Dash,
-                        "dot-dash" => Underline::DotDash,
-                        "dot-dot-dash" => Underline::DotDotDash,
-                        "wave" => Underline::Wave,
-                        _ if n.attribute((STYLENS, "text-underline-type")) == Some("double") => {
-                            Underline::Double
-                        },
-                        _ => Underline::Single,
-                    })
-                },
-                (STYLENS, "text-underline-type") if v == "double" => {
-                    p.underline = Some(Underline::Double)
-                },
+                (STYLENS, "text-underline-style" | "text-underline-type") => {},
                 (STYLENS, "text-underline-color") => p.underline_color = rgb(v),
                 (STYLENS, "text-line-through-style") => p.strike = Some(v != "none"),
                 (STYLENS, "text-line-through-type") => p.double_strike = Some(v == "double"),
@@ -567,7 +580,16 @@ impl<'a> Catalog<'a> {
                 },
                 (TEXTNS, "display") => p.hidden = Some(v == "none"),
                 (STYLENS, "text-outline") => p.outline = Some(v == "true"),
-                (FONS, "text-shadow") => p.shadow = Some(v != "none"),
+                (FONS, "text-shadow") => {
+                    p.shadow = Some(v != "none");
+                    if v != "none" {
+                        rec.degraded(
+                            Category::CharacterFormatting,
+                            Location::Document,
+                            Reason::NotRepresentable,
+                        )?;
+                    }
+                },
                 (STYLENS, "text-position") => {
                     p.vertical = Some(match v.split_whitespace().next() {
                         Some("super") => VerticalAlign::Superscript,
@@ -644,6 +666,19 @@ fn paragraph_props(
     budget: &mut Budget,
     mut default_tab: Option<&mut Option<u16>>,
 ) -> Result<()> {
+    // Word has a single on/off switch for both margins of a page.
+    let widows = n.attribute((FONS, "widows"));
+    let orphans = n.attribute((FONS, "orphans"));
+    if let Some(lines) = widows.or(orphans) {
+        if widows.zip(orphans).is_some_and(|(w, o)| w != o) || !matches!(lines, "1" | "2") {
+            rec.degraded(
+                Category::ParagraphFormatting,
+                Location::Document,
+                Reason::NotRepresentable,
+            )?;
+        }
+        p.widow_control = Some(!matches!(lines, "0" | "1"));
+    }
     for a in n.properties() {
         let v = a.value();
         let unsigned = || twips(v)?.try_into().ok();
@@ -724,7 +759,7 @@ fn paragraph_props(
             (FONS, "break-before") if matches!(v, "page" | "auto") => {
                 p.page_break_before = Some(v == "page")
             },
-            (FONS, "orphans" | "widows") => p.widow_control = Some(v != "0" && v != "1"),
+            (FONS, "orphans" | "widows") => {},
             (FONS, "background-color") => p.shading = shade(v),
             (STYLENS, "writing-mode") => p.bidi = Some(v == "rl-tb"),
             (TEXTNS, "number-lines") => p.suppress_line_numbers = Some(v == "false"),
