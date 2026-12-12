@@ -894,7 +894,7 @@ pub(crate) fn read_ir(
         #[cfg(feature = "odt")]
         FileFormat::Odt => odt::read::read(input, recorder),
         #[cfg(feature = "rtf")]
-        FileFormat::Rtf => rtf::read::read(input, recorder),
+        FileFormat::Rtf => rtf::read::read(input, target, recorder),
         _ => Err(Error::not_implemented(source, target)),
     }
 }

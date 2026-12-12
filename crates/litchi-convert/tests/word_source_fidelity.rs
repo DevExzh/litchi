@@ -959,3 +959,30 @@ fn paragraph_marks_and_break_only_changes_are_not_claimed_as_plain_text() {
         loss(input.as_bytes(), F::Docx, Category::TrackedChanges);
     }
 }
+
+#[test]
+fn adjacent_and_terminal_manual_pages_have_distinct_paragraphs() {
+    for (body, count) in [
+        (r"A\par\page\page B", 3),
+        (r"A\page", 2),
+        (r"A\par\page", 2),
+        (r"A\page\page B", 3),
+    ] {
+        let s = format!(r"{{\rtf1\ansi {body}}}");
+        let result = xml(s.as_bytes(), "/word/document.xml");
+        let tree = roxmltree::Document::parse(&result).unwrap();
+        let paragraphs = tree
+            .descendants()
+            .filter(|p| p.tag_name().name() == "p")
+            .collect::<Vec<_>>();
+        assert_eq!(paragraphs.len(), count, "{body} {result}");
+        assert!(
+            paragraphs.iter().take(count - 1).all(|p| p
+                .descendants()
+                .filter(|n| n.tag_name().name() == "br")
+                .count()
+                == 1),
+            "{body} {result}"
+        );
+    }
+}

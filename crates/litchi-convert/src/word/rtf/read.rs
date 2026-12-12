@@ -13,9 +13,13 @@ use litchi_core::Metadata;
 use litchi_rtf::raw as r;
 use std::collections::{HashMap, VecDeque};
 
-pub(in crate::word) fn read(bytes: &[u8], rec: &mut Recorder<'_>) -> Result<Composition> {
+pub(in crate::word) fn read(
+    bytes: &[u8],
+    target: litchi_core::FileFormat,
+    rec: &mut Recorder<'_>,
+) -> Result<Composition> {
     let source = super::coverage::open(bytes, rec)?;
-    let doc = lower(&source, rec)?;
+    let doc = lower(&source, rec, target == litchi_core::FileFormat::Docx)?;
     bridge::count(&doc.0, rec);
     Ok(doc)
 }
@@ -175,7 +179,69 @@ fn unsupported(rec: &mut Recorder<'_>, category: Category) -> Result<()> {
     rec.degraded(category, Location::Document, Reason::NotYetSupported)
 }
 
-pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Result<Composition> {
+/// Consecutive page breaks in one Word run sequence can collapse into a
+/// single page. Terminate the paragraph at the break and retain an empty
+/// paragraph for a final page. A leading break already has a boundary.
+fn page_paragraphs(
+    body: &mut Vec<Block>,
+    mut para: Paragraph,
+    section_start: usize,
+    budget: &mut Budget,
+) -> Result<()> {
+    let page = |i: &Inline| matches!(i,Inline::Break{kind:BreakKind::Page,props} if props.revision.is_none());
+    if !para.inlines.last().is_some_and(page)
+        && !para.inlines.windows(2).any(|pair| pair.iter().all(page))
+    {
+        budget.reserve(body, 1)?;
+        body.push(Block::Paragraph(para));
+        return Ok(());
+    }
+    let mut depth = 0usize;
+    let items = std::mem::take(&mut para.inlines);
+    for (index, item) in items.into_iter().enumerate() {
+        match &item {
+            Inline::FieldBegin(_) => depth += 1,
+            Inline::FieldEnd(_) => depth = depth.saturating_sub(1),
+            _ => {},
+        }
+        let split = depth == 0 && page(&item);
+        if split
+            && index == 0
+            && body.len() > section_start
+            && let Some(Block::Paragraph(previous)) = body.last_mut()
+            && previous.mark.revision.is_none()
+            && !previous.inlines.last().is_some_and(page)
+        {
+            budget.reserve(&mut previous.inlines, 1)?;
+            previous.inlines.push(item);
+            continue;
+        }
+        budget.reserve(&mut para.inlines, 1)?;
+        para.inlines.push(item);
+        if split {
+            budget.reserve(body, 1)?;
+            budget.charge(retained::para_heap(&para.props))?;
+            let mut continued = Paragraph {
+                props: para.props.clone(),
+                mark: std::mem::take(&mut para.mark),
+                ..Default::default()
+            };
+            continued.props.numbering = None;
+            continued.props.page_break_before = None;
+            body.push(Block::Paragraph(para));
+            para = continued;
+        }
+    }
+    budget.reserve(body, 1)?;
+    body.push(Block::Paragraph(para));
+    Ok(())
+}
+
+pub(super) fn lower(
+    source: &litchi_rtf::Package,
+    rec: &mut Recorder<'_>,
+    paginate: bool,
+) -> Result<Composition> {
     let raw = source.raw();
     let budget = &mut Budget::new(crate::FileFormat::Rtf);
     let estimate = raw
@@ -848,8 +914,17 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
         }
         if !separated || !paragraph.inlines.is_empty() {
             crate::word::revision::finish(&mut paragraph, revision.as_ref(), budget, rec)?;
-            budget.reserve(&mut doc.body, 1)?;
-            doc.body.push(Block::Paragraph(paragraph));
+            if paginate {
+                page_paragraphs(
+                    &mut doc.body,
+                    paragraph,
+                    sections.last().map_or(0, |v| v.0),
+                    budget,
+                )?;
+            } else {
+                budget.reserve(&mut doc.body, 1)?;
+                doc.body.push(Block::Paragraph(paragraph));
+            }
         }
         position = position.saturating_add(1);
     }
@@ -881,8 +956,17 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
     }
     if !tail.inlines.is_empty() {
         crate::word::revision::finish(&mut tail, revision.as_ref(), budget, rec)?;
-        budget.reserve(&mut doc.body, 1)?;
-        doc.body.push(Block::Paragraph(tail));
+        if paginate {
+            page_paragraphs(
+                &mut doc.body,
+                tail,
+                sections.last().map_or(0, |v| v.0),
+                budget,
+            )?;
+        } else {
+            budget.reserve(&mut doc.body, 1)?;
+            doc.body.push(Block::Paragraph(tail));
+        }
     }
     budget.reserve(&mut sections, 1)?;
     sections.push((doc.body.len(), current_section));
