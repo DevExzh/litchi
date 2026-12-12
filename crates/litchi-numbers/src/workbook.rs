@@ -647,6 +647,7 @@ impl Workbook {
     where
         F: FnMut(&str) -> bool,
     {
+        let mut scratch = String::new();
         for sheet in self.state.sheets.iter() {
             if !sheet.name().is_empty() {
                 if !visit(sheet.name()) {
@@ -660,12 +661,16 @@ impl Workbook {
                     }
                 }
                 for cell in table.iter_cells() {
-                    if cell.value().is_empty() || value_text_len(cell.value()) == 0 {
-                        continue;
-                    }
-                    let mut line = String::new();
-                    append_value_text(cell.value(), &mut line);
-                    if !visit(&line) {
+                    let line = match cell.value() {
+                        Value::Empty => continue,
+                        Value::Text(text) | Value::Formula(text) => text.as_str(),
+                        value => {
+                            scratch.clear();
+                            append_value_text(value, &mut scratch);
+                            scratch.as_str()
+                        },
+                    };
+                    if !line.is_empty() && !visit(line) {
                         return;
                     }
                 }
@@ -767,6 +772,11 @@ fn value_text_len(value: &Value) -> usize {
         Value::Empty => 0,
         Value::Text(value) | Value::Formula(value) => value.len(),
         Value::Number(value) | Value::Date(value) | Value::Duration(value) => {
+            if let Some(integer) = exact_integer(value.get()) {
+                return integer.unsigned_abs().checked_ilog10().unwrap_or(0) as usize
+                    + 1
+                    + usize::from(integer < 0);
+            }
             let mut counter = CountingWriter::default();
             let _ = write!(&mut counter, "{}", value.get());
             counter.bytes
@@ -790,32 +800,42 @@ impl fmt::Write for CountingWriter {
 }
 
 fn append_plain_text(sheets: &[Sheet], output: &mut String) {
-    let mut has_line = false;
-    let mut append = |line: &str| {
-        if has_line {
+    fn start_line(output: &mut String) {
+        if !output.is_empty() {
             output.push('\n');
         }
-        output.push_str(line);
-        has_line = true;
-    };
+    }
     for sheet in sheets {
         if !sheet.name().is_empty() {
-            append(sheet.name());
+            start_line(output);
+            output.push_str(sheet.name());
         }
         for table in sheet.tables() {
             if !table.name().is_empty() {
-                append(table.name());
+                start_line(output);
+                output.push_str(table.name());
             }
             for cell in table.iter_cells() {
-                if cell.value().is_empty() || value_text_len(cell.value()) == 0 {
-                    continue;
+                match cell.value() {
+                    Value::Empty => continue,
+                    Value::Text(text) | Value::Formula(text) if text.is_empty() => continue,
+                    value => {
+                        start_line(output);
+                        append_value_text(value, output);
+                    },
                 }
-                let mut line = String::new();
-                append_value_text(cell.value(), &mut line);
-                append(&line);
             }
         }
     }
+}
+
+// Within this range every integer is exactly representable and its
+// shortest decimal spelling is the integer spelling. Keep signed zero
+// and larger values on the float formatter.
+fn exact_integer(value: f64) -> Option<i64> {
+    let integer = value as i64;
+    (value.abs() < 9_007_199_254_740_992.0 && (integer as f64).to_bits() == value.to_bits())
+        .then_some(integer)
 }
 
 fn append_value_text(value: &Value, output: &mut String) {
@@ -823,7 +843,11 @@ fn append_value_text(value: &Value, output: &mut String) {
         Value::Empty => {},
         Value::Text(value) | Value::Formula(value) => output.push_str(value),
         Value::Number(value) | Value::Date(value) | Value::Duration(value) => {
-            let _ = write!(output, "{}", value.get());
+            if let Some(integer) = exact_integer(value.get()) {
+                let _ = write!(output, "{integer}");
+            } else {
+                let _ = write!(output, "{}", value.get());
+            }
         },
         Value::Boolean(value) => output.push_str(if *value { "true" } else { "false" }),
         Value::Error(value) => {
@@ -1157,6 +1181,27 @@ mod tests {
     use super::*;
 
     fn assert_send_sync<T: Send + Sync>() {}
+
+    #[test]
+    fn numeric_text_and_byte_count_match_float_display() {
+        for number in [
+            0.0,
+            -0.0,
+            42.0,
+            -30.0,
+            -0.25,
+            9_007_199_254_740_991.0,
+            9_007_199_254_740_992.0,
+            f64::MAX,
+            f64::MIN_POSITIVE,
+        ] {
+            let value = Value::number(number).unwrap();
+            let mut text = String::new();
+            append_value_text(&value, &mut text);
+            assert_eq!(text, number.to_string());
+            assert_eq!(text.len(), value_text_len(&value));
+        }
+    }
 
     #[test]
     fn empty_workbook_is_a_valid_bounded_snapshot() {

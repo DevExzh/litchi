@@ -373,7 +373,7 @@ pub(crate) static WRITES: super::Writes = super::Writes {
 
 /// The native anchors a paragraph's text can hold: an inline object marker
 /// and a footnote anchor.
-const fn is_anchor(character: char) -> bool {
+pub(crate) const fn is_anchor(character: char) -> bool {
     matches!(character, '\u{fffc}' | '\u{000e}')
 }
 
