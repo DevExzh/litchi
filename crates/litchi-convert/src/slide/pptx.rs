@@ -42,6 +42,7 @@ pub(super) fn write(
 ) -> Result<litchi_pptx::Package> {
     let authoring::SourceDeck {
         mut deck,
+        #[cfg(feature = "odp")]
         slide_names,
         document_summary,
         thumbnail,
@@ -102,16 +103,37 @@ pub(super) fn write(
     if let Some(thumbnail) = thumbnail {
         thumbnail.add_to(&mut opc)?;
     }
-    let err = |e| Error::write(FileFormat::Pptx, e);
-    let package = litchi_pptx::Package::from_opc_package(opc).map_err(err)?;
-    if slide_names.is_empty() {
-        return Ok(package);
+    #[cfg(feature = "odp")]
+    for (index, name) in slide_names {
+        name_slide(&mut opc, index, &name)?;
     }
-    let mut edit = package.edit().map_err(err)?;
-    for (i, name) in slide_names {
-        edit.set_slide_name(i, name).map_err(err)?;
+    litchi_pptx::Package::from_opc_package(opc)
+        .map_err(|error| Error::write(FileFormat::Pptx, error))
+}
+
+/// The authoring writer numbers its slide parts in deck order and always
+/// emits an empty cSld start tag. Add the name to this generated markup
+/// before opening the package, avoiding a second parse of every slide.
+#[cfg(feature = "odp")]
+fn name_slide(opc: &mut litchi_opc::OpcPackage, index: usize, name: &str) -> Result<()> {
+    fn invalid(e: impl std::fmt::Display) -> Error {
+        Error::write(FileFormat::Pptx, litchi_pptx::Error::Invalid(e.to_string()))
     }
-    Ok(edit.commit().map_err(err)?.into_package())
+    let uri =
+        litchi_opc::PackURI::new(format!("/ppt/slides/slide{}.xml", index + 1)).map_err(invalid)?;
+    let part = opc.get_part_mut(&uri).map_err(invalid)?;
+    let (prefix, rest) = std::str::from_utf8(part.blob())
+        .map_err(invalid)?
+        .split_once("<p:cSld>")
+        .ok_or_else(|| invalid("generated slide has no common slide data"))?;
+    let mut xml = String::with_capacity(part.blob().len() + name.len() + 8);
+    xml.push_str(prefix);
+    xml.push_str(r#"<p:cSld name=""#);
+    crate::shared::odf::xml::push_attribute(&mut xml, name);
+    xml.push_str(r#"">"#);
+    xml.push_str(rest);
+    part.set_blob(xml.into_bytes());
+    Ok(())
 }
 
 /// A connector has no text body in PresentationML.

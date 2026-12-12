@@ -1010,3 +1010,31 @@ fn group_dimensions_line_type_and_notes_stacking_remain_unmapped() {
         assert!(report.findings().iter().any(|f|matches!(&f.reason,crate::Reason::UnmappedOdf{attribute:Some(a),..} if a.ends_with(attr))),"{report:?}");
     }
 }
+
+#[test]
+fn slide_names_keep_xml_characters_and_significant_whitespace() {
+    use crate::shared::odf::package::{self, Kind};
+    let input = package::sample(
+        Kind::Presentation,
+        "",
+        r#"<draw:page draw:name="A &amp; B &lt;&quot;Q&quot;&gt;&#9;C&#10;D"/>"#,
+    );
+    let converted = convert(
+        &input,
+        FileFormat::Pptx,
+        &Options::new().on_loss(crate::OnLoss::Fail),
+    )
+    .unwrap();
+    let package =
+        litchi_opc::OpcPackage::from_bytes(&converted.output, Default::default()).unwrap();
+    let slide = package
+        .get_part(&litchi_opc::PackURI::new("/ppt/slides/slide1.xml").unwrap())
+        .unwrap();
+    let xml = roxmltree::Document::parse(std::str::from_utf8(slide.blob()).unwrap()).unwrap();
+    let data = xml
+        .root_element()
+        .children()
+        .find(|n| n.tag_name().name() == "cSld")
+        .unwrap();
+    assert_eq!(data.attribute("name"), Some("A & B <\"Q\">\tC\nD"));
+}
