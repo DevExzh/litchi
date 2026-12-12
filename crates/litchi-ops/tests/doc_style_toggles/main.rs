@@ -5,6 +5,7 @@ use litchi_ops::{File, Key, open_bytes, props};
 use std::path::PathBuf;
 
 mod agreement;
+mod segmentation;
 
 const RUN: &str = "/body/p[1]/r[1]";
 const KEYS: [&str; 4] = ["bold", "italic", "hidden", "dstrike"];

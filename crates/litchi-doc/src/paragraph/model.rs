@@ -2,7 +2,7 @@
 use crate::cp_range::CpRange;
 use crate::package::Result;
 use crate::parts::chp::{
-    CharacterProperties, CharacterSource, FormatChecks, UnderlineStyle, VerticalPosition,
+    CharacterProperties, FormatChecks, RunSources, UnderlineStyle, VerticalPosition,
 };
 use crate::parts::numbering::{ListLabel, ListLabelError};
 use crate::parts::revisions::RevisionAuthorTable;
@@ -418,7 +418,7 @@ pub struct Run {
     text: String,
     /// Character formatting properties
     properties: Arc<CharacterProperties>,
-    pub(crate) source: CharacterSource,
+    pub(crate) source: RunSources,
     /// The LaTeX of the embedded MTEF equation this run shows.
     mtef_equation_latex: Option<Arc<str>>,
     /// Embedded image (metadata only, data loaded lazily via `Document::image_data`)
@@ -441,7 +441,7 @@ impl Run {
         Self {
             text,
             properties: properties.into(),
-            source: CharacterSource::default(),
+            source: RunSources::default(),
             mtef_equation_latex: None,
             image: None,
             insertion_revision: None,
@@ -461,7 +461,7 @@ impl Run {
         Self {
             text,
             properties: properties.into(),
-            source: CharacterSource::default(),
+            source: RunSources::default(),
             mtef_equation_latex: Some(latex),
             image: None,
             insertion_revision: None,
@@ -481,7 +481,7 @@ impl Run {
         Self {
             text,
             properties: properties.into(),
-            source: CharacterSource::default(),
+            source: RunSources::default(),
             mtef_equation_latex: None,
             image: Some(image),
             insertion_revision: None,
@@ -645,14 +645,17 @@ impl Run {
     /// simple on/off value in a reversible formatting change.
     #[must_use]
     pub fn relative_toggles(&self) -> FormatChecks {
-        self.source.relative
+        self.source
+            .spans()
+            .iter()
+            .fold(FormatChecks::empty(), |flags, span| flags | span.relative)
     }
 
     /// Whether a legacy relative size leaves the displayed font size
     /// uncertain. In that case `font_size` retains the last known size.
     #[must_use]
     pub fn has_unresolved_font_size(&self) -> bool {
-        self.source.unresolved_size
+        self.source.spans().iter().any(|span| span.unresolved_size)
     }
 
     /// Whether the stored order must be checked for this run's size.
@@ -665,13 +668,20 @@ impl Run {
     /// when the public style is an approximation of a richer Word pattern.
     #[must_use]
     pub fn has_underline_style(&self, style: UnderlineStyle) -> bool {
-        self.source.unmodeled_underline.is_none() && self.properties.underline == style
+        self.source
+            .spans()
+            .iter()
+            .all(|span| span.unmodeled_underline.is_none())
+            && self.properties.underline == style
     }
 
     /// Whether the effective complex-script language uses the obsolete 0x4A5F spelling.
     #[must_use]
     pub fn has_legacy_complex_script_language(&self) -> bool {
-        self.source.legacy_complex_script_language
+        self.source
+            .spans()
+            .iter()
+            .any(|span| span.legacy_complex_script_language)
     }
 
     /// Insertion revision metadata for this run.

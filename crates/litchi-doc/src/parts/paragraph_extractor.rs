@@ -15,7 +15,7 @@
 
 use super::super::package::Result;
 use super::chp::{
-    CharacterLayer, CharacterProperties, CharacterSource, FormatChecks, OfficeToggles,
+    CharacterLayer, CharacterProperties, CharacterSource, FormatChecks, OfficeToggles, RunSources,
 };
 use super::chp_bin_table::{CharacterFormat, ChpBinTable, ResolvedCharacterFormat};
 use super::pap::ParagraphProperties;
@@ -78,7 +78,10 @@ pub(crate) struct SharedParagraph {
 pub(crate) struct SharedRun {
     pub(crate) text: String,
     pub(crate) properties: Arc<CharacterProperties>,
-    pub(crate) source: CharacterSource,
+    pub(crate) source: RunSources,
+    // The public run address follows the original reset semantics. The
+    // editor still needs the paragraph baseline and revision metadata.
+    boundary: Option<Box<CharacterProperties>>,
     pub(crate) range: CpRange,
 }
 
@@ -810,8 +813,9 @@ impl<'a> ParagraphExtractor<'a> {
                     &mut runs,
                     SharedRun {
                         text: run_text,
+                        boundary: run.plain_boundary(&format.properties)?,
                         properties: format.properties,
-                        source: format.source,
+                        source: RunSources::One(format.source),
                         range: CpRange {
                             start: actual_start,
                             end: actual_end,
@@ -839,7 +843,8 @@ impl<'a> ParagraphExtractor<'a> {
                 runs.push(SharedRun {
                     text: para_text,
                     properties: Arc::new(properties),
-                    source,
+                    source: RunSources::One(source),
+                    boundary: None,
                     range,
                 });
             }
@@ -852,10 +857,12 @@ impl<'a> ParagraphExtractor<'a> {
     /// revision and object metadata.
     fn push_run(runs: &mut Vec<SharedRun>, run: SharedRun) {
         if let Some(previous) = runs.last_mut()
-            && let Some(source) = previous.source.merge(run.source)
-            && previous.properties == run.properties
+            && previous.boundary.as_deref().unwrap_or(&previous.properties)
+                == run.boundary.as_deref().unwrap_or(&run.properties)
         {
-            previous.source = source;
+            for &span in run.source.spans() {
+                previous.source.append(span);
+            }
             previous.text.push_str(&run.text);
             previous.range = previous.range.cover(run.range);
         } else {
@@ -865,6 +872,31 @@ impl<'a> ParagraphExtractor<'a> {
 }
 
 impl CharacterFormat {
+    /// A plain reset historically started a fresh CHP for run grouping,
+    /// retaining only the special-character bit. Its resolved paragraph
+    /// defaults and retained revision IDs must not erase an existing address.
+    fn plain_boundary(
+        &self,
+        resolved: &CharacterProperties,
+    ) -> Result<Option<Box<CharacterProperties>>> {
+        use crate::sprm_operations::SPRM_C_PLAIN;
+        if !self.direct_grpprl.contains(&(SPRM_C_PLAIN as u8)) {
+            return Ok(None);
+        }
+        let mut suffix = None;
+        for sprm in Grpprl::parse(&self.direct_grpprl)?.iter() {
+            match sprm.opcode {
+                SPRM_C_PLAIN => suffix = Some(sprm.offset + sprm.size),
+                SPRM_C_ISTD => suffix = None,
+                _ => {},
+            }
+        }
+        let Some(start) = suffix else { return Ok(None) };
+        let mut boundary = CharacterProperties::from_sprm(&self.direct_grpprl[start..])?;
+        boundary.is_spec = resolved.is_spec;
+        Ok(Some(Box::new(boundary)))
+    }
+
     fn cascaded(
         &self,
         stylesheet: Option<&StyleSheet>,
@@ -1146,7 +1178,8 @@ mod tests {
         let run = |text: &str, properties: &CharacterProperties, start: u32| SharedRun {
             text: text.to_string(),
             properties: Arc::new(properties.clone()),
-            source: CharacterSource::default(),
+            source: RunSources::default(),
+            boundary: None,
             range: CpRange::new(start, start + text.len() as u32).unwrap(),
         };
         let consolidate = |source: Vec<SharedRun>| {

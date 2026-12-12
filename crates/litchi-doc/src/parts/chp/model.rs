@@ -61,11 +61,47 @@ impl CharacterSource {
     pub(crate) fn checks(self) -> FormatChecks {
         self.ordered | self.disputed
     }
+}
 
-    pub(crate) fn merge(self, other: Self) -> Option<Self> {
-        let disputed = self.disputed | other.disputed;
-        let combined = Self { disputed, ..self };
-        (combined == Self { disputed, ..other }).then_some(combined)
+/// Formatting provenance for the physical spans in one addressable run.
+/// Most runs occupy one span. Identical neighboring sources share one entry
+/// since all edit predicates on them have the same answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum RunSources {
+    One(CharacterSource),
+    Several(std::sync::Arc<Vec<CharacterSource>>),
+}
+
+impl Default for RunSources {
+    fn default() -> Self {
+        Self::One(CharacterSource::default())
+    }
+}
+
+impl RunSources {
+    pub(crate) fn spans(&self) -> &[CharacterSource] {
+        match self {
+            Self::One(source) => std::slice::from_ref(source),
+            Self::Several(sources) => sources,
+        }
+    }
+
+    pub(crate) fn append(&mut self, next: CharacterSource) {
+        match self {
+            Self::One(first) if *first != next => {
+                *self = Self::Several(std::sync::Arc::new(vec![*first, next]));
+            },
+            Self::Several(sources) if sources.last() != Some(&next) => {
+                std::sync::Arc::make_mut(sources).push(next);
+            },
+            _ => {},
+        }
+    }
+
+    pub(crate) fn checks(&self) -> FormatChecks {
+        self.spans()
+            .iter()
+            .fold(FormatChecks::empty(), |checks, span| checks | span.checks())
     }
 }
 
