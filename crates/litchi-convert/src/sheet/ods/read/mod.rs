@@ -495,7 +495,7 @@ pub(in crate::sheet) fn read_for_target(
     crate::shared::odf::read::auxiliary(&pkg, FORMAT, target, rec, &mut rendering, |d, r| {
         views::read(d, &mut book, target, r)
     })?;
-    links::resolve(&mut book, cell_destinations, rec)?;
+    links::resolve(&mut book, cell_destinations, target, rec)?;
     rendering.finish(rec)?;
     Ok(book)
 }

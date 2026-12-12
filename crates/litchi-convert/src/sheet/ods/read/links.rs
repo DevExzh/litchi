@@ -7,9 +7,10 @@ use std::collections::{HashMap, HashSet};
 pub(super) fn resolve(
     book: &mut Workbook,
     cell_destinations: bool,
+    target: FileFormat,
     rec: &mut Recorder<'_>,
 ) -> Result<()> {
-    let renames = sheet_names(book, rec)?;
+    let renames = sheet_names(book, target, rec)?;
     let bind_cells = cell_destinations || !renames.is_empty();
     if !bind_cells
         && book.names.is_empty()
@@ -107,7 +108,11 @@ fn location(fragment: &str, tabs: &HashMap<String, String>) -> Option<String> {
 
 /// Reserve all valid names first, including names of later worksheets. The
 /// source is case-sensitive, so resolve references by exact source spelling.
-fn sheet_names(book: &mut Workbook, rec: &mut Recorder<'_>) -> Result<HashMap<String, String>> {
+fn sheet_names(
+    book: &mut Workbook,
+    target: FileFormat,
+    rec: &mut Recorder<'_>,
+) -> Result<HashMap<String, String>> {
     use litchi_xlsx::sheet::Name;
     let mut used = HashSet::new();
     let mut invalid = Vec::new();
@@ -115,7 +120,15 @@ fn sheet_names(book: &mut Workbook, rec: &mut Recorder<'_>) -> Result<HashMap<St
         // XML normalizes literal tab and line endings in attributes, but
         // formulas and names in text nodes would retain them. Reserve only
         // spellings that survive serialization on all Excel routes.
-        if s.name.chars().any(char::is_control)
+        // The native workbook catalogue reads the XML spelling of a
+        // tab name, while Excel decodes Xstring escapes. Give ambiguous
+        // names a single identity for both readers and their formulas.
+        let escaped = target == FileFormat::Xlsx
+            && s.name.as_bytes().windows(7).any(|v| {
+                v.starts_with(b"_x") && v[6] == b'_' && v[2..6].iter().all(u8::is_ascii_hexdigit)
+            });
+        if escaped
+            || s.name.chars().any(char::is_control)
             || s.name.encode_utf16().count() > 31
             || !Name::new(&s.name).is_ok_and(|name| used.insert(name))
         {

@@ -490,7 +490,7 @@ fn workbook_xml(
         let _ = write!(
             xml,
             "<sheet name=\"{}\" sheetId=\"{}\"{state} r:id=\"rId{}\"/>",
-            opc::xstring(&sheet.name),
+            escape(&sheet.name),
             index + 1,
             index + 1
         );
