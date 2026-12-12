@@ -225,6 +225,41 @@ class GateRunnerTests(unittest.TestCase):
             self.assertEqual(result.returncode, 127)
             self.assertIn("real cargo not found", result.stderr)
 
+    def test_custom_target_dir_gets_a_gate_owned_target(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            bin_dir = root / "cargo-home/bin"
+            bin_dir.mkdir(parents=True)
+            for tool in ("cargo", "rustc"):
+                fake = bin_dir / tool
+                fake.write_text("#!/bin/sh\nexit 0\n")
+                fake.chmod(0o755)
+            cases = [
+                (f"{root}/build-cache", root / "build-cache/target"),
+                (f"{root}/slash-cache/", root / "slash-cache/target"),
+                (f"{root}/kept/target", root / "kept/target"),
+            ]
+            for index, (given, expected) in enumerate(cases):
+                out = root / f"out-{index}"
+                env = {
+                    "PATH": "/usr/bin:/bin",
+                    "HOME": str(root),
+                    "CARGO_HOME": str(root / "cargo-home"),
+                    "LITCHI_REAL_CARGO": str(bin_dir / "cargo"),
+                    "LITCHI_GATE_NO_SCOPE": "1",
+                    "CARGO_TARGET_DIR": given,
+                    "GATE_OUT": str(out),
+                    "GATE_TMPDIR": str(root / f"tmp-{index}"),
+                }
+                subprocess.run(
+                    ["/bin/bash", str(RUNNER), "custom-target", "ppt-alone"],
+                    cwd="/", env=env, capture_output=True, text=True,
+                )
+                summary = (out / "summary.txt").read_text()
+                self.assertIn("ppt-alone=0", summary, given)
+                self.assertTrue(expected.is_dir(), given)
+                self.assertFalse((expected / "target").exists(), given)
+
     def test_shim_is_first_on_the_gate_path(self) -> None:
         text = RUNNER.read_text()
         self.assertIn('export PATH="$GATE_DIR/tools/gate/bin:$CARGO_HOME/bin:', text)
