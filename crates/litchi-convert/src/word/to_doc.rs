@@ -39,6 +39,21 @@ use crate::word::model::{
     VerticalAlign, VerticalFrom, VerticalMerge, Wrap,
 };
 
+fn header_paragraphs(blocks: &[HeaderFooterBlock]) -> u64 {
+    blocks
+        .iter()
+        .map(|b| match b {
+            HeaderFooterBlock::Paragraph(_) => 1,
+            HeaderFooterBlock::Table(t) => t
+                .rows
+                .iter()
+                .flat_map(|r| &r.cells)
+                .map(|c| header_paragraphs(&c.blocks))
+                .sum(),
+        })
+        .sum()
+}
+
 fn write_error(error: litchi_doc::writer::WriteError) -> Error {
     Error::write(
         FileFormat::Doc,
@@ -527,9 +542,7 @@ impl Writer<'_, '_, '_> {
                         .iter()
                         .map(|part| match part {
                             LevelText::Literal(text) => text.clone(),
-                            LevelText::Level(level) => char::from_u32(u32::from(*level))
-                                .unwrap_or('\0')
-                                .to_string(),
+                            LevelText::Level(level) => format!("%{}", u16::from(*level) + 1),
                         })
                         .collect();
                     doc.indent_left = level.paragraph.indent_left.unwrap_or(0);
@@ -700,6 +713,18 @@ impl Writer<'_, '_, '_> {
                 Reason::NotRepresentable,
             )?;
         }
+        if props.bidi == Some(true)
+            && [props.indent_left, props.indent_right]
+                .into_iter()
+                .flatten()
+                .any(|v| v != 0)
+        {
+            self.loss_once(
+                Category::ParagraphFormatting,
+                location,
+                Reason::Approximated,
+            )?;
+        }
         let formatting = self.paragraph_formatting(&props, &paragraph.props);
         if props.tabs.len() > MAX_TABS {
             self.loss_once(
@@ -749,7 +774,14 @@ impl Writer<'_, '_, '_> {
                             )?;
                             "\u{c}"
                         },
-                        BreakKind::Column => "\u{e}",
+                        BreakKind::Column => {
+                            self.loss_once(
+                                Category::ParagraphFormatting,
+                                location,
+                                Reason::Approximated,
+                            )?;
+                            "\u{e}"
+                        },
                     }
                     .to_owned(),
                     props,
@@ -1297,7 +1329,8 @@ impl Writer<'_, '_, '_> {
                     ..Default::default()
                 });
             }
-            if formatting.encoded_len().unwrap_or(usize::MAX) > MAX_ROW_PROPERTY_BYTES {
+            let row_bytes = formatting.encoded_len().unwrap_or(usize::MAX);
+            if row_bytes > MAX_ROW_PROPERTY_BYTES {
                 for cell in &mut formatting.cells {
                     cell.borders = CellBorders::default();
                 }
@@ -1306,7 +1339,7 @@ impl Writer<'_, '_, '_> {
                     location,
                     Reason::ExceedsTargetLimit {
                         limit: crate::report::TargetLimit::RecordSize,
-                        value: columns as u64,
+                        value: row_bytes as u64,
                         maximum: MAX_ROW_PROPERTY_BYTES as u64,
                     },
                 )?;
@@ -1814,7 +1847,8 @@ impl Writer<'_, '_, '_> {
                     ))],
                 });
             }
-            if formatting.encoded_len().unwrap_or(usize::MAX) > MAX_ROW_PROPERTY_BYTES {
+            let row_bytes = formatting.encoded_len().unwrap_or(usize::MAX);
+            if row_bytes > MAX_ROW_PROPERTY_BYTES {
                 for cell in &mut formatting.cells {
                     cell.borders = CellBorders::default();
                 }
@@ -1823,7 +1857,7 @@ impl Writer<'_, '_, '_> {
                     location,
                     Reason::ExceedsTargetLimit {
                         limit: crate::report::TargetLimit::RecordSize,
-                        value: columns as u64,
+                        value: row_bytes as u64,
                         maximum: MAX_ROW_PROPERTY_BYTES as u64,
                     },
                 )?;
@@ -1878,6 +1912,15 @@ impl Writer<'_, '_, '_> {
                         )?;
                     }
                     let blocks = self.header_blocks(blocks, story_for(header), location)?;
+                    let count = header_paragraphs(&blocks);
+                    if count > u16::MAX as u64 {
+                        return Err(Error::Budget(litchi_core::ResourceLimit {
+                            resource: litchi_core::Resource::Objects,
+                            scope: std::sync::Arc::from("DOC header/footer paragraphs"),
+                            observed: count,
+                            limit: u64::from(u16::MAX),
+                        }));
+                    }
                     let kind = match (header, kind) {
                         (true, 0) => litchi_doc::writer::SectionHeaderFooterKind::OddHeader,
                         (true, 1) => litchi_doc::writer::SectionHeaderFooterKind::FirstHeader,

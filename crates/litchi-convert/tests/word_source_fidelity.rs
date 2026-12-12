@@ -1224,3 +1224,38 @@ fn inherited_tab_leaders_and_dense_notes_report_layout_approximations() {
     let notes = format!(r"{{\rtf1\ansi {}}}", r"X{\footnote Citation}".repeat(40));
     loss(notes.as_bytes(), F::Docx, Category::FootnotesEndnotes);
 }
+
+#[test]
+fn binary_column_break_and_bidi_indent_layout_are_audited() {
+    for input in [
+        br"{\rtf1\ansi\sectd\cols2 Left\column Right}".as_slice(),
+        br"{\rtf1\ansi \rtlpar\qr\li2160 \u1508?\u1512?\u1497?}",
+    ] {
+        loss(input, F::Doc, Category::ParagraphFormatting);
+    }
+}
+
+#[test]
+fn binary_header_capacity_is_a_typed_publication_bound() {
+    let rtf = format!(
+        r"{{\rtf1\ansi {{\header Block{}}}Body}}",
+        r"\par Block".repeat(65_535)
+    );
+    assert!(
+        matches!(convert(rtf.as_bytes(),F::Doc,&Options::new()),Err(Error::Budget(b)) if b.limit==65535 && b.observed==65536)
+    );
+}
+
+#[test]
+fn binary_table_record_limits_are_measured_in_bytes() {
+    use std::fmt::Write;
+    let mut input = String::from(r"{\rtf1\ansi \trowd");
+    for i in 1..=20 {
+        write!(input, r"\cellx{}", i * 480).unwrap();
+    }
+    input.push_str(r"\intbl ");
+    input.push_str(&r"A\cell ".repeat(20));
+    input.push_str(r"\row}");
+    let out = convert(input.as_bytes(), F::Doc, &Options::new()).unwrap();
+    assert!(out.report.findings_in(Category::Tables).any(|r|matches!(r.reason,litchi_convert::Reason::ExceedsTargetLimit{value,maximum:400,..}if value>400)));
+}
