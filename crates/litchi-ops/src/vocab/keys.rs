@@ -300,7 +300,7 @@ pub const CONTEXTUAL_SPACING: PropKey<bool> = PropKey::new("contextualSpacing");
 /// `continue` (bool): num in docx.
 pub const CONTINUE: PropKey<bool> = PropKey::new("continue");
 
-/// `count` (int, read only): footnotes, styles in doc, docx, pages.
+/// `count` (int, read only): endnotes, footnotes, styles in doc, docx, pages.
 pub const COUNT: PropKey<i64> = PropKey::new("count");
 
 /// `covered` (bool, read only): cell in odm, odt, oth.
@@ -759,7 +759,7 @@ pub const MARGIN_RIGHT: PropKey<Length> = PropKey::new("marginRight");
 /// `marginTop` (length): section in doc, docx, rtf.
 pub const MARGIN_TOP: PropKey<Length> = PropKey::new("marginTop");
 
-/// `mark` (string, read only): footnote in pages.
+/// `mark` (string): endnote, footnote in pages.
 pub const MARK: PropKey<Text> = PropKey::new("mark");
 
 /// `marker` (string): chart in docx, pptx, xlsx.
@@ -1086,7 +1086,7 @@ pub const RUNS: PropKey<Text> = PropKey::new("runs");
 /// `scatterStyle` (string): chart in docx, pptx, xlsx.
 pub const SCATTER_STYLE: PropKey<Text> = PropKey::new("scatterStyle");
 
-/// `scope` (string): namedrange in ods, xls, xlsb, xlsx.
+/// `scope` (string): endnote, namedrange in ods, pages, xls, xlsb, xlsx.
 pub const SCOPE: PropKey<Text> = PropKey::new("scope");
 
 /// `section` (int, read only): paragraph in pages.
@@ -3131,17 +3131,34 @@ pub mod endnote {
     /// Declared by docx.
     pub const ITALIC: PropKey<bool> = PropKey::new("italic");
 
+    /// `mark` (string), scoped to the `endnote` element.
+    /// Declared by pages.
+    pub const MARK: PropKey<Text> = PropKey::new("mark");
+
     /// `number` (int, read only), scoped to the `endnote` element.
     /// Declared by doc, rtf.
     pub const NUMBER: PropKey<i64> = PropKey::new("number");
+
+    /// `scope` (string), scoped to the `endnote` element.
+    /// Declared by pages.
+    pub const SCOPE: PropKey<Text> = PropKey::new("scope");
 
     /// `size` (font-size, read only), scoped to the `endnote` element.
     /// Declared by docx.
     pub const SIZE: PropKey<Length> = PropKey::new("size");
 
     /// `text` (string), scoped to the `endnote` element.
-    /// Declared by doc, docx, odm, odt, oth, rtf.
+    /// Declared by doc, docx, odm, odt, oth, pages, rtf.
     pub const TEXT: PropKey<Text> = PropKey::new("text");
+}
+
+/// The `endnotes.*` properties.
+pub mod endnotes {
+    use super::*;
+
+    /// `count` (int, read only), scoped to the `endnotes` element.
+    /// Declared by pages.
+    pub const COUNT: PropKey<i64> = PropKey::new("count");
 }
 
 /// The `equation.*` properties.
@@ -3448,7 +3465,7 @@ pub mod footnote {
     /// Declared by docx.
     pub const ITALIC: PropKey<bool> = PropKey::new("italic");
 
-    /// `mark` (string, read only), scoped to the `footnote` element.
+    /// `mark` (string), scoped to the `footnote` element.
     /// Declared by pages.
     pub const MARK: PropKey<Text> = PropKey::new("mark");
 
