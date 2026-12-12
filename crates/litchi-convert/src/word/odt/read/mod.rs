@@ -391,16 +391,18 @@ mod tests {
     #[test]
     fn node_ceiling_reports_the_first_excess_semantic_unit() {
         assert!(parse_bounded("<p><span/></p>", 3).is_ok());
+        let error = parse_bounded("<p><span>X</span></p>", 3).err().unwrap();
+        assert!(error.to_string().contains("observed 4, maximum 3"));
         assert!(matches!(
-            parse_bounded("<p><span>X</span></p>", 3),
-            Err(Error::Read {
+            error,
+            Error::Read {
                 source: crate::LeafError::Odf(litchi_odf_common::Error::Limit {
                     kind: litchi_odf_common::LimitKind::Semantic(SemanticLimitKind::Units),
                     observed: 4,
                     maximum: 3
                 }),
                 ..
-            })
+            }
         ));
     }
 
