@@ -293,6 +293,7 @@ pub(crate) fn read(
     deck.metadata = Some(metadata);
     Ok(super::model::SourceDeck {
         deck,
+        slide_names: Vec::new(),
         document_summary,
         thumbnail,
     })

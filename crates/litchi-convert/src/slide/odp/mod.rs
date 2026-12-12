@@ -3,6 +3,7 @@ mod audit;
 mod chart;
 mod footer;
 mod geometry;
+mod links;
 mod read;
 mod text;
 mod timing;

@@ -929,3 +929,63 @@ fn gradient_angles_with_explicit_radian_units_keep_their_orientation() {
     ));
     assert!(matches!(deck.slides[0].shapes[0].fill,Fill::Gradient{angle,..} if angle==0));
 }
+
+#[test]
+fn forward_page_links_use_internal_slide_relationships_and_keep_page_names() {
+    use crate::shared::odf::package::{self, Kind};
+    let page = r##"<draw:page draw:name="Home"><draw:a xlink:href="#Budget"><draw:rect svg:width="2cm" svg:height="2cm"><text:p><text:a xlink:href="#Budget">Open</text:a></text:p></draw:rect></draw:a></draw:page><draw:page draw:name="Budget"/>"##;
+    let input = package::sample(Kind::Presentation, "", page);
+    let (deck, _) = deck_of(&input);
+    let s = &deck.slides[0].shapes[0];
+    assert_eq!(s.click, Some(Link::Slide(1)));
+    assert_eq!(
+        s.text.as_ref().unwrap().paragraphs[0].runs[0].props.link,
+        Some(Link::Slide(1))
+    );
+    let converted = convert(
+        &input,
+        FileFormat::Pptx,
+        &Options::new().on_loss(crate::OnLoss::Fail),
+    )
+    .unwrap();
+    let result = litchi_opc::OpcPackage::from_bytes(&converted.output, Default::default()).unwrap();
+    let mut names = Vec::new();
+    for part in result
+        .try_iter_parts()
+        .map(|p| p.unwrap())
+        .filter(|p| p.partname().as_str().starts_with("/ppt/slides/slide"))
+    {
+        let xml = roxmltree::Document::parse(std::str::from_utf8(part.blob()).unwrap()).unwrap();
+        names.push(
+            xml.descendants()
+                .find(|n| n.tag_name().name() == "cSld")
+                .unwrap()
+                .attribute("name")
+                .unwrap()
+                .to_owned(),
+        );
+    }
+    names.sort();
+    assert_eq!(names, ["Budget", "Home"]);
+}
+
+#[test]
+fn unresolved_page_links_report_loss_instead_of_creating_external_urls() {
+    let input = odp(
+        "",
+        r##"<draw:rect><text:p><text:a xlink:href="#absent">Missing</text:a></text:p></draw:rect>"##,
+    );
+    let (deck, report) = deck_of(&input);
+    assert!(
+        report
+            .findings_in(crate::Category::Hyperlinks)
+            .next()
+            .is_some()
+    );
+    assert!(
+        deck.slides[0].shapes[0].text.as_ref().unwrap().paragraphs[0].runs[0]
+            .props
+            .link
+            .is_none()
+    );
+}

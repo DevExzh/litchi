@@ -42,6 +42,7 @@ pub(super) fn write(
 ) -> Result<litchi_pptx::Package> {
     let authoring::SourceDeck {
         mut deck,
+        slide_names,
         document_summary,
         thumbnail,
     } = source;
@@ -101,8 +102,16 @@ pub(super) fn write(
     if let Some(thumbnail) = thumbnail {
         thumbnail.add_to(&mut opc)?;
     }
-    litchi_pptx::Package::from_opc_package(opc)
-        .map_err(|error| Error::write(FileFormat::Pptx, error))
+    let err = |e| Error::write(FileFormat::Pptx, e);
+    let package = litchi_pptx::Package::from_opc_package(opc).map_err(err)?;
+    if slide_names.is_empty() {
+        return Ok(package);
+    }
+    let mut edit = package.edit().map_err(err)?;
+    for (i, name) in slide_names {
+        edit.set_slide_name(i, name).map_err(err)?;
+    }
+    Ok(edit.commit().map_err(err)?.into_package())
 }
 
 /// A connector has no text body in PresentationML.

@@ -136,7 +136,8 @@ pub(in crate::slide) fn read(
         deck.masters.push(Master::default());
     }
     let mut layout_ids = HashMap::new();
-    let mut page_ids = HashMap::new();
+    let mut pages = links::Pages::default();
+    let mut names = Vec::new();
     let Some(body) = content
         .descendants()
         .find(|n| n.has_tag_name((OFFICENS, "presentation")))
@@ -153,7 +154,10 @@ pub(in crate::slide) fn read(
         let i = deck.slides.len();
         let loc = Location::Slide { slide: i };
         if let Some(name) = n.attribute((DRAWNS, "name")) {
-            page_ids.insert(name, i);
+            pages.add(name, i);
+            if !name.is_empty() {
+                names.push((i, name.to_owned()));
+            }
         }
         let master = n
             .attribute((DRAWNS, "master-page-name"))
@@ -312,7 +316,7 @@ pub(in crate::slide) fn read(
             .unwrap_or("")
             .split(',')
         {
-            if let Some(&i) = page_ids.get(name) {
+            if let Some(i) = pages.index(name) {
                 slides.push(i);
             } else {
                 reader.rec.degraded(
@@ -330,6 +334,14 @@ pub(in crate::slide) fn read(
             slides,
         });
     }
+    pages.bind(&mut deck, reader.rec)?;
+    if target == FileFormat::Ppt && !names.is_empty() {
+        reader.rec.degraded(
+            Category::SlideShows,
+            Location::Document,
+            Reason::NotYetSupported,
+        )?;
+    }
     content.finish("content.xml", FORMAT, Some(&styles), reader.rec)?;
     if let Some(d) = &common {
         d.finish("styles.xml", FORMAT, Some(&styles), reader.rec)?;
@@ -337,7 +349,9 @@ pub(in crate::slide) fn read(
     crate::shared::odf::read::auxiliary(&pkg, FORMAT, target, reader.rec, |_, _| Ok(()))?;
     deck.images = reader.images;
     super::super::pptx::count(&deck, reader.rec);
-    Ok(deck.into())
+    let mut source = SourceDeck::from(deck);
+    source.slide_names = names;
+    Ok(source)
 }
 
 fn size(n: Node<'_, '_>, styles: &Styles<'_>) -> Option<(i64, i64)> {
