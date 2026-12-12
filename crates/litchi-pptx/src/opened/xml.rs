@@ -1994,7 +1994,7 @@ fn empty_text_open_end(raw: &[u8]) -> Result<usize> {
 }
 
 /// Locate the end of the drawable sequence, before a direct `p:extLst`
-/// or an alternate-content wrapper supplying one, otherwise at the closing tag.
+/// when present, otherwise at the closing shape-tree tag.
 ///
 /// The source authoring path appends native fragments at this exact boundary.
 /// Keeping the scan shared with the durable proof means the proof can require
@@ -2005,6 +2005,10 @@ fn shape_tree_insertion(xml: &[u8]) -> Result<usize> {
 }
 
 pub(super) fn shape_tree_boundary(xml: &[u8]) -> Result<(usize, usize, Decoder)> {
+    scan_shape_tree(xml, true)
+}
+
+fn scan_shape_tree(xml: &[u8], before_extensions: bool) -> Result<(usize, usize, Decoder)> {
     let mut reader = NsReader::from_reader(xml);
     let origin = ReaderOrigin::of(xml);
     reader.config_mut().trim_text(false);
@@ -2013,46 +2017,19 @@ pub(super) fn shape_tree_boundary(xml: &[u8]) -> Result<(usize, usize, Decoder)>
     let mut tree_depth = None;
     let mut trees = 0usize;
     let mut insertion = None;
-    let mut wrappers = Vec::new();
-    let mut process_content = None;
     loop {
         let start = position(&reader, origin)?;
         let (namespace, event) = reader
             .read_resolved_event()
             .map_err(|error| Error::Xml(error.to_string()))?;
         let pml_namespace = is_presentation_namespace(&namespace);
-        // A foreign wrapper may expose its children through ProcessContent
-        // even in an unselected fallback. Conservatively keep the whole
-        // wrapper after the insertion. Never descend through a native shape.
-        if let Some(tree) = tree_depth
-            && depth == tree + wrappers.len()
+        if before_extensions
+            && tree_depth == Some(depth)
+            && pml_namespace
+            && let Event::Start(element) | Event::Empty(element) = &event
+            && element.local_name().as_ref() == b"extLst"
         {
-            match &event {
-                Event::Start(element) | Event::Empty(element)
-                    if pml_namespace && element.local_name().as_ref() == b"extLst" =>
-                {
-                    let boundary = wrappers.first().copied().unwrap_or(start);
-                    insertion.get_or_insert((boundary, tree, reader.decoder()));
-                },
-                Event::Start(element) if !pml_namespace => {
-                    let alternate = matches!(&namespace, ResolveResult::Bound(Namespace(ns)) if *ns == litchi_ooxml_common::mce::NAMESPACE.as_bytes())
-                        && matches!(
-                            element.local_name().as_ref(),
-                            b"AlternateContent" | b"Choice" | b"Fallback"
-                        );
-                    if alternate
-                        || *process_content.get_or_insert_with(|| {
-                            memchr::memmem::find(xml, b"ProcessContent").is_some()
-                        })
-                    {
-                        wrappers.push(start);
-                    }
-                },
-                Event::End(_) => {
-                    wrappers.pop();
-                },
-                _ => {},
-            }
+            insertion.get_or_insert((start, depth, reader.decoder()));
         }
         match event {
             Event::Start(element) => {
@@ -2140,6 +2117,15 @@ pub(crate) fn append_shape_with_limit(
     fragment: &[u8],
     max_output_bytes: usize,
 ) -> Result<Vec<u8>> {
+    append_with_placement(xml, fragment, max_output_bytes, true)
+}
+
+pub(super) fn append_with_placement(
+    xml: &[u8],
+    fragment: &[u8],
+    max_output_bytes: usize,
+    before_extensions: bool,
+) -> Result<Vec<u8>> {
     let output_len = xml.len().checked_add(fragment.len()).ok_or(Error::Limit {
         kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::OutputBytes),
         observed: usize::MAX,
@@ -2152,7 +2138,12 @@ pub(crate) fn append_shape_with_limit(
             maximum: max_output_bytes,
         });
     }
-    let output = append_shape(xml, fragment)?;
+    let output = if before_extensions {
+        append_shape(xml, fragment)?
+    } else {
+        // The original transfer route appends at the closing tag.
+        append_shape_at(xml, fragment, scan_shape_tree(xml, false)?.0)?
+    };
     if output.len() != output_len {
         return Err(invalid(
             "native shape append changed the preflighted output size",
@@ -2199,49 +2190,99 @@ pub(crate) fn strip_appended_text_boxes_with_limits(
     super::removal_proof::strip_text_box_suffix(after, &added, retained_max, Some(before))
 }
 
-/// Namespace declarations travel with a self-contained subtree. Compatibility
-/// directives on its ancestors do not, and prefix lists can change meaning
-/// when a descendant rebinds one of their prefixes.
-pub(super) fn check_transfer_scope(xml: &[u8], start: usize) -> Result<()> {
+/// Choose one route for the whole transfer, including every connector target.
+/// A failed eligibility check leaves validation and diagnostics to the original
+/// raw-fragment operation.
+pub(super) fn plain_transfer(
+    source: &[u8],
+    selected: impl Iterator<Item = Range<usize>>,
+    destination: &[u8],
+) -> bool {
+    plain_markup(source, selected, false).unwrap_or(false)
+        && plain_markup(destination, std::iter::once(0..destination.len()), true).unwrap_or(false)
+}
+
+/// Inspect resolved names, never character data. Source spans are the disjoint
+/// top-level roots in document order. A non-native subtree before the next
+/// selected span matters only when it encloses that span.
+fn plain_markup(
+    xml: &[u8],
+    mut spans: impl Iterator<Item = Range<usize>>,
+    destination: bool,
+) -> Result<bool> {
+    let Some(mut span) = spans.next() else {
+        return Ok(false);
+    };
     let mut reader = NsReader::from_reader(xml);
     let origin = ReaderOrigin::of(xml);
-    while position(&reader, origin)? < start {
-        match reader
+    loop {
+        let start = position(&reader, origin)?;
+        if start >= span.end {
+            let Some(next) = spans.next() else {
+                return Ok(true);
+            };
+            span = next;
+        }
+        let event = reader
             .read_event()
-            .map_err(|error| Error::Xml(error.to_string()))?
+            .map_err(|error| Error::Xml(error.to_string()))?;
+        let (Event::Start(element) | Event::Empty(element)) = &event else {
+            if matches!(event, Event::Eof) {
+                return Ok(false);
+            }
+            continue;
+        };
+        let (namespace, local) = reader.resolver().resolve_element(element.name());
+        let pml = is_presentation_namespace(&namespace);
+        // A direct native extension list is a terminal insertion boundary.
+        // Its contents stay in the destination and are never transferred.
+        let opaque_tail = destination && pml && local.as_ref() == b"extLst";
+        if !opaque_tail
+            && (pml || is_drawing(&namespace))
+            && local.as_ref() != b"extLst"
+            && !(pml && local.as_ref() == b"ext")
+            && plain_attributes(element, reader.resolver())?
         {
-            Event::Start(element) => {
-                for attribute in element.checked_attributes() {
-                    let key = attribute
-                        .map_err(|error| Error::Xml(error.to_string()))?
-                        .key;
-                    let (namespace, name) = reader.resolver().resolve_attribute(key);
-                    if matches!(name.as_ref(), b"Ignorable" | b"ProcessContent")
-                        && matches!(namespace, ResolveResult::Bound(Namespace(ns)) if ns == litchi_ooxml_common::mce::NAMESPACE.as_bytes())
-                    {
-                        reader
-                            .read_to_end(element.name())
-                            .map_err(|error| Error::Xml(error.to_string()))?;
-                        if position(&reader, origin)? > start {
-                            return Err(Error::refused(
-                                litchi_core::edit::RefusalKind::UnsupportedContent,
-                                "transfer_shape",
-                                "the selected shape inherits markup-compatibility directives from its source",
-                            ));
-                        }
-                        break;
-                    }
-                }
-            },
-            Event::Eof => return Err(invalid("transferred shape is outside its slide")),
-            _ => {},
+            continue;
+        }
+        if !opaque_tail && start >= span.start {
+            return Ok(false);
+        }
+        if matches!(event, Event::Start(_)) {
+            reader
+                .read_to_end(element.name())
+                .map_err(|error| Error::Xml(error.to_string()))?;
+            if !opaque_tail && position(&reader, origin)? > span.start {
+                return Ok(false);
+            }
         }
     }
-    Ok(())
+}
+
+fn plain_attributes(element: &BytesStart<'_>, resolver: &NamespaceResolver) -> Result<bool> {
+    for attribute in element.checked_attributes() {
+        let key = attribute
+            .map_err(|error| Error::Xml(error.to_string()))?
+            .key;
+        if key.as_ref() == b"xmlns" || key.as_ref().starts_with(b"xmlns:") {
+            continue;
+        }
+        match resolver.resolve_attribute(key).0 {
+            ResolveResult::Unbound => {},
+            ResolveResult::Bound(Namespace(
+                litchi_ooxml_common::relationships::TRANSITIONAL_NAMESPACE
+                | litchi_ooxml_common::relationships::STRICT_NAMESPACE
+                | b"http://www.w3.org/XML/1998/namespace",
+            )) => {},
+            _ => return Ok(false),
+        }
+    }
+    Ok(true)
 }
 
 pub(crate) fn remap_shape_fragment(
     source: &[u8],
+    self_contained: bool,
     root_source_id: u32,
     root_name: &str,
     shape_ids: &HashMap<u32, u32>,
@@ -2253,6 +2294,7 @@ pub(crate) fn remap_shape_fragment(
     let mut depth = 0usize;
     let mut roots = 0usize;
     let mut remap = ShapeRemap {
+        self_contained,
         root_source_id,
         root_name,
         shape_ids,
@@ -2339,21 +2381,17 @@ pub(crate) fn remap_shape_fragment(
     Ok(output)
 }
 
-fn is_connector_endpoint(namespace: &ResolveResult<'_>, element: &BytesStart<'_>) -> bool {
-    is_drawing(namespace) && matches!(element.local_name().as_ref(), b"stCxn" | b"endCxn")
-}
-
 pub(crate) fn connector_connection_ids(source: &[u8]) -> Result<BTreeSet<u32>> {
-    let mut reader = NsReader::from_reader(source);
+    let mut reader = Reader::from_reader(source);
     reader.config_mut().trim_text(false);
     let mut connections = BTreeSet::new();
     loop {
-        let (namespace, event) = reader
-            .read_resolved_event()
-            .map_err(|error| Error::Xml(error.to_string()))?;
-        match event {
+        match reader
+            .read_event()
+            .map_err(|error| Error::Xml(error.to_string()))?
+        {
             Event::Start(element) | Event::Empty(element)
-                if is_connector_endpoint(&namespace, &element) =>
+                if matches!(element.local_name().as_ref(), b"stCxn" | b"endCxn") =>
             {
                 let mut identity = None;
                 for attribute in element.checked_attributes() {
@@ -2644,6 +2682,7 @@ pub(crate) fn shape_reference_ids(source: &[u8]) -> Result<BTreeSet<u32>> {
 }
 
 struct ShapeRemap<'a> {
+    self_contained: bool,
     root_source_id: u32,
     root_name: &'a str,
     shape_ids: &'a HashMap<u32, u32>,
@@ -2659,10 +2698,8 @@ fn write_remapped_shape_start(
     empty: bool,
     remap: &mut ShapeRemap<'_>,
 ) -> Result<()> {
-    let (namespace, _) = resolver.resolve_element(element.name());
-    let is_identity =
-        is_presentation_namespace(&namespace) && element.local_name().as_ref() == b"cNvPr";
-    let is_connection = is_connector_endpoint(&namespace, element);
+    let is_identity = element.local_name().as_ref() == b"cNvPr";
+    let is_connection = matches!(element.local_name().as_ref(), b"stCxn" | b"endCxn");
     let mut attributes = Vec::new();
     for attribute in element.checked_attributes() {
         let attribute = attribute.map_err(|error| Error::Xml(error.to_string()))?;
@@ -2701,7 +2738,9 @@ fn write_remapped_shape_start(
         .transpose()?;
     // A self-contained fragment with no default namespace must also stay
     // unqualified beneath a destination that declares a default.
-    let reset_default = output.is_empty() && !attributes.iter().any(|(key, _)| key == b"xmlns");
+    let reset_default = remap.self_contained
+        && output.is_empty()
+        && !attributes.iter().any(|(key, _)| key == b"xmlns");
     output.push(b'<');
     output.extend_from_slice(element.name().as_ref());
     if reset_default {
