@@ -6144,3 +6144,38 @@ fn shape_transfer_refuses_mixed_conformance_without_publication() -> Result<()> 
     assert!(edit.commit()?.patch().is_noop());
     Ok(())
 }
+
+#[test]
+fn shape_transfer_ignores_foreign_connection_and_identity_names() -> Result<()> {
+    for extension in [
+        r#"<q:stCxn id="3"/><q:endCxn id="3"/>"#,
+        r#"<q:cNvPr id="3" name="vendor"/>"#,
+    ] {
+        let mut source = opened_plain_slide_package()?;
+        rewrite_slide_xml(&mut source, 0, |xml| {
+            let sibling = r#"<p:sp><p:nvSpPr><p:cNvPr id="3" name="Sibling"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:p><a:r><a:t>Unselected sibling</a:t></a:r></a:p></p:txBody></p:sp>"#;
+            xml.replace("<p:spTree>", r#"<p:spTree xmlns:q="urn:vendor">"#)
+               .replacen("</p:sp>", &format!(r#"<p:extLst><p:ext uri="urn:test">{extension}</p:ext></p:extLst></p:sp>{sibling}"#), 1)
+        })?;
+        let source = source.opened_presentation()?;
+        let mut destination = opened_plain_slide_package()?;
+        rewrite_slide_xml(&mut destination, 0, |xml| {
+            xml.replacen(r#"<p:cNvPr id="1""#, r#"<p:cNvPr id="40""#, 1)
+        })?;
+        let mut edit = destination.edit()?;
+        assert_eq!(edit.transfer_shape(&source, 0usize, 0usize, 0usize)?, 41);
+        let changed = edit.commit()?.into_package();
+        let xml = changed
+            .opc
+            .get_part(&PackURI::new("/ppt/slides/slide1.xml").map_err(Error::Uri)?)?
+            .blob();
+        assert_eq!(
+            crate::shape::Scene::read(xml, crate::shape::Limits::DEFAULT)?.len(),
+            2
+        );
+        let xml = std::str::from_utf8(xml).unwrap();
+        assert!(xml.contains(extension));
+        assert!(!xml.contains("Unselected sibling"));
+    }
+    Ok(())
+}

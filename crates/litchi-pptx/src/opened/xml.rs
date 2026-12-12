@@ -2355,17 +2355,21 @@ pub(crate) fn remap_shape_fragment(
     Ok(output)
 }
 
+fn is_connector_endpoint(namespace: &ResolveResult<'_>, element: &BytesStart<'_>) -> bool {
+    is_drawing(namespace) && matches!(element.local_name().as_ref(), b"stCxn" | b"endCxn")
+}
+
 pub(crate) fn connector_connection_ids(source: &[u8]) -> Result<BTreeSet<u32>> {
-    let mut reader = Reader::from_reader(source);
+    let mut reader = NsReader::from_reader(source);
     reader.config_mut().trim_text(false);
     let mut connections = BTreeSet::new();
     loop {
-        match reader
-            .read_event()
-            .map_err(|error| Error::Xml(error.to_string()))?
-        {
+        let (namespace, event) = reader
+            .read_resolved_event()
+            .map_err(|error| Error::Xml(error.to_string()))?;
+        match event {
             Event::Start(element) | Event::Empty(element)
-                if matches!(element.local_name().as_ref(), b"stCxn" | b"endCxn") =>
+                if is_connector_endpoint(&namespace, &element) =>
             {
                 let mut identity = None;
                 for attribute in element.checked_attributes() {
@@ -2671,8 +2675,10 @@ fn write_remapped_shape_start(
     empty: bool,
     remap: &mut ShapeRemap<'_>,
 ) -> Result<()> {
-    let is_identity = element.local_name().as_ref() == b"cNvPr";
-    let is_connection = matches!(element.local_name().as_ref(), b"stCxn" | b"endCxn");
+    let (namespace, _) = resolver.resolve_element(element.name());
+    let is_identity =
+        is_presentation_namespace(&namespace) && element.local_name().as_ref() == b"cNvPr";
+    let is_connection = is_connector_endpoint(&namespace, element);
     let mut attributes = Vec::new();
     for attribute in element.checked_attributes() {
         let attribute = attribute.map_err(|error| Error::Xml(error.to_string()))?;
