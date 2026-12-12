@@ -1479,7 +1479,10 @@ fn ppt_reports_unified_reads_and_keeps_writes_granular() {
                 .set(),
             name == "shape"
         );
-        for key in ["text", "x", "y", "width", "height", "flipV"] {
+        for key in [
+            "text", "x", "y", "width", "height", "flipV", "rotation", "name", "alt", "fill",
+            "align",
+        ] {
             assert!(
                 element
                     .property(litchi_ops::Key::wire(key))
@@ -1488,9 +1491,14 @@ fn ppt_reports_unified_reads_and_keeps_writes_granular() {
                 "PPT {name}.{key}"
             );
         }
+        let identity = if name == "shape" {
+            "shapeType"
+        } else {
+            "placeholderType"
+        };
         assert!(
             !element
-                .property(litchi_ops::Key::wire("rotation"))
+                .property(litchi_ops::Key::wire(identity))
                 .expect("read-only property")
                 .set()
         );
