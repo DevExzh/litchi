@@ -286,15 +286,7 @@ pub fn parse_bool(value: &str) -> Result<bool, ParseError> {
 /// Returns an error when input violates DrawingML constraints, exceeds a configured
 /// bound, or an underlying XML, MCE, I/O, or formatting operation fails.
 pub fn parse_on_off(value: &str) -> Result<bool, ParseError> {
-    match value {
-        "on" => Ok(true),
-        "off" => Ok(false),
-        _ => parse_bool(value),
-    }
-}
-
-pub(super) const fn xsd_whitespace(character: char) -> bool {
-    matches!(character, ' ' | '\t' | '\n' | '\r')
+    crate::lexical::on_off(value).ok_or(ParseError::InvalidBool)
 }
 
 /// Implement `ALL`, `token`, `FromStr` and `Display` for a closed `DrawingML`

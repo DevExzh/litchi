@@ -253,7 +253,8 @@ impl DefinitionScan<'_> {
                             self.max_categories,
                         ));
                     }
-                    let priority = attribute(element, "pri")?.and_then(|value| value.parse().ok());
+                    let priority = attribute(element, "pri")?
+                        .and_then(|value| crate::lexical::integer(&value).ok());
                     self.definition.categories.push(DiagramCategory {
                         category_type,
                         priority,

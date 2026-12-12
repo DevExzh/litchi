@@ -119,7 +119,7 @@ pub(super) fn parse_positive_percentage(value: &str, kind: &'static str) -> Resu
 }
 
 pub(super) fn parse_angle(value: &str) -> Result<i32> {
-    value.trim().parse::<i32>().map_err(|_error| {
+    crate::lexical::integer::<i32>(value).map_err(|_error| {
         Error::Invalid(format!(
             "DrawingML angles must be signed 60000ths of a degree: {value:?}"
         ))
@@ -127,7 +127,7 @@ pub(super) fn parse_angle(value: &str) -> Result<i32> {
 }
 
 pub(super) fn parse_positive_angle(value: &str) -> Result<u32> {
-    let value = value.trim().parse::<u32>().map_err(|_error| {
+    let value = crate::lexical::integer::<u32>(value).map_err(|_error| {
         Error::Invalid(format!(
             "DrawingML positive angles must be unsigned 60000ths of a degree: {value:?}"
         ))

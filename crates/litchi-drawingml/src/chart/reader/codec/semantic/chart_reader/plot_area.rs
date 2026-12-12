@@ -190,7 +190,7 @@ pub(crate) fn parse_view_3d<R: BufRead>(reader: &mut ChartXmlReader<R>) -> Resul
                             .ok_or_else(|| missing_attribute("chart X rotation"))?;
                         let degrees = std::str::from_utf8(&value)
                             .ok()
-                            .and_then(|s| s.parse::<i16>().ok())
+                            .and_then(|s| crate::lexical::integer::<i16>(s).ok())
                             .ok_or_else(|| invalid_attribute("chart X rotation", &value))?;
                         view.set_elevation(degrees)?;
                     },

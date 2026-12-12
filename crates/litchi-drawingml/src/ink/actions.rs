@@ -3039,28 +3039,10 @@ fn validate_decimal(value: &str, maximum: usize) -> Result<()> {
     if value.len() > maximum {
         return Err(limit(LimitKind::ScalarBytes, value.len(), maximum));
     }
-    if value.is_empty() {
-        return Err(invalid("ink action decimal is empty"));
-    }
-    let mut digits = 0usize;
-    let mut dot = false;
-    for (index, byte) in value.bytes().enumerate() {
-        if (byte == b'+' || byte == b'-') && index == 0 {
-            continue;
-        }
-        if byte == b'.' && !dot {
-            dot = true;
-            continue;
-        }
-        if !byte.is_ascii_digit() {
-            return Err(invalid("ink action startTime is not xsd:decimal"));
-        }
-        digits += 1;
-    }
-    if digits == 0 {
-        Err(invalid("ink action startTime has no digits"))
-    } else {
+    if crate::lexical::is_decimal(value) {
         Ok(())
+    } else {
+        Err(invalid("ink action startTime is not xsd:decimal"))
     }
 }
 

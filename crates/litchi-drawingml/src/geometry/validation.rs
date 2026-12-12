@@ -322,7 +322,7 @@ fn validate_guide_name(name: &str, field: &'static str, mode: Mode) -> Result<()
         if name.chars().any(char::is_whitespace) {
             return Err(guide_name(field, GuideNameDefect::Whitespace));
         }
-        if name.parse::<i64>().is_ok() {
+        if crate::lexical::integer::<i64>(name).is_ok() {
             return Err(guide_name(field, GuideNameDefect::Numeric));
         }
     }

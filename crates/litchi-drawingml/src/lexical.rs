@@ -31,7 +31,8 @@ fn domain(element: &[u8], name: &[u8]) -> Domain {
             | b"redOff" | b"green" | b"greenMod" | b"greenOff" | b"blue" | b"blueMod" | b"blueOff",
             b"val",
         )
-        | (b"srcRect", b"l" | b"t" | b"r" | b"b")
+        | (b"gs", b"pos")
+        | (b"srcRect" | b"fillRect" | b"tileRect", b"l" | b"t" | b"r" | b"b")
         | (
             _,
             b"fontScale" | b"lnSpcReduction" | b"baseline" | b"bright" | b"contrast" | b"amt"
@@ -101,12 +102,48 @@ pub fn integer<T: TryFrom<i128>>(value: &str) -> Result<T> {
         .ok_or_else(|| Error::Invalid("invalid or out-of-range XML integer".into()))
 }
 
+/// Read a floating point XML number. Callers decide whether non-finite
+/// values are allowed by the owning element.
+///
+/// # Errors
+/// Returns an error if the value is not a number.
+pub fn number(value: &str) -> Result<f64> {
+    scalar(value)
+        .parse()
+        .map_err(|_| Error::Invalid("invalid XML number".into()))
+}
+
+/// Chart scale, gap and overlap use whole percentages in both dialects.
+/// A plain chart value of 125 has the same meaning as `125%`.
+pub(crate) fn chart_percentage<T: TryFrom<i128>>(value: &str) -> Result<T> {
+    let value = scalar(value);
+    let Some(decimal) = value.strip_suffix('%') else {
+        return integer(value);
+    };
+    let (_, _, fraction) =
+        decimal_parts(decimal).ok_or_else(|| Error::Invalid("invalid chart percentage".into()))?;
+    if fraction.bytes().any(|d| d != b'0') {
+        return Err(Error::Invalid("chart percentage must be integral".into()));
+    }
+    let n = percentage(value)? / 1000;
+    T::try_from(i128::from(n)).map_err(|_| Error::Invalid("chart percentage out of range".into()))
+}
+
 /// Parse either XML Schema spelling of each boolean value.
 pub fn boolean(value: &str) -> Option<bool> {
     match scalar(value) {
         "true" | "1" => Some(true),
         "false" | "0" => Some(false),
         _ => None,
+    }
+}
+
+/// Read a flag from a vocabulary that also accepts `on` and `off`.
+pub fn on_off(value: &str) -> Option<bool> {
+    match scalar(value) {
+        "on" => Some(true),
+        "off" => Some(false),
+        _ => boolean(value),
     }
 }
 
@@ -167,6 +204,11 @@ pub fn percent_value(value: &str) -> Option<f64> {
         None => f64::from(integer::<i32>(v).ok()?) / 1000.0,
     };
     n.is_finite().then_some(n)
+}
+
+/// Validate an XML Schema decimal without a floating-point conversion.
+pub(crate) fn is_decimal(value: &str) -> bool {
+    decimal_parts(scalar(value)).is_some()
 }
 
 fn decimal_parts(decimal: &str) -> Option<(bool, &str, &str)> {
@@ -231,6 +273,20 @@ pub fn attribute(
     Ok(value.map(|v| normalize(tag.local_name().as_ref(), name, Cow::Owned(v)).into_owned()))
 }
 
+/// Read a numeric attribute for a generic drawing tree. Coordinates resolve
+/// to EMUs and percentages to thousandths of one percent.
+///
+/// # Errors
+/// Returns an error for malformed or out-of-range values.
+pub fn numeric_attribute(element: &[u8], name: &[u8], value: &str) -> Result<i64> {
+    match domain(element, name) {
+        Domain::Percentage => percentage(value).map(i64::from),
+        Domain::Coordinate => crate::coordinate::Coordinate::parse_emu(value)
+            .map_err(|_| Error::Invalid("invalid drawing coordinate".into())),
+        _ => integer(value),
+    }
+}
+
 /// Compare two already XML-decoded values in the owning attribute's domain.
 pub fn equivalent(element: &[u8], name: &[u8], left: &str, right: &str) -> bool {
     if left == right {
@@ -293,6 +349,15 @@ mod tests {
         ] {
             assert!(percentage_in(invalid, 0, 100_000).is_err(), "{invalid}");
         }
+    }
+
+    #[test]
+    fn chart_gap_and_overlap_are_whole_percentages() {
+        for value in ["125%", "125.0000%", "+00125"] {
+            assert_eq!(chart_percentage::<u32>(value).unwrap(), 125);
+        }
+        assert_eq!(chart_percentage::<i32>("-0%").unwrap(), 0);
+        assert!(chart_percentage::<u32>("1.001%").is_err());
     }
 
     #[test]

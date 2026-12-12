@@ -582,19 +582,15 @@ fn optional_number(
 ) -> Result<Option<i64>> {
     unqualified_attribute_value(element, name, decoder)?
         .map(|value| {
-            value
-                .parse()
+            crate::lexical::integer(&value)
                 .map_err(|_error| invalid(format!("invalid {description} '{value}'")))
         })
         .transpose()
 }
 
 fn parse_bool(value: &str, field: &str) -> Result<bool> {
-    match value {
-        "1" | "true" => Ok(true),
-        "0" | "false" => Ok(false),
-        _ => Err(invalid(format!("invalid {field} boolean '{value}'"))),
-    }
+    crate::lexical::boolean(value)
+        .ok_or_else(|| invalid(format!("invalid {field} boolean '{value}'")))
 }
 
 fn invalid(message: impl Into<String>) -> Error {

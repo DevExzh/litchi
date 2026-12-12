@@ -356,7 +356,7 @@ impl SmartArt {
                         }
                         let source_order = attribute_value(element, b"srcOrd")?
                             .map(|value| {
-                                value.parse::<usize>().map_err(|_| {
+                                crate::lexical::integer::<usize>(&value).map_err(|_| {
                                     Error::Invalid(
                                         "the SmartArt connection source order is invalid"
                                             .to_owned(),
@@ -484,7 +484,7 @@ impl SmartArt {
                         }
                         let source_order = attribute_value(element, b"srcOrd")?
                             .map(|value| {
-                                value.parse::<usize>().map_err(|_| {
+                                crate::lexical::integer::<usize>(&value).map_err(|_| {
                                     Error::Invalid(
                                         "the SmartArt connection source order is invalid"
                                             .to_owned(),

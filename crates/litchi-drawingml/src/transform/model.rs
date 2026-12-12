@@ -32,9 +32,7 @@ impl Angle {
     /// Returns an error when input violates DrawingML constraints, exceeds a configured
     /// bound, or an underlying XML, MCE, I/O, or formatting operation fails.
     pub fn parse(value: &str) -> Result<Self> {
-        value
-            .trim()
-            .parse::<i32>()
+        crate::lexical::integer::<i32>(value)
             .map(Self)
             .map_err(|_error| Error::Invalid("invalid DrawingML transform angle".into()))
     }

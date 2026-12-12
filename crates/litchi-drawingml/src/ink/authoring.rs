@@ -2389,40 +2389,15 @@ fn validate_brush_property_value(
 }
 
 fn is_xsd_decimal(value: &str) -> bool {
-    let collapsed = collapse_xsd_whitespace(value);
-    let value = collapsed.as_ref();
-    let value = value.strip_prefix(['+', '-']).unwrap_or(value);
-    if value.is_empty() {
-        return false;
-    }
-    let mut parts = value.split('.');
-    let integer = parts.next().unwrap_or_default();
-    let fraction = parts.next();
-    if parts.next().is_some() {
-        return false;
-    }
-    (integer.chars().all(|character| character.is_ascii_digit())
-        && (fraction.is_none()
-            || fraction
-                .is_some_and(|value| value.chars().all(|character| character.is_ascii_digit()))))
-        && (fraction.is_some() || !integer.is_empty())
-        && (fraction.is_none_or(|value| !value.is_empty()) || !integer.is_empty())
+    crate::lexical::is_decimal(value)
 }
 
 fn is_xsd_boolean(value: &str) -> bool {
-    let collapsed = collapse_xsd_whitespace(value);
-    matches!(collapsed.as_ref(), "true" | "false" | "1" | "0")
+    crate::lexical::boolean(value).is_some()
 }
 
 fn is_bounded_integer(value: &str, minimum: i32, maximum: i32) -> bool {
-    let collapsed = collapse_xsd_whitespace(value);
-    let value = collapsed.as_ref();
-    let digits = value.strip_prefix(['+', '-']).unwrap_or(value);
-    !digits.is_empty()
-        && digits.chars().all(|character| character.is_ascii_digit())
-        && value
-            .parse::<i32>()
-            .is_ok_and(|value| (minimum..=maximum).contains(&value))
+    crate::lexical::integer::<i32>(value).is_ok_and(|value| (minimum..=maximum).contains(&value))
 }
 
 fn is_rgb_hex(value: &str) -> bool {
@@ -2535,7 +2510,7 @@ fn is_finite_coordinate(value: &str) -> bool {
     let digits = value.strip_prefix('-').unwrap_or(value);
     !digits.is_empty()
         && digits.chars().all(|character| character.is_ascii_digit())
-        && value.parse::<i64>().is_ok()
+        && crate::lexical::integer::<i64>(value).is_ok()
 }
 
 fn own_reference(value: impl AsRef<str>) -> Result<Box<str>> {

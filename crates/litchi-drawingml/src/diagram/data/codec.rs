@@ -830,9 +830,7 @@ fn push_connection(
 }
 
 fn parse_order(value: &str) -> Result<u32> {
-    xml_token(value)
-        .parse()
-        .map_err(|_error| invalid("invalid diagram connection order"))
+    crate::lexical::integer(value).map_err(|_error| invalid("invalid diagram connection order"))
 }
 
 fn parse_id(value: &str, description: &str) -> Result<Id> {

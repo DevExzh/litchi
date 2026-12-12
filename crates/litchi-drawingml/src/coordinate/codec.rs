@@ -147,7 +147,7 @@ impl Coordinate {
     /// Returns a lexical or range error if the measure cannot be represented.
     pub fn parse_emu(value: &str) -> Result<i64, ParseError> {
         if value.len() <= MAX_BYTES
-            && let Ok(n) = value.trim_matches(xsd_whitespace).parse::<i64>()
+            && let Ok(n) = crate::lexical::integer::<i64>(value)
         {
             return Self::emu(n).map(|_| n);
         }
@@ -197,8 +197,7 @@ impl Coordinate {
                 i64::MAX
             },
         };
-        let emu = whole
-            .parse::<i64>()
+        let emu = crate::lexical::integer::<i64>(whole)
             .ok()
             .and_then(|n| n.checked_mul(scale))
             .and_then(|n| n.checked_add(carry))
@@ -231,9 +230,8 @@ impl Coordinate {
         if value.is_empty() {
             return Err(ParseError::InvalidNumber);
         }
-        let parsed = value
-            .parse::<i64>()
-            .map_err(|_error| ParseError::InvalidNumber)?;
+        let parsed =
+            crate::lexical::integer::<i64>(value).map_err(|_error| ParseError::InvalidNumber)?;
         Self::emu(parsed)
     }
 }
@@ -313,9 +311,8 @@ impl Extent {
         if value.is_empty() {
             return Err(ParseError::InvalidExtent);
         }
-        let value = value
-            .parse::<i64>()
-            .map_err(|_error| ParseError::InvalidExtent)?;
+        let value =
+            crate::lexical::integer::<i64>(value).map_err(|_error| ParseError::InvalidExtent)?;
         Self::emu(value)
     }
 }

@@ -1259,8 +1259,7 @@ fn validate_link<R: std::io::BufRead>(
         if reference.starts_with('{') {
             let _ = Guid::new(reference).map_err(value_error)?;
         } else {
-            reference
-                .parse::<u32>()
+            crate::lexical::integer::<u32>(&reference)
                 .map_err(|_| invalid("InkML link ref is invalid"))?;
         }
     }
@@ -1291,8 +1290,7 @@ fn ensure_typed_limit(kind: crate::LimitKind, observed: usize, maximum: usize) -
 fn parse_int(value: Option<String>, name: &'static str) -> Result<Option<i32>> {
     value
         .map(|value| {
-            value
-                .parse::<i32>()
+            crate::lexical::integer::<i32>(&value)
                 .map_err(|_| value_error(ValueError::Integer { name }))
         })
         .transpose()
@@ -1307,7 +1305,10 @@ fn validate_points(value: &str) -> std::result::Result<(), ()> {
         let mut pieces = point.split(',');
         let x = pieces.next().ok_or(())?;
         let y = pieces.next().ok_or(())?;
-        if pieces.next().is_some() || x.parse::<i64>().is_err() || y.parse::<i64>().is_err() {
+        if pieces.next().is_some()
+            || crate::lexical::integer::<i64>(x).is_err()
+            || crate::lexical::integer::<i64>(y).is_err()
+        {
             return Err(());
         }
         count += 1;

@@ -337,8 +337,7 @@ fn parse_required_reference(
         .copied()
         .filter(|node| node.namespace == CS && node.name == expected)
         .ok_or_else(|| invalid_error(format!("missing cs:{expected}")))?;
-    let index = required_attribute(node, "idx", ignorable)?
-        .parse::<u32>()
+    let index = crate::lexical::integer::<u32>(required_attribute(node, "idx", ignorable)?)
         .map_err(|_error| invalid_error(format!("invalid {expected} index")))?;
     let modifiers = modifiers(node, ignorable, limits)?;
     reject_attributes(node, &["idx", "mods"], ignorable, expected)?;
@@ -421,7 +420,9 @@ fn parse_style_color(
         check_string(raw, 256, "style color value")?;
     }
     reject_attributes(node, &["val"], ignorable, "styleClr")?;
-    let index = raw.as_deref().and_then(|value| value.parse::<u32>().ok());
+    let index = raw
+        .as_deref()
+        .and_then(|value| crate::lexical::integer::<u32>(value).ok());
     let automatic = raw.as_deref() == Some("auto");
     Ok(ColorValue {
         raw,
@@ -450,8 +451,7 @@ fn parse_marker_layout(node: &Node, ignorable: &HashSet<String>) -> Result<Marke
     };
     let size = optional_attribute(node, "size", ignorable)
         .map(|value| {
-            value
-                .parse::<u8>()
+            crate::lexical::integer::<u8>(value)
                 .map_err(|_error| invalid_error("invalid marker size"))
         })
         .transpose()?;
@@ -971,8 +971,7 @@ fn optional_u32_attribute(
 ) -> Result<Option<u32>> {
     optional_attribute(node, name, ignorable)
         .map(|value| {
-            value
-                .parse::<u32>()
+            crate::lexical::integer::<u32>(value)
                 .map_err(|_error| invalid_error(format!("invalid {} {name}", node.name)))
         })
         .transpose()
@@ -1070,8 +1069,7 @@ fn validate_hex_rgb(value: &str) -> Result<()> {
 }
 
 fn validate_integer(value: &str, label: &str) -> Result<()> {
-    value
-        .parse::<i64>()
+    crate::lexical::integer::<i64>(value)
         .map_err(|_error| invalid_error(format!("invalid {label}")))?;
     Ok(())
 }
@@ -1080,7 +1078,7 @@ fn validate_double(value: &str) -> Result<()> {
     if value.is_empty() {
         return invalid("empty lineWidthScale");
     }
-    if !matches!(value, "INF" | "-INF" | "NaN") && value.parse::<f64>().is_err() {
+    if !matches!(value, "INF" | "-INF" | "NaN") && crate::lexical::number(value).is_err() {
         return invalid("invalid lineWidthScale double");
     }
     Ok(())

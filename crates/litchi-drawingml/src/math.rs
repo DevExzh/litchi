@@ -176,7 +176,7 @@ impl HostRun {
         self.attributes
             .iter()
             .find(|(key, _)| key == "sz")
-            .and_then(|(_, value)| value.parse::<u32>().ok())
+            .and_then(|(_, value)| crate::lexical::integer::<u32>(value).ok())
             .filter(|size| (100..=400_000).contains(size))
             .map(|size| f64::from(size) / 100.0)
     }
@@ -1034,9 +1034,10 @@ pub fn max_raw_shape_id(xml: &[u8]) -> Result<u32> {
             {
                 for attribute in element.checked_attributes().flatten() {
                     if attribute.key.as_ref() == b"id"
-                        && let Some(id) = std::str::from_utf8(&attribute.value)
-                            .ok()
-                            .and_then(|value| value.trim().parse::<u32>().ok())
+                        && let Some(id) =
+                            crate::lexical::decode(b"cNvPr", &attribute, element.decoder())
+                                .ok()
+                                .and_then(|value| crate::lexical::integer::<u32>(&value).ok())
                     {
                         maximum = maximum.max(id);
                     }
@@ -1066,9 +1067,9 @@ pub fn cnvpr_id(xml: &[u8]) -> Result<Option<u32>> {
                     .flatten()
                     .find(|attribute| attribute.key.as_ref() == b"id")
                     .and_then(|attribute| {
-                        std::str::from_utf8(&attribute.value)
+                        crate::lexical::decode(b"cNvPr", &attribute, element.decoder())
                             .ok()
-                            .and_then(|value| value.trim().parse().ok())
+                            .and_then(|value| crate::lexical::integer::<u32>(&value).ok())
                     }));
             },
             Event::Eof => return Ok(None),

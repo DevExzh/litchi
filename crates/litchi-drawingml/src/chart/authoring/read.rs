@@ -118,43 +118,96 @@ fn title_text(title: Option<&TitleText>) -> Option<String> {
     }
 }
 
-/// The first `a:srgbClr` of shape properties, with its `a:alpha` as an
-/// alpha byte. A value that is not six hexadecimal digits reads as absent.
-pub(crate) fn shape_color(properties: Option<&ShapeProperties>) -> Option<Argb> {
-    let xml = String::from_utf8_lossy(properties?.as_xml()).into_owned();
-    let start = xml.find("srgbClr")?;
-    let rest = &xml[start..];
-    let value = Rgb::parse(rest.split("val=\"").nth(1)?.get(..6)?).ok()?;
-    let element_end = rest.find("</a:srgbClr>").or_else(|| rest.find("/>"))?;
-    let alpha = rest[..element_end]
-        .split("alpha val=\"")
-        .nth(1)
-        .and_then(|tail| tail.split('"').next())
-        .and_then(|alpha| alpha.parse::<u32>().ok());
-    Some(match alpha {
-        Some(alpha) => Argb::with_alpha(
-            value,
-            u8::try_from(alpha.saturating_mul(255).saturating_add(50_000) / 100_000)
-                .unwrap_or(u8::MAX),
-        ),
-        None => Argb::opaque(value),
-    })
+/// Read the first DrawingML line and RGB color of preserved chart properties.
+/// Some chart fragments inherit their namespace bindings from the chart.
+fn shape_style(properties: Option<&ShapeProperties>) -> (Option<Argb>, Option<f64>) {
+    use quick_xml::{NsReader, events::Event, name::ResolveResult};
+
+    let Some(properties) = properties else {
+        return (None, None);
+    };
+    let mut reader = NsReader::from_reader(properties.as_xml());
+    let mut depth = 0;
+    let mut color = None;
+    let mut rgb_depth = None;
+    let mut width = None;
+    while let Ok((ns, event)) = reader.read_resolved_event() {
+        match &event {
+            Event::Start(tag) | Event::Empty(tag) => {
+                let drawing = match ns {
+                    ResolveResult::Bound(uri) => {
+                        uri.as_ref() == super::DRAWING_NS.as_bytes()
+                            || uri.as_ref() == b"http://purl.oclc.org/ooxml/drawingml/main"
+                    },
+                    ResolveResult::Unknown(prefix) => prefix == b"a",
+                    ResolveResult::Unbound => false,
+                };
+                let attr = |key| {
+                    crate::lexical::attribute(tag, key, tag.decoder())
+                        .ok()
+                        .flatten()
+                };
+                if drawing {
+                    match tag.local_name().as_ref() {
+                        b"ln" if width.is_none() => {
+                            width = attr(b"w")
+                                .and_then(|s| crate::lexical::integer::<u32>(&s).ok())
+                                .map(|w| f64::from(w) / 12_700.0);
+                        },
+                        b"srgbClr" if color.is_none() => {
+                            color = attr(b"val")
+                                .and_then(|s| Rgb::parse(&s).ok())
+                                .map(Argb::opaque);
+                            if matches!(event, Event::Start(_)) {
+                                rgb_depth = Some(depth + 1);
+                            }
+                        },
+                        b"alpha" if rgb_depth == Some(depth) => {
+                            if let Some(rgb) = color
+                                && let Some(alpha) = attr(b"val").and_then(|s| {
+                                    crate::lexical::percentage_in(&s, 0, 100_000).ok()
+                                })
+                            {
+                                color = Some(Argb::with_alpha(
+                                    rgb.rgb(),
+                                    ((alpha * 255 + 50_000) / 100_000) as u8,
+                                ));
+                            }
+                        },
+                        _ => {},
+                    }
+                }
+                if matches!(event, Event::Start(_)) {
+                    depth += 1;
+                }
+            },
+            Event::End(_) => {
+                if rgb_depth == Some(depth) {
+                    rgb_depth = None;
+                }
+                depth -= 1;
+            },
+            Event::Eof => break,
+            _ => {},
+        }
+    }
+    (color, width)
 }
 
-/// The line width, in points, of shape properties' `a:ln/@w`.
-fn line_width(properties: Option<&ShapeProperties>) -> Option<f64> {
-    let xml = String::from_utf8_lossy(properties?.as_xml()).into_owned();
-    let line = &xml[xml.find("<a:ln")?..];
-    let width = line
-        .split_once('>')?
-        .0
-        .split("w=\"")
-        .nth(1)?
-        .split('"')
-        .next()?
-        .parse::<f64>()
-        .ok()?;
-    Some(width / 12_700.0)
+pub(crate) fn shape_color(properties: Option<&ShapeProperties>) -> Option<Argb> {
+    shape_style(properties).0
+}
+
+#[test]
+fn chart_formatting_resolves_aliased_and_encoded_scalar_attributes() {
+    let xml = br#"<c:spPr xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:q="http://schemas.openxmlformats.org/drawingml/2006/main"><q:ln w=' +0127&#48;0 '><q:solidFill><q:srgbClr val='aabbcc'><q:alpha val='50.000&#48;%'/></q:srgbClr></q:solidFill></q:ln></c:spPr>"#;
+    let properties = ShapeProperties::from_xml(xml.to_vec()).unwrap();
+    let (color, width) = shape_style(Some(&properties));
+    assert_eq!(
+        color,
+        Some(Argb::with_alpha(Rgb::parse("AABBCC").unwrap(), 128))
+    );
+    assert_eq!(width, Some(1.0));
 }
 
 fn binding(chart: &Chart) -> Binding {
@@ -232,7 +285,8 @@ fn of_chart(chart: &Chart) -> Result<Spec> {
             title_text(series.title.as_ref()).unwrap_or_default(),
             values,
         );
-        if let Some(color) = shape_color(series.shape_properties.as_ref()) {
+        let (color, width) = shape_style(series.shape_properties.as_ref());
+        if let Some(color) = color {
             built = built.with_color(color);
         }
         if single_pie && !series.data_points.is_empty() {
@@ -254,7 +308,7 @@ fn of_chart(chart: &Chart) -> Result<Spec> {
             appearance.marker_color =
                 shape_color(series.marker_shape_properties.as_ref()).map(Argb::rgb);
         }
-        if let Some(width) = line_width(series.shape_properties.as_ref())
+        if let Some(width) = width
             && (width - 2.25).abs() > f64::EPSILON
         {
             appearance.line_width = Some(width);

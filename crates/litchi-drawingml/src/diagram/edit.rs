@@ -753,7 +753,7 @@ impl Parsed {
                                 .unwrap_or_default()
                                 .to_owned(),
                             order: attribute(&values, "srcOrd")
-                                .and_then(|value| value.trim().parse().ok())
+                                .and_then(|value| crate::lexical::integer(value).ok())
                                 .unwrap_or(0),
                         });
                     } else if dgm && local == b"extLst" && depth == 1 {

@@ -1452,17 +1452,16 @@ fn decode_attribute(value: &[u8]) -> Vec<u8> {
 }
 
 fn parse_u32(value: &[u8]) -> Result<u32> {
-    std::str::from_utf8(value)
-        .map_err(|_error| Error::Invalid("chart numeric attribute is not UTF-8".into()))?
-        .parse()
+    let text = std::str::from_utf8(value)
+        .map_err(|_error| Error::Invalid("chart numeric attribute is not UTF-8".into()))?;
+    crate::lexical::integer(text)
         .map_err(|_error| Error::Invalid("chart numeric attribute is invalid".into()))
 }
 
 fn parse_f64(value: &[u8]) -> Result<f64> {
     let value = std::str::from_utf8(value)
         .map_err(|_error| Error::Invalid("chart numeric attribute is not UTF-8".into()))?;
-    let value = value
-        .parse::<f64>()
+    let value = crate::lexical::number(value)
         .map_err(|_error| Error::Invalid("chart numeric attribute is invalid".into()))?;
     if value.is_finite() {
         Ok(value)
@@ -1492,13 +1491,17 @@ fn replace_attribute_if_changed(
         return insert_at(
             xml,
             insertion,
-            format!(r#" {name}="{}""#, escape_xml(value)).as_bytes(),
+            format!(r#" {name}="{}""#, crate::lexical::escape_attribute(value)).as_bytes(),
         );
     };
     if decode_attribute(&attribute.value) == value.as_bytes() {
         return Ok(xml.to_vec());
     }
-    replace_range(xml, attribute.value_range, escape_xml(value).as_bytes())
+    replace_range(
+        xml,
+        attribute.value_range,
+        crate::lexical::escape_attribute(value).as_bytes(),
+    )
 }
 
 fn replace_text(xml: &[u8], document: &Document, node: usize, value: &str) -> Result<Vec<u8>> {
