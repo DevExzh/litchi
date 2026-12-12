@@ -962,3 +962,79 @@ fn a_converted_graph_frame_keeps_its_sibling_textbox_editable() {
     let xml = std::str::from_utf8(slides[0].part().part().blob()).unwrap();
     assert!(xml.contains("MSGraph.Chart.8") && xml.contains("<a:blip r:embed="));
 }
+
+#[test]
+fn drawing_and_text_format_batches_keep_atomic_rollback_and_replay() {
+    use litchi_ops::Key;
+    each_owner(&fixture(), |source| {
+        let before = source.to_bytes().unwrap();
+        let commands = || {
+            [
+                batch_set(
+                    FIRST,
+                    Props::new()
+                        .with(Key::wire("name"), "New title")
+                        .with(Key::wire("fill"), "AABBCC"),
+                ),
+                batch_set(
+                    SECOND,
+                    Props::new()
+                        .with(Key::wire("align"), "center")
+                        .with(Key::wire("spaceAfter"), "6pt"),
+                ),
+            ]
+        };
+        let commit = source.batch(commands(), BatchMode::Atomic).unwrap();
+        assert_eq!(
+            property(commit.file(), FIRST, "name").as_deref(),
+            Some("New title")
+        );
+        assert_eq!(
+            property(commit.file(), FIRST, "fill").as_deref(),
+            Some("#AABBCC")
+        );
+        assert_eq!(
+            property(commit.file(), SECOND, "align").as_deref(),
+            Some("center")
+        );
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            before
+        );
+        let mut invalid = commands();
+        invalid[1].props = Some(
+            Props::new()
+                .with(Key::wire("align"), "center")
+                .with(Key::wire("lineSpacing"), "bad"),
+        );
+        assert_eq!(
+            source.batch(invalid, BatchMode::Atomic).unwrap_err().item(),
+            Some(1)
+        );
+        assert_eq!(source.to_bytes().unwrap(), before);
+    });
+}
+
+#[test]
+fn direct_style_edits_refuse_dual_storage() {
+    use litchi_ops::Key;
+    let original = dual_format_deck();
+    each_owner(&original, |source| {
+        for (key, value) in [("fill", "FF00AA"), ("align", "right"), ("name", "New name")] {
+            assert_eq!(
+                source
+                    .set(FIRST, props! {Key::wire(key)=>value})
+                    .unwrap_err()
+                    .code(),
+                Code::UnsupportedCapability
+            );
+        }
+        assert_eq!(source.to_bytes().unwrap(), original);
+    });
+}
