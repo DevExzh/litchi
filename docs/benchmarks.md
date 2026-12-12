@@ -49,6 +49,16 @@ bench="${CARGO_TARGET_DIR:-target}/release/matched_xlsb"
 /usr/bin/time -v "$bench" calamine book.xlsb
 ```
 
+Use the tracked 18-sheet chart workbook to measure package opening and
+relationship processing when there are few cells per sheet.
+
+```sh
+small=test-data/microsoft-office/excel/excel-chart-families.xlsb
+"$bench" check "$small"
+/usr/bin/time -v "$bench" litchi "$small"
+/usr/bin/time -v "$bench" calamine "$small"
+```
+
 Run the generated workload suite for selected formats.
 
 ```sh
