@@ -899,9 +899,11 @@ The format is based on [Keep a Changelog], and this project adheres to
   output limits while preserving path and in-memory text termination behavior.
 - Caller-imposed RTF builder source limits surface through unified errors as
   `limit_exceeded` with the native cause retained.
-- Numbers preserves decimal values and signed zero across edits and imports.
-  Imports reject duplicate formula prefixes and report resource limits when
-  reopening a workbook. Other formats retain their batch import refusals.
+- Numbers imports preserve exact decimal128 values and signed zero. Numbers
+  that would require rounding stay as text. Imports can replace formulas
+  and update cells beside unchanged formulas while refreshing dependents.
+  They reject duplicate formula prefixes and report the actual resource
+  limits reached during calculation and reopening.
 - Pages rejects unsupported note placements, reports unknown note placement
   on note reads and counts retained formatter changes toward the edit budget.
 - Pages table queries report a corrupt table catalog consistently with the
