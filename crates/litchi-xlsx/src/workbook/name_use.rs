@@ -30,7 +30,13 @@ impl Workbook {
         }
         let mut after = before.to_vec();
         after.remove(index);
-        CatalogChange::new(before, &after).in_package(self.opc_package())
+        self.defined_name_change_dependency(&after)
+    }
+
+    /// The first consumer that would change binding under a proposed name
+    /// directory, including a newly introduced local shadow.
+    pub fn defined_name_change_dependency(&self, after: &[DefinedName]) -> Result<Option<String>> {
+        CatalogChange::new(self.defined_names(), after).in_package(self.opc_package())
     }
 }
 

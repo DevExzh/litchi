@@ -155,17 +155,18 @@ impl Xlsx {
             &base,
             limits.max_snapshot_bytes(),
         ))?;
-        edit.replace_defined_names(names)
-            .map_err(|error| match error {
-                litchi_xlsx::Error::Refused(ref refusal)
-                    if refusal.operation() == "replace_defined_names" =>
-                {
-                    Error::from(error)
-                        .with_format(FileFormat::Xlsx)
-                        .caused_by_argument(Code::InvalidArgument)
-                },
-                other => Error::from(other),
-            })?;
+        if let Err(error) = edit.replace_defined_names(names) {
+            if matches!(&error,litchi_xlsx::Error::Refused(refusal) if refusal.operation()=="replace_defined_names")
+                && let Some(path) = base.workbook_ref().defined_name_change_dependency(names)?
+            {
+                return Err(Error::new(
+                    Code::InvalidArgument,
+                    format!("the proposed name catalog changes the formula binding at {path}"),
+                )
+                .with_format(FileFormat::Xlsx));
+            }
+            return Err(Error::from(error));
+        }
         let commit = edit.commit()?;
         let size = commit.patch().retained_bytes();
         let changed = commit.diagnostics().changed();
