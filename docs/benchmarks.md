@@ -34,6 +34,44 @@ cargo bench -p litchi-bench --bench matched_xlsx -- \
   --sample-size 10 --warm-up-time 0.1 --measurement-time 0.1
 ```
 
+Measure whole-workbook XLSB reads in separate processes. Generate an input
+with 10000, 100000 or 1000000 cells, or use a tracked workbook such as
+`test-data/ooxml/xlsb/sample.xlsb`. The check compares worksheet names,
+absolute coordinates and typed nonblank values, including stored formula
+results and raw date serials. The Litchi worker opens a
+`litchi::xlsb::SourceBackedWorkbook` and calls `visit_cached_values` on
+each worksheet. The Calamine worker uses `Xlsb::worksheet_cells_reader`.
+
+```sh
+cargo build --release -p litchi-bench --bin matched_xlsb
+bench="${CARGO_TARGET_DIR:-target}/release/matched_xlsb"
+"$bench" generate 100000 book.xlsb
+"$bench" check book.xlsb
+/usr/bin/time -v "$bench" litchi book.xlsb
+/usr/bin/time -v "$bench" calamine book.xlsb
+```
+
+The `generate` command puts up to 100,000 cells on each worksheet.
+Use `generate-single` to measure the same workload on one worksheet,
+including its row headers and other structural records.
+
+```sh
+"$bench" generate-single 1000000 single.xlsb
+"$bench" check single.xlsb
+/usr/bin/time -v "$bench" litchi single.xlsb
+/usr/bin/time -v "$bench" calamine single.xlsb
+```
+
+Use the tracked 18-sheet chart workbook to measure package opening and
+relationship processing when there are few cells per sheet.
+
+```sh
+small=test-data/microsoft-office/excel/excel-chart-families.xlsb
+"$bench" check "$small"
+/usr/bin/time -v "$bench" litchi "$small"
+/usr/bin/time -v "$bench" calamine "$small"
+```
+
 Run the generated workload suite for selected formats.
 
 ```sh
@@ -56,10 +94,13 @@ cargo bench -p litchi --features xlsx --bench large_xlsx
 ```
 
 Run the large-document suite, or append a Criterion filter such as
-`-- large/docx/append_100` to select one workload.
+`-- large/docx/append_100` to select one workload. Each DOCX `query_cold`, `text`, `metadata` and
+`markdown` sample reads a newly opened file. Criterion times the read after
+setup. The `query` workload reuses its file handle. Enable the `markdown`
+feature to time Markdown export.
 
 ```sh
-cargo bench -p litchi --features docx,xlsx,pptx --bench large_ooxml
+cargo bench -p litchi --features docx,xlsx,pptx,markdown --bench large_ooxml
 ```
 
 The tables and plots below are pinned local runs. The process was pinned to

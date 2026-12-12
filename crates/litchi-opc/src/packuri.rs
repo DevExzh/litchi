@@ -123,22 +123,20 @@ impl PackURI {
     /// backslashes, contains a query or fragment, escapes the package root,
     /// or does not otherwise resolve to a canonical package path.
     pub fn from_rel_ref(base_uri: &str, relative_ref: &str) -> Result<Self, PackUriError> {
-        if let Some(absolute) = relative_ref.strip_prefix('/') {
-            if simple_segments(absolute) {
-                return Ok(Self {
-                    uri: relative_ref.to_owned(),
-                });
-            }
-        } else if simple_segments(relative_ref)
-            && (base_uri == "/" || base_uri.strip_prefix('/').is_some_and(simple_segments))
+        // An absolute target starts at the package root. For a directory
+        // base, accept one existing separator before joining the target.
+        let (base, target) = relative_ref
+            .strip_prefix('/')
+            .map_or((base_uri, relative_ref), |path| ("/", path));
+        if simple_segments(target)
+            && (base == "/"
+                || base
+                    .strip_prefix('/')
+                    .is_some_and(|dir| simple_segments(dir.strip_suffix('/').unwrap_or(dir))))
         {
-            let mut uri = String::with_capacity(base_uri.len() + relative_ref.len() + 1);
-            uri.push_str(base_uri);
-            if base_uri != "/" {
-                uri.push('/');
-            }
-            uri.push_str(relative_ref);
-            return Ok(Self { uri });
+            return Ok(Self {
+                uri: Self::join_paths(base, target),
+            });
         }
         if relative_ref.is_empty() {
             return Err(PackUriError::new(
@@ -389,13 +387,17 @@ impl PackURI {
         None
     }
 
-    /// Helper function to join two paths using forward slashes
+    /// Ordinary targets keep the joined string. Reserve its full byte length
+    /// so appending the target never reallocates the directory prefix.
     fn join_paths(base: &str, rel: &str) -> String {
-        if base.ends_with('/') {
-            format!("{base}{rel}")
-        } else {
-            format!("{base}/{rel}")
+        let needs_slash = !base.ends_with('/');
+        let mut joined = String::with_capacity(base.len() + usize::from(needs_slash) + rel.len());
+        joined.push_str(base);
+        if needs_slash {
+            joined.push('/');
         }
+        joined.push_str(rel);
+        joined
     }
 
     /// Helper function to normalize a path (resolve ".." and ".")
@@ -792,6 +794,28 @@ mod tests {
         assert!(PackURI::from_rel_ref("/", "../escape.xml").is_err());
         assert!(PackURI::from_rel_ref("/word", "https://example.com/a.xml").is_err());
         assert!(PackURI::from_rel_ref("/word", "document.xml#bookmark").is_err());
+    }
+
+    #[test]
+    fn joins_relationship_targets_with_or_without_a_directory_separator() {
+        for base in ["/xl", "/xl/"] {
+            for (target, expected) in [
+                ("worksheets/sheet1.xml", "/xl/worksheets/sheet1.xml"),
+                ("./media/image%201.png", "/xl/media/image%201.png"),
+                ("../docProps/core.xml", "/docProps/core.xml"),
+            ] {
+                assert_eq!(
+                    PackURI::from_rel_ref(base, target).unwrap().as_str(),
+                    expected
+                );
+            }
+        }
+        assert_eq!(
+            PackURI::from_rel_ref("/", "xl/workbook.xml")
+                .unwrap()
+                .as_str(),
+            "/xl/workbook.xml"
+        );
     }
 
     #[test]

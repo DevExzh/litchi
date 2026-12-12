@@ -74,8 +74,7 @@ impl Run {
                 .ok_or_else(|| Error::InvalidFormat("Word run offset does not fit usize".into()))?;
             let raw_event = reader
                 .read_event()
-                .map_err(|error| Error::Xml(error.to_string()))?
-                .into_owned();
+                .map_err(|error| Error::Xml(error.to_string()))?;
             let resolver = reader.resolver();
             let (namespace, event) = resolver.resolve_event(raw_event);
             let event_end = origin

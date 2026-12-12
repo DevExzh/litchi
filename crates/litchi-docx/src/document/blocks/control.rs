@@ -224,7 +224,7 @@ pub(super) fn parse(fragment: &[u8], inherited: &NamespaceBindings) -> Result<Id
                 maximum: if depth >= 256 { 256 } else { 1_000_000 },
             });
         }
-        super::scan::validate_element(&reader, &element)?;
+        super::scan::validate_element(reader.resolver(), reader.decoder(), &element)?;
         let (namespace, local) = reader.resolver().resolve_element(element.name());
         let is_word = is_wordprocessing_namespace(&namespace);
         match depth {

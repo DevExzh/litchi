@@ -73,7 +73,13 @@ pub(super) fn element_prefix(element: &BytesStart<'_>) -> Vec<u8> {
 }
 
 pub(super) fn same_word_prefix(element: &BytesStart<'_>, prefix: Option<&[u8]>) -> bool {
-    prefix.is_some_and(|prefix| element_prefix(element) == prefix)
+    prefix.is_some_and(|prefix| {
+        element
+            .name()
+            .prefix()
+            .map_or(&[][..], |name| name.into_inner())
+            == prefix
+    })
 }
 
 pub(super) fn same_word_prefix_end(element: &BytesEnd<'_>, prefix: Option<&[u8]>) -> bool {

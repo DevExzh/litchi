@@ -320,18 +320,18 @@ fn elements_with_lists(
         doc.check_source()?;
         return result;
     }
-    let elements = view.elements()?;
-    #[allow(unreachable_patterns, reason = "document formats are feature-gated")]
-    let lists = match view.inner() {
-        #[cfg(feature = "docx")]
-        Inner::Docx(docx) => {
-            let package = docx.markdown_package()?;
-            docx.owner()
-                .finish((|| resolve_docx_lists(&package.document()?))())?
-        },
-        _ => Vec::new(),
-    };
-    Ok((elements, lists))
+    #[cfg(feature = "docx")]
+    #[allow(
+        irrefutable_let_patterns,
+        reason = "a DOCX-only build has one document variant"
+    )]
+    if let Inner::Docx(docx) = view.inner() {
+        let package = docx.markdown_package()?;
+        return docx
+            .owner()
+            .finish((|| docx_elements_with_lists(&package.document()?))());
+    }
+    Ok((view.elements()?, Vec::new()))
 }
 
 /// Render the visible ODT content in a single ordered pass so a heading's
@@ -423,7 +423,9 @@ fn check_source(view: &DocumentView<'_>) -> Result<()> {
 }
 
 #[cfg(feature = "docx")]
-fn resolve_docx_lists(document: &litchi_docx::Document) -> Result<Vec<Option<ListItemInfo>>> {
+fn docx_elements_with_lists(
+    document: &litchi_docx::Document,
+) -> Result<(Vec<DocumentElement>, Vec<Option<ListItemInfo>>)> {
     use litchi_docx::list::ListKind;
 
     let elements = document.elements_with_resolved_list_items()?;
@@ -431,15 +433,15 @@ fn resolve_docx_lists(document: &litchi_docx::Document) -> Result<Vec<Option<Lis
     resolved
         .try_reserve_exact(elements.len())
         .map_err(|source| allocation("Markdown DOCX list metadata", source))?;
+    let mut projected = Vec::new();
+    projected
+        .try_reserve_exact(elements.len())
+        .map_err(|source| allocation("Markdown DOCX elements", source))?;
     for (element, item) in elements {
-        if let litchi_docx::Element::Unknown(block) = element {
-            if crate::view::document::docx_unknown_carries_no_content(&block) {
-                continue;
-            }
-            return Err(unrepresentable(
-                "Markdown export cannot preserve an active unmodeled DOCX body block",
-            ));
-        }
+        let Some(element) = crate::view::document::docx_element(element)? else {
+            continue;
+        };
+        projected.push(element);
         let Some(item) = item else {
             resolved.push(None);
             continue;
@@ -467,7 +469,7 @@ fn resolve_docx_lists(document: &litchi_docx::Document) -> Result<Vec<Option<Lis
         };
         resolved.push(Some(info));
     }
-    Ok(resolved)
+    Ok((projected, resolved))
 }
 
 /// The list marker of each DOC element: the label Word displays, resolved

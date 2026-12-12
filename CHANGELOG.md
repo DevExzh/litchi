@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- XLSB worksheets expose `SourceBackedWorksheet::visit_cached_values` for sequential reads of stored cells and cached formula results. DOCX indexed blocks expose their owning container through `IndexedBlock::into_container`.
 - Generated-input fuzz targets exercise OPC packages, compound workbooks, OpenDocument spreadsheet grids, and RTF groups from open through publication.
 - Fuzz targets build ZIP packages and compound files whose headers, sector chains, directory links and stream sizes disagree, and generate package XML, OpenDocument XML, RTF groups, spreadsheet repeat counts and BIFF cell ranges at and just above their limits.
 - Added fuzz coverage for Office editing and conversion, encrypted packages, spreadsheet formulas, OpenDocument round trips, iWork framing, and embedded equations.
@@ -312,6 +313,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- DOCX text, paragraph queries and Markdown export reuse XML and namespace data. XLSB worksheets store ordinary cells more compactly. OOXML readers resolve ordinary relative paths with a single allocation.
 - Rasterizing an SVG that contains only shapes now skips system font loading.
 - XLSX opens and reads small workbooks faster and applies sparse cell edits across rows with Excel view and layout metadata. XLSB cell edits copy less data.
 - XLSX sparse edits preserve validated cell styles. Text stays inline when appending a shared string could resolve a dangling reference. Effective shared-string edits correct stale counts using resolved cell values.
@@ -585,6 +587,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Fixed
 
 - Size and checksum mismatches found while reading a ZIP member through a positional reader keep their own error kind instead of surfacing as I/O errors, so callers report them as corrupt input.
+- XLSB `visit_cached_values` delivers cells only from completed rows. A limit reached mid-row now returns an error before any callback can see a provisional value.
+- Sequential XLSB reads validate tables and external links even on formula-free worksheets. A single worksheet can now hold a million cells under the default scan limits. Explicit binary-index limits still apply.
+- Sequential XLSB reads now check worksheet features, scenarios, comments and formula references like grid reads. They report worksheet repairs once and return the same error when PivotTable formula context is unavailable.
+- XLSB grids and sequential reads reject truncated cells, inconsistent row or formula lengths and misplaced shared or array formula definitions. Both report ignored trailing cell bytes and keep the last value at a repeated coordinate, including cells before the first row header.
 - PPTX publication preserves C0 and C1 control characters in external hyperlink targets using URI percent escapes.
 - The public RTF document header ends with a delimiting space, so body text that starts with a digit or a space survives a round trip. Callers that wrote their own space after `write_document_header` should remove it; it now becomes a leading space in the body.
 - VBA projects can publish designer and name-map identifiers whose ASCII capitalization differs from the module directory.

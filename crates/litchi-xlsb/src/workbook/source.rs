@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 use std::fmt;
-use std::io::{self, Cursor, Read, Write};
+use std::io::{self, Read, Write};
 use std::ops::ControlFlow;
 use std::sync::{Arc, Mutex};
 
@@ -20,8 +20,10 @@ use super::catalog::{Kind, State};
 use super::model::Workbook;
 use crate::external_link::{ExternalLinkLimits, Link};
 use crate::leniency::{Leniency, Tolerance, ToleranceReport};
+use crate::package::cells_reader::{CellSink, CellsReader};
 use crate::package::error::{Error, Result};
 use crate::package::formula::{Context, Definition, ExternalBook};
+use crate::package::records::Stream;
 use crate::package::shared_strings::SharedString;
 use crate::package::styles_table::StylesTable;
 use crate::package::table::Table;
@@ -70,6 +72,8 @@ struct SheetMetadata {
     state: State,
     /// The compact worksheet repair report survives semantic-cache eviction.
     tolerance: OnceCell<ToleranceReport>,
+    /// A complete scalar walk supersedes partial feature and indexed reads.
+    sequential_tolerance: OnceCell<Box<ToleranceReport>>,
     /// Repairs from the scalar-only indexed projection. A later successful
     /// full worksheet read supersedes this report in the aggregate accessor.
     cached_value_tolerance: OnceCell<ToleranceReport>,
@@ -132,13 +136,13 @@ struct MaterializationInputs {
     name: String,
     shared_strings: Arc<Vec<SharedString>>,
     formula_context: Context,
-    workbook_position: usize,
     cell_xf_count: usize,
     comments_part: Option<PackURI>,
 }
 
 mod cursor;
 mod features;
+mod values;
 pub use cursor::CellCursor;
 
 /// A bounded XLSB workbook catalog whose worksheet bodies remain deferred.
@@ -229,7 +233,10 @@ impl SourceBackedIndexedWorksheet {
                         row,
                         &mut Tolerance::recording_with(&mut report, self.inner.leniency),
                     )?;
-                    (Some(self.scalar_value(value)?), report)
+                    (
+                        Some(self.inner.scalar_value(value, self.limits.raw, &mut None)?),
+                        report,
+                    )
                 },
                 None => (None, ToleranceReport::default()),
             };
@@ -262,118 +269,56 @@ impl SourceBackedIndexedWorksheet {
 
     fn visit_cached_values_with_report<B, F>(
         &self,
-        mut visit: F,
+        visit: F,
     ) -> Result<(ControlFlow<B>, ToleranceReport)>
     where
         F: FnMut(crate::binary_index::CellOffset, CellValue) -> ControlFlow<B>,
     {
         let _ = preflight_package(&self.inner.package)?;
+        let result = self
+            .inner
+            .scan_values(self.worksheet.as_bytes(), self.limits, visit);
+        postflight_package(&self.inner.package)?;
+        result
+    }
+}
+
+impl SourceInner {
+    fn scan_values<B>(
+        &self,
+        worksheet: &[u8],
+        limits: crate::binary_index::Limits,
+        mut visit: impl FnMut(crate::binary_index::CellOffset, CellValue) -> ControlFlow<B>,
+    ) -> Result<(ControlFlow<B>, ToleranceReport)> {
         let mut report = ToleranceReport::default();
-        let result = (|| {
-            let mut in_sheet_data = false;
-            let mut seen_sheet_data = false;
-            let mut current_row = None;
-            let mut record_count = 0usize;
-            for record_result in Records::bounded(self.worksheet.as_bytes(), self.limits.raw)? {
-                let record = record_result?;
-                record_count = record_count.checked_add(1).ok_or(Error::CapacityOverflow {
-                    resource: "indexed worksheet record count",
-                })?;
-                if record_count > self.limits.max_records {
-                    return Err(Error::limit(
-                        crate::workbook::LimitKind::IndexedRecords,
-                        record_count,
-                        self.limits.max_records,
-                    ));
-                }
-                match record.kind() {
-                    kind::BEGIN_SHEET_DATA => {
-                        if in_sheet_data || seen_sheet_data || !record.payload().is_empty() {
-                            return Err(Error::InvalidFormat(
-                                "indexed worksheet has invalid sheet-data framing",
-                            ));
-                        }
-                        in_sheet_data = true;
-                        seen_sheet_data = true;
-                        current_row = None;
-                    },
-                    kind::END_SHEET_DATA => {
-                        if !in_sheet_data || !record.payload().is_empty() {
-                            return Err(Error::InvalidFormat(
-                                "indexed worksheet has invalid sheet-data framing",
-                            ));
-                        }
-                        in_sheet_data = false;
-                        current_row = None;
-                    },
-                    kind::ROW_HDR if in_sheet_data => {
-                        let bytes = record.payload().get(..4).ok_or(Error::InvalidFormat(
-                            "indexed worksheet row header is truncated",
-                        ))?;
-                        let row = u32::from_le_bytes(bytes.try_into().map_err(|_error| {
-                            Error::InvalidFormat("indexed worksheet row header is truncated")
-                        })?);
-                        if row > crate::binary_index::MAX_ROW_INDEX {
-                            return Err(Error::InvalidFormat(
-                                "indexed worksheet row is outside the BIFF12 grid",
-                            ));
-                        }
-                        current_row = Some(row);
-                    },
-                    cell_kind if in_sheet_data && crate::binary_index::is_cell_kind(cell_kind) => {
-                        let row = current_row.ok_or(Error::InvalidFormat(
-                            "indexed worksheet cell has no row header",
-                        ))?;
-                        let bytes = record
-                            .payload()
-                            .get(..4)
-                            .ok_or(Error::InvalidFormat("indexed worksheet cell is truncated"))?;
-                        let column = u32::from_le_bytes(bytes.try_into().map_err(|_error| {
-                            Error::InvalidFormat("indexed worksheet cell is truncated")
-                        })?);
-                        if column > crate::binary_index::MAX_COLUMN_INDEX {
-                            return Err(Error::InvalidFormat(
-                                "indexed worksheet column is outside the BIFF12 grid",
-                            ));
-                        }
-                        let value = crate::binary_index::decode_cached_value(
-                            cell_kind,
-                            record.payload(),
-                            self.limits.raw,
-                            row,
-                            &mut Tolerance::recording_with(&mut report, self.inner.leniency),
-                        )?;
-                        let value = self.scalar_value(value)?;
-                        let offset = crate::binary_index::CellOffset {
-                            row,
-                            column,
-                            offset: u64::try_from(record.offset()).map_err(|_error| {
-                                Error::CapacityOverflow {
-                                    resource: "indexed worksheet record offset",
-                                }
-                            })?,
-                            record_kind: cell_kind.get(),
-                        };
-                        if let ControlFlow::Break(value) = visit(offset, value) {
-                            return Ok(ControlFlow::Break(value));
-                        }
-                    },
-                    _ => {},
-                }
-            }
-            if !seen_sheet_data || in_sheet_data {
-                return Err(Error::InvalidFormat(
-                    "indexed worksheet sheet-data framing is incomplete",
-                ));
-            }
-            Ok(ControlFlow::Continue(()))
-        })();
-        let fence = postflight_package(&self.inner.package);
-        fence?;
-        Ok((result?, report))
+        let mut strings = None;
+        let flow = crate::binary_index::visit_worksheet_records(
+            worksheet,
+            limits,
+            |_| Ok(()),
+            |offset, _, record| {
+                let value = crate::binary_index::decode_cached_value(
+                    record.kind(),
+                    record.payload(),
+                    limits.raw,
+                    offset.row,
+                    &mut Tolerance::recording_with(&mut report, self.leniency),
+                )?;
+                Ok(visit(
+                    offset,
+                    self.scalar_value(value, limits.raw, &mut strings)?,
+                ))
+            },
+        )?;
+        Ok((flow, report))
     }
 
-    fn scalar_value(&self, value: crate::cell_values::Value) -> Result<CellValue> {
+    fn scalar_value(
+        &self,
+        value: crate::cell_values::Value,
+        limits: crate::raw::Limits,
+        shared: &mut Option<Arc<Vec<SharedString>>>,
+    ) -> Result<CellValue> {
         use crate::cell_values::{CellError, Value};
 
         Ok(match value {
@@ -387,20 +332,27 @@ impl SourceBackedIndexedWorksheet {
             },
             Value::RichString(value) => CellValue::String(value.text),
             Value::SharedStringIndex(index) => {
-                let strings = self.inner.shared_strings()?;
+                let strings = match shared {
+                    Some(strings) => strings,
+                    None => shared.insert(self.shared_strings()?),
+                };
                 let index = usize::try_from(index).map_err(|_error| {
                     Error::InvalidFormat("shared-string index exceeds platform size")
                 })?;
                 let string = strings.get(index).ok_or(Error::InvalidFormat(
                     "indexed cell refers to a missing shared string",
                 ))?;
-                let units = string.text.encode_utf16().count();
-                if units > self.limits.raw.string_units() {
-                    return Err(Error::limit(
-                        crate::workbook::LimitKind::IndexedStringUnits,
-                        units,
-                        self.limits.raw.string_units(),
-                    ));
+                // Each Unicode scalar takes at least as many UTF-8 bytes as
+                // UTF-16 code units. Only borderline strings need a recount.
+                if string.text.len() > limits.string_units() {
+                    let units = string.text.encode_utf16().count();
+                    if units > limits.string_units() {
+                        return Err(Error::limit(
+                            crate::workbook::LimitKind::IndexedStringUnits,
+                            units,
+                            limits.string_units(),
+                        ));
+                    }
                 }
                 let mut text = String::new();
                 text.try_reserve_exact(string.text.len())
@@ -668,6 +620,7 @@ impl SourceBackedWorkbook {
                     state,
                     tolerance: OnceCell::new(),
                     cached_value_tolerance: OnceCell::new(),
+                    sequential_tolerance: OnceCell::new(),
                     pane_tolerance: OnceCell::new(),
                     build: Mutex::new(()),
                     first_batch: OnceCell::new(),
@@ -765,6 +718,7 @@ impl SourceBackedWorkbook {
                 state,
                 tolerance: OnceCell::new(),
                 cached_value_tolerance: OnceCell::new(),
+                sequential_tolerance: OnceCell::new(),
                 pane_tolerance: OnceCell::new(),
                 build: Mutex::new(()),
                 first_batch: OnceCell::new(),
@@ -856,8 +810,8 @@ impl SourceBackedWorkbook {
     /// Worksheet streams are parsed lazily. Their compact reports are
     /// retained beside the worksheet catalog, so cache eviction and a later
     /// materialization do not append the same report twice. A scalar-only
-    /// indexed fallback has a parallel report slot; a successful full read
-    /// takes precedence for that worksheet. A failed or cancelled read
+    /// indexed fallback and a completed sequential scan have separate slots.
+    /// A successful full read takes precedence for that worksheet. A failed or cancelled read
     /// publishes neither its semantic value nor its report. The accessor does
     /// not parse source parts. Its source and execution fences run before and
     /// after the report snapshot, so callers cannot observe a report from a
@@ -869,6 +823,8 @@ impl SourceBackedWorkbook {
         for sheet in &self.inner.sheets {
             if let Some(full) = sheet.tolerance.get() {
                 report.append(full);
+            } else if let Some(sequential) = sheet.sequential_tolerance.get() {
+                report.append(sequential);
             } else {
                 if let Some(cached) = sheet.cached_value_tolerance.get() {
                     report.append(cached);
@@ -1449,6 +1405,59 @@ impl SourceBackedWorkbook {
 }
 
 impl SourceBackedWorksheet {
+    /// Visit stored scalar values in row-major order, including explicit blanks.
+    ///
+    /// Reads the worksheet stream directly, without a binary index. By
+    /// default the same part and raw record limits apply as for [`Self::grid`].
+    /// Explicit [`crate::SemanticLimits::binary_index`] limits also bound the
+    /// worksheet bytes, records (including row headers), cells and strings.
+    /// Numbers are raw serial values and formulas return their stored results.
+    /// The scan checks worksheet framing, row headers, cached cell layouts,
+    /// formula streams, shared or array formula placement, and worksheet
+    /// features. It uses stored results without evaluating formulas.
+    /// As in a grid query through XFD,
+    /// cells with zero-based columns above 16,383 are omitted after decoding.
+    /// The visitor receives cells only from completed rows, in column order
+    /// with the last value at each coordinate. If a limit or malformed record
+    /// interrupts a row, none of its cells are delivered. Returning
+    /// `ControlFlow::Break` stops delivery. The archive reader still checks
+    /// the entire member. A callback can run before a later record, ZIP
+    /// integrity or source freshness error. Use the collected results only
+    /// after this method succeeds.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a non-worksheet, malformed worksheet records,
+    /// invalid row order or row numbers, an unreadable cached value, an
+    /// invalid formula or related comments part, an unsupported worksheet
+    /// feature, missing PivotTable formula context, a limit violation or a
+    /// source failure. Only completed walks publish worksheet repairs in
+    /// [`SourceBackedWorkbook::read_tolerance_report`].
+    pub fn visit_cached_values<B>(
+        &self,
+        visit: impl FnMut(crate::binary_index::CellOffset, CellValue) -> ControlFlow<B>,
+    ) -> Result<ControlFlow<B>> {
+        let _ = preflight_package(&self.inner.package)?;
+        let result = (|| {
+            if self.metadata().kind != Kind::Worksheet {
+                return Err(Error::UnsupportedFeature(
+                    "cached values require a worksheet tab",
+                ));
+            }
+            let part = self.inner.package.part(self.physical_partname()?)?;
+            let limits = self.inner.semantic_limits.sequential_override();
+            self.walk_selected(&part, limits, &mut values::Values::new(visit))
+        })();
+        postflight_package(&self.inner.package)?;
+        let (flow, report) = result?;
+        if flow.is_continue() {
+            self.metadata()
+                .sequential_tolerance
+                .get_or_init(|| Box::new(report));
+        }
+        Ok(flow)
+    }
+
     /// Open this worksheet's binary index for stored scalar value lookups.
     ///
     /// Returns `None` when the worksheet has no index relationship. An invalid
@@ -1837,42 +1846,92 @@ impl SourceBackedWorksheet {
     }
 
     fn parse_materialized(&self, partname: PackURI) -> Result<Worksheet> {
-        let inputs = self.materialization_inputs(partname)?;
-        let mut worksheet = Workbook::read_worksheet(
-            Cursor::new(inputs.data.as_bytes()),
-            inputs.name,
-            inputs.shared_strings.as_slice(),
-            &inputs.formula_context,
-            inputs.workbook_position,
-            inputs.cell_xf_count,
-            self.inner.raw_limits,
-            self.inner.leniency,
-        )?;
-        worksheet.set_scenarios(crate::package::scenarios::parse_worksheet(
-            inputs.data.as_bytes(),
-            self.inner.raw_limits,
-        )?);
-        if let Some(partname) = inputs.comments_part {
-            for comment in self.read_comments(&partname, worksheet.tolerance_report_mut())? {
-                worksheet.add_comment(comment);
-            }
-        }
+        let part = self.inner.package.part(&partname)?;
+        let mut worksheet = Worksheet::new(self.metadata().name.clone());
+        let (_, report) = self.walk_selected(&part, None, &mut worksheet)?;
+        worksheet.set_tolerance_report(report);
         Ok(worksheet)
     }
 
-    /// What reading the worksheet stream needs, with every refusal the
-    /// materialization raises before it reads the stream (shared with the
-    /// cell cursor).
-    fn materialization_inputs(&self, partname: PackURI) -> Result<MaterializationInputs> {
-        if self.inner.incomplete_formula_context {
-            return Err(Error::UnsupportedFeature(
-                "source-backed XLSB worksheet materialization requires deferred PivotTable formula owners",
-            ));
+    /// A grid pins the worksheet in the package cache. An unmanaged scalar
+    /// read borrows a verified inflater. Both enter the same record walker,
+    /// including its feature, scenario and related-comment validation.
+    fn walk_selected<S: CellSink>(
+        &self,
+        part: &PartView<'_>,
+        scan_limits: Option<crate::binary_index::Limits>,
+        sink: &mut S,
+    ) -> Result<(ControlFlow<S::Break>, ToleranceReport)> {
+        let context = self.worksheet_context()?;
+        let (raw, max_records, max_cells) = match scan_limits {
+            Some(limits) => {
+                let limits = limits.validate()?;
+                preflight_indexed_part(
+                    part,
+                    limits.source_bytes,
+                    crate::binary_index::LimitKind::WorksheetBytes.into(),
+                )?;
+                let raw = crate::raw::Limits::new(
+                    limits.raw.payload().min(self.inner.raw_limits.payload()),
+                    limits
+                        .raw
+                        .string_units()
+                        .min(self.inner.raw_limits.string_units()),
+                );
+                (raw, limits.max_records, limits.max_cells)
+            },
+            None => {
+                // Both sinks admit every record layout that fits the OPC part.
+                // BIFF12 needs at least two bytes per record and another eight
+                // for the common cell header, even for an explicit blank.
+                let bytes = usize::try_from(self.inner.package.read_limits().max_part_bytes())
+                    .unwrap_or(usize::MAX);
+                (self.inner.raw_limits, bytes / 2, bytes / 10)
+            },
+        };
+        let comments = Self::worksheet_relationships(part)?;
+        let strings = self.inner.shared_strings()?;
+        let xf_count = self.inner.styles()?.cell_xfs.len();
+        let mut decode = |input: &mut dyn Read| {
+            let stream = Stream::new(input, raw).source_backed(max_records);
+            let mut reader = CellsReader::new(
+                stream,
+                &strings,
+                &context,
+                xf_count,
+                raw,
+                self.inner.leniency,
+            )?;
+            let flow = reader.walk(sink, max_cells)?;
+            if flow.is_continue() {
+                if let Some(uri) = &comments {
+                    let entries = self.read_comments(uri, &mut reader.tolerance)?;
+                    if let Some(grid) = sink.worksheet() {
+                        for comment in entries {
+                            grid.add_comment(comment);
+                        }
+                    }
+                }
+                if let Some(grid) = sink.worksheet() {
+                    return Ok((flow, reader.publish(grid)));
+                }
+            }
+            Ok((flow, reader.tolerance))
+        };
+        if !S::KEEP_ROWS && self.inner.package.execution_context().is_none() {
+            part.with_verified_decoded_reader(|reader| decode(reader))
+                .map_err(|error| match error {
+                    litchi_opc::VerifiedDecodedReaderError::Opc { error, .. } => error.into(),
+                    litchi_opc::VerifiedDecodedReaderError::Callback(error) => error,
+                    _ => Error::InvalidFormat("worksheet archive verification failed"),
+                })
+        } else {
+            let data = part.data()?;
+            decode(&mut data.as_bytes())
         }
-        let metadata = self.metadata();
-        let external_books = self.inner.external_books()?;
-        let tables = self.inner.tables()?;
-        let worksheet_part = self.inner.package.part(&partname)?;
+    }
+
+    fn worksheet_relationships(worksheet_part: &PartView<'_>) -> Result<Option<PackURI>> {
         if worksheet_part.rels().iter().any(|relationship| {
             relationship.reltype().contains("/slicer")
                 || relationship.reltype().contains("/timeline")
@@ -1881,14 +1940,40 @@ impl SourceBackedWorksheet {
                 "source-backed XLSB worksheet materialization does not yet include slicer or timeline views",
             ));
         }
-        let comments_part = optional_related_part(
-            &worksheet_part,
+        optional_related_part(
+            worksheet_part,
             &[
                 relationship_type::COMMENTS,
                 relationship_type::STRICT_COMMENTS,
             ],
             "comments",
-        )?;
+        )
+    }
+
+    /// Validate workbook dependencies before reading any worksheet records.
+    /// The owner caches the admitted tables and external books across sheets.
+    fn worksheet_context(&self) -> Result<Context> {
+        if self.inner.incomplete_formula_context {
+            return Err(Error::UnsupportedFeature(
+                "source-backed XLSB worksheet materialization requires deferred PivotTable formula owners",
+            ));
+        }
+        let mut context = self
+            .inner
+            .formula_context
+            .for_sheet(self.metadata().workbook_position);
+        context.external_books = self.inner.external_books()?;
+        context.tables = self.inner.tables()?;
+        Ok(context)
+    }
+
+    /// What reading the worksheet stream needs, with every refusal the
+    /// materialization raises before it reads the stream (shared with the
+    /// cell cursor).
+    fn materialization_inputs(&self, partname: PackURI) -> Result<MaterializationInputs> {
+        let formula_context = self.worksheet_context()?;
+        let worksheet_part = self.inner.package.part(&partname)?;
+        let comments_part = Self::worksheet_relationships(&worksheet_part)?;
         let worksheet_data = worksheet_part.data()?;
         for record in Records::new(worksheet_data.as_bytes(), self.inner.raw_limits) {
             if record?.kind() == kind::BEGIN_SPARKLINE_GROUPS {
@@ -1899,15 +1984,11 @@ impl SourceBackedWorksheet {
         }
         let shared_strings = self.inner.shared_strings()?;
         let styles = self.inner.styles()?;
-        let mut formula_context = self.inner.formula_context.clone();
-        formula_context.external_books = external_books;
-        formula_context.tables = Arc::clone(&tables);
         Ok(MaterializationInputs {
             data: worksheet_data,
-            name: metadata.name.clone(),
+            name: self.metadata().name.clone(),
             shared_strings,
             formula_context,
-            workbook_position: metadata.workbook_position,
             cell_xf_count: styles.cell_xfs.len(),
             comments_part,
         })
