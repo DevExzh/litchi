@@ -119,13 +119,21 @@ fn records(data: &[u8]) -> Vec<RawRecord> {
 }
 
 fn rewrite_index(package_bytes: &[u8], transform: impl FnOnce(&[u8]) -> Vec<u8>) -> Vec<u8> {
+    rewrite_part(package_bytes, INDEX1, transform)
+}
+
+fn rewrite_part(
+    package_bytes: &[u8],
+    part: &str,
+    transform: impl FnOnce(&[u8]) -> Vec<u8>,
+) -> Vec<u8> {
     let mut package = OpcPackage::from_reader(Cursor::new(package_bytes), SourceLimits::default())
         .expect("OPC package");
-    let uri = PackURI::new(INDEX1).expect("index URI");
-    let changed = transform(package.get_part(&uri).expect("index part").blob());
+    let uri = PackURI::new(part).expect("part URI");
+    let changed = transform(package.get_part(&uri).expect("source part").blob());
     package
         .get_part_mut(&uri)
-        .expect("index part")
+        .expect("source part")
         .set_blob(changed);
     let mut output = Vec::new();
     package.write_to(&mut output).expect("rewrite package");
@@ -455,7 +463,270 @@ fn sequential_values_use_the_worksheet_and_enforce_cell_limits() {
         })
         .unwrap_err();
     assert!(matches!(error, PackageError::Limit { .. }));
-    assert_eq!(visited, 1);
+    assert_eq!(visited, 0);
+}
+
+mod sequential_rows {
+    use super::*;
+    use litchi_core::sheet::Cell as _;
+    use litchi_xlsb::binary_index::LimitKind::{WorksheetCells, WorksheetRecords};
+    use litchi_xlsb::package::LimitKind;
+    use litchi_xlsb::{OpenOptions, SemanticLimits, SourceBackedWorksheet};
+    use std::ops::ControlFlow;
+
+    type Entry = (Kind, Vec<u8>);
+    type Values = Vec<(u32, u32, CellValue)>;
+
+    fn row(index: u32) -> Entry {
+        let mut data = vec![0; 17];
+        data[..4].copy_from_slice(&index.to_le_bytes());
+        (kind::ROW_HDR, data)
+    }
+
+    fn cell(typ: Kind, column: u32, value: &[u8]) -> Entry {
+        (typ, [&column.to_le_bytes()[..], &[0; 4], value].concat())
+    }
+
+    fn rk(column: u32, value: i32) -> Entry {
+        cell(kind::CELL_RK, column, &((value << 2) | 2).to_le_bytes())
+    }
+
+    fn book(entries: &[Entry], complete: bool) -> Vec<u8> {
+        rewrite_part(&fixture("test-data/ooxml/xlsb/sample.xlsb"), SHEET1, |_| {
+            let mut writer = Encoder::new(Vec::new(), RawLimits::DEFAULT);
+            writer.write_record(kind::BEGIN_SHEET, &[]).unwrap();
+            let dimensions = [0u32, 1, 0, 10]
+                .into_iter()
+                .flat_map(u32::to_le_bytes)
+                .collect::<Vec<_>>();
+            writer.write_record(kind::WS_DIM, &dimensions).unwrap();
+            writer.write_record(kind::BEGIN_SHEET_DATA, &[]).unwrap();
+            for (typ, data) in entries {
+                writer.write_record(*typ, data).unwrap();
+            }
+            if complete {
+                writer.write_record(kind::END_SHEET_DATA, &[]).unwrap();
+                writer.write_record(kind::END_SHEET, &[]).unwrap();
+            }
+            writer.finish()
+        })
+    }
+
+    fn open(bytes: &[u8], limits: BinaryIndexLimits) -> SourceBackedWorksheet {
+        let options =
+            OpenOptions::new().semantic_limits(SemanticLimits::new().binary_index(limits));
+        SourceBackedWorkbook::from_reader_with_options(Cursor::new(bytes), options)
+            .unwrap()
+            .worksheet_by_index(0)
+            .unwrap()
+            .unwrap()
+    }
+
+    fn scan(
+        sheet: &SourceBackedWorksheet,
+        stop: bool,
+    ) -> (Values, Result<ControlFlow<()>, PackageError>) {
+        let mut seen = Vec::new();
+        let result = sheet.visit_cached_values(|at, value| {
+            seen.push((at.row, at.column, value));
+            if stop {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        });
+        (seen, result)
+    }
+
+    #[track_caller]
+    fn refusals(sheet: &SourceBackedWorksheet) -> [PackageError; 2] {
+        [false, true].map(|stop| {
+            let (seen, result) = scan(sheet, stop);
+            assert!(
+                seen.is_empty(),
+                "unexpected delivery with stop={stop}: {seen:?}"
+            );
+            result.unwrap_err()
+        })
+    }
+
+    #[track_caller]
+    fn assert_limit(error: PackageError, expected: LimitKind, cap: usize) {
+        let PackageError::Limit {
+            kind,
+            observed,
+            maximum,
+        } = error
+        else {
+            panic!("expected a limit error, got {error:?}");
+        };
+        assert_eq!((kind, observed, maximum), (expected, cap + 1, cap));
+    }
+
+    #[test]
+    fn cell_limits_cannot_publish_provisional_values() {
+        let mut cache = Encoder::new(Vec::new(), RawLimits::DEFAULT);
+        cache.write_wide_string("λ🍏漢\0test").unwrap();
+        cache.write_u16(2).unwrap();
+        cache.write_u32(3).unwrap();
+        cache.write_u8(0x1e).unwrap(); // PtgInt
+        cache.write_u16(23).unwrap();
+        cache.write_u32(0).unwrap();
+
+        for entries in [
+            vec![row(0), rk(1, 11), rk(1, 99)],
+            vec![rk(1, 11), row(0), rk(1, 99)],
+            vec![rk(1, 11), row(0), cell(kind::CELL_BLANK, 1, &[])],
+            vec![
+                row(1),
+                rk(2, 11),
+                cell(kind::FMLA_STRING, 2, &cache.finish()),
+            ],
+            vec![
+                row(1),
+                cell(kind::CELL_ISST, 4, &[255; 4]),
+                cell(kind::CELL_ISST, 4, &[0; 4]),
+            ],
+            vec![row(0), rk(10, 3), rk(2, 11), rk(0, 5)],
+        ] {
+            let bytes = book(&entries, true);
+            let count = entries.iter().filter(|(typ, _)| is_cell_kind(*typ)).count();
+            let grid = open(&bytes, BinaryIndexLimits::DEFAULT).grid().unwrap();
+            let expected: Values = grid
+                .cells_in("A1:XFD1048576")
+                .unwrap()
+                .map(|c| {
+                    (
+                        c.row(),
+                        c.column(),
+                        c.cached_value().unwrap_or_else(|| c.value()).clone(),
+                    )
+                })
+                .collect();
+            assert!(!expected.is_empty());
+            for max_cells in [1, 2, 3, 1000] {
+                let sheet = open(
+                    &bytes,
+                    BinaryIndexLimits {
+                        max_cells,
+                        ..BinaryIndexLimits::DEFAULT
+                    },
+                );
+                if max_cells < count {
+                    for error in refusals(&sheet) {
+                        assert_limit(error, LimitKind::BinaryIndex(WorksheetCells), max_cells);
+                    }
+                } else {
+                    for stop in [false, true] {
+                        let (seen, result) = scan(&sheet, stop);
+                        assert_eq!(result.unwrap().is_break(), stop);
+                        assert_eq!(seen, if stop { &expected[..1] } else { &expected[..] });
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_completed_row_can_stop_before_a_later_limit() {
+        let bytes = book(&[row(0), rk(0, 7), row(1), rk(1, 11), rk(1, 99)], true);
+        let sheet = open(
+            &bytes,
+            BinaryIndexLimits {
+                max_cells: 2,
+                ..BinaryIndexLimits::DEFAULT
+            },
+        );
+        for stop in [false, true] {
+            let (seen, result) = scan(&sheet, stop);
+            assert_eq!(seen, [(0, 0, CellValue::Int(7))]);
+            if stop {
+                assert!(result.unwrap().is_break());
+            } else {
+                assert_limit(
+                    result.unwrap_err(),
+                    LimitKind::BinaryIndex(WorksheetCells),
+                    2,
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn record_limit_and_eof_do_not_complete_a_row() {
+        // Three preamble records, one header and two cells. The next
+        // record is the end marker, possibly fetched by formula lookahead.
+        for last in [
+            rk(1, 99),
+            cell(
+                kind::FMLA_BOOL,
+                1,
+                &[1, 0, 0, 3, 0, 0, 0, 0x1e, 23, 0, 0, 0, 0, 0],
+            ),
+        ] {
+            let entries = [row(0), rk(0, 11), last];
+            let limited = open(
+                &book(&entries, true),
+                BinaryIndexLimits {
+                    max_records: 6,
+                    ..BinaryIndexLimits::DEFAULT
+                },
+            );
+            let incomplete = open(&book(&entries, false), BinaryIndexLimits::DEFAULT);
+            for error in refusals(&limited) {
+                assert_limit(error, LimitKind::BinaryIndex(WorksheetRecords), 6);
+            }
+            for error in refusals(&incomplete) {
+                assert!(matches!(error, PackageError::UnexpectedEndOfStream(_)));
+            }
+        }
+    }
+
+    #[test]
+    fn string_and_formula_limits_precede_row_delivery() {
+        use litchi_xlsb::raw::Error as WireError;
+        use litchi_xlsb::workbook::LimitKind::IndexedStringUnits;
+
+        let limits = BinaryIndexLimits {
+            raw: RawLimits::new(64, 4),
+            ..BinaryIndexLimits::DEFAULT
+        };
+        let errors = |last| {
+            let bytes = book(&[row(0), rk(0, 11), last], true);
+            refusals(&open(&bytes, limits))
+        };
+
+        // Shared strings are expanded on delivery. A break on column zero
+        // must not hide the five-unit string in column one.
+        for error in errors(cell(kind::CELL_ISST, 1, &[0; 4])) {
+            assert_limit(error, LimitKind::Workbook(IndexedStringUnits), 4);
+        }
+
+        let mut text = Encoder::new(Vec::new(), RawLimits::DEFAULT);
+        text.write_wide_string("Lorem").unwrap();
+        for error in errors(cell(kind::CELL_ST, 1, &text.finish())) {
+            assert!(matches!(
+                error,
+                PackageError::Wire(WireError::StringLimit {
+                    units: 5,
+                    limit: 4,
+                    ..
+                })
+            ));
+        }
+
+        // A valid cached Boolean followed by flags and an over-budget cce.
+        for error in errors(cell(kind::FMLA_BOOL, 1, &[1, 0, 0, 65, 0, 0, 0])) {
+            assert!(matches!(
+                error,
+                PackageError::Wire(WireError::PayloadLimit {
+                    length: 65,
+                    limit: 64,
+                    ..
+                })
+            ));
+        }
+    }
 }
 
 #[test]
