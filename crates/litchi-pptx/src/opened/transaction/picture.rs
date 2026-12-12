@@ -10,6 +10,7 @@
 use std::collections::HashSet;
 use std::ops::Range;
 
+use litchi_drawingml::lexical::escape_attribute;
 use litchi_opc::{BlobPart, PackURI};
 use quick_xml::Reader;
 use quick_xml::events::Event;
@@ -107,23 +108,6 @@ fn attribute_matching(
         }
         at += 1;
     }
-}
-
-fn escape_attribute(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for ch in value.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\t' => out.push_str("&#9;"),
-            '\n' => out.push_str("&#10;"),
-            '\r' => out.push_str("&#13;"),
-            _ => out.push(ch),
-        }
-    }
-    out
 }
 
 impl Edit {

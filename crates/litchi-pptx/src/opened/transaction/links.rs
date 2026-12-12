@@ -12,6 +12,7 @@
 use std::ops::Range;
 
 use litchi_core::Position;
+use litchi_drawingml::lexical::escape_attribute;
 use litchi_opc::constants::relationship_type as rt;
 
 use super::{Edit, invalid};
@@ -28,23 +29,6 @@ const STRICT_SLIDE_REL: &str = "http://purl.oclc.org/ooxml/officeDocument/relati
 enum Scope {
     Shape,
     Run { paragraph: usize, run: usize },
-}
-
-fn escape_attribute(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for ch in value.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\t' => out.push_str("&#9;"),
-            '\n' => out.push_str("&#10;"),
-            '\r' => out.push_str("&#13;"),
-            _ => out.push(ch),
-        }
-    }
-    out
 }
 
 fn valid_text(value: &str) -> bool {

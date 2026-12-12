@@ -732,3 +732,35 @@ fn text_and_color_percentages_accept_redundant_fractional_zeros() {
         }
     }
 }
+
+#[test]
+fn retained_attribute_quotes_accept_both_quote_characters() {
+    for (name, desc) in [
+        (r#"name='TextBox 3'"#, "descr='Previous'"),
+        (r#"name="TextBox 3""#, r#"descr="Previous""#),
+    ] {
+        let bytes = edit_part(&fixture(SHAPES), SLIDE, |xml| {
+            replace(xml, r#"name="TextBox 3""#, &format!("{name} {desc}"))
+        });
+        for mode in [litchi_ops::SourceMode::Auto, litchi_ops::SourceMode::Eager] {
+            let file = litchi_ops::open_bytes_with(
+                bytes.clone(),
+                &litchi_ops::OpenOptions::new().source_mode(mode),
+            )
+            .unwrap();
+            let requested = r#"Owner's "slide" & notes"#;
+            for key in ["name", "alt"] {
+                let changed = file
+                    .set(SHAPE, props! {Key::wire(key)=>requested})
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap();
+                assert_eq!(
+                    value(&open_bytes(changed.clone()).unwrap(), SHAPE, key).as_deref(),
+                    Some(requested)
+                );
+                assert_reapply(&changed, SHAPE, key);
+            }
+        }
+    }
+}

@@ -63,6 +63,26 @@ fn domain(element: &[u8], name: &[u8]) -> Domain {
     }
 }
 
+/// Encode a validated attribute value for insertion inside either XML quote
+/// delimiter. Character references retain tabs and line endings on readback.
+pub fn escape_attribute(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '\'' => out.push_str("&apos;"),
+            '"' => out.push_str("&quot;"),
+            '\t' => out.push_str("&#9;"),
+            '\n' => out.push_str("&#10;"),
+            '\r' => out.push_str("&#13;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
 /// Strip surrounding XML Schema whitespace from a scalar lexical form.
 pub fn scalar(value: &str) -> &str {
     value.trim_matches([' ', '\t', '\n', '\r'])
