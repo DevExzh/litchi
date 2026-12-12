@@ -118,6 +118,10 @@ impl Rendering {
             DRAWNS | SVGNS => Category::Images,
             TEXTNS if local.starts_with("note") => Category::FootnotesEndnotes,
             TEXTNS if local.starts_with("list") => Category::Numbering,
+            TEXTNS if matches!(local, "bookmark-ref" | "reference-ref") => Category::Fields,
+            STYLENS if matches!(local, "master-page" | "header" | "footer") => {
+                Category::HeadersFooters
+            },
             STYLENS if local == "text-properties" => Category::CharacterFormatting,
             TEXTNS | STYLENS => Category::ParagraphFormatting,
             CONFIGNS => Category::Settings,
@@ -126,12 +130,9 @@ impl Rendering {
         };
         let supported = if let Some(a) = attr {
             match (ns, local, a.namespace().unwrap_or_default(), a.name()) {
-                (
-                    TEXTNS,
-                    "bookmark-ref" | "reference-ref",
-                    TEXTNS,
-                    "ref-name" | "reference-format",
-                ) => target == FileFormat::Docx,
+                // Writer chooses Standard by default. A different master
+                // can be present without applying to any exported page.
+                (STYLENS, "master-page", STYLENS, "name") => a.value() == "Standard",
                 (STYLENS, "text-properties", FONS, "text-transform") => {
                     matches!(a.value(), "uppercase" | "none")
                 },
@@ -192,7 +193,6 @@ impl Rendering {
             }
         } else {
             match (ns, local) {
-                (TEXTNS, "bookmark-ref" | "reference-ref") => target == FileFormat::Docx,
                 (
                     OFFICENS,
                     "body" | "text" | "styles" | "automatic-styles" | "master-styles"
@@ -328,16 +328,7 @@ impl Rendering {
                 Inline::FieldCode { code, .. } => {
                     if !matches!(
                         code.split_whitespace().next(),
-                        Some(
-                            "REF"
-                                | "PAGEREF"
-                                | "PAGE"
-                                | "NUMPAGES"
-                                | "AUTHOR"
-                                | "USERNAME"
-                                | "TITLE"
-                                | "HYPERLINK"
-                        )
+                        Some("PAGE" | "NUMPAGES" | "AUTHOR" | "USERNAME" | "TITLE" | "HYPERLINK")
                     ) {
                         self.uncertain.insert(Category::Fields);
                     }

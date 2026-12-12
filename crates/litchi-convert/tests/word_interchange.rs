@@ -694,12 +694,24 @@ fn bookmark_references_preserve_refresh_semantics() {
             let xml = format!(
                 r#"{PREFIX}<o:body><o:text><t:p><t:bookmark t:name="Item"/><t:{name} t:ref-name="Item"{attribute}>1</t:{name}></t:p></o:text></o:body></o:document>"#
             );
-            let converted = convert(
-                xml.as_bytes(),
-                F::Docx,
-                &Options::new().on_loss(OnLoss::Fail),
-            )
-            .unwrap();
+            // The instruction survives, but refreshing an unresolved or
+            // empty mark can replace the cached label on first display.
+            let converted = convert(xml.as_bytes(), F::Docx, &Options::new()).unwrap();
+            assert!(
+                converted
+                    .report
+                    .findings_in(Category::Fields)
+                    .next()
+                    .is_some()
+            );
+            assert!(matches!(
+                convert(
+                    xml.as_bytes(),
+                    F::Docx,
+                    &Options::new().on_loss(OnLoss::Fail)
+                ),
+                Err(Error::LossRefused { .. })
+            ));
             let Block::Paragraph(p) = &reopen(&converted.output).body[0] else {
                 panic!()
             };

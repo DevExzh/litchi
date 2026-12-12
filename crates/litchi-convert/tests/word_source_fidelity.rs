@@ -1306,3 +1306,14 @@ fn bookmarks_do_not_split_collapsible_whitespace() {
         .collect();
     assert_eq!(text, "A Berry Z");
 }
+
+#[test]
+fn an_unreferenced_master_does_not_pass_the_rendering_contract() {
+    let input = odt(
+        r#"<o:master-styles><s:master-page s:name="Page"><s:header><t:p>Extra</t:p></s:header></s:master-page></o:master-styles>"#,
+        "<t:p>Body</t:p>",
+    );
+    for target in [F::Doc, F::Docx] {
+        loss(&input, target, Category::HeadersFooters);
+    }
+}
