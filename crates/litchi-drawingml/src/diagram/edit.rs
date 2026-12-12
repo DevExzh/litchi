@@ -222,10 +222,9 @@ fn attributes(element: &BytesStart<'_>) -> Result<Vec<(String, String)>> {
             continue;
         }
         let name = std::str::from_utf8(raw).map_err(xml_error)?.to_owned();
-        let value = std::str::from_utf8(attribute.value.as_ref()).map_err(xml_error)?;
-        let value = quick_xml::escape::unescape(value)
-            .map_err(xml_error)?
-            .into_owned();
+        let value =
+            crate::lexical::decode(element.local_name().as_ref(), &attribute, element.decoder())?
+                .into_owned();
         values.push((name, value));
     }
     Ok(values)

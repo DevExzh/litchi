@@ -59,7 +59,7 @@ fn domain(element: &[u8], name: &[u8]) -> Domain {
             b"anchor" | b"wrap" | b"vert" | b"algn" | b"cap" | b"cmpd" | b"cstate" | b"prst" | b"u"
             | b"strike",
         )
-        | (b"buAutoNum" | b"headEnd" | b"tailEnd", b"type") => Domain::Token,
+        | (b"buAutoNum" | b"headEnd" | b"tailEnd" | b"pt" | b"cxn", b"type") => Domain::Token,
         _ => Domain::String,
     }
 }

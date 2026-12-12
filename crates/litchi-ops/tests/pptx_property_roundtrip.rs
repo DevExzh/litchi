@@ -996,3 +996,15 @@ fn chart_percentages_support_both_spellings_and_references() {
         }
     }
 }
+
+#[test]
+fn diagram_point_and_connection_types_use_collapsed_tokens() {
+    let source = fixture("ooxml/pptx/SmartArt.pptx");
+    for token in ["doc", " doc ", " &#x64;oc&#9;"] {
+        let bytes = edit_part(&source, "/ppt/diagrams/data1.xml", |s| {
+            replace(s, r#"type="doc""#, &format!(r#"type="{token}""#))
+                .replace(r#"type="parOf""#, r#"type=" p&#97;rOf ""#)
+        });
+        assert_read_edit(&bytes, "/slide[1]/smartart[1]", "name", "Updated diagram");
+    }
+}
