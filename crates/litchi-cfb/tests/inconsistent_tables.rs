@@ -27,10 +27,10 @@ fn put32(bytes: &mut [u8], offset: usize, value: u32) {
     bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
 }
 
-/// A version-3 file with two regular streams, two mini streams and enough
-/// entries for a two-sector directory.
-fn file() -> Vec<u8> {
-    let mut writer = OleWriter::new();
+/// A file with `sector_size`-byte sectors, two regular streams, two mini
+/// streams and enough entries for a two-sector directory at 512 bytes.
+fn file(sector_size: usize) -> Vec<u8> {
+    let mut writer = OleWriter::with_sector_size(sector_size).unwrap();
     writer.create_stream(&["Big"], &vec![b'b'; BIG]).unwrap();
     writer
         .create_stream(&["Other"], &vec![b'o'; OTHER])
@@ -43,9 +43,14 @@ fn file() -> Vec<u8> {
     out.into_inner()
 }
 
+/// Sector size from the header's sector shift.
+fn sector_size(bytes: &[u8]) -> usize {
+    1 << u16::from_le_bytes([bytes[0x1E], bytes[0x1F]])
+}
+
 /// Byte offset of FAT entry `sector`; the test files have one FAT sector.
 fn fat(bytes: &[u8], sector: u32) -> usize {
-    (u32_at(bytes, 0x4C) as usize + 1) * 512 + sector as usize * 4
+    (u32_at(bytes, 0x4C) as usize + 1) * sector_size(bytes) + sector as usize * 4
 }
 
 fn chain(bytes: &[u8], start: u32) -> Vec<u32> {
@@ -60,8 +65,10 @@ fn chain(bytes: &[u8], start: u32) -> Vec<u32> {
 
 /// Byte offset of directory entry `sid`.
 fn entry(bytes: &[u8], sid: usize) -> usize {
+    let size = sector_size(bytes);
+    let per_sector = size / 128;
     let sectors = chain(bytes, u32_at(bytes, 0x30));
-    (sectors[sid / 4] as usize + 1) * 512 + sid % 4 * 128
+    (sectors[sid / per_sector] as usize + 1) * size + sid % per_sector * 128
 }
 
 fn sid(bytes: &[u8], name: &str) -> usize {
@@ -80,7 +87,7 @@ fn start(bytes: &[u8], name: &str) -> u32 {
 
 /// Byte offset of MiniFAT entry `sector`; the test files have one MiniFAT sector.
 fn minifat(bytes: &[u8], sector: u32) -> usize {
-    (u32_at(bytes, 0x3C) as usize + 1) * 512 + sector as usize * 4
+    (u32_at(bytes, 0x3C) as usize + 1) * sector_size(bytes) + sector as usize * 4
 }
 
 fn mini_chain(bytes: &[u8], start: u32) -> Vec<u32> {
@@ -111,18 +118,22 @@ struct Layout {
 }
 
 fn layout() -> Layout {
-    let bytes = file();
+    layout_with(512)
+}
+
+fn layout_with(size: usize) -> Layout {
+    let bytes = file(size);
     let layout = Layout {
-        physical: (bytes.len() / 512 - 1) as u32,
+        physical: (bytes.len() / size - 1) as u32,
         big: chain(&bytes, start(&bytes, "Big")),
         other: chain(&bytes, start(&bytes, "Other")),
         tiny: mini_chain(&bytes, start(&bytes, "Tiny")),
         directory: chain(&bytes, u32_at(&bytes, 0x30)),
         bytes,
     };
-    assert_eq!(layout.big.len(), BIG.div_ceil(512));
+    assert_eq!(layout.big.len(), BIG.div_ceil(size));
     assert_eq!(layout.tiny.len(), TINY.div_ceil(64));
-    assert!(layout.directory.len() >= 2);
+    assert!(layout.directory.len() >= if size == 512 { 2 } else { 1 });
     layout
 }
 
@@ -194,19 +205,21 @@ fn links_after_the_declared_length_do_not_change_the_stream() {
 
 #[test]
 fn a_chain_ending_before_the_declared_size_is_refused_at_open() {
-    let Layout { mut bytes, big, .. } = layout();
-    set_fat(&mut bytes, big[3], ENDOFCHAIN);
-    corrupt(
-        open(&bytes),
-        "regular stream chain ends before its declared length",
-    );
+    for size in [512, 4096] {
+        let Layout { mut bytes, big, .. } = layout_with(size);
+        set_fat(&mut bytes, big[1], ENDOFCHAIN);
+        corrupt(
+            open(&bytes),
+            "regular stream chain ends before its declared length",
+        );
 
-    let Layout { mut bytes, .. } = layout();
-    set_entry(&mut bytes, "Big", 120, (BIG + 2048) as u32);
-    corrupt(
-        open(&bytes),
-        "regular stream chain ends before its declared length",
-    );
+        let Layout { mut bytes, .. } = layout_with(size);
+        set_entry(&mut bytes, "Big", 120, (BIG + 4 * size) as u32);
+        corrupt(
+            open(&bytes),
+            "regular stream chain ends before its declared length",
+        );
+    }
 }
 
 #[test]
@@ -283,8 +296,17 @@ fn a_size_across_the_mini_stream_cutoff_makes_sectors_shared() {
 
 #[test]
 fn a_size_larger_than_the_allocation_table_is_refused_at_open() {
-    let Layout { mut bytes, .. } = layout();
-    set_entry(&mut bytes, "Big", 120, 0xFFFF_FF00);
+    for size in [512, 4096] {
+        let Layout { mut bytes, .. } = layout_with(size);
+        set_entry(&mut bytes, "Big", 120, 0xFFFF_FF00);
+        corrupt(
+            open(&bytes),
+            "regular stream chain length exceeds its allocation table",
+        );
+    }
+    // Version-4 files carry a 64-bit size; its high dword alone is enough.
+    let Layout { mut bytes, .. } = layout_with(4096);
+    set_entry(&mut bytes, "Big", 124, 1);
     corrupt(
         open(&bytes),
         "regular stream chain length exceeds its allocation table",
