@@ -50,9 +50,28 @@ pub(crate) fn parse_with(
 pub(crate) fn details(
     data: &[u8],
     ordinal: u32,
-    mut tolerance: Tolerance<'_>,
+    tolerance: Tolerance<'_>,
     limits: Limits,
 ) -> Result<(Definition, Option<String>, u32)> {
+    let (definition, comment, flags, _) = complete(data, ordinal, tolerance, limits)?;
+    Ok((definition, comment, flags))
+}
+
+/// Transfer also needs ancillary bytes (for example array constants).
+pub(crate) fn body(data: &[u8], limits: Limits) -> Result<ParsedFormula> {
+    let (name, _, _, rgcb) = complete(data, 0, Tolerance::refusing(), limits)?;
+    Ok(ParsedFormula {
+        rgce: name.formula.unwrap_or_default(),
+        rgcb,
+    })
+}
+
+fn complete(
+    data: &[u8],
+    ordinal: u32,
+    mut tolerance: Tolerance<'_>,
+    limits: Limits,
+) -> Result<(Definition, Option<String>, u32, Vec<u8>)> {
     limits.validate()?;
     if data.len() > MAX_RECORD_BYTES {
         return Err(Error::InvalidLength {
@@ -188,6 +207,7 @@ pub(crate) fn details(
         },
         comment,
         flags,
+        parsed_formula.rgcb,
     ))
 }
 

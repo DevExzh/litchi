@@ -1209,3 +1209,105 @@ fn binary_name_comment_control_characters_survive_xml_normalization() {
         Some("A\nB\tC\rD")
     );
 }
+
+fn transfer_source(names: &[(&str, u8, u8)], root: u8) -> litchi_xlsb::Package {
+    use litchi_xlsb::named_ranges::Definition;
+    let mut builder = Builder::new();
+    for &(name, tag, value) in names {
+        let code = if tag == 0x23 {
+            vec![tag, value, 0, 0, 0]
+        } else {
+            vec![0x1e, value, 0]
+        };
+        let d = Definition::new(name.into(), None).with_formula(code);
+        if tag == 0x20 {
+            builder.add_builtin_named_range(d);
+        } else {
+            builder.add_named_range(d);
+        }
+    }
+    let mut sheet = Worksheet::new("Data");
+    sheet.set_cell_formula_binary(
+        0,
+        0,
+        CellValue::Float(13.),
+        ParsedFormula {
+            rgce: vec![0x43, root, 0, 0, 0],
+            rgcb: vec![],
+        },
+        false,
+        0,
+    );
+    builder.add_worksheet(sheet);
+    builder.build().unwrap()
+}
+
+fn transfer_name(source: &litchi_xlsb::Package, target: &litchi_xlsb::Package, allowed: bool) {
+    use litchi_xlsb::cell_values::Reference;
+    let mut edit = target.edit().unwrap();
+    let result = edit.transfer_cell(
+        source.workbook().unwrap(),
+        0,
+        Reference::new(0, 0).unwrap(),
+        0,
+        Reference::new(2, 0).unwrap(),
+    );
+    assert_eq!(result.is_ok(), allowed, "{result:?}");
+    let output = edit.commit().unwrap().into_package();
+    let wb = output.workbook().unwrap();
+    let grid = wb.worksheet(0).unwrap();
+    assert_eq!(grid.get_cell(2, 0).is_some(), allowed);
+}
+
+#[test]
+fn transfer_follows_names_by_identity_instead_of_raw_operand_bytes() {
+    let donor = transfer_source(&[("BaseCost", 0, 13), ("InvoiceTotal", 0x23, 1)], 2);
+    for (index, allowed) in [(1, false), (3, true)] {
+        let target = transfer_source(
+            &[
+                ("Shipping", 0, 29),
+                ("InvoiceTotal", 0x23, index),
+                ("BaseCost", 0, 13),
+            ],
+            2,
+        );
+        transfer_name(&donor, &target, allowed);
+    }
+    let changed = transfer_source(&[("BaseCost", 0, 29), ("InvoiceTotal", 0x23, 1)], 2);
+    transfer_name(&donor, &changed, false);
+}
+
+#[test]
+fn transfer_distinguishes_builtin_and_procedure_kinds() {
+    let ordinary = transfer_source(&[("Criteria", 0, 13)], 1);
+    let builtin = transfer_source(&[("Criteria", 0x20, 13)], 1);
+    transfer_name(&ordinary, &builtin, false);
+    transfer_name(&builtin, &ordinary, false);
+    let procedure = |kind: u8| {
+        let body = edit_part(&ordinary.to_bytes().unwrap(), "/xl/workbook.bin", |bytes| {
+            use litchi_xlsb::raw::{Encoder, Limits, Records, kind};
+            let old = std::mem::take(bytes);
+            let mut writer = Encoder::new(bytes, Limits::DEFAULT);
+            for record in Records::new(&old, Limits::DEFAULT).map(Result::unwrap) {
+                let mut payload = record.payload().to_vec();
+                if record.kind() == kind::NAME {
+                    payload[0] = kind;
+                    payload[4] = b'X';
+                    payload.extend([0xff; 16]);
+                }
+                writer.write_record(record.kind(), &payload).unwrap();
+            }
+        });
+        litchi_xlsb::Package::from_bytes(&body).unwrap()
+    };
+    transfer_name(&procedure(8), &procedure(12), false);
+}
+
+#[test]
+fn transfer_detects_reordered_and_divergent_cycles() {
+    let source = transfer_source(&[("LeftRate", 0x23, 2), ("RightRate", 0x23, 1)], 1);
+    let equivalent = transfer_source(&[("RightRate", 0x23, 2), ("LeftRate", 0x23, 1)], 2);
+    let broken = transfer_source(&[("LeftRate", 0x23, 2), ("RightRate", 0x23, 2)], 1);
+    transfer_name(&source, &equivalent, true);
+    transfer_name(&source, &broken, false);
+}

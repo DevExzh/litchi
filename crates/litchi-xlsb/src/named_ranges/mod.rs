@@ -34,8 +34,8 @@ pub enum Error {
     InvalidFormula(&'static str),
 }
 
-pub(crate) use codec::details;
 pub use codec::{MAX_RECORD_BYTES, area3d_formula, parse};
+pub(crate) use codec::{body, details};
 pub use entries::Entry;
 pub(crate) use entries::read as read_entries;
 pub use model::{Definition, validate_name};

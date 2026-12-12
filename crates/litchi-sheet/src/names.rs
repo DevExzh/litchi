@@ -261,6 +261,14 @@ impl NameTable {
         self.find(scope, false, &NameKey::Builtin(builtin), None)
     }
 
+    /// Match the declaration after mapping its sheet to this catalog.
+    /// A bare user spelling cannot substitute for a built-in, and procedure
+    /// flags are part of the dependency even when the body bytes match.
+    pub fn equivalent(&self, source: &NameBinding, scope: NameScope) -> Option<&NameBinding> {
+        self.find(scope, false, &source.key(), None)
+            .filter(|entry| entry.kind == source.kind)
+    }
+
     pub fn entries(&self) -> &[NameBinding] {
         &self.entries
     }
