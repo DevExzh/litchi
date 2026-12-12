@@ -194,6 +194,19 @@ pub fn percentage_in(value: &str, min: i32, max: i32) -> Result<i32> {
     Ok(truncated + if next >= 5 { sign as i32 } else { 0 })
 }
 
+/// Older text producers can leave a decimal point and percent sign
+/// without any digits. Treat that as an absent optional measure. It is
+/// neither an explicit zero nor a reason to discard the surrounding run.
+pub(crate) fn text_percentage(value: &str, min: i32, max: i32) -> Result<Option<i32>> {
+    if let Some(amount) = scalar(value).strip_suffix('%') {
+        let amount = scalar(amount);
+        if amount.strip_prefix(['+', '-']).unwrap_or(amount) == "." {
+            return Ok(None);
+        }
+    }
+    percentage_in(value, min, max).map(Some)
+}
+
 /// Read a percentage in percent units, retaining fractional precision.
 pub fn percent_value(value: &str) -> Option<f64> {
     let v = scalar(value);

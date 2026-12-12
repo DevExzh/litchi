@@ -1389,3 +1389,32 @@ fn legacy_percent_whitespace_and_large_coordinates_keep_unrelated_edits_availabl
         }
     }
 }
+
+#[test]
+fn an_empty_decimal_percentage_does_not_zero_or_hide_text_formatting() {
+    let bytes = edit_part(&fixture(SHAPES), SLIDE, |s| {
+        let s = replace(
+            s,
+            "<a:p><a:r>",
+            r#"<a:p><a:pPr lvl="2"><a:spcBef><a:spcPct val=".%"/></a:spcBef></a:pPr><a:r>"#,
+        );
+        replace(&s, r#"lang="en-US""#, r#"lang="en-US" baseline="&#46;%""#)
+    });
+    let paragraph = "/slide[1]/shape[1]/paragraph[1]";
+    let run = "/slide[1]/shape[1]/paragraph[1]/run[1]";
+    for file in owners(&bytes) {
+        assert_eq!(value(&file, paragraph, "level").as_deref(), Some("2"));
+        assert_eq!(value(&file, paragraph, "spaceBefore"), None);
+        assert_eq!(value(&file, run, "baseline"), None);
+        for path in [paragraph, run] {
+            let after = file
+                .set(path, props! {Key::wire("bold")=>"true"})
+                .unwrap()
+                .to_bytes()
+                .unwrap();
+            let reopened = open_bytes(after).unwrap();
+            assert_eq!(value(&reopened, run, "bold").as_deref(), Some("true"));
+            assert_eq!(value(&reopened, run, "lang").as_deref(), Some("en-US"));
+        }
+    }
+}

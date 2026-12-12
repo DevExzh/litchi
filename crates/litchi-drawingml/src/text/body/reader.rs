@@ -980,9 +980,11 @@ impl<'x> Builder<'x> {
                 Frame::Leaf
             },
             b"buSzPct" => {
-                let size = self.required_attribute(element, decoder, b"val", |value| {
-                    bounded_percent(value, "bullet size percentage", 25_000, 400_000)
-                })?;
+                let size = self
+                    .required_attribute(element, decoder, b"val", |value| {
+                        bounded_percent(value, "bullet size percentage", 25_000, 400_000)
+                    })?
+                    .flatten();
                 if let Some(size) = size {
                     self.set_paragraph(|properties| {
                         properties.bullet_size = Some(BulletSize::Percent(size));
@@ -1067,6 +1069,7 @@ impl<'x> Builder<'x> {
                 .required_attribute(element, decoder, b"val", |value| {
                     bounded_percent(value, "spacing percentage", 0, 13_200_000)
                 })?
+                .flatten()
                 .map(Spacing::Percent),
             b"spcPts" => self
                 .required_attribute(element, decoder, b"val", |value| {
@@ -1470,8 +1473,13 @@ impl<'x> Builder<'x> {
                     properties.strike = self.optional_scalar(token::<Strike>(decoded, "strike"))?;
                 },
                 b"baseline" => {
-                    properties.baseline =
-                        self.optional_scalar(crate::lexical::percentage(decoded))?;
+                    properties.baseline = self
+                        .optional_scalar(crate::lexical::text_percentage(
+                            decoded,
+                            i32::MIN,
+                            i32::MAX,
+                        ))?
+                        .flatten();
                 },
                 b"spc" => {
                     properties.spacing = self
@@ -1719,9 +1727,14 @@ where
 
 /// Parse a thousandth-of-a-percent value (or Office's percent-sign form)
 /// within `min..=max`.
-fn bounded_percent(value: &str, description: &'static str, min: u32, max: u32) -> Result<u32> {
-    crate::lexical::percentage_in(value, min as i32, max as i32)
-        .map(|n| n as u32)
+fn bounded_percent(
+    value: &str,
+    description: &'static str,
+    min: u32,
+    max: u32,
+) -> Result<Option<u32>> {
+    crate::lexical::text_percentage(value, min as i32, max as i32)
+        .map(|n| n.map(|value| value as u32))
         .map_err(|_| invalid(format!("invalid DrawingML {description}")))
 }
 
