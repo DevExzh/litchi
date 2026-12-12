@@ -236,16 +236,6 @@ impl Definition {
         parse(data, limits)
     }
 
-    /// Parse one `BrtName` payload, recording repairs through `tolerance`.
-    pub(crate) fn parse_with(
-        data: &[u8],
-        ordinal: u32,
-        tolerance: Tolerance<'_>,
-        limits: Limits,
-    ) -> Result<Self> {
-        parse_with(data, ordinal, tolerance, limits)
-    }
-
     /// Create a 3D area formula token stream for a workbook-local range.
     ///
     /// `sheet_id` is the zero-based workbook sheet index. The workbook's
