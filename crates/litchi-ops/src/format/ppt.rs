@@ -85,7 +85,7 @@ pub(crate) const REMOVABLE: &[&str] = &["slide", "comment", "hyperlink", "equati
 pub(crate) fn capability_props(name: &str) -> Option<&'static [PropSpec]> {
     Some(match name {
         "table" => const { &spec::TABLE_FRAME.readable() },
-        "group" => const { &spec::GROUP_FRAME.readable() },
+        "group" => spec::GROUP_CAPABILITY_PROPS,
         "connector" => const { &spec::CONNECTOR_FRAME.readable() },
         "chart" => const { &spec::CHART_FRAME.readable() },
         "ole" => const { &spec::OLE_FRAME.readable() },

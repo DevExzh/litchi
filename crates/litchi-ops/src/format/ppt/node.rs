@@ -581,6 +581,7 @@ enum PropKind<'a> {
         space: GroupSpace,
         style: visual::ShapeStyle,
         paragraph: Box<visual::ParagraphStyle>,
+        click: Option<Box<litchi_ppt::hyperlink::Click>>,
     },
     /// An element's values, in its table's order.
     Element(Values<'a>),
@@ -645,6 +646,14 @@ impl<'a> Props<'a> {
                         Default::default()
                     },
                     paragraph: Box::new(paragraph),
+                    click: if matches!(
+                        kind,
+                        Kind::Shape | Kind::Placeholder | Kind::Picture | Kind::Group
+                    ) {
+                        super::elements::shape_click(node)?.map(Box::new)
+                    } else {
+                        None
+                    },
                 }
             },
             Item::Notes(_) => PropKind::Text(node.text_member()?.ok_or_else(vanished)?),
@@ -717,8 +726,12 @@ impl<'a> Props<'a> {
                 space,
                 style,
                 paragraph,
+                click,
             } => {
                 let key = kind.spec().props.get(index)?.name;
+                if super::spec::is_link_key(key) {
+                    return super::elements::link_value(click.as_deref(), key);
+                }
                 if *kind == Kind::Connector && key == "color" {
                     return style.value("line");
                 }

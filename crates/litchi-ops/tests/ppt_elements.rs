@@ -1124,3 +1124,69 @@ fn presentation_metadata_print_and_show_preferences_round_trip() {
         assert_eq!(file.to_bytes().unwrap(), before);
     });
 }
+
+#[test]
+fn click_properties_change_only_the_selected_owner() {
+    use litchi_ops::props::wire_entries;
+    for (bytes, path) in [
+        (table_deck(), "/slide[1]/shape[1]"),
+        (table_deck(), "/slide[1]/shape[1]/paragraph[1]/run[1]"),
+        (fixture("ole/ppt/ppt_with_png.ppt"), "/slide[1]/picture[1]"),
+        (
+            fixture("microsoft-office/powerpoint/powerpoint-visual-objects.ppt"),
+            "/slide[5]/group[1]",
+        ),
+    ] {
+        each_owner(&bytes, |source| {
+            let fields = ["link=https://example.com/", "tooltip=Report"];
+            let f = reopen(&source.set(path, wire_entries(&fields[..])).unwrap());
+            assert_eq!(
+                prop(&f, path, "link").as_deref(),
+                Some("https://example.com/")
+            );
+            assert_eq!(prop(&f, path, "tooltip").as_deref(), Some("Report"));
+            assert_eq!(
+                f.set(path, wire_entries(&fields[..]))
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                f.to_bytes().unwrap()
+            );
+            assert!(
+                source
+                    .set(path, wire_entries(&["link=none", "tooltip=Bad"][..]))
+                    .is_err()
+            );
+            assert_eq!(source.to_bytes().unwrap(), bytes);
+        });
+    }
+}
+
+#[test]
+fn picture_crop_round_trips_and_rejects_empty_and_overlapping_edges() {
+    use litchi_ops::props::wire_entries;
+    let source = eager(&fixture("ole/ppt/ppt_with_png.ppt"));
+    let path = "/slide[1]/picture[1]";
+    let change = ["crop=10,20,30,40", "name=Photo", "alt=East region"];
+    let f = reopen(&source.set(path, wire_entries(&change[..])).unwrap());
+    for (key, want) in [
+        ("crop", "10.001,20,30,39.999"),
+        ("name", "Photo"),
+        ("alt", "East region"),
+    ] {
+        assert_eq!(prop(&f, path, key).as_deref(), Some(want));
+    }
+    for invalid in [
+        &["cropLeft=80", "cropRight=20"][..],
+        &["crop=1,2,3,4", "cropLeft=20"][..],
+    ] {
+        assert!(f.set(path, wire_entries(invalid)).is_err());
+    }
+    assert_eq!(
+        f.set(path, wire_entries(&change[..]))
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        f.to_bytes().unwrap()
+    );
+}

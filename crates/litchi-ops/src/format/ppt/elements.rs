@@ -638,9 +638,14 @@ impl Element {
             Self::Run { body, piece, .. } => {
                 let format = &body.runs()[piece.format].format;
                 let (font, east_asian) = fonts(node.file(), format)?;
+                let click = run_click(node)?
+                    .filter(|((start, end), _)| *start == piece.start && *end == piece.end);
                 props
                     .iter()
                     .map(|prop| {
+                        if super::spec::is_link_key(prop.name) {
+                            return link_value(click.as_ref().map(|(_, c)| c), prop.name);
+                        }
                         run_value(format, font.as_deref(), east_asian.as_deref(), prop.name)
                     })
                     .collect()
@@ -741,10 +746,27 @@ pub(crate) fn shape_click(node: &Node<'_>) -> Result<Option<litchi_ppt::hyperlin
     let (Some(shape), Some(item)) = (node.shape(), node.shape_item()) else {
         return Ok(None);
     };
-    if item.kind != Kind::Shape {
+    if !matches!(
+        item.kind,
+        Kind::Shape | Kind::Picture | Kind::Group | Kind::Placeholder
+    ) {
         return Ok(None);
     }
     Ok(node.file().reader()?.shape_click(item.slide, shape.id())?)
+}
+
+pub(super) fn link_value(
+    click: Option<&litchi_ppt::hyperlink::Click>,
+    key: &str,
+) -> Option<Value<'static>> {
+    let click = click?;
+    match key {
+        "link" => Some(Value::Text(Cow::Owned(
+            link_text(&click.target).into_owned(),
+        ))),
+        "tooltip" => click.tooltip.clone().map(|t| Value::Text(Cow::Owned(t))),
+        _ => None,
+    }
 }
 
 /// Local character settings exposed by both run and paragraph projections.

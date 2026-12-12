@@ -408,6 +408,8 @@ const SHAPE_PROPS: &[PropSpec] = &[
     PARAGRAPH_FORMAT[4],
     RUN_PROPS[6],
     RUN_PROPS[7],
+    HYPERLINK_PROPS[0],
+    HYPERLINK_PROPS[1],
 ];
 
 const PLACEHOLDER_PROPS: &[PropSpec] = &[
@@ -447,6 +449,8 @@ const PLACEHOLDER_PROPS: &[PropSpec] = &[
     PARAGRAPH_FORMAT[4],
     RUN_PROPS[6],
     RUN_PROPS[7],
+    HYPERLINK_PROPS[0],
+    HYPERLINK_PROPS[1],
 ];
 
 const PICTURE_PROPS: &[PropSpec] = &[
@@ -468,6 +472,8 @@ const PICTURE_PROPS: &[PropSpec] = &[
     PropSpec::new("cropTop", ValueType::Number),
     PropSpec::new("cropRight", ValueType::Number),
     PropSpec::new("cropBottom", ValueType::Number),
+    HYPERLINK_PROPS[0],
+    HYPERLINK_PROPS[1],
 ];
 
 const TABLE_PROPS: &[PropSpec] = &[
@@ -496,6 +502,8 @@ const GROUP_PROPS: &[PropSpec] = &[
     PropSpec::new("flipH", ValueType::Bool),
     PropSpec::new("flipV", ValueType::Bool),
     PropSpec::new("keepAspect", ValueType::Bool),
+    HYPERLINK_PROPS[0],
+    HYPERLINK_PROPS[1],
 ];
 
 const CONNECTOR_PROPS: &[PropSpec] = &[
@@ -579,6 +587,8 @@ pub(crate) const RUN_PROPS: &[PropSpec] = &[
     PropSpec::new("baseline", ValueType::Int),
     PropSpec::new("superscript", ValueType::Bool),
     PropSpec::new("subscript", ValueType::Bool),
+    HYPERLINK_PROPS[0],
+    HYPERLINK_PROPS[1],
 ];
 
 /// An OLE object frame: a picture frame showing an embedded or
@@ -1480,8 +1490,34 @@ frame_tables! {
     OLE_FRAME: OLE_PROPS => Ole, MEDIA_FRAME: MEDIA_PROPS => Media,
 }
 
+pub(super) fn is_link_key(name: &str) -> bool {
+    HYPERLINK_PROPS
+        .iter()
+        .any(|p| p.name.eq_ignore_ascii_case(name))
+}
+
+const fn link_capabilities<const N: usize>(mut properties: [PropSpec; N]) -> [PropSpec; N] {
+    let links = HYPERLINK_WRITE_TABLE.readable();
+    let mut i = 0;
+    while i < N {
+        let mut j = 0;
+        while j < links.len() {
+            if same_name(properties[i].name, links[j].name) {
+                let mut entry = crate::registry::Entry::read(properties[i]);
+                entry.access = crate::registry::Access::Set(());
+                entry.clear = true;
+                properties[i] = crate::registry::Table::<(), 1, 0>::new([entry], []).readable()[0];
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    properties
+}
+pub(super) const GROUP_CAPABILITY_PROPS: &[PropSpec] = &link_capabilities(GROUP_FRAME.readable());
+
 pub(super) fn is_character_key(key: &str) -> bool {
-    RUN_PROPS
+    RUN_PROPS[..RUN_PROPS.len() - 2]
         .iter()
         .chain(PARAGRAPH_FORMAT)
         .any(|spec| spec.name.eq_ignore_ascii_case(key))
@@ -1508,7 +1544,7 @@ const fn body_capabilities<const N: usize>(mut properties: [PropSpec; N]) -> [Pr
         }
         i += 1;
     }
-    properties
+    link_capabilities(properties)
 }
 
 const fn same_name(left: &str, right: &str) -> bool {
@@ -1554,7 +1590,8 @@ pub(super) const PICTURE_WRITE_TABLE: crate::registry::Table<
     { PICTURE_PROPS.len() },
     0,
 > = crate::registry::Table::new(shape_write_entries(PICTURE_PROPS, Kind::Picture), []);
-pub(crate) const PICTURE_CAPABILITY_PROPS: &[PropSpec] = &PICTURE_WRITE_TABLE.readable();
+pub(crate) const PICTURE_CAPABILITY_PROPS: &[PropSpec] =
+    &link_capabilities(PICTURE_WRITE_TABLE.readable());
 
 const SLIDE_WRITE_COUNT: usize = SLIDE_PROPS.len();
 const fn slide_write_entries() -> [crate::registry::Entry<SlideSetter>; SLIDE_WRITE_COUNT] {
@@ -1819,7 +1856,7 @@ const fn run_write_entries() -> [crate::registry::Entry<RunSetter>; RUN_WRITE_CO
 
 pub(super) const RUN_WRITE_TABLE: crate::registry::Table<RunSetter, RUN_WRITE_COUNT, 0> =
     crate::registry::Table::new(run_write_entries(), []);
-pub(crate) const RUN_CAPABILITY_PROPS: &[PropSpec] = &RUN_WRITE_TABLE.readable();
+pub(crate) const RUN_CAPABILITY_PROPS: &[PropSpec] = &link_capabilities(RUN_WRITE_TABLE.readable());
 
 /// Equation assignments: `latex`, `omml` (write-only) or `mtef` (one of
 /// them) on `add` and `set`; `add` also takes the frame's `x` and `y` and

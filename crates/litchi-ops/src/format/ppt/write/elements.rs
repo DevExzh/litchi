@@ -569,22 +569,42 @@ pub(super) fn set_hyperlinks(
     let assignment = admit_link(props, Operation::Set, file.slide_count()?, limits)?;
     let mut owners = Vec::with_capacity(nodes.len());
     for node in nodes {
-        let Some(Element::Hyperlink { click, .. }) = node.element_item() else {
-            return Err(unsupported_target("hyperlink target lost its hyperlink"));
+        let current = match node.element_item() {
+            Some(Element::Hyperlink { click, .. }) => Some(click.as_ref().clone()),
+            Some(Element::Run { piece, .. }) => {
+                if let Some(((start, end), click)) = super::super::elements::run_click(node)? {
+                    if start != piece.start || end != piece.end {
+                        return Err(unsupported_target(
+                            "the text hyperlink spans a different run range",
+                        ));
+                    }
+                    Some(click)
+                } else {
+                    None
+                }
+            },
+            _ => super::super::elements::shape_click(node)?,
         };
         let click = match &assignment.link {
+            Some(None) if matches!(assignment.tooltip, Some(Some(_))) => {
+                return Err(invalid("cannot remove a link and set its tooltip"));
+            },
             Some(None) => None,
             Some(Some(target)) => Some(litchi_ppt::hyperlink::Click {
                 target: target.clone(),
                 tooltip: assignment
                     .tooltip
                     .clone()
-                    .unwrap_or_else(|| click.tooltip.clone()),
+                    .unwrap_or_else(|| current.and_then(|c| c.tooltip)),
             }),
-            None => Some(litchi_ppt::hyperlink::Click {
-                target: click.target.clone(),
-                tooltip: assignment.tooltip.clone().flatten(),
-            }),
+            None => {
+                let mut click =
+                    current.ok_or_else(|| invalid("a tooltip requires an existing hyperlink"))?;
+                if let Some(tip) = &assignment.tooltip {
+                    click.tooltip = tip.clone();
+                }
+                Some(click)
+            },
         };
         owners.push((link_owner(node)?, click));
     }
@@ -1031,6 +1051,25 @@ pub(super) fn set(
     limits: &SemanticLimits,
 ) -> Option<Result<WriteCommit>> {
     let kind = nodes.first()?.element();
+    if matches!(
+        kind,
+        Kind::Shape | Kind::Picture | Kind::Group | Kind::Placeholder | Kind::Run
+    ) && props
+        .iter()
+        .any(|(k, _)| super::super::spec::is_link_key(k.as_str()))
+    {
+        if nodes.iter().any(|n| n.element() != kind)
+            || props
+                .iter()
+                .any(|(k, _)| !super::super::spec::is_link_key(k.as_str()))
+        {
+            return Some(Err(unsupported_target(
+                "set click links separately from other properties on one element kind",
+            )));
+        }
+        return Some(set_hyperlinks(file, nodes, props, limits));
+    }
+
     if !matches!(
         kind,
         Kind::Comment | Kind::Row | Kind::Cell | Kind::Hyperlink | Kind::Run | Kind::Equation
