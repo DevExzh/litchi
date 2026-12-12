@@ -1,0 +1,673 @@
+//! Differential coverage for indexed and lexical name operands. The output
+//! oracle gives each declaration a cell of its own and recalculates those
+//! cells with the evaluator, independently of the converter's name table.
+#![cfg(feature = "sheet")]
+
+use litchi_convert::{Category, Error, FileFormat, Location, OnLoss, Options, convert};
+use litchi_core::sheet::{Cell as _, CellValue};
+use litchi_sheet::formula::{CellRef, Expr, Reference, SheetScope, Target, text};
+use litchi_xlsb::{
+    builder::{Builder, Worksheet},
+    formula::{ParsedFormula, Token},
+};
+use std::io::Cursor;
+
+fn number(v: &CellValue) -> f64 {
+    match v {
+        CellValue::Int(i) => *i as f64,
+        CellValue::Float(n) => *n,
+        v => panic!("expected number, got {v:?}"),
+    }
+}
+
+const TABS: [&str; 2] = ["East", "West"];
+
+#[derive(Debug, Clone, Copy)]
+struct Case {
+    shadow: usize,
+    builtin: bool,
+    local: bool,
+    nested: bool,
+}
+impl Case {
+    fn bare(self) -> &'static str {
+        if self.builtin {
+            "Criteria"
+        } else {
+            "MarginFactor"
+        }
+    }
+    fn spelling(self) -> &'static str {
+        if self.builtin {
+            "_xlnm.Criteria"
+        } else {
+            "MarginFactor"
+        }
+    }
+    fn lexical(self) -> String {
+        if self.local {
+            format!("{}!{}", TABS[self.shadow], self.spelling())
+        } else {
+            self.spelling().into()
+        }
+    }
+    fn expected(self, source: FileFormat, sheet: usize) -> f64 {
+        let lexical_sheet = if self.nested { 0 } else { sheet };
+        if self.local || (source == FileFormat::Xlsx && self.shadow == lexical_sheet) {
+            7.
+        } else {
+            14.
+        }
+    }
+    fn xlsx(self) -> Vec<u8> {
+        use litchi_xlsx::authoring as x;
+        let mut book = x::Workbook::default();
+        let operand = self.lexical();
+        for (name, scope, builtin, formula) in [
+            (self.bare(), x::NameScope::Workbook, self.builtin, "13"),
+            (
+                self.bare(),
+                x::NameScope::Sheet(self.shadow),
+                self.builtin,
+                "6",
+            ),
+            (
+                "FirstAlias",
+                x::NameScope::Workbook,
+                false,
+                operand.as_str(),
+            ),
+            ("SecondAlias", x::NameScope::Workbook, false, "FirstAlias"),
+        ] {
+            book.names.push(x::DefinedName {
+                name: name.into(),
+                scope,
+                builtin: builtin.then_some(x::BuiltinName::Criteria),
+                hidden: false,
+                function: false,
+                comment: None,
+                formula: Some(text::parse(formula).unwrap()),
+            });
+        }
+        for (i, name) in TABS.iter().enumerate() {
+            let mut sheet = x::Sheet::new(*name);
+            let operand = if self.nested { "SecondAlias" } else { &operand };
+            sheet.cells.push(x::Cell {
+                row: 0,
+                column: 0,
+                xf: 0,
+                value: x::Value::Number(self.expected(FileFormat::Xlsx, i)),
+                formula: Some(Box::new(x::Formula {
+                    expr: text::parse(&format!("{operand}+1")).unwrap(),
+                    kind: x::FormulaKind::Normal,
+                })),
+            });
+            book.sheets.push(sheet);
+        }
+        x::write(&book, &x::Options::default()).unwrap()
+    }
+    fn native(self, source: FileFormat) -> Vec<u8> {
+        let base = if self.local { 2u32 } else { 1 };
+        let selected = if self.nested { 4 } else { base };
+        let ptg = |index: u32| {
+            let mut tokens = vec![0x43];
+            tokens.extend(index.to_le_bytes());
+            tokens
+        };
+        if source == FileFormat::Xlsb {
+            use litchi_xlsb::named_ranges::Definition;
+            let mut book = Builder::new();
+            for (name, scope, builtin, body) in [
+                (self.bare(), None, self.builtin, vec![0x1e, 13, 0]),
+                (
+                    self.bare(),
+                    Some(self.shadow as u32),
+                    self.builtin,
+                    vec![0x1e, 6, 0],
+                ),
+                ("FirstAlias", None, false, ptg(base)),
+                ("SecondAlias", None, false, ptg(3)),
+            ] {
+                let d = Definition::new(name.into(), scope).with_formula(body);
+                if builtin {
+                    book.add_builtin_named_range(d);
+                } else {
+                    book.add_named_range(d);
+                }
+            }
+            let mut tokens = ptg(selected);
+            tokens.extend([0x1e, 1, 0, 3]);
+            for (i, name) in TABS.iter().enumerate() {
+                let mut sheet = Worksheet::new(*name);
+                sheet.set_cell_formula_binary(
+                    0,
+                    0,
+                    CellValue::Float(self.expected(source, i)),
+                    ParsedFormula {
+                        rgce: tokens.clone(),
+                        rgcb: vec![],
+                    },
+                    false,
+                    0,
+                );
+                book.add_worksheet(sheet);
+            }
+            return book.build().unwrap().to_bytes().unwrap();
+        }
+        use litchi_xls::writer::book as x;
+        let mut book = x::Book::default();
+        for (name, scope, builtin, body) in [
+            (self.bare(), x::NameScope::Workbook, self.builtin, "13"),
+            (
+                self.bare(),
+                x::NameScope::Sheet(self.shadow),
+                self.builtin,
+                "6",
+            ),
+            ("FirstAlias", x::NameScope::Workbook, false, "SecondAlias"),
+            ("SecondAlias", x::NameScope::Workbook, false, "FirstAlias"),
+        ] {
+            book.names.push(x::DefinedName {
+                name: name.into(),
+                scope,
+                builtin: builtin.then_some(litchi_xls::BuiltInName::Criteria),
+                hidden: false,
+                function: false,
+                formula: Some(text::parse(body).unwrap()),
+            });
+        }
+        for (i, name) in TABS.iter().enumerate() {
+            let mut sheet = x::Sheet::new(*name);
+            sheet.cells.push(x::Cell {
+                row: 0,
+                column: 0,
+                xf: 0,
+                value: x::Value::Number(self.expected(source, i)),
+                formula: Some(Box::new(x::Formula::parse("SecondAlias+1").unwrap())),
+            });
+            book.sheets.push(sheet);
+        }
+        // Select the exact source ordinal, including a global hidden by a
+        // local on this sheet. The BIFF name and cell records keep their sizes.
+        let raw = x::write(&book).unwrap().package.to_bytes().unwrap();
+        let mut ole = litchi_cfb::OleFile::open(Cursor::new(raw), Default::default()).unwrap();
+        let mut stream = ole.open_stream(&["Workbook"]).unwrap();
+        let mut records = stream.as_mut_slice();
+        let mut labels = 0;
+        while records.len() >= 4 {
+            let kind = u16::from_le_bytes(records[..2].try_into().unwrap());
+            let len = u16::from_le_bytes(records[2..4].try_into().unwrap()) as usize;
+            let (body, rest) = records[4..].split_at_mut(len);
+            if kind == 0x18 {
+                labels += 1;
+                if labels == 3 {
+                    let at = body.len() - 5;
+                    assert_eq!(body[at] & 0x1f, 3);
+                    body[at + 1..].copy_from_slice(&base.to_le_bytes());
+                }
+            }
+            if kind == 6 {
+                assert_eq!(body[22] & 0x1f, 3);
+                body[23..27].copy_from_slice(&selected.to_le_bytes());
+            }
+            records = rest;
+        }
+        let mut out = litchi_cfb::writer::OleWriter::new();
+        out.create_stream_owned(&["Workbook"], stream).unwrap();
+        let mut bytes = Cursor::new(Vec::new());
+        out.write_to(&mut bytes).unwrap();
+        bytes.into_inner()
+    }
+}
+
+// Declarations occupy column A in the evaluator. Wire ordinals or independently
+// resolved textual names become direct references to those cells.
+fn lexical(formula: &str, sheet: usize, declarations: &[(String, Option<usize>)]) -> String {
+    let mut expr = text::parse(formula).unwrap();
+    expr.walk_mut(&mut |node| {
+        if let Expr::Name(name) = node {
+            let at = match &name.scope {
+                SheetScope::Local => declarations
+                    .iter()
+                    .position(|(s, i)| *i == Some(sheet) && s.eq_ignore_ascii_case(&name.name))
+                    .or_else(|| {
+                        declarations
+                            .iter()
+                            .position(|(s, i)| i.is_none() && s.eq_ignore_ascii_case(&name.name))
+                    }),
+                SheetScope::Sheet(s) => declarations.iter().position(|(n, i)| {
+                    i.is_some_and(|i| TABS[i].eq_ignore_ascii_case(s))
+                        && n.eq_ignore_ascii_case(&name.name)
+                }),
+                _ => None,
+            }
+            .expect("every published reference resolves");
+            *node = Expr::Reference(Reference {
+                scope: SheetScope::Local,
+                target: Target::Cell(CellRef::new(at as u32, 0, true, true)),
+            });
+        }
+    });
+    text::print(&expr)
+}
+
+fn binary(tokens: &[u8], locals: &[bool]) -> String {
+    let mut parsed = litchi_xlsb::formula::Parser::new(tokens, litchi_xlsb::raw::Limits::DEFAULT)
+        .parse()
+        .unwrap();
+    for t in &mut parsed {
+        if let Token::Name(i) = t {
+            let ordinal = (*i - 1) as usize;
+            assert!(
+                !locals[ordinal],
+                "XLSB PtgName selected a sheet-local declaration"
+            );
+            *t = Token::CellRef {
+                row: ordinal as u32,
+                col: 0,
+                row_relative: false,
+                col_relative: false,
+            };
+        }
+    }
+    litchi_xlsb::formula::Compiler::tokens_to_string(&parsed)
+}
+
+fn observed(bytes: &[u8], target: FileFormat) -> (Vec<String>, Vec<(String, bool)>) {
+    if target == FileFormat::Xlsx {
+        let pkg = litchi_xlsx::Package::from_bytes(bytes).unwrap();
+        let wb = pkg.workbook_ref();
+        let names = wb.defined_names();
+        let keys = names
+            .iter()
+            .map(|n| (n.name.clone(), n.local_sheet_id.map(|i| i as usize)))
+            .collect::<Vec<_>>();
+        let bodies = names
+            .iter()
+            .map(|n| lexical(&n.reference, n.local_sheet_id.unwrap_or(0) as usize, &keys))
+            .collect();
+        let cells = wb
+            .sheets()
+            .enumerate()
+            .map(|(i, s)| {
+                let (_, c) = s
+                    .cells(s.stored_extent().unwrap().unwrap())
+                    .unwrap()
+                    .next()
+                    .unwrap();
+                match c {
+                    litchi_xlsx::Cell::Formula(f) => (lexical(f.text(), i, &keys), true),
+                    litchi_xlsx::Cell::Value(litchi_xlsx::Value::Number(n)) => {
+                        (n.as_f64().unwrap().to_string(), false)
+                    },
+                    other => panic!("unexpected cell {other:?}"),
+                }
+            })
+            .collect();
+        return (bodies, cells);
+    }
+    let pkg = litchi_xlsb::Package::from_bytes(bytes).unwrap();
+    let wb = pkg.workbook().unwrap();
+    let part = pkg.opc_package().main_document_part().unwrap();
+    let limits = litchi_xlsb::raw::Limits::DEFAULT;
+    let defs = litchi_xlsb::raw::Records::new(part.blob(), limits)
+        .map(Result::unwrap)
+        .filter(|r| r.kind() == litchi_xlsb::raw::kind::NAME)
+        .map(|r| litchi_xlsb::named_ranges::Definition::parse(r.payload(), limits).unwrap())
+        .collect::<Vec<_>>();
+    let locals = defs
+        .iter()
+        .map(|n| n.sheet_id.is_some())
+        .collect::<Vec<_>>();
+    let bodies = defs
+        .iter()
+        .map(|n| binary(n.formula.as_ref().unwrap(), &locals))
+        .collect();
+    let cells = (0..2)
+        .map(|i| {
+            let sheet = wb.worksheet(i).unwrap();
+            let cell = sheet.get_cell(0, 0).unwrap();
+            if let Some(tokens) = cell.formula_bytes() {
+                (binary(tokens, &locals), true)
+            } else {
+                (number(cell.value()).to_string(), false)
+            }
+        })
+        .collect();
+    (bodies, cells)
+}
+
+// Use an in-memory sheet so the evaluator cannot satisfy an assertion from
+// a serialized formula cache.
+#[derive(Debug)]
+struct Evaluation {
+    sheet: litchi_xlsb::sheet::Worksheet,
+    names: [String; 1],
+}
+type EvalResult<T> = litchi_xlsb::package::error::Result<T>;
+impl litchi_core::sheet::WorkbookTrait for Evaluation {
+    type Error = litchi_xlsb::package::error::Error;
+    type Worksheet<'a> = &'a litchi_xlsb::sheet::Worksheet;
+    type Worksheets<'a> = std::iter::Once<EvalResult<Self::Worksheet<'a>>>;
+    fn active_sheet_index(&self) -> usize {
+        0
+    }
+    fn active_worksheet(&self) -> EvalResult<Self::Worksheet<'_>> {
+        Ok(&self.sheet)
+    }
+    fn worksheet_by_index(&self, _: usize) -> EvalResult<Self::Worksheet<'_>> {
+        Ok(&self.sheet)
+    }
+    fn worksheet_by_name(&self, _: &str) -> EvalResult<Self::Worksheet<'_>> {
+        Ok(&self.sheet)
+    }
+    fn worksheet_count(&self) -> usize {
+        1
+    }
+    fn worksheet_names(&self) -> &[String] {
+        &self.names
+    }
+    fn worksheets(&self) -> Self::Worksheets<'_> {
+        std::iter::once(Ok(&self.sheet))
+    }
+}
+
+#[tokio::test]
+async fn recalculation_or_cell_loss_across_excel_name_scopes() {
+    for (source, target) in [
+        (FileFormat::Xls, FileFormat::Xlsx),
+        (FileFormat::Xls, FileFormat::Xlsb),
+        (FileFormat::Xlsx, FileFormat::Xlsb),
+        (FileFormat::Xlsb, FileFormat::Xlsx),
+    ] {
+        for shadow in 0..2 {
+            for builtin in [false, true] {
+                for local in [false, true] {
+                    for nested in [false, true] {
+                        let case = Case {
+                            shadow,
+                            builtin,
+                            local,
+                            nested,
+                        };
+                        let input = if source == FileFormat::Xlsx {
+                            case.xlsx()
+                        } else {
+                            case.native(source)
+                        };
+                        let strict = convert(&input, target, &Options::new().on_loss(OnLoss::Fail));
+                        let strict_ok = strict.is_ok();
+                        if source == FileFormat::Xlsb && local {
+                            assert!(!strict_ok, "a sheet-local BrtName operand is not portable");
+                        } else if (source == FileFormat::Xls && !local)
+                            || target == FileFormat::Xlsx
+                            || (source == FileFormat::Xlsx && shadow == 1 && !local && nested)
+                        {
+                            assert!(
+                                strict_ok,
+                                "a representable {source:?}->{target:?} binding was refused: {case:?}"
+                            );
+                        }
+                        let converted = match strict {
+                            Ok(ok) => ok,
+                            Err(Error::LossRefused { .. }) => {
+                                convert(&input, target, &Options::new()).unwrap()
+                            },
+                            Err(e) => panic!("{case:?}: {e}"),
+                        };
+                        let (names, cells) = observed(&converted.output, target);
+                        let mut scratch = litchi_xlsb::sheet::Worksheet::new("Evaluation".into());
+                        for (row, body) in
+                            names.iter().chain(cells.iter().map(|(s, _)| s)).enumerate()
+                        {
+                            scratch.add_cell(litchi_xlsb::package::Cell::new(
+                                row as u32,
+                                0,
+                                CellValue::Formula {
+                                    formula: body.clone(),
+                                    cached_value: None,
+                                    is_array: false,
+                                    array_range: None,
+                                },
+                            ));
+                        }
+                        let eval_book = Evaluation {
+                            sheet: scratch,
+                            names: ["Evaluation".into()],
+                        };
+                        let evaluator = litchi_eval::FormulaEvaluator::new(&eval_book);
+                        for (i, (_, live)) in cells.iter().enumerate() {
+                            let v = evaluator
+                                .evaluate_cell("Evaluation", (names.len() + i + 1) as u32, 1)
+                                .await
+                                .unwrap();
+                            assert_eq!(
+                                number(&v).to_string(),
+                                case.expected(source, i).to_string(),
+                                "{source:?}->{target:?} {case:?} sheet {i}"
+                            );
+                            if !live {
+                                assert!(
+                                    !strict_ok
+                                        && converted.report.findings().iter().any(|f| f.category
+                                            == Category::Formulas
+                                            && f.location
+                                                == Location::Cell {
+                                                    sheet: i,
+                                                    row: 0,
+                                                    column: 0
+                                                }),
+                                    "{case:?}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn rule_operands_and_print_titles_follow_the_compiled_name_scope() {
+    use litchi_xlsx::authoring as x;
+    for (shadow, relative) in [(0, false), (1, false), (1, true)] {
+        let mut book = x::Workbook::default();
+        for (scope, value) in [
+            (x::NameScope::Workbook, "13"),
+            (x::NameScope::Sheet(shadow), "6"),
+        ] {
+            book.names.push(x::DefinedName {
+                name: "MarginFactor".into(),
+                scope,
+                builtin: None,
+                hidden: false,
+                function: false,
+                comment: None,
+                formula: Some(text::parse(value).unwrap()),
+            });
+        }
+        book.names.push(x::DefinedName {
+            name: "Print_Titles".into(),
+            scope: x::NameScope::Sheet(0),
+            builtin: Some(x::BuiltinName::PrintTitles),
+            hidden: false,
+            function: false,
+            comment: None,
+            formula: Some(text::parse("East!$1:$2").unwrap()),
+        });
+        let mut east = x::Sheet::new("East");
+        let ranges = vec![x::Range::new(5, 3, 6, 3)];
+        east.validations.push(x::Validation {
+            ranges: ranges.clone(),
+            kind: x::DvKind::Whole,
+            operator: x::CompareOp::Between,
+            formula1: Some(
+                text::parse(if relative {
+                    "C5+MarginFactor"
+                } else {
+                    "$C$5+MarginFactor"
+                })
+                .unwrap(),
+            ),
+            formula2: Some(
+                text::parse(if relative {
+                    "$B6+MarginFactor"
+                } else {
+                    "$B$6+MarginFactor"
+                })
+                .unwrap(),
+            ),
+            ..Default::default()
+        });
+        east.conditional_formats.push(x::ConditionalFormat {
+            ranges,
+            rule: x::CfRule::Expression(text::parse("C5>MarginFactor").unwrap()),
+            style: Default::default(),
+            stop_if_true: true,
+        });
+        book.sheets = vec![east, x::Sheet::new("West")];
+        let input = x::write(&book, &x::Options::default()).unwrap();
+        let strict = Options::new().on_loss(OnLoss::Fail);
+        let result = convert(&input, FileFormat::Xlsb, &strict);
+        if shadow == 0 {
+            assert!(matches!(result, Err(Error::LossRefused { .. })));
+            let permissive = convert(&input, FileFormat::Xlsb, &Options::new()).unwrap();
+            for category in [Category::DataValidation, Category::ConditionalFormatting] {
+                assert!(
+                    permissive
+                        .report
+                        .findings()
+                        .iter()
+                        .any(|f| f.category == category)
+                );
+            }
+            continue;
+        }
+        let binary = if relative {
+            assert!(matches!(result, Err(Error::LossRefused { .. })));
+            let warned = convert(&input, FileFormat::Xlsb, &Options::new()).unwrap();
+            assert!(
+                warned
+                    .report
+                    .findings()
+                    .iter()
+                    .any(|f| f.reason == litchi_convert::Reason::XlsbValidationOrigin
+                        && f.location == Location::SheetObject { sheet: 0, index: 0 })
+            );
+            assert!(matches!(
+                convert(&warned.output, FileFormat::Xlsx, &strict),
+                Err(Error::LossRefused { .. })
+            ));
+            warned
+        } else {
+            result.unwrap()
+        };
+        let pkg = litchi_xlsb::Package::from_bytes(&binary.output).unwrap();
+        let wb = pkg.workbook().unwrap();
+        let names = wb.defined_name_entries().unwrap();
+        assert!(
+            names
+                .iter()
+                .any(|n| n.built_in && n.name == "Print_Titles" && n.scope == Some(0))
+        );
+        let sheet = wb.worksheet(0).unwrap();
+        for expr in [
+            &sheet.data_validations()[0]
+                .formula1_binary
+                .as_ref()
+                .unwrap()
+                .rgce,
+            &sheet.data_validations()[0]
+                .formula2_binary
+                .as_ref()
+                .unwrap()
+                .rgce,
+            &sheet.conditional_formattings()[0].rules[0].formulas[0],
+        ] {
+            let tokens = litchi_xlsb::formula::Parser::with_base_cell_and_extra(
+                expr,
+                &[],
+                5,
+                3,
+                litchi_xlsb::raw::Limits::DEFAULT,
+            )
+            .parse()
+            .unwrap();
+            assert!(tokens.contains(&Token::Name(1)));
+        }
+        let options = if relative { Options::new() } else { strict };
+        let xml = convert(&binary.output, FileFormat::Xlsx, &options).unwrap();
+        let pkg = litchi_xlsx::Package::from_bytes(&xml.output).unwrap();
+        let sheet = pkg.workbook_ref().sheet("East").unwrap().unwrap();
+        let dv = sheet.data_validations().unwrap();
+        let cf = sheet.conditional_formattings().unwrap();
+        let f1 = dv[0].validations()[0].formula1().unwrap();
+        assert!(
+            matches!(f1,litchi_xlsx::data_validation::ListSource::Formula(f) if f.as_str().contains(if relative { "C5" } else { "$C$5" })&&f.as_str().contains("_Workbook_Name"))
+        );
+        let f2 = dv[0].validations()[0].formula2().unwrap().as_str();
+        assert!(
+            f2.contains(if relative { "$B6" } else { "$B$6" }) && f2.contains("_Workbook_Name")
+        );
+        assert!(cf[0].rules[0].formulas[0].contains("_Workbook_Name"));
+        assert!(
+            pkg.workbook_ref()
+                .defined_names()
+                .iter()
+                .any(|n| n.local_sheet_id == Some(0) && n.name == "_xlnm.Print_Titles")
+        );
+    }
+}
+
+#[test]
+fn group_formulas_resolve_the_original_brtname_ordinal() {
+    use litchi_xlsb::{
+        formula::{Group, GroupKind, Range},
+        named_ranges::Definition,
+    };
+    for kind in [GroupKind::Array, GroupKind::Shared] {
+        let mut book = Builder::new();
+        for (scope, value) in [(None, 13), (Some(0), 6)] {
+            book.add_named_range(
+                Definition::new("MarginFactor".into(), scope).with_formula(vec![0x1e, value, 0]),
+            );
+        }
+        let mut east = Worksheet::new("East");
+        for row in 0..2 {
+            east.set_cell(row, 0, CellValue::Float(13.));
+        }
+        east.set_formula_group_binary(Group {
+            kind,
+            range: Range::new(0, 1, 0, 0).unwrap(),
+            always_calculate: true,
+            formula: ParsedFormula {
+                rgce: vec![0x43, 1, 0, 0, 0],
+                rgcb: vec![],
+            },
+        })
+        .unwrap();
+        book.add_worksheet(east);
+        book.add_worksheet(Worksheet::new("West"));
+        let source = book.build().unwrap().to_bytes().unwrap();
+        let out = convert(
+            &source,
+            FileFormat::Xlsx,
+            &Options::new().on_loss(OnLoss::Fail),
+        )
+        .unwrap();
+        let pkg = litchi_xlsx::Package::from_bytes(&out.output).unwrap();
+        let sheet = pkg.workbook_ref().sheet("East").unwrap().unwrap();
+        let mut formulas = 0;
+        for (_, cell) in sheet
+            .cells(sheet.stored_extent().unwrap().unwrap())
+            .unwrap()
+        {
+            if let litchi_xlsx::Cell::Formula(f) = cell {
+                assert_eq!(f.text(), "West!_Workbook_Name1");
+                formulas += 1;
+            }
+        }
+        assert_eq!(formulas, if kind == GroupKind::Array { 1 } else { 2 });
+    }
+}
