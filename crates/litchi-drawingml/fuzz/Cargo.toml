@@ -1,0 +1,28 @@
+[package]
+name = "litchi-drawingml-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[[bin]]
+name = "theme_family"
+path = "fuzz_targets/theme_family.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "parse_theme"
+path = "fuzz_targets/parse_theme.rs"
+test = false
+doc = false
+bench = false
+
+[dependencies]
+libfuzzer-sys = "0.4.13"
+litchi-drawingml = { path = ".." }

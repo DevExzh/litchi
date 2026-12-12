@@ -1,7 +1,9 @@
 # litchi-xlsb fuzz targets
 
-`parse_xlsb` exercises BIFF12 workbook parsing.
+| Target | Purpose |
+| --- | --- |
+| `parse_xlsb` | Read sheets in a binary Excel workbook. |
 
 ```sh
-cargo +nightly fuzz run parse_xlsb
+cargo +nightly fuzz run <target>
 ```

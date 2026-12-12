@@ -9,6 +9,13 @@ license = "Apache-2.0"
 [package.metadata]
 cargo-fuzz = true
 
+[[bin]]
+name = "numbers_table_model"
+path = "fuzz_targets/numbers_table_model.rs"
+test = false
+doc = false
+bench = false
+
 [dependencies]
 libfuzzer-sys = "0.4.13"
 litchi-iwa-protos = { path = ".." }
@@ -150,8 +157,8 @@ doc = false
 bench = false
 
 [[bin]]
-name = "keynote_chart_title"
-path = "fuzz_targets/keynote_chart_title.rs"
+name = "keynote_chart_title_codec"
+path = "fuzz_targets/keynote_chart_title_codec.rs"
 test = false
 doc = false
 bench = false

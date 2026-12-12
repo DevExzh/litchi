@@ -32,7 +32,7 @@ use litchi_iwa_protos::chart_arrangement_codec::{
 };
 use thiserror::Error as ThisError;
 
-use super::chart_axis_support::{self, AxisSupportBudget, AxisSupportError};
+use super::chart_axis_support::{self, AxisSupportBudget, AxisSupportError, PatchDirection};
 use super::edit::{OwnedChartSelector, OwnedSlideSelector, SelectorError};
 use super::slide_chart_title::{
     ChartSelection, Error as ChartTitleError, select_chart, select_chart_with_budget, select_charts,
@@ -376,6 +376,7 @@ impl<'a> Edit<'a> {
                     after,
                     source_payload: None,
                     target_payload: None,
+                    direction: PatchDirection::Forward,
                 },
                 diagnostics: Diagnostics::unchanged(),
             });
@@ -418,6 +419,7 @@ impl<'a> Edit<'a> {
             &source_selection,
             after,
             rewritten.selected_payload.as_ref(),
+            PatchDirection::Forward,
             &mut budget,
         )?;
         let target = physical_catalog(&rewritten.package)?.shared_source();
@@ -433,6 +435,7 @@ impl<'a> Edit<'a> {
                 after,
                 source_payload: Some(source_payload),
                 target_payload: Some(rewritten.selected_payload),
+                direction: PatchDirection::Forward,
             },
             diagnostics: Diagnostics::published(),
         })
@@ -462,6 +465,8 @@ pub struct Patch {
     after: ChartArrangement,
     source_payload: Option<Arc<[u8]>>,
     target_payload: Option<Arc<[u8]>>,
+    /// Whether this patch publishes the edit or undoes it.
+    direction: PatchDirection,
 }
 
 impl fmt::Debug for Patch {
@@ -535,6 +540,12 @@ impl Patch {
             after: self.before,
             source_payload: self.target_payload.as_ref().map(Arc::clone),
             target_payload: self.source_payload.as_ref().map(Arc::clone),
+            // A byte no-op has nothing to invert; it stays equal to its inverse.
+            direction: if self.artifacts.is_byte_noop() {
+                self.direction
+            } else {
+                self.direction.inverse()
+            },
         }
     }
 }
@@ -761,6 +772,7 @@ impl Package {
                 .target_payload
                 .as_deref()
                 .ok_or(Error::PatchConflict)?,
+            patch.direction,
             &mut budget,
         )?;
         Ok(Commit {
@@ -1509,6 +1521,7 @@ fn verify_chart_candidate(
     source_selection: &ChartSelection,
     expected: ChartArrangement,
     expected_payload: &[u8],
+    direction: PatchDirection,
     budget: &mut ArrangementTransactionBudget,
 ) -> Result<(), Error> {
     budget.verify_packages(source.source_bytes().len(), candidate.source_bytes().len())?;
@@ -1584,6 +1597,7 @@ fn verify_chart_candidate(
         &source_selection.slide_component_name,
         source_selection.chart_identifier,
         selected_message_index,
+        direction,
         false,
         Some(expected_payload),
         budget,
@@ -2188,6 +2202,7 @@ mod tests {
             &selection,
             commit.patch().after,
             expected_payload,
+            PatchDirection::Forward,
             &mut exact,
         )?;
         assert!(exact.work_used > preamble.work_used);
@@ -2200,6 +2215,7 @@ mod tests {
             &selection,
             commit.patch().after,
             expected_payload,
+            PatchDirection::Forward,
             &mut exact_ceiling,
         )?;
 
@@ -2211,6 +2227,7 @@ mod tests {
             &selection,
             commit.patch().after,
             expected_payload,
+            PatchDirection::Forward,
             &mut one_under,
         )
         .expect_err("verification must consume the complete work envelope");

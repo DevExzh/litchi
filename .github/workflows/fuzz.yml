@@ -37,7 +37,7 @@ jobs:
       - name: List crates with a fuzz directory
         id: list
         run: |
-          crates=$(python3 -c 'import json, pathlib; print(json.dumps(sorted(p.parent.name for p in pathlib.Path("crates").glob("*/fuzz/Cargo.toml"))))')
+          crates=$(python3 tools/fuzz_targets.py)
           echo "$crates"
           echo "crates=$crates" >> "$GITHUB_OUTPUT"
 
@@ -78,13 +78,12 @@ jobs:
       # cargo-fuzz needs nightly, so every call selects it explicitly.
       - name: List fuzz targets
         id: targets
+        env:
+          MATRIX_CRATE: ${{ matrix.crate }}
         run: |
-          targets=$(cargo +nightly fuzz list | tr '\n' ' ')
+          targets=$(python3 ../../tools/fuzz_targets.py "$MATRIX_CRATE")
           echo "targets: $targets"
           echo "targets=$targets" >> "$GITHUB_OUTPUT"
-
-      - name: Build every fuzz target
-        run: cargo +nightly fuzz build
 
       - name: Run every fuzz target for ${{ env.SECONDS_PER_TARGET }} s
         env:
@@ -95,9 +94,14 @@ jobs:
             # The tracked corpus seeds the run; new inputs stay on the runner.
             corpus="fuzz/corpus/$target"
             mkdir -p "$corpus"
+            options=()
+            dictionary="fuzz/dictionaries/$target.dict"
+            if [[ -f "$dictionary" ]]; then
+              options+=("-dict=$dictionary")
+            fi
             echo "::group::$target"
-            if ! cargo +nightly fuzz run "$target" "$corpus" -- \
-                -max_total_time="$SECONDS_PER_TARGET" -timeout=30 -rss_limit_mb=4096; then
+            if ! cargo +nightly fuzz run --all-features "$target" "$corpus" -- \
+                "${options[@]}" -max_total_time="$SECONDS_PER_TARGET" -timeout=30 -rss_limit_mb=4096; then
               failed+=("$target")
             fi
             echo "::endgroup::"

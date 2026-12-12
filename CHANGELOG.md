@@ -10,6 +10,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- Generated-input fuzz targets exercise OPC packages, compound workbooks, OpenDocument spreadsheet grids, and RTF groups from open through publication.
+- Added fuzz coverage for Office editing and conversion, encrypted packages, spreadsheet formulas, OpenDocument round trips, iWork framing, and embedded equations.
+- Raw-input fuzz targets read arbitrary bytes as encrypted OOXML packages, VBA projects, OpenDocument spreadsheets and presentations, IWA snappy streams, DrawingML themes, OLE equation objects and facade documents under tight limits. Signature-checked parse targets start from small seed documents.
 - Binary PowerPoint edits can resize the slide canvas, mirror shapes and pictures, and flip text placeholders vertically. PPT-to-PPTX conversion preserves the original embedded Microsoft Graph object and its picture preview when a plot cannot be written as a native chart.
 - DOCX section nodes expose page setup. Floating shapes, picture placement and crop, embedded OLE descriptors, and content-control type and lock are available through the unified API.
 - DOCX revision nodes expose IDs and can accept or reject main-story text, paragraph marks, rows, cells, numbering with recoverable history, previous formatting and paired inline moves. Review works with Track Changes enabled and honors enforced document protection.
@@ -308,6 +311,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- Rasterizing an SVG that contains only shapes now skips system font loading.
 - PPT opens and text reads reuse parsed records. Presentations can borrow a contiguous document stream from sealed input when the retained buffer capacity is at most twice the document size. Retained in-memory PPT files share one deferred picture load across concurrent image queries. Native callers can opt in with `litchi_ppt::OpenOptions::defer_pictures`.
 - Separate source-backed DOCX paragraph appends share unchanged XML and paragraph indexes. Atomic edits group consecutive appends, removals and moves. Native DOC edits reuse paragraph positions across text changes and appends.
 - Format detection and opening skip the flat OpenDocument XML probe on inputs with ZIP, compound-file or RTF signatures.
@@ -557,6 +561,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Removed
 
+- Removed obsolete document probes, duplicate examples, and benchmark examples superseded by maintained benchmarks.
 - **Breaking:** the Rust `Document`, `Presentation` and `Workbook` openers and
   `sheet::open_*_workbook`; use `litchi::open` and the family views.
 - **Breaking:** the `litchi::document`, `presentation`, `ooxml`, `odf`, `iwa`
@@ -572,6 +577,11 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- PPTX publication preserves C0 and C1 control characters in external hyperlink targets using URI percent escapes.
+- The public RTF document header ends with a delimiting space, so body text that starts with a digit or a space survives a round trip. Callers that wrote their own space after `write_document_header` should remove it; it now becomes a leading space in the body.
+- VBA projects can publish designer and name-map identifiers whose ASCII capitalization differs from the module directory.
+- DOC rejects subdocument character counts that exceed the supported position range.
+- Keynote media reads and edits accept small per-entry byte limits. Undo of chart title, axis title, value-axis, arrangement and data edits accepts the original length framing, including a source written with a wider length prefix than needed and edits that change a length-prefix width, and retains the preview count for chart axis edits. Chart title and axis edits that shorten a message publish canonical length framing instead of failing verification.
 - Source-backed DOCX appends check XML publication limits at each item. A malformed later command preserves the first pending edit error.
 - RTF pictures decode mixed-case hexadecimal payloads in chunks, including byte pairs split across whitespace and token boundaries.
 

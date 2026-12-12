@@ -740,10 +740,10 @@ NUMBERS_TABLE_CELL_POP_UP_MENU_CODEC_FUZZ_CORPUS = Path(
     "crates/litchi-iwa-protos/fuzz/corpus/numbers_table_cell_pop_up_menu_codec"
 )
 NUMBERS_TABLE_CELL_POP_UP_MENU_FUZZ_SOURCE = Path(
-    "crates/litchi/fuzz/fuzz_targets/numbers_table_cell_pop_up_menu.rs"
+    "crates/litchi-numbers/fuzz/fuzz_targets/numbers_table_cell_pop_up_menu.rs"
 )
 NUMBERS_TABLE_CELL_POP_UP_MENU_FUZZ_CORPUS = Path(
-    "crates/litchi/fuzz/corpus/numbers_table_cell_pop_up_menu"
+    "crates/litchi-numbers/fuzz/corpus/numbers_table_cell_pop_up_menu"
 )
 NUMBERS_TABLE_CELL_POP_UP_MENU_RAW_PARAMETER = re.compile(
     r"\b(?:table_id|row|column|object_id|native_id|model_id|"
@@ -1423,10 +1423,10 @@ NUMBERS_TABLE_CELL_NUMBER_FORMAT_CODEC_FUZZ_CORPUS = Path(
     "crates/litchi-iwa-protos/fuzz/corpus/numbers_table_cell_number_format_codec"
 )
 NUMBERS_TABLE_CELL_NUMBER_FORMAT_FUZZ_SOURCE = Path(
-    "crates/litchi/fuzz/fuzz_targets/numbers_table_cell_number_format.rs"
+    "crates/litchi-numbers/fuzz/fuzz_targets/numbers_table_cell_number_format.rs"
 )
 NUMBERS_TABLE_CELL_NUMBER_FORMAT_FUZZ_CORPUS = Path(
-    "crates/litchi/fuzz/corpus/numbers_table_cell_number_format"
+    "crates/litchi-numbers/fuzz/corpus/numbers_table_cell_number_format"
 )
 NUMBERS_TABLE_CELL_NUMBER_FORMAT_INTEGRATION_MARKERS = {
     "explicit and automatic readback": re.compile(
@@ -1711,10 +1711,10 @@ NUMBERS_TABLE_CELL_TEXT_FORMAT_CODEC_FUZZ_CORPUS = Path(
     "crates/litchi-iwa-protos/fuzz/corpus/numbers_table_cell_text_format_codec"
 )
 NUMBERS_TABLE_CELL_TEXT_FORMAT_FUZZ_SOURCE = Path(
-    "crates/litchi/fuzz/fuzz_targets/numbers_table_cell_text_format.rs"
+    "crates/litchi-numbers/fuzz/fuzz_targets/numbers_table_cell_text_format.rs"
 )
 NUMBERS_TABLE_CELL_TEXT_FORMAT_FUZZ_CORPUS = Path(
-    "crates/litchi/fuzz/corpus/numbers_table_cell_text_format"
+    "crates/litchi-numbers/fuzz/corpus/numbers_table_cell_text_format"
 )
 NUMBERS_TABLE_CELL_TEXT_FORMAT_INTEGRATION_MARKERS = {
     "explicit and automatic readback": re.compile(
@@ -2274,10 +2274,10 @@ NUMBERS_TABLE_CELL_CUSTOM_FORMAT_CODEC_FUZZ_CORPUS = Path(
     "crates/litchi-iwa-protos/fuzz/corpus/numbers_table_cell_custom_format_codec"
 )
 NUMBERS_TABLE_CELL_CUSTOM_FORMAT_FUZZ_SOURCE = Path(
-    "crates/litchi/fuzz/fuzz_targets/numbers_table_cell_custom_format.rs"
+    "crates/litchi-numbers/fuzz/fuzz_targets/numbers_table_cell_custom_format.rs"
 )
 NUMBERS_TABLE_CELL_CUSTOM_FORMAT_FUZZ_CORPUS = Path(
-    "crates/litchi/fuzz/corpus/numbers_table_cell_custom_format"
+    "crates/litchi-numbers/fuzz/corpus/numbers_table_cell_custom_format"
 )
 NUMBERS_TABLE_CELL_CUSTOM_FORMAT_INTEGRATION_MARKERS = {
     "all custom families": re.compile(
@@ -2549,10 +2549,10 @@ NUMBERS_TABLE_CELL_PERCENTAGE_FORMAT_CODEC_FUZZ_CORPUS = Path(
     "crates/litchi-iwa-protos/fuzz/corpus/numbers_table_cell_percentage_format_codec"
 )
 NUMBERS_TABLE_CELL_PERCENTAGE_FORMAT_FUZZ_SOURCE = Path(
-    "crates/litchi/fuzz/fuzz_targets/numbers_table_cell_percentage_format.rs"
+    "crates/litchi-numbers/fuzz/fuzz_targets/numbers_table_cell_percentage_format.rs"
 )
 NUMBERS_TABLE_CELL_PERCENTAGE_FORMAT_FUZZ_CORPUS = Path(
-    "crates/litchi/fuzz/corpus/numbers_table_cell_percentage_format"
+    "crates/litchi-numbers/fuzz/corpus/numbers_table_cell_percentage_format"
 )
 NUMBERS_TABLE_CELL_PERCENTAGE_FORMAT_INTEGRATION_MARKERS = {
     "explicit and automatic readback": re.compile(
@@ -2832,10 +2832,10 @@ NUMBERS_TABLE_CELL_CURRENCY_FORMAT_CODEC_FUZZ_CORPUS = Path(
     "crates/litchi-iwa-protos/fuzz/corpus/numbers_table_cell_currency_format_codec"
 )
 NUMBERS_TABLE_CELL_CURRENCY_FORMAT_FUZZ_SOURCE = Path(
-    "crates/litchi/fuzz/fuzz_targets/numbers_table_cell_currency_format.rs"
+    "crates/litchi-numbers/fuzz/fuzz_targets/numbers_table_cell_currency_format.rs"
 )
 NUMBERS_TABLE_CELL_CURRENCY_FORMAT_FUZZ_CORPUS = Path(
-    "crates/litchi/fuzz/corpus/numbers_table_cell_currency_format"
+    "crates/litchi-numbers/fuzz/corpus/numbers_table_cell_currency_format"
 )
 NUMBERS_TABLE_CELL_CURRENCY_FORMAT_INTEGRATION_MARKERS = {
     "explicit and automatic readback": re.compile(
@@ -3109,10 +3109,10 @@ NUMBERS_TABLE_CELL_SCIENTIFIC_FORMAT_CODEC_FUZZ_CORPUS = Path(
     "crates/litchi-iwa-protos/fuzz/corpus/numbers_table_cell_scientific_format_codec"
 )
 NUMBERS_TABLE_CELL_SCIENTIFIC_FORMAT_FUZZ_SOURCE = Path(
-    "crates/litchi/fuzz/fuzz_targets/numbers_table_cell_scientific_format.rs"
+    "crates/litchi-numbers/fuzz/fuzz_targets/numbers_table_cell_scientific_format.rs"
 )
 NUMBERS_TABLE_CELL_SCIENTIFIC_FORMAT_FUZZ_CORPUS = Path(
-    "crates/litchi/fuzz/corpus/numbers_table_cell_scientific_format"
+    "crates/litchi-numbers/fuzz/corpus/numbers_table_cell_scientific_format"
 )
 NUMBERS_TABLE_CELL_SCIENTIFIC_FORMAT_INTEGRATION_MARKERS = {
     "explicit and automatic readback": re.compile(
@@ -3420,10 +3420,10 @@ NUMBERS_TABLE_CELL_FRACTION_FORMAT_CODEC_FUZZ_CORPUS = Path(
     "crates/litchi-iwa-protos/fuzz/corpus/numbers_table_cell_fraction_format_codec"
 )
 NUMBERS_TABLE_CELL_FRACTION_FORMAT_FUZZ_SOURCE = Path(
-    "crates/litchi/fuzz/fuzz_targets/numbers_table_cell_fraction_format.rs"
+    "crates/litchi-numbers/fuzz/fuzz_targets/numbers_table_cell_fraction_format.rs"
 )
 NUMBERS_TABLE_CELL_FRACTION_FORMAT_FUZZ_CORPUS = Path(
-    "crates/litchi/fuzz/corpus/numbers_table_cell_fraction_format"
+    "crates/litchi-numbers/fuzz/corpus/numbers_table_cell_fraction_format"
 )
 NUMBERS_TABLE_CELL_FRACTION_FORMAT_INTEGRATION_MARKERS = {
     "explicit and automatic readback": re.compile(
@@ -3676,10 +3676,10 @@ NUMBERS_TABLE_CELL_CONTROL_CODEC_FUZZ_CORPUS = Path(
     "crates/litchi-iwa-protos/fuzz/corpus/numbers_table_cell_control_codec"
 )
 NUMBERS_TABLE_CELL_CONTROL_FUZZ_SOURCE = Path(
-    "crates/litchi/fuzz/fuzz_targets/numbers_table_cell_control.rs"
+    "crates/litchi-numbers/fuzz/fuzz_targets/numbers_table_cell_control.rs"
 )
 NUMBERS_TABLE_CELL_CONTROL_FUZZ_CORPUS = Path(
-    "crates/litchi/fuzz/corpus/numbers_table_cell_control"
+    "crates/litchi-numbers/fuzz/corpus/numbers_table_cell_control"
 )
 NUMBERS_TABLE_CELL_CONTROL_RAW_PARAMETER = re.compile(
     r"\b(?:table_id|row|column|object_id|native_id|model_id|control_spec_id|"
@@ -4321,10 +4321,10 @@ NUMBERS_TABLE_CELL_COMMENT_REPLY_MUTATION_CODEC_FUZZ_CORPUS = Path(
     "crates/litchi-iwa-protos/fuzz/corpus/comment_storage_reply_codec"
 )
 NUMBERS_TABLE_CELL_COMMENT_REPLY_MUTATION_FUZZ_SOURCE = Path(
-    "crates/litchi/fuzz/fuzz_targets/numbers_table_cell_comment_reply.rs"
+    "crates/litchi-numbers/fuzz/fuzz_targets/numbers_table_cell_comment_reply.rs"
 )
 NUMBERS_TABLE_CELL_COMMENT_REPLY_MUTATION_FUZZ_CORPUS = Path(
-    "crates/litchi/fuzz/corpus/numbers_table_cell_comment_reply"
+    "crates/litchi-numbers/fuzz/corpus/numbers_table_cell_comment_reply"
 )
 # The reply family keeps its focused
 # `cell::comment::transaction` module and short canonical names; the
@@ -5094,10 +5094,10 @@ NUMBERS_TABLE_SORT_CODEC_FUZZ_CORPUS = Path(
     "crates/litchi-iwa-protos/fuzz/corpus/numbers_table_sort_order_codec"
 )
 NUMBERS_TABLE_SORT_FUZZ_SOURCE = Path(
-    "crates/litchi/fuzz/fuzz_targets/numbers_table_sort_order.rs"
+    "crates/litchi-numbers/fuzz/fuzz_targets/numbers_table_sort_order.rs"
 )
 NUMBERS_TABLE_SORT_FUZZ_CORPUS = Path(
-    "crates/litchi/fuzz/corpus/numbers_table_sort_order"
+    "crates/litchi-numbers/fuzz/corpus/numbers_table_sort_order"
 )
 NUMBERS_TABLE_SORT_PHYSICAL_TYPES = frozenset(
     {
