@@ -221,6 +221,9 @@ impl SingleTextCache {
         if let (Some(output), Some(slot)) = (&candidate, slot)
             && let Some(after) = slot.updated(text.len(), limits)
         {
+            // A plain text splice preserves every declaration. Check the
+            // original bindings once before admitting both immutable owners.
+            crate::namespace::reader::referenced_declarations(xml)?;
             self.remember(key, slot, output, after);
         }
         Ok((candidate, changed))

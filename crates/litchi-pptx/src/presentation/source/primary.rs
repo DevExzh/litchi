@@ -1679,6 +1679,13 @@ pub struct Edit {
     shape_removals: bool,
     max_patch_bytes: usize,
 }
+
+enum SlideEditSurface {
+    Local,
+    TextOrBounds,
+    Expanded,
+}
+
 impl Edit {
     /// Insert an empty slide at a checked logical position using an exact
     /// registered physical layout name.
@@ -2059,11 +2066,14 @@ impl Edit {
         if name.is_none() && hidden.is_none() {
             return Ok(false);
         }
-        let changed = self.stage_slide_edit_with_marker(
+        let changed = self.stage_slide_edit(
             slide.into(),
+            SlideEditSurface::Expanded,
             |_package, _snapshot| Ok(None),
-            |edit| edit.set_slide_properties(name, hidden).map(usize::from),
-            true,
+            |edit| {
+                crate::namespace::reader::referenced_declarations(edit.source.xml.as_bytes())?;
+                edit.set_slide_properties(name, hidden).map(usize::from)
+            },
         )? != 0;
         self.shape_removals |= changed;
         Ok(changed)
@@ -2115,14 +2125,14 @@ impl Edit {
             }
         }
         let saved = (self.working.clone(), self.changes.clone());
-        let changed = self.stage_slide_edit_with_marker(
+        let changed = self.stage_slide_edit(
             slide,
+            SlideEditSurface::Expanded,
             |_package, _snapshot| Ok(None),
             |edit| {
                 edit.remove_shape(shape, reference.as_ref().map(SourcePayload::as_bytes))
                     .map(usize::from)
             },
-            true,
         )? != 0;
         if changed && let Err(error) = self.release_removed_relationships(slide, &before) {
             (self.working, self.changes) = saved;
@@ -2180,6 +2190,7 @@ impl Edit {
     ) -> Result<usize> {
         self.stage_slide_edit(
             slide.into(),
+            SlideEditSurface::TextOrBounds,
             |package, snapshot| reserve_edit(package, snapshot, replacements),
             move |edit| edit.set_shape_texts(replacements),
         )
@@ -2198,6 +2209,7 @@ impl Edit {
     ) -> Result<usize> {
         self.stage_slide_edit(
             slide.into(),
+            SlideEditSurface::TextOrBounds,
             |_package, _snapshot| Ok(None),
             |edit| edit.set_shape_text_chunks(chunks),
         )
@@ -2215,6 +2227,7 @@ impl Edit {
     ) -> Result<usize> {
         self.stage_slide_edit(
             slide.into(),
+            SlideEditSurface::TextOrBounds,
             |_package, _snapshot| Ok(None),
             |edit| edit.set_shape_properties(replacements),
         )
@@ -2234,6 +2247,7 @@ impl Edit {
     ) -> Result<usize> {
         self.stage_slide_edit(
             slide.into(),
+            SlideEditSurface::TextOrBounds,
             |_package, _snapshot| Ok(None),
             |edit| edit.set_shape_property_chunks(chunks),
         )
@@ -2251,6 +2265,7 @@ impl Edit {
     ) -> Result<usize> {
         self.stage_slide_edit(
             slide.into(),
+            SlideEditSurface::Local,
             |_package, _snapshot| Ok(None),
             |edit| edit.set_text_properties(edits),
         )
@@ -2358,6 +2373,7 @@ impl Edit {
     ) -> Result<()> {
         self.stage_slide_edit(
             slide,
+            SlideEditSurface::Local,
             |_package, _snapshot| Ok(None),
             |edit| edit.change_text_body(body, change),
         )
@@ -2374,6 +2390,7 @@ impl Edit {
     ) -> Result<usize> {
         self.stage_slide_edit(
             slide.into(),
+            SlideEditSurface::Local,
             |_package, _snapshot| Ok(None),
             |edit| edit.set_text_property_chunks(chunks),
         )
@@ -2389,6 +2406,7 @@ impl Edit {
         let mut changes = Vec::new();
         self.stage_slide_edit(
             slide.into(),
+            SlideEditSurface::Local,
             |_package, _snapshot| Ok(None),
             |edit| edit.text_property_chunks(chunks, Some(&mut changes)),
         )?;
@@ -2414,6 +2432,7 @@ impl Edit {
     ) -> Result<bool> {
         self.stage_slide_edit(
             slide.into(),
+            SlideEditSurface::Local,
             |_package, _snapshot| Ok(None),
             |edit| {
                 let changed = match value {
@@ -2429,19 +2448,11 @@ impl Edit {
     fn stage_slide_edit(
         &mut self,
         logical: Position,
+        surface: SlideEditSurface,
         reserve: impl FnOnce(&Package, &SourceBackedSlideSnapshot) -> Result<Option<Reservation>>,
         stage: impl FnOnce(&mut super::SourceBackedSlideEdit) -> Result<usize>,
     ) -> Result<usize> {
-        self.stage_slide_edit_with_marker(logical, reserve, stage, self.shape_removals)
-    }
-
-    fn stage_slide_edit_with_marker(
-        &mut self,
-        logical: Position,
-        reserve: impl FnOnce(&Package, &SourceBackedSlideSnapshot) -> Result<Option<Reservation>>,
-        stage: impl FnOnce(&mut super::SourceBackedSlideEdit) -> Result<usize>,
-        shape_removals: bool,
-    ) -> Result<usize> {
+        let shape_removals = self.shape_removals || matches!(surface, SlideEditSurface::Expanded);
         self.working.check()?;
         let logical_position = logical.get();
         let target_key = self.working.order.get(logical_position).cloned().ok_or(
@@ -2507,6 +2518,27 @@ impl Edit {
                 after.xml.as_bytes().len(),
                 output_limit,
             ));
+        }
+        // An indexed plain text splice preserves the audited slot. Other
+        // text and bounds rewrites must prove the complete change against
+        // the original owner, including any previously appended shapes.
+        if matches!(surface, SlideEditSurface::TextOrBounds)
+            && !after
+                .xml
+                .unmanaged_bytes()
+                .is_some_and(|xml| self.working.owner.single_text.admitted_xml(&xml))
+        {
+            let before = immutable_before.as_ref().unwrap_or(&snapshot);
+            let semantic = crate::open_options::selected(before.semantic_limits.as_ref());
+            durable::validate_pair_with_limits(
+                before.xml.as_bytes(),
+                after.xml.as_bytes(),
+                None,
+                before.context.as_ref(),
+                shape_removals,
+                semantic.shape(),
+                semantic.transition(),
+            )?;
         }
         if let Some(reservation) = reservation {
             if let SourcePayload::Edited(bytes) = after.xml {

@@ -1152,6 +1152,101 @@ fn removal_staging_checks_the_restored_tree_before_publication() {
 }
 
 #[test]
+fn published_shape_edits_and_transfers_replay_in_both_directions() {
+    let mut decks = vec![
+        fixture(1, 3),
+        with_grouped_first_shape_and_internal_connector(&fixture(1, 2)),
+    ];
+    for tag in ["stCxn", "endCxn"] {
+        for spelling in ["main", "m&#97;in", "ma&#x69;n"] {
+            decks.push(connector_deck(tag, spelling));
+        }
+    }
+    decks.push(inject(&fixture(1, 2), "</p:spTree>", "<p:extLst/>"));
+    decks.push(rewrite_slide(&fixture(1, 2), |xml| {
+        let marker =
+            r#"<p:spTree xmlns:m="http://schemas.openxmlformats.org/markup-compatibility/2006">"#;
+        String::from_utf8(xml)
+            .unwrap()
+            .replace("<p:spTree>", marker)
+            .into_bytes()
+    }));
+    decks.push(rewrite_slide(&fixture(1, 2), |xml| {
+        String::from_utf8(xml)
+            .unwrap()
+            .replace(
+                "slide 0 shape 0",
+                "http://schemas.openxmlformats.org/markup-compatibility/2006",
+            )
+            .into_bytes()
+    }));
+    let destination = Package::from_reader(std::io::Cursor::new(fixture(1, 1))).unwrap();
+    let original = destination.to_bytes().unwrap();
+    let mut published = 0;
+    let mut transfers = 0;
+    for bytes in decks {
+        let source = open_source(&bytes);
+        let other = Package::from_reader(std::io::Cursor::new(bytes.clone()))
+            .unwrap()
+            .opened_presentation()
+            .unwrap();
+        for index in 0..shape_ids(&bytes).len() {
+            for op in 0..5 {
+                let mut edit = source.edit().unwrap();
+                let staged = match op {
+                    0 => edit.remove_shape(0, index).map(|_| ()),
+                    1 => edit.set_shape_text(0, index, "new").map(|_| ()),
+                    2 => edit.add_text_box(0, "added", (0, 0, 100, 100)).map(|_| ()),
+                    3 => edit
+                        .remove_shape(0, index)
+                        .and_then(|_| edit.add_text_box(0, "new", (0, 0, 100, 100)))
+                        .map(|_| ()),
+                    _ => edit
+                        .add_text_box(0, "new", (0, 0, 100, 100))
+                        .and_then(|_| edit.remove_shape(0, index))
+                        .map(|_| ()),
+                };
+                if staged.is_err() {
+                    continue;
+                }
+                let (after, patch) = edit.commit().unwrap().into_parts();
+                assert_published_source_patch(&source, &after, &patch);
+                published += 1;
+            }
+            let mut edit = destination.edit().unwrap();
+            if edit.transfer_shape(&other, 0usize, index, 0usize).is_err() {
+                continue;
+            }
+            let (after, patch) = edit.commit().unwrap().into_parts();
+            let decode = |patch: &litchi_pptx::opened::Patch| {
+                litchi_pptx::opened::Patch::from_bytes(
+                    &patch.to_bytes().unwrap(),
+                    litchi_pptx::opened::Limits::default(),
+                )
+                .unwrap()
+            };
+            let applied = destination.apply(&decode(&patch)).unwrap().into_package();
+            assert_eq!(applied.to_bytes().unwrap(), after.to_bytes().unwrap());
+            assert_eq!(
+                applied
+                    .apply(&decode(&patch.inverse()))
+                    .unwrap()
+                    .into_package()
+                    .to_bytes()
+                    .unwrap(),
+                original
+            );
+            transfers += 1;
+        }
+        assert_eq!(source.to_bytes().unwrap(), bytes);
+    }
+    assert!(
+        published >= 106 && transfers >= 29,
+        "{published} edits, {transfers} transfers"
+    );
+}
+
+#[test]
 fn drawing_ids_skip_tokens_but_reserve_decimal_references() {
     let initial = fixture(1, 2);
     let next = shape_ids(&initial).into_iter().max().unwrap() + 1;
@@ -1177,4 +1272,40 @@ fn drawing_ids_skip_tokens_but_reserve_decimal_references() {
             assert_published_source_patch(&source, &after, &patch);
         }
     }
+}
+
+#[test]
+fn undecodable_bindings_never_enter_the_text_slot_cache() {
+    let bytes = rewrite_slide(&fixture(1, 2), |xml| {
+        String::from_utf8(xml)
+            .unwrap()
+            .replace(
+                "<p:spTree>",
+                r#"<p:spTree xmlns:unused="urn:&unresolved;">"#,
+            )
+            .into_bytes()
+    });
+    let source = open_source(&bytes);
+    for text in ["plain", "again", "A & B"] {
+        let mut edit = source.edit().unwrap();
+        assert!(matches!(
+            edit.set_shape_text(0, 0usize, text),
+            Err(litchi_pptx::Error::Xml(_))
+        ));
+        assert!(edit.commit().unwrap().patch().is_noop());
+    }
+    assert_eq!(source.to_bytes().unwrap(), bytes);
+}
+
+#[test]
+fn a_composed_text_edit_must_preserve_the_appended_box_proof() {
+    let source = open_source(&fixture(1, 2));
+    let mut edit = source.edit().unwrap();
+    edit.add_text_box(0, "added", (0, 0, 100, 100)).unwrap();
+    // The shape editor can change a text slot without producing the
+    // canonical fragment required to replay an addition.
+    assert!(edit.set_shape_text(0, 2usize, "two\nlines").is_err());
+    let (after, patch) = edit.commit().unwrap().into_parts();
+    assert_eq!(source_texts(&after)[2], "added");
+    assert_published_source_patch(&source, &after, &patch);
 }
