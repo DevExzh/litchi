@@ -860,6 +860,13 @@ pub(crate) fn change(
             if position > widths.len() {
                 return Err(invalid("the column position is past the column count"));
             }
+            if grid.rows.iter().any(|row| position > row.cells.len()) {
+                return Err(Error::refused(
+                    litchi_core::edit::RefusalKind::UnsupportedTarget,
+                    "insert_table_column",
+                    "the requested column position lies beyond a row’s cells",
+                ));
+            }
             // A merge covering the column at the position started left of
             // it: the new column would cut it.
             if grid
@@ -913,9 +920,6 @@ pub(crate) fn change(
                     || row.cells.last().map_or(row.tag.end, |cell| cell.span.end),
                     |cell| cell.span.start,
                 );
-                if row.cells.len() < position {
-                    return Err(invalid("a row has fewer cells than the column position"));
-                }
                 edits.push((at..at, cell.clone().into_bytes()));
             }
             next_widths.insert(position, width);
