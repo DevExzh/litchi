@@ -5,6 +5,7 @@
 
 mod codec;
 mod model;
+mod payload;
 mod semantic;
 mod validation;
 
@@ -17,3 +18,5 @@ pub(crate) use model::CellsReader;
     reason = "module re-exports preserve stable wire and semantic API paths"
 )]
 pub(crate) use model::Dimensions;
+pub(crate) use payload::{CellContent, decode_cell, shared_value};
+pub(crate) use validation::parse_row_info;

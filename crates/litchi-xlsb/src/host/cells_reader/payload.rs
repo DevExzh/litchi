@@ -1,0 +1,185 @@
+//! Shared worksheet record validation for the grid and sequential cell reader.
+
+use crate::formula::FormulaStreams;
+use crate::leniency::{
+    CachedNumber, Leniency, ReservedFieldDefect, Tolerance, ToleranceReport, ValueEncodingDefect,
+};
+use crate::package::cell::CellHeader;
+use crate::package::error::{Error, Result};
+use crate::package::records::decode_string_with;
+use crate::package::shared_strings::SharedString;
+use crate::raw::{Cursor, Kind, Limits, kind};
+use litchi_core::binary;
+use litchi_core::sheet::CellValue;
+
+use super::{semantic, validation};
+
+/// A checked cell still borrows its formula streams. Only the grid needs to
+/// keep them or resolve their tokens.
+pub(crate) enum CellContent<'a> {
+    Scalar(CellValue),
+    Shared(u32),
+    Rich(SharedString),
+    Formula {
+        cached_value: CellValue,
+        flags: u16,
+        streams: FormulaStreams<'a>,
+    },
+}
+
+fn require(data: &[u8], expected: usize) -> Result<()> {
+    if data.len() < expected {
+        return Err(Error::InvalidLength {
+            expected,
+            found: data.len(),
+        });
+    }
+    Ok(())
+}
+
+pub(crate) fn shared_value(
+    strings: &[SharedString],
+    index: u32,
+    limits: Limits,
+) -> Result<CellValue> {
+    let Some(string) = strings.get(index as usize) else {
+        return Ok(CellValue::Error("Invalid SST index".to_owned()));
+    };
+    // UTF-8 length bounds the UTF-16 count from above.
+    if string.text.len() > limits.string_units() {
+        let units = string.text.encode_utf16().count();
+        if units > limits.string_units() {
+            return Err(Error::limit(
+                crate::workbook::LimitKind::IndexedStringUnits,
+                units,
+                limits.string_units(),
+            ));
+        }
+    }
+    let mut text = String::new();
+    text.try_reserve_exact(string.text.len())
+        .map_err(|source| Error::Allocation {
+            resource: "worksheet shared-string value",
+            source,
+        })?;
+    text.push_str(&string.text);
+    Ok(CellValue::String(text))
+}
+
+#[inline]
+pub(crate) fn decode_cell<'a>(
+    typ: Kind,
+    data: &'a [u8],
+    row: u32,
+    cell_xf_count: usize,
+    limits: Limits,
+    leniency: Leniency,
+    report: &mut ToleranceReport,
+) -> Result<(CellHeader, CellContent<'a>)> {
+    let mut tolerance = Tolerance::recording_with(report, leniency);
+    let header =
+        validation::decode_cell_header_with(data, cell_xf_count, typ, row, tolerance.reborrow())?;
+    let (content, used) = match typ {
+        kind::CELL_BLANK => (CellContent::Scalar(CellValue::Empty), 8),
+        kind::CELL_RK => {
+            require(data, 12)?;
+            let mut cursor = Cursor::new(&data[8..], "BrtCellRk", limits);
+            let value = semantic::cell_value_from_number(cursor.read_rk()?);
+            (CellContent::Scalar(value), 12)
+        },
+        kind::CELL_ISST => {
+            require(data, 12)?;
+            (CellContent::Shared(binary::read_u32_le_at(data, 8)?), 12)
+        },
+        kind::CELL_R_STRING => {
+            require(data, 9)?;
+            let rich = SharedString::parse_with(&data[8..], &mut tolerance, typ, row, limits)?;
+            (CellContent::Rich(rich), data.len())
+        },
+        kind::CELL_REAL | kind::FMLA_NUM => {
+            require(data, if typ == kind::FMLA_NUM { 18 } else { 16 })?;
+            let number = binary::read_f64_le_at(data, 8)?;
+            let cached = if leniency.tolerates_cached_numbers() {
+                match tolerance.cached_number(number, typ, row, || {
+                    Error::InvalidFormat("non-normal cached number")
+                })? {
+                    CachedNumber::Number(value) => CellValue::Float(value),
+                    CachedNumber::NumError => CellValue::Error("#NUM!".to_owned()),
+                }
+            } else {
+                CellValue::Float(number)
+            };
+            (CellContent::Scalar(cached), 16)
+        },
+        kind::CELL_BOOL | kind::FMLA_BOOL => {
+            require(data, if typ == kind::FMLA_BOOL { 11 } else { 9 })?;
+            let mut cursor = Cursor::new(&data[8..], "BrtCellBool", limits);
+            let value = tolerance.read_bool8(&mut cursor, typ, row)?;
+            (CellContent::Scalar(CellValue::Bool(value)), 9)
+        },
+        kind::CELL_ERROR | kind::FMLA_ERROR => {
+            require(data, if typ == kind::FMLA_ERROR { 11 } else { 9 })?;
+            let text = semantic::error_text(data[8]);
+            if text == semantic::UNKNOWN_ERROR_TEXT {
+                tolerance.tolerate(
+                    ValueEncodingDefect::ErrorCode,
+                    typ,
+                    row,
+                    u32::from(data[8]),
+                    || Error::InvalidFormat("invalid BErr value"),
+                )?;
+            }
+            (CellContent::Scalar(CellValue::Error(text.to_owned())), 9)
+        },
+        kind::CELL_ST | kind::FMLA_STRING => {
+            require(data, 12)?;
+            let (text, consumed) =
+                decode_string_with(&data[8..], &mut tolerance, typ, row, limits)?;
+            (CellContent::Scalar(CellValue::String(text)), 8 + consumed)
+        },
+        _ => return Err(Error::InvalidRecordType(typ.get())),
+    };
+
+    if matches!(
+        typ,
+        kind::FMLA_NUM | kind::FMLA_BOOL | kind::FMLA_ERROR | kind::FMLA_STRING
+    ) {
+        let CellContent::Scalar(cached_value) = content else {
+            return Err(Error::InvalidFormula("missing scalar formula result"));
+        };
+        let formula_start = used
+            .checked_add(2)
+            .ok_or(Error::InvalidFormula("formula record offset overflow"))?;
+        require(data, formula_start)?;
+        let flags = binary::read_u16_le_at(data, used)?;
+        // MS-XLSB 2.5.97.3 GrbitFmla defines only fAlwaysCalc.
+        const DEFINED: u16 = 0x0002;
+        if flags & !DEFINED != 0 {
+            tolerance.tolerate(
+                ReservedFieldDefect::FormulaFlags,
+                typ,
+                row,
+                u32::from(flags & !DEFINED),
+                || Error::InvalidFormula("invalid GrbitFmla flags"),
+            )?;
+        }
+        let bytes = &data[formula_start..];
+        let (streams, consumed) = FormulaStreams::parse(bytes, limits)?;
+        tolerance.tolerate_trailing(typ, row, bytes.len() - consumed, || {
+            Error::InvalidFormula("formula record has trailing bytes")
+        })?;
+        return Ok((
+            header,
+            CellContent::Formula {
+                cached_value,
+                streams,
+                flags: flags & DEFINED,
+            },
+        ));
+    }
+    tolerance.tolerate_trailing(typ, row, data.len() - used, || Error::InvalidLength {
+        expected: used,
+        found: data.len(),
+    })?;
+    Ok((header, content))
+}

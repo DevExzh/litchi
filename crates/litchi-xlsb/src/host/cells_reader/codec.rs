@@ -8,32 +8,19 @@
 use super::model::{CellsReader, Dimensions, ParsedFormulaCell};
 use crate::conditional_formatting::{Formatting, parse_classic_header};
 use crate::hyperlinks::Hyperlink;
-use crate::leniency::{
-    CachedNumber, Leniency, ReservedFieldDefect, Tolerance, ToleranceReport, ValueEncodingDefect,
-};
+use crate::leniency::{Leniency, Tolerance, ToleranceReport};
 use crate::merged_cells::MergedCell;
-use crate::package::cell::{Cell, CellHeader};
+use crate::package::cell::Cell;
 use crate::package::data_validation::parse_collection_settings;
 use crate::package::error::{Error, Result};
-use crate::package::formula::{Context, Group, GroupKind, ParsedFormula};
+use crate::package::formula::{Context, Group, GroupKind};
 use crate::package::records::Stream;
 use crate::package::shared_strings::SharedString;
 use crate::package::web_extension_bindings::Binding;
-use crate::raw::{Cursor, Kind, kind};
-use litchi_core::binary;
-use litchi_core::sheet::CellValue;
+use crate::raw::kind;
 use std::collections::HashSet;
 use std::io::{Read, Seek};
 use std::sync::Arc;
-
-/// `GrbitFmla` bits MS-XLSB 2.5.97.3 defines: fAlwaysCalc.
-const GRBIT_FMLA_DEFINED: u16 = 0x0002;
-
-fn required_cell_header(header: Option<CellHeader>) -> Result<CellHeader> {
-    header.ok_or(Error::InvalidFormat(
-        "cell record was classified without a cell header",
-    ))
-}
 
 impl<'a, RS> CellsReader<'a, RS>
 where
@@ -181,319 +168,64 @@ where
                 return Ok(None);
             }
 
-            let cell_header = if (kind::CELL_BLANK.get()..=kind::FMLA_ERROR.get())
-                .contains(&typ.get())
-                || typ == kind::CELL_R_STRING
-            {
-                Some(self.parse_cell_header(typ)?)
-            } else {
-                None
-            };
-
             match typ {
                 kind::ROW_HDR => {
-                    // BrtRowHdr
-                    let info = Self::parse_row_info(
+                    let info = super::parse_row_info(
                         &self.buf,
                         self.cell_xf_count,
                         self.last_row,
                         Tolerance::recording(&mut self.tolerance),
+                        true,
                     )?;
                     self.current_row = info.row;
                     self.last_row = Some(info.row);
                     self.row_infos.push(info);
-                },
-                kind::CELL_BLANK
-                    // BrtCellBlank
-                    if self.buf.len() >= 8 => {
-                        let header = required_cell_header(cell_header)?;
-                        return Ok(Some(Cell::new_styled(
-                            self.current_row,
-                            header,
-                            CellValue::Empty,
-                        )));
-                    },
-                kind::CELL_RK
-                    // BrtCellRk
-                    if self.buf.len() >= 12 => {
-                        let header = required_cell_header(cell_header)?;
-                        let mut cursor = Cursor::new(&self.buf[8..], "BrtCellRk", self.raw_limits);
-                        let value = super::semantic::cell_value_from_number(cursor.read_rk()?);
-                        return Ok(Some(Cell::new_styled(
-                            self.current_row,
-                            header,
-                            value,
-                        )));
-                    },
-                kind::CELL_ERROR
-                    // BrtCellError
-                    if self.buf.len() >= 9 => {
-                        let header = required_cell_header(cell_header)?;
-                        let error_msg = self.error_text(typ, self.buf[8])?;
-                        return Ok(Some(Cell::new_styled(
-                            self.current_row,
-                            header,
-                            CellValue::Error(error_msg.to_string()),
-                        )));
-                    },
-                kind::CELL_BOOL
-                    // BrtCellBool
-                    if self.buf.len() >= 9 => {
-                        let header = required_cell_header(cell_header)?;
-                        let mut cursor = Cursor::new(&self.buf[8..], "BrtCellBool", self.raw_limits);
-                        let row = self.current_row;
-                        let value = Tolerance::recording(&mut self.tolerance)
-                            .read_bool8(&mut cursor, typ, row)?;
-                        return Ok(Some(Cell::new_styled(
-                            self.current_row,
-                            header,
-                            CellValue::Bool(value),
-                        )));
-                    },
-                kind::CELL_REAL
-                    // BrtCellReal
-                    if self.buf.len() >= 16 => {
-                        let header = required_cell_header(cell_header)?;
-                        let value = binary::read_f64_le_at(&self.buf, 8)?;
-                        let value = self.cached_number(typ, value)?;
-                        return Ok(Some(Cell::new_styled(
-                            self.current_row,
-                            header,
-                            value,
-                        )));
-                    },
-                kind::CELL_ST
-                    // BrtCellSt
-                    if self.buf.len() >= 8 => {
-                        let header = required_cell_header(cell_header)?;
-                        let row = self.current_row;
-                        let (string, _) = crate::package::records::decode_string_with(
-                            &self.buf[8..],
-                            &mut Tolerance::recording(&mut self.tolerance),
-                            typ,
-                            row,
-                            self.raw_limits,
-                        )?;
-                        return Ok(Some(Cell::new_styled(
-                            self.current_row,
-                            header,
-                            CellValue::String(string),
-                        )));
-                    },
-                kind::CELL_ISST
-                    // BrtCellIsst
-                    if self.buf.len() >= 12 => {
-                        let header = required_cell_header(cell_header)?;
-                        let idx = binary::read_u32_le_at(&self.buf, 8)?;
-                        let value = if (idx as usize) < self.shared_strings.len() {
-                            CellValue::String(self.shared_strings[idx as usize].text.clone())
-                        } else {
-                            CellValue::Error("Invalid SST index".to_string())
-                        };
-                        return Ok(Some(Cell::new_styled(
-                            self.current_row,
-                            header,
-                            value,
-                        ).with_string_index(idx)));
-                    },
-                kind::CELL_R_STRING => {
-                    if self.buf.len() < 9 {
-                        return Err(Error::InvalidLength {
-                            expected: 9,
-                            found: self.buf.len(),
-                        });
-                    }
-                    let header = required_cell_header(cell_header)?;
-                    let row = self.current_row;
-                    let rich_string = SharedString::parse_with(
-                        &self.buf[8..],
-                        &mut Tolerance::recording(&mut self.tolerance),
-                        typ,
-                        row,
-                        self.raw_limits,
-                    )?;
-                    return Ok(Some(Cell::new_rich_string(
-                        self.current_row,
-                        header,
-                        rich_string,
-                    )));
-                },
-                kind::FMLA_STRING => {
-                    // BrtFmlaString - formula with string result
-                    if self.buf.len() < 12 {
-                        return Err(Error::InvalidLength {
-                            expected: 12,
-                            found: self.buf.len(),
-                        });
-                    }
-                    let header = required_cell_header(cell_header)?;
-                    let row = self.current_row;
-                    let (string, consumed) = crate::package::records::decode_string_with(
-                        &self.buf[8..],
-                        &mut Tolerance::recording(&mut self.tolerance),
-                        typ,
-                        row,
-                        self.raw_limits,
-                    )?;
-                    let parsed =
-                        self.parse_formula_cell(
-                        typ,
-                        header,
-                        CellValue::String(string),
-                        8 + consumed,
-                    )?;
-                    return self.resolve_formula_record(parsed).map(Some);
-                },
-                kind::FMLA_NUM => {
-                    // BrtFmlaNum - formula with numeric result
-                    if self.buf.len() < 18 {
-                        return Err(Error::InvalidLength {
-                            expected: 18,
-                            found: self.buf.len(),
-                        });
-                    }
-                    let header = required_cell_header(cell_header)?;
-                    let num_value = binary::read_f64_le_at(&self.buf, 8)?;
-                    let cached = self.cached_number(typ, num_value)?;
-                    let parsed = self.parse_formula_cell(typ, header, cached, 16)?;
-                    return self.resolve_formula_record(parsed).map(Some);
-                },
-                kind::FMLA_BOOL => {
-                    // BrtFmlaBool - formula with boolean result
-                    if self.buf.len() < 11 {
-                        return Err(Error::InvalidLength {
-                            expected: 11,
-                            found: self.buf.len(),
-                        });
-                    }
-                    let header = required_cell_header(cell_header)?;
-                    let mut cursor = Cursor::new(
-                        &self.buf[8..],
-                        "BrtFmlaBool cached value",
-                        self.raw_limits,
-                    );
-                    let row = self.current_row;
-                    let bool_value = Tolerance::recording(&mut self.tolerance)
-                        .read_bool8(&mut cursor, typ, row)?;
-                    let parsed = self.parse_formula_cell(
-                        typ,
-                        header,
-                        CellValue::Bool(bool_value),
-                        9,
-                    )?;
-                    return self.resolve_formula_record(parsed).map(Some);
-                },
-                kind::FMLA_ERROR => {
-                    // BrtFmlaError - formula with error result
-                    if self.buf.len() < 11 {
-                        return Err(Error::InvalidLength {
-                            expected: 11,
-                            found: self.buf.len(),
-                        });
-                    }
-                    let header = required_cell_header(cell_header)?;
-                    let error_msg = self.error_text(typ, self.buf[8])?;
-                    let parsed = self.parse_formula_cell(
-                        typ,
-                        header,
-                        CellValue::Error(error_msg.to_string()),
-                        9,
-                    )?;
-                    return self.resolve_formula_record(parsed).map(Some);
                 },
                 kind::ARR_FMLA | kind::SHR_FMLA => {
                     return Err(Error::InvalidFormula(
                         "array/shared formula definition is not immediately preceded by a formula cell",
                     ));
                 },
-                _ => {
-                    // Skip unknown records
+                typ if crate::binary_index::is_cell_kind(typ) => {
+                    let row = self.current_row;
+                    let (header, content) = super::decode_cell(
+                        typ,
+                        &self.buf,
+                        row,
+                        self.cell_xf_count,
+                        self.raw_limits,
+                        self.leniency,
+                        &mut self.tolerance,
+                    )?;
+                    let cell = match content {
+                        super::CellContent::Scalar(value) => Cell::new_styled(row, header, value),
+                        super::CellContent::Shared(index) => {
+                            let value =
+                                super::shared_value(self.shared_strings, index, self.raw_limits)?;
+                            Cell::new_styled(row, header, value).with_string_index(index)
+                        },
+                        super::CellContent::Rich(string) => {
+                            Cell::new_rich_string(row, header, string)
+                        },
+                        super::CellContent::Formula {
+                            cached_value,
+                            streams,
+                            flags,
+                        } => {
+                            let parsed = ParsedFormulaCell {
+                                header,
+                                cached_value,
+                                formula: streams.into_owned(),
+                                flags,
+                            };
+                            self.resolve_formula_record(parsed)?
+                        },
+                    };
+                    return Ok(Some(cell));
                 },
+                _ => {},
             }
         }
-    }
-
-    /// The display text of a `BErr` byte. An undefined code reads as the
-    /// generic `#ERR!` this reader has always shown and is recorded as
-    /// [`ValueEncodingDefect::ErrorCode`].
-    fn error_text(&mut self, record_type: Kind, code: u8) -> Result<&'static str> {
-        let text = super::semantic::error_text(code);
-        if text == super::semantic::UNKNOWN_ERROR_TEXT {
-            let row = self.current_row;
-            Tolerance::recording(&mut self.tolerance).tolerate(
-                ValueEncodingDefect::ErrorCode,
-                record_type,
-                row,
-                u32::from(code),
-                || Error::InvalidFormat("invalid BErr value"),
-            )?;
-        }
-        Ok(text)
-    }
-
-    /// The value a cached `Xnum` reads as. This reader has always passed
-    /// cached numbers through verbatim; under
-    /// [`Leniency::TolerateCachedNumbers`] a non-normal value is instead
-    /// repaired the way Excel displays it and recorded.
-    fn cached_number(&mut self, record_type: Kind, value: f64) -> Result<CellValue> {
-        if !self.leniency.tolerates_cached_numbers() {
-            return Ok(CellValue::Float(value));
-        }
-        let row = self.current_row;
-        let mut tolerance = Tolerance::recording_with(&mut self.tolerance, self.leniency);
-        Ok(
-            match tolerance.cached_number(value, record_type, row, || {
-                Error::InvalidFormat("non-normal cached number")
-            })? {
-                CachedNumber::Number(value) => CellValue::Float(value),
-                CachedNumber::NumError => CellValue::Error("#NUM!".to_string()),
-            },
-        )
-    }
-
-    fn parse_formula_cell(
-        &mut self,
-        record_type: Kind,
-        header: CellHeader,
-        cached_value: CellValue,
-        flags_offset: usize,
-    ) -> Result<ParsedFormulaCell> {
-        let formula_offset = flags_offset
-            .checked_add(2)
-            .ok_or(Error::InvalidFormula("formula record offset overflow"))?;
-        if self.buf.len() < formula_offset {
-            return Err(Error::InvalidLength {
-                expected: formula_offset,
-                found: self.buf.len(),
-            });
-        }
-        let mut flags = binary::read_u16_le_at(&self.buf, flags_offset)?;
-        let row = self.current_row;
-        let mut tolerance = Tolerance::recording(&mut self.tolerance);
-        // MS-XLSB 2.5.97.3 GrbitFmla: only fAlwaysCalc is defined; the
-        // reserved and unused bits MUST be ignored.
-        if flags & !GRBIT_FMLA_DEFINED != 0 {
-            tolerance.tolerate(
-                ReservedFieldDefect::FormulaFlags,
-                record_type,
-                row,
-                u32::from(flags & !GRBIT_FMLA_DEFINED),
-                || Error::InvalidFormula("invalid GrbitFmla flags"),
-            )?;
-            flags &= GRBIT_FMLA_DEFINED;
-        }
-        let (formula, consumed) =
-            ParsedFormula::parse(&self.buf[formula_offset..], self.raw_limits)?;
-        let trailing = self.buf.len().saturating_sub(formula_offset + consumed);
-        tolerance.tolerate_trailing(record_type, row, trailing, || {
-            Error::InvalidFormula("formula record has trailing bytes")
-        })?;
-        Ok(ParsedFormulaCell {
-            header,
-            cached_value,
-            formula,
-            flags,
-        })
     }
 
     fn resolve_formula_record(&mut self, parsed: ParsedFormulaCell) -> Result<Cell> {

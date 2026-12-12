@@ -108,173 +108,15 @@ where
         })
     }
 
-    pub(super) fn parse_row_info(
-        data: &[u8],
-        cell_xf_count: usize,
-        previous_row: Option<u32>,
-        mut tolerance: Tolerance<'_>,
-    ) -> Result<RowInfo> {
-        if data.len() < 17 {
-            return Err(Error::InvalidLength {
-                expected: 17,
-                found: data.len(),
-            });
-        }
-        let row = binary::read_u32_le_at(data, 0)?;
-        let raw_style_id = binary::read_u32_le_at(data, 4)?;
-        let height_twips = binary::read_u16_le_at(data, 8)?;
-        let mut flags1 = data[10];
-        let mut flags2 = data[11];
-        let mut phonetic_flags = data[12];
-        let span_count = binary::read_u32_le_at(data, 13)? as usize;
-        if span_count > 16 {
-            return Err(Error::Unrecognized {
-                typ: "BrtRowHdr ccolspan",
-                val: "unexpected value",
-            });
-        }
-        let expected = span_count
-            .checked_mul(8)
-            .and_then(|size| size.checked_add(17))
-            .ok_or(Error::Encoding("BrtRowHdr size overflow"))?;
-        if data.len() != expected {
-            return Err(Error::InvalidLength {
-                expected,
-                found: data.len(),
-            });
-        }
-        if row >= 0x10_0000 || previous_row.is_some_and(|previous| row <= previous) {
-            return Err(Error::Unrecognized {
-                typ: "BrtRowHdr rw",
-                val: "unexpected value",
-            });
-        }
-        if height_twips > 0x2000 {
-            return Err(Error::Unrecognized {
-                typ: "BrtRowHdr miyRw",
-                val: "unexpected value",
-            });
-        }
-        // MS-XLSB 2.4.726: reserved1, fReserved, and unused2 MUST be ignored.
-        let reserved = [flags1 & 0xFC, flags2 & 0x80, phonetic_flags & 0xFE];
-        if reserved != [0; 3] {
-            tolerance.tolerate(
-                ReservedFieldDefect::RowHeaderFlags,
-                kind::ROW_HDR,
-                row,
-                u32::from_le_bytes([reserved[0], reserved[1], reserved[2], 0]),
-                || Error::Unrecognized {
-                    typ: "BrtRowHdr flags",
-                    val: "0x/0x/0x",
-                },
-            )?;
-            flags1 &= 0x03;
-            flags2 &= 0x7F;
-            phonetic_flags &= 0x01;
-        }
-        let style_applied = flags2 & 0x40 != 0;
-        if style_applied && raw_style_id as usize >= cell_xf_count {
-            return Err(Error::Unrecognized {
-                typ: "BrtRowHdr ixfe",
-                val: "(cell XF count )",
-            });
-        }
-
-        let mut column_spans = Vec::with_capacity(span_count);
-        let mut previous_segment = None;
-        for span in data[17..].as_chunks::<8>().0.iter() {
-            let first = binary::read_u32_le_at(span, 0)?;
-            let last = binary::read_u32_le_at(span, 4)?;
-            let segment = first / 1024;
-            if first > last
-                || last >= 0x4000
-                || last / 1024 != segment
-                || previous_segment.is_some_and(|previous| segment <= previous)
-            {
-                return Err(Error::Unrecognized {
-                    typ: "BrtRowHdr BrtColSpan",
-                    val: "..=",
-                });
-            }
-            previous_segment = Some(segment);
-            column_spans.push((first, last));
-        }
-
-        Ok(RowInfo {
-            row,
-            style_id: style_applied.then_some(raw_style_id),
-            height: (flags2 & 0x20 != 0).then_some(f64::from(height_twips) / 20.0),
-            extra_ascender: flags1 & 1 != 0,
-            extra_descender: flags1 & 2 != 0,
-            outline_level: flags2 & 7,
-            collapsed: flags2 & 0x08 != 0,
-            hidden: flags2 & 0x10 != 0,
-            show_phonetic: phonetic_flags & 1 != 0,
-            column_spans,
-        })
-    }
-
-    pub(super) fn parse_cell_header(&mut self, record_type: Kind) -> Result<CellHeader> {
-        Self::decode_cell_header_with(
-            &self.buf,
-            self.cell_xf_count,
-            record_type,
-            self.current_row,
-            Tolerance::recording(&mut self.tolerance),
-        )
-    }
-
     #[cfg(test)]
     pub(super) fn decode_cell_header(data: &[u8], cell_xf_count: usize) -> Result<CellHeader> {
-        Self::decode_cell_header_with(
+        decode_cell_header_with(
             data,
             cell_xf_count,
             kind::CELL_BLANK,
             0,
             Tolerance::refusing(),
         )
-    }
-
-    pub(super) fn decode_cell_header_with(
-        data: &[u8],
-        cell_xf_count: usize,
-        record_type: Kind,
-        row: u32,
-        mut tolerance: Tolerance<'_>,
-    ) -> Result<CellHeader> {
-        if data.len() < 8 {
-            return Err(Error::InvalidLength {
-                expected: 8,
-                found: data.len(),
-            });
-        }
-        let flags = data[7];
-        // MS-XLSB 2.5.10 Cell: the 7 reserved bits MUST be 0 and MUST be ignored.
-        if flags & 0xFE != 0 {
-            tolerance.tolerate(
-                ReservedFieldDefect::CellFlags,
-                record_type,
-                row,
-                u32::from(flags & 0xFE),
-                || Error::Unrecognized {
-                    typ: "Cell flags",
-                    val: "0x",
-                },
-            )?;
-        }
-        let col = binary::read_u32_le_at(data, 0)?;
-        let style_id = u32::from(data[4]) | (u32::from(data[5]) << 8) | (u32::from(data[6]) << 16);
-        if style_id as usize >= cell_xf_count {
-            return Err(Error::Unrecognized {
-                typ: "Cell iStyleRef",
-                val: "(cell XF count )",
-            });
-        }
-        Ok(CellHeader {
-            col,
-            style_id,
-            show_phonetic: flags & 1 != 0,
-        })
     }
 
     pub(super) fn resolve_conditional_formatting_links(&mut self) -> Result<()> {
@@ -1439,4 +1281,160 @@ where
         *offset = end;
         Ok(Some(value))
     }
+}
+
+/// Check the row and every declared span. Scalar reads need the row index
+/// but can discard the spans once checked.
+pub(crate) fn parse_row_info(
+    data: &[u8],
+    cell_xf_count: usize,
+    previous_row: Option<u32>,
+    mut tolerance: Tolerance<'_>,
+    retain_spans: bool,
+) -> Result<RowInfo> {
+    if data.len() < 17 {
+        return Err(Error::InvalidLength {
+            expected: 17,
+            found: data.len(),
+        });
+    }
+    let row = binary::read_u32_le_at(data, 0)?;
+    let raw_style_id = binary::read_u32_le_at(data, 4)?;
+    let height_twips = binary::read_u16_le_at(data, 8)?;
+    let mut flags1 = data[10];
+    let mut flags2 = data[11];
+    let mut phonetic_flags = data[12];
+    let span_count = binary::read_u32_le_at(data, 13)? as usize;
+    if span_count > 16 {
+        return Err(Error::Unrecognized {
+            typ: "BrtRowHdr ccolspan",
+            val: "unexpected value",
+        });
+    }
+    let expected = span_count
+        .checked_mul(8)
+        .and_then(|size| size.checked_add(17))
+        .ok_or(Error::Encoding("BrtRowHdr size overflow"))?;
+    if data.len() != expected {
+        return Err(Error::InvalidLength {
+            expected,
+            found: data.len(),
+        });
+    }
+    if row >= 0x10_0000 || previous_row.is_some_and(|previous| row <= previous) {
+        return Err(Error::Unrecognized {
+            typ: "BrtRowHdr rw",
+            val: "unexpected value",
+        });
+    }
+    if height_twips > 0x2000 {
+        return Err(Error::Unrecognized {
+            typ: "BrtRowHdr miyRw",
+            val: "unexpected value",
+        });
+    }
+    // MS-XLSB 2.4.726: reserved1, fReserved, and unused2 MUST be ignored.
+    let reserved = [flags1 & 0xFC, flags2 & 0x80, phonetic_flags & 0xFE];
+    if reserved != [0; 3] {
+        tolerance.tolerate(
+            ReservedFieldDefect::RowHeaderFlags,
+            kind::ROW_HDR,
+            row,
+            u32::from_le_bytes([reserved[0], reserved[1], reserved[2], 0]),
+            || Error::Unrecognized {
+                typ: "BrtRowHdr flags",
+                val: "0x/0x/0x",
+            },
+        )?;
+        flags1 &= 0x03;
+        flags2 &= 0x7F;
+        phonetic_flags &= 0x01;
+    }
+    let style_applied = flags2 & 0x40 != 0;
+    if style_applied && raw_style_id as usize >= cell_xf_count {
+        return Err(Error::Unrecognized {
+            typ: "BrtRowHdr ixfe",
+            val: "(cell XF count )",
+        });
+    }
+
+    let mut column_spans = Vec::new();
+    if retain_spans {
+        column_spans.reserve_exact(span_count);
+    }
+    let mut previous_segment = None;
+    for span in data[17..].as_chunks::<8>().0.iter() {
+        let first = binary::read_u32_le_at(span, 0)?;
+        let last = binary::read_u32_le_at(span, 4)?;
+        let segment = first / 1024;
+        if first > last
+            || last >= 0x4000
+            || last / 1024 != segment
+            || previous_segment.is_some_and(|previous| segment <= previous)
+        {
+            return Err(Error::Unrecognized {
+                typ: "BrtRowHdr BrtColSpan",
+                val: "..=",
+            });
+        }
+        previous_segment = Some(segment);
+        if retain_spans {
+            column_spans.push((first, last));
+        }
+    }
+
+    Ok(RowInfo {
+        row,
+        style_id: style_applied.then_some(raw_style_id),
+        height: (flags2 & 0x20 != 0).then_some(f64::from(height_twips) / 20.0),
+        extra_ascender: flags1 & 1 != 0,
+        extra_descender: flags1 & 2 != 0,
+        outline_level: flags2 & 7,
+        collapsed: flags2 & 0x08 != 0,
+        hidden: flags2 & 0x10 != 0,
+        show_phonetic: phonetic_flags & 1 != 0,
+        column_spans,
+    })
+}
+
+pub(super) fn decode_cell_header_with(
+    data: &[u8],
+    cell_xf_count: usize,
+    record_type: Kind,
+    row: u32,
+    mut tolerance: Tolerance<'_>,
+) -> Result<CellHeader> {
+    if data.len() < 8 {
+        return Err(Error::InvalidLength {
+            expected: 8,
+            found: data.len(),
+        });
+    }
+    let flags = data[7];
+    // MS-XLSB 2.5.10 Cell: the 7 reserved bits MUST be 0 and MUST be ignored.
+    if flags & 0xFE != 0 {
+        tolerance.tolerate(
+            ReservedFieldDefect::CellFlags,
+            record_type,
+            row,
+            u32::from(flags & 0xFE),
+            || Error::Unrecognized {
+                typ: "Cell flags",
+                val: "0x",
+            },
+        )?;
+    }
+    let col = binary::read_u32_le_at(data, 0)?;
+    let style_id = u32::from(data[4]) | (u32::from(data[5]) << 8) | (u32::from(data[6]) << 16);
+    if style_id as usize >= cell_xf_count {
+        return Err(Error::Unrecognized {
+            typ: "Cell iStyleRef",
+            val: "(cell XF count )",
+        });
+    }
+    Ok(CellHeader {
+        col,
+        style_id,
+        show_phonetic: flags & 1 != 0,
+    })
 }
