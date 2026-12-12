@@ -3,7 +3,7 @@
 use super::write::AutoStyles;
 use super::*;
 use crate::shared::odf::{
-    read::{Styles, child, space_count},
+    read::{ParagraphSpace, Styles, child, space_count},
     xml::push_escaped,
 };
 use crate::{Category, FileFormat, Location, Reason, Result, report::Recorder};
@@ -400,11 +400,16 @@ pub(super) fn read(parent: Node<'_, '_>, styles: &Styles<'_>) -> Result<TextBody
                 props(RunProps::default(), styles, family, name)
             });
         let base = props(inherited, styles, "paragraph", name);
+        let mut space = ParagraphSpace::default();
         for n in p.descendants().skip(1) {
             let (text, line_break) = if n.is_text() {
-                (n.text().unwrap_or("").to_owned(), false)
+                let raw = n.text().unwrap_or("");
+                let mut normalized = String::with_capacity(raw.len());
+                space.literal(raw, &mut normalized);
+                (normalized, false)
             } else if n.has_tag_name((TEXTNS, "s")) {
                 n.consumed();
+                space.explicit();
                 let mut s = String::new();
                 styles
                     .expansion
@@ -412,9 +417,11 @@ pub(super) fn read(parent: Node<'_, '_>, styles: &Styles<'_>) -> Result<TextBody
                 (s, false)
             } else if n.has_tag_name((TEXTNS, "tab")) {
                 n.consumed();
+                space.explicit();
                 ("\t".into(), false)
             } else if n.has_tag_name((TEXTNS, "line-break")) {
                 n.consumed();
+                space.explicit();
                 (String::new(), true)
             } else {
                 continue;

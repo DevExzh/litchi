@@ -1064,3 +1064,24 @@ fn unresolved_embedded_chart_addresses_are_not_consumed() {
         assert!(report.findings().iter().any(|f|matches!(&f.reason,crate::Reason::UnmappedOdf{attribute:Some(key),..}if key.ends_with(missing))),"{missing}: {report:?}");
     }
 }
+
+#[test]
+fn ordinary_impress_whitespace_collapses_across_styled_runs_only() {
+    use crate::shared::odf::package::{Kind, sample};
+    for (paragraph, expected) in [
+        ("  Amount\n\t  Due", "Amount Due"),
+        ("A <text:span>  B</text:span> C", "A B C"),
+        ("A<text:span>\t</text:span>   B", "A B"),
+        ("A<text:s text:c=\"3\"/>B<text:tab/>C", "A   B\tC"),
+        ("<text:s/>  A\u{a0}\u{a0}B", "  A\u{a0}\u{a0}B"),
+    ] {
+        let body = format!(
+            r#"<draw:page draw:name="S"><draw:frame svg:x="1cm" svg:y="1cm" svg:width="8cm" svg:height="2cm"><draw:text-box><text:p>{paragraph}</text:p></draw:text-box></draw:frame></draw:page>"#
+        );
+        let (deck, _) = deck_of(&sample(Kind::Presentation, "", &body));
+        assert_eq!(
+            deck.slides[0].shapes[0].text.as_ref().unwrap().text(),
+            expected
+        );
+    }
+}

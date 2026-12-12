@@ -398,6 +398,33 @@ pub(crate) fn package(
     .map_err(err)
 }
 
+/// Impress collapses XML whitespace within a paragraph, even when a span
+/// splits the run. Explicit ODF controls are content, not collapsible spaces.
+#[derive(Default)]
+pub(crate) struct ParagraphSpace {
+    can_space: bool,
+}
+
+impl ParagraphSpace {
+    pub(crate) fn literal(&mut self, text: &str, out: &mut String) {
+        for c in text.chars() {
+            if matches!(c, ' ' | '\t' | '\n' | '\r') {
+                if self.can_space {
+                    out.push(' ');
+                    self.can_space = false;
+                }
+            } else {
+                out.push(c);
+                self.can_space = true;
+            }
+        }
+    }
+
+    pub(crate) fn explicit(&mut self) {
+        self.can_space = true;
+    }
+}
+
 /// Collect displayed paragraph text, including the whitespace represented by ODF elements.
 pub(crate) fn paragraph(
     node: Node<'_, '_>,
@@ -407,17 +434,27 @@ pub(crate) fn paragraph(
     use litchi_odf_common::namespace::TEXTNS;
     node.consumed();
     let mut text = String::new();
+    let mut space = ParagraphSpace::default();
     for n in node.descendants() {
         if n.is_text() {
-            text.push_str(n.text().unwrap_or_default());
+            let literal = n.text().unwrap_or_default();
+            if format == FileFormat::Odp {
+                space.literal(literal, &mut text);
+            } else {
+                // Calc preserves literal whitespace as part of the cell value.
+                text.push_str(literal);
+            }
         } else if n.has_tag_name((TEXTNS, "s")) {
             n.consumed();
+            space.explicit();
             expansion.spaces(&mut text, space_count(n), format)?;
         } else if n.has_tag_name((TEXTNS, "tab")) {
             n.consumed();
+            space.explicit();
             text.push('\t');
         } else if n.has_tag_name((TEXTNS, "line-break")) {
             n.consumed();
+            space.explicit();
             text.push('\n');
         }
     }
