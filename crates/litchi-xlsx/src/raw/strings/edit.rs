@@ -82,10 +82,14 @@ pub(crate) fn plain_index(xml: &[u8], values: &[Text]) -> Result<HashMap<Text, u
 }
 
 pub(crate) fn matching_items(before: &[u8], current: &[u8], indexes: &[usize]) -> Result<bool> {
-    fn selected<'a>(xml: &'a [u8], indexes: &[usize]) -> Result<Vec<Option<&'a [u8]>>> {
+    fn selected<'a>(
+        xml: &'a [u8],
+        projected: &'a [u8],
+        indexes: &[usize],
+    ) -> Result<Vec<Option<&'a [u8]>>> {
         let mut result = Vec::new();
         let mut requested = indexes.iter().copied().peekable();
-        visit_items(xml, |position, span, plain| {
+        let count = visit_items(xml, |position, span, plain| {
             if requested.next_if_eq(&position).is_some() {
                 result
                     .try_reserve(1)
@@ -96,11 +100,17 @@ pub(crate) fn matching_items(before: &[u8], current: &[u8], indexes: &[usize]) -
             }
             Ok(())
         })?;
+        // Preserve extension content in direct items, even when this
+        // reader ignores it. A compatibility wrapper can also introduce
+        // additional items, in which case only projected positions are valid.
+        if !std::ptr::eq(xml, projected) && count != visit_items(projected, |_, _, _| Ok(()))? {
+            return selected(projected, projected, indexes);
+        }
         Ok(result)
     }
     let left = litchi_ooxml_common::mce::process_ooxml(before)?;
     let right = litchi_ooxml_common::mce::process_ooxml(current)?;
-    Ok(selected(&left, indexes)? == selected(&right, indexes)?)
+    Ok(selected(before, &left, indexes)? == selected(current, &right, indexes)?)
 }
 
 /// Remove the plain suffix created by an append while preserving the

@@ -133,6 +133,26 @@ fn reuse_replay_rejects_replaced_shifted_and_reformatted_items_without_a_table_d
         let foreign = replace_xml(&original, table, from, to);
         assert_conflict(&foreign, reuse.patch());
     }
+    let extended = replace_xml(
+        &original,
+        table,
+        "<sst ",
+        r#"<sst xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:a="urn:extra" mc:Ignorable="a" "#,
+    );
+    for (label, required) in [("Spare", false), ("Existing", true)] {
+        let foreign = replace_xml(
+            &extended,
+            table,
+            &format!("{label}</t>"),
+            &format!("{label}</t><a:extra/>"),
+        );
+        if required {
+            assert_conflict(&foreign, reuse.patch());
+        } else {
+            let replay = foreign.apply(reuse.patch()).unwrap();
+            check_text(replay.package(), "Sheet1", "A1", "Existing");
+        }
+    }
     let other = replace_xml(reuse.package(), table, "Sales", "Different");
     assert_conflict(&other, &reuse.patch().inverse());
 }

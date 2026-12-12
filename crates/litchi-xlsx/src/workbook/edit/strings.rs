@@ -130,6 +130,7 @@ impl<'a> SharedStrings<'a> {
         let mut after = 0;
         for (_, old, new) in changes.iter().filter_map(Change::cell) {
             let refs = |state: &super::State| match state {
+                super::State::Missing => Some(0),
                 // The tolerant reader also exposes unresolved references as
                 // empty text. Only the XML distinguishes those from inline text.
                 super::State::Cell {
