@@ -4,6 +4,15 @@ use litchi_xlsx::{Cell, Package, Value, workbook::Commit};
 
 fn seed(shared: bool) -> Package {
     let mut book = Package::new().unwrap();
+    // Keep the starting C1 inline, even when the workbook also has a table.
+    let mut inline = book.edit().unwrap();
+    inline
+        .sheet("Sheet1")
+        .unwrap()
+        .unwrap()
+        .set("C1", "Alpha")
+        .unwrap();
+    book = inline.commit().unwrap().into_package();
     if shared {
         let mut pkg = book.into_plain_opc();
         pkg.try_add_part(Box::new(BlobPart::new(
@@ -199,8 +208,7 @@ fn sibling_appends_and_later_consumers_preserve_every_cell() {
 #[test]
 fn independent_appends_commute_after_normalization_and_reopen() {
     let initial = seed(true);
-    let base = Action::Set("Sheet1", "C1", Value::text("Alpha")).commit(&initial);
-    let normalized = Action::Set("Sheet1", "E3", Value::from(111)).commit(base.package());
+    let normalized = Action::Set("Sheet1", "E3", Value::from(111)).commit(&initial);
     let source = reopened(normalized.package());
     let first = Action::Set("Sheet1", "C1", Value::text("Fresh"));
     let second = Action::Set("Other", "B2", Value::text("Later"));
