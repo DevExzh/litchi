@@ -327,6 +327,11 @@ impl Parser<'_> {
             if !in_root_document_body {
                 return Ok(true);
             }
+            self.text_provenance.document_margins |= match control {
+                ControlWord::MarginLeft(_) => 4,
+                ControlWord::MarginRight(_) => 8,
+                _ => 0,
+            };
             apply_page_geometry(&mut self.document_page_defaults, control);
             if self.sections.is_empty() {
                 self.begin_section()?;

@@ -202,6 +202,9 @@ fn lower<'a>(
         reader.index(dom.root_element().consume())?;
     }
     reader.styles.link(&mut reader.doc, reader.rec)?;
+    // Resolve percentage styles against declared parents first. The
+    // renderer fallback is twelve points, expressed in half points.
+    reader.doc.defaults.run.size.get_or_insert(24);
     let body = child(content.root_element(), OFFICENS, "body")
         .and_then(|b| child(b, OFFICENS, "text"))
         .ok_or_else(|| invalid("missing office:text"))?;

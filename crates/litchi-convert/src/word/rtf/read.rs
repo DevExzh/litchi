@@ -1088,8 +1088,30 @@ pub(super) fn lower(
             headers: Default::default(),
             footers: Default::default(),
         };
-        if let Some(s) = index.and_then(|i| source.sections().get(i)) {
+        if let Some(i) = index
+            && let Some(s) = source.sections().get(i)
+        {
             section_props(s, &mut section, raw, &styles, rec, budget)?;
+            // Word-compatible import uses one inch for omitted horizontal
+            // margins. An explicit 1.25 inches equals the native parser
+            // fallback, so preserve control presence separately.
+            let (left, right) = raw.explicit_horizontal_margins(i);
+            if !left {
+                section.props.margin_left = 1440;
+            }
+            if !right {
+                section.props.margin_right = 1440;
+            }
+            if s.properties.page_width <= 0
+                || s.properties.page_height <= 0
+                || section
+                    .props
+                    .margin_left
+                    .saturating_add(section.props.margin_right)
+                    >= section.props.page_width
+            {
+                rec.degraded(Category::Sections, Location::Document, Reason::Approximated)?;
+            }
         }
         budget.reserve(&mut doc.sections, 1)?;
         budget.charge(section.props.columns.explicit.capacity() * size_of::<(u32, u32)>())?;

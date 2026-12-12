@@ -295,7 +295,18 @@ impl<'a> Reader<'a, '_, '_> {
         for (i, (_, master, region)) in starts.iter().copied().enumerate() {
             let mut s = Section {
                 end: starts.get(i + 1).map_or(self.doc.body.len(), |v| v.0),
-                props: SectionProps::default(),
+                // Writer's default page style uses two centimetre margins.
+                props: SectionProps {
+                    page_width: 12240,
+                    page_height: 15840,
+                    margin_top: 1134,
+                    margin_bottom: 1134,
+                    margin_left: 1134,
+                    margin_right: 1134,
+                    header_distance: 0,
+                    footer_distance: 0,
+                    ..Default::default()
+                },
                 headers: Default::default(),
                 footers: Default::default(),
             };

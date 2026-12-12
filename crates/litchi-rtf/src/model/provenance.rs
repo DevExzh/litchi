@@ -34,6 +34,9 @@ pub(crate) type StoryParagraphKey = (usize, usize, usize);
 /// lookups binary-search without an index.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct TextProvenance {
+    /// Explicit horizontal margin controls, independently of parser defaults.
+    pub(crate) document_margins: u8,
+    pub(crate) section_geometry: Vec<u8>,
     cells: Vec<(CellKey, StorySource)>,
     header_footer_paragraphs: Vec<(StoryParagraphKey, StorySource)>,
     notes: Vec<(usize, StorySource)>,

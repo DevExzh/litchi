@@ -632,6 +632,8 @@ impl<'a> Parser<'a> {
             .ok_or_else(|| ceiling::BODY_SIZE.exceeded(usize::MAX))?;
         let body_story_events = self.finalize_body_story_events()?;
         self.resolve_document_page_defaults();
+        self.text_provenance.section_geometry =
+            std::mem::take(&mut self.section_geometry_overrides);
 
         let revision_save = if self.header_items.has(HeaderItem::RevisionSaveTable)
             || self.header_items.has(HeaderItem::RevisionSaveRoot)

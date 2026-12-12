@@ -1162,6 +1162,20 @@ impl<'a> Tree<'a> {
             .collect()
     }
 
+    /// Whether a parsed section inherited an explicit document margin or
+    /// specified its own left and right margins, respectively.
+    #[must_use]
+    pub fn explicit_horizontal_margins(&self, section: usize) -> (bool, bool) {
+        let source = &self.text_provenance;
+        let mask = source.document_margins
+            | source
+                .section_geometry
+                .get(section)
+                .copied()
+                .unwrap_or_default();
+        (mask & 4 != 0, mask & 8 != 0)
+    }
+
     /// Deleted manual page and column breaks in source order.
     ///
     /// Each tuple gives the main-story event index, revision index and

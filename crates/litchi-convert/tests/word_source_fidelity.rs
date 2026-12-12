@@ -1142,3 +1142,26 @@ fn cleared_inherited_paragraph_borders_override_the_parent() {
         assert_eq!(result.contains("<w:bottom "), attr == "border");
     }
 }
+
+#[test]
+fn source_page_and_type_defaults_are_explicit() {
+    let rtf = format!(
+        r"{{\rtf1\ansi\sectd{{\header Page {{\field{{\*\fldinst PAGE}}{{\fldrslt 1}}}} of {{\field{{\*\fldinst NUMPAGES}}{{\fldrslt 1}}}}}}{}}}",
+        "Table ".repeat(650)
+    );
+    let input = odt("", "<t:p>Apple</t:p>".repeat(50).as_str());
+    for (data, margin) in [(rtf.as_bytes(), "1440"), (input.as_slice(), "1134")] {
+        let out = xml(data, "/word/document.xml");
+        let styles = xml(data, "/word/styles.xml");
+        assert!(
+            out.contains(&format!("w:left=\"{margin}\""))
+                && out.contains(&format!("w:right=\"{margin}\""))
+        );
+        assert!(styles.contains(r#"<w:sz w:val="24""#), "{styles}");
+    }
+    let explicit = xml(
+        br"{\rtf1\ansi\margl1800\margr1800\sectd Body}",
+        "/word/document.xml",
+    );
+    assert!(explicit.contains("w:left=\"1800\""));
+}
