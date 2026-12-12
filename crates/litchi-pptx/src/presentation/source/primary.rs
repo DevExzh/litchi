@@ -2650,7 +2650,10 @@ impl Edit {
         // no-op commit must still be publishable even when the caller's
         // selected patch ceiling is smaller than the durable envelope's
         // framing: no retained change is being emitted in this case.
-        if self.working.topology.is_none()
+        // Removing an earlier insertion can return the working package to
+        // its physical catalog while the source still contains an extra slide.
+        let structural = self.source.topology.is_some() || self.working.topology.is_some();
+        if !structural
             && self.changes.is_empty()
             && self.working.root.as_bytes() == self.source.root.as_bytes()
             && self.working.order.as_ref() == self.source.order.as_ref()
@@ -2680,7 +2683,7 @@ impl Edit {
             };
             return Ok(commit_of(working, patch));
         }
-        if self.working.topology.is_some() {
+        if structural {
             let source = self.source;
             let topology_budget =
                 topology::topology_patch_budget(max_patch_bytes, self.shape_removals)?;
