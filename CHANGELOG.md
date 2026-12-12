@@ -581,7 +581,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - The public RTF document header ends with a delimiting space, so body text that starts with a digit or a space survives a round trip. Callers that wrote their own space after `write_document_header` should remove it; it now becomes a leading space in the body.
 - VBA projects can publish designer and name-map identifiers whose ASCII capitalization differs from the module directory.
 - DOC rejects subdocument character counts that exceed the supported position range.
-- Keynote media reads and edits accept small per-entry byte limits. Undo restores chart title and value-axis framing, including edits that change a length-prefix width, and retains the preview count for chart axis edits. Chart title and axis edits that shorten a message publish canonical length framing instead of failing verification.
+- Keynote media reads and edits accept small per-entry byte limits. Undo of chart title, axis title, value-axis, arrangement and data edits accepts the original length framing, including a source written with a wider length prefix than needed and edits that change a length-prefix width, and retains the preview count for chart axis edits. Chart title and axis edits that shorten a message publish canonical length framing instead of failing verification.
 - Source-backed DOCX appends check XML publication limits at each item. A malformed later command preserves the first pending edit error.
 - RTF pictures decode mixed-case hexadecimal payloads in chunks, including byte pairs split across whitespace and token boundaries.
 
