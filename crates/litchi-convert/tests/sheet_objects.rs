@@ -897,3 +897,31 @@ fn rules_on_one_range_share_one_conditional_formatting_element() {
     assert!(rules.contains("priority=\"1\"") && rules.contains("priority=\"2\""));
     assert!(rules.contains("C5&gt;4") && rules.contains("$B6&lt;19"));
 }
+
+#[test]
+fn formula_xml_preserves_carriage_returns_inside_validation_items() {
+    let input = std::fs::read(fixture("biff8/comma-list-item.xls")).unwrap();
+    let input = edited_records(&input, |kind, body| {
+        if kind == 0x1be {
+            let start = body.windows(12).position(|w| w == b"New York, NY").unwrap();
+            body[start + 8] = b'\r';
+        }
+    });
+    let result = convert(
+        &input,
+        FileFormat::Xlsx,
+        &Options::new().on_loss(litchi_convert::OnLoss::Fail),
+    )
+    .unwrap();
+    let package = open(&result.output);
+    assert!(xml(&package, "/xl/worksheets/sheet1.xml").contains("New York&#13; NY,Boston"));
+    let reopened = litchi_xlsx::Package::from_bytes(&result.output).unwrap();
+    let workbook = reopened.workbook_ref();
+    let sheet = workbook.sheets().next().unwrap();
+    sheet.protection().unwrap();
+    let rules = sheet.data_validations().unwrap();
+    assert!(matches!(
+        rules[0].validations()[0].formula1().unwrap(),
+        litchi_xlsx::data_validation::ListSource::Formula(formula) if formula.as_str() == "\"New York\r NY,Boston\""
+    ));
+}
