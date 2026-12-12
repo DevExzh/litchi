@@ -278,7 +278,7 @@ impl Edit {
             self.base.leniency(),
         )?;
         self.calculation_chain_present = Some(has_calculation_chain(self.base.opc_package())?);
-        self.raw = Some(snapshot.draft());
+        self.raw = Some(snapshot.into_draft());
         Ok(())
     }
 

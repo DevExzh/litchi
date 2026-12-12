@@ -352,19 +352,13 @@ fn odt_markdown(odt: &crate::format::odt::Odt, options: &MarkdownOptions) -> Res
             "Markdown export cannot preserve ODT {kind} without its source placement context"
         ))
     };
-    if !content.hyperlinks().map_err(super::odt_error)?.is_empty() {
-        return Err(unsupported("hyperlinks"));
-    }
-    if content
-        .notes()
-        .map_err(super::odt_error)?
-        .iter()
-        .any(|note| note.class() == litchi_odt::note::NoteClass::Footnote)
-    {
-        return Err(unsupported("footnotes"));
-    }
-    if content.has_images().map_err(super::odt_error)? {
-        return Err(unsupported("images"));
+    if let Some(feature) = content.placement_feature().map_err(super::odt_error)? {
+        use litchi_odt::PlacementFeature;
+        return Err(unsupported(match feature {
+            PlacementFeature::Hyperlinks => "hyperlinks",
+            PlacementFeature::Footnotes => "footnotes",
+            PlacementFeature::Images => "images",
+        }));
     }
 
     let mut writer = MarkdownWriter::new(*options);

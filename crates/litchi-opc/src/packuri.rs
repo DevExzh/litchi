@@ -42,13 +42,16 @@ impl PackURI {
     /// unencoded spaces, or invalid percent-encoding).
     pub fn new<S: Into<String>>(uri: S) -> Result<Self, PackUriError> {
         let candidate = uri.into();
+        if candidate.strip_prefix('/').is_some_and(simple_segments) {
+            return Ok(Self { uri: candidate });
+        }
         if !candidate.starts_with('/') {
             return Err(PackUriError::new(
                 PackUriErrorKind::MissingLeadingSlash,
                 candidate,
             ));
         }
-        if candidate == "/" || simple_partname(&candidate) {
+        if candidate == "/" {
             return Ok(PackURI { uri: candidate });
         }
         if candidate == CONTENT_TYPES_URI {
@@ -120,6 +123,21 @@ impl PackURI {
     /// backslashes, contains a query or fragment, escapes the package root,
     /// or does not otherwise resolve to a canonical package path.
     pub fn from_rel_ref(base_uri: &str, relative_ref: &str) -> Result<Self, PackUriError> {
+        // An absolute target starts at the package root. For a directory
+        // base, accept one existing separator before joining the target.
+        let (base, target) = relative_ref
+            .strip_prefix('/')
+            .map_or((base_uri, relative_ref), |path| ("/", path));
+        if simple_segments(target)
+            && (base == "/"
+                || base
+                    .strip_prefix('/')
+                    .is_some_and(|dir| simple_segments(dir.strip_suffix('/').unwrap_or(dir))))
+        {
+            return Ok(Self {
+                uri: Self::join_paths(base, target),
+            });
+        }
         if relative_ref.is_empty() {
             return Err(PackUriError::new(
                 PackUriErrorKind::EmptyTarget,
@@ -154,9 +172,6 @@ impl PackURI {
         } else {
             Self::join_paths(base_uri, relative_ref)
         };
-        if simple_partname(&joined) {
-            return Ok(Self { uri: joined });
-        }
         let normalized = Self::normalize_path(&joined)?;
         Self::new(normalized)
     }
@@ -329,17 +344,22 @@ impl PackURI {
     /// Returns a [`PackUriError`] if the constructed `.rels` URI is not a valid
     /// `PackURI`.
     pub fn rels_uri(&self) -> Result<PackURI, PackUriError> {
-        let filename = self.filename();
-        let base_uri = self.base_uri();
-
-        let directory = if base_uri == "/" { "" } else { base_uri };
-        let mut rels_uri_str =
-            String::with_capacity(directory.len() + filename.len() + "/_rels/.rels".len());
-        rels_uri_str.push_str(directory);
-        rels_uri_str.push_str("/_rels/");
-        rels_uri_str.push_str(filename);
-        rels_uri_str.push_str(".rels");
-        Self::new(rels_uri_str)
+        let split = self
+            .uri
+            .rfind('/')
+            .expect("a part name starts with a slash")
+            + 1;
+        let mut uri = String::with_capacity(self.uri.len() + "_rels/.rels".len());
+        uri.push_str(&self.uri[..split]);
+        uri.push_str("_rels/");
+        uri.push_str(&self.uri[split..]);
+        uri.push_str(".rels");
+        // All existing segments were validated at construction, apart from
+        // the reserved content-types pseudo-part with its literal brackets.
+        if self.as_str() == CONTENT_TYPES_URI {
+            return Self::new(uri);
+        }
+        Ok(Self { uri })
     }
 
     /// Get the full URI string.
@@ -450,6 +470,23 @@ impl PackURI {
         }
         Ok(())
     }
+}
+
+// Common archive member names need neither percent decoding nor dot-segment
+// resolution. A single scan proves that every segment is an OPC part segment.
+fn simple_segments(path: &str) -> bool {
+    let mut previous = b'/';
+    for byte in path.bytes() {
+        if byte == b'/' {
+            if matches!(previous, b'/' | b'.') {
+                return false;
+            }
+        } else if !(byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.')) {
+            return false;
+        }
+        previous = byte;
+    }
+    !matches!(previous, b'/' | b'.')
 }
 
 /// Why a candidate part name or relationship target is not a valid [`PackURI`].
@@ -639,24 +676,6 @@ impl AsRef<str> for PackURI {
     fn as_ref(&self) -> &str {
         &self.uri
     }
-}
-
-/// Ordinary unescaped part names need no path normalization. Other spellings
-/// go through the complete URI checks, including their diagnostic ordering.
-fn simple_partname(path: &str) -> bool {
-    let Some(tail) = path.strip_prefix('/') else {
-        return false;
-    };
-    let mut previous = b'/';
-    for byte in tail.bytes() {
-        match byte {
-            b'/' if previous != b'/' && previous != b'.' => {},
-            b'0'..=b'9' | b'A'..=b'Z' | b'a'..=b'z' | b'_' | b'-' | b'.' => {},
-            _ => return false,
-        }
-        previous = byte;
-    }
-    previous != b'/' && previous != b'.'
 }
 
 fn is_unreserved(byte: u8) -> bool {

@@ -21,7 +21,9 @@ use litchi_iwa_protos::keynote_chart_axis_title_codec::{
 use litchi_iwa_protos::package_metadata_codec;
 use thiserror::Error as ThisError;
 
-use super::chart_axis_support::{self, AxisSelection, AxisSupportBudget, AxisSupportError};
+use super::chart_axis_support::{
+    self, AxisSelection, AxisSupportBudget, AxisSupportError, PatchDirection,
+};
 use super::{Package, PhysicalSource, ReadError, SemanticLimitKind};
 use crate::{Axis, ChartSelector, SlideSelector};
 
@@ -1195,6 +1197,7 @@ impl<'a> Edit<'a> {
             self.chart_position,
             self.axis,
             self.after.as_deref(),
+            PatchDirection::Forward,
             true,
             &mut budget,
         )?;
@@ -1314,6 +1317,16 @@ impl Patch {
             restored_previews: self.deleted_previews,
             target_requires_invalidated_previews: !self.artifacts.is_byte_noop()
                 && !self.target_requires_invalidated_previews,
+        }
+    }
+
+    /// Return whether this patch publishes the edit or undoes it. Only a
+    /// step that publishes the edit must invalidate the rendering previews.
+    const fn direction(&self) -> PatchDirection {
+        if self.target_requires_invalidated_previews {
+            PatchDirection::Forward
+        } else {
+            PatchDirection::Inverse
         }
     }
 }
@@ -1516,6 +1529,7 @@ impl Package {
             patch.chart_position,
             patch.axis,
             patch.after.as_deref(),
+            patch.direction(),
             patch.target_requires_invalidated_previews,
             &mut budget,
         )?;
@@ -1717,6 +1731,7 @@ fn verify_candidate_reopen_locality(
     chart_position: Position,
     axis: Axis,
     expected_title: Option<&str>,
+    direction: PatchDirection,
     target_requires_invalidated_previews: bool,
     budget: &mut AxisTitleBudget,
 ) -> Result<(), Error> {
@@ -1758,6 +1773,7 @@ fn verify_candidate_reopen_locality(
         source,
         candidate,
         &source_selected,
+        direction,
         target_requires_invalidated_previews,
         budget,
     )

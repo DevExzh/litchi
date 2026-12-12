@@ -10,7 +10,6 @@ use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
 use quick_xml::reader::NsReader;
 use quick_xml::{Decoder, XmlVersion};
-use std::borrow::Cow;
 use std::collections::{HashMap, TryReserveError};
 use std::fmt;
 
@@ -251,14 +250,12 @@ impl ContentTypeMap {
     /// source manifest may be reused after a package edit; the caller can
     /// compare the source declaration to the current part directly.
     pub(crate) fn lookup(&self, pack_uri: &PackURI) -> Option<&ContentType> {
-        if let Some((_, content_type)) = self
-            .overrides
-            .get(lowercase_key(pack_uri.as_str()).as_ref())
-        {
+        if let Some((_, content_type)) = self.overrides.get(fold_name(pack_uri.as_str()).as_ref()) {
             return Some(content_type);
         }
 
-        self.defaults.get(lowercase_key(pack_uri.ext()).as_ref())
+        let extension = fold_name(pack_uri.ext());
+        self.defaults.get(extension.as_ref())
     }
 
     /// Return all explicit source overrides, including their original URI
@@ -277,7 +274,7 @@ impl ContentTypeMap {
     /// allowing a new override to supersede a default mapping.
     pub(crate) fn override_for(&self, pack_uri: &PackURI) -> Option<&ContentType> {
         self.overrides
-            .get(lowercase_key(pack_uri.as_str()).as_ref())
+            .get(fold_name(pack_uri.as_str()).as_ref())
             .map(|(_, content_type)| content_type)
     }
 
@@ -331,6 +328,14 @@ impl ContentTypeMap {
             .map_err(|source| allocation("OPC content type overrides", source))?;
         self.overrides.insert(key, (partname, content_type));
         Ok(())
+    }
+}
+
+fn fold_name(value: &str) -> std::borrow::Cow<'_, str> {
+    if value.bytes().any(|b| b.is_ascii_uppercase()) {
+        value.to_ascii_lowercase().into()
+    } else {
+        value.into()
     }
 }
 
@@ -547,14 +552,6 @@ fn admit_extension(
             );
             Ok(())
         },
-    }
-}
-
-fn lowercase_key(key: &str) -> Cow<'_, str> {
-    if key.as_bytes().iter().any(u8::is_ascii_uppercase) {
-        Cow::Owned(key.to_ascii_lowercase())
-    } else {
-        Cow::Borrowed(key)
     }
 }
 

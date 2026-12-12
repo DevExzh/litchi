@@ -1,0 +1,28 @@
+[package]
+name = "litchi-odp-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[[bin]]
+name = "odp_slides"
+path = "fuzz_targets/odp_slides.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "parse_odp"
+path = "fuzz_targets/parse_odp.rs"
+test = false
+doc = false
+bench = false
+
+[dependencies]
+libfuzzer-sys = "0.4.13"
+litchi-odp = { path = ".." }

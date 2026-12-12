@@ -795,7 +795,23 @@ impl<'a> BoundedOutput<'a> {
     fn new(xml: &'a [u8], max: usize, retain: bool) -> R<Self> {
         let mut bytes = Vec::new();
         if retain {
-            reserve_exact(&mut bytes, xml.len().min(max), "MCE output")?;
+            let minimum = xml.len().min(max);
+            // Empty elements expand to paired tags. Reserve geometric headroom
+            // for a dense sample, up to one MiB of spare capacity. Sparse
+            // empty tags use the usual first-spill estimate.
+            let capacity = minimum
+                .checked_next_power_of_two()
+                .unwrap_or(minimum)
+                .min(max);
+            let dense = minimum > 64 * 1024
+                && capacity > minimum
+                && capacity - minimum <= 1024 * 1024
+                && memchr::memmem::find_iter(&xml[..16 * 1024], b"/>")
+                    .nth(127)
+                    .is_some();
+            if !dense || bytes.try_reserve_exact(capacity).is_err() {
+                reserve_exact(&mut bytes, minimum, "MCE output")?;
+            }
         }
         let origin = litchi_core::xml::ReaderOrigin::of(xml);
         Ok(Self {

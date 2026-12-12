@@ -11,11 +11,11 @@ use litchi_ooxml_common::{
 };
 use quick_xml::encoding::Decoder;
 use quick_xml::events::{BytesStart, Event};
-use quick_xml::name::ResolveResult;
-use quick_xml::reader::NsReader;
+use quick_xml::name::{Namespace, ResolveResult};
+use quick_xml::reader::{NsReader, Reader};
 
 use crate::error::{Result, allocation, invalid};
-use crate::raw::namespace::is_spreadsheetml_name;
+use crate::raw::namespace::{SPREADSHEETML_NAMESPACE, is_spreadsheetml_name};
 
 // [MS-OE376] 2.1.728 limits the cellXfs collection to 65,430 records.
 const MAX_CELL_FORMATS: u32 = 65_430;
@@ -40,9 +40,149 @@ impl Catalog {
     }
 }
 
+// In a small styles part with a single default namespace on the root,
+// every unprefixed descendant has the same binding. Skipping namespace
+// stack updates also skips an attribute scan on every unused style record.
+// The size bound is well below the namespace reader's u16 nesting limit
+// even for an input consisting entirely of three-byte start tags.
+enum StyleReader<'a> {
+    DefaultNamespace(Reader<&'a [u8]>),
+    Scoped(NsReader<&'a [u8]>),
+}
+
+impl<'a> StyleReader<'a> {
+    fn new(xml: &'a [u8]) -> Self {
+        if plain_body(xml).is_some() {
+            Self::DefaultNamespace(Reader::from_reader(xml))
+        } else {
+            Self::Scoped(NsReader::from_reader(xml))
+        }
+    }
+
+    fn decoder(&self) -> Decoder {
+        match self {
+            Self::DefaultNamespace(reader) => reader.decoder(),
+            Self::Scoped(reader) => reader.decoder(),
+        }
+    }
+
+    fn next(&mut self) -> Result<(ResolveResult<'_>, Event<'a>)> {
+        match self {
+            Self::DefaultNamespace(reader) => {
+                let event = reader
+                    .read_event()
+                    .map_err(|error| invalid(error.to_string()))?;
+                let unprefixed = match &event {
+                    Event::Start(e) | Event::Empty(e) => e.name().prefix().is_none(),
+                    Event::End(e) => e.name().prefix().is_none(),
+                    _ => false,
+                };
+                let ns = if unprefixed {
+                    ResolveResult::Bound(Namespace(SPREADSHEETML_NAMESPACE))
+                } else {
+                    ResolveResult::Unbound
+                };
+                Ok((ns, event))
+            },
+            Self::Scoped(reader) => {
+                let event = reader
+                    .read_event()
+                    .map_err(|error| invalid(error.to_string()))?;
+                Ok(reader.resolver().resolve_event(event))
+            },
+        }
+    }
+}
+
+fn plain_body(xml: &[u8]) -> Option<&[u8]> {
+    const DECL: &[u8] = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#;
+    const ROOT: &[u8] =
+        br#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#;
+    if xml.len() > 128 * 1024 {
+        return None;
+    }
+    let body = xml
+        .strip_prefix(DECL)
+        .unwrap_or(xml)
+        .trim_ascii_start()
+        .strip_prefix(ROOT)?;
+    if memchr::memmem::find(body, b"xmlns").is_some() {
+        return None;
+    }
+    Some(body)
+}
+
+/// Styles read for values only need the direct xf count. In a compact
+/// single-namespace document, validate all paired names and count those
+/// children without constructing a reader event for every style property.
+/// Other shapes, including quoted markup delimiters, use the scoped reader.
+fn compact_count(xml: &[u8]) -> Option<Catalog> {
+    let body = plain_body(xml)?.strip_suffix(b"</styleSheet>")?;
+    let mut parents: smallvec::SmallVec<[&[u8]; 8]> = smallvec::SmallVec::new();
+    let mut found = false;
+    let mut declared = None;
+    let mut count = 0;
+    let mut start = 0;
+    for end in memchr::memchr_iter(b'>', body) {
+        let tag = body[start..end].strip_prefix(b"<")?;
+        start = end + 1;
+        if let Some(name) = tag.strip_prefix(b"/") {
+            if parents.pop()? != name {
+                return None;
+            }
+            continue;
+        }
+        let empty = tag.last() == Some(&b'/');
+        let tag = tag.strip_suffix(b"/").unwrap_or(tag);
+        let split = memchr::memchr(b' ', tag).unwrap_or(tag.len());
+        let (name, attrs) = tag.split_at(split);
+        if name.is_empty() || !name.iter().all(|b| b.is_ascii_alphanumeric()) {
+            return None;
+        }
+        // In the default-namespace reader irrelevant attributes are opaque.
+        // Prove the same tag boundary: quotes must close inside this tag
+        // and there may be no other markup opener or single-quoted string.
+        if !attrs.is_empty()
+            && (memchr::memchr2(b'\'', b'<', attrs).is_some()
+                || !memchr::memchr_iter(b'"', attrs).count().is_multiple_of(2))
+        {
+            return None;
+        }
+        if parents.is_empty() && name == b"cellXfs" {
+            if found {
+                return None;
+            }
+            found = true;
+            if !attrs.is_empty() {
+                let n = attrs.strip_prefix(br#" count=""#)?.strip_suffix(b"\"")?;
+                declared = Some(std::str::from_utf8(n).ok()?.parse::<u32>().ok()?);
+            }
+        } else if parents.as_slice() == [b"cellXfs".as_slice()] && name == b"xf" {
+            count += 1;
+        }
+        if !empty {
+            if parents.len() == parents.inline_size() {
+                return None;
+            }
+            parents.push(name);
+        }
+    }
+    (start == body.len()
+        && parents.is_empty()
+        && count > 0
+        && count <= MAX_CELL_FORMATS
+        && declared.is_none_or(|n| n == count))
+    .then_some(Catalog {
+        cell_formats: count,
+    })
+}
+
 pub(crate) fn parse(content: &[u8]) -> Result<Catalog> {
     let processed = litchi_ooxml_common::mce::process_ooxml(content)?;
-    let mut reader = NsReader::from_reader(processed.as_ref());
+    if let Some(catalog) = compact_count(processed.as_ref()) {
+        return Ok(catalog);
+    }
+    let mut reader = StyleReader::new(processed.as_ref());
     let mut stack = Vec::new();
     let mut closed_root = false;
     let mut seen_cell_formats = false;
@@ -51,18 +191,7 @@ pub(crate) fn parse(content: &[u8]) -> Result<Catalog> {
 
     loop {
         let decoder = reader.decoder();
-        let event = reader
-            .read_event()
-            .map_err(|error| invalid(error.to_string()))?;
-        // Events borrow the processed input, and `NsReader` defers its
-        // namespace pop until the next read, so the reader's own resolver
-        // answers every event of this iteration. Reading them this way -- the
-        // way the shared worksheet traversal already does -- drops an
-        // `Event::into_owned()` and a `NamespaceResolver` clone per event:
-        // three heap copies whose results were discarded unread, one of them
-        // of the whole start tag. No event, name, namespace, attribute value
-        // or diagnostic changes.
-        let (namespace, event) = reader.resolver().resolve_event(event);
+        let (namespace, event) = reader.next()?;
         match event {
             Event::Start(element) if stack.is_empty() => {
                 if closed_root || !is_spreadsheetml_name(&namespace, element.name(), b"styleSheet")
@@ -388,7 +517,7 @@ fn semantic_count(element: &SemanticElement<'_>) -> Result<Option<u32>> {
 
 fn is_spreadsheetml_name_semantic(name: &ExpandedName, local_name: &[u8]) -> bool {
     name.local_name.as_bytes() == local_name
-        && (name.namespace.as_bytes() == crate::raw::namespace::SPREADSHEETML_NAMESPACE
+        && (name.namespace.as_bytes() == SPREADSHEETML_NAMESPACE
             || name.namespace.as_bytes() == crate::raw::namespace::STRICT_SPREADSHEETML_NAMESPACE)
 }
 
@@ -491,6 +620,43 @@ mod tests {
         ];
         for xml in cases {
             assert!(parse(xml.as_bytes()).is_err(), "accepted {xml}");
+        }
+    }
+
+    #[test]
+    fn compact_counts_validate_scope_and_decline_ambiguous_markup() {
+        let wrap = |body: &str| format!(r#"<styleSheet xmlns="{S}">{body}</styleSheet>"#);
+        let valid = wrap(
+            r#"<fonts><font><name val="a"/></font></fonts><cellXfs count="2"><xf/><xf><alignment/></xf></cellXfs>"#,
+        );
+        assert_eq!(compact_count(valid.as_bytes()).unwrap().len(), 2);
+        for body in [
+            r#"<cellXfs count="2"><xf/></cellXfs>"#,
+            "<cellXfs><xf></cellXfs>",
+            "<cellXfs><other><xf/></other></cellXfs>",
+            r#"<fonts><font val="a>b"/></fonts><cellXfs><xf/></cellXfs>"#,
+        ] {
+            assert!(compact_count(wrap(body).as_bytes()).is_none());
+        }
+    }
+
+    #[test]
+    fn a_single_default_namespace_preserves_style_count_and_refusals() {
+        for body in [
+            r#"<cellXfs count="1"><xf/><foreign:xf/></cellXfs>"#,
+            r#"<cellXfs count="2"><xf/></cellXfs>"#,
+            r#"<cellXfs><xf></cellXfs>"#,
+            r#"<foreign:cellXfs><xf/></foreign:cellXfs>"#,
+        ] {
+            let plain = format!(r#"<styleSheet xmlns="{S}">{body}</styleSheet>"#);
+            let scoped =
+                format!(r#"<styleSheet xmlns="{S}" xmlns:other="urn:other">{body}</styleSheet>"#);
+            let count = |xml: &str| {
+                parse(xml.as_bytes())
+                    .map(|catalog| catalog.len())
+                    .map_err(|e| e.to_string())
+            };
+            assert_eq!(count(&plain), count(&scoped));
         }
     }
 

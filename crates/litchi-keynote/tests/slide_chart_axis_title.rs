@@ -22,6 +22,9 @@ use prost::Message as _;
 mod chart_fixture;
 use chart_fixture::*;
 
+#[path = "support/archive_framing.rs"]
+mod archive_framing;
+
 #[test]
 fn primary_category_and_value_titles_use_semantic_selectors() -> TestResult<()> {
     let source = synthetic_metadata_package(false)?;
@@ -770,5 +773,122 @@ fn output_limit_at_max_minus_one_rejects_atomically() -> TestResult<()> {
         result.as_ref().err()
     );
     assert_eq!(exact_bytes(&package)?, before);
+    Ok(())
+}
+
+/// Set the category axis title on `source`, then check that the patch
+/// applies to a fresh copy of the source and that its inverse restores the
+/// exact source from the reopened edited package.
+fn assert_category_title_round_trips(source: &[u8], title: &str) -> TestResult<Vec<u8>> {
+    let package = Package::from_bytes(source)?;
+    let commit = package
+        .edit_slide_chart_axis_title(0usize, 0usize, Axis::Category)?
+        .set(title)?
+        .commit()?;
+    let target = exact_bytes(commit.package())?;
+    let applied = Package::from_bytes(source)?.apply_slide_chart_axis_title(commit.patch())?;
+    assert_eq!(exact_bytes(applied.package())?, target);
+    let reopened = Package::from_bytes(&target)?;
+    assert_eq!(
+        reopened.slide_chart_axis_title(0usize, 0usize, Axis::Category)?,
+        Some(title.to_owned())
+    );
+    let restored = reopened.apply_slide_chart_axis_title(&commit.patch().inverse())?;
+    assert_eq!(exact_bytes(restored.package())?, source);
+    let redone = Package::from_bytes(source)?
+        .apply_slide_chart_axis_title(&commit.patch().inverse().inverse())?;
+    assert_eq!(exact_bytes(redone.package())?, target);
+    Ok(target)
+}
+
+fn category_message_length(package: &[u8]) -> TestResult<(usize, usize)> {
+    archive_framing::message_length_framing(
+        package,
+        DOCUMENT_MEMBER,
+        CATEGORY_NON_STYLES[0],
+        AXIS_NON_STYLE_MESSAGE_TYPE,
+    )
+}
+
+/// Pad the category axis message to `length` bytes and write its length
+/// prefix `width` bytes wide.
+fn category_source(base: &[u8], length: usize, width: usize) -> TestResult<Vec<u8>> {
+    let padded = archive_framing::with_message_length(
+        base,
+        DOCUMENT_MEMBER,
+        CATEGORY_NON_STYLES[0],
+        AXIS_NON_STYLE_MESSAGE_TYPE,
+        length,
+    )?;
+    let source = archive_framing::with_message_length_width(
+        &padded,
+        DOCUMENT_MEMBER,
+        CATEGORY_NON_STYLES[0],
+        AXIS_NON_STYLE_MESSAGE_TYPE,
+        width,
+    )?;
+    exact_bytes(&Package::from_bytes(&source)?)
+}
+
+#[test]
+fn category_title_undo_keeps_a_wide_source_length_prefix() -> TestResult<()> {
+    let base = synthetic_metadata_package(false)?;
+    assert_eq!(category_message_length(&base)?, (52, 1));
+    let source = archive_framing::with_message_length_width(
+        &base,
+        DOCUMENT_MEMBER,
+        CATEGORY_NON_STYLES[0],
+        AXIS_NON_STYLE_MESSAGE_TYPE,
+        2,
+    )?;
+    let target = assert_category_title_round_trips(&source, &"X".repeat(336))?;
+    assert_eq!(category_message_length(&target)?, (385, 2));
+    Ok(())
+}
+
+#[test]
+fn category_title_edits_cross_length_prefix_widths_in_both_directions() -> TestResult<()> {
+    let base = synthetic_metadata_package(false)?;
+    // A source with a longer title, so that a short title shortens it.
+    let titled = Package::from_bytes(&base)?
+        .edit_slide_chart_axis_title(0usize, 0usize, Axis::Category)?
+        .set("L".repeat(60))?
+        .commit()?;
+    let titled = exact_bytes(titled.package())?;
+    for boundary in archive_framing::VARINT_BOUNDARIES {
+        for extra_width in [0, 1] {
+            // Lengthening: the source fits below the boundary, the edit does not.
+            let length = boundary - 2;
+            let width = archive_framing::canonical_width(length) + extra_width;
+            let source = category_source(&base, length, width)?;
+            let target = assert_category_title_round_trips(&source, &"X".repeat(40))?;
+            let (edited, edited_width) = category_message_length(&target)?;
+            assert!(edited > boundary, "{boundary}: {edited}");
+            assert_eq!(
+                edited_width,
+                archive_framing::canonical_width(edited).max(if extra_width == 0 {
+                    0
+                } else {
+                    width
+                })
+            );
+
+            // Shortening: the source is past the boundary, the edit is not.
+            let length = boundary + 2;
+            let width = archive_framing::canonical_width(length) + extra_width;
+            let source = category_source(&titled, length, width)?;
+            let target = assert_category_title_round_trips(&source, "S")?;
+            let (edited, edited_width) = category_message_length(&target)?;
+            assert!(edited <= boundary, "{boundary}: {edited}");
+            assert_eq!(
+                edited_width,
+                archive_framing::canonical_width(edited).max(if extra_width == 0 {
+                    0
+                } else {
+                    width
+                })
+            );
+        }
+    }
     Ok(())
 }

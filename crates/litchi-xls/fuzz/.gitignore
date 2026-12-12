@@ -1,0 +1,7 @@
+/target/
+/artifacts/
+/coverage/
+/corpus/**
+!/corpus/**/
+!/corpus/parse_xls/Simple.xls
+!/corpus/parse_xls/SimpleWithColours.xls

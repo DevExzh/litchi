@@ -19,6 +19,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "open_limited"
+path = "fuzz_targets/open_limited.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "roundtrip_ole"
 path = "fuzz_targets/roundtrip_ole.rs"
 test = false
@@ -46,417 +53,55 @@ test = false
 doc = false
 bench = false
 
+
 [[bin]]
-name = "keynote_slide_text"
-path = "fuzz_targets/keynote_slide_text.rs"
+name = "office_batch"
+path = "fuzz_targets/office_batch.rs"
 test = false
 doc = false
 bench = false
 
 [[bin]]
-name = "keynote_show_settings"
-path = "fuzz_targets/keynote_show_settings.rs"
+name = "package_limits"
+path = "fuzz_targets/package_limits.rs"
 test = false
 doc = false
 bench = false
 
 [[bin]]
-name = "keynote_slide_transition"
-path = "fuzz_targets/keynote_slide_transition.rs"
+name = "sheet_formulas"
+path = "fuzz_targets/sheet_formulas.rs"
 test = false
 doc = false
 bench = false
 
 [[bin]]
-name = "keynote_slide_table_headers"
-path = "fuzz_targets/keynote_slide_table_headers.rs"
+name = "compound_workbook"
+path = "fuzz_targets/compound_workbook.rs"
 test = false
 doc = false
 bench = false
 
 [[bin]]
-name = "keynote_slide_table_lock_state"
-path = "fuzz_targets/keynote_slide_table_lock_state.rs"
+name = "odf_grid_limits"
+path = "fuzz_targets/odf_grid_limits.rs"
 test = false
 doc = false
 bench = false
 
 [[bin]]
-name = "keynote_slide_table_appearance"
-path = "fuzz_targets/keynote_slide_table_appearance.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "keynote_slide_table_dimension"
-path = "fuzz_targets/keynote_slide_table_dimension.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "keynote_slide_table_name"
-path = "fuzz_targets/keynote_slide_table_name.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "keynote_slide_table_sort_order"
-path = "fuzz_targets/keynote_slide_table_sort_order.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "keynote_slide_table_physical_sort"
-path = "fuzz_targets/keynote_slide_table_physical_sort.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "keynote_movie_playback"
-path = "fuzz_targets/keynote_movie_playback.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "keynote_soundtrack_items"
-path = "fuzz_targets/keynote_soundtrack_items.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "keynote_slide_movie_geometry"
-path = "fuzz_targets/keynote_slide_movie_geometry.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "keynote_chart_title"
-path = "fuzz_targets/keynote_chart_title.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "keynote_chart_arrangement"
-path = "fuzz_targets/keynote_chart_arrangement.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "keynote_chart_axis_title"
-path = "fuzz_targets/keynote_chart_axis_title.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "keynote_chart_value_axis"
-path = "fuzz_targets/keynote_chart_value_axis.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "numbers_table_lock"
-path = "fuzz_targets/numbers_table_lock.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "numbers_table_headers"
-path = "fuzz_targets/numbers_table_headers.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "numbers_names"
-path = "fuzz_targets/numbers_names.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "numbers_table_title"
-path = "fuzz_targets/numbers_table_title.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "numbers_formula_cells"
-path = "fuzz_targets/numbers_formula_cells.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "formula_render_arena"
-path = "fuzz_targets/formula_render_arena.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "formula_render_events"
-path = "fuzz_targets/formula_render_events.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "formula_envelope"
-path = "fuzz_targets/formula_envelope.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "numbers_table_cell_api"
-path = "fuzz_targets/numbers_table_cell_api.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "numbers_table_appearance"
-path = "fuzz_targets/numbers_table_appearance.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "numbers_table_sort_order"
-path = "fuzz_targets/numbers_table_sort_order.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "numbers_table_relocation"
-path = "fuzz_targets/numbers_table_relocation.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "pages_body_table_sort_order"
-path = "fuzz_targets/pages_body_table_sort_order.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "pages_body_table_appearance"
-path = "fuzz_targets/pages_body_table_appearance.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "pages_body_table_name"
-path = "fuzz_targets/pages_body_table_name.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "numbers_table_cell_pop_up_menu"
-path = "fuzz_targets/numbers_table_cell_pop_up_menu.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "numbers_table_cell_control"
-path = "fuzz_targets/numbers_table_cell_control.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "numbers_table_cell_number_format"
-path = "fuzz_targets/numbers_table_cell_number_format.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "numbers_table_cell_percentage_format"
-path = "fuzz_targets/numbers_table_cell_percentage_format.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "numbers_table_cell_currency_format"
-path = "fuzz_targets/numbers_table_cell_currency_format.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "numbers_table_cell_scientific_format"
-path = "fuzz_targets/numbers_table_cell_scientific_format.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "numbers_table_cell_fraction_format"
-path = "fuzz_targets/numbers_table_cell_fraction_format.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "numbers_table_cell_text_format"
-path = "fuzz_targets/numbers_table_cell_text_format.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "numbers_table_cell_date_time_format"
-path = "fuzz_targets/numbers_table_cell_date_time_format.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "numbers_table_cell_custom_format"
-path = "fuzz_targets/numbers_table_cell_custom_format.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "numbers_table_cell_duration_format"
-path = "fuzz_targets/numbers_table_cell_duration_format.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "numbers_table_cell_comment_reply"
-path = "fuzz_targets/numbers_table_cell_comment_reply.rs"
-test = false
-doc = false
-bench = false
-
-
-[[bin]]
-name = "pages_page_layout"
-path = "fuzz_targets/pages_page_layout.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "pages_document_settings"
-path = "fuzz_targets/pages_document_settings.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "pages_section_text"
-path = "fuzz_targets/pages_section_text.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "pages_section_pagination"
-path = "fuzz_targets/pages_section_pagination.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "pages_body_footnote_lifecycle"
-path = "fuzz_targets/pages_body_footnote_lifecycle.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "pages_header_footer_lifecycle"
-path = "fuzz_targets/pages_header_footer_lifecycle.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "keynote_slide_deletion"
-path = "fuzz_targets/keynote_slide_deletion.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "keynote_slide_media_data"
-path = "fuzz_targets/keynote_slide_media_data.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "keynote_slide_media_lifecycle"
-path = "fuzz_targets/keynote_slide_media_lifecycle.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "archive_object_identity_remap"
-path = "fuzz_targets/archive_object_identity_remap.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "table_merges"
-path = "fuzz_targets/table_merges.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "cell_value"
-path = "fuzz_targets/cell_value.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "table_data_list"
-path = "fuzz_targets/table_data_list.rs"
+name = "rtf_group_limits"
+path = "fuzz_targets/rtf_group_limits.rs"
 test = false
 doc = false
 bench = false
 
 [dependencies]
+litchi-core = { path = "../../litchi-core" }
+soapberry-zip = { path = "../../soapberry-zip" }
 libfuzzer-sys = "0.4.13"
-litchi = { path = "..", default-features = false, features = ["office", "markdown"] }
-litchi-convert = { path = "../../litchi-convert", features = ["word", "sheet", "slide"] }
-litchi-iwa-archive = { path = "../../litchi-iwa-archive" }
-litchi-iwa-common = { path = "../../litchi-iwa-common" }
-litchi-iwa-core = { path = "../../litchi-iwa-core" }
-litchi-iwa-protos = { path = "../../litchi-iwa-protos" }
-litchi-numbers-wire = { path = "../../litchi-numbers-wire" }
-prost = "0.14.6"
-sha1 = "0.11.0"
+litchi = { path = "..", default-features = false, features = ["office", "markdown", "eval", "conversion"] }
+litchi-convert = { path = "../../litchi-convert", features = ["word", "sheet", "slide", "odt", "ods", "rtf"] }
 
 [profile.release]
 debug = 1
