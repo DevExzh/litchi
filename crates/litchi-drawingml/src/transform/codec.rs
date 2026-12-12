@@ -102,6 +102,19 @@ enum RootPhase {
 /// Returns an error when input violates DrawingML constraints, exceeds a configured
 /// bound, or an underlying XML, MCE, I/O, or formatting operation fails.
 pub fn read(xml: &[u8], limits: &Limits) -> Result<Transform> {
+    read_with(xml, limits, false)
+}
+
+/// Read a transform for property display. Omit malformed optional rotation
+/// and flip attributes while validating the structure and coordinates.
+///
+/// # Errors
+/// Returns an error for malformed XML, invalid dimensions or exceeded limits.
+pub fn read_for_display(xml: &[u8], limits: &Limits) -> Result<Transform> {
+    read_with(xml, limits, true)
+}
+
+fn read_with(xml: &[u8], limits: &Limits, display: bool) -> Result<Transform> {
     let limits = limits.validate()?;
     if xml.len() > limits.max_xml_bytes {
         return Err(limit(
@@ -135,12 +148,12 @@ pub fn read(xml: &[u8], limits: &Limits) -> Result<Transform> {
         match event {
             Event::Start(element) if phase == RootPhase::Prolog => {
                 require_root(&element)?;
-                parse_root_attributes(&element, reader.decoder(), &mut transform)?;
+                parse_root_attributes(&element, reader.decoder(), &mut transform, display)?;
                 phase = RootPhase::Open;
             },
             Event::Empty(element) if phase == RootPhase::Prolog => {
                 require_root(&element)?;
-                parse_root_attributes(&element, reader.decoder(), &mut transform)?;
+                parse_root_attributes(&element, reader.decoder(), &mut transform, display)?;
                 phase = RootPhase::Closed;
             },
             Event::Start(element) if phase == RootPhase::Open => {
@@ -333,16 +346,23 @@ fn parse_root_attributes(
     element: &BytesStart<'_>,
     decoder: quick_xml::encoding::Decoder,
     transform: &mut Transform,
+    display: bool,
 ) -> Result<()> {
+    fn optional<T>(parsed: Result<T>, display: bool) -> Result<Option<T>> {
+        match parsed {
+            Err(Error::Invalid(_)) if display => Ok(None),
+            result => result.map(Some),
+        }
+    }
     validate_attributes(element, &[b"rot", b"flipH", b"flipV"], "transform root")?;
     if let Some(value) = unqualified_attribute_value(element, b"rot", decoder)? {
-        transform.set_rotation(Some(Angle::parse(&value)?));
+        transform.set_rotation(optional(Angle::parse(&value), display)?);
     }
     if let Some(value) = unqualified_attribute_value(element, b"flipH", decoder)? {
-        transform.set_flip_horizontal(Some(parse_bool(&value, "flipH")?));
+        transform.set_flip_horizontal(optional(parse_bool(&value, "flipH"), display)?);
     }
     if let Some(value) = unqualified_attribute_value(element, b"flipV", decoder)? {
-        transform.set_flip_vertical(Some(parse_bool(&value, "flipV")?));
+        transform.set_flip_vertical(optional(parse_bool(&value, "flipV"), display)?);
     }
     Ok(())
 }

@@ -502,6 +502,10 @@ impl<'a> Common<'a> {
     /// its owner XML or `hidden` is not an XML Schema boolean, or for a value that is not UTF-8 or holds a malformed
     /// character reference.
     pub fn non_visual(self) -> Result<NonVisual<'a>> {
+        self.non_visual_fields(true)
+    }
+
+    fn non_visual_fields(self, check_hidden: bool) -> Result<NonVisual<'a>> {
         let Some(span) = self.record.non_visual else {
             return Ok(NonVisual::default());
         };
@@ -510,7 +514,7 @@ impl<'a> Common<'a> {
             .xml
             .get(range)
             .ok_or_else(|| Error::Invalid("shape cNvPr span became invalid".into()))?;
-        read_non_visual(tag)
+        read_non_visual(tag, check_hidden)
     }
 
     /// Alternative text (`cNvPr/@descr`); see [`Self::non_visual`].
@@ -519,7 +523,7 @@ impl<'a> Common<'a> {
     ///
     /// The errors of [`Self::non_visual`].
     pub fn description(self) -> Result<Option<Cow<'a, str>>> {
-        Ok(self.non_visual()?.description)
+        Ok(self.non_visual_fields(false)?.description)
     }
 
     /// Title (`cNvPr/@title`); see [`Self::non_visual`].
@@ -528,7 +532,7 @@ impl<'a> Common<'a> {
     ///
     /// The errors of [`Self::non_visual`].
     pub fn title(self) -> Result<Option<Cow<'a, str>>> {
-        Ok(self.non_visual()?.title)
+        Ok(self.non_visual_fields(false)?.title)
     }
 
     /// The hidden flag (`cNvPr/@hidden`) as written; see
@@ -586,6 +590,19 @@ impl<'a> Common<'a> {
     /// its owner XML, and [`Error::Drawing`] when the transform does not
     /// follow `a:CT_Transform2D`.
     pub fn transform(self) -> Result<Option<Transform>> {
+        self.read_transform(false)
+    }
+
+    /// Local transform for property display, omitting unusable rotation and
+    /// flip values. Use [`Self::transform`] for strict parsing.
+    ///
+    /// # Errors
+    /// Returns an error for malformed XML, invalid dimensions or exceeded limits.
+    pub fn display_transform(self) -> Result<Option<Transform>> {
+        self.read_transform(true)
+    }
+
+    fn read_transform(self, display: bool) -> Result<Option<Transform>> {
         if self.record.transform_invalid {
             return Err(Error::Invalid(
                 "shape transform is ambiguous or has invalid namespaces".into(),
@@ -600,10 +617,12 @@ impl<'a> Common<'a> {
             .get(range)
             .ok_or_else(|| Error::Invalid("shape transform span became invalid".into()))?;
         let transform_limits = transform_limits_for(self.limits);
-        Ok(Some(litchi_drawingml::transform::codec::read(
-            xml,
-            &transform_limits,
-        )?))
+        let read = if display {
+            litchi_drawingml::transform::codec::read_for_display
+        } else {
+            litchi_drawingml::transform::codec::read
+        };
+        Ok(Some(read(xml, &transform_limits)?))
     }
 
     /// Span of the shape's direct `p:txBody` element in processed owner XML.
@@ -630,6 +649,24 @@ impl<'a> Common<'a> {
     /// [`Error::Drawing`] when the shared strict text-body reader rejects a
     /// value or resource bound.
     pub fn text_body(self) -> Result<Option<Body>> {
+        self.read_body(text_reader::read)
+    }
+
+    /// Local character and paragraph formatting for display. Unusable optional
+    /// scalar values are omitted. Editing still requires [`Self::text_body`].
+    ///
+    /// # Errors
+    /// Returns an error for malformed or ambiguous markup or exceeded limits.
+    pub fn display_paragraphs(
+        self,
+    ) -> Result<Option<Vec<litchi_drawingml::text::body::Paragraph>>> {
+        self.read_body(text_reader::paragraphs_for_display)
+    }
+
+    fn read_body<T>(
+        self,
+        read: impl FnOnce(&[u8], NamespaceResolver, text_reader::Limits) -> litchi_drawingml::Result<T>,
+    ) -> Result<Option<T>> {
         if self.record.text_body_invalid {
             return Err(Error::Invalid(
                 "shape contains duplicate direct text bodies".into(),
@@ -645,7 +682,7 @@ impl<'a> Common<'a> {
             .get(range)
             .ok_or_else(|| Error::Invalid("shape text body span became invalid".into()))?;
         let limits = text_body_limits_for(self.limits, self.xml.len());
-        Ok(Some(text_reader::read(xml, scope, limits)?))
+        Ok(Some(read(xml, scope, limits)?))
     }
 
     /// The paragraphs and text runs of [`Self::text_body`]; `None` without a
@@ -767,7 +804,7 @@ fn first_start_tag(xml: &[u8]) -> Result<Option<BytesStart<'_>>> {
 }
 
 /// Decode `descr`, `title` and `hidden` from one `cNvPr` start tag.
-fn read_non_visual(tag: &[u8]) -> Result<NonVisual<'_>> {
+fn read_non_visual(tag: &[u8], check_hidden: bool) -> Result<NonVisual<'_>> {
     let element = first_start_tag(tag)?
         .ok_or_else(|| Error::Invalid("shape cNvPr span holds no start tag".into()))?;
     let mut values = NonVisual::default();
@@ -789,7 +826,7 @@ fn read_non_visual(tag: &[u8]) -> Result<NonVisual<'_>> {
         match attribute.key.local_name().as_ref() {
             b"descr" => values.description = Some(read(b"descr")?),
             b"title" => values.title = Some(read(b"title")?),
-            b"hidden" => {
+            b"hidden" if check_hidden => {
                 values.hidden = Some(
                     litchi_drawingml::lexical::boolean(&read(b"hidden")?)
                         .ok_or_else(|| Error::Invalid("invalid shape hidden flag".into()))?,

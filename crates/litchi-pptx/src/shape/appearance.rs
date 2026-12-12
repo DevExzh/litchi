@@ -191,13 +191,18 @@ impl Appearance {
                     }
                     let mut sides = [91_440, 45_720, 91_440, 45_720].map(Coordinate32::emu);
                     let mut stated = false;
+                    let mut valid = true;
                     for (side, key) in sides.iter_mut().zip([b"lIns", b"tIns", b"rIns", b"bIns"]) {
                         if let Some(v) = attr(&tag, key)? {
-                            *side = v.parse().map_err(malformed)?;
+                            let Ok(inset) = v.parse() else {
+                                valid = false;
+                                continue;
+                            };
+                            *side = inset;
                             stated = true;
                         }
                     }
-                    if stated {
+                    if stated && valid {
                         props.push(Attribute::Insets(sides));
                     }
                     Part::TextFrame

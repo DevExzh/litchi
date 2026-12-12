@@ -168,6 +168,24 @@ impl Default for Limits {
 ///
 /// The errors of [`read`], under `limits`.
 pub fn read(xml: &[u8], scope: NamespaceResolver, limits: Limits) -> Result<Body> {
+    read_with(xml, scope, limits, false)
+}
+
+/// Read paragraph and run formatting for display without inferring values
+/// for malformed optional scalar attributes. The returned paragraphs are
+/// unsuitable for reconstructing or replacing the original XML.
+///
+/// # Errors
+/// Returns an error for structural XML errors or exceeded resource limits.
+pub fn paragraphs_for_display(
+    xml: &[u8],
+    scope: NamespaceResolver,
+    limits: Limits,
+) -> Result<Vec<Paragraph>> {
+    read_with(xml, scope, limits, true).map(|b| b.paragraphs)
+}
+
+fn read_with(xml: &[u8], scope: NamespaceResolver, limits: Limits, display: bool) -> Result<Body> {
     if xml.len() > limits.input_bytes {
         return Err(Error::limit(
             crate::LimitKind::InputBytes,
@@ -180,6 +198,7 @@ pub fn read(xml: &[u8], scope: NamespaceResolver, limits: Limits) -> Result<Body
     *reader.resolver_mut() = scope;
     let origin = ReaderOrigin::of(xml);
     let mut builder = Builder::new(xml, limits)?;
+    builder.display = display;
     let mut depth = 0usize;
     let mut root_closed = false;
     loop {
@@ -406,6 +425,7 @@ enum Frame {
 /// own start and end tags are not forwarded. [`finish`](Self::finish) then
 /// yields the body.
 pub struct Builder<'x> {
+    display: bool,
     document: &'x [u8],
     limits: Limits,
     body: Body,
@@ -436,6 +456,7 @@ impl<'x> Builder<'x> {
             ));
         }
         Ok(Self {
+            display: false,
             document,
             limits,
             body: Body::default(),
@@ -789,6 +810,13 @@ impl<'x> Builder<'x> {
         self.check_depth(self.frames.len())
     }
 
+    fn optional_scalar<T>(&self, result: Result<T>) -> Result<Option<T>> {
+        if self.display && matches!(result, Err(Error::Invalid(_))) {
+            return Ok(None);
+        }
+        self.checked(result)
+    }
+
     fn checked<T>(&self, result: Result<T>) -> Result<Option<T>> {
         result.map(Some).map_err(redact)
     }
@@ -874,7 +902,10 @@ impl<'x> Builder<'x> {
     ) -> Result<Option<Frame>> {
         match local {
             b"bodyPr" => {
-                apply_body_properties(&mut self.body.properties, element, decoder)?;
+                // Frame attributes are projected separately by the host.
+                if !self.display {
+                    apply_body_properties(&mut self.body.properties, element, decoder)?;
+                }
                 Ok(Some(Frame::BodyProperties))
             },
             b"p" => {
@@ -1306,8 +1337,8 @@ impl<'x> Builder<'x> {
                     ))
                 })
             })
-            .and_then(|value| parse(&value));
-        self.checked(value)
+            .map_err(redact)?;
+        self.optional_scalar(parse(&value))
     }
 
     /// Read the attributes of an `a:pPr` into the open paragraph.
@@ -1329,15 +1360,19 @@ impl<'x> Builder<'x> {
             let decoded = decoded.as_ref();
             match local {
                 b"lvl" => {
-                    properties.level =
-                        self.checked(bounded_integer::<u8>(decoded, "paragraph level", 0, 8))?;
+                    properties.level = self.optional_scalar(bounded_integer::<u8>(
+                        decoded,
+                        "paragraph level",
+                        0,
+                        8,
+                    ))?;
                 },
                 b"algn" => {
                     properties.alignment =
-                        self.checked(token::<Alignment>(decoded, "paragraph alignment"))?;
+                        self.optional_scalar(token::<Alignment>(decoded, "paragraph alignment"))?;
                 },
                 b"marL" => {
-                    properties.margin_left = self.checked(bounded_integer::<i32>(
+                    properties.margin_left = self.optional_scalar(bounded_integer::<i32>(
                         decoded,
                         "left margin",
                         0,
@@ -1345,7 +1380,7 @@ impl<'x> Builder<'x> {
                     ))?;
                 },
                 b"marR" => {
-                    properties.margin_right = self.checked(bounded_integer::<i32>(
+                    properties.margin_right = self.optional_scalar(bounded_integer::<i32>(
                         decoded,
                         "right margin",
                         0,
@@ -1353,7 +1388,7 @@ impl<'x> Builder<'x> {
                     ))?;
                 },
                 b"indent" => {
-                    properties.indent = self.checked(bounded_integer::<i32>(
+                    properties.indent = self.optional_scalar(bounded_integer::<i32>(
                         decoded,
                         "indent",
                         -51_206_400,
@@ -1362,27 +1397,30 @@ impl<'x> Builder<'x> {
                 },
                 b"defTabSz" => {
                     properties.default_tab_size =
-                        self.checked(parse_value::<Coordinate32>(decoded, "default tab size"))?;
+                        self.optional_scalar(parse_value::<Coordinate32>(
+                            decoded,
+                            "default tab size",
+                        ))?;
                 },
                 b"rtl" => {
                     properties.right_to_left =
-                        self.checked(parse_dml_bool(decoded, "paragraph rtl"))?;
+                        self.optional_scalar(parse_dml_bool(decoded, "paragraph rtl"))?;
                 },
                 b"eaLnBrk" => {
                     properties.east_asian_line_break =
-                        self.checked(parse_dml_bool(decoded, "eaLnBrk"))?;
+                        self.optional_scalar(parse_dml_bool(decoded, "eaLnBrk"))?;
                 },
                 b"latinLnBrk" => {
                     properties.latin_line_break =
-                        self.checked(parse_dml_bool(decoded, "latinLnBrk"))?;
+                        self.optional_scalar(parse_dml_bool(decoded, "latinLnBrk"))?;
                 },
                 b"hangingPunct" => {
                     properties.hanging_punctuation =
-                        self.checked(parse_dml_bool(decoded, "hangingPunct"))?;
+                        self.optional_scalar(parse_dml_bool(decoded, "hangingPunct"))?;
                 },
                 b"fontAlgn" => {
                     properties.font_alignment =
-                        self.checked(token::<FontAlignment>(decoded, "font alignment"))?;
+                        self.optional_scalar(token::<FontAlignment>(decoded, "font alignment"))?;
                 },
                 _ => {},
             }
@@ -1415,36 +1453,38 @@ impl<'x> Builder<'x> {
             let decoded = decoded.as_ref();
             match local {
                 b"b" => {
-                    properties.bold = self.checked(parse_dml_bool(decoded, "run bold"))?;
+                    properties.bold = self.optional_scalar(parse_dml_bool(decoded, "run bold"))?;
                 },
                 b"i" => {
-                    properties.italic = self.checked(parse_dml_bool(decoded, "run italic"))?;
+                    properties.italic =
+                        self.optional_scalar(parse_dml_bool(decoded, "run italic"))?;
                 },
                 b"u" => {
-                    properties.underline = self.checked(parse_underline(decoded))?;
+                    properties.underline = self.optional_scalar(parse_underline(decoded))?;
                 },
                 b"sz" => {
                     properties.size =
-                        self.checked(parse_value::<TextSize>(decoded, "text size"))?;
+                        self.optional_scalar(parse_value::<TextSize>(decoded, "text size"))?;
                 },
                 b"strike" => {
-                    properties.strike = self.checked(token::<Strike>(decoded, "strike"))?;
+                    properties.strike = self.optional_scalar(token::<Strike>(decoded, "strike"))?;
                 },
                 b"baseline" => {
-                    properties.baseline = self.checked(crate::lexical::percentage(decoded))?;
+                    properties.baseline =
+                        self.optional_scalar(crate::lexical::percentage(decoded))?;
                 },
                 b"spc" => {
-                    properties.spacing =
-                        self.checked(parse_value::<TextPoint>(decoded, "character spacing"))?;
+                    properties.spacing = self
+                        .optional_scalar(parse_value::<TextPoint>(decoded, "character spacing"))?;
                 },
                 b"kern" => {
-                    properties.kerning = self.checked(
+                    properties.kerning = self.optional_scalar(
                         parse_value::<TextPoint>(decoded, "kerning")
                             .and_then(|kerning| non_negative(kerning, decoded, "kerning")),
                     )?;
                 },
                 b"cap" => {
-                    properties.caps = self.checked(token::<Caps>(decoded, "caps"))?;
+                    properties.caps = self.optional_scalar(token::<Caps>(decoded, "caps"))?;
                 },
                 b"lang" => properties.language = Some(decoded.to_owned()),
                 b"altLang" => properties.alternate_language = Some(decoded.to_owned()),

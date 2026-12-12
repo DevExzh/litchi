@@ -183,8 +183,9 @@ pub(crate) fn table_cells(handle: &ShapeHandle) -> Result<Vec<String>> {
 // ---------------------------------------------------------------------------
 
 /// A shape reports only values shared by every target of the corresponding edit.
-pub(crate) struct Facts<'a> {
-    body: &'a Body,
+pub(crate) enum Facts<'a> {
+    Borrowed(&'a Body),
+    Projected(Vec<Paragraph>),
 }
 
 /// A broadcast edits every run, break and field. A paragraph without any
@@ -216,14 +217,17 @@ pub(super) fn uniform_character<'a>(
 }
 
 impl<'a> Facts<'a> {
-    pub(crate) fn of(body: &'a Body) -> Self {
-        Self { body }
-    }
-
     pub(crate) fn value(&self, key: ShapeKey) -> Option<Value<'a>> {
-        let paragraphs = &self.body.paragraphs;
+        match self {
+            Self::Borrowed(body) => Self::from_paragraphs(&body.paragraphs, key),
+            Self::Projected(paragraphs) => {
+                Self::from_paragraphs(paragraphs, key).map(Value::into_owned)
+            },
+        }
+    }
+    fn from_paragraphs(paragraphs: &[Paragraph], key: ShapeKey) -> Option<Value<'_>> {
         let character = |key| uniform_character(paragraphs, key);
-        let paragraph = |key| uniform_paragraph_value(self.body, key);
+        let paragraph = |key| uniform_paragraph(paragraphs, key);
         match key {
             ShapeKey::List => paragraph(ParagraphKey::List),
             ShapeKey::Align => paragraph(ParagraphKey::Align),
@@ -335,7 +339,11 @@ pub(super) fn paragraph_properties_value(
 
 /// OfficeCLI reads exact spacing (`a:spcPts`) only.
 pub(super) fn uniform_paragraph_value(body: &Body, key: ParagraphKey) -> Option<Value<'static>> {
-    let mut paragraphs = body.paragraphs.iter();
+    uniform_paragraph(&body.paragraphs, key)
+}
+
+fn uniform_paragraph(paragraphs: &[Paragraph], key: ParagraphKey) -> Option<Value<'static>> {
+    let mut paragraphs = paragraphs.iter();
     let reported = paragraph_properties_value(&paragraphs.next()?.properties, key)?;
     paragraphs
         .all(|p| paragraph_properties_value(&p.properties, key).as_ref() == Some(&reported))

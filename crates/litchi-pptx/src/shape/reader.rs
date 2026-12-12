@@ -2167,7 +2167,20 @@ fn coordinate_pair(
         let value =
             litchi_drawingml::lexical::decode(element.local_name().as_ref(), &attribute, decoder)
                 .map_err(|e| Error::Xml(e.to_string()))?;
-        *slot = Some(crate::shape::transform_coordinate(key, &value).ok());
+        // Index lexical EMUs without enforcing the editing domain. A value
+        // outside the transform range must not disable unrelated slide edits.
+        // Only offsets admit a physical measure.
+        *slot = Some(
+            litchi_drawingml::lexical::integer::<i64>(&value)
+                .ok()
+                .or_else(|| {
+                    if matches!(key, b"x" | b"y") {
+                        litchi_drawingml::coordinate::Coordinate::parse_emu(&value).ok()
+                    } else {
+                        None
+                    }
+                }),
+        );
     }
     Ok(x.flatten().zip(y.flatten()))
 }

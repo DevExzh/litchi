@@ -1912,7 +1912,7 @@ impl<'a> TreeProps<'a> {
     fn read_for(tree: &'a TreeItem, needs: Needs) -> Result<Self> {
         let shape = tree.handle.view();
         let transform = if needs.transform {
-            shape.transform().map_err(Error::from)?
+            shape.common().display_transform().map_err(Error::from)?
         } else {
             None
         };
@@ -1922,7 +1922,14 @@ impl<'a> TreeProps<'a> {
             None
         };
         let text = if needs.text {
-            tree.body()?.map(|body| text::Facts::of(body.as_ref()))
+            match tree.body() {
+                Ok(body) => body.map(|body| text::Facts::Borrowed(body.as_ref())),
+                Err(e) if e.code() == crate::Code::InvalidValue => shape
+                    .common()
+                    .display_paragraphs()?
+                    .map(text::Facts::Projected),
+                Err(e) => return Err(e),
+            }
         } else {
             None
         };

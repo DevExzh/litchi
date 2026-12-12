@@ -168,7 +168,8 @@ pub fn percentage_in(value: &str, min: i32, max: i32) -> Result<i32> {
         let n = integer::<i32>(value)?;
         return (min..=max).contains(&n).then_some(n).ok_or_else(invalid);
     };
-    let (negative, whole, fraction) = decimal_parts(decimal).ok_or_else(invalid)?;
+    // Office also writes whitespace between the amount and the percent sign.
+    let (negative, whole, fraction) = decimal_parts(scalar(decimal)).ok_or_else(invalid)?;
     let mut magnitude = if whole.is_empty() {
         0
     } else {
@@ -198,6 +199,7 @@ pub fn percent_value(value: &str) -> Option<f64> {
     let v = scalar(value);
     let n = match v.strip_suffix('%') {
         Some(decimal) => {
+            let decimal = scalar(decimal);
             decimal_parts(decimal)?;
             decimal.parse::<f64>().ok()?
         },
@@ -223,7 +225,7 @@ pub fn gradient_position(value: &str) -> Result<Option<f64>> {
     let value = scalar(value);
     let outside = || Error::Invalid("gradient stop outside the gradient domain".into());
     if let Some(decimal) = value.strip_suffix('%') {
-        if decimal_parts(decimal).is_none() {
+        if decimal_parts(scalar(decimal)).is_none() {
             return Ok(None);
         }
         return percent_value_in(value, 0, 100_000)
@@ -386,7 +388,7 @@ mod tests {
 
     #[test]
     fn percentage_precision_does_not_bypass_owner_bounds() {
-        for value in [" +080.000000% ", "00080000", "80%"] {
+        for value in [" +080.000000% ", "00080000", "80%", "80 %"] {
             assert_eq!(percentage_in(value, 0, 100_000).unwrap(), 80_000);
         }
         assert_eq!(percentage("-0.0005%").unwrap(), -1);

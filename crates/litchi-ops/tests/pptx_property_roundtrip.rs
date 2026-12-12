@@ -1331,3 +1331,61 @@ fn unusable_optional_line_and_picture_values_are_omitted_individually() {
         assert_reapply(&bytes, PICTURE, "contrast");
     }
 }
+
+#[test]
+fn shape_display_is_independent_of_unrelated_bad_optional_scalars() {
+    for (old, new) in [
+        (
+            "<p:spPr><a:xfrm>",
+            r#"<p:spPr><a:xfrm rot="bad" flipH="1">"#,
+        ),
+        (r#"id="4" name"#, r#"hidden="bad" id="4" name"#),
+        (r#"wrap="square""#, r#"wrap="square" lIns="invalid""#),
+        (r#"lang="en-US""#, r#"lang="en-US" b="bad""#),
+        ("<a:p><a:r>", r#"<a:p><a:pPr lvl="bad"/><a:r>"#),
+    ] {
+        let bytes = edit_part(&fixture(SHAPES), SLIDE, |s| replace(s, old, new));
+        for file in owners(&bytes) {
+            assert_eq!(
+                value(&file, SHAPE, "name").as_deref(),
+                Some("TextBox 3"),
+                "{new}"
+            );
+            assert_eq!(
+                value(&file, SHAPE, "lang").as_deref(),
+                Some("en-US"),
+                "{new}"
+            );
+            if new.contains("rot=") {
+                assert_eq!(value(&file, SHAPE, "rotation"), None);
+                assert_eq!(value(&file, SHAPE, "flipH").as_deref(), Some("true"));
+            }
+        }
+    }
+}
+
+#[test]
+fn legacy_percent_whitespace_and_large_coordinates_keep_unrelated_edits_available() {
+    let source = fixture(SHAPES);
+    let bytes = edit_part(&source, SLIDE, |s| {
+        replace(s, r#"lang="en-US""#, r#"lang="en-US" baseline="80 %""#)
+    });
+    assert_reapply(&bytes, "/slide[1]/shape[1]/paragraph[1]/run[1]", "baseline");
+    for old in [r#"x="914400""#, r#"cx="2286000""#] {
+        let bytes = edit_part(&source, SLIDE, |s| {
+            replace(
+                s,
+                old,
+                &format!(r#"{}="27273042316901""#, old.split_once('=').unwrap().0),
+            )
+        });
+        for file in owners(&bytes) {
+            let error = file
+                .get(SHAPE)
+                .and_then(|node| Ok(node.view().format()?.count()))
+                .unwrap_err();
+            assert_eq!(error.code(), Code::InvalidValue);
+            file.set(SHAPE, props! {Key::wire("bold")=>"true"}).unwrap();
+        }
+    }
+}
