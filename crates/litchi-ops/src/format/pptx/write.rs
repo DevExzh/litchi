@@ -351,9 +351,6 @@ impl Pptx {
         if let Some(commit) = self.keep_reported(&target, &props, limits)? {
             return Ok(commit);
         }
-        if let Some(commit) = self.keep_reported_paints(&target, &props, limits)? {
-            return Ok(commit);
-        }
         if let Some(commit) = self.try_set_root_theme(&target, &props, limits)? {
             return Ok(commit);
         }

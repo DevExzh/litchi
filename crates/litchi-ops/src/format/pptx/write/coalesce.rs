@@ -583,14 +583,11 @@ fn shape_plan(
     limits: &SemanticLimits,
     scene_cache: &mut Option<(usize, CachedScene)>,
 ) -> Result<Option<Plan>> {
-    if super::paint::has_rich_color(props) {
-        return Ok(None);
-    }
     let Some(path) = target.path() else {
         return Ok(None);
     };
     let direct = direct_path(path.path());
-    if super::reapply::candidate(props) {
+    if super::reapply::candidate(target, props) {
         // Reuse the same direct-shape cache that native admission uses.
         // A possible no-op must be resolved against the published owner
         // after any pending edits to this target have been flushed.
@@ -625,6 +622,9 @@ fn shape_plan(
         if reported {
             return Ok(None);
         }
+    }
+    if super::paint::has_rich_color(props) {
+        return Ok(None);
     }
     let Some((slide, kind, ordinal, text)) = direct else {
         return story_plan(file, path, props, limits, scene_cache);

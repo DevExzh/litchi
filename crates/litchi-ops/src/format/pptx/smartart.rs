@@ -692,18 +692,7 @@ impl Pptx {
                     entry.prepare(Operation::Set, scalar, |setter, scalar| {
                         charge(&scalar)?;
                         match setter {
-                            SmartArtSetter::Layout => {
-                                let requested = text(scalar);
-                                if tree
-                                    .diagram(self)?
-                                    .as_deref()
-                                    .and_then(layout_name)
-                                    .as_deref()
-                                    != Some(requested.as_str())
-                                {
-                                    layout = Some(parse_layout(&requested)?);
-                                }
-                            },
+                            SmartArtSetter::Layout => layout = Some(parse_layout(&text(scalar))?),
                             SmartArtSetter::Text => outline = Some(text(scalar)),
                             _ => unreachable!("SmartArt set admission"),
                         }

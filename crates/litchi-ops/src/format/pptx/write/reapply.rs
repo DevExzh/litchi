@@ -3,12 +3,22 @@
 use super::super::Node;
 use super::*;
 
-pub(super) fn candidate(props: &Props<'_>) -> bool {
-    // "text" on the shape, paragraph, cell and run write tables is a
-    // structural replacement. It has no readable format slot.
-    props
-        .iter()
-        .any(|(key, value)| !value.is_null() && !key.as_str().eq_ignore_ascii_case("text"))
+pub(super) fn candidate(target: &TargetArg<'_>, props: &Props<'_>) -> bool {
+    // A write-only body replacement has no corresponding format entry.
+    // Leave large text-only runs on their cached path. Comments and notes
+    // do expose a settable text property, so include them in the comparison.
+    props.iter().any(|(key, value)| {
+        !value.is_null()
+            && (!key.as_str().eq_ignore_ascii_case("text")
+                || !target
+                    .path()
+                    .and_then(|path| path.path().steps().last())
+                    .is_some_and(|step| {
+                        ["shape", "placeholder", "paragraph", "run", "tc"]
+                            .iter()
+                            .any(|n| step.name().eq_ignore_ascii_case(n))
+                    }))
+    })
 }
 
 fn matches_report(node: &Node<'_>, name: &str, wanted: &crate::PropValue<'_>) -> bool {
@@ -37,6 +47,7 @@ fn matches_report(node: &Node<'_>, name: &str, wanted: &crate::PropValue<'_>) ->
     let requested = wanted.to_string();
     current.as_scalar().display(Some(spec.ty)).to_string() == requested
         || current.to_string() == requested
+        || super::paint::equivalent(spec.name, wanted, &current)
 }
 
 pub(super) fn any_reported(node: &Node<'_>, props: &Props<'_>) -> bool {
@@ -52,7 +63,7 @@ impl Pptx {
         props: &Props<'_>,
         limits: &SemanticLimits,
     ) -> Result<Option<Commit>> {
-        if !candidate(props) {
+        if !candidate(target, props) {
             return Ok(None);
         }
         let mut unchanged = vec![true; props.len()];
@@ -60,7 +71,9 @@ impl Pptx {
         let mut visit = |node: Node<'_>| -> Result<bool> {
             count += 1;
             for (same, (key, requested)) in unchanged.iter_mut().zip(props.iter()) {
-                *same &= matches_report(&node, key.as_str(), requested);
+                if *same {
+                    *same = matches_report(&node, key.as_str(), requested);
+                }
             }
             Ok(unchanged.iter().any(|v| *v))
         };
