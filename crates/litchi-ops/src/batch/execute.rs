@@ -211,7 +211,7 @@ impl File {
         let unsupported = options.unsupported;
         self.edit_with_options(options.edit, |edit| {
             let item = item.into();
-            apply_item(edit, Verb::of(&item), &item, unsupported, 0)
+            apply_item(edit, Verb::for_file(self, &item), &item, unsupported, 0)
                 .map_err(|error| error.with_item(0))
         })
     }
@@ -362,7 +362,7 @@ impl File {
                     Error::from(TransactionError::Allocation { source }).with_item(index)
                 })?;
                 let item = item.into();
-                let verb = Verb::of(&item);
+                let verb = Verb::for_file(self, &item);
                 if coalesce && verb == Verb::Add && edit.supports_coalesced_add() {
                     let command = match admit(verb, &item) {
                         Ok(command) => command,
@@ -535,6 +535,15 @@ enum Verb {
 }
 
 impl Verb {
+    fn for_file(file: &File, item: &BatchItem<'_>) -> Self {
+        match Self::of(item) {
+            Self::Import if file.format() != Some(litchi_core::FileFormat::Numbers) => {
+                Self::ReadOnly
+            },
+            verb => verb,
+        }
+    }
+
     fn of(item: &BatchItem<'_>) -> Self {
         match item.command.command() {
             Some(BatchCommand::Set) => Self::Set,
@@ -876,7 +885,9 @@ fn admit<'a>(verb: Verb, item: &'a BatchItem<'_>) -> Result<BatchOp<'a>> {
             })
         },
         #[cfg(not(feature = "numbers"))]
-        Verb::Import => Err(pending("inline CSV import requires the numbers feature")),
+        Verb::Import => Err(pending(
+            "this command is not integrated into the batch result channel",
+        )),
         Verb::ReadOnly => Err(pending(
             "this command is not integrated into the batch result channel",
         )),
