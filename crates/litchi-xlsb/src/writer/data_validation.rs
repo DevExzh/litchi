@@ -42,7 +42,7 @@ use crate::package::error::{Error, Result};
 use crate::package::formula::ParsedFormula;
 use crate::raw::Encoder;
 use crate::raw::kind;
-use crate::writer::bin_range::{parse_range_list, write_bin_range_list};
+use crate::writer::bin_range::{CellRange, parse_range_list, write_bin_range_list};
 use std::io::Write;
 
 /// Write classic and Office 2013 validation collections as required.
@@ -76,16 +76,11 @@ pub fn write_data_validations<W: Write>(
     write_extension14_collection(writer, &extension14, extension14_settings, limits)
 }
 
-fn write_classic_collection<W: Write>(
+fn begin_classic<W: Write>(
     writer: &mut Encoder<W>,
-    validations: &[&Validation],
+    count: usize,
     settings: Settings,
-    limits: crate::raw::Limits,
 ) -> Result<()> {
-    if validations.is_empty() {
-        return Ok(());
-    }
-
     // BrtBeginDVals payload: DVals structure (18 bytes) per [MS-XLSB] 2.5.36.
     //
     // Layout:
@@ -99,9 +94,51 @@ fn write_classic_collection<W: Write>(
     dvals_buf.extend_from_slice(&u32::from(settings.prompt_x).to_le_bytes());
     dvals_buf.extend_from_slice(&u32::from(settings.prompt_y).to_le_bytes());
     dvals_buf.extend_from_slice(&0u32.to_le_bytes()); // unused3
-    dvals_buf.extend_from_slice(&(validations.len() as u32).to_le_bytes()); // idvMac
+    dvals_buf.extend_from_slice(&(count as u32).to_le_bytes()); // idvMac
     writer.write_record(kind::BEGIN_D_VALS, &dvals_buf)?;
 
+    Ok(())
+}
+
+/// Preflight for conversion: classic rules already have their formula
+/// operands. The returned payload can be published repeatedly without
+/// reinterpreting the A1 range or re-encoding the strings.
+pub(crate) fn prepare_classic(rule: &Validation) -> Result<Vec<u8>> {
+    if rule.record_kind != RecordKind::Classic
+        || rule.list_formula.is_some()
+        || (rule.formula1.is_some() && rule.formula1_binary.is_none() && !rule.string_list)
+        || (rule.formula2.is_some() && rule.formula2_binary.is_none())
+    {
+        return Err(invalid("a compiled classic rule is required"));
+    }
+    let ranges = validate_rule(rule)?;
+    serialize_classic(rule, crate::raw::Limits::DEFAULT, &ranges)
+}
+
+pub(crate) fn write_prepared<W: Write>(
+    writer: &mut Encoder<W>,
+    payloads: &[Vec<u8>],
+    settings: Settings,
+) -> Result<()> {
+    begin_classic(writer, payloads.len(), settings)?;
+    for payload in payloads {
+        writer.write_record(kind::D_VAL, payload)?;
+    }
+    writer.write_record(kind::END_D_VALS, &[])?;
+    Ok(())
+}
+
+fn write_classic_collection<W: Write>(
+    writer: &mut Encoder<W>,
+    validations: &[&Validation],
+    settings: Settings,
+    limits: crate::raw::Limits,
+) -> Result<()> {
+    if validations.is_empty() {
+        return Ok(());
+    }
+
+    begin_classic(writer, validations.len(), settings)?;
     for &dv in validations {
         if let Some(list_formula) = &dv.list_formula {
             write_list_override(writer, list_formula, limits)?;
@@ -175,6 +212,27 @@ fn write_list_override<W: Write>(
 
 /// Serialize a single [`Validation`] into the `BrtDVal` binary payload.
 impl Validation {
+    /// Compile a literal list without interpreting numeric-looking entries
+    /// as numbers. The result can be reused for independent validation rules.
+    pub fn inline_choices(value: &str) -> Result<ParsedFormula> {
+        let units = value.encode_utf16().count();
+        if units > 255 {
+            return Err(Error::InvalidFormula(
+                "inline validation list exceeds 255 UTF-16 units",
+            ));
+        }
+        let mut rgce = Vec::with_capacity(3 + 2 * units);
+        rgce.push(0x17);
+        rgce.extend_from_slice(&(units as u16).to_le_bytes());
+        for unit in value.encode_utf16() {
+            rgce.extend_from_slice(&unit.to_le_bytes());
+        }
+        Ok(ParsedFormula {
+            rgce,
+            rgcb: Vec::new(),
+        })
+    }
+
     /// Check the complete binary encoding before staging a validation.
     pub fn validate_for_write(&self, limits: crate::raw::Limits) -> Result<()> {
         let mut writer = Encoder::new(std::io::sink(), limits);
@@ -188,46 +246,27 @@ impl Validation {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static SERIALIZED_RULES:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};
+}
+
 fn serialize_data_validation(dv: &Validation, limits: crate::raw::Limits) -> Result<Vec<u8>> {
-    let mut buf = Vec::with_capacity(128);
-
-    // --- flags (u32) ---
-    let mut flags: u32 = 0;
-    // bits 0-3: validation type
-    flags |= u32::from(dv.validation_type) & 0x0F;
-    // bits 4-6: error style
-    flags |= (u32::from(dv.error_style) & 0x07) << 4;
-    // bit 7: string list flag (set for list type with comma-separated values)
-    if dv.string_list {
-        flags |= 0x0080;
-    }
-    // bit 8: allow blank
-    if dv.allow_blank {
-        flags |= 0x0100;
-    }
-    // bit 9: suppress dropdown (inverted semantics from show_dropdown)
-    if !dv.show_dropdown {
-        flags |= 0x0200;
-    }
-    // bits 10-17: IME mode
-    flags |= u32::from(dv.ime_mode) << 10;
-    // bit 18: show input message
-    if dv.show_input_message {
-        flags |= 0x0004_0000;
-    }
-    // bit 19: show error message
-    if dv.show_error_message {
-        flags |= 0x0008_0000;
-    }
-    // bits 20-23: operator
-    flags |= (u32::from(dv.operator) & 0x0F) << 20;
-
-    buf.extend_from_slice(&flags.to_le_bytes());
-
-    // --- BinRangeList ---
     let ranges = parse_range_list(&dv.cell_ranges)?;
-    write_bin_range_list(&ranges, &mut buf)?;
+    serialize_classic(dv, limits, &ranges)
+}
 
+fn serialize_classic(
+    dv: &Validation,
+    limits: crate::raw::Limits,
+    ranges: &[CellRange],
+) -> Result<Vec<u8>> {
+    #[cfg(test)]
+    SERIALIZED_RULES.set(SERIALIZED_RULES.get() + 1);
+    let extra = dv.formula1_binary.as_ref().map_or(0, |f| f.rgce.len());
+    let mut buf = Vec::with_capacity(160 + extra);
+    buf.extend_from_slice(&common_flags(dv).to_le_bytes());
+    write_bin_range_list(ranges, &mut buf)?;
     // --- XLWideStrings: errorTitle, errorMessage, inputTitle, inputMessage ---
     write_xl_nullable_wide_string(&mut buf, dv.error_title.as_deref(), limits)?;
     write_xl_nullable_wide_string(&mut buf, dv.error_text.as_deref(), limits)?;
@@ -434,7 +473,7 @@ fn common_flags(dv: &Validation) -> u32 {
     flags | (u32::from(dv.operator) << 20)
 }
 
-fn compile_string_list(text: &str) -> Result<ParsedFormula> {
+fn inline_value(text: &str) -> Result<&str> {
     let value = text
         .strip_prefix('"')
         .and_then(|text| text.strip_suffix('"'))
@@ -445,6 +484,11 @@ fn compile_string_list(text: &str) -> Result<ParsedFormula> {
             "inline validation string list has UTF-16 units; maximum is 255 (use list_formula for BrtDValList)",
         ));
     }
+    Ok(value)
+}
+
+fn compile_string_list(text: &str) -> Result<ParsedFormula> {
+    inline_value(text)?;
     let mut rgce = Vec::new();
     build_ptg_for_value(text, &mut rgce);
     Ok(ParsedFormula {
@@ -453,7 +497,7 @@ fn compile_string_list(text: &str) -> Result<ParsedFormula> {
     })
 }
 
-fn validate_rule(dv: &Validation) -> Result<()> {
+fn validate_rule(dv: &Validation) -> Result<Vec<CellRange>> {
     if dv.validation_type > 7 {
         return Err(invalid("validation type exceeds 7"));
     }
@@ -479,7 +523,7 @@ fn validate_rule(dv: &Validation) -> Result<()> {
         && dv.list_formula.is_none()
         && let Some(formula) = dv.formula1.as_deref()
     {
-        let _ = compile_string_list(formula)?;
+        inline_value(formula)?;
     }
     for (_name, value, maximum) in [
         ("error title", dv.error_title.as_deref(), 32),
@@ -548,7 +592,7 @@ fn validate_rule(dv: &Validation) -> Result<()> {
     }) {
         return Err(invalid("invalid validation target range"));
     }
-    Ok(())
+    Ok(ranges)
 }
 
 fn invalid(_value: &'static str) -> Error {

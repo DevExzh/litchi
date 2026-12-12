@@ -11,7 +11,7 @@ use litchi_xlsb::package::formula::text::BuilderContext;
 use litchi_xlsb::{
     conditional_formatting as cf, data_validation as dv, formula::ParsedFormula, raw::Limits,
 };
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 fn ranges<'a>(refs: impl Iterator<Item = &'a str>) -> Option<Vec<Range>> {
     let out = refs.map(Range::parse).collect::<Option<Vec<_>>>()?;
@@ -178,8 +178,9 @@ pub(super) fn read(
     Ok(())
 }
 
-fn validation_binary(
-    v: &Validation,
+fn validation_binary<'a>(
+    v: &'a Validation,
+    choices: &mut HashMap<&'a str, ParsedFormula>,
     compile: impl Fn(&Expr, Range) -> Option<ParsedFormula>,
 ) -> Option<dv::Validation> {
     let first = *v.ranges.first()?;
@@ -208,9 +209,13 @@ fn validation_binary(
                 return None;
             }
             out.string_list = true;
-            // Readers that ignore BrtDValList evaluate the classic operand.
-            // Quote it so even a single numeric-looking item stays a string.
-            out.formula1 = Some(text::print(f));
+            let binary = match choices.entry(list.as_str()) {
+                std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    entry.insert(dv::Validation::inline_choices(list).ok()?)
+                },
+            };
+            out.formula1_binary = Some(binary.clone());
         } else {
             out.formula1_binary = Some(compile(f, first)?);
         }
@@ -218,7 +223,6 @@ fn validation_binary(
     if let Some(f) = &v.formula2 {
         out.formula2_binary = Some(compile(f, first)?);
     }
-    out.validate_for_write(Limits::DEFAULT).ok()?;
     Some(out)
 }
 
@@ -240,14 +244,12 @@ pub(super) fn write(
         .filter(|(_, refs)| !refs.iter().any(|i| unavailable.contains(i)))
         .map(|(p, _)| p)
     };
-    let mut count = 0;
+    let mut choices = HashMap::new();
     for (index, v) in source.validations.iter().enumerate() {
-        if count < 65534
-            && let Some(out) = validation_binary(v, compile)
+        if let Some(out) = validation_binary(v, &mut choices, compile)
+            && target.try_add_compiled_validation(out).is_ok()
         {
             report_validation_origin(v, sheet, index, rec)?;
-            target.add_data_validation(out);
-            count += 1;
             rec.converted(Category::DataValidation, 1);
         } else {
             rec.dropped(
