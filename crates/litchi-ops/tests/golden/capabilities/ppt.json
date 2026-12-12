@@ -1231,6 +1231,18 @@
           "set": true,
           "type": "string"
         },
+        "brightness": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "int"
+        },
+        "contrast": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "int"
+        },
         "crop": {
           "add": false,
           "get": true,

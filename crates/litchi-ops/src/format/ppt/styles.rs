@@ -50,6 +50,8 @@ enum Unit {
     Token(&'static Tokens),
     Fixed(f64),
     Length,
+    Brightness,
+    Contrast,
     Wrap,
 }
 use Unit::{Fixed, Token};
@@ -75,6 +77,8 @@ const PROPERTIES: &[(&str, Id, Unit)] = &[
     ("cropTop", Id::BlipCropFromTop, Fixed(100.0)),
     ("cropRight", Id::BlipCropFromRight, Fixed(100.0)),
     ("cropBottom", Id::BlipCropFromBottom, Fixed(100.0)),
+    ("brightness", Id::PictureBrightness, Unit::Brightness),
+    ("contrast", Id::PictureContrast, Unit::Contrast),
     ("lineWidth", Id::LineWidth, Unit::Length),
 ];
 const INSETS: [Id; 4] = [Id::TextLeft, Id::TextTop, Id::TextRight, Id::TextBottom];
@@ -183,6 +187,18 @@ pub(super) fn admit(changes: &mut Vec<Change>, key: &str, value: Option<Scalar<'
                     i32::try_from(l.emu()).map_err(|_| invalid())?
                 },
                 (Fixed(scale), crate::value::Scalar::Number(n)) => fixed(n, *scale)?,
+                (Unit::Brightness, crate::value::Scalar::Int(n)) if (-100..=100).contains(&n) => {
+                    ((n as f64 * 32768.0 / 100.0).round() as i32).min(32767)
+                },
+                // OfficeArt contrast is a gain. Above neutral the UI
+                // percentage is reciprocal, with the endpoint saturated.
+                (Unit::Contrast, crate::value::Scalar::Int(n)) if (-100..=100).contains(&n) => {
+                    match n {
+                        100 => i32::MAX,
+                        1..=99 => (6553600.0 / (100 - n) as f64).round() as i32,
+                        _ => fixed((100 + n) as f64, 100.0)?,
+                    }
+                },
                 (Unit::Wrap, crate::value::Scalar::Bool(on)) => {
                     if on {
                         0
@@ -231,6 +247,19 @@ pub(super) fn read(
                 ))))
             },
             Fixed(scale) => Value::number(f64::from(n) * scale / 65536.0),
+            Unit::Brightness if (-32768..=32767).contains(&n) => {
+                Some(Value::Int((f64::from(n) * 100.0 / 32768.0).round() as i64))
+            },
+            Unit::Contrast if n >= 0 => {
+                let gain = f64::from(n) / 65536.0;
+                let percentage = if gain > 1.0 {
+                    1.0 - 1.0 / gain
+                } else {
+                    gain - 1.0
+                };
+                Some(Value::Int((percentage * 100.0).round() as i64))
+            },
+            Unit::Brightness | Unit::Contrast => None,
             Unit::Wrap => Some(Value::Bool(n != 2)),
         };
         if let Some(v) = v {

@@ -1331,6 +1331,26 @@
           "set": true,
           "get": true
         },
+        "brightness": {
+          "type": "int",
+          "constraint": {
+            "min": -100,
+            "max": 100
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "contrast": {
+          "type": "int",
+          "constraint": {
+            "min": -100,
+            "max": 100
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "link": {
           "type": "string",
           "clearable": true,

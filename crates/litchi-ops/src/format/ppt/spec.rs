@@ -475,6 +475,8 @@ const PICTURE_PROPS: &[PropSpec] = &[
     PropSpec::new("cropTop", ValueType::Number),
     PropSpec::new("cropRight", ValueType::Number),
     PropSpec::new("cropBottom", ValueType::Number),
+    PropSpec::new("brightness", ValueType::Int),
+    PropSpec::new("contrast", ValueType::Int),
     HYPERLINK_PROPS[0],
     HYPERLINK_PROPS[1],
 ];
@@ -1403,6 +1405,8 @@ const fn drawing_key(name: &str) -> bool {
         "cropRight",
         "cropTop",
         "cropBottom",
+        "brightness",
+        "contrast",
         "keepAspect",
         "margin",
         "lineCap",
@@ -1435,6 +1439,11 @@ const fn drawing_constraint(name: &str) -> crate::registry::Constraint {
         Constraint::Number {
             min: -360.0,
             max: 360.0,
+        }
+    } else if same_name(name, "brightness") || same_name(name, "contrast") {
+        Constraint::Int {
+            min: -100,
+            max: 100,
         }
     } else if same_name(name, "lineOpacity") {
         Constraint::Number {

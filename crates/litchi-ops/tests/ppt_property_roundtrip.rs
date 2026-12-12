@@ -279,6 +279,44 @@ fn defaults_and_scheme_colors_stay_implicit() {
     );
 }
 #[test]
+fn picture_adjustments_preserve_the_other_axis_and_the_image() {
+    let path = "/slide[1]/picture[1]";
+    let original = open(PNG);
+    let before = original.to_bytes().unwrap();
+    for key in ["brightness", "contrast"] {
+        same(&original, path, &[&format!("{key}=0")]);
+        for percent in [-100, -50, 25, 50, 100] {
+            let value = format!("{key}={percent}");
+            let file = set(&original, path, &[&value]);
+            assert_eq!(props(&file, path)[key], percent.to_string());
+            same(&file, path, &[&value]);
+        }
+        let fields = ["alt=Bad", &format!("{key}=101")];
+        assert_eq!(
+            original
+                .set(path, wire_entries(&fields[..]))
+                .unwrap_err()
+                .code(),
+            Code::InvalidValue
+        );
+    }
+    let file = set(&original, path, &["brightness=25", "contrast=-50"]);
+    let changed = set(&file, path, &["contrast=50"]);
+    assert_eq!(props(&changed, path)["brightness"], "25");
+    assert_eq!(props(&changed, path)["contrast"], "50");
+    assert_eq!(original.to_bytes().unwrap(), before);
+    let pictures = |f: &File| {
+        let bytes = f.to_bytes().unwrap();
+        let pkg = litchi_ppt::Package::from_bytes(&bytes).unwrap();
+        pkg.presentation().unwrap().images().unwrap()[0]
+            .data()
+            .unwrap()
+            .to_vec()
+    };
+    assert_eq!(pictures(&file), pictures(&original));
+}
+
+#[test]
 fn importer_incompatible_labels_are_read_only() {
     for (name, path, key) in [
         (ELEMENTS, "/slide[1]/table[1]", "name"),
