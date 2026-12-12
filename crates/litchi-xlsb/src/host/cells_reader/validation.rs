@@ -32,19 +32,6 @@ impl<'a, RS> CellsReader<'a, RS>
 where
     RS: Read + Seek,
 {
-    pub(super) fn parse_dimensions(buf: &[u8]) -> Dimensions {
-        Dimensions {
-            start: (
-                binary::read_u32_le_at(buf, 0).unwrap_or(0),
-                binary::read_u32_le_at(buf, 8).unwrap_or(0),
-            ),
-            end: (
-                binary::read_u32_le_at(buf, 4).unwrap_or(0),
-                binary::read_u32_le_at(buf, 12).unwrap_or(0),
-            ),
-        }
-    }
-
     pub(super) fn parse_column_info(
         data: &[u8],
         cell_xf_count: usize,
@@ -1436,5 +1423,24 @@ pub(super) fn decode_cell_header_with(
         col,
         style_id,
         show_phonetic: flags & 1 != 0,
+    })
+}
+
+pub(crate) fn parse_dimensions(buf: &[u8]) -> Result<Dimensions> {
+    if buf.len() != 16 {
+        return Err(Error::InvalidLength {
+            expected: 16,
+            found: buf.len(),
+        });
+    }
+    Ok(Dimensions {
+        start: (
+            binary::read_u32_le_at(buf, 0)?,
+            binary::read_u32_le_at(buf, 8)?,
+        ),
+        end: (
+            binary::read_u32_le_at(buf, 4)?,
+            binary::read_u32_le_at(buf, 12)?,
+        ),
     })
 }

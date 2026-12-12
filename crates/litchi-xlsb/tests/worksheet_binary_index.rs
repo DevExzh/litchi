@@ -439,7 +439,7 @@ fn sequential_values_use_the_worksheet_and_enforce_cell_limits() {
         prefix,
         [
             (0, 0, CellValue::String("Lorem".into())),
-            (0, 1, CellValue::Float(111.0))
+            (0, 1, CellValue::Int(111))
         ]
     );
 

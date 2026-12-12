@@ -55,13 +55,7 @@ where
                 )?;
             }
         }
-        if buf.len() != 16 {
-            return Err(Error::InvalidLength {
-                expected: 16,
-                found: buf.len(),
-            });
-        }
-        let dimensions = Self::parse_dimensions(&buf);
+        let dimensions = super::parse_dimensions(&buf)?;
 
         // Read worksheet preamble through BrtBeginSheetData, retaining column
         // formatting and sheet views while safely ignoring unrelated and

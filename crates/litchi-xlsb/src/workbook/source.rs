@@ -140,6 +140,7 @@ struct MaterializationInputs {
 
 mod cursor;
 mod features;
+mod values;
 pub use cursor::CellCursor;
 
 /// A bounded XLSB workbook catalog whose worksheet bodies remain deferred.
@@ -1405,8 +1406,10 @@ impl SourceBackedWorksheet {
     /// Reads the worksheet stream directly under the workbook's binary-index
     /// byte, record, cell and string limits. This scan needs no binary index.
     /// Numbers are raw serial values and formulas return their stored results.
-    /// Returning `ControlFlow::Break` ends cell decoding at that cell. The
-    /// archive reader still checks the entire member. A callback can run
+    /// Rows are buffered individually to match the grid's ordering and
+    /// last-value semantics for repeated coordinates. Returning
+    /// `ControlFlow::Break` stops delivery. The archive reader still checks
+    /// the entire member. A callback can run
     /// before a later record, ZIP integrity or source freshness error. Use
     /// the collected results only after this method succeeds.
     ///
@@ -1443,10 +1446,10 @@ impl SourceBackedWorksheet {
             if self.inner.package.execution_context().is_some() {
                 let data = part.data()?;
                 self.inner
-                    .scan_values(WorksheetData::Pinned(data.as_bytes()), limits, visit)
+                    .visit_sheet_values(WorksheetData::Pinned(data.as_bytes()), limits, visit)
             } else {
                 self.inner
-                    .scan_values(WorksheetData::Stream(part), limits, visit)
+                    .visit_sheet_values(WorksheetData::Stream(part), limits, visit)
             }
         })();
         postflight_package(&self.inner.package)?;

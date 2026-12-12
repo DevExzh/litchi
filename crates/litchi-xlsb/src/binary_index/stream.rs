@@ -14,7 +14,7 @@ pub(crate) enum WorksheetData<'a> {
 }
 
 impl WorksheetData<'_> {
-    pub(super) fn visit<B>(
+    pub(crate) fn visit<B>(
         self,
         limits: super::Limits,
         mut visit: impl FnMut(Record<'_>) -> Result<ControlFlow<B>>,

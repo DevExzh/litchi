@@ -19,4 +19,4 @@ pub(crate) use model::CellsReader;
 )]
 pub(crate) use model::Dimensions;
 pub(crate) use payload::{CellContent, decode_cell, shared_value};
-pub(crate) use validation::parse_row_info;
+pub(crate) use validation::{parse_dimensions, parse_row_info};
