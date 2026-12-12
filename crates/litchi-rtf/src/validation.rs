@@ -318,7 +318,7 @@ pub struct ValidationLimits {
 }
 
 impl ValidationLimits {
-    /// Hard maximum recursive RTF group depth.
+    /// Maximum number of simultaneously open RTF groups, including the root.
     pub const MAX_GROUP_DEPTH: usize = crate::codec::parser::MAX_GROUP_NESTING_DEPTH;
     /// Hard maximum retained object records.
     pub const MAX_OBJECTS: usize = crate::codec::parser::MAX_OBJECTS;
@@ -387,7 +387,7 @@ impl ValidationLimits {
         self.parse.max_aggregate_opaque_bytes()
     }
 
-    /// Hard maximum recursive RTF group depth.
+    /// Maximum number of simultaneously open RTF groups, including the root.
     #[must_use]
     pub const fn max_group_depth(self) -> usize {
         Self::MAX_GROUP_DEPTH

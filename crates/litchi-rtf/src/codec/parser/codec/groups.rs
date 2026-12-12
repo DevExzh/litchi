@@ -129,10 +129,12 @@ impl<'a> Parser<'a> {
         // Group parsing recurses, so refuse pathological nesting before it can
         // exhaust the call stack. Reporting a typed error keeps a hostile file
         // recoverable instead of aborting the process.
-        if self.states.len() >= MAX_GROUP_NESTING_DEPTH {
+        // The initial state precedes the root, so the current stack length
+        // already includes the group about to be entered.
+        if self.states.len() > MAX_GROUP_NESTING_DEPTH {
             return Err(crate::Error::LimitExceeded {
                 resource: "group nesting depth",
-                observed: self.states.len() + 1,
+                observed: self.states.len(),
                 limit: MAX_GROUP_NESTING_DEPTH,
             });
         }
