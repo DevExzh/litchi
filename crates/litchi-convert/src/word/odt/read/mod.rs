@@ -33,14 +33,25 @@ fn invalid(message: &str) -> Error {
 }
 
 fn parse(xml: &str) -> Result<Xml<'_>> {
+    parse_bounded(xml, SemanticLimits::DEFAULT.max_units() as u32)
+}
+
+fn parse_bounded(xml: &str, nodes_limit: u32) -> Result<Xml<'_>> {
     let dom = roxmltree::Document::parse_with_options(
         xml,
         roxmltree::ParsingOptions {
-            nodes_limit: SemanticLimits::DEFAULT.max_units() as u32,
+            nodes_limit,
             ..Default::default()
         },
     )
-    .map_err(|e| invalid(&e.to_string()))?;
+    .map_err(|e| match e {
+        roxmltree::Error::NodesLimitReached => read_error(litchi_odf_common::Error::Limit {
+            kind: litchi_odf_common::LimitKind::Semantic(SemanticLimitKind::Units),
+            observed: u64::from(nodes_limit) + 1,
+            maximum: u64::from(nodes_limit),
+        }),
+        _ => invalid(&e.to_string()),
+    })?;
     // Story lowering is recursive; check the longest path once, iteratively.
     let mut path = Vec::with_capacity(129);
     for node in dom.descendants() {
@@ -370,6 +381,22 @@ impl<'a, 'r, 'o> Reader<'a, 'r, 'o> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn node_ceiling_reports_the_first_excess_semantic_unit() {
+        assert!(parse_bounded("<p><span/></p>", 3).is_ok());
+        assert!(matches!(
+            parse_bounded("<p><span>X</span></p>", 3),
+            Err(Error::Read {
+                source: crate::LeafError::Odf(litchi_odf_common::Error::Limit {
+                    kind: litchi_odf_common::LimitKind::Semantic(SemanticLimitKind::Units),
+                    observed: 4,
+                    maximum: 3
+                }),
+                ..
+            })
+        ));
+    }
 
     #[test]
     fn repeated_cells_charge_the_owned_field_instruction_in_each_copy() {
