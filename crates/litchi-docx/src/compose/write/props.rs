@@ -220,8 +220,6 @@ pub(super) fn shading_element(
     Ok(())
 }
 
-/// `<w:pPr>` with every set property, the mark's run properties and an
-/// optional section break, or nothing.
 pub(super) fn revision(
     xml: &mut Xml,
     revision: &crate::compose::Revision,
@@ -251,6 +249,7 @@ pub(super) fn revision(
     element
 }
 
+/// Write paragraph properties, including any tracked paragraph boundary.
 pub(super) fn paragraph(
     xml: &mut Xml,
     props: &ParaProps,
