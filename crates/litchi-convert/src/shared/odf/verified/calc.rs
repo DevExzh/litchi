@@ -411,7 +411,10 @@ fn sheet(n: Element<'_>, styles: &Styles<'_>, names: &mut BTreeSet<String>) -> O
                         && leaf(c, &[TYPE, STYLE, SPAN, (OFFICENS, "date-value")]) =>
                 {
                     let v = c.attribute((OFFICENS, "date-value"))?;
-                    if v.len() != 10 || v < "1901-01-01" || v > "9999-12-31" {
+                    if v.len() != 10
+                        || !("1901-01-01"..="9999-12-31").contains(&v)
+                        || chrono::NaiveDate::parse_from_str(v, "%Y-%m-%d").is_err()
+                    {
                         return None;
                     }
                 },
