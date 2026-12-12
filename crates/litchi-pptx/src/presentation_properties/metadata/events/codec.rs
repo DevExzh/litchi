@@ -12,7 +12,6 @@ use super::validation::{
     MAX_EVENT_STRING_BYTES, MAX_EVENTS, MAX_SLIDE_XML_BYTES, MAX_TOTAL_SLIDE_XML_BYTES,
     MAX_XML_DEPTH, MAX_XML_NODES, validate_events, validate_extension_uri,
 };
-use crate::namespace::NsReader;
 use crate::presentation_properties::metadata::is_presentationml_name;
 use crate::time::{Offset, ParseError as TimeParseError};
 use crate::{Error, Result};
@@ -24,6 +23,7 @@ use litchi_opc::constants::content_type as ct;
 use quick_xml::encoding::Decoder;
 use quick_xml::events::{BytesStart, Event as XmlEvent};
 use quick_xml::name::{Namespace, QName, ResolveResult};
+use quick_xml::reader::NsReader;
 
 /// The `PowerPoint` extension URI that contains persisted slide-show events.
 pub const EXTENSION_URI: &str = "{E180D4A7-C9FB-4DFB-919C-405C955672EB}";

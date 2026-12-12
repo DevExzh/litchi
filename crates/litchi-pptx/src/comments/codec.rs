@@ -5,7 +5,6 @@ use super::{
     invalid, limit,
 };
 use crate::leniency::{CommentDefect, MarkupDefect, ToleranceReport};
-use crate::namespace::NsReader;
 use crate::{Error, Result};
 use chrono::{DateTime, NaiveDateTime};
 use litchi_ooxml_common::mce::{Capabilities, Limits as MceLimits, process_markup_compatibility};
@@ -13,6 +12,7 @@ use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::encoding::Decoder;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::ResolveResult;
+use quick_xml::reader::NsReader;
 use std::{borrow::Cow, collections::HashSet};
 
 #[derive(Debug, Clone, PartialEq, Eq)]

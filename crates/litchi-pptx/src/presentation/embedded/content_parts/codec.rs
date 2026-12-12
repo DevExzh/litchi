@@ -5,13 +5,13 @@ use super::super::{
     invalid, is_presentationml_name, limit, relationship_value, validate_root,
 };
 use super::model::{Anchor, BlackWhiteMode};
-use crate::namespace::NsReader;
 use crate::{Error, Result};
 use litchi_core::xml::ReaderOrigin;
 use litchi_ooxml_common::mce::{Capabilities, Limits as MceLimits, process_markup_compatibility};
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
+use quick_xml::reader::NsReader;
 use std::ops::Range;
 
 const P14: &[u8] = b"http://schemas.microsoft.com/office/powerpoint/2010/main";

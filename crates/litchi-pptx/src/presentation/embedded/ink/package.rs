@@ -4,7 +4,6 @@ use super::codec::{
     scan_slide,
 };
 use super::model::{Annotation, StoredAnnotation};
-use crate::namespace::NsReader;
 use crate::presentation::embedded::{
     MAX_XML_DEPTH, increment_nodes, invalid, is_presentationml_name, limit,
 };
@@ -14,6 +13,7 @@ use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 use litchi_opc::part::BlobPart;
 use litchi_opc::{OpcPackage, PackURI, Part};
 use quick_xml::events::Event;
+use quick_xml::reader::NsReader;
 
 /// Shared bounds for `InkML` discovery across slides.
 #[derive(Debug, Default)]

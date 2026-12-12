@@ -6,7 +6,6 @@ mod comments;
 mod authors {
     use super::super::model::{Author, Authors, NamespaceDeclaration};
     use super::super::{MAX_AUTHORS, MAX_BYTES, MAX_DEPTH, MAX_NODES, MAX_STRING_BYTES, P188};
-    use crate::namespace::NsReader;
     use crate::{Error, Result};
     use litchi_core::xml::ReaderOrigin;
     use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
@@ -14,6 +13,7 @@ mod authors {
     use quick_xml::encoding::Decoder;
     use quick_xml::events::{BytesStart, Event};
     use quick_xml::name::ResolveResult;
+    use quick_xml::reader::NsReader;
     use std::collections::{HashMap, HashSet};
 
     #[derive(Debug)]

@@ -7,7 +7,6 @@ use super::{
     invalid, limit,
 };
 use crate::error::{Error, Result};
-use crate::namespace::NsReader;
 use litchi_ooxml_common::mce::process_ooxml;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use litchi_opc::PackURI;
@@ -15,6 +14,7 @@ use quick_xml::XmlVersion;
 use quick_xml::encoding::Decoder;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
+use quick_xml::reader::NsReader;
 use std::collections::HashMap;
 use std::sync::Arc;
 

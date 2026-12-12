@@ -1,7 +1,6 @@
 use super::super::model::NamespaceDeclaration;
 use super::super::{MAX_BYTES, MAX_DEPTH, MAX_NODES, MAX_STRING_BYTES};
 use crate::error::{CodecLimitKind, LimitKind};
-use crate::namespace::NsReader;
 use crate::{Error, Result};
 use litchi_core::xml::ReaderOrigin;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
@@ -9,6 +8,7 @@ use litchi_ooxml_common::xml::decode_xml_reference;
 use quick_xml::encoding::Decoder;
 use quick_xml::events::{BytesEnd, BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
+use quick_xml::reader::NsReader;
 
 #[derive(Debug, Clone)]
 pub(super) struct Fragment {

@@ -8,11 +8,11 @@ use super::{
     ROOT_CLOSE, ROOT_EMPTY_CLOSE, ROOT_OPEN, Result, STRICT, STRICT_TEXT, TAG_CLOSE, TAG_OPEN,
     XML_DECL, allocation, invalid,
 };
-use crate::namespace::NsReader;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::encoding::Decoder;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::ResolveResult;
+use quick_xml::reader::NsReader;
 use std::collections::HashSet;
 
 /// Parse one bounded Strict or Transitional tag-list part.

@@ -4,7 +4,6 @@
 //! executed and relationship-looking content inside them is never resolved.
 
 use super::model::{Data, Descriptor, Info, Kind, List, Namespace, Part};
-use crate::namespace::NsReader;
 use crate::{Error, Result};
 use chrono::{DateTime, NaiveDateTime};
 use litchi_core::xml::ReaderOrigin;
@@ -14,6 +13,7 @@ use litchi_opc::{BlobPart, OpcPackage, PackURI, SourceLimits};
 use quick_xml::encoding::Decoder;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::ResolveResult;
+use quick_xml::reader::NsReader;
 use std::collections::HashSet;
 
 pub const CONTENT_TYPE: &str = "application/vnd.ms-powerpoint.changesinfo+xml";

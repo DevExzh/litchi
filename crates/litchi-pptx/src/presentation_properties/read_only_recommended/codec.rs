@@ -3,7 +3,6 @@
 use std::collections::{HashSet, TryReserveError};
 use std::ops::Range;
 
-use crate::namespace::NsReader;
 use litchi_core::xml::ReaderOrigin;
 use litchi_ooxml_common::mce::{
     Capabilities, Limits as MceLimits, NAMESPACE as MCE_NAMESPACE, OffsetLimits, active_offsets,
@@ -11,7 +10,7 @@ use litchi_ooxml_common::mce::{
 };
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
-use quick_xml::{XmlVersion, encoding::Decoder};
+use quick_xml::{XmlVersion, encoding::Decoder, reader::NsReader};
 
 use super::{EXTENSION_URI, NAMESPACE};
 use crate::presentation_properties::Limits;

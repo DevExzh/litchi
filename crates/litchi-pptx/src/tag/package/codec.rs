@@ -15,7 +15,6 @@ use super::validation::{
     presentation_later, resolve_anchor_with_limits, validate_relative_target,
     validate_selected_relationship, xml_position,
 };
-use crate::namespace::NsReader;
 use crate::package::signature::{refuse_signed_change, settle_unsigned_change};
 use litchi_core::xml::ReaderOrigin;
 use litchi_ooxml_common::mce::{
@@ -23,6 +22,7 @@ use litchi_ooxml_common::mce::{
 };
 use litchi_opc::{OpcPackage, PackURI, Part as OpcPart, XmlPart};
 use quick_xml::events::{BytesStart, Event};
+use quick_xml::reader::NsReader;
 use std::collections::HashSet;
 use std::ops::Range;
 

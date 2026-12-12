@@ -5,7 +5,6 @@
 //! events.
 
 use super::model::{Conformance, Limits, Trace, TracePoint, Usage};
-use crate::namespace::NsReader;
 use crate::time::{Offset, ParseError as TimeParseError};
 use crate::{Error, Result};
 use litchi_drawingml::coordinate::{Coordinate, ParseError as CoordinateParseError};
@@ -14,6 +13,7 @@ use litchi_ooxml_common::xml::unqualified_attribute_value;
 use quick_xml::encoding::Decoder;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, QName, ResolveResult};
+use quick_xml::reader::NsReader;
 
 /// The `PowerPoint` extension URI that contains persisted laser-pointer traces.
 pub const LASER_TRACE_EXTENSION_URI: &str = "{3A86A75C-4F4B-4683-9AE1-C65F6400EC91}";

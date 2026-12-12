@@ -12,7 +12,6 @@ use super::validation::{
     parse_timing_value, parse_xml_bool,
 };
 use crate::animations::Limits;
-use crate::namespace::NsReader;
 use crate::{Error, Result};
 use litchi_core::xml::ReaderOrigin;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
@@ -20,6 +19,7 @@ use quick_xml::XmlVersion;
 use quick_xml::encoding::Decoder;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, NamespaceResolver, ResolveResult};
+use quick_xml::reader::NsReader;
 
 const P14_NS: &[u8] = b"http://schemas.microsoft.com/office/powerpoint/2010/main";
 

@@ -2,7 +2,6 @@
 
 use std::{borrow::Cow, ops::Range};
 
-use crate::namespace::NsReader;
 use litchi_core::xml::ReaderOrigin;
 use litchi_drawingml::model3d as drawing;
 use litchi_drawingml::{Error as DrawingError, LimitKind};
@@ -10,6 +9,7 @@ use litchi_ooxml_common::xml::unqualified_attribute_value;
 use litchi_opc::SourceLimits;
 use quick_xml::events::Event;
 use quick_xml::name::{Namespace, ResolveResult};
+use quick_xml::reader::NsReader;
 
 use super::model::Scene;
 use super::{

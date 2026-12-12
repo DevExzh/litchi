@@ -210,7 +210,7 @@ fn find_properties_part(package: &OpcPackage) -> Result<Option<PackURI>> {
 }
 
 fn strict_presentation_root(xml: &[u8]) -> Result<bool> {
-    let mut reader = crate::namespace::NsReader::from_reader(xml);
+    let mut reader = quick_xml::reader::NsReader::from_reader(xml);
     loop {
         let (namespace, event) = reader
             .read_resolved_event()

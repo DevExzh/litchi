@@ -2,10 +2,10 @@
 
 use std::ops::Range;
 
-use crate::namespace::NsReader;
 use litchi_core::xml::ReaderOrigin;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
+use quick_xml::reader::NsReader;
 
 use super::{Limits, Tag, Tags};
 use crate::shape::designer::{P202_NAMESPACE, TAGS_EXTENSION_URI};

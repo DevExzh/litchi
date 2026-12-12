@@ -4,7 +4,6 @@ use super::codec::Limits;
 use super::model::Properties;
 use super::{CONTENT_TYPE, REL, STRICT_REL};
 use crate::leniency::ToleranceReport;
-use crate::namespace::NsReader;
 use crate::package::signature::{refuse_signed_change, settle_unsigned_change};
 use crate::{Error, Result};
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
@@ -12,6 +11,7 @@ use litchi_opc::part::BlobPart;
 use litchi_opc::{OpcPackage, PackURI, Part};
 use quick_xml::events::Event;
 use quick_xml::name::{Namespace, ResolveResult};
+use quick_xml::reader::NsReader;
 
 fn invalid(message: impl Into<String>) -> Error {
     Error::Invalid(message.into())

@@ -6,12 +6,12 @@ use super::limits::{
     MAX_XML_BYTES, R, R_STRICT,
 };
 use super::semantic::parse_data_graph;
-use crate::namespace::NsReader;
 use crate::{Error, Result};
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::XmlVersion;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
+use quick_xml::reader::NsReader;
 use std::collections::HashSet;
 
 #[derive(Debug)]

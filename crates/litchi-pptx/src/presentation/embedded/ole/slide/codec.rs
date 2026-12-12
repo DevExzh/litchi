@@ -1,7 +1,6 @@
 use std::collections::HashSet;
 use std::ops::Range;
 
-use crate::namespace::NsReader;
 use crate::presentation::embedded::{
     MAX_XML_ATTRIBUTES, MAX_XML_BYTES, MAX_XML_DEPTH, PML, REL, STRICT_PML, STRICT_REL, bounded,
     increment_nodes, invalid, limit,
@@ -12,6 +11,7 @@ use litchi_ooxml_common::xml::attributes::count_up_to;
 use quick_xml::encoding::Decoder;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{NamespaceResolver, ResolveResult};
+use quick_xml::reader::NsReader;
 
 use super::super::codec::OLE_GRAPHIC_DATA_URI;
 
