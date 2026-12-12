@@ -1892,8 +1892,8 @@ pub(super) const fn drawing_constraint(key: DrawingKey) -> crate::registry::Cons
         // shape creation accepts it.
         DrawingKey::Opacity => Constraint::Number { min: 0.0, max: 1.0 },
         DrawingKey::CropSide(_) => Constraint::Number {
-            min: 0.0,
-            max: 100.0,
+            min: i32::MIN as f64 / 1000.0,
+            max: i32::MAX as f64 / 1000.0,
         },
         DrawingKey::MiterLimit => Constraint::Int {
             min: 0,
