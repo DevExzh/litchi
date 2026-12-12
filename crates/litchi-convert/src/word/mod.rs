@@ -272,7 +272,7 @@ const DOC_STORIES: [Story; 4] = [Story::Main, Story::Footnote, Story::Endnote, S
 /// The source content needed to check a finished DOC after releasing its model.
 struct DocContent {
     stories: [String; 4],
-    headers_footers: String,
+    headers_footers: Vec<(usize, litchi_doc::HeaderFooterType, String)>,
     text_boxes: String,
     sections: usize,
     notes: usize,
@@ -281,8 +281,26 @@ struct DocContent {
 
 impl DocContent {
     fn from_model(source: &model::Document) -> Self {
-        let mut headers_footers = compose_header_footer_content(source, Story::Header);
-        headers_footers.push_str(&compose_header_footer_content(source, Story::Footer));
+        use litchi_doc::HeaderFooterType as Slot;
+
+        // PlcfHdd interleaves headers and footers in a different order from
+        // the composition model. Keep each supplied slot's identity.
+        let mut headers_footers = Vec::new();
+        for (index, section) in source.sections.iter().enumerate() {
+            for (kind, blocks) in [
+                (Slot::OddPageHeader, &section.headers.default),
+                (Slot::FirstPageHeader, &section.headers.first),
+                (Slot::EvenPageHeader, &section.headers.even),
+                (Slot::OddPageFooter, &section.footers.default),
+                (Slot::FirstPageFooter, &section.footers.first),
+                (Slot::EvenPageFooter, &section.footers.even),
+            ] {
+                if let Some(blocks) = blocks {
+                    let text = compose_blocks_content(blocks, false, Form::Story);
+                    headers_footers.push((index, kind, text));
+                }
+            }
+        }
         Self {
             stories: DOC_STORIES.map(|story| compose_story_content(source, story)),
             headers_footers,
@@ -315,12 +333,21 @@ fn audit_doc_shape(
             recorder,
         )?;
     }
-    record_text_loss(
-        Story::Header,
-        source.headers_footers,
-        doc_story_content(&document, litchi_doc::body_text::Story::Header),
-        recorder,
-    )?;
+    for (section, kind, expected) in source.headers_footers {
+        let mut actual = String::new();
+        if let Some(slot) = document
+            .section_header_footer(litchi_core::Position::new(section), kind)
+            .map_err(|error| Error::read(FileFormat::Doc, error))?
+        {
+            append_doc_paragraphs(&slot.paragraphs, &mut actual);
+        }
+        let story = if kind.is_header() {
+            Story::Header
+        } else {
+            Story::Footer
+        };
+        record_text_loss(story, expected, actual, recorder)?;
+    }
     record_text_loss(
         Story::TextBox,
         source.text_boxes,
@@ -955,6 +982,53 @@ mod tests {
                 "{attributes}"
             );
         }
+    }
+
+    #[test]
+    fn strict_doc_readback_matches_header_and_footer_slots_individually() {
+        let story = |text: &str| {
+            Some(vec![model::Block::Paragraph(model::Paragraph {
+                inlines: vec![model::Inline::Text {
+                    text: text.to_string(),
+                    props: Default::default(),
+                }],
+                ..Default::default()
+            })])
+        };
+        let mut source = model::Document::default();
+        source
+            .body
+            .push(model::Block::Paragraph(Default::default()));
+        source.sections.push(model::Section {
+            end: 1,
+            props: model::SectionProps {
+                title_page: true,
+                page_number_start: Some(7),
+                ..Default::default()
+            },
+            headers: model::HeaderFooterSet {
+                first: story("First header"),
+                ..Default::default()
+            },
+            footers: model::HeaderFooterSet {
+                default: story("Default footer"),
+                ..Default::default()
+            },
+        });
+        let strict = Options::new().on_loss(crate::OnLoss::Fail);
+        let docx = model::write(&source).unwrap().package;
+        let output = docx_to_doc(&docx, &strict).unwrap().output;
+        let expected = DocContent::from_model(&source);
+        audit_doc_shape(expected, &output, &mut Recorder::new(&strict)).unwrap();
+
+        // Exchanging the two labels leaves the same words but changes their slots.
+        let section = &mut source.sections[0];
+        std::mem::swap(&mut section.headers.first, &mut section.footers.default);
+        let wrong = DocContent::from_model(&source);
+        assert!(matches!(
+            audit_doc_shape(wrong, &output, &mut Recorder::new(&strict)),
+            Err(Error::LossRefused { finding }) if finding.category == Category::Text
+        ));
     }
 
     #[test]
