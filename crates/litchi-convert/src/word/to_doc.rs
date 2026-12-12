@@ -718,55 +718,10 @@ impl Writer<'_, '_, '_> {
             .cp
             .saturating_add(paragraph_output_length(paragraph).max(1));
         let mut reference_ordinal = 0u32;
-        let mut fields: Vec<(&str, bool)> = Vec::new();
-        let mut cached_depth = 0usize;
-        for (position, inline) in paragraph.inlines.iter().enumerate() {
-            match inline {
-                Inline::FieldBegin(_) => {
-                    let instruction = match paragraph.inlines.get(position + 1) {
-                        Some(Inline::FieldCode { code, .. }) => code.trim_start(),
-                        _ => "",
-                    };
-                    let mut parts = instruction.split_whitespace();
-                    let name = parts.next().unwrap_or_default();
-                    // Instruction operands (IF with a MERGEFIELD, for example)
-                    // and a TOC's local links and page references are live fields.
-                    // Other nested results can display the instruction itself.
-                    let supported = match fields.last() {
-                        None | Some((_, false)) => true,
-                        Some((parent, true)) if parent.eq_ignore_ascii_case("TOC") => {
-                            name.eq_ignore_ascii_case("PAGEREF")
-                                || name.eq_ignore_ascii_case("HYPERLINK")
-                                    && parts.next() == Some(r"\l")
-                        },
-                        Some((parent, true)) => {
-                            parent.eq_ignore_ascii_case("HYPERLINK")
-                                && name.eq_ignore_ascii_case("PAGEREF")
-                        },
-                    };
-                    if cached_depth > 0 || !supported {
-                        self.loss_once(Category::Fields, location, Reason::CachedValueOnly)?;
-                        cached_depth += 1;
-                        continue;
-                    }
-                    fields.push((name, false));
-                },
-                Inline::FieldCode { .. } | Inline::FieldSeparator(_) if cached_depth > 0 => {
-                    continue;
-                },
-                Inline::FieldSeparator(_) => {
-                    if let Some((_, result)) = fields.last_mut() {
-                        *result = true;
-                    }
-                },
-                Inline::FieldEnd(_) if cached_depth > 0 => {
-                    cached_depth -= 1;
-                    continue;
-                },
-                Inline::FieldEnd(_) => {
-                    fields.pop();
-                },
-                _ => {},
+        for (position, inline, keep) in projected_fields(paragraph) {
+            if !keep {
+                self.loss_once(Category::Fields, location, Reason::CachedValueOnly)?;
+                continue;
             }
             let at_end = paragraph.inlines[position + 1..].iter().all(|rest| {
                 !matches!(
@@ -2163,8 +2118,72 @@ fn utf16_len(text: &str) -> u32 {
     u32::try_from(text.encode_utf16().count()).unwrap_or(u32::MAX)
 }
 
+/// Use exactly the same field projection when measuring reference
+/// positions and when emitting the UTF-16 story.
+fn projected_fields(paragraph: &Paragraph) -> impl Iterator<Item = (usize, &Inline, bool)> {
+    let mut fields: Vec<(&str, bool)> = Vec::new();
+    let mut cached_depth = 0usize;
+    paragraph
+        .inlines
+        .iter()
+        .enumerate()
+        .map(move |(position, inline)| {
+            match inline {
+                Inline::FieldBegin(_) => {
+                    let instruction = match paragraph.inlines.get(position + 1) {
+                        Some(Inline::FieldCode { code, .. }) => code.trim_start(),
+                        _ => "",
+                    };
+                    let mut parts = instruction.split_whitespace();
+                    let name = parts.next().unwrap_or_default();
+                    // Instruction operands (IF with a MERGEFIELD, for example)
+                    // and a TOC's local links and page references are live fields.
+                    // Other nested results can display the instruction itself.
+                    let supported = match fields.last() {
+                        None | Some((_, false)) => true,
+                        Some((parent, true)) if parent.eq_ignore_ascii_case("TOC") => {
+                            name.eq_ignore_ascii_case("PAGEREF")
+                                || name.eq_ignore_ascii_case("HYPERLINK")
+                                    && parts.next() == Some(r"\l")
+                        },
+                        Some((parent, true)) => {
+                            parent.eq_ignore_ascii_case("HYPERLINK")
+                                && name.eq_ignore_ascii_case("PAGEREF")
+                        },
+                    };
+                    if cached_depth > 0 || !supported {
+                        cached_depth += 1;
+                        return (position, inline, false);
+                    }
+                    fields.push((name, false));
+                },
+                Inline::FieldCode { .. } | Inline::FieldSeparator(_) if cached_depth > 0 => {
+                    return (position, inline, false);
+                },
+                Inline::FieldSeparator(_) => {
+                    if let Some((_, result)) = fields.last_mut() {
+                        *result = true;
+                    }
+                },
+                Inline::FieldEnd(_) if cached_depth > 0 => {
+                    cached_depth -= 1;
+                    return (position, inline, false);
+                },
+                Inline::FieldEnd(_) => {
+                    fields.pop();
+                },
+                _ => {},
+            }
+
+            (position, inline, true)
+        })
+}
+
 fn paragraph_output_length(paragraph: &Paragraph) -> u32 {
-    paragraph.inlines.iter().fold(0u32, |length, inline| {
+    projected_fields(paragraph).fold(0u32, |length, (_, inline, keep)| {
+        if !keep {
+            return length;
+        }
         length.saturating_add(match inline {
             Inline::Text { text, .. } | Inline::FieldCode { code: text, .. } => utf16_len(text),
             Inline::Tab(_)

@@ -1001,3 +1001,14 @@ fn binary_manual_page_approximation_starts_a_paragraph_per_page() {
         );
     }
 }
+
+#[test]
+fn dropping_nested_instructions_does_not_displace_note_anchors() {
+    let input = include_bytes!("../../../test-data/odf/odt/note-hyperlink-host.fodt");
+    let output = convert(input, F::Doc, &Options::new()).unwrap();
+    let doc = litchi_doc::Package::from_bytes(&output.output)
+        .unwrap()
+        .document();
+    assert_eq!(doc.footnotes().unwrap().len(), 1);
+    loss(input, F::Doc, Category::Fields);
+}
