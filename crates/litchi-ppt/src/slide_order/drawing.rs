@@ -19,7 +19,7 @@ use crate::text_edit::Target;
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum DrawingChange {
-    /// A nonempty Unicode name.
+    /// A nonempty Unicode name for a shape other than a placeholder.
     Name(String),
     /// A nonempty Unicode description.
     Description(String),
@@ -87,6 +87,11 @@ impl Transaction {
         for change in changes {
             use DrawingChange::*;
             let allowed = match change {
+                // Importers can replace the named OfficeArt shape with a
+                // presentation placeholder, discarding its wzName.
+                Name(_) if matches!(shape, ShapeEnum::Placeholder(_)) => {
+                    return Err(unsupported("placeholder names are lost on import"));
+                },
                 Name(_) | Description(_) => cell.is_none(),
                 Preset(_) => cell.is_none() && matches!(shape, ShapeEnum::AutoShape(_)),
                 LockAspect(_) => matches!(shape, ShapeEnum::Group(_)),

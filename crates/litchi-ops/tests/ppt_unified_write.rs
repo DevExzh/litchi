@@ -1038,3 +1038,55 @@ fn direct_style_edits_refuse_dual_storage() {
         assert_eq!(source.to_bytes().unwrap(), original);
     });
 }
+
+#[test]
+fn placeholder_names_are_read_only_on_both_paths_and_in_native_edits() {
+    use litchi_ops::Key;
+    use litchi_ppt::package::edit::{Error as EditError, Position, Target};
+    use litchi_ppt::slide_order::{DrawingChange, Error as NativeError, Refusal};
+    let bytes = include_bytes!("../../../test-data/ole/ppt/SampleShow.ppt");
+    let package = litchi_ppt::Package::from_bytes(bytes).unwrap();
+    let mut edit = package.edit().unwrap();
+    let err = edit
+        .set_drawing(
+            Target::new(Position::new(0), Position::new(0)),
+            None,
+            &[
+                DrawingChange::Description("Do not publish".into()),
+                DrawingChange::Name("New name".into()),
+            ],
+        )
+        .unwrap_err();
+    assert!(matches!(
+        err,
+        EditError::Native(NativeError::Refused(Refusal::UnsupportedElement { .. }))
+    ));
+    assert!(edit.commit().unwrap().patch().is_noop());
+
+    each_owner(bytes, |file| {
+        for path in [
+            "/slide[1]/placeholder[1]",
+            FIRST,
+            "/slide[1]/placeholder[2]",
+        ] {
+            let before = property(&file, path, "name");
+            let err = file
+                .set(
+                    path,
+                    props! {Key::wire("alt")=>"Discard", Key::wire("name")=>"New name"},
+                )
+                .unwrap_err();
+            assert_eq!(err.code(), Code::UnsupportedProperty);
+            assert_eq!(file.to_bytes().unwrap(), bytes);
+            let edited = file
+                .set(path, props! {Key::wire("alt")=>"Description"})
+                .unwrap();
+            let reopened = eager(&edited.to_bytes().unwrap());
+            assert_eq!(property(&reopened, path, "name"), before);
+            assert_eq!(
+                property(&reopened, path, "alt").as_deref(),
+                Some("Description")
+            );
+        }
+    });
+}

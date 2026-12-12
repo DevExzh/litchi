@@ -1087,7 +1087,7 @@
         "name": {
           "add": false,
           "get": true,
-          "set": true,
+          "set": false,
           "type": "string"
         },
         "opacity": {

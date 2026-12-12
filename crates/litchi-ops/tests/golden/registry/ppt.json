@@ -872,7 +872,7 @@
         "name": {
           "type": "string",
           "add": false,
-          "set": true,
+          "set": false,
           "get": true
         },
         "alt": {

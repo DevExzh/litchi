@@ -719,7 +719,7 @@ impl Edit {
     /// # Errors
     ///
     /// Refuses ambiguous property tables, merged-away cells, unsupported
-    /// frame types, invalid values and changes to signed sources.
+    /// frame types, placeholder name changes, invalid values and changes to signed sources.
     pub fn set_drawing(
         &mut self,
         target: Target,

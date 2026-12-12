@@ -37,7 +37,9 @@
 | Text extensions and outline metadata | ✅ | ✅ | ✅ |
 | Picture bullets | ✅ | ✅ | ✅ |
 | OfficeArt shapes and groups | ✅ | ✅ | ✅ |
-| Shape names and alternative text | ✅ | ✅ | ✅ |
+| Shape names | 🟡 | ✅ | 🟡 |
+| Placeholder names | 🟡 | ✅ | ❌ |
+| Shape alternative text | ✅ | ✅ | ✅ |
 | Solid fills and line formatting | 🟡 | ✅ | 🟡 |
 | Preset geometry changes | 🟡 | ✅ | 🟡 |
 | Picture cropping | ✅ | ✅ | ✅ |

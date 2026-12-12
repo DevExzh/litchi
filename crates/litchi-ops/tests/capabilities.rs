@@ -1472,16 +1472,13 @@ fn ppt_reports_unified_reads_and_keeps_writes_granular() {
     }
     for name in ["shape", "placeholder"] {
         let element = format.element_named(name).expect("shape element");
-        assert_eq!(
-            element
-                .property(litchi_ops::Key::wire("flipH"))
-                .unwrap()
-                .set(),
-            name == "shape"
-        );
+        for key in ["flipH", "name"] {
+            let property = element.property(litchi_ops::Key::wire(key)).unwrap();
+            assert!(property.get());
+            assert_eq!(property.set(), name == "shape", "PPT {name}.{key}");
+        }
         for key in [
-            "text", "x", "y", "width", "height", "flipV", "rotation", "name", "alt", "fill",
-            "align",
+            "text", "x", "y", "width", "height", "flipV", "rotation", "alt", "fill", "align",
         ] {
             assert!(
                 element

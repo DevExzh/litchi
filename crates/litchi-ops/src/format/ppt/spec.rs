@@ -1442,7 +1442,10 @@ const fn shape_write_entries<const N: usize>(
     let mut index = 0;
     while index < readable.len() {
         entries[index] = Entry::read(readable[index]);
-        let setter = if drawing_key(readable[index].name)
+        let setter = if matches!(kind, Kind::Placeholder) && same_name(readable[index].name, "name")
+        {
+            None
+        } else if drawing_key(readable[index].name)
             || matches!(kind, Kind::Connector) && same_name(readable[index].name, "color")
         {
             Some(ShapeSetter::Drawing)
