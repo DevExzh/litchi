@@ -56,6 +56,8 @@ pub enum Input {
     Text(String),
     /// A finite numeric scalar.
     Number(FiniteF64),
+    /// A native base-ten scalar, preserved without binary64 rounding.
+    Decimal(crate::cell::Decimal),
     /// A Boolean scalar.
     Boolean(bool),
     /// A finite Apple-epoch date in seconds.
@@ -95,6 +97,16 @@ impl Input {
         FiniteF64::new(value)
             .map(Self::Number)
             .map_err(|_error| FiniteF64Error)
+    }
+
+    /// Parse a decimal without rounding to binary64.
+    ///
+    /// # Errors
+    ///
+    /// Returns a syntax or range error unless the input is exactly
+    /// representable as a finite decimal128 value.
+    pub fn decimal(text: &str) -> Result<Self, crate::cell::DecimalError> {
+        text.parse().map(Self::Decimal)
     }
 
     /// Construct a Boolean scalar.
@@ -140,7 +152,7 @@ impl Input {
     pub const fn value_type(&self) -> ValueType {
         match self {
             Self::Text(_) => ValueType::Text,
-            Self::Number(_) => ValueType::Number,
+            Self::Number(_) | Self::Decimal(_) => ValueType::Number,
             Self::Boolean(_) => ValueType::Boolean,
             Self::Date(_) => ValueType::Date,
             Self::Duration(_) => ValueType::Duration,
@@ -151,7 +163,11 @@ impl Input {
     pub(crate) fn owned_bytes(&self) -> usize {
         match self {
             Self::Text(value) => value.len(),
-            Self::Number(_) | Self::Boolean(_) | Self::Date(_) | Self::Duration(_) => 0,
+            Self::Number(_)
+            | Self::Decimal(_)
+            | Self::Boolean(_)
+            | Self::Date(_)
+            | Self::Duration(_) => 0,
             Self::Formula { expression, cached } => expression
                 .owned_bytes()
                 .saturating_add(cached.as_ref().map_or(0, CachedValue::owned_bytes)),
@@ -163,6 +179,7 @@ impl Input {
             Self::Formula { expression, cached } => Some((expression, cached.as_ref())),
             Self::Text(_)
             | Self::Number(_)
+            | Self::Decimal(_)
             | Self::Boolean(_)
             | Self::Date(_)
             | Self::Duration(_) => None,
@@ -172,6 +189,10 @@ impl Input {
     pub(crate) fn matches_value(&self, value: &Value) -> bool {
         match (self, value) {
             (Self::Text(left), Value::Text(right)) => left == right,
+            (Self::Decimal(left), Value::Decimal(right)) => left == right,
+            (Self::Decimal(left), Value::Number(right)) => {
+                litchi_numbers_wire::decimal_matches_f64(*left, right.get())
+            },
             (Self::Number(left), Value::Number(right)) => {
                 left.get().to_bits() == right.get().to_bits()
             },
@@ -186,6 +207,7 @@ impl Input {
     pub(crate) fn into_scalar_value(self) -> Option<Value> {
         match self {
             Self::Text(value) => Some(Value::Text(value)),
+            Self::Decimal(value) => Some(Value::Decimal(value)),
             Self::Number(value) => Some(Value::Number(value)),
             Self::Boolean(value) => Some(Value::Boolean(value)),
             Self::Date(value) => Some(Value::Date(value)),

@@ -3372,6 +3372,7 @@ impl<'a> TableDataExtractor<'a> {
         let mut cached = None;
         let value = match decoded.value {
             ValueSource::Empty => CellValue::Empty,
+            ValueSource::Decimal(value) => CellValue::Decimal(value),
             ValueSource::Number(value) => CellValue::Number(to_cell_finite(value)?),
             ValueSource::Date(value) => CellValue::Date(to_cell_finite(value)?),
             ValueSource::Boolean(value) => CellValue::Boolean(value),

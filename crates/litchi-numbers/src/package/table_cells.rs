@@ -561,6 +561,7 @@ const fn owned_text_bytes(value: &crate::cell::Value) -> usize {
         | crate::cell::Value::Formula(text)
         | crate::cell::Value::Error(text) => text.len(),
         crate::cell::Value::Empty
+        | crate::cell::Value::Decimal(_)
         | crate::cell::Value::Number(_)
         | crate::cell::Value::Boolean(_)
         | crate::cell::Value::Date(_)
@@ -574,6 +575,7 @@ fn try_clone_value(value: &crate::cell::Value, _path: Path) -> Result<crate::cel
     Ok(match value {
         Value::Empty => Value::Empty,
         Value::Text(text) => Value::Text(try_clone_text(text)?),
+        Value::Decimal(number) => Value::Decimal(*number),
         Value::Number(number) => Value::Number(*number),
         Value::Boolean(boolean) => Value::Boolean(*boolean),
         Value::Date(date) => Value::Date(*date),

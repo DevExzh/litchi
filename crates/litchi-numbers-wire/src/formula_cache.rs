@@ -83,6 +83,7 @@ enum FinalValueKind {
     Clear,
     Supported(ScalarValue),
     AggregateIgnored,
+    Unrepresentable,
 }
 
 /// One evaluator-supported scalar copied from a semantic baseline.
@@ -120,12 +121,21 @@ impl FinalValue {
         Self(FinalValueKind::Supported(ScalarValue::Duration(value)))
     }
 
+    /// A decimal outside the evaluator's finite range. Only a formula
+    /// that reads this cell must be refused.
+    pub const fn unrepresentable() -> Self {
+        Self(FinalValueKind::Unrepresentable)
+    }
+
     pub const fn aggregate_ignored() -> Self {
         Self(FinalValueKind::AggregateIgnored)
     }
 
     fn supported(&self) -> Result<Option<ScalarValue>, Error> {
         match &self.0 {
+            FinalValueKind::Unrepresentable => {
+                Err(Error::UnsupportedDependency(Unsupported::CacheType))
+            },
             FinalValueKind::Clear => Ok(None),
             FinalValueKind::Supported(value) => Ok(Some(*value)),
             FinalValueKind::AggregateIgnored => {

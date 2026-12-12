@@ -88,13 +88,22 @@ pub(crate) fn import(
         let at = At::new(origin.row + field.row, origin.column + field.column);
         let (change, written) = match &field.value {
             Value::Empty => (Change::clear(at), Written::Empty),
-            Value::Text(range) => (
-                Change::set(at, Input::text(source.text(range)).map_err(cells_error)?),
-                Written::Text,
-            ),
-            Value::Number { value, .. } => {
-                let input = Input::number(*value)
-                    .map_err(|_| refusal(Code::InvalidValue, "a Numbers value must be finite"))?;
+            Value::Text(range) => {
+                let text = source.text(range);
+                if source.decimal_start.is_some_and(|row| field.row >= row)
+                    && let Ok(input) = Input::decimal(text)
+                {
+                    (Change::set(at, input), Written::Number)
+                } else {
+                    (
+                        Change::set(at, Input::text(text).map_err(cells_error)?),
+                        Written::Text,
+                    )
+                }
+            },
+            Value::Number { lexical, .. } => {
+                let input = Input::decimal(source.text(lexical))
+                    .map_err(|_| refusal(Code::InvalidValue, "invalid Numbers decimal"))?;
                 (Change::set(at, input), Written::Number)
             },
             Value::Bool(value) => (Change::set(at, Input::boolean(*value)), Written::Boolean),

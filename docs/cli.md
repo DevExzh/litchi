@@ -76,6 +76,12 @@ or an origin cell such as `/sheet[1]/table[1]/B2`. A table path starts at A1
 unless you supply `--start-cell`. All rows and columns must fit in that table.
 A sheet path alone cannot select a destination.
 
+Numbers imports a decimal as a number only if it fits exactly in decimal128.
+After removing redundant zeros, the coefficient must fit in 34 digits with a
+power of ten from −6176 through 6111. For example, `1e6144` fits by using
+a 34-digit coefficient. Values that would require rounding or fall outside
+this range stay as text. Use `--no-infer` to keep all fields as text.
+
 `import`, `merge` and `refresh` take `--max-cells`, `--max-replacements`,
 `--max-changes` and `--max-bytes` limits; the defaults are 65,536 items and
 16 MiB.

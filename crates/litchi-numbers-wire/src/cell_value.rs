@@ -17,6 +17,8 @@ use crate::{BncCellView, CachedScalar, Error as WireError, Limits, StoredValue};
 pub enum ValueSource {
     /// The cell has no value-bearing representation.
     Empty,
+    /// A decimal that binary64 cannot reproduce exactly.
+    Decimal(litchi_iwa_common::table::cell::value::Decimal),
     /// A finite native Numbers scalar.
     Number(FiniteF64),
     /// A finite Apple-epoch date scalar.
@@ -170,7 +172,24 @@ fn decode_bnc(source: &[u8], limits: &Limits) -> Result<CellValueSource, DecodeE
 
     let value = match stored_value {
         StoredValue::Empty => ValueSource::Empty,
-        StoredValue::Number => decode_bnc_number(cell.cached_scalar())?,
+        StoredValue::Number => {
+            // Up to fifteen significant digits in the normal range always
+            // round-trip. Only compare the spelling for boundary values.
+            if let Some(decimal) = cell.decimal {
+                match cell.cached_scalar() {
+                    Some(CachedScalar::Number(value))
+                        if (decimal.coefficient() < 1_000_000_000_000_000
+                            && (-307..=292).contains(&decimal.exponent()))
+                            || crate::decimal_matches_f64(decimal, value.get()) =>
+                    {
+                        ValueSource::Number(value)
+                    },
+                    _ => ValueSource::Decimal(decimal),
+                }
+            } else {
+                decode_bnc_number(cell.cached_scalar())?
+            }
+        },
         StoredValue::Text(identifier) => ValueSource::Text(identifier),
         StoredValue::RichText(identifier) => ValueSource::RichText(identifier),
         StoredValue::Date => ValueSource::Date(decode_bnc_date(cell.cached_scalar())?),

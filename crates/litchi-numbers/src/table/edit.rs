@@ -212,6 +212,7 @@ fn validate_value(value: &Value) -> Result<()> {
         Value::Empty
         | Value::Text(_)
         | Value::Boolean(_)
+        | Value::Decimal(_)
         | Value::Number(_)
         | Value::Date(_)
         | Value::Duration(_) => Ok(()),

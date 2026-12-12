@@ -542,6 +542,14 @@ fn cell_value(value: &CellValue) -> (&'static str, Option<Value<'static>>, Optio
             Some(Value::Text(text.clone().into())),
             Some(text.clone()),
         ),
+        CellValue::Decimal(value) => {
+            let shown = value.to_string();
+            let scalar = shown
+                .parse::<i64>()
+                .map(Value::Int)
+                .unwrap_or_else(|_| Value::Text(shown.clone().into()));
+            ("number", Some(scalar), Some(shown))
+        },
         CellValue::Number(number) => number_value("number", number.get()),
         CellValue::Boolean(value) => (
             "boolean",
@@ -1084,6 +1092,24 @@ impl CellWrite {
 
 /// The leaf input of a cell `value`; `None` clears the cell.
 pub(crate) fn value_input(value: &PropValue<'_>) -> Result<Option<Input>> {
+    let integer = |negative, magnitude| {
+        litchi_numbers::cell::Decimal::new(negative, magnitude, 0)
+            .map(Input::Decimal)
+            .map(Some)
+            .map_err(|_| {
+                refusal(
+                    Code::InvalidValue,
+                    "integer exceeds Numbers decimal128 precision",
+                )
+                .with_property_wire("value")
+            })
+    };
+    match value {
+        PropValue::Unsigned(value) => return integer(false, u128::from(*value)),
+        PropValue::WideInt(value) => return integer(value.is_negative(), value.unsigned_abs()),
+        PropValue::WideUnsigned(value) => return integer(false, *value),
+        _ => {},
+    }
     let staging = |error| cells_error(error);
     let non_finite = || {
         refusal(Code::InvalidValue, "a cell number must be finite")
@@ -1096,8 +1122,7 @@ pub(crate) fn value_input(value: &PropValue<'_>) -> Result<Option<Input>> {
                 Some(Scalar::Text(text)) => Some(Input::text(text).map_err(staging)?),
                 Some(Scalar::Bool(value)) => Some(Input::boolean(value)),
                 Some(Scalar::Int(value)) => {
-                    let number = value as f64;
-                    Some(Input::number(number).map_err(|_| non_finite())?)
+                    return integer(value.is_negative(), u128::from(value.unsigned_abs()));
                 },
                 Some(Scalar::Number(value)) => {
                     Some(Input::number(value).map_err(|_| non_finite())?)

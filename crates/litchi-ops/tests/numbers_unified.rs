@@ -1881,3 +1881,202 @@ fn import_reopen_preserves_formula_work_limit_and_original_workbook() {
     );
     assert_eq!(first.to_bytes().unwrap(), before);
 }
+
+fn csv_import(file: &File, data: &str) -> File {
+    let options = litchi_ops::import::Options::csv().formulas(true);
+    let commit = file
+        .import("/sheet[1]/table[1]", data.as_bytes(), &options)
+        .unwrap();
+    let next = reopen(commit.file());
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(&next)
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        file.to_bytes().unwrap()
+    );
+    let repeat = next
+        .import("/sheet[1]/table[1]", data.as_bytes(), &options)
+        .unwrap();
+    assert!(repeat.patch().is_noop(), "repeated import changed {data}");
+    assert_eq!(next.to_bytes().unwrap(), repeat.file().to_bytes().unwrap());
+    next
+}
+
+#[test]
+fn imports_exact_decimal128_values_and_preserves_out_of_range_tokens_as_text() {
+    use litchi_ops::import::Options as Import;
+    let file = create(FileFormat::Numbers).unwrap();
+    let table = "/sheet[1]/table[1]";
+    let exact = "9007199254740993,1234567890123456789012345678901234,1e-400,-1e-400,1e400\n1e-6176,1e6144,9999999999999999999999999999999999e6111,-0,10000000000000000000000000000000000";
+    let imported = csv_import(&file, exact);
+    let native = leaf(&imported);
+    let sheet = native.table(0usize, 0usize).unwrap().unwrap();
+    for (row, fields) in exact.lines().enumerate() {
+        for (column, token) in fields.split(',').enumerate() {
+            let pos = litchi_numbers::At::new(row as u32, column as u32);
+            let value = sheet.get(pos).unwrap();
+            assert_eq!(value.cell_type(), litchi_numbers::cell::Type::Number);
+            let expected = token.parse::<litchi_numbers::cell::Decimal>().unwrap();
+            let shown = imported
+                .get(&format!("{table}/{pos}")[..])
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .unwrap()
+                .into_owned();
+            assert_eq!(shown.parse(), Ok(expected), "{token} -> {shown}");
+        }
+    }
+    for token in [
+        "10000000000000000000000000000000001",
+        "1e6145",
+        "1e-6177",
+        "1e99999999999",
+    ] {
+        let after = file
+            .import(table, token.as_bytes(), &Import::csv())
+            .unwrap();
+        assert_eq!(after.value().texts(), 1);
+        assert_eq!(
+            prop(&reopen(after.file()), "/sheet[1]/table[1]/A1", "value").as_deref(),
+            Some(token)
+        );
+    }
+    let changed = csv_import(
+        &imported,
+        "9007199254740992,1234567890123456800000000000000000,0,-0",
+    );
+    assert_ne!(changed.to_bytes().unwrap(), imported.to_bytes().unwrap());
+    let set = changed
+        .set(
+            "/sheet[1]/table[1]/A1",
+            props! {litchi_ops::Key::wire("value") => 9007199254740993_i64},
+        )
+        .unwrap();
+    assert_eq!(
+        prop(&reopen(&set), "/sheet[1]/table[1]/A1", "value").as_deref(),
+        Some("9007199254740993")
+    );
+    for options in [
+        Import::csv().header(true),
+        Import::csv().infer_numbers(false),
+    ] {
+        let text = file.import(table, b"1e-400", &options).unwrap();
+        assert_eq!(text.value().texts(), 1);
+    }
+}
+
+fn cached_number(table: &litchi_numbers::Table, row: u32, col: u32) -> f64 {
+    let cache = table.formula_cache(litchi_numbers::At::new(row, col));
+    let Some(litchi_numbers::table::FormulaCachedValue::Number(number)) = cache else {
+        panic!("missing numeric cache at {row}, {col}: {cache:?}")
+    };
+    number.get()
+}
+
+#[test]
+fn mixed_rows_skip_unchanged_formula_slots_and_refresh_dependents() {
+    let file = create(FileFormat::Numbers).unwrap();
+    let first = csv_import(&file, "1,=1+1");
+    for replacement in ["2", "text", "", "0.3", "-0"] {
+        let updated = csv_import(&first, &format!("{replacement},=1+1"));
+        let native = leaf(&updated);
+        let table = native.table(0usize, 0usize).unwrap().unwrap();
+        let scalar = table
+            .get(litchi_numbers::At::new(0, 0))
+            .map(|v| v.as_text())
+            .unwrap_or_default();
+        assert_eq!(scalar, replacement);
+        assert_eq!(cached_number(table, 0, 1), 2.0);
+    }
+    let first = csv_import(&file, "1,=A1+1,=B1+1");
+    let next = csv_import(&first, "2,=A1+1,=B1+1");
+    let native = leaf(&next);
+    let table = native.table(0usize, 0usize).unwrap().unwrap();
+    assert_eq!(cached_number(table, 0, 1), 3.0);
+    assert_eq!(cached_number(table, 0, 2), 4.0);
+    let replaced = csv_import(&csv_import(&file, "=1"), "=2");
+    assert_eq!(
+        cached_number(
+            leaf(&replaced).table(0usize, 0usize).unwrap().unwrap(),
+            0,
+            0
+        ),
+        2.0
+    );
+}
+
+#[test]
+fn formula_work_refusals_report_the_planner_limit() {
+    use litchi_numbers::table::cells::{Error as CellError, LimitKind as CellLimit};
+    let limits = litchi_numbers::SemanticLimits::builder()
+        .max_formula_render_work(1)
+        .unwrap()
+        .build()
+        .unwrap();
+    let options = litchi_ops::OpenOptions::new()
+        .numbers_options(litchi_numbers::OpenOptions::new().semantic_limits(limits));
+    let file = litchi_ops::open_bytes_with(
+        create(FileFormat::Numbers).unwrap().to_bytes().unwrap(),
+        &options,
+    )
+    .unwrap();
+    let path = "/sheet[1]/table[1]/A1";
+    for err in [
+        file.import(
+            path,
+            b"=1+2",
+            &litchi_ops::import::Options::csv().formulas(true),
+        )
+        .unwrap_err(),
+        file.set(path, props! {litchi_ops::Key::wire("formula")=>"=1+2"})
+            .unwrap_err(),
+    ] {
+        assert!(matches!(
+            err.leaf(),
+            Source::Iwork(litchi_ops::format::iwork::LeafError::NumbersCells(
+                CellError::Limit {
+                    kind: CellLimit::FormulaWork,
+                    observed: 2,
+                    maximum: 1,
+                    ..
+                }
+            ))
+        ));
+    }
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::test_runner::Config { cases: 16, failure_persistence: None, ..Default::default() })]
+    #[test]
+    fn csv_grids_round_trip_after_random_edits(rows in proptest::collection::vec(
+        ((0usize..6,1u8..20,0usize..3,1u8..6),(0usize..6,1u8..20,0usize..3,1u8..6)), 1..5)) {
+        let decimals=["9007199254740993","-1e-400","0.01","1234567890123456789012345678901234","1e400","-0"];
+        let texts=["pear","雪","count, total"];
+        let mut file=create(FileFormat::Numbers).unwrap();
+        for pass in 0..2 {
+            let grid=rows.iter().map(|(a,b)|if pass==0{*a}else{*b}).collect::<Vec<_>>();
+            let input=grid.iter().enumerate().map(|(i,&(d,n,t,k))|
+                format!("{},{n},\"{}\",=B{}+{k},=D{}+1",decimals[d],texts[t],i+1,i+1)
+            ).collect::<Vec<_>>().join("\n");
+            file=csv_import(&file,&input);
+            let native=leaf(&file);
+            let table=native.table(0usize,0usize).unwrap().unwrap();
+            for (i,&(d,n,t,k)) in grid.iter().enumerate() {
+                let row=i as u32;
+                let expected=[decimals[d].to_owned(),n.to_string(),texts[t].to_owned(),format!("=(B{}+{k})",i+1),format!("=(D{}+1)",i+1)];
+                for (column,text) in expected.iter().enumerate(){
+                    let actual=table.get(litchi_numbers::At::new(row,column as u32)).unwrap().as_text();
+                    proptest::prop_assert_eq!(&actual,text);
+                }
+                proptest::prop_assert_eq!(cached_number(table,row,3),f64::from(n+k));
+                proptest::prop_assert_eq!(cached_number(table,row,4),f64::from(n+k+1));
+            }
+        }
+    }
+}

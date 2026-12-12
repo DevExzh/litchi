@@ -1394,6 +1394,7 @@ impl SidecarTables {
     {
         let value = match source.value {
             ValueSource::Empty => Value::Empty,
+            ValueSource::Decimal(value) => Value::Decimal(value),
             ValueSource::Number(value) => {
                 Value::Number(FiniteF64::new(value.get()).map_err(|_| resolver.invalid_scalar())?)
             },

@@ -795,7 +795,7 @@ fn value_type(value: &litchi_pages::table::read::Value) -> &'static str {
     match value {
         Value::Empty => "empty",
         Value::Text(_) => "text",
-        Value::Number(_) => "number",
+        Value::Number(_) | Value::Decimal(_) => "number",
         Value::Boolean(_) => "boolean",
         Value::Date(_) => "date",
         Value::Duration(_) => "duration",

@@ -5,6 +5,9 @@
 
 use std::fmt;
 
+mod decimal;
+pub use decimal::{Decimal, DecimalError};
+
 /// Failure returned when an iWork semantic scalar is not finite.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("semantic scalar must be finite")]
@@ -110,6 +113,8 @@ pub enum Value {
     Text(String),
     /// Numeric value.
     Number(FiniteF64),
+    /// A numeric value whose exact spelling would be lost as binary64.
+    Decimal(Decimal),
     /// Boolean value.
     Boolean(bool),
     /// Seconds since Apple's 2001-01-01 UTC epoch.
@@ -177,6 +182,7 @@ impl Value {
             Self::Empty
             | Self::Text(_)
             | Self::Number(_)
+            | Self::Decimal(_)
             | Self::Boolean(_)
             | Self::Duration(_)
             | Self::Formula(_)
@@ -196,7 +202,7 @@ impl Value {
         match self {
             Self::Empty => Type::Empty,
             Self::Text(_) => Type::Text,
-            Self::Number(_) => Type::Number,
+            Self::Number(_) | Self::Decimal(_) => Type::Number,
             Self::Boolean(_) => Type::Boolean,
             Self::Date(_) => Type::Date,
             Self::Duration(_) => Type::Duration,
@@ -210,6 +216,7 @@ impl Value {
     pub fn as_text(&self) -> String {
         match self {
             Self::Empty => String::new(),
+            Self::Decimal(value) => value.to_string(),
             Self::Text(value) | Self::Formula(value) => value.clone(),
             Self::Number(value) | Self::Date(value) | Self::Duration(value) => {
                 value.get().to_string()
@@ -224,6 +231,7 @@ impl Value {
     pub fn as_number(&self) -> Option<f64> {
         match self {
             Self::Number(value) | Self::Date(value) | Self::Duration(value) => Some(value.get()),
+            Self::Decimal(value) => value.as_f64(),
             Self::Text(value) => value
                 .parse::<f64>()
                 .ok()
@@ -239,6 +247,7 @@ impl Value {
         match self {
             Self::Boolean(value) => Some(*value),
             Self::Number(value) => Some(value.get() != 0.0),
+            Self::Decimal(value) => Some(value.coefficient() != 0),
             Self::Text(value) => {
                 if value.eq_ignore_ascii_case("true")
                     || value.eq_ignore_ascii_case("yes")

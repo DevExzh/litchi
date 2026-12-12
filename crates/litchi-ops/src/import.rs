@@ -9,7 +9,9 @@
 //!
 //! Numbers imports into one existing table at `/sheet[N]/table[M]` or an
 //! origin cell such as `/sheet[1]/table[1]/B2`. The fields must fit that
-//! table. Dates use native seconds since 2001-01-01. With formula inference
+//! table. Numeric inference writes exact finite decimal128 values, including
+//! signed zero. Values requiring rounding or outside the decimal128 range
+//! remain text. Dates use native seconds since 2001-01-01. With formula inference
 //! enabled, formulas must be supported by the Numbers cell editor.
 //!
 //! ```
@@ -533,6 +535,10 @@ pub(crate) struct Field {
 pub(crate) struct Table {
     text: String,
     fields: Vec<Field>,
+    /// First data row eligible for native decimal inference. The Numbers
+    /// adapter receives the unmodified token, including its exponent.
+    #[cfg(feature = "numbers")]
+    pub(crate) decimal_start: Option<u32>,
     rows: u32,
     columns: u32,
 }
@@ -659,7 +665,11 @@ pub(crate) fn parse_for_format(
     let mut parser = Tokenizer::new(body, dialect)
         .map_err(leaf)?
         .first_line(1 + usize::from(declared.is_some()));
-    let mut table = Table::default();
+    let mut table = Table {
+        #[cfg(feature = "numbers")]
+        decimal_start: (numbers_table && options.numbers).then_some(u32::from(options.header)),
+        ..Table::default()
+    };
     let mut staged = 0usize;
     let mut record = 0u32;
     while parser.next_record() {
@@ -797,8 +807,9 @@ fn infer(
             formula
         })?));
     }
-    if options.numbers
-        && let Some(value) = number(field, numbers_table)
+    if !numbers_table
+        && options.numbers
+        && let Some(value) = number(field)
     {
         let lexical = if canonical_number(field) {
             store(field)?
@@ -831,7 +842,7 @@ fn infer(
 /// The number grammar: `[+-]? (digits ('.' digits*)? | '.' digits)
 /// ([eE] [+-]? digits)?`. Numbers decimal128 also preserves signed zero
 /// and subnormals, which have no exact BIFF representation.
-fn number(field: &str, numbers_table: bool) -> Option<f64> {
+fn number(field: &str) -> Option<f64> {
     let bytes = field.as_bytes();
     let mut index = usize::from(matches!(bytes.first(), Some(b'+' | b'-')));
     let integer = digits(bytes, &mut index);
@@ -856,9 +867,6 @@ fn number(field: &str, numbers_table: bool) -> Option<f64> {
         return None;
     }
     let value: f64 = field.parse().ok()?;
-    if numbers_table {
-        return value.is_finite().then_some(value);
-    }
     if !value.is_finite() || !(value.is_normal() || value == 0.0) {
         return None;
     }

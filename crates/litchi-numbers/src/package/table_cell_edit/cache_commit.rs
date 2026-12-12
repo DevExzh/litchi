@@ -135,9 +135,9 @@ pub(super) fn prepare_existing_formula_index<'source>(
         uuid_upper: selected.uid_upper,
     };
     let (owners, records) = prepare_dependency_payloads(source, target, budget, path)?;
-    let dependency_hosts = authorized_cache_phase(source, budget, path, |limits, remaining| {
+    let dependency_hosts = authorized_cache_phase(source, budget, path, |limits| {
         cache::collect_formula_hosts(identity, &owners, &records, limits)
-            .map_err(|error| map_cache_error(error, path, remaining))
+            .map_err(|error| map_cache_error(error, path))
     })?;
     let (cells, entries, payloads, caches) =
         prepare_complete_formula_cells(source, target, identity, budget, path)?;
@@ -188,9 +188,9 @@ pub(super) fn prepare_existing_formula_index<'source>(
         footer_rows: u32::try_from(target.native.settings.footer_row_count())
             .map_err(|_| Error::InvalidSource { path })?,
     }];
-    authorized_cache_phase(source, budget, path, |limits, remaining| {
+    authorized_cache_phase(source, budget, path, |limits| {
         let usage = cache::validate_formula_coverage(&entries, &payloads, &table, limits)
-            .map_err(|error| map_cache_error(error, path, remaining))?;
+            .map_err(|error| map_cache_error(error, path))?;
         Ok(((), usage))
     })?;
     let formula_list = prepare_formula_list_source(
@@ -975,15 +975,12 @@ fn authorized_cache_phase<T>(
     source: &Package,
     budget: &mut budget::TransactionBudget,
     path: Path,
-    operation: impl FnOnce(
-        cache::CacheLimits,
-        budget::Remaining,
-    ) -> Result<(T, cache::CacheUsage), Error>,
+    operation: impl FnOnce(cache::CacheLimits) -> Result<(T, cache::CacheUsage), Error>,
 ) -> Result<T, Error> {
     let remaining = budget.remaining()?;
     let limits = cache_limits(source, remaining, path)?;
     authorized_phase(budget, remaining, || {
-        let (value, usage) = operation(limits, remaining)?;
+        let (value, usage) = operation(limits)?;
         Ok((value, cache_usage(usage, path)?))
     })
 }
@@ -1126,6 +1123,10 @@ pub(super) fn prepare_final_cache(
         for change in changes {
             let value = match change.input_ref() {
                 None => cache::FinalValue::clear(),
+                Some(Input::Decimal(value)) => decimal_cache(*value).map_or_else(
+                    cache::FinalValue::unrepresentable,
+                    cache::FinalValue::number,
+                ),
                 Some(Input::Number(value)) => cache::FinalValue::number(to_native(*value)),
                 Some(Input::Boolean(value)) => cache::FinalValue::boolean(*value),
                 Some(Input::Text(_)) => cache::FinalValue::aggregate_ignored(),
@@ -1224,6 +1225,10 @@ pub(super) fn prepare_final_overlay(
             let value = match change.input_ref() {
                 Some(Input::Formula { .. }) => continue,
                 None => cache::FinalValue::clear(),
+                Some(Input::Decimal(value)) => decimal_cache(*value).map_or_else(
+                    cache::FinalValue::unrepresentable,
+                    cache::FinalValue::number,
+                ),
                 Some(Input::Number(value)) => cache::FinalValue::number(to_native(*value)),
                 Some(Input::Boolean(value)) => cache::FinalValue::boolean(*value),
                 Some(Input::Text(_)) => cache::FinalValue::aggregate_ignored(),
@@ -1300,16 +1305,16 @@ pub(super) fn prepare_final_cache_from_sets<'artifact>(
         validate_external_baseline(external_baseline, tables, identity.owner, path)?;
         Ok(((), external_validation))
     })?;
-    authorized_cache_phase(source, budget, path, |limits, remaining| {
+    authorized_cache_phase(source, budget, path, |limits| {
         let usage =
             cache::validate_formula_cell_payloads(formulas.cells, formulas.payloads, limits)
-                .map_err(|error| map_cache_error(error, path, remaining))?;
+                .map_err(|error| map_cache_error(error, path))?;
         Ok(((), usage))
     })?;
-    let mut evaluator = authorized_cache_phase(source, budget, path, |limits, remaining| {
+    let mut evaluator = authorized_cache_phase(source, budget, path, |limits| {
         let (evaluator, usage) =
             cache::StrictEvaluator::new(formulas.entries, formulas.payloads, tables, limits)
-                .map_err(|error| map_cache_error(error, path, remaining))?;
+                .map_err(|error| map_cache_error(error, path))?;
         Ok((evaluator, usage))
     })?;
     let cache_source = cache::CacheSource {
@@ -1322,7 +1327,7 @@ pub(super) fn prepare_final_cache_from_sets<'artifact>(
         formulas: formulas.cells,
         source_formulas: formulas.source_cells,
     };
-    let plan = authorized_cache_phase(source, budget, path, |limits, remaining| {
+    let plan = authorized_cache_phase(source, budget, path, |limits| {
         let plan = if let Some(logical) = logical {
             cache::plan_final_cache_with_logical_graph(
                 cache_source,
@@ -1351,7 +1356,7 @@ pub(super) fn prepare_final_cache_from_sets<'artifact>(
                 &mut evaluator,
             )
         }
-        .map_err(|error| map_cache_error(error, path, remaining))?;
+        .map_err(|error| map_cache_error(error, path))?;
         let usage = plan.usage;
         Ok((plan, usage))
     })?;
@@ -1364,6 +1369,14 @@ pub(super) fn prepare_final_cache_from_sets<'artifact>(
         refreshed_hosts,
         rewrites: plan.rewrites,
     })
+}
+
+fn decimal_cache(value: crate::cell::Decimal) -> Option<litchi_iwa_common::formula::FiniteF64> {
+    let number = value.as_f64()?;
+    if number == 0.0 && value.coefficient() != 0 {
+        return None;
+    }
+    litchi_iwa_common::formula::FiniteF64::new(number).ok()
 }
 
 struct SemanticBaseline {
@@ -1424,6 +1437,10 @@ impl SemanticBaseline {
             };
             match cell.value() {
                 Value::Empty => {},
+                Value::Decimal(value) => match decimal_cache(*value) {
+                    Some(number) => values.push((coordinate, cache::ScalarValue::Number(number))),
+                    None => unsupported.push(coordinate),
+                },
                 Value::Number(value) => {
                     values.push((coordinate, cache::ScalarValue::Number(to_native(*value))))
                 },
@@ -1596,6 +1613,11 @@ impl cache::CacheBaseline for FinalBaseline<'_> {
             .view(crate::table::At::new(coordinate.row, coordinate.column))
         {
             crate::table::View::Missing | crate::table::View::Stored(Value::Empty) => Ok(None),
+            crate::table::View::Stored(Value::Decimal(value)) => decimal_cache(*value)
+                .map(|number| Some(cache::ScalarValue::Number(number)))
+                .ok_or(cache::Error::UnsupportedDependency(
+                    cache::Unsupported::CacheType,
+                )),
             crate::table::View::Stored(Value::Number(value)) => {
                 Ok(Some(cache::ScalarValue::Number(to_native(*value))))
             },
@@ -1919,9 +1941,9 @@ fn collect_formula_entries<'source>(
         let root = message_payload(source, route.message, path)?;
         Ok(((segments, root), segment_usage))
     })?;
-    authorized_cache_phase(source, budget, path, |limits, remaining| {
+    authorized_cache_phase(source, budget, path, |limits| {
         cache::collect_formula_list(identity, root, &segments, route.entries, limits)
-            .map_err(|error| map_cache_error(error, path, remaining))
+            .map_err(|error| map_cache_error(error, path))
     })
 }
 
@@ -2205,7 +2227,7 @@ fn tile_report_usage(report: tile::TileReport, path: Path) -> Result<budget::Usa
     })
 }
 
-fn map_cache_error(error: cache::Error, path: Path, remaining: budget::Remaining) -> Error {
+fn map_cache_error(error: cache::Error, path: Path) -> Error {
     match error {
         cache::Error::InvalidSource => Error::InvalidSource { path },
         cache::Error::UnsupportedDependency(cache::Unsupported::HeaderNameManager) => {
@@ -2217,11 +2239,31 @@ fn map_cache_error(error: cache::Error, path: Path, remaining: budget::Remaining
             )
         },
         cache::Error::UnsupportedDependency(_) => cache_refusal(path),
-        cache::Error::Limit { observed, .. } => Error::Limit {
-            kind: LimitKind::FormulaWork,
+        cache::Error::Limit {
+            kind,
             observed,
-            maximum: remaining.formula_work,
-            path,
+            maximum,
+        } => {
+            use cache::LimitKind as Resource;
+            let kind = match kind {
+                Resource::WireBytes => LimitKind::WireBytes,
+                Resource::WireFields => LimitKind::WireFields,
+                Resource::WireWork | Resource::Nesting => LimitKind::WireWork,
+                Resource::WireReferences | Resource::GraphEdges => LimitKind::References,
+                Resource::WireText => LimitKind::OwnedValueBytes,
+                Resource::GraphNodes | Resource::CacheCells => LimitKind::RetainedElements,
+                Resource::FormulaWork => LimitKind::FormulaWork,
+                Resource::GraphWork => LimitKind::TransactionWork,
+                Resource::RetainedBytes => LimitKind::RetainedBytes,
+                Resource::ScratchBytes => LimitKind::PeakScratchBytes,
+                Resource::Allocations => LimitKind::AllocationEvents,
+            };
+            Error::Limit {
+                kind,
+                observed,
+                maximum,
+                path,
+            }
         },
         cache::Error::Allocation { amount } => Error::Allocation {
             kind: LimitKind::RetainedElements,

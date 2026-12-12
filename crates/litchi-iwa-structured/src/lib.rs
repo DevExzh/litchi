@@ -697,6 +697,7 @@ fn validate_parts(
                 Value::Text(value) | Value::Formula(value) | Value::Error(value) => value.len(),
                 Value::Empty
                 | Value::Number(_)
+                | Value::Decimal(_)
                 | Value::Boolean(_)
                 | Value::Date(_)
                 | Value::Duration(_) => 0,
@@ -779,6 +780,7 @@ fn table_text(table: &Table) -> impl Iterator<Item = Text<'_>> + '_ {
         },
         Value::Empty
         | Value::Number(_)
+        | Value::Decimal(_)
         | Value::Boolean(_)
         | Value::Date(_)
         | Value::Duration(_) => None,

@@ -1098,7 +1098,7 @@ fn value_type(value: &litchi_keynote::slide::table::cells::Value) -> &'static st
     use litchi_keynote::slide::table::cells::Value as V;
     match value {
         V::Text(_) => "text",
-        V::Number(_) => "number",
+        V::Number(_) | V::Decimal(_) => "number",
         V::Boolean(_) => "boolean",
         V::Date(_) => "date",
         V::Duration(_) => "duration",

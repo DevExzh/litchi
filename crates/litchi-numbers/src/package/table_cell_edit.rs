@@ -2188,8 +2188,7 @@ fn commit_existing_scalar_tiles(
         .map_err(|error| map_tile_error(error, path))?;
         recorded?;
         if plan.execution_requirements().output_bytes() == 0
-            && (rich_prepared.keys[start..end].iter().any(Option::is_none)
-                || !cache_changes.is_empty())
+            && (expected_transitions != 0 || !cache_changes.is_empty())
         {
             return Err(Error::Verification { path });
         }
@@ -5938,6 +5937,7 @@ fn scalar_change(
             ));
         },
         None => tile::BncChange::Clear,
+        Some(Input::Decimal(value)) => tile::BncChange::Set(tile::ScalarInput::Decimal(*value)),
         Some(Input::Number(value)) => tile::BncChange::Set(tile::ScalarInput::Number(*value)),
         Some(Input::Boolean(value)) => tile::BncChange::Set(tile::ScalarInput::Boolean(*value)),
         Some(Input::Date(value)) => tile::BncChange::Set(tile::ScalarInput::Date(*value)),
@@ -5961,6 +5961,18 @@ fn validate_prepared_tile_transitions(
     if changes.len() != rich_keys.len() {
         return Err(Error::Verification { path });
     }
+    let mut unchanged = plan.unchanged_formulas().iter().peekable();
+    let mut skip = |index: usize| {
+        let change = &changes[index];
+        rich_keys[index].is_some()
+            || (matches!(change.input_ref(), Some(Input::Formula { .. }))
+                && unchanged
+                    .next_if(|proof| {
+                        proof.row == change.position().row() % tile_size
+                            && proof.column == change.position().column()
+                    })
+                    .is_some())
+    };
     let mut cursor = 0usize;
     let mut validation_error = None;
     let visited = plan
@@ -6041,7 +6053,7 @@ fn validate_prepared_tile_transitions(
                     cursor += 1;
                     return;
                 }
-                if rich_keys[cursor].is_some() {
+                if skip(cursor) {
                     cursor += 1;
                     continue;
                 }
@@ -6054,10 +6066,10 @@ fn validate_prepared_tile_transitions(
     if let Some(error) = validation_error {
         return Err(error);
     }
-    while cursor < changes.len() && rich_keys[cursor].is_some() {
+    while cursor < changes.len() && skip(cursor) {
         cursor += 1;
     }
-    if cursor != changes.len() {
+    if cursor != changes.len() || unchanged.next().is_some() {
         return Err(Error::Verification { path });
     }
     Ok(visited)

@@ -75,6 +75,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use litchi_iwa_common::formula::FiniteF64;
+use litchi_iwa_common::table::cell::value::Decimal;
 
 const BNC_VERSION: u8 = 5;
 const BNC_PREFIX_LEN: usize = 8;
@@ -369,13 +370,14 @@ pub struct BncCellView<'a> {
     cell_type: u8,
     fields: [Option<&'a [u8]>; FIELD_COUNT],
     cached_scalar: Option<CachedScalar>,
+    decimal: Option<Decimal>,
     tail: &'a [u8],
     limits: Limits,
 }
 
 #[derive(Clone, Copy)]
 struct DecodedScalarFields {
-    decimal: Option<FiniteF64>,
+    decimal: Option<Decimal>,
     number: Option<FiniteF64>,
     date: Option<FiniteF64>,
 }
@@ -408,6 +410,7 @@ fn encoded_cache_matches(value: ScalarValue, encoded: &EncodedScalar) -> Result<
     );
     Ok(match value {
         ScalarValue::String(_) => encoded.cell_type == CELL_TYPE_TEXT,
+        ScalarValue::Decimal(value) => encoded.bytes == encode_decimal(value),
         ScalarValue::Number(value) => number_matches(decoded, value),
         ScalarValue::Boolean(value) => decoded == Some(CachedScalar::Boolean(value)),
         ScalarValue::Date(value) => decoded == Some(CachedScalar::Date(value)),
@@ -457,6 +460,7 @@ pub enum CachedScalar {
 pub enum ScalarValue {
     String(u32),
     RichText(u32),
+    Decimal(Decimal),
     Number(FiniteF64),
     Boolean(bool),
     Date(FiniteF64),
@@ -2077,6 +2081,7 @@ impl<'a> BncCellView<'a> {
             cell_type: data[1],
             fields,
             cached_scalar: cached_scalar_from(data[1], decoded_scalar_fields),
+            decimal: decoded_scalar_fields.decimal,
             tail: &data[cursor..],
             limits: *limits,
         })
@@ -2403,9 +2408,15 @@ impl<'a> BncCellView<'a> {
                 self.stored_value() == StoredValue::Duration
                     && self.cached_scalar == Some(CachedScalar::Duration(seconds))
             },
+            ScalarValue::Decimal(value) => {
+                self.stored_value() == StoredValue::Number && self.decimal == Some(value)
+            },
             ScalarValue::Number(value) => {
                 self.stored_value() == StoredValue::Number
                     && number_matches(self.cached_scalar, value)
+                    && self
+                        .decimal
+                        .is_none_or(|stored| decimal_matches_f64(stored, value.get()))
             },
             ScalarValue::Boolean(value) => {
                 self.stored_value() == StoredValue::Boolean
@@ -2714,6 +2725,20 @@ impl<'a> BncCellView<'a> {
         )
     }
 
+    fn encoded_decimal(&self, bytes: [u8; 16]) -> EncodedScalar {
+        let cell_type = match self.u32_field(CELL_FORMAT_KIND_FLAG) {
+            Some(CURRENCY_CELL_FORMAT_KIND) => CELL_TYPE_ALTERNATE_NUMBER,
+            Some(DATE_TIME_CELL_FORMAT_KIND) => CELL_TYPE_RICH_TEXT_OR_NUMBER,
+            _ => CELL_TYPE_NUMBER,
+        };
+        EncodedScalar {
+            cell_type,
+            flag: DECIMAL_FLAG,
+            bytes,
+            length: 16,
+        }
+    }
+
     fn encode_scalar(&self, value: ScalarValue) -> Result<EncodedScalar> {
         let mut encoded = EncodedScalar {
             cell_type: CELL_TYPE_EMPTY,
@@ -2746,16 +2771,17 @@ impl<'a> BncCellView<'a> {
                 );
                 encoded.length = 8;
             },
-            ScalarValue::Number(value) => {
-                encoded.cell_type = match self.u32_field(CELL_FORMAT_KIND_FLAG) {
-                    Some(CURRENCY_CELL_FORMAT_KIND) => CELL_TYPE_ALTERNATE_NUMBER,
-                    Some(DATE_TIME_CELL_FORMAT_KIND) => CELL_TYPE_RICH_TEXT_OR_NUMBER,
-                    _ => CELL_TYPE_NUMBER,
-                };
-                encoded.flag = DECIMAL_FLAG;
-                encoded.bytes = decimal128_le(value.get())?;
-                encoded.length = 16;
+            ScalarValue::Decimal(_)
+                if self.u32_field(CELL_FORMAT_KIND_FLAG) == Some(DURATION_CELL_FORMAT_KIND) =>
+            {
+                return Err(Error::InvalidFormat(
+                    "A duration cell cannot store a decimal128 value".to_owned(),
+                ));
             },
+            ScalarValue::Number(value) => {
+                encoded = self.encoded_decimal(decimal128_le(value.get())?)
+            },
+            ScalarValue::Decimal(value) => encoded = self.encoded_decimal(encode_decimal(value)),
             ScalarValue::Boolean(value) => {
                 encoded.cell_type = CELL_TYPE_BOOLEAN;
                 encoded.flag = NUMBER_FLAG;
@@ -2893,6 +2919,7 @@ impl<'a> BncCellView<'a> {
             ScalarValue::String(identifier) => {
                 self.prefix[1] == CELL_TYPE_TEXT && self.u32_field(STRING_FLAG) == Some(identifier)
             },
+            ScalarValue::Decimal(value) => self.decimal == Some(value),
             ScalarValue::Number(value) => number_matches(self.cached_scalar, value),
             ScalarValue::Boolean(value) => self.cached_scalar == Some(CachedScalar::Boolean(value)),
             ScalarValue::Date(value) => self.cached_scalar == Some(CachedScalar::Date(value)),
@@ -3084,7 +3111,7 @@ fn decode_scalar_fields<'a>(
     mut field: impl FnMut(u32) -> Option<&'a [u8]>,
 ) -> Result<DecodedScalarFields> {
     Ok(DecodedScalarFields {
-        decimal: field(DECIMAL_FLAG).map(decode_decimal128_le).transpose()?,
+        decimal: field(DECIMAL_FLAG).map(decode_decimal).transpose()?,
         number: field(NUMBER_FLAG).map(read_f64_le).transpose()?,
         date: field(DATE_FLAG).map(read_f64_le).transpose()?,
     })
@@ -3094,7 +3121,8 @@ fn cached_scalar_from(cell_type: u8, fields: DecodedScalarFields) -> Option<Cach
     match cell_type {
         CELL_TYPE_NUMBER | CELL_TYPE_RICH_TEXT_OR_NUMBER | CELL_TYPE_ALTERNATE_NUMBER => fields
             .decimal
-            .or(fields.number)
+            .map(|value| value.as_f64().and_then(|v| FiniteF64::new(v).ok()))
+            .unwrap_or(fields.number)
             .map(CachedScalar::Number)
             .or(Some(CachedScalar::Unsupported(cell_type))),
         CELL_TYPE_TEXT | CELL_TYPE_ERROR => Some(CachedScalar::Unsupported(cell_type)),
@@ -3148,10 +3176,12 @@ fn finite_spreadsheet_days_to_seconds(days: FiniteF64) -> Result<FiniteF64> {
 /// Returns an error when `data` is not exactly one decimal128 value or the
 /// decoded result is non-finite.
 pub fn read_decimal128_le(data: &[u8]) -> Result<f64> {
-    decode_decimal128_le(data).map(FiniteF64::get)
+    decode_decimal(data)?.as_f64().ok_or_else(|| {
+        Error::ParseError("Numbers decimal128 field exceeds the finite f64 range".to_owned())
+    })
 }
 
-fn decode_decimal128_le(data: &[u8]) -> Result<FiniteF64> {
+fn decode_decimal(data: &[u8]) -> Result<Decimal> {
     let bits = u128::from_le_bytes(data.try_into().map_err(|_| {
         Error::ParseError("Expected a sixteen-byte Numbers decimal128 field".to_owned())
     })?);
@@ -3162,41 +3192,26 @@ fn decode_decimal128_le(data: &[u8]) -> Result<FiniteF64> {
             "Invalid or non-finite Numbers decimal128 field".to_owned(),
         ));
     }
-    let exponent = biased - DECIMAL128_EXPONENT_BIAS;
-    // A binary64 operation rounds only once when both operands are exact.
-    // Divide by an exact integer power for fractional amounts. Multiplying
-    // by a rounded reciprocal can move even ordinary prices by one ULP.
-    let magnitude = if coefficient <= (1_u128 << 53) && (-19..=19).contains(&exponent) {
-        let coefficient = coefficient as f64;
-        let scale = 10_u64.pow(exponent.unsigned_abs()) as f64;
-        if exponent < 0 {
-            coefficient / scale
-        } else {
-            coefficient * scale
-        }
-    } else {
-        // Keep all decimal digits until the standard library rounds to
-        // binary64. The buffer fits 34 digits, 'e', a sign and four digits.
-        use std::io::Write as _;
-        let mut buffer = [0_u8; 40];
-        let mut out = std::io::Cursor::new(&mut buffer[..]);
-        write!(out, "{coefficient}e{exponent}").map_err(|_| {
-            Error::ParseError("Numbers decimal128 spelling exceeds its bound".to_owned())
-        })?;
-        let len = out.position() as usize;
-        std::str::from_utf8(&buffer[..len])
-            .ok()
-            .and_then(|s| s.parse::<f64>().ok())
-            .ok_or_else(|| Error::ParseError("Invalid Numbers decimal128 spelling".to_owned()))?
-    };
-    let value = if bits >> DECIMAL128_SIGN_BIT != 0 {
-        -magnitude
-    } else {
-        magnitude
-    };
-    FiniteF64::new(value).map_err(|_error| {
-        Error::ParseError("Numbers BNC decimal128 field must decode to a finite value".to_owned())
-    })
+    Decimal::new(
+        bits >> DECIMAL128_SIGN_BIT != 0,
+        coefficient,
+        biased - DECIMAL128_EXPONENT_BIAS,
+    )
+    .map_err(|_| Error::ParseError("Invalid Numbers decimal128 value".to_owned()))
+}
+
+fn encode_decimal(value: Decimal) -> [u8; 16] {
+    let biased = (value.exponent() + DECIMAL128_EXPONENT_BIAS) as u128;
+    (value.coefficient()
+        | biased << DECIMAL128_COEFFICIENT_BITS
+        | u128::from(value.is_sign_negative()) << DECIMAL128_SIGN_BIT)
+        .to_le_bytes()
+}
+
+/// Whether the shortest round-trip spelling of a finite binary64 is
+/// exactly this decimal, including the sign of zero.
+pub fn decimal_matches_f64(decimal: Decimal, number: f64) -> bool {
+    decimal128_le(number).is_ok_and(|bytes| bytes == encode_decimal(decimal))
 }
 
 /// Encode the finite `f64`'s shortest round-tripping decimal spelling into
@@ -3213,99 +3228,46 @@ pub fn decimal128_le(value: f64) -> Result<[u8; 16]> {
             "Numbers cannot encode a non-finite decimal value".to_owned(),
         ));
     }
-    let negative = value.is_sign_negative();
-    let magnitude = value.abs();
-    let mut formatting_buffer = ryu::Buffer::new();
-    let spelling = if magnitude == 0.0 {
-        "0"
-    } else {
-        formatting_buffer.format_finite(magnitude)
-    };
-    let (mantissa, explicit_exponent) = spelling
-        .split_once(['e', 'E'])
-        .map_or((spelling, 0), |(mantissa, exponent)| {
-            (mantissa, exponent.parse::<i32>().unwrap_or(i32::MIN))
-        });
-    if explicit_exponent == i32::MIN {
-        return Err(Error::ParseError(format!(
-            "Could not encode Numbers decimal {spelling:?}"
-        )));
-    }
-    let fractional_digit_count = mantissa
-        .split_once('.')
-        .map_or(0usize, |(_, fraction)| fraction.len());
-    let mut coefficient = 0u128;
-    let mut digit_count = 0usize;
-    let mut trailing_zeroes = 0i32;
-    for byte in mantissa.bytes() {
-        if byte == b'.' {
-            continue;
-        }
-        let digit = byte
-            .checked_sub(b'0')
-            .filter(|digit| *digit <= 9)
-            .ok_or_else(|| {
-                Error::ParseError(format!("Could not encode Numbers decimal {spelling:?}"))
-            })?;
-        coefficient = coefficient
-            .checked_mul(10)
-            .and_then(|value| value.checked_add(u128::from(digit)))
-            .ok_or_else(|| {
-                Error::ParseError(format!("Could not encode Numbers decimal {spelling:?}"))
-            })?;
-        digit_count = digit_count
-            .checked_add(1)
-            .ok_or_else(|| Error::ParseError("Numbers decimal digit count overflow".to_owned()))?;
-        trailing_zeroes = if digit == 0 {
-            trailing_zeroes.checked_add(1).ok_or_else(|| {
-                Error::ParseError("Numbers decimal trailing-zero count overflow".to_owned())
-            })?
-        } else {
-            0
-        };
-    }
-    if digit_count == 0 {
-        return Err(Error::ParseError(format!(
-            "Could not encode Numbers decimal {spelling:?}"
-        )));
-    }
-    if coefficient == 0 {
-        trailing_zeroes = 0;
-    } else {
-        let mut remaining_zeroes = trailing_zeroes;
-        while remaining_zeroes > 0 {
-            coefficient /= 10;
-            remaining_zeroes -= 1;
-        }
-    }
-    if coefficient >= (1u128 << DECIMAL128_COEFFICIENT_BITS) {
-        return Err(Error::ParseError(
-            "Numbers decimal coefficient exceeds 113 bits".to_owned(),
-        ));
-    }
-    let fractional_digits_i32 = i32::try_from(fractional_digit_count)
-        .map_err(|_error| Error::ParseError("Numbers decimal exponent overflow".to_owned()))?;
-    let exponent = explicit_exponent
-        .checked_sub(fractional_digits_i32)
-        .and_then(|exponent_value| exponent_value.checked_add(trailing_zeroes))
-        .ok_or_else(|| Error::ParseError("Numbers decimal exponent overflow".to_owned()))?;
-    let biased_exponent = exponent
-        .checked_add(DECIMAL128_EXPONENT_BIAS)
-        .filter(|exponent_value| (0..=0x3fff).contains(exponent_value))
-        .ok_or_else(|| Error::ParseError("Numbers decimal exponent is out of range".to_owned()))?;
-    let biased_exponent_u128 = u128::try_from(biased_exponent)
-        .map_err(|_error| Error::ParseError("Numbers decimal exponent is negative".to_owned()))?;
-    let mut encoded = coefficient | (biased_exponent_u128 << DECIMAL128_COEFFICIENT_BITS);
-    if negative {
-        encoded |= 1u128 << DECIMAL128_SIGN_BIT;
-    }
-    Ok(encoded.to_le_bytes())
+    ryu::Buffer::new()
+        .format_finite(value)
+        .parse::<Decimal>()
+        .map(encode_decimal)
+        .map_err(|_| Error::ParseError("Invalid Numbers decimal128 spelling".to_owned()))
 }
 
 #[cfg(test)]
 mod tests {
 
     use super::*;
+
+    #[test]
+    fn decimal_inputs_store_exact_coefficients_and_exponents() {
+        let source = BncCell::minimal().encode(&TEST_LIMITS).unwrap();
+        let view = BncCellView::parse(&source, &TEST_LIMITS).unwrap();
+        for (spelling, negative, coefficient, exponent) in [
+            ("9007199254740993", false, 9007199254740993_u128, 0),
+            (
+                "1234567890123456789012345678901234",
+                false,
+                1234567890123456789012345678901234,
+                0,
+            ),
+            ("1e-400", false, 1, -400),
+            ("-1e-400", true, 1, -400),
+            ("1e-6176", false, 1, -6176),
+            ("1e6144", false, 10u128.pow(33), 6111),
+            ("-0", true, 0, 0),
+        ] {
+            let input = ScalarValue::Decimal(spelling.parse().unwrap());
+            let bytes = view.rewrite_scalar(input, &TEST_LIMITS).unwrap();
+            let stored = BncCellView::parse(&bytes, &TEST_LIMITS).unwrap();
+            let bits = u128::from_le_bytes(stored.field(DECIMAL_FLAG).unwrap().try_into().unwrap());
+            assert_eq!(bits >> 127, u128::from(negative));
+            assert_eq!(bits & ((1_u128 << 113) - 1), coefficient);
+            assert_eq!(((bits >> 113) & 0x3fff) as i32 - 6176, exponent);
+            assert!(stored.scalar_equals(input));
+        }
+    }
 
     #[test]
     fn decimal128_rounds_once_and_preserves_signed_zero() {
@@ -3389,6 +3351,7 @@ mod tests {
             ScalarValue::String(41),
             ScalarValue::RichText(43),
             ScalarValue::Number(finite(47.5)),
+            ScalarValue::Decimal("9007199254740993".parse().unwrap()),
             ScalarValue::Boolean(true),
             ScalarValue::Date(finite(53.25)),
             ScalarValue::Duration(finite(59.75)),
@@ -3398,6 +3361,11 @@ mod tests {
             match scalar {
                 ScalarValue::String(identifier) => expected.set_string(identifier),
                 ScalarValue::RichText(identifier) => expected.set_rich_text(identifier),
+                ScalarValue::Decimal(value) => expected.replace_value(
+                    CELL_TYPE_NUMBER,
+                    DECIMAL_FLAG,
+                    encode_decimal(value).to_vec(),
+                ),
                 ScalarValue::Number(value) => expected.set_number(value.get()).unwrap(),
                 ScalarValue::Boolean(value) => expected.set_boolean(value),
                 ScalarValue::Date(value) => expected.set_date(value.get()).unwrap(),
