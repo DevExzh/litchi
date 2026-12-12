@@ -679,6 +679,14 @@ fn paragraph_props(
         }
         p.widow_control = Some(!matches!(lines, "0" | "1"));
     }
+    // Explicit edges override the shorthand in either XML order.
+    if let Some(value) = n.attribute((FONS, "border")) {
+        let common = border(value);
+        p.borders.top = common;
+        p.borders.bottom = common;
+        p.borders.left = common;
+        p.borders.right = common;
+    }
     for a in n.properties() {
         let v = a.value();
         let unsigned = || twips(v)?.try_into().ok();
@@ -763,13 +771,7 @@ fn paragraph_props(
             (FONS, "background-color") => p.shading = shade(v),
             (STYLENS, "writing-mode") => p.bidi = Some(v == "rl-tb"),
             (TEXTNS, "number-lines") => p.suppress_line_numbers = Some(v == "false"),
-            (FONS, "border") => {
-                let b = border(v);
-                p.borders.top = b;
-                p.borders.bottom = b;
-                p.borders.left = b;
-                p.borders.right = b;
-            },
+            (FONS, "border") => {},
             (FONS, "border-left") => p.borders.left = border(v),
             (FONS, "border-right") => p.borders.right = border(v),
             (FONS, "border-top") => p.borders.top = border(v),

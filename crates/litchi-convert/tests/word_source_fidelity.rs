@@ -715,3 +715,23 @@ fn binary_word_nested_fields_publish_only_the_cached_result() {
         }
     }
 }
+
+#[test]
+fn explicit_paragraph_border_sides_override_shorthand_in_either_order() {
+    let all = r##"f:border="1pt solid #00ff00""##;
+    let top = r##"f:border-top="2pt dashed #ff0000""##;
+    let mut outputs = Vec::new();
+    for attrs in [format!("{all} {top}"), format!("{top} {all}")] {
+        let style = format!(
+            r#"<o:automatic-styles xmlns:f="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><s:style s:name="P" s:family="paragraph"><s:paragraph-properties {attrs}/></s:style></o:automatic-styles>"#
+        );
+        let input = odt(&style, r#"<t:p t:style-name="P">Body</t:p>"#);
+        let output = xml(&input, "/word/document.xml");
+        assert!(
+            output.contains("dashed") && output.contains("FF0000"),
+            "{output}"
+        );
+        outputs.push(output);
+    }
+    assert_eq!(outputs[0], outputs[1]);
+}
