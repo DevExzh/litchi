@@ -1364,11 +1364,7 @@ fn changed_attributes<'a>(
     for &(key, value) in changes {
         let old = litchi_drawingml::lexical::attribute(&tag, key, reader.decoder())?;
         let requested = value
-            .map(|v| {
-                let text =
-                    std::str::from_utf8(v).map_err(|_| invalid("invalid property attribute"))?;
-                quick_xml::escape::unescape(text).map_err(|_| invalid("invalid property reference"))
-            })
+            .map(litchi_drawingml::lexical::spanned_string)
             .transpose()?;
         let same = match (old.as_deref(), requested.as_deref()) {
             (Some(old), Some(new)) => {

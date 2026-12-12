@@ -1260,3 +1260,30 @@ fn reapplying_a_producer_chart_or_diagram_does_not_require_rebuilding_it() {
         }
     }
 }
+
+#[test]
+fn source_only_dimensions_accept_exact_reapplication_without_allowing_new_invalid_sizes() {
+    for n in ["0", "-1"] {
+        let bytes = edit_part(&fixture(SHAPES), SLIDE, |s| {
+            let s = s.replace(r#"h="609600""#, &format!(r#"h="{n}""#));
+            let s = s.replace(r#"cx="2286000""#, r#"cx="0""#);
+            replace(&s, r#"w="1574800""#, &format!(r#"w="{n}""#))
+        });
+        for (path, key) in [
+            (SHAPE, "width"),
+            (TABLE, "rowHeight"),
+            (TABLE, "colWidths"),
+            ("/slide[1]/table[1]/tr[1]", "height"),
+            ("/slide[1]/table[1]/col[1]", "width"),
+        ] {
+            assert_reapply(&bytes, path, key);
+        }
+    }
+    let good = open_bytes(fixture(SHAPES)).unwrap();
+    assert_eq!(
+        good.set(TABLE, props! {Key::wire("colWidths")=>"-1emu,1in,1in"})
+            .unwrap_err()
+            .code(),
+        Code::InvalidValue
+    );
+}

@@ -341,12 +341,99 @@ impl Pptx {
             }
         })
     }
+    // Signed grid dimensions and zero extents can occur in source documents.
+    // A positive resize still needs normal admission to synchronize the frame.
+    fn retains_source_dimension(
+        &self,
+        target: &TargetArg<'_>,
+        props: &Props<'_>,
+        limits: &SemanticLimits,
+    ) -> Result<bool> {
+        use crate::value::{Length, LengthContext};
+        let Some(path) = target.path() else {
+            return Ok(false);
+        };
+        if props.iter().len() != 1 {
+            return Ok(false);
+        }
+        let Some((key, value)) = props.iter().next() else {
+            return Ok(false);
+        };
+        let key = key.as_str();
+        if !matches!(key, "width" | "height" | "rowHeight" | "colWidths") {
+            return Ok(false);
+        }
+        let wire = match value {
+            crate::PropValue::Text(s) => s.clone(),
+            crate::PropValue::Length(v) if v.emu() <= 0 => std::borrow::Cow::Owned(v.to_string()),
+            _ => return Ok(false),
+        };
+        if !wire
+            .split(',')
+            .any(|part| Length::parse_in(part, LengthContext::Emu).is_ok_and(|n| n.emu() <= 0))
+        {
+            return Ok(false);
+        }
+        let node = crate::path::resolve::get(&Nav::new(self), path)?;
+        match (node.item(), key) {
+            (Item::Row(_), "height") | (Item::Column(_), "width") => {},
+            (Item::Tree(tree), _)
+                if tree.container.slide().is_some()
+                    && !tree.handle.scene().is_rewritten()
+                    && match tree.kind {
+                        Kind::Table => matches!(key, "rowHeight" | "colWidths"),
+                        Kind::Shape
+                        | Kind::Placeholder
+                        | Kind::Chart
+                        | Kind::SmartArt
+                        | Kind::Group
+                        | Kind::Picture
+                        | Kind::Connector
+                        | Kind::Ole
+                        | Kind::Video
+                        | Kind::Audio
+                        | Kind::Media => matches!(key, "width" | "height"),
+                        _ => false,
+                    } => {},
+            _ => return Ok(false),
+        }
+        let Some(index) = node
+            .element()
+            .spec()
+            .props
+            .iter()
+            .position(|p| p.name == key)
+        else {
+            return Ok(false);
+        };
+        if node
+            .prop_member(index)?
+            .is_none_or(|current| current.to_string() != wire)
+        {
+            return Ok(false);
+        }
+        super::structure::bound(
+            LimitKind::ExpandedTargets,
+            wire.split(',').count(),
+            limits.max_expanded_targets(),
+        )?;
+        super::structure::bound(
+            LimitKind::StagedBytes,
+            wire.len(),
+            limits.max_staged_bytes(),
+        )?;
+        Ok(true)
+    }
+
     fn set_inner(
         &self,
         target: TargetArg<'_>,
         props: Props<'_>,
         limits: &SemanticLimits,
     ) -> Result<Commit> {
+        if self.retains_source_dimension(&target, &props, limits)? {
+            return canonical_noop(self, 1, native_snapshot_budget(limits));
+        }
         if let Some(commit) = self.keep_reported_paints(&target, &props, limits)? {
             return Ok(commit);
         }
