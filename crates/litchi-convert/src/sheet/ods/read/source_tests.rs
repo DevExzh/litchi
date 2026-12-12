@@ -1897,3 +1897,48 @@ fn column_outlines_do_not_hide_implicitly_visible_members() {
         }
     }
 }
+
+#[test]
+fn xlsb_retains_hidden_blank_rows_before_between_and_after_values() {
+    let empty = r#"<table:table-row table:visibility="collapse" table:number-rows-repeated="10"><table:table-cell/></table:table-row>"#;
+    let value = r#"<table:table-row><table:table-cell office:value-type="float" office:value="11"/></table:table-row>"#;
+    let input = ods(&format!(
+        r#"<table:table table:name="S">{empty}{value}{empty}{value}{empty}</table:table>"#
+    ));
+    let options = Options::new();
+    let converted = convert(&input, FileFormat::Xlsb, &options).unwrap();
+    let package = litchi_xlsb::Package::from_bytes(&converted.output).unwrap();
+    let book =
+        crate::sheet::xlsb::read::read(&package, FileFormat::Xlsx, &mut Recorder::new(&options))
+            .unwrap();
+    for row in 0..32 {
+        assert_eq!(
+            book.sheets[0].rows.get(&row).is_some_and(|r| r.hidden),
+            !matches!(row, 10 | 21),
+            "{row}"
+        );
+    }
+}
+
+#[test]
+fn biff_row_limit_includes_hidden_rows_without_payloads() {
+    let input = ods(
+        r#"<table:table table:name="S"><table:table-row table:number-rows-repeated="65536"><table:table-cell/></table:table-row><table:table-row table:visibility="collapse"><table:table-cell/></table:table-row></table:table>"#,
+    );
+    let opts = Options::new();
+    let mut rec = Recorder::new(&opts);
+    read_for_target(&input, FileFormat::Xls, None, &mut rec).unwrap();
+    assert!(
+        rec.finish(())
+            .report
+            .findings_in(Category::Dimensions)
+            .any(|f| matches!(
+                f.reason,
+                Reason::ExceedsTargetLimit {
+                    limit: TargetLimit::Rows,
+                    value: 65537,
+                    ..
+                }
+            ))
+    );
+}

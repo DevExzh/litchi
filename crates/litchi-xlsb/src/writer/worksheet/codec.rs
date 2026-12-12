@@ -221,11 +221,17 @@ impl Worksheet {
         cells: &BTreeMap<(u32, u32), CellData>,
         formula_groups: &[Group],
     ) -> Result<()> {
-        let mut current_row: Option<u32> = None;
+        let mut current_row = None;
+        let mut properties = self.rows.keys().copied().peekable();
 
         for ((row, col), cell_data) in cells {
-            // Write row header if row changed
             if current_row != Some(*row) {
+                // Merge the two ordered streams. A row with only height or
+                // visibility still needs a BrtRowHdr before the next cell.
+                while let Some(blank) = properties.next_if(|r| r < row) {
+                    self.write_row_header(writer, blank, cells)?;
+                }
+                properties.next_if_eq(row);
                 self.write_row_header(writer, *row, cells)?;
                 current_row = Some(*row);
             }
@@ -237,6 +243,9 @@ impl Worksheet {
             }
         }
 
+        for blank in properties {
+            self.write_row_header(writer, blank, cells)?;
+        }
         Ok(())
     }
 

@@ -293,6 +293,20 @@ pub(in crate::sheet) fn read_for_target(
                 ..Default::default()
             };
             if let Some((first, last, info)) = grid.row(&mut sheet, n, row, group)? {
+                if target == FileFormat::Xls && last > 65_536 {
+                    grid.rec.degraded(
+                        Category::Dimensions,
+                        Location::Row {
+                            sheet: i,
+                            row: first.max(65_536),
+                        },
+                        Reason::ExceedsTargetLimit {
+                            limit: TargetLimit::Rows,
+                            value: u64::from(last),
+                            maximum: 65_536,
+                        },
+                    )?;
+                }
                 row_records = row_records.saturating_add(u64::from(last - first));
                 if row_records > MAX_ROW_RECORDS {
                     return Err(limit(
