@@ -574,6 +574,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- PPTX picture removal keeps images used by other pictures, including when relationship IDs contain XML character references. Picture replacement, chart percentages, SmartArt types and theme fonts accept equivalent XML spellings. Signed picture crops and line spacing reductions round-trip, and malformed optional formatting no longer hides unrelated shape or table properties.
 - PPTX formatting reports omit mixed values across text runs, fields, line breaks and empty paragraph marks. Edits preserve language and font whitespace, handle apostrophes in drawing names and alternative text, and accept signed zero and percentages with extra trailing zeros.
 - Source-backed DOCX appends check XML publication limits at each item. A malformed later command preserves the first pending edit error.
 - RTF pictures decode mixed-case hexadecimal payloads in chunks, including byte pairs split across whitespace and token boundaries.
