@@ -1202,3 +1202,27 @@ fn unresolved_spreadsheet_fragments_require_a_link_finding() {
     );
     assert!(report.findings_in(Category::Hyperlinks).next().is_some());
 }
+
+#[test]
+fn excel_sheet_name_restrictions_are_reported_and_references_follow_the_sheet() {
+    let body = r##"<table:table table:name="Budget"><table:table-row><table:table-cell table:formula="of:=['Q1/Q2'.A1]+[BUDGET.A1]" office:value-type="float" office:value="3"/><table:table-cell office:value-type="string"><text:p><text:a xlink:href="#'Q1/Q2'.A1">jump</text:a></text:p></table:table-cell></table:table-row></table:table><table:table table:name="BUDGET"/><table:table table:name="Q1/Q2"/><table:table table:name="Sheet1"/>"##;
+    let (book, report) = workbook(body);
+    assert_eq!(report.findings_in(Category::SheetViews).count(), 2);
+    assert_eq!(book.sheets[1].name, "Sheet2");
+    assert_eq!(book.sheets[2].name, "Sheet3");
+    assert_eq!(
+        book.sheets[0].hyperlinks[0].location.as_deref(),
+        Some("Sheet3!A1")
+    );
+    let expr = &book.sheets[0].cells[0].formula.as_ref().unwrap().expr;
+    assert_eq!(
+        litchi_sheet::formula::text::print(expr),
+        "Sheet3!A1+Sheet2!A1"
+    );
+    for target in [FileFormat::Xls, FileFormat::Xlsx, FileFormat::Xlsb] {
+        assert!(
+            matches!(convert(&ods(body),target,&Options::new().on_loss(crate::OnLoss::Fail)),Err(Error::LossRefused{finding}) if finding.category==Category::SheetViews)
+        );
+        assert!(convert(&ods(body), target, &Options::new()).is_ok());
+    }
+}
