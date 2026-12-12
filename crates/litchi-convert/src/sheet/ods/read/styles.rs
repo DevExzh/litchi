@@ -231,6 +231,23 @@ impl<'a> Formats<'a> {
             rec.dropped(Category::CellStyles, loc, Reason::UnreadableSource)?;
         }
         self.audit_style("table-cell", name, loc, rec)?;
+        // Parent maps need their own precedence and base address.
+        let mut ancestor = self.styles.get("table-cell", name);
+        for _ in 0..64 {
+            let Some(parent) = ancestor.and_then(|n| n.attribute((STYLENS, "parent-style-name")))
+            else {
+                break;
+            };
+            if self.conditional_style(parent).is_some() {
+                rec.degraded(
+                    Category::ConditionalFormatting,
+                    loc,
+                    Reason::NotRepresentable,
+                )?;
+                break;
+            }
+            ancestor = self.styles.get("table-cell", parent);
+        }
         let prop = |el, ns, key| self.styles.property("table-cell", name, el, ns, key);
         let cell = |ns, k| prop("table-cell-properties", ns, k);
         let font = self.font("table-cell", name, book.styles.fonts[0].clone());
@@ -511,6 +528,12 @@ impl<'a> Formats<'a> {
         }
         Ok(())
     }
+    pub(super) fn conditional_style(&self, name: &str) -> Option<Node<'a, 'a>> {
+        self.styles
+            .get("table-cell", name)
+            .filter(|node| node.children().any(|c| c.has_tag_name((STYLENS, "map"))))
+    }
+
     pub(super) fn conditional(
         &mut self,
         sheet: &mut Sheet,

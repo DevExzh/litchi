@@ -1534,3 +1534,37 @@ fn conditional_properties_are_audited_against_the_differential_format() {
         }
     }
 }
+
+#[test]
+fn inherited_conditional_maps_cover_the_cells_that_use_them() {
+    let styles = r##"<style:style style:name="X" style:family="table-cell"><style:map style:condition="cell-content()&gt;0" style:apply-style-name="Y"/></style:style><style:style style:name="Y" style:family="table-cell"><style:table-cell-properties fo:background-color="#0000ff"/></style:style>"##;
+    for origin in ["row", "column"] {
+        let default = |kind| {
+            if kind == origin {
+                r#" table:default-cell-style-name="X""#
+            } else {
+                ""
+            }
+        };
+        let input = sample(
+            Kind::Spreadsheet,
+            styles,
+            &format!(
+                r#"<table:table table:name="S"><table:table-column table:number-columns-repeated="3"{}/><table:table-row{}><table:table-cell office:value-type="float" office:value="3"/><table:table-cell table:style-name="X" office:value-type="float" office:value="4"/><table:table-cell table:style-name="X" office:value-type="float" office:value="-3"/></table:table-row></table:table>"#,
+                default("column"),
+                default("row")
+            ),
+        );
+        let opts = Options::new();
+        let book = read(&input, &mut Recorder::new(&opts)).unwrap();
+        let ranges = book.sheets[0]
+            .conditional_formats
+            .iter()
+            .flat_map(|cf| cf.ranges.iter().copied())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            ranges,
+            [Range::cell(0, 0), Range::cell(0, 1), Range::cell(0, 2)]
+        );
+    }
+}

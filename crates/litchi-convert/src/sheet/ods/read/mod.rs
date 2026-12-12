@@ -137,6 +137,7 @@ pub(in crate::sheet) fn read_for_target(
         }
         let mut titles = print::Titles::default();
         let mut first = 0u32;
+        let mut conditional_columns = Vec::new();
         for col in members(table, "table-column") {
             col.consumed();
             let count = repeat(col, "number-columns-repeated");
@@ -162,8 +163,11 @@ pub(in crate::sheet) fn read_for_target(
                     .and_then(parse_length)
                     .and_then(|l| l.emu())
                     .map(|v| v.value as f64 / (9525.0 * 7.0));
-                let xf = col
-                    .copied((TABLENS, "default-cell-style-name"))
+                let default_style = col.copied((TABLENS, "default-cell-style-name"));
+                if let Some(node) = default_style.and_then(|name| formats.conditional_style(name)) {
+                    conditional_columns.push((first, end, node));
+                }
+                let xf = default_style
                     .map(|s| formats.xf(s, 0, &mut book, loc, rec))
                     .transpose()?;
                 sheet.columns.push(ColumnInfo {
@@ -229,6 +233,7 @@ pub(in crate::sheet) fn read_for_target(
         });
         let mut row_records = 0u64;
         let mut grid = Grid {
+            conditional_columns,
             inline_columns,
             book: &mut book,
             formats: &mut formats,
@@ -870,6 +875,7 @@ struct Grid<'a, 'src, 'opts> {
     rec: &'a mut Recorder<'opts>,
     index: usize,
     retained: &'a mut u64,
+    conditional_columns: Vec<(u32, u32, Node<'src, 'src>)>,
     inline_columns: bool,
     hidden_default: bool,
     target: FileFormat,
@@ -903,8 +909,9 @@ impl Grid<'_, '_, '_> {
         let source_height = row_height(&self.formats.styles, n);
         let height =
             (source_height != sheet.default_row_height).then(|| source_height.unwrap_or(300));
-        let xf = n
-            .copied((TABLENS, "default-cell-style-name"))
+        let row_style = n.copied((TABLENS, "default-cell-style-name"));
+        let conditional_row = row_style.and_then(|name| self.formats.conditional_style(name));
+        let xf = row_style
             .map(|s| self.formats.xf(s, 0, self.book, loc, self.rec))
             .transpose()?;
         let cells = || {
@@ -988,6 +995,63 @@ impl Grid<'_, '_, '_> {
             let end = col
                 .saturating_add(columns)
                 .min(litchi_sheet::formula::MAX_COLUMN + 1);
+            // The same conditional definition may be used by an explicit cell,
+            // a row and several disjoint column bands. Account for each range.
+            if (conditional_row.is_some() || !self.conditional_columns.is_empty())
+                && row < last
+                && col < end
+                && cell.attribute((TABLENS, "style-name")).is_none()
+            {
+                let mut inherited = |style: Node<'_, '_>, start: u32, stop: u32| -> Result<()> {
+                    let loc = Location::Range {
+                        sheet: self.index,
+                        first_row: row,
+                        last_row: last - 1,
+                        first_column: start,
+                        last_column: stop - 1,
+                    };
+                    if cell.has_tag_name((TABLENS, "covered-table-cell")) {
+                        return self.rec.dropped(
+                            Category::ConditionalFormatting,
+                            loc,
+                            Reason::NotRepresentable,
+                        );
+                    }
+                    for rule in style
+                        .children()
+                        .filter(|n| n.has_tag_name((STYLENS, "map")))
+                    {
+                        // Inherited mappings can multiply a single rule across
+                        // many cells. Charge each copy before parsing it.
+                        self.formats.styles.expansion.charge(
+                            (size_of::<ConditionalFormat>() + rule.raw.range().len()) as u64,
+                            FORMAT,
+                        )?;
+                        self.formats.conditional(
+                            sheet,
+                            self.book,
+                            rule,
+                            vec![Range::new(row, start, last - 1, stop - 1)],
+                            loc,
+                            self.rec,
+                        )?;
+                    }
+                    Ok(())
+                };
+                if let Some(node) = conditional_row {
+                    inherited(node, col, end)?;
+                } else if row_style.is_none() {
+                    let first = self
+                        .conditional_columns
+                        .partition_point(|(_, stop, _)| *stop <= col);
+                    for &(start, stop, node) in self.conditional_columns[first..]
+                        .iter()
+                        .take_while(|(start, _, _)| *start < end)
+                    {
+                        inherited(node, col.max(start), end.min(stop))?;
+                    }
+                }
+            }
             if cell.has_tag_name((TABLENS, "covered-table-cell")) {
                 let loc = Location::Cell {
                     sheet: self.index,
