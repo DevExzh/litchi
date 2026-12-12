@@ -60,6 +60,7 @@ struct Frame {
 struct Tracker {
     stack: Vec<Frame>,
     state: Frame,
+    pending_body: bool,
 }
 
 pub(super) fn open(bytes: &[u8], rec: &mut Recorder<'_>) -> Result<litchi_rtf::Package> {
@@ -87,6 +88,12 @@ impl Tracker {
             SourceToken::GroupEnd => self.state = self.stack.pop().unwrap_or_default(),
             SourceToken::Symbol(b'*') if self.state.first => self.state.starred = true,
             SourceToken::Text => {
+                if self.state.dest == Destination::Text
+                    && self.state.story == Story::Body
+                    && !self.state.cell
+                {
+                    self.pending_body = true;
+                }
                 self.state.first = false;
                 if self.state.inserted {
                     self.state.changed_text = true;
@@ -102,6 +109,31 @@ impl Tracker {
                 }
             },
             SourceToken::Word { name, argument } => {
+                // Text and positioned events can share a table's insertion
+                // offset. With no paragraph terminator, readers disagree on
+                // whether that prefix belongs to the first cell or the body.
+                if self.state.story == Story::Body && self.state.dest == Destination::Text {
+                    match name {
+                        "trowd" | "intbl" if !self.state.cell && argument != Some("0") => {
+                            if self.pending_body {
+                                rec.degraded(
+                                    Category::Tables,
+                                    Location::Document,
+                                    Reason::Approximated,
+                                )?;
+                            }
+                            self.pending_body = false;
+                        },
+                        "par" | "sect" | "row" | "nestrow" => self.pending_body = false,
+                        "page" | "column" | "field" | "footnote" | "pict" | "tab" | "line"
+                        | "u"
+                            if !self.state.cell =>
+                        {
+                            self.pending_body = true
+                        },
+                        _ => {},
+                    }
+                }
                 let first = std::mem::take(&mut self.state.first);
                 if first && self.enter(name, argument) {
                     // Fields and note references are separate inlines with no

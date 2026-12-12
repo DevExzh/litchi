@@ -1165,3 +1165,18 @@ fn source_page_and_type_defaults_are_explicit() {
     );
     assert!(explicit.contains("w:left=\"1800\""));
 }
+
+#[test]
+fn pending_inline_content_at_table_entry_is_not_silently_reordered() {
+    for prefix in [
+        "X",
+        r"A{\field{\*\fldinst AUTHOR}{\fldrslt Lee}}",
+        r"{\field{\*\fldinst PAGE}{\fldrslt 1}}",
+    ] {
+        let rtf =
+            format!(r"{{\rtf1\ansi {prefix}\trowd\cellx2160\pard\intbl Berry\cell\row\pard Z}}");
+        for target in [F::Docx, F::Doc] {
+            loss(rtf.as_bytes(), target, Category::Tables);
+        }
+    }
+}
