@@ -101,6 +101,7 @@ pub struct NameBinding {
     pub scope: NameScope,
     pub builtin: Option<BuiltinName>,
     pub spelling: String,
+    pub hidden: bool,
 }
 
 impl NameBinding {
@@ -115,6 +116,7 @@ impl NameBinding {
             scope,
             builtin,
             spelling,
+            hidden: false,
         }
     }
 
@@ -167,8 +169,20 @@ impl NameTable {
         builtin: Option<BuiltinName>,
         spelling: String,
     ) -> usize {
+        self.push_binding(NameBinding::new(
+            self.entries.len(),
+            scope,
+            builtin,
+            spelling,
+        ))
+    }
+
+    /// Append a declaration to this catalog, assigning its destination ordinal.
+    pub fn push_binding(&mut self, mut entry: NameBinding) -> usize {
         let ordinal = self.entries.len();
-        let entry = NameBinding::new(ordinal, scope, builtin, spelling);
+        entry.ordinal = ordinal;
+        let scope = entry.scope;
+        let builtin = entry.builtin;
         self.by_scope
             .entry(scope)
             .or_default()
@@ -311,6 +325,7 @@ pub struct ProjectedName {
     pub declaration: String,
     reference: String,
     indexed_operand: bool,
+    filter_alias: bool,
     pub alias_sheet: Option<usize>,
     unavailable: bool,
     omitted: bool,
@@ -319,6 +334,11 @@ impl ProjectedName {
     /// A compiler-only spelling for this declaration's exact target ordinal.
     pub fn indexed_operand(&self) -> Option<&str> {
         self.indexed_operand.then_some(&self.reference)
+    }
+
+    /// An ordinary name carrying a hidden filter's range for formula consumers.
+    pub fn filter_alias(&self) -> Option<&str> {
+        self.filter_alias.then_some(&self.reference)
     }
 
     pub fn alias_name(&self) -> Option<&str> {
@@ -362,6 +382,7 @@ impl NameProjection {
             })
             .collect();
         let mut empty = 0;
+        let mut filters = 0;
         let mut projected = Vec::with_capacity(table.entries.len());
         for b in &table.entries {
             let mut declaration = b.spelling.clone();
@@ -401,7 +422,20 @@ impl NameProjection {
                 }
                 declaration = safe;
             }
-            let reference = if excel && b.builtin.is_some() {
+            // Hidden filter names are reserved for AutoFilter metadata by
+            // SpreadsheetML readers. Their formulas need a separate range.
+            let filter_alias = output == NameOutput::SpreadsheetMl
+                && b.hidden
+                && b.builtin == Some(BuiltinName::FilterDatabase);
+            let reference = if filter_alias {
+                loop {
+                    filters += 1;
+                    let candidate = format!("_FilterRange{filters}");
+                    if taken.insert(candidate.to_lowercase()) {
+                        break candidate;
+                    }
+                }
+            } else if excel && b.builtin.is_some() {
                 b.formula_spelling()
             } else {
                 declaration.clone()
@@ -411,6 +445,7 @@ impl NameProjection {
                 reference,
                 alias_sheet: None,
                 indexed_operand: false,
+                filter_alias,
                 unavailable: false,
                 omitted: false,
             });
@@ -479,6 +514,12 @@ impl NameProjection {
             // as a cell-range reference by chart readers.
             if b.scope != NameScope::Workbook {
                 return None;
+            }
+            if let Some(alias) = p.filter_alias() {
+                return Some(NameRef {
+                    scope: SheetScope::Local,
+                    name: alias.into(),
+                });
             }
             return Some(NameRef {
                 scope: SheetScope::Local,

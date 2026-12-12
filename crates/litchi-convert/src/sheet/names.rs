@@ -22,6 +22,11 @@ pub(super) fn publish(
             Reason::Approximated,
         )?;
     }
+    if binding.scope == NameScope::Workbook
+        && let Some(alias) = projected.filter_alias()
+    {
+        workbook.names.push(filter_alias(alias, &definition));
+    }
     if let (Some(sheet), Some(alias)) = (projected.alias_sheet, projected.alias_name()) {
         workbook.names.push(DefinedName {
             name: alias.into(),
@@ -38,4 +43,16 @@ pub(super) fn publish(
     }
     workbook.names.push(definition);
     Ok(())
+}
+
+pub(super) fn filter_alias(alias: &str, filter: &DefinedName) -> DefinedName {
+    DefinedName {
+        name: alias.into(),
+        builtin: None,
+        scope: filter.scope,
+        hidden: true,
+        comment: None,
+        function: false,
+        formula: filter.formula.clone(),
+    }
 }

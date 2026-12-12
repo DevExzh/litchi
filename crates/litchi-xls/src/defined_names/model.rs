@@ -73,12 +73,14 @@ impl DefinedName {
             DefinedNameKind::BuiltIn(id) => BuiltinName::from_name(id.canonical_name()),
             DefinedNameKind::User => None,
         };
-        NameBinding::new(
+        let mut binding = NameBinding::new(
             ordinal,
             scope,
             builtin,
             builtin.map_or_else(|| self.name.clone(), |b| b.name().into()),
-        )
+        );
+        binding.hidden = self.hidden;
+        binding
     }
     #[must_use]
     pub fn is_macro(&self) -> bool {

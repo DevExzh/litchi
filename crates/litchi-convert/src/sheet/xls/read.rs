@@ -284,6 +284,21 @@ pub(crate) fn read(
             Err(error) => unreadable_vba(error, recorder)?,
         }
     }
+    for ordinal in context.filter_uses.into_inner() {
+        if let Some(alias) = context
+            .names
+            .declaration(ordinal)
+            .and_then(|p| p.filter_alias())
+            && let Some(filter) = context
+                .filter_definitions
+                .get(&ordinal)
+                .and_then(|&i| workbook.names.get(i))
+        {
+            workbook
+                .names
+                .push(super::super::names::filter_alias(alias, filter));
+        }
+    }
     workbook.external_books = context.books.clone();
     Ok(ReadWorkbook {
         workbook,
@@ -344,6 +359,8 @@ struct Context {
     /// Defined names by one-based NAME index.
     names: litchi_sheet::names::NameProjection,
 
+    filter_definitions: HashMap<usize, usize>,
+    filter_uses: std::cell::RefCell<std::collections::BTreeSet<usize>>,
     qualify_names: bool,
     extern_names: Vec<Vec<String>>,
     /// The model external book (one-based) of each external SUPBOOK.
@@ -359,6 +376,8 @@ impl Context {
             xti: Vec::new(),
             names: indexed_names(reader, sheet_names, target),
 
+            filter_uses: Default::default(),
+            filter_definitions: HashMap::new(),
             qualify_names: matches!(target, FileFormat::Xlsx | FileFormat::Xlsb),
             extern_names: Vec::new(),
             book_of: Vec::new(),
@@ -429,9 +448,11 @@ impl Context {
         qualify: bool,
         surface: litchi_sheet::names::NameUse,
     ) -> Option<NameTarget> {
-        let name = self
-            .names
-            .reference(usize::from(index).checked_sub(1)?, surface, qualify)?;
+        let ordinal = usize::from(index).checked_sub(1)?;
+        let name = self.names.reference(ordinal, surface, qualify)?;
+        if self.names.declaration(ordinal)?.filter_alias().is_some() {
+            self.filter_uses.borrow_mut().insert(ordinal);
+        }
         Some(name_target(&name.name, name.scope))
     }
 
@@ -450,8 +471,7 @@ fn indexed_names(
 ) -> litchi_sheet::names::NameProjection {
     let mut table = litchi_sheet::names::NameTable::default();
     for (i, name) in reader.defined_name_records().iter().enumerate() {
-        let b = name.binding(i);
-        table.push(b.scope, b.builtin, b.spelling);
+        table.push_binding(name.binding(i));
     }
     let grids: Vec<_> = reader
         .sheets()
@@ -1404,6 +1424,11 @@ fn read_names(
             .names
             .declaration(index)
             .expect("known name ordinal");
+        if definition.scope != NameScope::Workbook && projected.filter_alias().is_some() {
+            context
+                .filter_definitions
+                .insert(index, workbook.names.len());
+        }
         if let Some(operand) = projected.indexed_operand() {
             indexed_operands.push((workbook.names.len(), operand.to_owned()));
         }

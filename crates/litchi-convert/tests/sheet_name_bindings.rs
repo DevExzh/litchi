@@ -802,3 +802,76 @@ fn xls_workbook_aliases_select_the_first_sheet_but_binary_ordinals_are_explicit(
         }
     }
 }
+
+fn add_rules(sheet: &mut xml::Sheet, operand: &str) {
+    let ranges = vec![xml::Range::new(3, 3, 3, 3)];
+    sheet.validations.push(xml::Validation {
+        ranges: ranges.clone(),
+        kind: xml::DvKind::Whole,
+        operator: xml::CompareOp::Between,
+        formula1: Some(text::parse(operand).unwrap()),
+        formula2: Some(text::parse(&format!("{operand}+8")).unwrap()),
+        ..Default::default()
+    });
+    sheet.conditional_formats.push(xml::ConditionalFormat {
+        ranges,
+        rule: xml::CfRule::Expression(text::parse(&format!("{operand}>1")).unwrap()),
+        style: Default::default(),
+        stop_if_true: true,
+    });
+}
+
+#[test]
+fn hidden_filter_references_use_a_live_ordinary_range() {
+    let mut book = xml::Workbook::default();
+    let mut name = declaration(
+        "_FilterDatabase",
+        xml::NameScope::Sheet(0),
+        "East!$A$3:$B$5",
+    );
+    name.builtin = Some(xml::BuiltinName::FilterDatabase);
+    name.hidden = true;
+    book.names.push(name);
+    let mut sheet = xml::Sheet::new("East");
+    let operand = "ROWS(_xlnm._FilterDatabase)";
+    sheet.cells.push(operand_cell(0, operand, 3.));
+    add_rules(&mut sheet, operand);
+    book.sheets.push(sheet);
+    let xls = strict_export(&xlsx_bytes(&book), FileFormat::Xls);
+    let output = strict_export(&xls, FileFormat::Xlsx);
+    let pkg = litchi_xlsx::Package::from_bytes(&output).unwrap();
+    let wb = pkg.workbook_ref();
+    let names = wb.defined_names();
+    let original = names
+        .iter()
+        .find(|n| n.name == "_xlnm._FilterDatabase")
+        .unwrap();
+    let alias = names
+        .iter()
+        .find(|n| n.name != original.name && n.hidden && n.reference == original.reference)
+        .unwrap();
+    let part = litchi_opc::OpcPackage::from_bytes(&output, Default::default()).unwrap();
+    let sheet = part
+        .get_part(&litchi_opc::PackURI::new("/xl/worksheets/sheet1.xml").unwrap())
+        .unwrap();
+    let body = std::str::from_utf8(sheet.blob()).unwrap();
+    assert_eq!(body.matches(&alias.name).count(), 4, "{body}");
+    // A workbook-scoped BrtName can be referenced by index on either tab.
+    book.names[0].scope = xml::NameScope::Workbook;
+    let binary = strict_export(&xlsx_bytes(&book), FileFormat::Xlsb);
+    let output = strict_export(&binary, FileFormat::Xlsx);
+    let pkg = litchi_xlsx::Package::from_bytes(&output).unwrap();
+    let names = pkg.workbook_ref().defined_names();
+    let live = names
+        .iter()
+        .find(|n| n.hidden && n.name != "_xlnm._FilterDatabase")
+        .unwrap();
+    let sheet = pkg.workbook_ref().sheets().next().unwrap();
+    let cell = sheet
+        .cells(sheet.stored_extent().unwrap().unwrap())
+        .unwrap()
+        .next()
+        .unwrap()
+        .1;
+    assert!(matches!(cell,litchi_xlsx::Cell::Formula(f) if f.text().contains(&live.name)));
+}
