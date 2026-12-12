@@ -1320,3 +1320,50 @@ fn repeated_blank_format_resets_keep_one_attribute_per_contiguous_cell() {
     let xml = std::str::from_utf8(part.blob()).unwrap();
     assert_eq!(xml.matches(r#"<c s="0"/>"#).count(), 2, "{xml}");
 }
+
+#[test]
+fn protected_column_defaults_end_at_the_declared_cells() {
+    let styles = r#"<style:style style:name="Open" style:family="table-cell"><style:table-cell-properties style:cell-protect="none"/></style:style>"#;
+    for width in 1..=3 {
+        let input = sample(
+            Kind::Spreadsheet,
+            styles,
+            &format!(
+                r#"<table:table table:name="S" table:protected="true"><table:table-column table:number-columns-repeated="3" table:default-cell-style-name="Open"/><table:table-row><table:table-cell office:value-type="float" office:value="21" table:number-columns-repeated="{width}"/></table:table-row></table:table>"#
+            ),
+        );
+        let options = Options::new();
+        let book = read(&input, &mut Recorder::new(&options)).unwrap();
+        let sheet = &book.sheets[0];
+        assert!(sheet.columns.iter().all(|b| b.xf.unwrap_or(0) == 0));
+        assert_eq!(sheet.cells.len(), width);
+        assert!(
+            sheet
+                .cells
+                .iter()
+                .all(|c| !book.styles.cell_xfs[c.xf as usize].locked)
+        );
+        assert!(book.styles.cell_xfs[0].locked);
+    }
+}
+
+#[test]
+fn conflicting_lock_defaults_require_a_protection_finding() {
+    let styles = r#"<style:style style:name="Open" style:family="table-cell"><style:table-cell-properties style:cell-protect="none"/></style:style><style:style style:name="Closed" style:family="table-cell"><style:table-cell-properties style:cell-protect="protected"/></style:style>"#;
+    for (row, column) in [("Open", "Closed"), ("Closed", "Open")] {
+        for width in 1..=3 {
+            let input = sample(
+                Kind::Spreadsheet,
+                styles,
+                &format!(
+                    r#"<table:table table:name="S" table:protected="true"><table:table-column table:number-columns-repeated="3" table:default-cell-style-name="{column}"/><table:table-row table:default-cell-style-name="{row}"><table:table-cell table:number-columns-repeated="{width}" office:value-type="float" office:value="22"/></table:table-row></table:table>"#
+                ),
+            );
+            for target in [FileFormat::Xls, FileFormat::Xlsx, FileFormat::Xlsb] {
+                assert!(
+                    matches!(convert(&input,target,&Options::new().on_loss(crate::OnLoss::Fail)), Err(Error::LossRefused{finding}) if finding.category==Category::Protection)
+                );
+            }
+        }
+    }
+}

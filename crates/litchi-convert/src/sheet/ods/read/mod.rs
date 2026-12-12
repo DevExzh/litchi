@@ -220,8 +220,16 @@ pub(in crate::sheet) fn read_for_target(
                 rec.degraded(Category::Dimensions, loc, Reason::NotYetSupported)?;
             }
         }
+        // A Calc default applies only through the declared cells. A whole
+        // Excel column can otherwise unlock new rows on a protected sheet.
+        let inline_columns = sheet.columns.iter().any(|band| {
+            band.xf.is_some_and(|id| {
+                id != 0 && (sheet.protection.protected || !book.styles.cell_xfs[id as usize].locked)
+            })
+        });
         let mut row_records = 0u64;
         let mut grid = Grid {
+            inline_columns,
             book: &mut book,
             formats: &mut formats,
             rec,
@@ -306,6 +314,11 @@ pub(in crate::sheet) fn read_for_target(
                 loc,
             )?;
             row = end;
+        }
+        if inline_columns {
+            for band in &mut sheet.columns {
+                band.xf = None;
+            }
         }
         for n in table
             .descendants()
@@ -816,6 +829,7 @@ struct Grid<'a, 'src, 'opts> {
     rec: &'a mut Recorder<'opts>,
     index: usize,
     retained: &'a mut u64,
+    inline_columns: bool,
     hidden_default: bool,
     target: FileFormat,
 }
@@ -861,17 +875,40 @@ impl Grid<'_, '_, '_> {
         // A Calc row default applies to the declared cells, including blank
         // ones. An Excel row XF would also affect every undeclared column.
         let mut inline = false;
-        if xf.is_some_and(|id| id != 0) {
+        let mut output_xf = xf;
+        if self.inline_columns || xf.is_some_and(|id| id != 0) {
             let width = cells().fold(0_u32, |width, c| {
                 width.saturating_add(repeat(c, "number-columns-repeated"))
             });
-            if width <= litchi_sheet::formula::MAX_COLUMN {
+            if sheet.protection.protected
+                && let Some(id) = xf
+            {
+                let row_lock = self.book.styles.cell_xfs[id as usize].locked;
+                if sheet
+                    .columns
+                    .iter()
+                    .take_while(|b| b.first < width)
+                    .any(|band| {
+                        band.xf.is_some_and(|col| {
+                            self.book.styles.cell_xfs[col as usize].locked != row_lock
+                        })
+                    })
+                {
+                    self.rec
+                        .degraded(Category::Protection, loc, Reason::Approximated)?;
+                }
+            }
+            if self.inline_columns || width <= litchi_sheet::formula::MAX_COLUMN {
                 let copies = u64::from(width) * u64::from(last.saturating_sub(row));
                 if copies.saturating_mul(size_of::<Cell>() as u64)
                     <= crate::shared::odf::read::MAX_EXPANDED_SPACES
                 {
-                    inline = true;
+                    inline = width != 0;
+                    output_xf = inline.then_some(0);
                 } else {
+                    // Keep explicit values styled, but never widen an unbounded
+                    // run of blank overrides to the entire Excel row.
+                    output_xf = None;
                     let category = if sheet.protection.protected {
                         Category::Protection
                     } else {
@@ -883,7 +920,7 @@ impl Grid<'_, '_, '_> {
         }
         let info = RowInfo {
             height,
-            xf: if inline { Some(0) } else { xf },
+            xf: output_xf,
             hidden: group.hidden || row_hidden(n),
             ..group
         };
@@ -1206,16 +1243,18 @@ impl Grid<'_, '_, '_> {
             )
         };
         for column in c..=range.last_column {
-            let xf = explicit
-                .or(row_xf)
-                .or_else(|| {
-                    sheet
-                        .columns
-                        .iter()
-                        .find(|v| (v.first..=v.last).contains(&column))
-                        .and_then(|v| v.xf)
-                })
-                .unwrap_or(0);
+            let xf = explicit.unwrap_or_else(|| {
+                let band = sheet.columns.partition_point(|b| b.last < column);
+                let column_xf = sheet.columns.get(band).and_then(|b| b.xf);
+                if sheet.protection.protected
+                    && let (Some(row), Some(col)) = (row_xf, column_xf)
+                    && self.book.styles.cell_xfs[row as usize].locked
+                        != self.book.styles.cell_xfs[col as usize].locked
+                {
+                    return col;
+                }
+                row_xf.or(column_xf).unwrap_or(0)
+            });
             let xf = if explicit.is_none() && fallback != 0 {
                 self.formats
                     .with_number_format(&mut self.book.styles, xf, fallback)
