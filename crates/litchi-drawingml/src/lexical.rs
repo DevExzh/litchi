@@ -206,20 +206,37 @@ pub fn percent_value(value: &str) -> Option<f64> {
     n.is_finite().then_some(n)
 }
 
+/// Read a percentage in percent units. Bounds are in thousandths and apply
+/// to the exact source decimal, before any floating point rounding.
+pub fn percent_value_in(value: &str, min: i32, max: i32) -> Option<f64> {
+    percentage_in(value, min, max).ok()?;
+    percent_value(value)
+}
+
 /// Decode a gradient stop as a fraction of the full gradient. Legacy
 /// producers also use floating-point numbers in thousandths of a percent.
-/// A nonnumeric token has no position. Numeric values outside the domain
-/// remain distinguishable so the gradient validator can reject them.
-pub fn gradient_position(value: &str) -> Option<f64> {
+/// A nonnumeric token has no position.
+///
+/// # Errors
+/// Returns an error for a numeric position outside the full gradient.
+pub fn gradient_position(value: &str) -> Result<Option<f64>> {
     let value = scalar(value);
+    let outside = || Error::Invalid("gradient stop outside the gradient domain".into());
     if let Some(decimal) = value.strip_suffix('%') {
-        decimal_parts(decimal)?;
-        if percentage_in(value, 0, 100_000).is_err() {
-            return Some(f64::NAN);
+        if decimal_parts(decimal).is_none() {
+            return Ok(None);
         }
-        return percent_value(value).map(|n| n / 100.0);
+        return percent_value_in(value, 0, 100_000)
+            .map(|n| Some(n / 100.0))
+            .ok_or_else(outside);
     }
-    number(value).ok().map(|n| n / 100_000.0)
+    let Ok(n) = number(value) else {
+        return Ok(None);
+    };
+    if !(0.0..=100_000.0).contains(&n) {
+        return Err(outside());
+    }
+    Ok(Some(n / 100_000.0))
 }
 
 /// Validate an XML Schema decimal without a floating-point conversion.

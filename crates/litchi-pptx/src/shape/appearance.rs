@@ -216,11 +216,9 @@ impl Appearance {
                         } else {
                             (0, 13_200_000)
                         };
-                        if let Some(v) = attr(&tag, key)?
-                            && litchi_drawingml::lexical::percentage_in(&v, bounds.0, bounds.1)
-                                .is_ok()
-                            && let Some(n) = litchi_drawingml::lexical::percent_value(&v)
-                        {
+                        if let Some(n) = attr(&tag, key)?.and_then(|v| {
+                            litchi_drawingml::lexical::percent_value_in(&v, bounds.0, bounds.1)
+                        }) {
                             result.attributes.push(ctor(n));
                         }
                     }
@@ -243,7 +241,9 @@ impl Appearance {
                 },
                 (Some(Part::ShapeProps), b"ln") if dml => {
                     for (key, ctor) in LINE_ATTRIBUTES {
-                        if let Some(v) = attr(&tag, key)? {
+                        if let Some(v) = attr(&tag, key)?
+                            && valid_line_token(key, &v)
+                        {
                             result.attributes.push(ctor(v));
                         }
                     }
@@ -273,7 +273,9 @@ impl Appearance {
                         b"tailEnd" => (b"type".as_slice(), Attribute::TailEnd),
                         _ => (b"val".as_slice(), Attribute::Dash),
                     };
-                    if let Some(v) = attr(&tag, key)? {
+                    if let Some(v) = attr(&tag, key)?
+                        && valid_line_token(key, &v)
+                    {
                         result.attributes.push(ctor(v));
                     }
                     Part::Other
@@ -287,19 +289,28 @@ impl Appearance {
                     Part::Other
                 },
                 (Some(Part::PictureFill), b"blip") if dml => {
-                    if let Some(v) = attr(&tag, b"cstate")? {
+                    if let Some(v) = attr(&tag, b"cstate")?
+                        && matches!(
+                            v.as_str(),
+                            "none" | "email" | "screen" | "print" | "hqprint"
+                        )
+                    {
                         result.attributes.push(Attribute::Compression(v));
                     }
                     Part::Blip
                 },
                 (Some(Part::Blip), local @ (b"alphaModFix" | b"lum")) if dml => {
                     if local == b"alphaModFix" {
-                        if let Some(v) = attr(&tag, b"amt")?.and_then(|v| percentage(&v).ok()) {
+                        if let Some(v) = attr(&tag, b"amt")?.and_then(|v| {
+                            litchi_drawingml::lexical::percent_value_in(&v, 0, 100_000)
+                        }) {
                             result.attributes.push(Attribute::Opacity(v / 100.0));
                         }
                     } else {
                         for (key, ctor) in LUMINANCE {
-                            if let Some(v) = attr(&tag, key)?.and_then(|v| percentage(&v).ok()) {
+                            if let Some(v) = attr(&tag, key)?.and_then(|v| {
+                                litchi_drawingml::lexical::percent_value_in(&v, -100_000, 100_000)
+                            }) {
                                 result.attributes.push(ctor(v));
                             }
                         }
@@ -310,7 +321,11 @@ impl Appearance {
                     let mut edges = [Some(0.0); 4];
                     for (edge, key) in edges.iter_mut().zip([b"l", b"t", b"r", b"b"]) {
                         if let Some(value) = attr(&tag, key)? {
-                            *edge = percentage(&value).ok();
+                            *edge = litchi_drawingml::lexical::percent_value_in(
+                                &value,
+                                i32::MIN,
+                                i32::MAX,
+                            );
                         }
                     }
                     result.crop = Some(edges);
@@ -352,7 +367,16 @@ impl Appearance {
     }
 }
 
-fn percentage(s: &str) -> Result<f64> {
-    litchi_drawingml::lexical::percent_value(s)
-        .ok_or_else(|| malformed("invalid drawing percentage"))
+fn valid_line_token(key: &[u8], value: &str) -> bool {
+    match key {
+        b"cap" => matches!(value, "rnd" | "sq" | "flat"),
+        b"cmpd" => matches!(value, "sng" | "dbl" | "thickThin" | "thinThick" | "tri"),
+        b"algn" => matches!(value, "ctr" | "in"),
+        b"type" => matches!(
+            value,
+            "none" | "triangle" | "stealth" | "diamond" | "oval" | "arrow"
+        ),
+        b"val" => litchi_drawingml::line::PresetDash::from_token(value).is_some(),
+        _ => false,
+    }
 }

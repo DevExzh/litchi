@@ -1287,3 +1287,32 @@ fn source_only_dimensions_accept_exact_reapplication_without_allowing_new_invali
         Code::InvalidValue
     );
 }
+
+#[test]
+fn unusable_optional_line_and_picture_values_are_omitted_individually() {
+    let bytes = edit_part(&fixture(SHAPES), SLIDE, |s| {
+        let s = replace(
+            s,
+            "<a:noFill/></p:spPr>",
+            r#"<a:noFill/><a:ln cap="invented" cmpd="dbl"><a:prstDash val="bad"/></a:ln></p:spPr>"#,
+        );
+        replace(
+            &s,
+            r#"<a:blip r:embed="rId2">"#,
+            r#"<a:blip r:embed="rId2" cstate="invalid"><a:lum bright="100001" contrast="-15%"/>"#,
+        )
+    });
+    for file in owners(&bytes) {
+        for (path, key) in [
+            (SHAPE, "lineCap"),
+            (SHAPE, "lineDash"),
+            (PICTURE, "brightness"),
+            (PICTURE, "compressionState"),
+        ] {
+            assert_eq!(value(&file, path, key), None);
+        }
+        assert_eq!(value(&file, SHAPE, "cmpd").as_deref(), Some("dbl"));
+        assert_eq!(value(&file, PICTURE, "contrast").as_deref(), Some("-15"));
+        assert_reapply(&bytes, PICTURE, "contrast");
+    }
+}

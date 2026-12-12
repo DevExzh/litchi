@@ -201,10 +201,18 @@ impl SlideBackground {
 
                     // Parse gradient stops
                     if tag_name.as_ref() == b"gs" {
-                        // An unusable first occurrence defaults to zero. GradientStop
-                        // checks the normalized position before storing it.
+                        // Preserve the legacy fallback for an absent or nonnumeric
+                        // first occurrence. Numeric domain errors stay observable.
                         let position = attribute(e, b"pos")
-                            .and_then(|v| litchi_drawingml::lexical::gradient_position(&v))
+                            .as_deref()
+                            .map(litchi_drawingml::lexical::gradient_position)
+                            .transpose()
+                            .map_err(|_| {
+                                Error::BackgroundColor(
+                                    super::model::BackgroundColorError::InvalidGradientDomain,
+                                )
+                            })?
+                            .flatten()
                             .unwrap_or(0.0);
                         // Parse color for this stop
                         if let Some(color) = Self::parse_color(reader)? {
