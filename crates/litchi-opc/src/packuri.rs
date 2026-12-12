@@ -367,13 +367,17 @@ impl PackURI {
         None
     }
 
-    /// Helper function to join two paths using forward slashes
+    /// Ordinary targets keep the joined string. Reserve its full byte length
+    /// so appending the target never reallocates the directory prefix.
     fn join_paths(base: &str, rel: &str) -> String {
-        if base.ends_with('/') {
-            format!("{base}{rel}")
-        } else {
-            format!("{base}/{rel}")
+        let needs_slash = !base.ends_with('/');
+        let mut joined = String::with_capacity(base.len() + usize::from(needs_slash) + rel.len());
+        joined.push_str(base);
+        if needs_slash {
+            joined.push('/');
         }
+        joined.push_str(rel);
+        joined
     }
 
     /// Helper function to normalize a path (resolve ".." and ".")
@@ -771,6 +775,28 @@ mod tests {
         assert!(PackURI::from_rel_ref("/", "../escape.xml").is_err());
         assert!(PackURI::from_rel_ref("/word", "https://example.com/a.xml").is_err());
         assert!(PackURI::from_rel_ref("/word", "document.xml#bookmark").is_err());
+    }
+
+    #[test]
+    fn joins_relationship_targets_with_or_without_a_directory_separator() {
+        for base in ["/xl", "/xl/"] {
+            for (target, expected) in [
+                ("worksheets/sheet1.xml", "/xl/worksheets/sheet1.xml"),
+                ("./media/image%201.png", "/xl/media/image%201.png"),
+                ("../docProps/core.xml", "/docProps/core.xml"),
+            ] {
+                assert_eq!(
+                    PackURI::from_rel_ref(base, target).unwrap().as_str(),
+                    expected
+                );
+            }
+        }
+        assert_eq!(
+            PackURI::from_rel_ref("/", "xl/workbook.xml")
+                .unwrap()
+                .as_str(),
+            "/xl/workbook.xml"
+        );
     }
 
     #[test]
