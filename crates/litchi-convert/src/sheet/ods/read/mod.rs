@@ -1502,7 +1502,13 @@ impl Grid<'_, '_, '_> {
             }
         }
         let cells = u64::from(range.last_row - r + 1) * u64::from(range.last_column - c + 1);
-        if inline && matches!(value, Value::Blank) && formula.is_none() && explicit != Some(0) {
+        // A repeated blank with an explicit format still needs owned cells
+        // when it overrides an inherited XF. Charge before building the run,
+        // including resets to XF zero, just like inline inherited formatting.
+        if (cells > 1 || inline && explicit != Some(0))
+            && matches!(value, Value::Blank)
+            && formula.is_none()
+        {
             self.formats
                 .styles
                 .expansion

@@ -2031,3 +2031,17 @@ fn xlsx_literal_escapes_keep_their_text_and_unambiguous_sheet_identity() {
         assert!(report.findings_in(Category::SheetViews).next().is_some());
     }
 }
+
+#[test]
+fn repeated_explicit_blank_formats_use_the_expansion_budget() {
+    let input = sample(
+        Kind::Spreadsheet,
+        r##"<style:style style:name="Tint" style:family="table-cell"><style:table-cell-properties fo:background-color="#aa1133"/></style:style>"##,
+        r#"<table:table table:name="Data"><table:table-column table:number-columns-repeated="10"/>
+        <table:table-row table:number-rows-repeated="50000"><table:table-cell table:style-name="Tint" table:number-columns-repeated="10"/></table:table-row></table:table>"#,
+    );
+    let options = Options::new();
+    let err =
+        read_for_target(&input, FileFormat::Xlsb, None, &mut Recorder::new(&options)).unwrap_err();
+    assert!(format!("{err:?}").contains("ContentBytes"));
+}
