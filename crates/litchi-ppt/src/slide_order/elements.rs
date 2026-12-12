@@ -584,6 +584,94 @@ impl Transaction {
         Ok((persist_id, shape_id, runs, presentation))
     }
 
+    pub(crate) fn set_text_style(
+        &mut self,
+        target: crate::text_edit::Target,
+        cell: Option<(Position, Position)>,
+        range: std::ops::Range<usize>,
+        style: &crate::text_edit::TextStyle,
+    ) -> Result<()> {
+        self.require_position(target.slide())?;
+        let invalid = |reason| {
+            Error::Refused(Refusal::InvalidElementValue {
+                element: "text format",
+                reason,
+            })
+        };
+        let pf = &style.paragraph;
+        if pf.level.is_some_and(|v| v > 4)
+            || [pf.line, pf.before, pf.after]
+                .into_iter()
+                .flatten()
+                .any(|v| v > 13200)
+            || pf
+                .bullet
+                .flatten()
+                .is_some_and(|c| c.len_utf16() != 1 || c.is_control())
+            || style.baseline.is_some_and(|v| !(-100..=100).contains(&v))
+            || style
+                .character
+                .size
+                .is_some_and(|v| !(1..=4000).contains(&v))
+        {
+            return Err(invalid("the requested format exceeds the native range"));
+        }
+        let persist_id = self.document.slides()?[target.slide().get()].persist_id();
+        let presentation = self.working_presentation()?;
+        if style.font.is_some() || style.east_asian_font.is_some() {
+            let fonts = presentation.fonts()?;
+            for index in [style.font, style.east_asian_font].into_iter().flatten() {
+                if fonts.get_base(index).is_none() {
+                    return Err(invalid(
+                        "the requested font is absent from this presentation",
+                    ));
+                }
+            }
+        }
+        let id = if let Some((row, column)) = cell {
+            self.table_cell_shape_id(target, row, column)?
+        } else {
+            let index = self
+                .working
+                .document
+                .slides()
+                .iter()
+                .position(|s| s.persist_id() == persist_id)
+                .ok_or(Error::Refused(Refusal::UncommittedSlideDependency))?;
+            let slide = presentation.slide_at(index)?.ok_or_else(missing_record)?;
+            let shape = slide
+                .shapes()?
+                .get(target.shape().get())
+                .ok_or_else(missing_record)?;
+            if pf.bullet.is_some()
+                && shape
+                    .as_textbox()
+                    .and_then(|s| s.text_style_extension9())
+                    .is_some()
+            {
+                return Err(Error::Refused(Refusal::UnsupportedElement {
+                    element: "paragraph",
+                    reason: "extended bullet definitions require a separate style edit",
+                }));
+            }
+            crate::text_edit::native_shape_id(shape)
+        };
+        let limits = crate::text_edit::runs::interaction_limits_for_source(self.source.limits());
+        self.stage_records(Some(target.slide()), true, |view| {
+            let (slide, document) = crate::text_edit::runs::rewrite(
+                view.slide.ok_or_else(missing_record)?.bytes,
+                view.document.ok_or_else(missing_record)?,
+                persist_id,
+                id,
+                &|records| {
+                    crate::text_edit::runs::style_body(records, range.clone(), style, limits)
+                },
+            )?;
+            Ok(Replacement { slide, document })
+        })
+        .map(drop)
+    }
+
     /// Apply character formatting to the UTF-16 units `start..start +
     /// length` of the text of the top-level shape at `target`.
     ///

@@ -72,7 +72,7 @@ pub(crate) mod runs;
 mod source_range;
 
 pub use family::{Commit, Diagnostics, Edit, LimitKind, Patch};
-pub use runs::{CharacterRun, RunFormat, TextLink, TextRuns};
+pub use runs::{CharacterRun, ParagraphFormat, RunFormat, TextLink, TextRuns, TextStyle};
 
 const PPT_HEADER_LEN: usize = 8;
 const OFFICEART_SP_CONTAINER: u16 = 0xF004;

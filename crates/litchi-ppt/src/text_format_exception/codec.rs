@@ -113,6 +113,26 @@ pub(super) const TAB_STOP_LEN: usize = 4;
 pub(super) const MAX_PARA_SPACING_PERCENT: i16 = 13200;
 
 impl TextCFException {
+    pub(crate) fn styled(&self, style: &crate::text_edit::TextStyle) -> Self {
+        let mut cf = style.character.apply(self);
+        if let Some(value) = style.baseline {
+            cf.position = Some(value);
+            cf.masks |= CF_MASK_POSITION;
+        }
+        if let Some(index) = style.font {
+            cf.font_ref = Some(index);
+            cf.masks |= CF_MASK_TYPEFACE;
+            if cf.ansi_font_ref.is_some() {
+                cf.ansi_font_ref = Some(index);
+            }
+        }
+        if let Some(index) = style.east_asian_font {
+            cf.old_east_asian_font_ref = Some(index);
+            cf.masks |= CF_MASK_OLD_EA_TYPEFACE;
+        }
+        cf
+    }
+
     /// This exception with one `CFStyle` flag (`bold`, `italic` or
     /// `underline` mask bit) set explicitly.
     pub(crate) fn with_style_flag(&self, mask: u32, on: bool) -> Self {
@@ -363,6 +383,39 @@ impl WrapFlags {
 }
 
 impl TextPFException {
+    pub(crate) fn apply_direct(&mut self, change: &crate::text_edit::ParagraphFormat) {
+        if let Some(value) = change.alignment {
+            self.text_alignment = Some(value);
+            self.masks |= PF_MASK_ALIGN;
+        }
+        if let Some(value) = change.direction {
+            self.text_direction = Some(value);
+            self.masks |= PF_MASK_TEXT_DIRECTION;
+        }
+        if let Some(value) = change.line {
+            self.line_spacing = Some(value);
+            self.masks |= PF_MASK_LINE_SPACING;
+        }
+        if let Some(value) = change.before {
+            self.space_before = Some(value);
+            self.masks |= PF_MASK_SPACE_BEFORE;
+        }
+        if let Some(value) = change.after {
+            self.space_after = Some(value);
+            self.masks |= PF_MASK_SPACE_AFTER;
+        }
+        if let Some(bullet) = change.bullet {
+            let flags = self.bullet_flags.get_or_insert_default();
+            flags.has_bullet = bullet.is_some();
+            self.masks |= PF_MASK_HAS_BULLET;
+            if let Some(c) = bullet {
+                flags.bullet_has_font = false;
+                self.bullet_char = Some(c as u16);
+                self.masks |= PF_MASK_BULLET_CHAR | PF_MASK_BULLET_HAS_FONT;
+            }
+        }
+    }
+
     /// Parse one `TextPFException` from the start of `data`.
     ///
     /// Returns the decoded structure and the number of bytes consumed.

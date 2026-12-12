@@ -579,8 +579,7 @@ enum PropKind<'a> {
         /// The map from the shape's anchor coordinates to the slide's.
         space: GroupSpace,
         style: visual::ShapeStyle,
-        list: Option<String>,
-        character: super::elements::CharacterStyle,
+        paragraph: Box<visual::ParagraphStyle>,
     },
     /// An element's values, in its table's order.
     Element(Values<'a>),
@@ -623,7 +622,7 @@ impl<'a> Props<'a> {
                     .ok_or_else(|| missing_slide(item.slide))?;
                 let kind = node.property_kind();
                 let paragraph = if matches!(kind, Kind::Shape | Kind::Placeholder) {
-                    visual::ParagraphStyle::read(&slide, shape, 0)?
+                    visual::ParagraphStyle::read(&slide, Some(shape), shape.id(), 0, node.file)?
                 } else {
                     Default::default()
                 };
@@ -643,8 +642,7 @@ impl<'a> Props<'a> {
                     } else {
                         Default::default()
                     },
-                    list: paragraph.list,
-                    character: paragraph.character,
+                    paragraph: Box::new(paragraph),
                 }
             },
             Item::Notes(_) => PropKind::Text(node.text_member()?.ok_or_else(vanished)?),
@@ -656,8 +654,10 @@ impl<'a> Props<'a> {
                     .ok_or_else(|| missing_slide(item.shape.slide))?;
                 PropKind::Paragraph(visual::ParagraphStyle::read(
                     &slide,
-                    node.shape().ok_or_else(vanished)?,
+                    node.shape(),
+                    node.shape().ok_or_else(vanished)?.id(),
                     item.index,
+                    node.file,
                 )?)
             },
             Item::Element(element) => PropKind::Element(element.values(node)?),
@@ -711,17 +711,16 @@ impl<'a> Props<'a> {
                 shape,
                 space,
                 style,
-                list,
-                character,
+                paragraph,
             } => {
                 let key = kind.spec().props.get(index)?.name;
                 if *kind == Kind::Connector && key == "color" {
                     return style.value("line");
                 }
-                if key == "list" {
-                    list.clone().map(|s| Value::Text(Cow::Owned(s)))
-                } else if super::spec::is_character_key(key) {
-                    character.value(key)
+                if matches!(kind, Kind::Shape | Kind::Placeholder)
+                    && super::spec::is_character_key(key)
+                {
+                    paragraph.value(key)
                 } else {
                     style
                         .value(key)

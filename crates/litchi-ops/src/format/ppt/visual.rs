@@ -166,7 +166,11 @@ pub(super) fn background(slide: &Slide<'_>) -> Result<Option<String>> {
 }
 
 #[derive(Default)]
-pub(super) struct ParagraphStyle {
+pub(in crate::format::ppt) struct ParagraphStyle {
+    font: Option<String>,
+    east_asian: Option<String>,
+    direction: Option<&'static str>,
+    spacing: [Option<i16>; 3],
     pub(super) character: crate::format::ppt::elements::CharacterStyle,
     pub(super) list: Option<String>,
     align: Option<&'static str>,
@@ -176,15 +180,17 @@ pub(super) struct ParagraphStyle {
 }
 
 impl ParagraphStyle {
-    pub(super) fn read(
+    pub(in crate::format::ppt) fn read(
         slide: &Slide<'_>,
-        shape: &ShapeEnum<'static>,
+        shape: Option<&ShapeEnum<'static>>,
+        id: u32,
         index: usize,
+        file: &super::Ppt,
     ) -> Result<Self> {
-        if !super::has_text_body(shape) {
+        if shape.is_some_and(|s| !super::has_text_body(s)) {
             return Ok(Self::default());
         }
-        let Some(body) = slide.shape_text_runs(shape.id())? else {
+        let Some(body) = slide.shape_text_runs(id)? else {
             return Ok(Self::default());
         };
         let offset = body
@@ -193,15 +199,23 @@ impl ParagraphStyle {
             .take(index)
             .map(|s| s.encode_utf16().count() + 1)
             .sum();
-        let character = body
+        let run = body
             .runs()
             .iter()
-            .find(|r| r.start <= offset && offset < r.start + r.length)
+            .find(|r| r.start <= offset && offset < r.start + r.length);
+        let character = run
             .map(|r| crate::format::ppt::elements::CharacterStyle::read(&r.format))
             .unwrap_or_default();
+        let (font, east_asian) = if let Some(r) = run {
+            super::super::elements::fonts(file, &r.format)?
+        } else {
+            (None, None)
+        };
         let Some((level, pf)) = body.paragraph_style_at(offset) else {
             return Ok(Self {
                 character,
+                font,
+                east_asian,
                 ..Self::default()
             });
         };
@@ -216,7 +230,7 @@ impl ParagraphStyle {
             A::ThaiDistributed => "thaiDist",
         });
         let auto = shape
-            .as_textbox()
+            .and_then(ShapeEnum::as_textbox)
             .and_then(|shape| shape.text_style_extension9())
             .and_then(|ext| {
                 let cf = body
@@ -263,6 +277,13 @@ impl ParagraphStyle {
         };
         Ok(Self {
             character,
+            font,
+            east_asian,
+            direction: pf.text_direction().map(|v| match v {
+                litchi_ppt::text_run::ParagraphTextDirection::LeftToRight => "ltr",
+                litchi_ppt::text_run::ParagraphTextDirection::RightToLeft => "rtl",
+            }),
+            spacing: [pf.line_spacing(), pf.space_before(), pf.space_after()],
             list,
             align,
             indent: pf
@@ -274,8 +295,21 @@ impl ParagraphStyle {
         })
     }
 
-    pub(super) fn value(&self, key: &str) -> Option<Value<'static>> {
+    pub(in crate::format::ppt) fn value(&self, key: &str) -> Option<Value<'static>> {
+        let spacing = |n: i16| {
+            Value::Text(Cow::Owned(if n < 0 {
+                format!("{}pt", -f64::from(n) / 8.0)
+            } else {
+                format!("{n}%")
+            }))
+        };
         match key {
+            "direction" => self.direction.map(Value::Token),
+            "lineSpacing" => self.spacing[0].map(spacing),
+            "spaceBefore" => self.spacing[1].map(spacing),
+            "spaceAfter" => self.spacing[2].map(spacing),
+            "font" | "font.latin" => self.font.clone().map(|s| Value::Text(Cow::Owned(s))),
+            "font.ea" => self.east_asian.clone().map(|s| Value::Text(Cow::Owned(s))),
             "list" => self.list.clone().map(|v| Value::Text(Cow::Owned(v))),
             "align" => self.align.map(Value::Token),
             "indent" => self.indent.map(super::length),

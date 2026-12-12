@@ -729,6 +729,23 @@ impl Edit {
         self.stage(1, |inner| inner.set_drawing(target, cell, changes))
     }
 
+    /// Apply direct style changes to an existing UTF-16 range of a shape
+    /// or table cell. The terminal paragraph mark occupies one unit.
+    ///
+    /// # Errors
+    ///
+    /// Refuses invalid values, missing fonts, shared outline bodies, cuts
+    /// through surrogate pairs and incomplete paragraph selections.
+    pub fn set_text_style(
+        &mut self,
+        target: Target,
+        cell: Option<(Position, Position)>,
+        range: std::ops::Range<usize>,
+        style: &crate::text_edit::TextStyle,
+    ) -> Result<()> {
+        self.stage(1, |inner| inner.set_text_style(target, cell, range, style))
+    }
+
     /// Resize the slide canvas in master units (576 per inch). A change
     /// selects the custom slide-size type and preserves the shapes' anchors.
     ///

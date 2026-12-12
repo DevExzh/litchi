@@ -249,6 +249,7 @@ const SHAPE_PROPS: &[PropSpec] = &[
     length("lineWidth", LengthSpec::EXTENT),
     PropSpec::new("geometry", ValueType::Text),
     PropSpec::new("list", ValueType::Text),
+    RUN_PROPS[0],
     RUN_PROPS[1],
     RUN_PROPS[2],
     RUN_PROPS[3],
@@ -267,6 +268,13 @@ const SHAPE_PROPS: &[PropSpec] = &[
     PropSpec::new("textDirection", ValueType::Token(&super::styles::FLOW)),
     PropSpec::new("opacity", ValueType::Number),
     length("margin", LengthSpec::EXTENT),
+    PARAGRAPH_FORMAT[0],
+    PARAGRAPH_FORMAT[1],
+    PARAGRAPH_FORMAT[2],
+    PARAGRAPH_FORMAT[3],
+    PARAGRAPH_FORMAT[4],
+    RUN_PROPS[6],
+    RUN_PROPS[7],
 ];
 
 const PLACEHOLDER_PROPS: &[PropSpec] = &[
@@ -285,6 +293,7 @@ const PLACEHOLDER_PROPS: &[PropSpec] = &[
     PropSpec::new("flipV", ValueType::Bool),
     PropSpec::new("hidden", ValueType::Bool),
     PropSpec::new("list", ValueType::Text),
+    RUN_PROPS[0],
     RUN_PROPS[1],
     RUN_PROPS[2],
     RUN_PROPS[3],
@@ -298,6 +307,13 @@ const PLACEHOLDER_PROPS: &[PropSpec] = &[
     PropSpec::new("textDirection", ValueType::Token(&super::styles::FLOW)),
     PropSpec::new("opacity", ValueType::Number),
     length("margin", LengthSpec::EXTENT),
+    PARAGRAPH_FORMAT[0],
+    PARAGRAPH_FORMAT[1],
+    PARAGRAPH_FORMAT[2],
+    PARAGRAPH_FORMAT[3],
+    PARAGRAPH_FORMAT[4],
+    RUN_PROPS[6],
+    RUN_PROPS[7],
 ];
 
 const PICTURE_PROPS: &[PropSpec] = &[
@@ -425,6 +441,11 @@ pub(crate) const RUN_PROPS: &[PropSpec] = &[
     PropSpec::new("italic", ValueType::Bool),
     PropSpec::new("underline", ValueType::Token(&UNDERLINE)),
     PropSpec::new("color", ValueType::Color(ColorContext::Drawing)),
+    PropSpec::new("font", ValueType::Text),
+    PropSpec::new("font.ea", ValueType::Text),
+    PropSpec::new("baseline", ValueType::Int),
+    PropSpec::new("superscript", ValueType::Bool),
+    PropSpec::new("subscript", ValueType::Bool),
 ];
 
 /// An OLE object frame: a picture frame showing an embedded or
@@ -573,10 +594,49 @@ const CELL_PROPS: &[PropSpec] = &[
     length("padding.top", LengthSpec::EXTENT),
     length("padding.right", LengthSpec::EXTENT),
     length("padding.bottom", LengthSpec::EXTENT),
+    PARAGRAPH_FORMAT[0],
+    PARAGRAPH_FORMAT[1],
+    PARAGRAPH_FORMAT[2],
+    PARAGRAPH_FORMAT[3],
+    PARAGRAPH_FORMAT[4],
+    RUN_PROPS[1],
+    RUN_PROPS[2],
+    RUN_PROPS[3],
+    RUN_PROPS[4],
+    RUN_PROPS[5],
+    RUN_PROPS[6],
+    RUN_PROPS[8],
 ];
 
 /// A table column: its width.
 const COLUMN_PROPS: &[PropSpec] = &[length("width", LengthSpec::EXTENT)];
+
+static DIRECTION: Tokens = Tokens::new("direction", &["ltr", "rtl"], &[]);
+const PARAGRAPH_FORMAT: &[PropSpec] = &[
+    PropSpec::new(
+        "align",
+        ValueType::Token(&super::super::presentation_values::ALIGN),
+    ),
+    PropSpec::new("direction", ValueType::Token(&DIRECTION)),
+    PropSpec::new("lineSpacing", ValueType::Text),
+    PropSpec::new("spaceBefore", ValueType::Text),
+    PropSpec::new("spaceAfter", ValueType::Text),
+    PropSpec::new("list", ValueType::Text),
+    PropSpec::new("level", ValueType::Int),
+];
+
+const fn paragraph_entries() -> [crate::registry::Entry<()>; PARAGRAPH_FORMAT.len()] {
+    let mut entries = [crate::registry::Entry::read(PARAGRAPH_FORMAT[0]); PARAGRAPH_FORMAT.len()];
+    let mut i = 0;
+    while i < entries.len() {
+        entries[i] = crate::registry::Entry::read(PARAGRAPH_FORMAT[i]);
+        entries[i].access = crate::registry::Access::Set(());
+        i += 1;
+    }
+    entries
+}
+pub(super) const PARAGRAPH_FORMAT_TABLE: crate::registry::Table<(), { PARAGRAPH_FORMAT.len() }, 0> =
+    crate::registry::Table::new(paragraph_entries(), []);
 
 /// A paragraph of a shape's text body: the text between paragraph marks. Its
 /// text is the node's text member, as for PPTX paragraphs; `text` is a
@@ -590,11 +650,18 @@ const PARAGRAPH_PROPS: &[PropSpec] = &[
     length("indent", LengthSpec::POSITION),
     length("marginLeft", LengthSpec::POSITION),
     PropSpec::new("level", ValueType::Int),
+    RUN_PROPS[0],
     RUN_PROPS[1],
     RUN_PROPS[2],
     RUN_PROPS[3],
     RUN_PROPS[4],
     RUN_PROPS[5],
+    PARAGRAPH_FORMAT[1],
+    PARAGRAPH_FORMAT[2],
+    PARAGRAPH_FORMAT[3],
+    PARAGRAPH_FORMAT[4],
+    RUN_PROPS[6],
+    RUN_PROPS[7],
 ];
 
 const fn element(
@@ -1281,8 +1348,9 @@ frame_tables! {
 }
 
 pub(super) fn is_character_key(key: &str) -> bool {
-    RUN_PROPS[1..]
+    RUN_PROPS
         .iter()
+        .chain(PARAGRAPH_FORMAT)
         .any(|spec| spec.name.eq_ignore_ascii_case(key))
 }
 
@@ -1290,10 +1358,18 @@ const fn body_capabilities<const N: usize>(mut properties: [PropSpec; N]) -> [Pr
     let run = RUN_WRITE_TABLE.readable();
     let mut i = 0;
     while i < N {
-        let mut j = 1;
+        let mut j = 0;
         while j < RUN_PROPS.len() {
             if same_name(properties[i].name, run[j].name) {
                 properties[i] = run[j];
+            }
+            j += 1;
+        }
+        let pf = PARAGRAPH_FORMAT_TABLE.readable();
+        let mut j = 0;
+        while j < pf.len() {
+            if same_name(properties[i].name, pf[j].name) {
+                properties[i] = pf[j];
             }
             j += 1;
         }
@@ -1442,7 +1518,8 @@ const fn cell_entries() -> [crate::registry::Entry<ShapeSetter>; CELL_WRITE_COUN
 }
 pub(super) const CELL_WRITE_TABLE: crate::registry::Table<ShapeSetter, CELL_WRITE_COUNT, 0> =
     crate::registry::Table::new(cell_entries(), []);
-pub(crate) const CELL_CAPABILITY_PROPS: &[PropSpec] = &CELL_WRITE_TABLE.readable();
+pub(crate) const CELL_CAPABILITY_PROPS: &[PropSpec] =
+    &body_capabilities(CELL_WRITE_TABLE.readable());
 
 /// Comment assignments, as the PPTX comment registry: `text`,
 /// `x` and `y` are settable; `author` (required), `initials` and `date` are
@@ -1544,6 +1621,8 @@ pub(crate) const HYPERLINK_CAPABILITY_PROPS: &[PropSpec] = &HYPERLINK_WRITE_TABL
 /// character formatting the binary `TextCFException` holds.
 #[derive(Clone, Copy)]
 pub(super) enum RunSetter {
+    Font,
+    Baseline,
     Text,
     Size,
     Bold,
@@ -1560,7 +1639,17 @@ const fn run_write_entries() -> [crate::registry::Entry<RunSetter>; RUN_WRITE_CO
     let mut index = 0;
     while index < RUN_PROPS.len() {
         let spec = RUN_PROPS[index];
-        let setter = if same_name(spec.name, "size") {
+        let setter = if same_name(spec.name, "font")
+            || same_name(spec.name, "font.latin")
+            || same_name(spec.name, "font.ea")
+        {
+            Some(RunSetter::Font)
+        } else if same_name(spec.name, "baseline")
+            || same_name(spec.name, "superscript")
+            || same_name(spec.name, "subscript")
+        {
+            Some(RunSetter::Baseline)
+        } else if same_name(spec.name, "size") {
             Some(RunSetter::Size)
         } else if same_name(spec.name, "bold") {
             Some(RunSetter::Bold)

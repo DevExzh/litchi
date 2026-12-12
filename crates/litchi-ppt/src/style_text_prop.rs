@@ -287,6 +287,81 @@ impl StyleTextPropAtom {
         data
     }
 
+    /// Split only the runs intersecting the selected complete paragraphs.
+    pub(crate) fn rewrite_paragraph_format(
+        bytes: Option<&[u8]>,
+        units: usize,
+        range: std::ops::Range<usize>,
+        change: &crate::text_edit::ParagraphFormat,
+    ) -> Result<Vec<u8>> {
+        let mut atom = if let Some(bytes) = bytes {
+            let (record, _) = Record::parse_strict(bytes, 0)?;
+            let atom = Self::parse_record(&record, units)?;
+            if atom.to_bytes() != bytes {
+                return Err(corrupted(
+                    "the paragraph style atom cannot be reproduced exactly",
+                ));
+            }
+            atom
+        } else {
+            let count = u32::try_from(units.saturating_add(1))
+                .map_err(|_| corrupted("paragraph count overflow"))?;
+            Self {
+                paragraph_runs: vec![TextPFRun {
+                    count,
+                    indent_level: 0,
+                    paragraph: TextPFException::default(),
+                }],
+                character_runs: vec![TextCFRun {
+                    count,
+                    character: TextCFException::default(),
+                }],
+            }
+        };
+        let mut offset = 0usize;
+        let mut split = Vec::with_capacity(atom.paragraph_runs.len() + 2);
+        let mut changed = false;
+        for run in atom.paragraph_runs {
+            let end = offset + run.count as usize;
+            let start = offset.max(range.start);
+            let stop = end.min(range.end);
+            if start < stop {
+                let mut selected = run.clone();
+                selected.paragraph.apply_direct(change);
+                if let Some(level) = change.level {
+                    selected.indent_level = level;
+                }
+                if selected != run {
+                    changed = true;
+                    if offset < start {
+                        split.push(TextPFRun {
+                            count: (start - offset) as u32,
+                            ..run.clone()
+                        });
+                    }
+                    selected.count = (stop - start) as u32;
+                    split.push(selected);
+                    if stop < end {
+                        split.push(TextPFRun {
+                            count: (end - stop) as u32,
+                            ..run
+                        });
+                    }
+                } else {
+                    split.push(run);
+                }
+            } else {
+                split.push(run);
+            }
+            offset = end;
+        }
+        if !changed && let Some(original) = bytes {
+            return Ok(original.to_vec());
+        }
+        atom.paragraph_runs = split;
+        Ok(atom.to_bytes())
+    }
+
     /// Apply `apply` to the character formatting of the UTF-16 units
     /// `start..end` of a body of `text_length` units.
     ///

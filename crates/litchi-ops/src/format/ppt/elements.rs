@@ -487,7 +487,7 @@ impl Element {
             Self::Cell { shape, row, column } => {
                 let table = table(node)?;
                 let span = table.cell_span(*row, *column);
-                let style = if let Some(id) = table.cell_shape_id(*row, *column) {
+                let (style, paragraph) = if let Some(id) = table.cell_shape_id(*row, *column) {
                     let slide = node
                         .file()
                         .reader()?
@@ -498,7 +498,16 @@ impl Element {
                                 "the table slide is missing",
                             )
                         })?;
-                    super::node::visual::ShapeStyle::read(&slide, id)?
+                    (
+                        super::node::visual::ShapeStyle::read(&slide, id)?,
+                        super::node::visual::ParagraphStyle::read(
+                            &slide,
+                            None,
+                            id,
+                            0,
+                            node.file(),
+                        )?,
+                    )
                 } else {
                     Default::default()
                 };
@@ -509,7 +518,9 @@ impl Element {
                         match prop.name {
                             "colspan" if cols > 1 => Some(super::node::count(cols)),
                             "rowspan" if rows > 1 => Some(super::node::count(rows)),
-                            _ => style.value(prop.name),
+                            _ => style
+                                .value(prop.name)
+                                .or_else(|| paragraph.value(prop.name)),
                         }
                     })
                     .collect()
@@ -626,18 +637,12 @@ impl Element {
             },
             Self::Run { body, piece, .. } => {
                 let format = &body.runs()[piece.format].format;
-                let font = match format.font_ref() {
-                    Some(index) => node
-                        .file()
-                        .reader()?
-                        .fonts()?
-                        .get_base(index)
-                        .map(|font| font.name.clone()),
-                    None => None,
-                };
+                let (font, east_asian) = fonts(node.file(), format)?;
                 props
                     .iter()
-                    .map(|prop| run_value(format, font.as_deref(), prop.name))
+                    .map(|prop| {
+                        run_value(format, font.as_deref(), east_asian.as_deref(), prop.name)
+                    })
                     .collect()
             },
             Self::Hyperlink { click, .. } => props
@@ -750,6 +755,7 @@ pub(super) struct CharacterStyle {
     underline: Option<bool>,
     size: Option<i16>,
     rgb: Option<[u8; 3]>,
+    baseline: Option<i16>,
 }
 
 impl CharacterStyle {
@@ -763,6 +769,7 @@ impl CharacterStyle {
             bold: flag(0x0001, CFStyle::bold),
             italic: flag(0x0002, CFStyle::italic),
             underline: flag(0x0004, CFStyle::underline),
+            baseline: format.position(),
             size: format.font_size(),
             rgb: format
                 .color()
@@ -773,6 +780,9 @@ impl CharacterStyle {
 
     pub(super) fn value(&self, key: &str) -> Option<Value<'static>> {
         match key {
+            "baseline" => self.baseline.map(|v| Value::Int(i64::from(v))),
+            "superscript" => self.baseline.map(|v| Value::Bool(v > 0)),
+            "subscript" => self.baseline.map(|v| Value::Bool(v < 0)),
             "bold" => self.bold.map(Value::Bool),
             "italic" => self.italic.map(Value::Bool),
             "underline" => self
@@ -789,12 +799,30 @@ impl CharacterStyle {
     }
 }
 
+pub(super) fn fonts(
+    file: &super::Ppt,
+    format: &litchi_ppt::text_format_exception::TextCFException,
+) -> Result<(Option<String>, Option<String>)> {
+    if format.font_ref().is_none() && format.old_east_asian_font_ref().is_none() {
+        return Ok((None, None));
+    }
+    let fonts = file.reader()?.fonts()?;
+    let name = |index| fonts.get_base(index).map(|f| f.name.clone());
+    Ok((
+        format.font_ref().and_then(name),
+        format.old_east_asian_font_ref().and_then(name),
+    ))
+}
+
 fn run_value<'a>(
     format: &litchi_ppt::text_format_exception::TextCFException,
     font: Option<&str>,
+    east_asian: Option<&str>,
     key: &str,
 ) -> Option<Value<'a>> {
-    if key == "font.latin" {
+    if key == "font.ea" {
+        east_asian.map(|s| Value::Text(Cow::Owned(s.to_owned())))
+    } else if key == "font.latin" || key == "font" {
         font.map(|f| Value::Text(Cow::Owned(f.to_owned())))
     } else {
         CharacterStyle::read(format).value(key)

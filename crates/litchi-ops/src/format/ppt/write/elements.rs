@@ -332,7 +332,15 @@ pub(super) fn set_cells(
     if props.is_empty() {
         return finish_commit(file, stage_structural(file, 0, limits, |_| Ok(()))?, limits);
     }
-    let values = super::admit_shape_props_from_table(props, &CELL_WRITE_TABLE, limits)?;
+    let formats = body_formats(nodes, props, limits)?;
+    let (ordinary, spans) = formats
+        .as_ref()
+        .map_or((props, &[][..]), |(rest, spans)| (rest, spans.as_slice()));
+    let values = if ordinary.is_empty() {
+        super::ShapeValues::default()
+    } else {
+        super::admit_shape_props_from_table(ordinary, &CELL_WRITE_TABLE, limits)?
+    };
     bound(
         LimitKind::StagedBytes,
         values.charge().saturating_mul(nodes.len()),
@@ -352,8 +360,11 @@ pub(super) fn set_cells(
     let count = targets.len().saturating_mul(
         usize::from(values.text.is_some()) + usize::from(!values.drawing.is_empty()),
     );
-    let native = stage_structural(file, count, limits, |edit| {
-        for (target, row, column) in targets {
+    let native = stage_structural(file, count.saturating_add(spans.len()), limits, |edit| {
+        for (i, (target, row, column)) in targets.into_iter().enumerate() {
+            if let Some((_, start, len, format)) = spans.get(i) {
+                edit.set_text_style(target, Some((row, column)), *start..*start + *len, format)?;
+            }
             if let Some(text) = &values.text {
                 edit.set_table_cell_text(target, row, column, text)?;
             }
@@ -634,12 +645,13 @@ pub(super) fn add_hyperlink(
 }
 
 fn admit_run(
+    file: &Ppt,
     props: &Props<'_>,
     limits: &SemanticLimits,
-) -> Result<(litchi_ppt::text_edit::RunFormat, Option<String>)> {
+) -> Result<(litchi_ppt::text_edit::TextStyle, Option<String>)> {
     use super::super::spec::{RUN_WRITE_TABLE, RunSetter};
-    use litchi_ppt::text_edit::RunFormat;
-    let mut format = RunFormat::default();
+    let mut style = litchi_ppt::text_edit::TextStyle::default();
+    let format = &mut style.character;
     let mut text = None;
     let mut assigned = 0_u32;
     for (key, value) in props.iter() {
@@ -661,6 +673,48 @@ fn admit_run(
         entry
             .prepare(Operation::Set, value, |setter, scalar| {
                 match (setter, scalar) {
+                    (RunSetter::Font, Some(Scalar::Text(name))) => {
+                        let fonts = file.reader()?.fonts()?;
+                        let mut matching = fonts
+                            .base
+                            .iter()
+                            .flat_map(|base| base.fonts.iter())
+                            .enumerate()
+                            .filter(|(_, font)| font.name.eq_ignore_ascii_case(name));
+                        let index = matching
+                            .next()
+                            .and_then(|(i, _)| u16::try_from(i).ok())
+                            .filter(|_| matching.next().is_none())
+                            .ok_or_else(|| {
+                                unsupported_target(
+                                    "the requested typeface needs a unique existing PPT font",
+                                )
+                            })?;
+                        let slot = if entry.spec.name == "font.ea" {
+                            &mut style.east_asian_font
+                        } else {
+                            &mut style.font
+                        };
+                        if slot.replace(index).is_some() {
+                            return Err(invalid("overlapping font assignments"));
+                        }
+                    },
+                    (RunSetter::Baseline, Some(value)) => {
+                        let n = match value {
+                            Scalar::Int(n) if (-100..=100).contains(&n) => n as i16,
+                            Scalar::Bool(false) => 0,
+                            Scalar::Bool(true) if entry.spec.name == "subscript" => -25,
+                            Scalar::Bool(true) => 30,
+                            _ => {
+                                return Err(invalid(
+                                    "baseline is an integral percentage between -100 and 100",
+                                ));
+                            },
+                        };
+                        if style.baseline.replace(n).is_some() {
+                            return Err(invalid("overlapping baseline assignments"));
+                        }
+                    },
                     (RunSetter::Text, scalar) => {
                         let value = match scalar {
                             Some(Scalar::Text(value)) => value,
@@ -705,14 +759,84 @@ fn admit_run(
             })
             .map_err(|error| error.with_format(FileFormat::Ppt))?;
     }
-    Ok((format, text))
+    Ok((style, text))
+}
+
+fn spacing(text: &str) -> Result<i16> {
+    let error =
+        || invalid("PPT spacing requires a whole percentage or a length in eighths of a point");
+    if let Some(percent) = text.strip_suffix('%') {
+        let n = crate::value::parse_integer(percent).map_err(|_| error())?;
+        return (0..=13200)
+            .contains(&n)
+            .then_some(n as i16)
+            .ok_or_else(error);
+    }
+    let length = crate::value::Length::parse(text).map_err(|_| error())?;
+    let eighths = length.points() * 8.0;
+    let n = eighths.round();
+    if !(0.0..=32768.0).contains(&n) || (eighths - n).abs() > 0.0004 {
+        return Err(error());
+    }
+    Ok((-n) as i16)
+}
+
+fn paragraph_value(
+    pf: &mut litchi_ppt::text_edit::ParagraphFormat,
+    key: &str,
+    v: Option<Scalar<'_>>,
+) -> Result<()> {
+    use litchi_ppt::text_run::{ParagraphAlignment as A, ParagraphTextDirection as D};
+    match (key, v) {
+        ("align", Some(Scalar::Token(t))) => {
+            pf.alignment = Some(match t {
+                "left" => A::Left,
+                "center" => A::Center,
+                "right" => A::Right,
+                "justify" => A::Justify,
+                "justLow" => A::JustifyLow,
+                "dist" => A::Distributed,
+                "thaiDist" => A::ThaiDistributed,
+                _ => return Err(invalid("invalid paragraph alignment")),
+            })
+        },
+        ("direction", Some(Scalar::Token(t))) => {
+            pf.direction = Some(if t == "rtl" {
+                D::RightToLeft
+            } else {
+                D::LeftToRight
+            })
+        },
+        ("level", Some(Scalar::Int(n))) if (0..=4).contains(&n) => pf.level = Some(n as u16),
+        ("lineSpacing", Some(Scalar::Text(s))) => pf.line = Some(spacing(s)?),
+        ("spaceBefore", Some(Scalar::Text(s))) => pf.before = Some(spacing(s)?),
+        ("spaceAfter", Some(Scalar::Text(s))) => pf.after = Some(spacing(s)?),
+        ("list", Some(Scalar::Text(s))) => {
+            pf.bullet = Some(match s {
+                "none" => None,
+                "bullet" => Some('•'),
+                "dash" => Some('–'),
+                "arrow" => Some('▶'),
+                "check" => Some('✓'),
+                "star" => Some('★'),
+                _ if s.encode_utf16().count() == 1 => s.chars().next(),
+                _ => {
+                    return Err(invalid(
+                        "supply a single bullet character, bullet, dash, arrow, check, star or none",
+                    ));
+                },
+            })
+        },
+        _ => return Err(invalid("invalid PPT paragraph format")),
+    }
+    Ok(())
 }
 
 pub(super) type FormatSpan = (
     litchi_ppt::text_edit::Target,
     usize,
     usize,
-    litchi_ppt::text_edit::RunFormat,
+    litchi_ppt::text_edit::TextStyle,
 );
 
 /// Select each shape's full UTF-16 range or one paragraph, including its mark.
@@ -727,7 +851,7 @@ pub(super) fn body_formats<'a>(
         || !nodes.iter().all(|n| {
             matches!(
                 n.property_kind(),
-                Kind::Shape | Kind::Placeholder | Kind::Paragraph
+                Kind::Shape | Kind::Placeholder | Kind::Paragraph | Kind::Cell
             )
         })
     {
@@ -735,8 +859,42 @@ pub(super) fn body_formats<'a>(
     }
     let mut rest = Props::new();
     let mut character = Props::new();
+    let mut pf = litchi_ppt::text_edit::ParagraphFormat::default();
+    let mut assigned = 0u32;
     for (key, value) in props.iter() {
         if super::super::spec::is_character_key(key.as_str()) {
+            if nodes.iter().any(|node| {
+                !node
+                    .property_kind()
+                    .spec()
+                    .props
+                    .iter()
+                    .any(|p| p.name.eq_ignore_ascii_case(key.as_str()))
+            }) {
+                return Err(Error::new(
+                    Code::UnsupportedProperty,
+                    "this text format is not available on the selected element",
+                )
+                .with_format(FileFormat::Ppt)
+                .with_property_wire(key.as_str().to_owned()));
+            }
+            if let Ok((i, entry)) = super::super::spec::PARAGRAPH_FORMAT_TABLE.resolve(key.as_str())
+            {
+                if assigned & (1 << i) != 0 {
+                    return Err(invalid("duplicate paragraph format"));
+                }
+                assigned |= 1 << i;
+                entry
+                    .prepare(Operation::Set, value, |(), v| {
+                        paragraph_value(&mut pf, entry.spec.name, v)
+                    })
+                    .map_err(|e| {
+                        e.with_format(FileFormat::Ppt)
+                            .with_property_wire(entry.spec.name)
+                    })?;
+                continue;
+            }
+
             character.push(key.reborrow(), value.reborrow());
         } else {
             rest.push(key.reborrow(), value.reborrow());
@@ -752,7 +910,8 @@ pub(super) fn body_formats<'a>(
             "set the text and its character formatting in separate edits",
         ));
     }
-    let (format, _) = admit_run(&character, limits)?;
+    let (mut format, _) = admit_run(nodes[0].file(), &character, limits)?;
+    format.paragraph = pf;
     bound(
         LimitKind::StagedBytes,
         nodes.len().saturating_mul(size_of::<FormatSpan>()),
@@ -771,8 +930,15 @@ pub(super) fn body_formats<'a>(
             .reader()?
             .slide_at(target.slide().get())?
             .ok_or_else(|| unsupported_target("the slide is missing"))?;
+        let id = if let Some(Element::Cell { row, column, .. }) = n.element_item() {
+            super::super::elements::table(n)?
+                .cell_shape_id(*row, *column)
+                .ok_or_else(|| unsupported_target("the cell has no local text body"))?
+        } else {
+            shape.id()
+        };
         let body = slide
-            .shape_text_runs(shape.id())?
+            .shape_text_runs(id)?
             .ok_or_else(|| unsupported_target("the selected shape has no local character runs"))?;
         let (start, len) = if let Some(index) = n.paragraph_index() {
             let mut paragraphs = body.text().split('\r');
@@ -806,10 +972,8 @@ pub(super) fn set_runs(
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<WriteCommit> {
-    use litchi_ppt::text_edit::RunFormat;
-
-    let (format, text) = admit_run(props, limits)?;
-    let formatted = format != RunFormat::default();
+    let (format, text) = admit_run(file, props, limits)?;
+    let formatted = format != litchi_ppt::text_edit::TextStyle::default();
     let mut formats = Vec::new();
     let mut texts = std::collections::BTreeMap::<
         (usize, usize),
@@ -847,7 +1011,7 @@ pub(super) fn set_runs(
     let operations = formats.len() + replacements.len();
     let native = stage_structural(file, operations, limits, |edit| {
         for (target, start, length) in &formats {
-            edit.set_run_format(*target, *start, *length, &format)?;
+            edit.set_text_style(*target, None, *start..*start + *length, &format)?;
         }
         for (target, text) in replacements {
             edit.set_shape_text(target, text)?;

@@ -984,3 +984,81 @@ fn row_updates_and_table_cell_styles_are_atomic() {
         assert_eq!(file.to_bytes().unwrap(), before);
     });
 }
+
+#[test]
+fn paragraph_formats_keep_neighbors_and_support_cells_and_runs() {
+    use litchi_ops::props::wire_entries;
+    each_owner(&table_deck(), |file| {
+        let shape = "/slide[1]/shape[1]";
+        let first = "/slide[1]/shape[1]/paragraph[1]";
+        let second = "/slide[1]/shape[1]/paragraph[2]";
+        let run = "/slide[1]/shape[1]/paragraph[1]/run[1]";
+        let cell = "/slide[1]/table[1]/tr[1]/tc[1]";
+        let file = file
+            .set(
+                shape,
+                props! {litchi_ops::Key::wire("text")=>"First 📊\rSecond"},
+            )
+            .unwrap();
+        let before = file.to_bytes().unwrap();
+        let paragraph = [
+            "align=center",
+            "spaceBefore=6pt",
+            "spaceAfter=3pt",
+            "lineSpacing=120%",
+            "direction=rtl",
+            "level=2",
+            "list=dash",
+        ];
+        let style = [
+            "align=right",
+            "bold=true",
+            "italic=true",
+            "size=18pt",
+            "color=336699",
+            "baseline=10",
+            "fill=FFFF00",
+        ];
+        let change = |source: &File| {
+            source
+                .edit(|edit| {
+                    edit.set(second, wire_entries(&paragraph[..]))?;
+                    edit.set(cell, wire_entries(&style[..]))?;
+                    edit.set(run, wire_entries(&["superscript=true"][..]))?;
+                    Ok(())
+                })
+                .unwrap()
+        };
+        let edited = reopen(change(&file).file());
+        for assignment in paragraph {
+            let (key, want) = assignment.split_once('=').unwrap();
+            assert_eq!(prop(&edited, second, key).as_deref(), Some(want), "{key}");
+            assert_eq!(prop(&edited, first, key), prop(&file, first, key));
+        }
+        for (key, want) in [
+            ("color", "#336699"),
+            ("size", "18pt"),
+            ("bold", "true"),
+            ("fill", "#FFFF00"),
+            ("align", "right"),
+            ("baseline", "10"),
+        ] {
+            assert_eq!(prop(&edited, cell, key).as_deref(), Some(want), "{key}");
+        }
+        assert_eq!(prop(&edited, run, "baseline").as_deref(), Some("30"));
+        assert_eq!(text(&edited, shape), text(&file, shape));
+        assert!(change(&edited).patch().is_noop());
+        for assignment in [
+            "level=5",
+            "spaceBefore=1.2pt",
+            "list=numbered",
+            "font=Missing Typeface",
+        ] {
+            assert!(
+                file.set(second, wire_entries(&["bold=true", assignment][..]))
+                    .is_err()
+            );
+        }
+        assert_eq!(file.to_bytes().unwrap(), before);
+    });
+}

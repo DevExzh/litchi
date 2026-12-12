@@ -106,8 +106,43 @@ pub struct RunFormat {
     pub color: Option<[u8; 3]>,
 }
 
+/// Direct paragraph changes. Positive spacing values denote a percentage
+/// of line height and negative values denote eighths of a point.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ParagraphFormat {
+    /// Paragraph alignment.
+    pub alignment: Option<crate::text_run::ParagraphAlignment>,
+    /// Reading order.
+    pub direction: Option<crate::text_run::ParagraphTextDirection>,
+    /// Line spacing, in native ParaSpacing units.
+    pub line: Option<i16>,
+    /// Space above the paragraph.
+    pub before: Option<i16>,
+    /// Space below the paragraph.
+    pub after: Option<i16>,
+    /// Zero-based list level, up to four.
+    pub level: Option<u16>,
+    /// A BMP bullet character, or an explicit request to disable bullets.
+    pub bullet: Option<Option<char>>,
+}
+
+/// Formatting applied to existing text without replacing its characters.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TextStyle {
+    /// Character settings.
+    pub character: RunFormat,
+    /// Baseline shift as an integral percentage from -100 through 100.
+    pub baseline: Option<i16>,
+    /// Index in the presentation's existing base font collection.
+    pub font: Option<u16>,
+    /// Existing font index for East Asian characters.
+    pub east_asian_font: Option<u16>,
+    /// Paragraph settings. The range must cover complete paragraphs.
+    pub paragraph: ParagraphFormat,
+}
+
 impl RunFormat {
-    fn apply(&self, format: &TextCFException) -> TextCFException {
+    pub(crate) fn apply(&self, format: &TextCFException) -> TextCFException {
         let mut format = format.clone();
         for (mask, value) in [
             (0x0001, self.bold),
@@ -353,6 +388,33 @@ pub(crate) fn read(
 /// `None` to keep the body.
 type BodyEdit<'e> = &'e dyn Fn(&[&[u8]]) -> Result<Option<Vec<u8>>>;
 
+fn outline_owners(record: &[u8], index: usize, depth: usize) -> Result<usize> {
+    if depth >= 128 {
+        return Err(Error::Refused(Refusal::DependencyClosure));
+    }
+    if record_type(record)? == OFFICEART_CLIENT_TEXTBOX {
+        let mut count = 0;
+        for child in children(record)? {
+            let child = child?;
+            if record_type(child)? == RecordType::OutlineTextRefAtom as u16 {
+                let bytes = drawing_payload(child)?
+                    .try_into()
+                    .map_err(|_| Error::Refused(Refusal::DependencyClosure))?;
+                count += usize::from(u32::from_le_bytes(bytes) as usize == index);
+            }
+        }
+        return Ok(count);
+    }
+    if record_version(record)? != 0xf {
+        return Ok(0);
+    }
+    let mut count = 0;
+    for child in children(record)? {
+        count += outline_owners(child?, index, depth + 1)?;
+    }
+    Ok(count)
+}
+
 /// Apply `edit` to the text body of the shape with `shape_id` on the slide
 /// record `slide` whose persist identifier is `slide_persist_id`; the live
 /// document `document` holds outline bodies. Returns the new slide and
@@ -365,6 +427,12 @@ pub(crate) fn rewrite(
     edit: BodyEdit<'_>,
 ) -> Result<(Option<Vec<u8>>, Option<Vec<u8>>)> {
     if let Some(body) = outline_reference(slide, shape_id)? {
+        let drawing = find_ppt_record(slide, RecordType::PPDrawing as u16, 0)?
+            .ok_or(Error::Refused(Refusal::ShapeNotFound))?;
+        if outline_owners(drawing_payload(drawing)?, body, 0)? != 1 {
+            return Err(Error::Refused(Refusal::AmbiguousTextbox));
+        }
+
         return rewrite_outline(document, slide_persist_id, body, edit)
             .map(|document| (None, document));
     }
@@ -512,6 +580,101 @@ fn text_units(records: &[&[u8]]) -> Result<usize> {
         }
     }
     Err(Error::Refused(Refusal::NoTextAtom))
+}
+
+/// Apply a direct style without disturbing other atoms or shortening the
+/// terminal paragraph mark. Shared ranges are resolved by the caller.
+pub(crate) fn style_body(
+    records: &[&[u8]],
+    range: std::ops::Range<usize>,
+    style: &TextStyle,
+    limits: InteractionLimits,
+) -> Result<Option<Vec<u8>>> {
+    let body = parse_body(records.iter().copied(), limits)?;
+    let units = body.text.encode_utf16().count();
+    let pf = style.paragraph != ParagraphFormat::default();
+    let boundary = |at: usize| {
+        if at == 0 || at == units + 1 {
+            return true;
+        }
+        let Some(prev) = body.text.encode_utf16().nth(at - 1) else {
+            return false;
+        };
+        if pf {
+            prev == 13
+        } else {
+            !(0xd800..=0xdbff).contains(&prev)
+        }
+    };
+    if range.is_empty() || range.end > units + 1 || !boundary(range.start) || !boundary(range.end) {
+        return Err(Error::Refused(Refusal::DependencyClosure));
+    }
+    let mut old = None;
+    let mut text = None;
+    for (i, &record) in records.iter().enumerate() {
+        let kind = record_type(record)?;
+        if kind == RecordType::StyleTextPropAtom as u16 && old.replace(i).is_some() {
+            return Err(Error::Refused(Refusal::DependencyClosure));
+        }
+        if kind == RecordType::TextBytesAtom as u16 || kind == RecordType::TextCharsAtom as u16 {
+            text = Some(i);
+        }
+        if kind == RecordType::OutlineTextRefAtom as u16 {
+            return Err(Error::Refused(Refusal::DependencyClosure));
+        }
+    }
+    let text = text.ok_or(Error::Refused(Refusal::NoTextAtom))?;
+    let original = old.map(|i| records[i]);
+    let mut style_bytes = if pf {
+        Some(crate::StyleTextPropAtom::rewrite_paragraph_format(
+            original,
+            units,
+            range.clone(),
+            &style.paragraph,
+        )?)
+    } else {
+        None
+    };
+    if style.character != RunFormat::default()
+        || style.font.is_some()
+        || style.east_asian_font.is_some()
+        || style.baseline.is_some()
+    {
+        let current = style_bytes.as_deref().or(original);
+        let result = crate::StyleTextPropAtom::rewrite_character_format(
+            current,
+            units,
+            range.start,
+            range.end,
+            |cf| cf.styled(style),
+        )?;
+        if result.is_none()
+            && body
+                .runs
+                .iter()
+                .filter(|r| r.start < range.end && r.start + r.length > range.start)
+                .any(|r| r.format.styled(style) != r.format)
+        {
+            return Err(Error::Refused(Refusal::UnsupportedDependency));
+        }
+        style_bytes = result.or(style_bytes);
+    }
+    let Some(bytes) = style_bytes else {
+        return Ok(None);
+    };
+    if original == Some(bytes.as_slice()) {
+        return Ok(None);
+    }
+    let mut data = Vec::new();
+    for (i, &record) in records.iter().enumerate() {
+        if Some(i) != old {
+            data.extend_from_slice(record);
+        }
+        if i == old.unwrap_or(text) {
+            data.extend_from_slice(&bytes);
+        }
+    }
+    Ok(Some(data))
 }
 
 /// The body with `format` applied to the units `start..end`; `None` when
