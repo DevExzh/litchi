@@ -1049,6 +1049,7 @@ impl Edit {
             let source =
                 slide_order::Snapshot::from_bytes_with_options(bytes, open_options(&self.package))?;
             ensure_source_version(&self.package, self.expected_source)?;
+            source.require_intact_edit_chain()?;
             return Ok(Commit {
                 package: self.package,
                 patch: Patch::from_native(slide_order::Patch::exact(source.clone(), source), 0),

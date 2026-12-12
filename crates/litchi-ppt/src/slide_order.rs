@@ -1352,6 +1352,15 @@ impl Snapshot {
         Ok(current)
     }
 
+    /// Review metadata only constrains a new publication. A cycle that
+    /// needed a read-time repair cannot serve as an exact edit base.
+    pub(crate) fn require_intact_edit_chain(&self) -> Result<()> {
+        if self.chain_repaired && !self.has_signature {
+            return Err(Error::Refused(Refusal::RepairedUserEditChain));
+        }
+        Ok(())
+    }
+
     fn require_editable(&self) -> Result<()> {
         // A signed source may still be opened for a read-only transaction.
         // The individual operation owners perform the changed/no-op split so
@@ -1362,15 +1371,7 @@ impl Snapshot {
         if self.has_signature {
             return Ok(());
         }
-        // The append-only native editor intentionally reads the UserEdit
-        // chain with strict semantics.  A tolerated cyclic chain is safe for
-        // read projection, but cannot yet be used as an edit base because
-        // appending a new edit would otherwise retain an ambiguous history.
-        // Clean packages opened under the same leniency policy remain
-        // editable; selecting a policy alone is not a refusal.
-        if self.chain_repaired {
-            return Err(Error::Refused(Refusal::RepairedUserEditChain));
-        }
+        self.require_intact_edit_chain()?;
         if self.has_review_history {
             return Err(Error::Refused(Refusal::ReviewHistoryDependency));
         }
