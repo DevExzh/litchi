@@ -1994,7 +1994,7 @@ fn empty_text_open_end(raw: &[u8]) -> Result<usize> {
 }
 
 /// Locate the end of the drawable sequence, before a direct `p:extLst`
-/// when present, otherwise at the closing shape-tree tag.
+/// or an alternate-content wrapper supplying one, otherwise at the closing tag.
 ///
 /// The source authoring path appends native fragments at this exact boundary.
 /// Keeping the scan shared with the durable proof means the proof can require
@@ -2013,18 +2013,39 @@ pub(super) fn shape_tree_boundary(xml: &[u8]) -> Result<(usize, usize, Decoder)>
     let mut tree_depth = None;
     let mut trees = 0usize;
     let mut insertion = None;
+    let mut wrappers = Vec::new();
     loop {
         let start = position(&reader, origin)?;
         let (namespace, event) = reader
             .read_resolved_event()
             .map_err(|error| Error::Xml(error.to_string()))?;
         let pml_namespace = is_presentation_namespace(&namespace);
-        if tree_depth == Some(depth)
-            && pml_namespace
-            && let Event::Start(element) | Event::Empty(element) = &event
-            && element.local_name().as_ref() == b"extLst"
+        // Only the compatibility containers are transparent. An extension
+        // inside a shape must not move the end of the drawable sequence.
+        if let Some(tree) = tree_depth
+            && depth == tree + wrappers.len()
         {
-            insertion.get_or_insert((start, depth, reader.decoder()));
+            match &event {
+                Event::Start(element) | Event::Empty(element)
+                    if pml_namespace && element.local_name().as_ref() == b"extLst" =>
+                {
+                    let boundary = wrappers.first().copied().unwrap_or(start);
+                    insertion.get_or_insert((boundary, tree, reader.decoder()));
+                },
+                Event::Start(element)
+                    if matches!(&namespace, ResolveResult::Bound(Namespace(ns)) if *ns == litchi_ooxml_common::mce::NAMESPACE.as_bytes())
+                        && matches!(
+                            element.local_name().as_ref(),
+                            b"AlternateContent" | b"Choice" | b"Fallback"
+                        ) =>
+                {
+                    wrappers.push(start);
+                },
+                Event::End(_) => {
+                    wrappers.pop();
+                },
+                _ => {},
+            }
         }
         match event {
             Event::Start(element) => {

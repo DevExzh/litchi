@@ -6094,6 +6094,43 @@ fn shape_transfer_preserves_inherited_drawing_namespace_and_text() -> Result<()>
 }
 
 #[test]
+fn shape_transfer_precedes_alternate_tree_extensions_for_all_roots() -> Result<()> {
+    let mut source = opened_plain_slide_package()?;
+    add_group_connector_transfer_fixture(&mut source)?;
+    let source = source.opened_presentation()?;
+    let source_xml = source
+        .package
+        .get_part(source.slides()[0].part_name())?
+        .blob();
+    let scene = crate::shape::Scene::read(source_xml, crate::shape::Limits::DEFAULT)?;
+    let mut destination = opened_plain_slide_package()?;
+    add_slide_mce_marker(&mut destination, 0)?;
+    let wrapper = r#"<mc:AlternateContent><mc:Choice Requires="p14"><p:extLst/></mc:Choice><mc:Fallback><p:extLst></p:extLst></mc:Fallback></mc:AlternateContent>"#;
+    rewrite_slide_xml(&mut destination, 0, |xml| {
+        xml.replace("</p:spTree>", &format!("{wrapper}</p:spTree>"))
+    })?;
+    let mut edit = destination.edit()?;
+    for id in [2, 20, 24] {
+        let index = scene
+            .iter()
+            .position(|shape| shape.id() == Some(id))
+            .unwrap();
+        edit.transfer_shape(&source, 0usize, index, 0usize)?;
+    }
+    let changed = edit.commit()?.into_package();
+    let xml = changed
+        .opc
+        .get_part(&PackURI::new("/ppt/slides/slide1.xml").map_err(Error::Uri)?)?
+        .blob();
+    assert!(
+        std::str::from_utf8(xml)
+            .unwrap()
+            .contains(&format!("{wrapper}</p:spTree>"))
+    );
+    Ok(())
+}
+
+#[test]
 fn shape_transfer_refuses_mixed_conformance_without_publication() -> Result<()> {
     let mut source = opened_plain_slide_package()?;
     make_package_strict(&mut source)?;
