@@ -21,36 +21,41 @@ pub(super) fn resolve(book: &mut Workbook, rec: &mut Recorder<'_>) -> Result<()>
         .iter()
         .map(|n| (n.scope, n.name.to_ascii_uppercase()))
         .collect();
+    // Generated destinations are never valid source identities.
+    let generated: HashSet<_> = renames.values().collect();
     let mut tabs: HashMap<_, _> = book
         .sheets
         .iter()
+        .filter(|s| !generated.contains(&s.name))
         .map(|s| (s.name.clone(), s.name.clone()))
         .collect();
     tabs.extend(renames);
     for (i, sheet) in book.sheets.iter_mut().enumerate() {
-        for link in &mut sheet.hyperlinks {
-            let Some(fragment) = link.location.as_mut() else {
-                continue;
-            };
-            let key = fragment.to_ascii_uppercase();
-            if names.contains(&(NameScope::Sheet(i), key.clone()))
-                || names.contains(&(NameScope::Workbook, key))
-            {
-                continue;
+        for mut link in std::mem::take(&mut sheet.hyperlinks) {
+            if let Some(fragment) = link.location.as_mut() {
+                let key = fragment.to_ascii_uppercase();
+                if names.contains(&(NameScope::Sheet(i), key.clone()))
+                    || names.contains(&(NameScope::Workbook, key))
+                {
+                    sheet.hyperlinks.push(link);
+                    continue;
+                }
+                if let Some(location) = location(fragment, &tabs) {
+                    *fragment = location;
+                } else {
+                    rec.dropped(
+                        Category::Hyperlinks,
+                        Location::Cell {
+                            sheet: i,
+                            row: link.range.first_row,
+                            column: link.range.first_column,
+                        },
+                        Reason::ReferenceNotTranslatable,
+                    )?;
+                    continue;
+                }
             }
-            if let Some(location) = location(fragment, &tabs) {
-                *fragment = location;
-            } else {
-                rec.degraded(
-                    Category::Hyperlinks,
-                    Location::Cell {
-                        sheet: i,
-                        row: link.range.first_row,
-                        column: link.range.first_column,
-                    },
-                    Reason::ReferenceNotTranslatable,
-                )?;
-            }
+            sheet.hyperlinks.push(link);
         }
     }
     Ok(())

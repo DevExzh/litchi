@@ -1599,3 +1599,14 @@ fn sheet_name_whitespace_cannot_alias_another_tab_or_break_references() {
         }
     }
 }
+
+#[test]
+fn generated_sheet_names_cannot_capture_unresolved_internal_links() {
+    let body = r##"<table:table table:name="S"><table:table-row><table:table-cell office:value-type="string"><text:p><text:a xlink:href="#Sheet1.A1">Missing</text:a></text:p></table:table-cell><table:table-cell office:value-type="string"><text:p><text:a xlink:href="#'VeryLongWorksheetNameDomesticSales2025'.A1">Real</text:a></text:p></table:table-cell></table:table-row></table:table><table:table table:name="VeryLongWorksheetNameDomesticSales2025"/>"##;
+    let (book, report) = workbook(body);
+    assert!(report.findings_in(Category::Hyperlinks).next().is_some());
+    let links = &book.sheets[0].hyperlinks;
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0].range.first_column, 1);
+    assert_eq!(links[0].location.as_deref(), Some("Sheet1!A1"));
+}
