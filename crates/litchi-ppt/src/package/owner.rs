@@ -24,6 +24,8 @@ use std::sync::Arc;
 
 /// The immutable state retained by one canonical package.
 struct PackageInner {
+    /// A successful projection from the same property-set walk over the sealed input.
+    metadata: Option<Box<Metadata>>,
     shared: Arc<SharedOleFile>,
     presentation: Presentation,
     source_limits: SourceLimits,
@@ -216,8 +218,8 @@ impl Package {
         }
         let parsed = Presentation::read_owned_ole(reader.ole_file(), options)?;
         let shared = seal_ole_file(reader.into_ole_file())?;
-        let presentation = parsed.seal(&shared);
-        Ok(Self::from_parts(shared, presentation, options))
+        let (presentation, metadata) = parsed.seal(&shared);
+        Ok(Self::from_parts(shared, presentation, options, metadata))
     }
 
     /// Adopt an already-parsed CFB file while preserving a password handoff.
@@ -245,8 +247,13 @@ impl Package {
             Err(error) => return Err(error),
         };
         let shared = seal_ole_file(reader.into_ole_file())?;
-        let presentation = parsed.seal(&shared);
-        Ok(Ok(Self::from_parts(shared, presentation, options)))
+        let (presentation, metadata) = parsed.seal(&shared);
+        Ok(Ok(Self::from_parts(
+            shared,
+            presentation,
+            options,
+            metadata,
+        )))
     }
 
     /// Adopt a validated positional package under explicit policies.
@@ -262,6 +269,7 @@ impl Package {
         shared.source_version()?;
         Ok(Self {
             inner: Arc::new(PackageInner {
+                metadata: None,
                 shared,
                 presentation,
                 source_limits: limits,
@@ -304,8 +312,8 @@ impl Package {
         }
         let parsed = Presentation::read_owned_ole(reader.ole_file(), options)?;
         let shared = seal_ole_file(reader.into_ole_file())?;
-        let presentation = parsed.seal(&shared);
-        Ok(Self::from_parts(shared, presentation, options))
+        let (presentation, metadata) = parsed.seal(&shared);
+        Ok(Self::from_parts(shared, presentation, options, metadata))
     }
 
     fn from_sealed_reader(
@@ -318,7 +326,7 @@ impl Package {
             options,
             options.source_limits_value(),
         )?;
-        Ok(Self::from_parts(shared, presentation, options))
+        Ok(Self::from_parts(shared, presentation, options, None))
     }
 
     pub(super) fn append_edit_report(
@@ -340,10 +348,12 @@ impl Package {
         shared: Arc<SharedOleFile>,
         presentation: Presentation,
         options: OpenOptions<'_>,
+        metadata: Option<Box<Metadata>>,
     ) -> Self {
         let source_limits = presentation.source_limits();
         Self {
             inner: Arc::new(PackageInner {
+                metadata,
                 shared,
                 presentation,
                 source_limits,
@@ -447,6 +457,10 @@ impl Package {
     /// unreadable (see [`Self::unreadable_property_set`]), a property-set
     /// read error, or a source-change error.
     pub fn metadata(&self) -> Result<Metadata> {
+        if let Some(metadata) = self.inner.metadata.as_deref() {
+            return Ok(metadata.clone());
+        }
+
         let expected = self.inner.shared.source_version()?;
         let metadata =
             <SharedOleFile as SharedPropertySetReader>::get_metadata(self.inner.shared.as_ref())
@@ -466,6 +480,10 @@ impl Package {
     ///
     /// Returns a property-set read error or a source-change error.
     pub fn readable_metadata(&self) -> Result<Metadata> {
+        if let Some(metadata) = self.inner.metadata.as_deref() {
+            return Ok(metadata.clone());
+        }
+
         let expected = self.inner.shared.source_version()?;
         let metadata = <SharedOleFile as SharedPropertySetReader>::readable_metadata(
             self.inner.shared.as_ref(),

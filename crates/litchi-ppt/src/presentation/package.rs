@@ -53,12 +53,17 @@ const PICTURES_PATHS: [&[&[&str]]; 2] = [&[&["PP97_DUALSTORAGE", "Pictures"]], &
 /// Projection parsed before its owned CFB is sealed. The retained image
 /// descriptor can use that same CFB index once ownership has transferred.
 pub(crate) struct ParsedOlePresentation {
+    /// The validated summary read while accounting for property-set defects.
+    metadata: Option<Box<litchi_core::Metadata>>,
     data: PresentationData,
     deferred_pictures: Option<(&'static [&'static str], usize)>,
 }
 
 impl ParsedOlePresentation {
-    pub(crate) fn seal(mut self, shared: &Arc<SharedOleFile>) -> Presentation {
+    pub(crate) fn seal(
+        mut self,
+        shared: &Arc<SharedOleFile>,
+    ) -> (Presentation, Option<Box<litchi_core::Metadata>>) {
         if let Some((path, length)) = self.deferred_pictures {
             self.data.pictures_source = Some(LazyPictures::new(
                 Arc::clone(shared),
@@ -69,7 +74,7 @@ impl ParsedOlePresentation {
                 None,
             ));
         }
-        Presentation::from_data(self.data)
+        (Presentation::from_data(self.data), self.metadata)
     }
 }
 
@@ -336,11 +341,30 @@ impl Presentation {
         };
 
         // The metadata streams' repairs follow every record-level repair.
-        tolerance.append_property_sets(|path| ole.property_set_stream(path));
+        // A retained byte owner can reuse the projection made by the
+        // property-set reader here. Keep the separate stream walk on an
+        // error or report overflow so unrelated repairs are still recorded
+        // and the metadata accessor can report the original typed failure.
+        let metadata = if defer_pictures
+            && let Ok((summary, report)) = ole.metadata_with_report()
+            && report.unrecorded() == 0
+        {
+            for entry in report.defects() {
+                tolerance.record(
+                    crate::leniency::Defect::PropertySet(entry.defect),
+                    entry.context,
+                );
+            }
+            Some(Box::new(litchi_core::Metadata::from(summary)))
+        } else {
+            tolerance.append_property_sets(|path| ole.property_set_stream(path));
+            None
+        };
 
         #[cfg(feature = "encryption")]
         let encryption_profile = encrypted.as_ref().map(|value| value.profile);
         Ok(ParsedOlePresentation {
+            metadata,
             deferred_pictures,
             data: PresentationData {
                 powerpoint_document,
