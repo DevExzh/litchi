@@ -1038,3 +1038,16 @@ fn unused_named_cell_styles_have_a_style_xf_without_duplicate_cell_xfs() {
         .unwrap();
     assert_ne!(model.styles.style_xfs[named.xf as usize].fill, 0);
 }
+
+#[test]
+fn subtotal_reports_filtered_rows_even_without_a_database_range() {
+    let body = r#"<table:table table:name="S"><table:table-row table:visibility="filter"><table:table-cell office:value-type="float" office:value="10"/></table:table-row><table:table-row><table:table-cell office:value-type="float" office:value="30"/></table:table-row><table:table-row><table:table-cell table:formula="of:=SUBTOTAL(9;[.A1:.A2])" office:value-type="float" office:value="30"/></table:table-row></table:table>"#;
+    let opts = Options::new().on_loss(crate::OnLoss::Fail);
+    for target in [FileFormat::Xls, FileFormat::Xlsb, FileFormat::Xlsx] {
+        assert!(
+            matches!(convert(&ods(body),target,&opts),Err(Error::LossRefused{finding}) if finding.category==Category::AutoFilters)
+        );
+    }
+    let (_, report) = workbook(&body.replace("filter", "collapse"));
+    assert_eq!(report.findings_in(Category::AutoFilters).count(), 0);
+}

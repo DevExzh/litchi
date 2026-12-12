@@ -819,6 +819,12 @@ impl Grid<'_, '_, '_> {
         let last = row
             .saturating_add(count)
             .min(litchi_sheet::formula::MAX_ROW + 1);
+        if n.raw.attribute((TABLENS, "visibility")) == Some("filter") {
+            // SUBTOTAL excludes filtered rows even in its include-hidden mode.
+            // The worksheet model records only manual visibility.
+            self.rec
+                .degraded(Category::AutoFilters, loc, Reason::NotRepresentable)?;
+        }
         let source_height = row_height(&self.formats.styles, n);
         let height =
             (source_height != sheet.default_row_height).then(|| source_height.unwrap_or(300));
