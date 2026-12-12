@@ -1447,3 +1447,63 @@ fn comment_attachments_stay_in_the_main_story() {
         }
     }
 }
+
+#[test]
+fn unresolved_legacy_sizes_preserve_the_last_absolute_size_and_report_loss() {
+    use litchi_convert::Reason;
+    let mut builder = litchi_doc::Builder::new();
+    let format = litchi_doc::writer::CharacterFormatting {
+        bold: Some(true),
+        italic: Some(true),
+        font_size: Some(32),
+        ..Default::default()
+    };
+    builder
+        .add_paragraph_runs(vec![("text".into(), format)], Default::default())
+        .unwrap();
+    let original = builder.build().unwrap().to_bytes().unwrap();
+    // Shorten the sole formatted run's CHPX in place, leaving its FKP offset intact.
+    let marker = [10, 0x35, 8, 1, 0x36, 8, 1, 0x43, 0x4a, 32, 0];
+    let offset = original
+        .windows(marker.len())
+        .position(|b| b == marker)
+        .unwrap();
+    for modifier in [
+        &[0x44, 0x2a, 0xff][..],
+        &[0x44, 0x2a, 1],
+        &[0x4d, 0x4a, 100, 0],
+        &[0x4d, 0x4a, 0xff, 0xff],
+    ] {
+        for overridden in [false, true] {
+            let size = [0x43, 0x4a, 32, 0];
+            let group = if overridden {
+                [modifier, &size].concat()
+            } else {
+                [&size[..], modifier].concat()
+            };
+            let mut bytes = original.clone();
+            bytes[offset] = group.len() as u8;
+            bytes[offset + 1..][..group.len()].copy_from_slice(&group);
+            let result = convert(&bytes, FileFormat::Docx, &Options::new()).unwrap();
+            let loss = |f: &litchi_convert::Finding| {
+                f.category == Category::CharacterFormatting && f.reason == Reason::NotRepresentable
+            };
+            assert_eq!(
+                result.report.findings().iter().any(loss),
+                !overridden,
+                "{modifier:?}"
+            );
+            let docx = litchi_docx::Package::from_bytes(&result.output).unwrap();
+            let doc = docx.document().unwrap();
+            let xml = String::from_utf8_lossy(doc.part().xml_bytes());
+            assert!(xml.contains(r#"<w:sz w:val="32""#), "{xml}");
+            let strict = Options::new().on_loss(OnLoss::Fail);
+            let outcome = convert(&bytes, FileFormat::Docx, &strict);
+            if overridden {
+                outcome.unwrap();
+            } else {
+                assert!(matches!(outcome, Err(Error::LossRefused { finding }) if loss(&finding)));
+            }
+        }
+    }
+}

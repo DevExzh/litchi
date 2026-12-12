@@ -562,15 +562,18 @@ impl CharacterProperties {
             0x43 => {
                 if let Some(hps) = sprm.operand_word() {
                     layer.assign(source, FormatChecks::SIZE);
+                    source.unresolved_size = false;
                     chp.font_size = Some(hps);
                 }
             },
-            // Operation 0x44: sprmCHpsInc - Font size increment
+            // The Word 97–2007 binary format defines sprmCHpsInc as a
+            // signed number of steps in a machine-specific font-size table.
+            // MS-DOC 2.6.1 does not define this legacy modifier. Keep the
+            // last absolute size instead of guessing a point increment.
             0x44 => {
-                source.ordered.insert(FormatChecks::SIZE);
-                if let Some(inc) = sprm.operand_byte() {
-                    let current = chp.font_size.unwrap_or(24);
-                    chp.font_size = Some((i32::from(current) + i32::from(inc) * 2).max(2) as u16);
+                if sprm.operand_byte() != Some(0) {
+                    source.ordered.insert(FormatChecks::SIZE);
+                    source.unresolved_size = true;
                 }
             },
             // Operation 0x45: sprmCHpsPos - Superscript/subscript position
@@ -627,14 +630,13 @@ impl CharacterProperties {
                 source.ordered = FormatChecks::all();
                 // Complex majority formatting
             },
-            // Operation 0x4D: sprmCHpsMul - Font size multiplier
+            // The legacy sprmCHpsMul operand is a signed growth percentage.
+            // Current readers can ignore it. Do not bake a guessed size
+            // into the output when the two interpretations differ.
             0x4D => {
-                source.ordered.insert(FormatChecks::SIZE);
-                if let Some(multiplier) = sprm.operand_word() {
-                    let percentage = f32::from(multiplier) / 100.0;
-                    let current = chp.font_size.unwrap_or(24);
-                    let add = (percentage * f32::from(current)) as i32;
-                    chp.font_size = Some((i32::from(current) + add) as u16);
+                if sprm.operand_i16() != Some(0) {
+                    source.ordered.insert(FormatChecks::SIZE);
+                    source.unresolved_size = true;
                 }
             },
             // Operation 0x4E: sprmCHresi - Hyphenation

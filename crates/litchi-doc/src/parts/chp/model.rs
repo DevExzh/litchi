@@ -49,6 +49,8 @@ pub(crate) struct CharacterSource {
     pub(crate) ordered: FormatChecks,
     /// Nonliteral direct toggles require exact byte-patch undo.
     pub(crate) relative: FormatChecks,
+    /// A legacy size adjustment after the last reliable absolute size.
+    pub(crate) unresolved_size: bool,
     /// Native KUL when the resolved style is only a visual approximation.
     pub(crate) unmodeled_underline: Option<u8>,
 }

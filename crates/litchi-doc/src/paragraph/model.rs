@@ -648,6 +648,13 @@ impl Run {
         self.source.relative
     }
 
+    /// Whether a legacy relative size leaves the displayed font size
+    /// uncertain. In that case `font_size` retains the last known size.
+    #[must_use]
+    pub fn has_unresolved_font_size(&self) -> bool {
+        self.source.unresolved_size
+    }
+
     /// Whether the stored order must be checked for this run's size.
     #[must_use]
     pub fn requires_ordered_size_check(&self) -> bool {

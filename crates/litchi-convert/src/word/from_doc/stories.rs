@@ -327,6 +327,13 @@ impl Reader<'_, '_, '_> {
         let runs = paragraph.iter_runs();
         let run_count = runs.len();
         for (index, run) in runs.enumerate() {
+            if run.has_unresolved_font_size() {
+                self.recorder.degraded(
+                    Category::CharacterFormatting,
+                    location,
+                    Reason::NotRepresentable,
+                )?;
+            }
             let character_style = run.properties().style_index;
             let own = super::props::run_props(run.properties(), &*self);
             let mut run_props = match self.run_bases.get(&(style_index, character_style)) {
