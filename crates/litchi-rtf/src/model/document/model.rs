@@ -486,7 +486,8 @@ impl<'a> Tree<'a> {
         // 3. We can recover original bytes and decode them with correct encoding later
         //
         // The parser will detect \ansicpg and use the proper encoding for text.
-        let input_str = if input_bytes.is_ascii() {
+        let ascii = input_bytes.is_ascii();
+        let input_str = if ascii {
             Cow::Borrowed(std::str::from_utf8(input_bytes.as_ref()).map_err(|error| {
                 crate::Error::InvalidUnicode(format!(
                     "ASCII RTF transport conversion failed: {error}"
@@ -496,7 +497,7 @@ impl<'a> Tree<'a> {
             Cow::Owned(Self::decode_latin1_transport(input_bytes.as_ref())?)
         };
 
-        let retain_ordinary_body_source_span = !is_compressed && bytes.is_ascii();
+        let retain_ordinary_body_source_span = !is_compressed && ascii;
         let mut document = Self::parse_string(
             input_str.as_ref(),
             options,

@@ -911,19 +911,38 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
+    #[inline]
     pub(super) fn hex_nibble(byte: u8) -> Option<u8> {
-        match byte {
-            b'0'..=b'9' => Some(byte - b'0'),
-            b'a'..=b'f' => Some(byte - b'a' + 10),
-            b'A'..=b'F' => Some(byte - b'A' + 10),
-            _ => None,
-        }
+        // Object and picture payloads can contain millions of mixed-case
+        // digits. Decode those bytes without a branch for each digit range.
+        const DIGITS: [u8; 256] = {
+            let mut digits = [u8::MAX; 256];
+            let mut i = 0;
+            while i < 16 {
+                digits[b"0123456789abcdef"[i] as usize] = i as u8;
+                digits[b"0123456789ABCDEF"[i] as usize] = i as u8;
+                i += 1;
+            }
+            digits
+        };
+        let value = DIGITS[usize::from(byte)];
+        (value != u8::MAX).then_some(value)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::Parser;
+
+    #[test]
+    fn payload_nibbles_accept_only_hex_digits() {
+        for byte in 0..=u8::MAX {
+            assert_eq!(
+                Parser::hex_nibble(byte),
+                char::from(byte).to_digit(16).map(|n| n as u8)
+            );
+        }
+    }
 
     #[test]
     fn object_payload_capacity_rejects_one_over_before_reserving() {
