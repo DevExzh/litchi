@@ -574,8 +574,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- PPTX readers and edits recognize character references in XML namespaces. Shape additions and patch replay respect existing IDs, connector targets and the position of the shape-tree extension list.
-- Plain PPTX shape transfers preserve inherited namespaces. Transfers involving compatibility markup or shape extensions retain the original transfer behavior.
+- PPTX shape additions reserve IDs and references hidden by XML character references. Historical patches can replay safe IDs chosen under the earlier namespace rules.
+- Plain PPTX shape transfers preserve inherited namespaces. Transfers involving compatibility markup, referenced namespace declarations or shape extensions retain the original behavior.
 - PPTX text-box patches accept the earlier whitespace attribute and gaps in historical replacement IDs. Duplicate IDs and additions after the shape-tree extension list are rejected.
 - Cross-presentation slide copy refuses plans whose inverse cannot restore the original ZIP bytes.
 - PPTX shape additions reserve the shape-tree ID, keep extension lists last and emit schema-valid text. Command and batch text edits now agree with direct edits on slides containing alternate content.
