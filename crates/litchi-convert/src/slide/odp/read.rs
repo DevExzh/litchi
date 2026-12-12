@@ -352,7 +352,6 @@ pub(in crate::slide) fn read(
         &mut rendering,
         |_, _| Ok(()),
     )?;
-    rendering.images(&reader.images);
     rendering.finish(reader.rec)?;
     deck.images = reader.images;
     super::super::pptx::count(&deck, reader.rec);

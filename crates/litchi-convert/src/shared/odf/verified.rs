@@ -18,6 +18,7 @@ pub(crate) struct Rendering {
     pages: usize,
     layouts: usize,
     masters: usize,
+    background: Option<String>,
     master: Option<String>,
     layout: Option<String>,
     columns: u32,
@@ -34,6 +35,7 @@ impl Rendering {
             pages: 0,
             layouts: 0,
             masters: 0,
+            background: None,
             master: None,
             layout: None,
             columns: 0,
@@ -141,7 +143,7 @@ impl Rendering {
             (Some(TABLENS), "table-row") if calc && parent(TABLENS, "table") => {
                 self.rows = self.rows.saturating_add(repeat(n, "number-rows-repeated"));
                 self.cells = 0;
-                if self.rows > 256 {
+                if self.rows > 256 || n.attribute((TABLENS, "visibility")) != Some("collapse") {
                     self.uncertain.insert(Category::Dimensions);
                 }
             },
@@ -194,6 +196,28 @@ impl Rendering {
                     return Err(Category::MastersLayouts);
                 }
             },
+            (Some(STYLENS), "style")
+                if impress && content && parent(OFFICENS, "automatic-styles") =>
+            {
+                if n.attribute((STYLENS, "family")) != Some("drawing-page")
+                    || self.background.is_some()
+                    || !bind(&mut self.background, n.attribute((STYLENS, "name")))
+                    || !one_child(n, STYLENS, "drawing-page-properties")
+                {
+                    return Err(Category::Styles);
+                }
+            },
+            (Some(STYLENS), "drawing-page-properties") if impress && parent(STYLENS, "style") => {
+                if n.attribute((DRAWNS, "fill")) != Some("solid")
+                    || !n.attribute((DRAWNS, "fill-color")).is_some_and(|v| {
+                        v.len() == 7
+                            && v.starts_with('#')
+                            && v.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)
+                    })
+                {
+                    return Err(Category::Backgrounds);
+                }
+            },
             (Some(DRAWNS), "page") if impress && parent(OFFICENS, "presentation") => {
                 self.pages += 1;
                 if !n.attribute((DRAWNS, "name")).is_some_and(simple_name) {
@@ -202,26 +226,20 @@ impl Rendering {
                 if !bind(&mut self.master, n.attribute((DRAWNS, "master-page-name"))) {
                     self.uncertain.insert(Category::MastersLayouts);
                 }
-                if n.children().filter(|c| c.is_element()).nth(1).is_some() {
-                    self.uncertain.insert(Category::Shapes);
+                if self.background.as_deref() != n.attribute((DRAWNS, "style-name")) {
+                    self.uncertain.insert(Category::Backgrounds);
                 }
             },
-            (Some(DRAWNS), "frame") if impress && parent(DRAWNS, "page") => {
-                if !one_child(n, DRAWNS, "image") {
-                    if n.children().any(|c| c.has_tag_name((TABLENS, "table"))) {
-                        return Err(Category::Tables);
-                    }
-                    return Err(Category::Shapes);
+            (Some(DRAWNS), "frame") if impress => {
+                // Native PPTX import can shorten even an exactly encoded
+                // picture frame by one drawing unit and alter edge pixels.
+                if n.children().any(|c| c.has_tag_name((TABLENS, "table"))) {
+                    return Err(Category::Tables);
                 }
-                if !inside(n, "x", "width", 25) || !inside(n, "y", "height", 18) {
-                    return Err(Category::Shapes);
-                }
-            },
-            (Some(DRAWNS), "image") if impress && parent(DRAWNS, "frame") => {
-                if n.attribute((XLINKNS, "href")).is_none() || n.children().any(|c| c.is_element())
-                {
+                if n.children().any(|c| c.has_tag_name((DRAWNS, "image"))) {
                     return Err(Category::Images);
                 }
+                return Err(Category::Shapes);
             },
             _ => return Err(category(n, part, self.source)),
         }
@@ -250,29 +268,18 @@ impl Rendering {
                 .value()
                 .parse::<u32>()
                 .is_ok_and(|v| (1..=256).contains(&v)),
-            (Some(DRAWNS), "page", Some(DRAWNS), "name" | "master-page-name")
+            (Some(DRAWNS), "page", Some(DRAWNS), "name" | "master-page-name" | "style-name")
             | (Some(STYLENS), "master-page", Some(STYLENS), "name" | "page-layout-name")
-            | (Some(STYLENS), "page-layout", Some(STYLENS), "name") => simple_name(a.value()),
-            (Some(STYLENS), "page-layout-properties", Some(FONS), "page-width" | "page-height")
-            | (Some(DRAWNS), "frame", Some(SVGNS), "x" | "y" | "width" | "height") => true, // checked in combination above
-            (Some(DRAWNS), "image", Some(XLINKNS), "type") => a.value() == "simple",
-            (Some(DRAWNS), "image", Some(XLINKNS), "href") => a
-                .value()
-                .strip_prefix("Pictures/")
-                .and_then(|name| name.strip_suffix(".png"))
-                .is_some_and(simple_name),
+            | (Some(STYLENS), "style" | "page-layout", Some(STYLENS), "name") => {
+                simple_name(a.value())
+            },
+            // Values and owner relationships are checked together in element.
+            (Some(STYLENS), "style", Some(STYLENS), "family")
+            | (Some(STYLENS), "drawing-page-properties", Some(DRAWNS), "fill" | "fill-color")
+            | (Some(STYLENS), "page-layout-properties", Some(FONS), "page-width" | "page-height") => {
+                true
+            },
             _ => false,
-        }
-    }
-
-    #[cfg(feature = "odp")]
-    pub(crate) fn images(&mut self, images: &[litchi_pptx::authoring::Image]) {
-        if self.target == FileFormat::Pptx
-            && images
-                .iter()
-                .any(|image| image.kind != litchi_pptx::authoring::PictureFormat::Png)
-        {
-            self.uncertain.insert(Category::Images);
         }
     }
 
@@ -301,16 +308,6 @@ fn simple_name(s: &str) -> bool {
 fn one_child(n: Node<'_, '_>, ns: &str, name: &str) -> bool {
     let mut children = n.children().filter(|c| c.is_element());
     children.next().is_some_and(|c| c.has_tag_name((ns, name))) && children.next().is_none()
-}
-
-fn inside(n: Node<'_, '_>, origin: &str, size: &str, bound: u32) -> bool {
-    let cm = |key: &str| {
-        n.attribute((SVGNS, key))?
-            .strip_suffix("cm")?
-            .parse::<u32>()
-            .ok()
-    };
-    matches!((cm(origin),cm(size)),(Some(x),Some(w)) if w>0 && w<=bound && x<=bound-w)
 }
 
 fn repeat(n: Node<'_, '_>, key: &str) -> u32 {
