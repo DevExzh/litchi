@@ -158,12 +158,16 @@ fn character_spacing_preserves_independent_size_and_toggle_assignments() {
     assert_eq!(properties.is_bold, Some(true));
     assert_eq!(properties.char_spacing, Some(50));
     assert_eq!(properties.font_size, Some(48));
-    assert!(!source.requires_ordered_format_check);
+    assert!(source.ordered.is_empty());
     assert_eq!(select_sprms(&group, &[SPRM_C_HPS]).unwrap(), group[3..7]);
 
     group.extend_from_slice(&[0x33, 0x2a, 0]);
     let (_, reset, _) = CharacterProperties::decode_chpx(&group, &mut Default::default()).unwrap();
-    assert!(reset.requires_ordered_format_check);
+    assert!(
+        reset.ordered.contains(
+            crate::parts::chp::FormatChecks::BOLD | crate::parts::chp::FormatChecks::SIZE
+        )
+    );
     assert!(select_sprms(&group, &[SPRM_C_HPS]).unwrap().is_empty());
 }
 

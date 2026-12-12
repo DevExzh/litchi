@@ -19,7 +19,7 @@ use litchi_core::selector::{Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
 use litchi_doc::body_text::{CharacterProperty, CharacterValue, TextTarget};
 use litchi_doc::formatting::{Assignment as NativeFormatting, RunValue};
-use litchi_doc::parts::chp::{HighlightColor, UnderlineStyle};
+use litchi_doc::parts::chp::{FormatChecks, HighlightColor, UnderlineStyle};
 
 use super::{Doc, Nav, Node, StepPatch, WriteCommit};
 use crate::error::{Code, Error, Result};
@@ -46,26 +46,27 @@ enum Format {
 impl Format {
     /// Whether `run` already reads as this value.
     fn holds(&self, run: &litchi_doc::Run, font: Option<&str>) -> bool {
-        if run.requires_ordered_format_check() {
-            return false;
-        }
-        match self {
-            Self::Bold(value) => run.bold().unwrap_or(false) == *value,
-            Self::Italic(value) => run.italic().unwrap_or(false) == *value,
-            Self::Size(value) => {
-                !run.requires_ordered_size_check() && run.font_size() == Some(*value)
-            },
-            Self::Color(value) => {
-                run.color().map(|(red, green, blue)| [red, green, blue]) == *value
-            },
-            Self::Font(value) => font == Some(value.as_str()),
-            Self::Style(istd) => {
+        let (check, matches) = match self {
+            Self::Bold(value) => (FormatChecks::BOLD, run.bold().unwrap_or(false) == *value),
+            Self::Italic(value) => (
+                FormatChecks::ITALIC,
+                run.italic().unwrap_or(false) == *value,
+            ),
+            Self::Size(value) => (FormatChecks::SIZE, run.font_size() == Some(*value)),
+            Self::Color(value) => (
+                FormatChecks::COLOR,
+                run.color().map(|(red, green, blue)| [red, green, blue]) == *value,
+            ),
+            Self::Font(value) => (FormatChecks::FONT, font == Some(value.as_str())),
+            Self::Style(istd) => (
+                FormatChecks::STYLE,
                 run.properties()
                     .style_index
                     .unwrap_or(super::parts::DEFAULT_CHARACTER_STYLE)
-                    == *istd
-            },
-        }
+                    == *istd,
+            ),
+        };
+        matches && !run.ordered_format_checks().contains(check)
     }
 
     fn stage(&self, edit: &mut litchi_doc::Edit<'static>, target: TextTarget) -> Result<()> {
@@ -399,21 +400,32 @@ fn run_formatting(key: &str, value: &PropValue<'_>) -> Result<Option<RunValue>> 
 
 fn holds_run_value(run: &litchi_doc::Run, value: RunValue) -> bool {
     let p = run.properties();
-    if run.requires_ordered_format_check() {
-        return false;
-    }
-    match value {
-        RunValue::Underline(v) => run.has_underline_style(v),
-        RunValue::Highlight(v) => p.highlight.unwrap_or(HighlightColor::None) == v,
-        RunValue::Spacing(v) => p.char_spacing.unwrap_or(0) == v,
-        RunValue::LatinLanguage(id) => p.language_id == Some(id),
-        RunValue::EastAsianLanguage(id) => p.language_id_fe == Some(id),
-        RunValue::ComplexScriptLanguage(id) => {
-            p.language_id_bidi == Some(id) && !run.has_legacy_complex_script_language()
-        },
-        RunValue::Hidden(v) => p.is_vanish.or(p.is_hidden).unwrap_or(false) == v,
-        RunValue::DoubleStrike(v) => p.is_double_strikethrough.unwrap_or(false) == v,
-    }
+    let (check, matches) = match value {
+        RunValue::Underline(v) => (FormatChecks::UNDERLINE, run.has_underline_style(v)),
+        RunValue::Highlight(v) => (
+            FormatChecks::HIGHLIGHT,
+            p.highlight.unwrap_or(HighlightColor::None) == v,
+        ),
+        RunValue::Spacing(v) => (FormatChecks::SPACING, p.char_spacing.unwrap_or(0) == v),
+        RunValue::LatinLanguage(id) => (FormatChecks::LATIN_LANGUAGE, p.language_id == Some(id)),
+        RunValue::EastAsianLanguage(id) => (
+            FormatChecks::EAST_ASIAN_LANGUAGE,
+            p.language_id_fe == Some(id),
+        ),
+        RunValue::ComplexScriptLanguage(id) => (
+            FormatChecks::COMPLEX_SCRIPT_LANGUAGE,
+            p.language_id_bidi == Some(id) && !run.has_legacy_complex_script_language(),
+        ),
+        RunValue::Hidden(v) => (
+            FormatChecks::HIDDEN,
+            p.is_vanish.or(p.is_hidden).unwrap_or(false) == v,
+        ),
+        RunValue::DoubleStrike(v) => (
+            FormatChecks::DOUBLE_STRIKE,
+            p.is_double_strikethrough.unwrap_or(false) == v,
+        ),
+    };
+    matches && !run.ordered_format_checks().contains(check)
 }
 
 fn size(value: &PropValue<'_>) -> Result<u16> {

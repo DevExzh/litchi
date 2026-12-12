@@ -1,7 +1,9 @@
 /// Paragraph and Run semantic models for legacy Word documents.
 use crate::cp_range::CpRange;
 use crate::package::Result;
-use crate::parts::chp::{CharacterProperties, CharacterSource, UnderlineStyle, VerticalPosition};
+use crate::parts::chp::{
+    CharacterProperties, CharacterSource, FormatChecks, UnderlineStyle, VerticalPosition,
+};
 use crate::parts::numbering::{ListLabel, ListLabelError};
 use crate::parts::revisions::RevisionAuthorTable;
 use crate::revision::{
@@ -630,13 +632,19 @@ impl Run {
     /// Whether direct formatting must account for ordered modifiers such as a reset.
     #[must_use]
     pub fn requires_ordered_format_check(&self) -> bool {
-        self.source.requires_ordered_format_check
+        !self.source.ordered.is_empty()
     }
 
-    /// Whether a size adjustment follows the last explicit font size.
+    /// The properties whose stored modifiers can invalidate a matching value.
+    #[must_use]
+    pub fn ordered_format_checks(&self) -> FormatChecks {
+        self.source.ordered
+    }
+
+    /// Whether the stored order must be checked for this run's size.
     #[must_use]
     pub fn requires_ordered_size_check(&self) -> bool {
-        self.source.requires_ordered_size_check
+        self.source.ordered.contains(FormatChecks::SIZE)
     }
 
     /// Whether the stored underline matches this style exactly, including

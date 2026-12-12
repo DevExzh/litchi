@@ -21,12 +21,32 @@ pub struct CharacterSymbol {
     pub character: u16,
 }
 
+bitflags::bitflags! {
+    /// Run attributes whose stored modifiers need checking before skipping an edit.
+    #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+    pub struct FormatChecks: u16 {
+        const BOLD = 1 << 0;
+        const ITALIC = 1 << 1;
+        const HIDDEN = 1 << 2;
+        const DOUBLE_STRIKE = 1 << 3;
+        const UNDERLINE = 1 << 4;
+        const HIGHLIGHT = 1 << 5;
+        const SIZE = 1 << 6;
+        const SPACING = 1 << 7;
+        const COLOR = 1 << 8;
+        const FONT = 1 << 9;
+        const STYLE = 1 << 10;
+        const LATIN_LANGUAGE = 1 << 11;
+        const EAST_ASIAN_LANGUAGE = 1 << 12;
+        const COMPLEX_SCRIPT_LANGUAGE = 1 << 13;
+    }
+}
+
 /// Source details needed when comparing an assignment with a resolved run.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CharacterSource {
     pub(crate) legacy_complex_script_language: bool,
-    pub(crate) requires_ordered_format_check: bool,
-    pub(crate) requires_ordered_size_check: bool,
+    pub(crate) ordered: FormatChecks,
     /// Native KUL when the resolved style is only a visual approximation.
     pub(crate) unmodeled_underline: Option<u8>,
 }

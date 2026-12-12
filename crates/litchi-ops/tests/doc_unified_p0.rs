@@ -868,6 +868,37 @@ fn doc_with_run_modifiers(group: [u8; 10]) -> Vec<u8> {
 }
 
 #[test]
+fn formatting_no_ops_follow_the_last_reset_of_each_property() {
+    let run = "/body/p[1]/r[1]";
+    // Plain, a style-relative bold toggle, then a font size multiplier.
+    let bytes = doc_with_run_modifiers([0x33, 0x2a, 0, 0x35, 8, 0x81, 0x4d, 0x4a, 100, 0]);
+    let file = open_bytes(bytes.clone()).unwrap();
+    for path in [run, "/body/p[1]"] {
+        for (key, value) in [("bold", true), ("italic", false), ("hidden", false)] {
+            let edited = file
+                .set(path, props! { litchi_ops::Key::wire(key) => value })
+                .unwrap();
+            assert_eq!(edited.to_bytes().unwrap(), bytes);
+        }
+    }
+
+    // The same toggle before Plain no longer supplies the requested bold.
+    let reset = doc_with_run_modifiers([0x35, 8, 0x81, 0x43, 0x4a, 32, 0, 0x33, 0x2a, 0]);
+    let props = props! { litchi_ops::Key::wire("bold") => true };
+    let changed = open_bytes(reset.clone())
+        .unwrap()
+        .set(run, props.clone())
+        .unwrap();
+    let after = reopen(&changed);
+    assert_ne!(changed.to_bytes().unwrap(), reset);
+    assert_eq!(prop(&after, run, "bold").as_deref(), Some("true"));
+    assert_eq!(
+        after.set(run, props).unwrap().to_bytes().unwrap(),
+        changed.to_bytes().unwrap()
+    );
+}
+
+#[test]
 fn explicit_underline_replaces_an_approximate_pattern() {
     for (kul, style) in [(43, "single"), (20, "single"), (5, "thick")] {
         let bytes = doc_with_run_modifiers([0x35, 8, 1, 0x3e, 0x2a, kul, 0x43, 0x4a, 32, 0]);

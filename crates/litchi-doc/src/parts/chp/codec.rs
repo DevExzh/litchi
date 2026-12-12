@@ -3,12 +3,41 @@ use super::super::tap::TableStyleCondition;
 use super::{
     CharacterBorder, CharacterBorderStyle, CharacterColor, CharacterConditionalFormatting,
     CharacterPosition, CharacterProperties, CharacterScriptHint, CharacterShading,
-    CharacterShadingPattern, CharacterSource, DisplayFieldRevisionProperties, HighlightColor,
-    HresiOperand, HyphenationMode, TextEffect, UnderlineStyle, VerticalPosition,
+    CharacterShadingPattern, CharacterSource, DisplayFieldRevisionProperties, FormatChecks,
+    HighlightColor, HresiOperand, HyphenationMode, TextEffect, UnderlineStyle, VerticalPosition,
 };
 use crate::leniency::{ChpDefect, ToleranceReport};
 use crate::sprm::{Grpprl, SprmRef};
 use crate::sprm_operations::{SPRM_C_CNF, get_sprm_operation, get_sprm_type};
+
+impl FormatChecks {
+    // A reset can hide an earlier matching override. An independent property
+    // with no such override may still use the effective-value shortcut.
+    fn overrides(chp: &CharacterProperties) -> Self {
+        let mut checks = Self::empty();
+        checks.set(Self::BOLD, chp.is_bold.is_some());
+        checks.set(Self::ITALIC, chp.is_italic.is_some());
+        checks.set(
+            Self::HIDDEN,
+            chp.is_vanish.is_some() || chp.is_hidden.is_some(),
+        );
+        checks.set(Self::DOUBLE_STRIKE, chp.is_double_strikethrough.is_some());
+        checks.set(Self::UNDERLINE, chp.underline != UnderlineStyle::None);
+        checks.set(Self::HIGHLIGHT, chp.highlight.is_some());
+        checks.set(Self::SIZE, chp.font_size.is_some());
+        checks.set(Self::SPACING, chp.char_spacing.is_some());
+        checks.set(Self::COLOR, chp.color.is_some());
+        checks.set(Self::FONT, chp.font_index.is_some());
+        checks.set(Self::STYLE, chp.style_index.is_some());
+        checks.set(Self::LATIN_LANGUAGE, chp.language_id.is_some());
+        checks.set(Self::EAST_ASIAN_LANGUAGE, chp.language_id_fe.is_some());
+        checks.set(
+            Self::COMPLEX_SCRIPT_LANGUAGE,
+            chp.language_id_bidi.is_some(),
+        );
+        checks
+    }
+}
 
 impl HyphenationMode {
     const fn raw(self) -> u8 {
@@ -235,6 +264,7 @@ impl CharacterProperties {
             // Operation 0x0C: sprmCIcoHighlight - Highlight color
             0x0C => {
                 if let Some(val) = sprm.operand_byte() {
+                    source.ordered.remove(FormatChecks::HIGHLIGHT);
                     chp.highlight = match val {
                         0 => Some(HighlightColor::None),
                         1 => Some(HighlightColor::Black),
@@ -294,17 +324,23 @@ impl CharacterProperties {
             // Operation 0x30: sprmCIstd - Style index
             0x30 => {
                 if let Some(istd) = sprm.operand_word() {
+                    source.ordered.remove(FormatChecks::STYLE);
                     chp.style_index = Some(istd);
                 }
             },
             // Operation 0x31: sprmCIstdPermute - Style permutation
             0x31 => {
-                source.requires_ordered_format_check = true;
+                source.ordered = FormatChecks::all();
                 // Style permutation for fast saves
             },
             // Operation 0x32: sprmCDefault - Reset to default
             0x32 => {
-                source.requires_ordered_format_check = true;
+                source.ordered |= FormatChecks::overrides(chp)
+                    & (FormatChecks::BOLD
+                        | FormatChecks::ITALIC
+                        | FormatChecks::HIDDEN
+                        | FormatChecks::UNDERLINE
+                        | FormatChecks::COLOR);
                 // Reset formatting to defaults
                 chp.is_bold = Some(false);
                 chp.is_italic = Some(false);
@@ -322,9 +358,12 @@ impl CharacterProperties {
             0x33 => {
                 // Reset to plain - preserve fSpec
                 let preserve_spec = chp.is_spec;
+                let ordered = source.ordered | FormatChecks::overrides(chp);
                 *chp = Self::default();
-                *source = CharacterSource::default();
-                source.requires_ordered_format_check = true;
+                *source = CharacterSource {
+                    ordered,
+                    ..Default::default()
+                };
                 chp.is_spec = preserve_spec;
             },
             // Operation 0x34: sprmCKcd - Keyboard code
@@ -334,12 +373,14 @@ impl CharacterProperties {
             // Operation 0x35: sprmCFBold - Bold
             0x35 => {
                 if let Some(val) = sprm.operand_byte() {
+                    source.ordered.remove(FormatChecks::BOLD);
                     chp.is_bold = Some(Self::get_toggle_value(val, chp.is_bold));
                 }
             },
             // Operation 0x36: sprmCFItalic - Italic
             0x36 => {
                 if let Some(val) = sprm.operand_byte() {
+                    source.ordered.remove(FormatChecks::ITALIC);
                     chp.is_italic = Some(Self::get_toggle_value(val, chp.is_italic));
                 }
             },
@@ -376,18 +417,21 @@ impl CharacterProperties {
             // Operation 0x3C: sprmCFVanish - Hidden
             0x3C => {
                 if let Some(val) = sprm.operand_byte() {
+                    source.ordered.remove(FormatChecks::HIDDEN);
                     chp.is_vanish = Some(Self::get_toggle_value(val, chp.is_vanish));
                 }
             },
             // Operation 0x3D: sprmCFtcDefault - Default font
             0x3D => {
                 if let Some(ftc) = sprm.operand_word() {
+                    source.ordered.remove(FormatChecks::FONT);
                     chp.font_index = Some(ftc);
                 }
             },
             // Operation 0x3E: sprmCKul - Underline style
             0x3E => {
                 if let Some(val) = sprm.operand_byte() {
+                    source.ordered.remove(FormatChecks::UNDERLINE);
                     let style = UnderlineStyle::from_wire(val);
                     source.unmodeled_underline = style.is_none().then_some(val);
                     chp.underline = style.unwrap_or(if val == 5 {
@@ -399,7 +443,7 @@ impl CharacterProperties {
             },
             // Operation 0x3F: sprmCSizePos - Size and position (complex)
             0x3F => {
-                source.requires_ordered_size_check = true;
+                source.ordered.insert(FormatChecks::SIZE);
                 if let Some(operand) = sprm.operand_dword() {
                     let hps = operand & 0xFF;
                     if hps != 0 {
@@ -423,18 +467,21 @@ impl CharacterProperties {
             // Operation 0x40: sprmCDxaSpace - Character spacing
             0x40 => {
                 if let Some(val) = sprm.operand_i16() {
+                    source.ordered.remove(FormatChecks::SPACING);
                     chp.char_spacing = Some(val);
                 }
             },
             // Operation 0x41: sprmCLid - Language ID
             0x41 => {
                 if let Some(lid) = sprm.operand_word() {
+                    source.ordered.remove(FormatChecks::LATIN_LANGUAGE);
                     chp.language_id = Some(lid);
                 }
             },
             // Operation 0x42: sprmCIco - Text color index
             0x42 => {
                 if let Some(color_index) = sprm.operand_byte() {
+                    source.ordered.remove(FormatChecks::COLOR);
                     chp.color = match color_index {
                         0 => None,                   // Auto
                         1 => Some((0, 0, 0)),        // Black
@@ -460,13 +507,13 @@ impl CharacterProperties {
             // Operation 0x43: sprmCHps - Font size in half-points
             0x43 => {
                 if let Some(hps) = sprm.operand_word() {
-                    source.requires_ordered_size_check = false;
+                    source.ordered.remove(FormatChecks::SIZE);
                     chp.font_size = Some(hps);
                 }
             },
             // Operation 0x44: sprmCHpsInc - Font size increment
             0x44 => {
-                source.requires_ordered_size_check = true;
+                source.ordered.insert(FormatChecks::SIZE);
                 if let Some(inc) = sprm.operand_byte() {
                     let current = chp.font_size.unwrap_or(24);
                     chp.font_size = Some((i32::from(current) + i32::from(inc) * 2).max(2) as u16);
@@ -481,12 +528,12 @@ impl CharacterProperties {
             },
             // Operation 0x46: sprmCHpsPosAdj - Position adjustment
             0x46 => {
-                source.requires_ordered_size_check = true;
+                source.ordered.insert(FormatChecks::SIZE);
                 // Position adjustment
             },
             // Operation 0x47: sprmCMajority - Majority formatting
             0x47 => {
-                source.requires_ordered_format_check = true;
+                source.ordered = FormatChecks::all();
                 // Complex majority formatting - not commonly used
             },
             // Operation 0x48: sprmCIss - Superscript/subscript
@@ -502,14 +549,14 @@ impl CharacterProperties {
             },
             // Operation 0x49: sprmCHpsNew50 - Font size (Word 6.0)
             0x49 => {
-                source.requires_ordered_size_check = true;
+                source.ordered.insert(FormatChecks::SIZE);
                 if let Some(hps) = sprm.operand_word() {
                     chp.font_size = Some(hps);
                 }
             },
             // Operation 0x4A: sprmCHpsInc1 - Font size increment
             0x4A => {
-                source.requires_ordered_size_check = true;
+                source.ordered.insert(FormatChecks::SIZE);
                 if let Some(inc) = sprm.operand_i16() {
                     let current = chp.font_size.unwrap_or(24);
                     chp.font_size = Some((i32::from(current) + i32::from(inc)).max(8) as u16);
@@ -523,12 +570,12 @@ impl CharacterProperties {
             },
             // Operation 0x4C: sprmCMajority50 - Majority formatting (Word 6.0)
             0x4C => {
-                source.requires_ordered_format_check = true;
+                source.ordered = FormatChecks::all();
                 // Complex majority formatting
             },
             // Operation 0x4D: sprmCHpsMul - Font size multiplier
             0x4D => {
-                source.requires_ordered_size_check = true;
+                source.ordered.insert(FormatChecks::SIZE);
                 if let Some(multiplier) = sprm.operand_word() {
                     let percentage = f32::from(multiplier) / 100.0;
                     let current = chp.font_size.unwrap_or(24);
@@ -551,6 +598,7 @@ impl CharacterProperties {
             // Operation 0x4F: sprmCRgFtc0 - Font for ASCII
             0x4F => {
                 if let Some(ftc) = sprm.operand_word() {
+                    source.ordered.remove(FormatChecks::FONT);
                     chp.font_index = Some(ftc);
                 }
             },
@@ -575,6 +623,7 @@ impl CharacterProperties {
             // Operation 0x53: sprmCFDStrike - Double strikethrough
             0x53 => {
                 if let Some(val) = sprm.operand_byte() {
+                    source.ordered.remove(FormatChecks::DOUBLE_STRIKE);
                     chp.is_double_strikethrough =
                         Some(Self::get_toggle_value(val, chp.is_double_strikethrough));
                 }
@@ -634,6 +683,7 @@ impl CharacterProperties {
             0x5E => chp.font_index_bidi = sprm.operand_word(),
             // Operation 0x5F: sprmCLidBi - Complex-script language.
             0x5F => {
+                source.ordered.remove(FormatChecks::COMPLEX_SCRIPT_LANGUAGE);
                 chp.language_id_bidi = sprm.operand_word();
                 source.legacy_complex_script_language = sprm.opcode == 0x4a5f;
             },
@@ -648,9 +698,15 @@ impl CharacterProperties {
             // Operation 0x66: sprmCShd80 - palette-based character shading.
             0x66 => chp.shading = Self::parse_shading80(sprm.operand_bytes()),
             // Operations 0x6D and 0x73: legacy and current default language.
-            0x6D | 0x73 => chp.language_id = sprm.operand_word(),
+            0x6D | 0x73 => {
+                source.ordered.remove(FormatChecks::LATIN_LANGUAGE);
+                chp.language_id = sprm.operand_word();
+            },
             // Operations 0x6E and 0x74: legacy and current Far East language.
-            0x6E | 0x74 => chp.language_id_fe = sprm.operand_word(),
+            0x6E | 0x74 => {
+                source.ordered.remove(FormatChecks::EAST_ASIAN_LANGUAGE);
+                chp.language_id_fe = sprm.operand_word();
+            },
             // Operation 0x6F: sprmCIdctHint - Script bias.
             0x6F => chp.script_hint = sprm.operand_byte().map(CharacterScriptHint::from),
             // Operation 0x70: sprmCCv - Color value (RGB)
@@ -660,6 +716,7 @@ impl CharacterProperties {
                     let r = (cv & 0xFF) as u8;
                     let g = ((cv >> 8) & 0xFF) as u8;
                     let b = ((cv >> 16) & 0xFF) as u8;
+                    source.ordered.remove(FormatChecks::COLOR);
                     chp.color = Some((r, g, b));
                 }
             },
