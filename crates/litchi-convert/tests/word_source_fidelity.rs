@@ -458,3 +458,20 @@ fn binary_word_reports_inline_page_breaks_that_may_not_paginate() {
         2
     );
 }
+
+#[test]
+fn facing_pages_is_independent_of_available_header_slots() {
+    for (control, alternating) in [("", false), (r"\facingp0", false), (r"\facingp", true)] {
+        for slot in ["", r"{\headerl Even}", r"{\footerl Even}{\footerr Odd}"] {
+            let rtf = format!(r"{{\rtf1\ansi{control}{slot} Body}}");
+            let settings = xml(rtf.as_bytes(), "/word/settings.xml");
+            assert_eq!(settings.contains("evenAndOddHeaders"), alternating, "{rtf}");
+            convert(
+                rtf.as_bytes(),
+                F::Docx,
+                &Options::new().on_loss(OnLoss::Fail),
+            )
+            .unwrap();
+        }
+    }
+}

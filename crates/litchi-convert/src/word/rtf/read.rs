@@ -885,6 +885,7 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
             unsupported(rec, Category::Sections)?;
         }
     }
+    doc.settings.even_and_odd_headers = raw.print_layout_settings().facing_pages;
     let sections = nonempty;
     for (end, index) in sections {
         let mut section = Section {
@@ -896,8 +897,6 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
         if let Some(s) = index.and_then(|i| source.sections().get(i)) {
             section_props(s, &mut section, raw, &styles, rec, budget)?;
         }
-        doc.settings.even_and_odd_headers |=
-            section.headers.even.is_some() || section.footers.even.is_some();
         budget.reserve(&mut doc.sections, 1)?;
         budget.charge(section.props.columns.explicit.capacity() * size_of::<(u32, u32)>())?;
         doc.sections.push(section);
@@ -1733,7 +1732,6 @@ fn audit_source(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Result<
         rendering_settings,
         processing_settings,
         drawing_grid,
-        print_layout_settings,
         theme_languages,
         xml_policies,
         embedding_policies,
@@ -1750,6 +1748,11 @@ fn audit_source(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Result<
         compatibility_policy,
         word_2003_compatibility
     );
+    let mut layout = *t.print_layout_settings();
+    layout.facing_pages = false;
+    if layout != Default::default() {
+        unsupported(rec, Category::Settings)?;
+    }
     nondefault!(Category::FootnotesEndnotes, note_options);
     nondefault!(Category::Protection, write_reservations);
     nondefault!(Category::ExternalLinks, external_references);

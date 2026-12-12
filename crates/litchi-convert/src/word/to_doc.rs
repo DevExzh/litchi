@@ -1822,6 +1822,22 @@ impl Writer<'_, '_, '_> {
     }
 
     fn headers_footers(&mut self) -> Result<()> {
+        // The binary writer infers facing pages from occupied even slots.
+        // Do not expose otherwise inactive stories on alternate pages.
+        let alternating = self.model.settings.even_and_odd_headers;
+        if alternating
+            && !self
+                .model
+                .sections
+                .iter()
+                .any(|s| s.headers.even.is_some() || s.footers.even.is_some())
+        {
+            self.loss_once(
+                Category::Settings,
+                Location::Document,
+                Reason::NotRepresentable,
+            )?;
+        }
         let model = self.model;
         let story_for = |header: bool| if header { Story::Header } else { Story::Footer };
         for (section_index, section) in model.sections.iter().enumerate() {
@@ -1831,6 +1847,14 @@ impl Writer<'_, '_, '_> {
                     let location = Location::Section {
                         index: section_index,
                     };
+                    if kind == 2 && !alternating {
+                        self.loss_once(
+                            Category::HeadersFooters,
+                            location,
+                            Reason::NotRepresentable,
+                        )?;
+                        continue;
+                    }
                     let blocks = self.header_blocks(blocks, story_for(header), location)?;
                     let kind = match (header, kind) {
                         (true, 0) => litchi_doc::writer::SectionHeaderFooterKind::OddHeader,

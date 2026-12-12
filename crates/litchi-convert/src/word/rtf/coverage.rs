@@ -556,6 +556,7 @@ fn section_control(name: &str) -> bool {
             | "sbkpage"
             | "sbkeven"
             | "sbkodd"
+            | "facingp"
             | "paperw"
             | "paperh"
             | "pgwsxn"
