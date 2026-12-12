@@ -625,6 +625,8 @@ pub(super) fn format_id(styles: &mut Styles, code: &str) -> u16 {
 }
 
 fn number_format(n: Node<'_, '_>) -> (String, bool) {
+    let percentage = n.has_tag_name((NUMBERNS, "percentage-style"));
+    let mut scaled = false;
     let mut out = String::new();
     let mut loss = false;
     for p in n.children().filter(Node::is_element) {
@@ -690,12 +692,21 @@ fn number_format(n: Node<'_, '_>) -> (String, bool) {
             },
             (Some(NUMBERNS), "text" | "currency-symbol") => {
                 let s = p.text().unwrap_or("");
-                if matches!(s, "%" | "/" | "-" | ":" | " " | "," | ".") {
-                    out.push_str(s)
-                } else if !s.is_empty() {
-                    out.push('"');
-                    out.push_str(&s.replace('"', r#"\""#));
-                    out.push('"');
+                // A percent sign scales only a percentage style. A comma
+                // outside quotes can divide the displayed number by 1000.
+                if percentage
+                    && tag == "text"
+                    && !scaled
+                    && let Some((left, right)) = s.split_once('%')
+                {
+                    literal(&mut out, left);
+                    out.push('%');
+                    scaled = true;
+                    literal(&mut out, right);
+                } else if matches!(s, "/" | "-" | ":" | " ") {
+                    out.push_str(s);
+                } else {
+                    literal(&mut out, s);
                 }
             },
             (Some(NUMBERNS), "day") => out.push_str(if long { "dd" } else { "d" }),
@@ -734,5 +745,23 @@ fn number_format(n: Node<'_, '_>) -> (String, bool) {
             _ => loss = true,
         }
     }
-    (out, loss)
+    (out, loss || (percentage && !scaled))
+}
+
+fn literal(out: &mut String, text: &str) {
+    if text.is_empty() {
+        return;
+    }
+    out.push('"');
+    for c in text.chars() {
+        if c == '"' {
+            out.push('"');
+            out.push('\\');
+            out.push('"');
+            out.push('"');
+        } else {
+            out.push(c);
+        }
+    }
+    out.push('"');
 }

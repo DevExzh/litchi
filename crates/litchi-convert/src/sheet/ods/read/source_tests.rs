@@ -1085,3 +1085,28 @@ fn explicit_zero_xfs_relock_blank_and_populated_cells_under_row_and_column_defau
         assert_eq!(xfs, [Some("0"), Some("0"), Some("1")]);
     }
 }
+
+#[test]
+fn literal_number_punctuation_and_percentage_scaling_are_distinct() {
+    for (family, literal, expected) in [
+        ("number-style", "%", r#"0"%""#),
+        ("currency-style", ",", r#"0",""#),
+        ("percentage-style", "%", "0%"),
+    ] {
+        let styles = format!(
+            r#"<number:{family} style:name="N"><number:number number:decimal-places="0"/><number:text>{literal}</number:text></number:{family}><style:style style:name="C" style:family="table-cell" style:data-style-name="N"/>"#
+        );
+        let input = sample(
+            Kind::Spreadsheet,
+            &styles,
+            r#"<table:table table:name="S"><table:table-row><table:table-cell table:style-name="C" office:value-type="float" office:value="18"/></table:table-row></table:table>"#,
+        );
+        let o = Options::new();
+        let book = read(&input, &mut Recorder::new(&o)).unwrap();
+        let xf = &book.styles.cell_xfs[book.sheets[0].cells[0].xf as usize];
+        assert_eq!(
+            book.styles.number_format_code(xf.number_format).as_deref(),
+            Some(expected)
+        );
+    }
+}
