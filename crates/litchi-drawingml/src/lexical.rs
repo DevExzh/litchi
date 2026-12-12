@@ -259,6 +259,17 @@ pub fn string<'a>(attr: &Attribute<'a>, decoder: Decoder) -> Result<Cow<'a, str>
         .map_err(|_| Error::Xml("malformed drawing attribute".into()))
 }
 
+/// Decode the value span of an already located UTF-8 XML attribute.
+/// The span excludes the quotes and is retained separately by splice editors.
+///
+/// # Errors
+/// Returns an error for malformed UTF-8 or references.
+pub fn spanned_string(value: &[u8]) -> Result<Cow<'_, str>> {
+    let attr = Attribute::from((b"".as_slice(), value));
+    attr.normalized_value(quick_xml::XmlVersion::Explicit1_0)
+        .map_err(|_| Error::Xml("malformed drawing attribute".into()))
+}
+
 /// Decode an attribute being visited by a bounded XML reader.
 ///
 /// # Errors

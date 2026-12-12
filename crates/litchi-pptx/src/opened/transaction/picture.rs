@@ -192,9 +192,8 @@ impl Edit {
         let (value, _, _) = attribute_value(&fragment[tag.clone()], b"embed")
             .ok_or_else(|| invalid("the picture's image is not embedded"))?;
         let value = tag.start + value.start..tag.start + value.end;
-        let old_id = std::str::from_utf8(&fragment[value.clone()])
-            .map_err(|_| invalid("the picture's relationship ID is not UTF-8"))?
-            .to_owned();
+        let old_id =
+            litchi_drawingml::lexical::spanned_string(&fragment[value.clone()])?.into_owned();
         let old_target = owner
             .rels()
             .get(&old_id)
@@ -412,9 +411,6 @@ impl Edit {
         let escaped = escape_attribute(name);
         let rewritten = match unqualified_attribute(raw, b"name") {
             Some((value, _, _)) => {
-                if &raw[value.clone()] == escaped.as_bytes() {
-                    return Ok(false);
-                }
                 let mut out = raw[..value.start].to_vec();
                 out.extend_from_slice(escaped.as_bytes());
                 out.extend_from_slice(&raw[value.end..]);

@@ -909,3 +909,47 @@ fn removing_a_shared_picture_preserves_the_decoded_relationship() {
         }
     }
 }
+
+#[test]
+fn replacing_an_encoded_picture_uses_the_decoded_id_and_only_splices_its_span() {
+    use base64::Engine as _;
+    const PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAYAAAB/qH1jAAAAEklEQVR4nGP4z8DwHxkzoAsAAA8hD/EEN8afAAAAAElFTkSuQmCC";
+    let expected = base64::engine::general_purpose::STANDARD
+        .decode(PNG.split_once(',').unwrap().1)
+        .unwrap();
+    let jpeg = image_bytes(&fixture(SHAPES), "rId2");
+    for spelling in ["rId2", "rId&#50;", "&#114;Id2"] {
+        let bytes = shared_image(spelling, "rId&#50;");
+        for file in owners(&bytes) {
+            let after = file
+                .set(PICTURE, props! {Key::wire("src") => PNG})
+                .unwrap()
+                .to_bytes()
+                .unwrap();
+            assert!(image_bytes(&after, "rId2") == jpeg);
+            let package = litchi_opc::OpcPackage::from_bytes(&after, Default::default()).unwrap();
+            let part = package
+                .get_part(&litchi_opc::PackURI::new(SLIDE).unwrap())
+                .unwrap();
+            let xml = std::str::from_utf8(part.blob()).unwrap();
+            let id = xml
+                .split_once(r#"r:embed=""#)
+                .unwrap()
+                .1
+                .split('"')
+                .next()
+                .unwrap();
+            assert!(image_bytes(&after, id) == expected);
+            assert!(xml.contains(r#"r:embed="rId&#50;""#));
+            let reopened = open_bytes(after.clone()).unwrap();
+            assert!(
+                reopened
+                    .set(PICTURE, props! {Key::wire("src") => PNG})
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap()
+                    == after
+            );
+        }
+    }
+}
