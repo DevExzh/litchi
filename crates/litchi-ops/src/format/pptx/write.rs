@@ -665,7 +665,13 @@ impl Pptx {
 }
 
 fn canonical_noop(base: &Pptx, operations: usize, max_patch_bytes: usize) -> Result<Commit> {
-    let source = base.original_owner_for_noop()?;
+    // A source-backed transaction can already have a slide overlay.
+    // Its identity proof must carry the current revision as both endpoints.
+    let source = if base.signature() == crate::format::signature::Signature::Signed {
+        base.original_owner_for_noop()?
+    } else {
+        base.editable_owner()?
+    };
     match &source {
         Editable::Source(package) => {
             let (target, patch) = package

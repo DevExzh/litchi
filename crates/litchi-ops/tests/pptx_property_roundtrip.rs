@@ -1722,3 +1722,21 @@ fn changing_a_valid_switch_or_row_height_preserves_malformed_siblings() {
         }
     }
 }
+
+#[test]
+fn unchanged_table_property_after_a_shape_edit_keeps_the_published_revision() {
+    for file in owners(&fixture(SHAPES)) {
+        let flag = value(&file, TABLE, "firstRow").unwrap();
+        let edit = || props! {Key::wire("text") => "Updated title"};
+        let expected = file.set(SHAPE, edit()).unwrap().to_bytes().unwrap();
+        assert!(expected != file.to_bytes().unwrap());
+        let result = file
+            .edit(|tx| {
+                tx.set(SHAPE, edit())?;
+                tx.set(TABLE, props! {Key::wire("firstRow") => flag.as_str()})?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(result.file().to_bytes().unwrap() == expected);
+    }
+}
