@@ -1200,6 +1200,41 @@ fn pending_inline_content_at_table_entry_is_not_silently_reordered() {
 }
 
 #[test]
+fn escaped_text_and_control_characters_set_the_pending_table_prefix() {
+    for prefix in [
+        r"\'53\'61\'6c\'61\'72\'79\'20\'24\'34\'30\'30\'30",
+        r"\\",
+        r"\{",
+        r"\}",
+        r"\~",
+        r"\_",
+        r"\-",
+        r"\emdash",
+        r"\bullet",
+        r"\tab",
+        r"\u233?",
+        r"{\i \'41}",
+        r"\lquote",
+        r"\enspace",
+    ] {
+        let input = format!(
+            r"{{\rtf1\ansi {prefix}\trowd\cellx2400\cellx4800\pard\intbl Invoice\cell 3491\cell\row }}"
+        );
+        for target in [F::Docx, F::Doc] {
+            let output = convert(input.as_bytes(), target, &Options::new()).unwrap();
+            assert!(
+                output
+                    .report
+                    .findings_in(Category::Tables)
+                    .any(|finding| finding.reason == litchi_convert::Reason::Approximated),
+                "{prefix}"
+            );
+            loss(input.as_bytes(), target, Category::Tables);
+        }
+    }
+}
+
+#[test]
 fn narrow_grid_cells_do_not_inherit_word_padding() {
     let input=br"{\rtf1\ansi \trowd\cellx120\cellx240\cellx360\cellx480\pard\intbl A\cell A\cell A\cell A\cell \row\pard End}";
     let sheet = odt(

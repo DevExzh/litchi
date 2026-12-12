@@ -94,8 +94,70 @@ pub(super) fn open(
     Ok(pkg)
 }
 
+// Classify output at the point where it enters the enclosing story,
+// before a field, picture or note switches to its own destination.
+fn character_control(name: &str) -> bool {
+    matches!(
+        name,
+        "emdash"
+            | "endash"
+            | "emspace"
+            | "enspace"
+            | "qmspace"
+            | "bullet"
+            | "lquote"
+            | "rquote"
+            | "ldblquote"
+            | "rdblquote"
+            | "ltrmark"
+            | "rtlmark"
+            | "zwj"
+            | "zwnj"
+            | "zwbo"
+            | "zwnbo"
+    )
+}
+
+pub(in crate::word) fn produces_content(item: SourceToken<'_>) -> bool {
+    match item {
+        SourceToken::Text => true,
+        SourceToken::Symbol(c) => c != b'*',
+        SourceToken::Word { name, .. } => {
+            character_control(name)
+                || matches!(
+                    name,
+                    "u" | "tab"
+                        | "line"
+                        | "page"
+                        | "column"
+                        | "field"
+                        | "footnote"
+                        | "endnote"
+                        | "pict"
+                        | "chftn"
+                        | "chatn"
+                        | "chpgn"
+                        | "chdate"
+                        | "chtime"
+                        | "chdpl"
+                        | "chdpa"
+                        | "chftnsep"
+                        | "chftnsepc"
+                        | "chftncn"
+                )
+        },
+        SourceToken::GroupStart | SourceToken::GroupEnd => false,
+    }
+}
+
 impl Tracker {
     fn visit(&mut self, item: SourceToken<'_>, rec: &mut Recorder<'_>) -> Result<()> {
+        if self.state.dest == Destination::Text && produces_content(item) {
+            if self.state.story == Story::Body && !self.state.cell {
+                self.pending_body = true;
+            }
+            self.state.changed_text |= self.state.inserted && matches!(item, SourceToken::Text);
+        }
         match item {
             SourceToken::GroupStart => {
                 self.stack.push(self.state);
@@ -104,18 +166,7 @@ impl Tracker {
             },
             SourceToken::GroupEnd => self.state = self.stack.pop().unwrap_or_default(),
             SourceToken::Symbol(b'*') if self.state.first => self.state.starred = true,
-            SourceToken::Text => {
-                if self.state.dest == Destination::Text
-                    && self.state.story == Story::Body
-                    && !self.state.cell
-                {
-                    self.pending_body = true;
-                }
-                self.state.first = false;
-                if self.state.inserted {
-                    self.state.changed_text = true;
-                }
-            },
+            SourceToken::Text => self.state.first = false,
             SourceToken::Symbol(c) => {
                 self.state.first = false;
                 if !matches!(
@@ -142,12 +193,6 @@ impl Tracker {
                             self.pending_body = false;
                         },
                         "par" | "sect" | "row" | "nestrow" => self.pending_body = false,
-                        "page" | "column" | "field" | "footnote" | "pict" | "tab" | "line"
-                        | "u"
-                            if !self.state.cell =>
-                        {
-                            self.pending_body = true
-                        },
                         _ => {},
                     }
                 }
@@ -261,23 +306,8 @@ impl Tracker {
         if matches!(
             f.dest,
             D::Text | D::Instruction | D::Result | D::MetadataText
-        ) && matches!(
-            name,
-            "emdash"
-                | "endash"
-                | "emspace"
-                | "enspace"
-                | "qmspace"
-                | "bullet"
-                | "lquote"
-                | "rquote"
-                | "ldblquote"
-                | "rdblquote"
-                | "ltrmark"
-                | "rtlmark"
-                | "zwj"
-                | "zwnj"
-        ) {
+        ) && character_control(name)
+        {
             return true;
         }
         match f.dest {
