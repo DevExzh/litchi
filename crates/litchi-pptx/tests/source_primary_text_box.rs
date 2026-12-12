@@ -511,6 +511,41 @@ fn slide_extra(before: &[u8], marker: &str, extra: &str) -> Vec<u8> {
 }
 
 #[test]
+fn successive_text_boxes_precede_the_direct_shape_tree_extension_list() {
+    for strict in [false, true] {
+        for tail in [
+            "<p:extLst/>",
+            r#"<p:extLst><p:ext uri="urn:keep"><v:extra xmlns:v="urn:private"/></p:ext></p:extLst>"#,
+        ] {
+            let nested = slide_extra(&bytes(1, strict), "</p:sp>", "<p:extLst/>");
+            let before = slide_extra(&nested, "</p:spTree>", tail);
+            let source = open(&before);
+            let mut first = source.edit().unwrap();
+            first.add_text_box(0, "first", BOUNDS).unwrap();
+            let once = first.commit().unwrap().into_package();
+            let mut second = once.edit().unwrap();
+            second.add_text_box(0, "second", BOUNDS).unwrap();
+            let (after, patch) = second.commit().unwrap().into_parts();
+            let output = after.to_bytes().unwrap();
+            let xml = &members(&output)["ppt/slides/slide1.xml"];
+            let xml = std::str::from_utf8(xml).unwrap();
+            assert!(xml.contains(&format!("</p:sp>{tail}</p:spTree>")));
+            assert!(xml.contains("<p:extLst/></p:sp>"));
+            assert_eq!(texts(&after), ["original 0\nfirst\nsecond"]);
+            assert_eq!(
+                once.apply(&transported(&patch))
+                    .unwrap()
+                    .into_package()
+                    .to_bytes()
+                    .unwrap(),
+                output
+            );
+            assert_eq!(source.to_bytes().unwrap(), before);
+        }
+    }
+}
+
+#[test]
 fn additions_do_not_activate_dangling_shape_references() {
     for (marker, extra, expected_id) in [
         (

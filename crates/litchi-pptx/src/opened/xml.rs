@@ -1993,7 +1993,8 @@ fn empty_text_open_end(raw: &[u8]) -> Result<usize> {
     Ok(open_end)
 }
 
-/// Locate the byte immediately before the closing presentation shape tree.
+/// Locate the end of the drawable sequence, before a direct `p:extLst`
+/// when present, otherwise at the closing shape-tree tag.
 ///
 /// The source authoring path appends native fragments at this exact boundary.
 /// Keeping the scan shared with the durable proof means the proof can require
@@ -2018,6 +2019,13 @@ pub(super) fn shape_tree_boundary(xml: &[u8]) -> Result<(usize, usize, Decoder)>
             .read_resolved_event()
             .map_err(|error| Error::Xml(error.to_string()))?;
         let pml_namespace = is_presentation_namespace(&namespace);
+        if tree_depth == Some(depth)
+            && pml_namespace
+            && let Event::Start(element) | Event::Empty(element) = &event
+            && element.local_name().as_ref() == b"extLst"
+        {
+            insertion.get_or_insert((start, depth, reader.decoder()));
+        }
         match event {
             Event::Start(element) => {
                 bump(&mut nodes)?;
@@ -2053,7 +2061,7 @@ pub(super) fn shape_tree_boundary(xml: &[u8]) -> Result<(usize, usize, Decoder)>
                     && pml_namespace
                     && element.local_name().as_ref() == b"spTree"
                 {
-                    insertion = Some((start, depth, reader.decoder()));
+                    insertion.get_or_insert((start, depth, reader.decoder()));
                     tree_depth = None;
                 }
                 depth = depth
@@ -2131,10 +2139,9 @@ pub(crate) fn append_shape_with_limit(
 /// Source patches already prove ordinary edits by hashing the XML outside
 /// DrawingML text slots.  A newly authored text box necessarily changes that
 /// skeleton, so this helper admits the one structural change that the source
-/// API owns: one or more canonical `p:sp` roots appended directly before the
-/// shape-tree end tag.  Returning `None` is deliberate for every other shape
-/// or placement; the caller then applies the ordinary skeleton proof and
-/// rejects the pair.
+/// API owns, one or more canonical `p:sp` roots immediately before the
+/// trailing extension list or the shape-tree end tag. Other changes return
+/// `None` so the caller can apply the ordinary skeleton proof.
 #[cfg(test)]
 pub(crate) fn strip_appended_text_boxes(before: &[u8], after: &[u8]) -> Result<Option<Vec<u8>>> {
     strip_appended_text_boxes_with_limits(before, after, crate::shape::Limits::DEFAULT)
