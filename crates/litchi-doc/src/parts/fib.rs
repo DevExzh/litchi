@@ -457,16 +457,17 @@ impl FileInformationBlock {
     /// Returns `Some((start_cp`, `end_cp`)) if comments exist, None otherwise.
     #[must_use]
     pub fn get_comment_range(&self) -> Option<(u32, u32)> {
-        let base = self.get_character_count(0)
-            + self.get_character_count(1)
-            + self.get_character_count(2)
-            + self.get_character_count(3); // Skip macros
-        let ccp_atn = self.get_character_count(4);
-        if ccp_atn > 0 {
-            Some((base, base + ccp_atn))
-        } else {
-            None
+        let data = self.data();
+        let slot = crate::body_text::Story::Comment.character_count_slot();
+        let length = Self::character_count_at(data, slot);
+        if length == 0 {
+            return None;
         }
+        // The retired macro slot still contributes to the story origin.
+        let start = (0..slot)
+            .map(|i| Self::character_count_at(data, i))
+            .sum::<u32>();
+        Some((start, start + length))
     }
 
     /// Get the endnotes subdocument character position range.
@@ -568,6 +569,25 @@ impl FileInformationBlock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn comment_origin_includes_the_retired_macro_slot_only_when_needed() {
+        let mut bytes = vec![0u8; 108];
+        bytes[..2].copy_from_slice(&0xa5ecu16.to_le_bytes());
+        for (i, length) in [17u32, 3, 5, 7, 11].into_iter().enumerate() {
+            let start = 76 + i * 4;
+            bytes[start..start + 4].copy_from_slice(&length.to_le_bytes());
+        }
+        let fib = FileInformationBlock::parse(&bytes).unwrap();
+        assert_eq!(fib.get_comment_range(), Some((32, 43)));
+
+        // No annotation story exists. Its origin is irrelevant even if
+        // unrelated story lengths cannot be added in the CP domain.
+        bytes[92..96].fill(0);
+        bytes[76..80].fill(0xff);
+        let fib = FileInformationBlock::parse(&bytes).unwrap();
+        assert_eq!(fib.get_comment_range(), None);
+    }
 
     #[test]
     fn test_fib_min_size() {
