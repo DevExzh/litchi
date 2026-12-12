@@ -55,6 +55,17 @@ pub(crate) fn validate_sheets(sheets: &[Sheet]) -> Result<()> {
     Ok(())
 }
 
+// Input names may contain XML character references. New names must also
+// be valid operation targets so a staged append can be committed.
+pub(crate) fn validate_authored_name(name: &str) -> Result<()> {
+    if name.chars().any(char::is_control) {
+        return Err(Error::InvalidFormat(
+            "ODS sheet names cannot contain control characters".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn validate_sheet(sheet: &Sheet) -> Result<()> {
     validate_text(&sheet.name, "sheet name")?;
     if sheet.name.is_empty() {
