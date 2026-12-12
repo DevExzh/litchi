@@ -201,16 +201,12 @@ impl SlideBackground {
 
                     // Parse gradient stops
                     if tag_name.as_ref() == b"gs" {
+                        // An unusable first occurrence defaults to zero. GradientStop
+                        // checks the normalized position before storing it.
                         let position = attribute(e, b"pos")
-                            .map(|v| {
-                                litchi_drawingml::lexical::percentage_in(&v, 0, 100_000)
-                                    .map(|n| f64::from(n) / 100_000.0)
-                                    .map_err(|_| {
-                                        Error::Invalid("invalid gradient stop position".into())
-                                    })
-                            })
-                            .transpose()?
-                            .unwrap_or(0.0);
+                            .and_then(|v| litchi_drawingml::lexical::percent_value(&v))
+                            .unwrap_or(0.0)
+                            / 100.0;
                         // Parse color for this stop
                         if let Some(color) = Self::parse_color(reader)? {
                             stops.push(GradientStop::new(position, color)?);
@@ -592,6 +588,7 @@ fn gradient_stops_and_alpha_accept_encoded_percentages() {
             r#"<p:bg><p:bgPr><a:gradFill><a:gsLst><a:gs pos="{pos}"><a:srgbClr val="ABCDEF"><a:alpha val="{alpha}"/></a:srgbClr></a:gs><a:gs pos="100000"><a:srgbClr val="000000"/></a:gs></a:gsLst></a:gradFill></p:bgPr></p:bg>"#
         )
     };
+    assert!(SlideBackground::from_xml(xml("100.0001%", "100%").as_bytes()).is_err());
     let gradient = |pos, alpha| {
         SlideBackground::from_xml(xml(pos, alpha).as_bytes())
             .unwrap()
