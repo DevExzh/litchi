@@ -2014,14 +2014,16 @@ pub(super) fn shape_tree_boundary(xml: &[u8]) -> Result<(usize, usize, Decoder)>
     let mut trees = 0usize;
     let mut insertion = None;
     let mut wrappers = Vec::new();
+    let mut process_content = None;
     loop {
         let start = position(&reader, origin)?;
         let (namespace, event) = reader
             .read_resolved_event()
             .map_err(|error| Error::Xml(error.to_string()))?;
         let pml_namespace = is_presentation_namespace(&namespace);
-        // Only the compatibility containers are transparent. An extension
-        // inside a shape must not move the end of the drawable sequence.
+        // A foreign wrapper may expose its children through ProcessContent
+        // even in an unselected fallback. Conservatively keep the whole
+        // wrapper after the insertion. Never descend through a native shape.
         if let Some(tree) = tree_depth
             && depth == tree + wrappers.len()
         {
@@ -2032,14 +2034,19 @@ pub(super) fn shape_tree_boundary(xml: &[u8]) -> Result<(usize, usize, Decoder)>
                     let boundary = wrappers.first().copied().unwrap_or(start);
                     insertion.get_or_insert((boundary, tree, reader.decoder()));
                 },
-                Event::Start(element)
-                    if matches!(&namespace, ResolveResult::Bound(Namespace(ns)) if *ns == litchi_ooxml_common::mce::NAMESPACE.as_bytes())
+                Event::Start(element) if !pml_namespace => {
+                    let alternate = matches!(&namespace, ResolveResult::Bound(Namespace(ns)) if *ns == litchi_ooxml_common::mce::NAMESPACE.as_bytes())
                         && matches!(
                             element.local_name().as_ref(),
                             b"AlternateContent" | b"Choice" | b"Fallback"
-                        ) =>
-                {
-                    wrappers.push(start);
+                        );
+                    if alternate
+                        || *process_content.get_or_insert_with(|| {
+                            memchr::memmem::find(xml, b"ProcessContent").is_some()
+                        })
+                    {
+                        wrappers.push(start);
+                    }
                 },
                 Event::End(_) => {
                     wrappers.pop();

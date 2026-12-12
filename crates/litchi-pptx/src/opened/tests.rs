@@ -6206,3 +6206,37 @@ fn shape_transfer_refuses_inherited_compatibility_before_mutation() -> Result<()
     }
     Ok(())
 }
+
+#[test]
+fn shape_transfer_precedes_processed_tree_extension_including_fallback() -> Result<()> {
+    let source = opened_plain_slide_package()?.opened_presentation()?;
+    let wrapper = "<v:wrapper><p:extLst/></v:wrapper>";
+    for tail in [
+        wrapper.to_owned(),
+        format!(
+            r#"<m:AlternateContent><m:Choice Requires="v"></m:Choice><m:Fallback>{wrapper}</m:Fallback></m:AlternateContent>"#
+        ),
+    ] {
+        let mut destination = opened_plain_slide_package()?;
+        rewrite_slide_xml(&mut destination, 0, |xml| {
+            xml.replace("<p:spTree>", r#"<p:spTree xmlns:m="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:v="urn:vendor" m:Ignorable="v" m:ProcessContent="v:wrapper">"#)
+               .replace("</p:spTree>", &format!("{tail}</p:spTree>"))
+        })?;
+        let mut edit = destination.edit()?;
+        edit.transfer_shape(&source, 0usize, 0usize, 0usize)?;
+        let changed = edit.commit()?.into_package();
+        let xml = changed
+            .opc
+            .get_part(&PackURI::new("/ppt/slides/slide1.xml").map_err(Error::Uri)?)?
+            .blob();
+        assert!(
+            std::str::from_utf8(xml)
+                .unwrap()
+                .contains(&format!("{tail}</p:spTree>"))
+        );
+        let scene = crate::shape::Scene::read(xml, crate::shape::Limits::DEFAULT)?;
+        let projected = std::str::from_utf8(scene.xml()).unwrap();
+        assert!(projected.rfind("</p:sp>").unwrap() < projected.rfind("<p:extLst").unwrap());
+    }
+    Ok(())
+}
