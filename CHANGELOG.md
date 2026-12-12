@@ -232,6 +232,9 @@ The format is based on [Keep a Changelog], and this project adheres to
   `capabilities` and `tolerance_report`. Family views cover Pages documents,
   Keynote presentations, Numbers workbooks and ODS worksheets, including
   cached formula values.
+- The unified API imports CSV and TSV into existing Numbers tables, edits
+  document and section endnotes in Pages, and adds speaker notes to Keynote
+  slides that have none.
 - Bounded family text sinks through `File::text_to` and lazy paragraph, table,
   slide and worksheet iterators.
 - Bounded view options for documents, presentations and workbooks, with
