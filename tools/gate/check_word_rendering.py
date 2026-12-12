@@ -256,7 +256,14 @@ def check(case, args):
                 raise ValueError(f"verified context refused {result}")
             if not failed or not result.get("error", "").startswith("conversion refused a loss"):
                 raise ValueError(f"expected loss refusal, received {result}")
+            if previous == "refuse":
+                # Exercise both renderings too. Equal visible pages can
+                # coexist with a real metadata or editing loss.
+                compare(render(source, root / "source", args.renderer),
+                        render(normal, root / "target", args.renderer))
             return "loss"
+        if previous == "refuse":
+            raise ValueError("unverified context passed strict export")
         if failed or not filecmp.cmp(strict, normal, shallow=False):
             raise ValueError("clean exports differ or strict mode failed")
         difference = compare(render(source, root / "source", args.renderer),
@@ -267,6 +274,11 @@ def check(case, args):
 
 
 def main():
+    if __package__:
+        from .word_contexts import contexts as paired_cases
+    else:
+        from word_contexts import contexts as paired_cases
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", type=Path, nargs="*")
     parser.add_argument("--root", action="append", type=Path, default=[])
@@ -288,11 +300,13 @@ def main():
                 for target in ("docx", "doc")]
         verified = Counter(workers.map(attempt, core))
         print("Rendering contracts", dict(verified), flush=True)
+        paired = Counter(workers.map(attempt, paired_cases(Path(tmp).resolve())))
+        print("Paired contexts", dict(paired), flush=True)
         contexts = Counter(workers.map(attempt, context_cases(Path(tmp).resolve())))
         print("Source contexts", dict(contexts), flush=True)
         totals = Counter(workers.map(attempt, inputs))
     print(dict(totals))
-    return int(verified["rendered"] != len(core) or contexts["failed"] or totals["failed"])
+    return int(verified["rendered"] != len(core) or paired["failed"] or contexts["failed"] or totals["failed"])
 
 
 if __name__ == "__main__":

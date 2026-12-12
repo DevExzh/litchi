@@ -1,0 +1,162 @@
+"""Paired positive and negative rendering cases for Word import."""
+from base64 import b64encode
+from io import BytesIO
+from pathlib import Path
+
+from PIL import Image
+
+
+def paragraph(text):
+    return f"<text:p>{text}</text:p>"
+
+
+def flat(body, styles=""):
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
+        'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" '
+        'xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" '
+        'xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" '
+        'xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" '
+        'xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" '
+        'xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" '
+        'office:mimetype="application/vnd.oasis.opendocument.text" office:version="1.3">'
+        f'{styles}<office:body><office:text>{body}</office:text></office:body></office:document>'
+    )
+
+
+def direct(family, properties, body):
+    styles = (
+        f'<office:automatic-styles><style:style style:name="Direct" style:family="{family}">'
+        f'<style:{family}-properties {properties}/></style:style></office:automatic-styles>'
+    )
+    return flat(body, styles)
+
+
+def pairs():
+    """Each accepted context is paired with a combination outside the contract."""
+    text = [f"Paragraph {i}. A short letter, sent by post." for i in range(1, 63)]
+    yield "paragraphs", r"\par ".join(text), r"First\par\fs44\par Last"
+    yield "format", r"{\b1 Bold} and {\i1 italic}.", r"Alpha{\b Beta\par Gamma}Delta"
+    yield "size", r"\fs28 Title\fs20  small\par\fs24 Normal", r"\fs200 Title"
+    yield "underline", r"Here \ul1 underlined\ul0  text.", r"\ul1\ulc1 Underlined"
+    colors = r"{\colortbl;\red200\green0\blue0;}"
+    yield "color", colors + r"\cf1 Red\cf0  default", colors + r"\cf1\v Hidden"
+    yield "alignment", r"\qc Center\par\qr Right", r"Alpha{\qr Beta}Delta\par End"
+    yield "indent", r"\li720\ri360\fi-180 First\par Next", r"\li18000 Far"
+    yield "spacing", r"\sa120 First\par Next", r"\saauto1 First\par Next"
+    yield "leading", r"\sl300\slmult1 First\par Next", r"\sl30\slmult0 First\par Next"
+    yield "tabs", r"\tx1440 Name\tab Quantity", r"\tqdec\tx1440 Name\tab 15.5"
+    yield "unicode", r"\uc1 Caf\u233? \u937? \u1046?", r"{\uc1 A\u233\v HiddenText}Visible"
+    yield "reset", r"\pard\plain Regular\par Second", r"\plain\v Hidden\par Second"
+    yield "margin", (r"\paperw12240\paperh15840\margl1440\margr1440\margt1440"
+                     r"\margb1440\gutter720 Letter"), r"\paperw1200\paperh1800 Narrow"
+    yield "page-docx", r"First\page Next", r"First\page\page Next"
+    yield "line", r"First\line Next", r"\qj First\line Next"
+    yield "link-docx", (r'Hello {\field{\*\fldinst HYPERLINK "https://example.org/" }'
+                        r'{\fldrslt world}}!'), r'{\field{\*\fldinst TITLE "Spring"}{\fldrslt Pear}}'
+    yield "link-empty", (r'{\field{\*\fldinst HYPERLINK "https://example.org"}'
+                         r'{\fldrslt }}End'), (r'{\field{\*\fldinst HYPERLINK "https://example.org"'
+                                               r' \\o "Hint"}{\fldrslt }}End')
+    yield "anchor", (r'{\field{\*\fldinst HYPERLINK \\l "Here"}{\fldrslt First}}\par '
+                     r'{\*\bkmkstart Here}Next{\*\bkmkend Here}'), (
+                         r'{\field{\*\fldinst HYPERLINK \\l "Missing"}{\fldrslt First}}')
+    yield "before", r"\sb120 First\par Next", r"\sb120\sa240 First\par Next"
+    yield "columns-docx", r"\cols2\column First\par", r"\cols3\column First"
+    yield "automatic-color", r"\cbpat0\cf0 Text", r"\cbpat1\cf0 Text"
+    yield "punctuation", (r"One\emdash Two\endash Three\par Item\bullet "
+                          r"Name\line Next"), r"\uc1 A\u233\~Text"
+    yield "terminal-space", r"Name\emspace\par Title", r"Name\emspace Here"
+    yield "explicit-japanese-docx", (
+        r"\ansicpg1252\deff0\nouicompat\deflang1033"
+        r"{\fonttbl{\f0\fnil\fcharset128 Arial Unicode MS;}}\f0\fs24\'92\'86\'9a\'a0"
+    ), r"\uc1 \u20013?\u22283?"
+    fonts = (r"\ansicpg1252\deff0\deflang2057{\fonttbl{\f0\fnil\fcharset0 Calibri;}}"
+             r"{\*\generator Writer;}" "\r\n" r"\viewkind4\uc1\pard\sa200\sl276\slmult1"
+             r"\lang9\f0\fs22 Test\par")
+    yield "language", fonts, fonts.replace(r"\viewkind4", r"\viewkind5")
+    revision = r"{\*\revtbl {Unknown;}{Lee;}}Before{\revised\revauth1 New}After"
+    yield "revision-docx", revision, revision.replace("New", r"New\revised0 keep")
+    for name, code, label in [
+        ("decimal", "0", r"{\leveltext\'02\'00.;}{\levelnumbers\'01;}"),
+        ("bullet-docx", "23", r"{\leveltext\'01\'95;}{\levelnumbers;}"),
+    ]:
+        definition = (r"{\*\listtable{\list\listtemplateid1\listsimple{\listlevel\levelnfc"
+                      + code + r"\leveljc0\levelfollow0\levelstartat1" + label
+                      + r"\li720\fi-720}\listid1}}{\*\listoverridetable"
+                      r"{\listoverride\listid1\listoverridecount0\ls1}}")
+        items = r"\par ".join(r"\pard\li720\fi-720\ls1\ilvl0 " + t for t in ["First", "Next"])
+        yield name, definition + items, definition + items.replace(r"\ilvl0", r"\ilvl1")
+    for font in ("Arial", "Calibri", "Times New Roman", "Courier New", "Liberation Mono"):
+        header = r"\deff0{\fonttbl{\f0\fnil\fcharset0 " + font + ";}}"
+        yield ("font-" + font.replace(" ", "-"),
+               header + r"\pard\f0\fs22 Word document.\par Second row.",
+               header + r"\f0 First\plain Reset")
+    row = r"\trowd\cellx2400\cellx4800\pard\intbl One\cell Two\cell\row "
+    yield "table", row * 2, row.replace(r"\cellx2400", r"\cellx50")
+    yield "plain.fodt", flat("".join(map(paragraph, text))), flat(paragraph("كتابة"))
+    yield "unicode.fodt", flat(paragraph("Café Ωμέγα Привет")), flat(paragraph("東京"))
+    yield "tabs.fodt", flat(paragraph("A<text:tab/>B")), flat(paragraph("A<text:s/>B"))
+    yield "line.fodt", flat(paragraph("A<text:line-break/>B")), flat(paragraph("A<text:s/>"))
+    body = paragraph("First") + '<text:p text:style-name="Direct">Next</text:p>'
+    for name, prop in [
+        ("alignment", 'fo:text-align="right"'),
+        ("break", 'fo:break-before="page"'),
+        ("indent", 'fo:margin-left="0.5in" fo:text-indent="0.25in"'),
+        ("spacing", 'fo:margin-top="6pt" fo:margin-bottom="12pt"'),
+    ]:
+        yield name + ".fodt", direct("paragraph", prop, body), direct(
+            "paragraph", prop, body.replace("Next", "Next<text:s/>"))
+    span = '<text:span text:style-name="Direct">Middle</text:span>'
+    for name, prop in [
+        ("font", 'fo:font-family="Arial"'), ("size", 'fo:font-size="16pt"'),
+        ("bold", 'fo:font-weight="bold"'), ("italic", 'fo:font-style="italic"'),
+        ("color", 'fo:color="#c00000"'), ("underline", 'style:text-underline-style="solid"'),
+    ]:
+        yield name + ".fodt", direct("text", prop, paragraph("Start " + span + " End")), direct(
+            "text", prop, paragraph(span.replace("Middle", span)))
+    labels = (
+        '<style:list-level-properties text:list-level-position-and-space-mode="label-alignment">'
+        '<style:list-level-label-alignment text:label-followed-by="listtab" '
+        'text:list-tab-stop-position="0.5in" fo:margin-left="0.5in" fo:text-indent="-0.5in"/>'
+        '</style:list-level-properties>'
+    )
+    for kind, attrs, name in [
+        ("number", 'style:num-format="1" style:num-suffix="."', "numbers.fodt"),
+        ("bullet", 'text:bullet-char="•"', "bullets-docx.fodt"),
+    ]:
+        style = (
+            '<office:automatic-styles><text:list-style style:name="Steps">'
+            f'<text:list-level-style-{kind} text:level="1" {attrs}>{labels}'
+            f'</text:list-level-style-{kind}></text:list-style></office:automatic-styles>'
+        )
+        items = "".join("<text:list-item>" + paragraph(t) + "</text:list-item>"
+                        for t in ["First", "Next"])
+        body = '<text:list text:style-name="Steps">' + items + '</text:list>'
+        yield name, flat(body, style), flat(body, style.replace(labels, ""))
+    row = ("<table:table-row>" + "".join("<table:table-cell>" + paragraph(t)
+           + "</table:table-cell>" for t in ["One", "Next"]) + "</table:table-row>")
+    table = "<table:table><table:table-column/><table:table-column/>" + row + "</table:table>"
+    yield "grid-docx.fodt", flat(table), flat(table.replace("Next", "x" * 120))
+    stream = BytesIO()
+    Image.new("RGB", (48, 48), "red").save(stream, "PNG", dpi=(96, 96))
+    png = stream.getvalue()
+    pic = r"{\pict\pngblip\picw48\pich48\picwgoal720\pichgoal720 " + png.hex() + "}"
+    yield "picture", pic, pic.replace(r"\picwgoal720", r"\picwgoal0")
+    frame = ('<draw:frame text:anchor-type="as-char" svg:width="0.5in" svg:height="0.5in">'
+             '<draw:image><office:binary-data>' + b64encode(png).decode()
+             + '</office:binary-data></draw:image></draw:frame>')
+    yield "picture.fodt", flat(paragraph(frame)), flat(paragraph(
+        frame.replace('text:anchor-type="as-char"', "")))
+
+
+def contexts(directory: Path):
+    for name, positive, negative in pairs():
+        for expected, data in (("required", positive), ("refuse", negative)):
+            path = directory / f"{expected}-{name}"
+            if not name.endswith(".fodt"):
+                path = path.with_suffix(".rtf")
+                data = r"{\rtf1\ansi " + data + "}"
+            path.write_text(data, encoding="utf-8")
+            for target in ("docx", "doc"):
+                yield path, target, "refuse" if path.stem.endswith("-docx") and target == "doc" else expected
