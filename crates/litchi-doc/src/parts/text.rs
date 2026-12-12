@@ -399,20 +399,26 @@ impl TextExtractor {
         data: &[u8],
     ) -> impl ExactSizeIterator<Item = PieceDescriptor> + Clone + '_ {
         let count = data.len().saturating_sub(4) / (4 + PIECE_DESCRIPTOR_SIZE);
-        let descriptors = (count + 1) * 4;
-        (0..count).map(move |i| {
-            let offset = descriptors + i * PIECE_DESCRIPTOR_SIZE;
-            let fc = read_u32_le(data, offset + 2).unwrap_or(0);
-            let is_ansi = fc & 0x4000_0000 != 0;
-            // Compressed piece offsets are doubled and have bit 30 set.
-            let file_pos = if is_ansi { (fc & !0x4000_0000) / 2 } else { fc };
-            PieceDescriptor {
-                cp_start: read_u32_le(data, 4 * i).unwrap_or(0),
-                cp_end: read_u32_le(data, 4 * (i + 1)).unwrap_or(0),
-                file_pos: file_pos as usize,
-                is_ansi,
-            }
-        })
+        let (cps, records) = data.split_at(((count + 1) * 4).min(data.len()));
+        // Each start and end form a window over the same CP array. The
+        // windows also bound the number of records consumed by zip.
+        cps.as_chunks::<4>()
+            .0
+            .array_windows::<2>()
+            .zip(records.as_chunks::<PIECE_DESCRIPTOR_SIZE>().0)
+            .map(|([start, end], record)| {
+                let [_, _, a, b, c, d, _, _] = *record;
+                let fc = u32::from_le_bytes([a, b, c, d]);
+                let is_ansi = fc & 0x4000_0000 != 0;
+                // Compressed offsets are doubled and have bit 30 set.
+                let file_pos = if is_ansi { (fc & !0x4000_0000) / 2 } else { fc };
+                PieceDescriptor {
+                    cp_start: u32::from_le_bytes(*start),
+                    cp_end: u32::from_le_bytes(*end),
+                    file_pos: file_pos as usize,
+                    is_ansi,
+                }
+            })
     }
 
     /// Extract text from piece descriptors.
