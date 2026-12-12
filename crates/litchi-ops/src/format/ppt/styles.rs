@@ -212,10 +212,13 @@ fn push(changes: &mut Vec<Change>, change: Change) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn read(props: &Props<'_>) -> Vec<(&'static str, Value<'static>)> {
+pub(super) fn read(
+    props: &Props<'_>,
+    defaults: &litchi_ppt::slide_order::DrawingDefaults,
+) -> Vec<(&'static str, Value<'static>)> {
     let mut values = Vec::new();
     for (key, id, unit) in PROPERTIES {
-        let Some(n) = props.get_int(*id) else {
+        let Some(n) = props.get_int(*id).or_else(|| defaults.scalar(*id)) else {
             continue;
         };
         let v = match unit {
@@ -234,7 +237,8 @@ pub(super) fn read(props: &Props<'_>) -> Vec<(&'static str, Value<'static>)> {
             values.push((*key, v));
         }
     }
-    if let [Some(left), Some(top), Some(right), Some(bottom)] = INSETS.map(|id| props.get_int(id))
+    if let [Some(left), Some(top), Some(right), Some(bottom)] =
+        INSETS.map(|id| props.get_int(id).or_else(|| defaults.scalar(id)))
         && left == top
         && left == right
         && left == bottom

@@ -81,6 +81,13 @@ pub struct ColorScheme {
 }
 
 impl ColorScheme {
+    /// The RGB channels of one of the eight slide scheme entries.
+    #[must_use]
+    pub fn rgb(&self, index: u8) -> Option<[u8; 3]> {
+        let color = self.as_array().get(usize::from(index)).copied()?;
+        Some([color.red, color.green, color.blue])
+    }
+
     fn as_array(&self) -> [SchemeColor; COLOR_SCHEME_COLOR_COUNT] {
         [
             self.background,

@@ -243,7 +243,12 @@ pub(crate) fn set_with_snapshot_budget<'p, 'v>(
     if crate::format::ole_metadata::is_target(&target) {
         return file.set_metadata(&props, limits);
     }
-    let nodes = resolve_nodes(file, &target, limits)?;
+    let nodes = resolve_nodes(file, &target, &props, limits)?;
+    if nodes.is_empty() {
+        let native = stage_plans(file, Vec::new(), &[], limits, snapshot_budget)?;
+        file.check_source_for_write()?;
+        return finish_commit(file, native, limits);
+    }
     if let [root] = nodes.as_slice()
         && root.element() == Kind::Presentation
         && props.iter().any(|(key, _)| {
@@ -512,21 +517,71 @@ pub(crate) fn swap_with_limits<'p, 'q>(
     finish_commit(file, native, limits)
 }
 
+/// Compare against the same projection that get and query use. A missing
+/// value is not evidence of equality. Leave unknown keys, overlapping
+/// assignments and unsupported writes to normal registry admission.
+fn unchanged(node: &Node<'_>, props: &Props<'_>) -> bool {
+    let kind = node.property_kind();
+    let table = super::capability_props(kind.name()).unwrap_or(kind.spec().props);
+    if props.is_empty() || props.len() > table.len() {
+        return false;
+    }
+    let mut current = None;
+    let mut seen = HashSet::new();
+    for (key, requested) in props.iter() {
+        let Some(spec) = table
+            .iter()
+            .find(|s| s.access.set && key.eq_ignore_ascii_case(s.name))
+        else {
+            return false;
+        };
+        if !seen.insert(spec.name) {
+            return false;
+        }
+        if spec.name == "text"
+            && let Ok(Some(text)) = node.text_member()
+            && requested.as_text() == Some(text.as_ref())
+        {
+            continue;
+        }
+        let Some(format) = current
+            .get_or_insert_with(|| node.format_member().ok().map(|v| v.collect::<Vec<_>>()))
+            .as_ref()
+        else {
+            return false;
+        };
+        let Some(prop) = format.iter().find(|entry| entry.key() == spec.name) else {
+            return false;
+        };
+        let actual = prop.value();
+        if !requested
+            .with_coerced(spec.ty, |v| Ok(v == Some(actual.as_scalar())))
+            .unwrap_or(false)
+            && requested.as_text().is_none_or(|s| s != actual.to_string())
+        {
+            return false;
+        }
+    }
+    true
+}
+
 fn resolve_nodes<'f>(
     file: &'f Ppt,
     target: &TargetArg<'_>,
+    props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<Vec<Node<'f>>> {
     let mut nodes = Vec::new();
     let mut seen = HashSet::new();
     let nav = Nav::new(file);
     if let Some(path) = target.path() {
-        append_node(
-            &mut nodes,
-            &mut seen,
-            crate::path::resolve::get(&nav, path)?,
-            limits,
-        )?;
+        let node = crate::path::resolve::get(&nav, path)?;
+        bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
+        if unchanged(&node, props) {
+            file.check_source_for_write()?;
+            return Ok(nodes);
+        }
+        append_node(&mut nodes, &mut seen, node, limits)?;
     } else if let Some(query) = target.query() {
         let walk = crate::query::run(nav, query)?;
         if !walk.plan().diagnostics().is_empty() {
@@ -544,6 +599,9 @@ fn resolve_nodes<'f>(
             Error::new(Code::ZeroMatches, "mutation selector matched no element")
                 .with_format(FileFormat::Ppt),
         );
+    }
+    if target.query().is_some() && nodes.iter().all(|node| unchanged(node, props)) {
+        nodes.clear();
     }
     Ok(nodes)
 }
@@ -1629,7 +1687,7 @@ fn build_anchor(node: &Node<'_>, geometry: &[Option<i64>; 4]) -> Result<Option<A
             .reader()?
             .slide_at(index)?
             .ok_or_else(|| unsupported_target("the slide is missing"))?;
-        super::node::visual::ShapeStyle::read(&slide, shape.id())?.rotation
+        super::node::visual::ShapeStyle::read(&slide, shape.id(), node.file().reader()?)?.rotation
     } else {
         0
     };

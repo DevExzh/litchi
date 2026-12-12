@@ -1048,7 +1048,17 @@ pub(super) fn set_runs(
                 "nested PPT group run writes are not integrated",
             ));
         };
-        let format = values.style_at(body.runs()[piece.format].format.position().unwrap_or(0));
+        let cf = &body.runs()[piece.format].format;
+        let baseline = if values.script.is_some() && cf.position().is_none() {
+            let reader = file.reader()?;
+            reader.slide_at(target.slide().get())?.and_then(|slide| {
+                body.effective_character(reader, &slide, piece.start)?
+                    .position()
+            })
+        } else {
+            cf.position()
+        };
+        let format = values.style_at(baseline.unwrap_or_default());
         if values.text.is_some() || format != Default::default() {
             ranges.push((target, piece.start..piece.end, format));
         }

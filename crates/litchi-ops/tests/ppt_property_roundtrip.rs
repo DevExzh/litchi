@@ -215,6 +215,51 @@ fn baseline_switches_only_change_the_requested_sign() {
         assert_eq!(props(&cleared, RUN)["baseline"], "0%");
     }
 }
+fn fill_reference(file: &File) -> u32 {
+    let bytes = file.to_bytes().unwrap();
+    let package = litchi_ppt::Package::from_bytes(&bytes).unwrap();
+    let presentation = package.presentation().unwrap();
+    let slide = presentation.slide_at(0).unwrap().unwrap();
+    let drawing = slide.officeart_drawing().unwrap().unwrap();
+    let id = slide.shapes().unwrap()[2].id();
+    drawing
+        .shapes()
+        .iter()
+        .find(|s| s.id() == id)
+        .unwrap()
+        .props()
+        .get_color(litchi_ppt::odraw::prop::Id::FillColor)
+        .unwrap()
+        .raw()
+}
+
+#[test]
+fn inherited_title_format_and_implicit_scalars_are_noops() {
+    let file = open(BASIC);
+    let path = "/slide[1]/shape[1]/paragraph[1]/run[1]";
+    assert_eq!(props(&file, path)["size"], "44pt");
+    for value in ["bold=false", "size=44pt", "baseline=0%", "italic=false"] {
+        same(&file, path, &[value]);
+    }
+    let new = set(&file, path, &["size=44pt", "italic=true"]);
+    assert_eq!(props(&new, path)["italic"], "true");
+    assert_eq!(props(&new, path)["size"], "44pt");
+    let package = litchi_ppt::Package::from_bytes(&new.to_bytes().unwrap()).unwrap();
+    let presentation = package.presentation().unwrap();
+    let slide = presentation.slide_at(0).unwrap().unwrap();
+    let runs = slide
+        .shape_text_runs(slide.shapes().unwrap()[0].id())
+        .unwrap()
+        .unwrap();
+    assert_eq!(runs.runs()[0].format.font_size(), None);
+    let changed = set(&file, path, &["size=37pt"]);
+    assert_eq!(props(&changed, path)["size"], "37pt");
+    same(
+        &open(PNG),
+        "/slide[1]/picture[1]",
+        &["cropTop=0", "cropRight=0"],
+    );
+}
 #[test]
 fn defaults_and_scheme_colors_stay_implicit() {
     let file = open(SHAPES);
@@ -224,6 +269,14 @@ fn defaults_and_scheme_colors_stay_implicit() {
     let changed = set(&file, RECT, &["fill=#BBE0E3", "name=New"]);
     assert_eq!(props(&changed, RECT)["name"], "New");
     assert_eq!(props(&changed, RECT)["fill"], "#BBE0E3");
+    assert_eq!(fill_reference(&changed), 0x0800_0004);
+    let direct = set(&changed, RECT, &["fill=#6699CC"]);
+    assert_eq!(fill_reference(&direct), 0x00CC_9966);
+    same(
+        &direct,
+        RECT,
+        &["fill=6699CC", "rotation=0", "hidden=false"],
+    );
 }
 #[test]
 fn importer_incompatible_labels_are_read_only() {

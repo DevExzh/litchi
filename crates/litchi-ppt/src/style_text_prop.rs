@@ -293,6 +293,7 @@ impl StyleTextPropAtom {
         units: usize,
         range: std::ops::Range<usize>,
         change: &crate::text_edit::ParagraphFormat,
+        defaults: &crate::slide_order::effective::TextDefaults,
     ) -> Result<Vec<u8>> {
         let mut atom = if let Some(bytes) = bytes {
             let (record, _) = Record::parse_strict(bytes, 0)?;
@@ -327,7 +328,8 @@ impl StyleTextPropAtom {
             let stop = end.min(range.end);
             if start < stop {
                 let mut selected = run.clone();
-                selected.paragraph.apply_direct(change);
+                let change = defaults.paragraph(run.indent_level, &run.paragraph, *change);
+                selected.paragraph.apply_direct(&change);
                 if let Some(level) = change.level {
                     selected.indent_level = level;
                 }
@@ -374,7 +376,7 @@ impl StyleTextPropAtom {
         text_length: usize,
         start: usize,
         end: usize,
-        apply: impl Fn(&TextCFException) -> TextCFException,
+        apply: impl Fn(&TextCFException, std::ops::Range<usize>) -> TextCFException,
     ) -> Result<Option<Vec<u8>>> {
         let coverage = text_length
             .checked_add(1)
@@ -431,7 +433,7 @@ impl StyleTextPropAtom {
         };
         let mut split = Vec::with_capacity(runs.len() + 2);
         let mut offset = 0u32;
-        let mut changed = record_bytes.is_none();
+        let mut changed = false;
         for run in runs {
             let run_end = offset + run.count;
             let mut cuts = vec![offset];
@@ -445,7 +447,7 @@ impl StyleTextPropAtom {
                 let (piece_start, piece_end) = (window[0], window[1]);
                 let inside = piece_start >= start && piece_end <= end;
                 let character = if inside {
-                    let applied = apply(&run.character);
+                    let applied = apply(&run.character, piece_start as usize..piece_end as usize);
                     changed |= applied != run.character;
                     applied
                 } else {

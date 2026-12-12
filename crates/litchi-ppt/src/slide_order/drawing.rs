@@ -156,6 +156,7 @@ impl Transaction {
             }
         }
         let limits = crate::odraw::limits_for_source(self.source.limits());
+        let defaults = super::effective::Defaults::for_slide(&presentation, &slide);
         self.stage_records(Some(position), false, |view| {
             let original = view
                 .slide
@@ -163,7 +164,7 @@ impl Transaction {
                 .bytes;
             let updated =
                 crate::hyperlink::edit::rewrite_slide_shape(original, id, &mut |bytes| {
-                    rewrite(bytes, changes, limits)
+                    rewrite(bytes, changes, limits, &defaults)
                 })?;
             Ok(Replacement {
                 slide: (updated != original).then_some(updated),
@@ -182,6 +183,109 @@ struct Field<'a> {
 }
 #[derive(Default)]
 struct Fields<'a>(BTreeMap<u16, Field<'a>>);
+/// Inherited scalar properties and the active scheme for a slide shape.
+#[derive(Debug, Default)]
+pub struct DrawingDefaults {
+    scheme: Option<crate::ColorScheme>,
+    values: BTreeMap<u16, i32>,
+}
+
+impl crate::Presentation {
+    /// Look up the scalar defaults and scheme for one shape's property table.
+    /// Explicit shape values take precedence over these defaults.
+    ///
+    /// # Errors
+    ///
+    /// A master reference must identify an available shape.
+    pub fn drawing_defaults(
+        &self,
+        slide: &crate::Slide<'_>,
+        props: &Props<'_>,
+    ) -> Result<DrawingDefaults> {
+        let defaults = super::effective::Defaults::for_slide(self, slide);
+        DrawingDefaults::read(
+            props.get_int(Id::ShapeMaster),
+            &defaults,
+            crate::odraw::limits_for_source(self.source_limits()),
+        )
+    }
+}
+
+impl DrawingDefaults {
+    fn read(
+        master_id: Option<i32>,
+        defaults: &super::effective::Defaults<'_>,
+        limits: Limits,
+    ) -> Result<Self> {
+        let mut result = Self {
+            scheme: defaults.scheme,
+            ..Self::default()
+        };
+        let Some(id) = master_id else {
+            return Ok(result);
+        };
+        for master in &defaults.masters {
+            let Some(record) = master.find_child(crate::RecordType::PPDrawing) else {
+                continue;
+            };
+            let drawing = crate::odraw::parse_drawing(&record.data, &limits)?;
+            let mut stack = drawing.shapes().iter().collect::<Vec<_>>();
+            while let Some(shape) = stack.pop() {
+                if shape.id() == id as u32 {
+                    for prop in shape.props().iter() {
+                        if let Value::Simple(value) = prop.value() {
+                            result.values.insert(prop.raw_id(), *value);
+                        }
+                    }
+                    return Ok(result);
+                }
+                stack.extend(shape.children());
+            }
+        }
+        Err(unsupported("the referenced master shape is unavailable"))
+    }
+
+    /// Resolve a direct or scheme-bound OfficeArt color.
+    #[must_use]
+    pub fn rgb(&self, raw: i32) -> Option<[u8; 3]> {
+        let color = crate::odraw::prop::ColorRef::from_raw(raw as u32);
+        if let Some((r, g, b)) = color.rgb() {
+            Some([r, g, b])
+        } else if color.flags() == 8 {
+            self.scheme?.rgb(color.raw() as u8)
+        } else {
+            None
+        }
+    }
+
+    /// An inherited scalar in native units, if known.
+    #[must_use]
+    pub fn scalar(&self, id: Id) -> Option<i32> {
+        self.values.get(&id.raw()).copied().or(match id {
+            Id::LineWidth => Some(9525),
+            Id::LineOpacity | Id::FillOpacity | Id::PictureContrast => Some(65536),
+            Id::LineMiterLimit => Some(8 << 16),
+            Id::TextLeft | Id::TextRight => Some(91440),
+            Id::TextTop | Id::TextBottom => Some(45720),
+            Id::LineJoinStyle | Id::LineEndCapStyle => Some(2),
+            Id::Rotation
+            | Id::WrapText
+            | Id::AnchorText
+            | Id::TextFlow
+            | Id::LineDashing
+            | Id::LineStyle
+            | Id::LineStartArrowhead
+            | Id::LineEndArrowhead
+            | Id::BlipCropFromLeft
+            | Id::BlipCropFromRight
+            | Id::BlipCropFromTop
+            | Id::BlipCropFromBottom
+            | Id::PictureBrightness => Some(0),
+            _ => None,
+        })
+    }
+}
+
 impl Fields<'_> {
     fn get(&self, id: Id) -> Result<Option<i32>> {
         match self.0.get(&id.raw()) {
@@ -202,6 +306,16 @@ impl Fields<'_> {
             },
         );
         Ok(())
+    }
+    fn flag(&self, inherited: &DrawingDefaults, terminal: u16, mask: i32) -> Result<Option<bool>> {
+        Ok([
+            self.get(Id::from(terminal))?,
+            inherited.values.get(&terminal).copied(),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|bits| bits & (mask << 16) != 0)
+        .map(|bits| bits & mask != 0))
     }
     fn bit(&mut self, terminal: u16, mask: i32, on: bool) -> Result<()> {
         let id = Id::from(terminal);
@@ -230,24 +344,45 @@ impl Fields<'_> {
         );
         Ok(())
     }
-    fn apply(&mut self, change: &DrawingChange) -> Result<()> {
+    fn apply(&mut self, change: &DrawingChange, inherited: &DrawingDefaults) -> Result<()> {
         use DrawingChange::*;
         match change {
             Name(text) => self.label(Id::GroupName, text),
             Description(text) => self.label(Id::GroupDescription, text),
-            Hidden(on) => self.bit(0x03bf, 2, *on),
-            LockAspect(on) => self.bit(0x007f, 1 << 7, *on),
+            Hidden(on) | LockAspect(on) => {
+                let (terminal, mask) = if matches!(change, Hidden(_)) {
+                    (0x03bf, 2)
+                } else {
+                    (0x007f, 1 << 7)
+                };
+                if self.flag(inherited, terminal, mask)?.unwrap_or(false) == *on {
+                    return Ok(());
+                }
+                self.bit(terminal, mask, *on)
+            },
             Fill(rgb) | Line(rgb) => {
                 let (paint, color, terminal, mask) = if matches!(change, Fill(_)) {
                     (Id::FillType, Id::FillColor, 0x1bf, 16)
                 } else {
                     (Id::LineType, Id::LineColor, 0x1ff, 8)
                 };
+                let enabled = self.flag(inherited, terminal, mask)?;
                 if let Some([r, g, b]) = rgb {
-                    if self.get(paint)?.unwrap_or(0) != 0 {
+                    if self.get(paint)?.or(inherited.scalar(paint)).unwrap_or(0) != 0 {
                         return Err(unsupported("only solid paint can be recolored"));
                     }
-                    self.set(color, i32::from_le_bytes([*r, *g, *b, 0]))?;
+                    let current = self
+                        .get(color)?
+                        .or(inherited.scalar(color))
+                        .and_then(|c| inherited.rgb(c));
+                    if current != *rgb {
+                        self.set(color, i32::from_le_bytes([*r, *g, *b, 0]))?;
+                    } else if enabled != Some(false) {
+                        return Ok(());
+                    }
+                }
+                if enabled == Some(rgb.is_some()) {
+                    return Ok(());
                 }
                 self.bit(terminal, mask, rgb.is_some())
             },
@@ -279,6 +414,12 @@ impl Fields<'_> {
                 if !range.contains(n) {
                     return Err(invalid("the drawing property is outside its native range"));
                 }
+                let current = self.get(*id)?.or(inherited.scalar(*id));
+                if current == Some(*n)
+                    || (*id == Id::WrapText && current.is_some_and(|old| (old == 2) == (*n == 2)))
+                {
+                    return Ok(());
+                }
                 self.set(*id, *n)
             },
         }
@@ -304,7 +445,12 @@ impl Fields<'_> {
     }
 }
 
-fn rewrite(shape: &[u8], changes: &[DrawingChange], limits: Limits) -> Result<Vec<u8>> {
+fn rewrite(
+    shape: &[u8],
+    changes: &[DrawingChange],
+    limits: Limits,
+    defaults: &super::effective::Defaults<'_>,
+) -> Result<Vec<u8>> {
     let mut fields = Fields::default();
     let mut secondary = Vec::new();
     let mut opt = None;
@@ -363,8 +509,21 @@ fn rewrite(shape: &[u8], changes: &[DrawingChange], limits: Limits) -> Result<Ve
     let sp = sp.ok_or_else(|| unsupported("missing OfficeArtFSP"))?;
     let original = fields.0.clone();
     let mut preset = wire::record_instance(sp)?;
+    let inherited = if changes.iter().any(|c| {
+        !matches!(
+            c,
+            DrawingChange::Name(_) | DrawingChange::Description(_) | DrawingChange::Preset(_)
+        )
+    }) {
+        DrawingDefaults::read(fields.get(Id::ShapeMaster)?, defaults, limits)?
+    } else {
+        DrawingDefaults::default()
+    };
     for change in changes {
         if let DrawingChange::Preset(kind) = change {
+            if *kind == preset {
+                continue;
+            }
             if !matches!(preset,1..=13|15|16|21..=23)
                 || !matches!(kind,1..=13|15|16|21..=23)
                 || fields.0.range(320..=382).next().is_some()
@@ -375,7 +534,7 @@ fn rewrite(shape: &[u8], changes: &[DrawingChange], limits: Limits) -> Result<Ve
             }
             preset = *kind;
         }
-        fields.apply(change)?;
+        fields.apply(change, &inherited)?;
     }
     if secondary.into_iter().any(|(id, other, complex)| {
         let Some(field) = fields.0.get(&id) else {
@@ -410,8 +569,15 @@ fn rewrite(shape: &[u8], changes: &[DrawingChange], limits: Limits) -> Result<Ve
             return Err(invalid("opposite crop edges must leave visible image area"));
         }
     }
-    let old_angle = original.get(&Id::Rotation.raw()).map_or(0, |f| f.value);
-    let new_angle = fields.get(Id::Rotation)?.unwrap_or(0);
+    let old_angle = original
+        .get(&Id::Rotation.raw())
+        .map(|f| f.value)
+        .or(inherited.scalar(Id::Rotation))
+        .unwrap_or_default();
+    let new_angle = fields
+        .0
+        .get(&Id::Rotation.raw())
+        .map_or(old_angle, |f| f.value);
     let mut rotated = None;
     if old_angle != new_angle {
         for child in wire::children(shape)? {
@@ -487,21 +653,22 @@ mod tests {
         let paint = DrawingChange::Fill(Some([2, 4, 6]));
         let change = std::slice::from_ref(&paint);
         let different = shape_with_fill_flags(0x0060_0000);
-        let result = rewrite(&different, change, Limits::default()).unwrap();
+        let result = rewrite(&different, change, Limits::default(), &Default::default()).unwrap();
         assert_eq!(
             wire::child_list(&different).unwrap().last(),
             wire::child_list(&result).unwrap().last()
         );
         let competing = shape_with_fill_flags(0x0010_0000);
         assert!(matches!(
-            rewrite(&competing, change, Limits::default()),
+            rewrite(&competing, change, Limits::default(), &Default::default()),
             Err(Error::Refused(Refusal::UnsupportedElement { .. }))
         ));
         assert!(
             rewrite(
                 &competing,
                 &[DrawingChange::Name("Fresh".into())],
-                Limits::default()
+                Limits::default(),
+                &Default::default()
             )
             .is_ok()
         );

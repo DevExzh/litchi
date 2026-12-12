@@ -679,8 +679,9 @@ use artifact::Artifact;
 
 mod blank;
 mod drawing;
+pub(crate) mod effective;
 mod elements;
-pub use drawing::DrawingChange;
+pub use drawing::{DrawingChange, DrawingDefaults};
 pub use elements::Preferences;
 pub(crate) mod records;
 

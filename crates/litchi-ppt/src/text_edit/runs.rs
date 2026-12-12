@@ -53,6 +53,7 @@ pub struct TextLink {
 /// The text, character runs and hyperlinks of one text body.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextRuns {
+    text_type: u16,
     text: String,
     runs: Vec<CharacterRun>,
     links: Vec<TextLink>,
@@ -60,6 +61,40 @@ pub struct TextRuns {
 }
 
 impl TextRuns {
+    /// Character properties at a UTF-16 offset with the current master level
+    /// and scheme applied. The original sparse exceptions remain in [`Self::runs`].
+    #[must_use]
+    pub fn effective_character(
+        &self,
+        presentation: &crate::Presentation,
+        slide: &crate::Slide<'_>,
+        offset: usize,
+    ) -> Option<TextCFException> {
+        let run = self
+            .runs
+            .get(self.runs.partition_point(|r| r.start + r.length <= offset))?;
+        let defaults = crate::slide_order::effective::Defaults::for_slide(presentation, slide);
+        let level = self.paragraph_style_at(offset).map_or(0, |(n, _)| n);
+        let mut style = defaults
+            .text(self.text_type)
+            .character_style(level, &run.format);
+        // Preserve sparse flags when neither the run nor its parent applies
+        // the effect. An explicit false remains distinguishable from absence.
+        if style.character.bold == Some(false) {
+            style.character.bold = None;
+        }
+        if style.character.italic == Some(false) {
+            style.character.italic = None;
+        }
+        if style.character.underline == Some(false) {
+            style.character.underline = None;
+        }
+        if style.baseline == Some(0) {
+            style.baseline = None;
+        }
+        Some(run.format.styled(&style))
+    }
+
     /// The body's text; paragraphs end at `\r`.
     #[must_use]
     pub fn text(&self) -> &str {
@@ -160,11 +195,6 @@ impl RunFormat {
             format = format.with_rgb(color);
         }
         format
-    }
-
-    /// Whether `format` already shows every property this format sets.
-    fn holds(&self, format: &TextCFException) -> bool {
-        self.apply(format) == *format
     }
 }
 
@@ -292,7 +322,14 @@ fn parse_body<'a>(
             pending = None;
         }
     }
+    let kind = records
+        .iter()
+        .find(|r| record_type(r).ok() == Some(RecordType::TextHeaderAtom as u16))
+        .and_then(|r| litchi_core::binary::read_u32_le(drawing_payload(r).ok()?, 0).ok())
+        .and_then(|n| crate::text_interaction::TextType::parse(n).ok())
+        .map_or(4, |t| t.value() as u16);
     Ok(TextRuns {
+        text_type: kind,
         text,
         runs,
         links,
@@ -666,6 +703,7 @@ pub(crate) fn style_body(
     range: std::ops::Range<usize>,
     style: &TextStyle,
     limits: InteractionLimits,
+    defaults: &crate::slide_order::effective::Defaults<'_>,
 ) -> Result<Option<Vec<u8>>> {
     let body = parse_body(records.iter().copied(), limits)?;
     let units = body.text.encode_utf16().count();
@@ -702,12 +740,44 @@ pub(crate) fn style_body(
     }
     let text = text.ok_or(Error::Refused(Refusal::NoTextAtom))?;
     let original = old.map(|i| records[i]);
-    let mut style_bytes = if pf {
+    let defaults = defaults.text(body.text_type);
+    let effective = |cf: &TextCFException, selected: std::ops::Range<usize>| {
+        let mut offset = selected.start;
+        let mut change = TextStyle::default();
+        while offset < selected.end {
+            let idx = body
+                .paragraphs
+                .partition_point(|(end, _, _)| *end <= offset);
+            let (end, level) = body
+                .paragraphs
+                .get(idx)
+                .map_or((selected.end, 0), |(e, l, _)| (*e, *l));
+            let local = defaults.character(style.paragraph.level.unwrap_or(level), cf, *style);
+            // A character run can cross paragraph levels. Only omit an
+            // assignment when all intersecting levels already supply it.
+            change.character.bold = change.character.bold.or(local.character.bold);
+            change.character.italic = change.character.italic.or(local.character.italic);
+            change.character.underline = change.character.underline.or(local.character.underline);
+            change.character.size = change.character.size.or(local.character.size);
+            change.character.color = change.character.color.or(local.character.color);
+            change.font = change.font.or(local.font);
+            change.east_asian_font = change.east_asian_font.or(local.east_asian_font);
+            change.baseline = change.baseline.or(local.baseline);
+            offset = end;
+        }
+        cf.styled(&change)
+    };
+    let mut style_bytes = if pf
+        && (original.is_some()
+            || defaults.paragraph(0, &Default::default(), style.paragraph)
+                != ParagraphFormat::default())
+    {
         Some(crate::StyleTextPropAtom::rewrite_paragraph_format(
             original,
             units,
             range.clone(),
             &style.paragraph,
+            &defaults,
         )?)
     } else {
         None
@@ -723,14 +793,19 @@ pub(crate) fn style_body(
             units,
             range.start,
             range.end,
-            |cf| cf.styled(style),
+            effective,
         )?;
         if result.is_none()
             && body
                 .runs
                 .iter()
                 .filter(|r| r.start < range.end && r.start + r.length > range.start)
-                .any(|r| r.format.styled(style) != r.format)
+                .any(|r| {
+                    effective(
+                        &r.format,
+                        r.start.max(range.start)..(r.start + r.length).min(range.end),
+                    ) != r.format
+                })
         {
             return Err(Error::Refused(Refusal::UnsupportedDependency));
         }
@@ -749,74 +824,6 @@ pub(crate) fn style_body(
         }
         if i == old.unwrap_or(text) {
             data.extend_from_slice(&bytes);
-        }
-    }
-    Ok(Some(data))
-}
-
-/// The body with `format` applied to the units `start..end`; `None` when
-/// every unit already shows it.
-pub(crate) fn format_body(
-    records: &[&[u8]],
-    start: usize,
-    end: usize,
-    format: &RunFormat,
-    interaction_limits: InteractionLimits,
-) -> Result<Option<Vec<u8>>> {
-    let units = text_units(records)?;
-    let mut style = None;
-    let mut text_index = None;
-    for (index, record) in records.iter().enumerate() {
-        let kind = record_type(record)?;
-        if kind == RecordType::StyleTextPropAtom as u16 && style.replace(index).is_some() {
-            return Err(Error::Refused(Refusal::DependencyClosure));
-        }
-        if kind == RecordType::TextCharsAtom as u16 || kind == RecordType::TextBytesAtom as u16 {
-            text_index = Some(index);
-        }
-    }
-    let text_index = text_index.ok_or(Error::Refused(Refusal::NoTextAtom))?;
-    let rewritten = crate::StyleTextPropAtom::rewrite_character_format(
-        style.map(|index| records[index]),
-        units,
-        start,
-        end,
-        |current| {
-            if format.holds(current) {
-                current.clone()
-            } else {
-                format.apply(current)
-            }
-        },
-    )?;
-    let Some(rewritten) = rewritten else {
-        if style.is_some() {
-            // The run already shows the format, or the atom is not
-            // reproducible byte for byte.
-            let current = parse_body(records.iter().copied(), interaction_limits)?;
-            if current
-                .runs
-                .iter()
-                .filter(|run| run.start < end && run.start + run.length > start)
-                .all(|run| format.holds(&run.format))
-            {
-                return Ok(None);
-            }
-            return Err(Error::Refused(Refusal::UnsupportedDependency));
-        }
-        return Ok(None);
-    };
-    let mut data =
-        Vec::with_capacity(records.iter().map(|record| record.len()).sum::<usize>() + 32);
-    for (index, record) in records.iter().enumerate() {
-        if Some(index) == style {
-            data.extend_from_slice(&rewritten);
-            continue;
-        }
-        data.extend_from_slice(record);
-        if style.is_none() && index == text_index {
-            // [MS-PPT] 2.9.76: the style atom follows the text atom.
-            data.extend_from_slice(&rewritten);
         }
     }
     Ok(Some(data))

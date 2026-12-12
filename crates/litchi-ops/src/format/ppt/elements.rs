@@ -499,7 +499,7 @@ impl Element {
                             )
                         })?;
                     (
-                        super::node::visual::ShapeStyle::read(&slide, id)?,
+                        super::node::visual::ShapeStyle::read(&slide, id, node.file().reader()?)?,
                         super::node::visual::ParagraphStyle::read(
                             &slide,
                             None,
@@ -636,7 +636,17 @@ impl Element {
                     .collect()
             },
             Self::Run { body, piece, .. } => {
-                let format = &body.runs()[piece.format].format;
+                let reader = node.file().reader()?;
+                let effective = if let Some(index) = node.slide_position()
+                    && let Some(slide) = reader.slide_at(index)?
+                {
+                    body.effective_character(reader, &slide, piece.start)
+                } else {
+                    None
+                };
+                let format = effective
+                    .as_ref()
+                    .unwrap_or(&body.runs()[piece.format].format);
                 let (font, east_asian) = fonts(node.file(), format)?;
                 let click = run_click(node)?
                     .filter(|((start, end), _)| *start == piece.start && *end == piece.end);

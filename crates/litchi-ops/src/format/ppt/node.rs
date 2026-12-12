@@ -612,7 +612,7 @@ impl<'a> Props<'a> {
                     slide_id: selected.slide_id(),
                     persist_id: selected.persist_id(),
                     timing: selected.timing(),
-                    background: visual::background(&selected)?,
+                    background: visual::background(&selected, node.file.reader()?)?,
                     transition: effect.as_ref().map(|t| transition(t.transition_type)),
                     speed: effect.map(|t| match t.speed {
                         litchi_ppt::TransitionSpeed::Slow => "slow",
@@ -647,7 +647,7 @@ impl<'a> Props<'a> {
                             | Kind::Connector
                             | Kind::Group
                     ) {
-                        visual::ShapeStyle::read(&slide, shape.id())?
+                        visual::ShapeStyle::read(&slide, shape.id(), node.file.reader()?)?
                     } else {
                         Default::default()
                     },

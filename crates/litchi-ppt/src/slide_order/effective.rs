@@ -1,0 +1,246 @@
+//! Resolve effective values on demand for style queries and edits.
+use crate::{ColorScheme, ColorSchemeAtom, ColorSchemeAtomKind, Presentation, Record, Slide};
+
+#[derive(Default)]
+pub(crate) struct Defaults<'a> {
+    environment: Option<&'a Record>,
+    pub(crate) scheme: Option<ColorScheme>,
+    pub(crate) masters: Vec<&'a Record>,
+}
+
+impl<'a> Defaults<'a> {
+    pub(crate) fn for_slide(presentation: &'a Presentation, slide: &Slide<'_>) -> Self {
+        let mut masters = Vec::new();
+        if let Some(info) = slide.record().extract_slide_info()
+            && info.master_id != 0
+            && let Ok(inventory) = presentation.masters()
+        {
+            let mut id = info.master_id;
+            if let Some(title) = inventory
+                .title()
+                .iter()
+                .find(|m| m.identity().master_id() == id)
+            {
+                masters.push(title.record());
+                id = title.based_on().master_id();
+            }
+            if let Some(main) = inventory
+                .main()
+                .iter()
+                .find(|m| m.identity().master_id() == id)
+            {
+                masters.push(main.record());
+            }
+        }
+        let scheme = std::iter::once(slide.record())
+            .chain(masters.iter().copied())
+            .find_map(|record| {
+                ColorSchemeAtom::collect(record)
+                    .ok()?
+                    .into_iter()
+                    .find(|atom| atom.kind == ColorSchemeAtomKind::SlideScheme)
+                    .map(|atom| atom.scheme)
+            });
+        Self {
+            scheme,
+            masters,
+            environment: presentation
+                .live_document_ref()
+                .ok()
+                .and_then(|d| d.find_child(RecordType::Environment)),
+        }
+    }
+}
+
+use crate::slide_show_settings::{ColorIndex, ColorIndexKind};
+use crate::text_edit::{ParagraphFormat, TextStyle};
+use crate::text_format_exception::{TextCFException, TextPFException};
+use crate::text_run::{ParagraphAlignment, ParagraphTextDirection};
+use crate::{RecordType, TextMasterStyle, TextMasterStyleLevel};
+
+/// More specific styles precede the corresponding title/body defaults.
+pub(crate) struct TextDefaults {
+    sources: Vec<TextMasterStyle>,
+    scheme: Option<ColorScheme>,
+}
+
+impl Defaults<'_> {
+    pub(crate) fn text(&self, kind: u16) -> TextDefaults {
+        let base = match kind {
+            6 => 0,
+            5 | 7 | 8 => 1,
+            n => n,
+        };
+        let mut sources = Vec::new();
+        for record in self.masters.iter().copied().chain(self.environment) {
+            for instance in std::iter::once(kind).chain((base != kind).then_some(base)) {
+                if let Some(atom) = record.children.iter().find(|r| {
+                    r.record_type == RecordType::TxMasterStyleAtom && r.instance == instance
+                }) && let Ok(style) = TextMasterStyle::parse(&atom.data, instance)
+                {
+                    sources.push(style);
+                }
+            }
+        }
+        TextDefaults {
+            sources,
+            scheme: self.scheme,
+        }
+    }
+}
+
+impl TextDefaults {
+    fn lookup<T>(&self, level: u16, get: impl Fn(&TextMasterStyleLevel) -> Option<T>) -> Option<T> {
+        self.sources.iter().find_map(|style| {
+            // Higher indent levels inherit omitted fields from their predecessors.
+            (0..=level.min(4)).rev().find_map(|index| {
+                style
+                    .levels
+                    .iter()
+                    .enumerate()
+                    .find(|(i, l)| l.explicit_level.unwrap_or(*i as u16) == index)
+                    .and_then(|(_, l)| get(l))
+            })
+        })
+    }
+
+    fn rgb(&self, color: ColorIndex) -> Option<[u8; 3]> {
+        match color.kind {
+            ColorIndexKind::Srgb => Some([color.red, color.green, color.blue]),
+            kind => self.scheme?.rgb(kind as u8),
+        }
+    }
+
+    pub(crate) fn character(
+        &self,
+        level: u16,
+        cf: &TextCFException,
+        mut change: TextStyle,
+    ) -> TextStyle {
+        let current = self.character_style(level, cf);
+        omit(&mut change.font, current.font);
+        omit(&mut change.east_asian_font, current.east_asian_font);
+        omit(&mut change.baseline, current.baseline);
+        omit(&mut change.character.bold, current.character.bold);
+        omit(&mut change.character.italic, current.character.italic);
+        omit(&mut change.character.underline, current.character.underline);
+        omit(&mut change.character.color, current.character.color);
+        omit(&mut change.character.size, current.character.size);
+        change
+    }
+
+    pub(crate) fn character_style(&self, level: u16, cf: &TextCFException) -> TextStyle {
+        let master = |key| self.lookup(level, |l| l.character.get_value(key));
+        let flags = cf.font_style().unwrap_or_default();
+        let flag = |mask: u32, value| {
+            Some(if cf.masks() & mask != 0 {
+                value
+            } else {
+                self.lookup(level, |l| {
+                    let c = &l.character;
+                    if c.property_mask & mask == 0 {
+                        return None;
+                    }
+                    Some(c.get_value("char.flags")? as u32 & mask != 0)
+                })
+                .unwrap_or(false)
+            })
+        };
+        let font = |key| {
+            master(key)
+                .and_then(|v| u16::try_from(v).ok())
+                .filter(|&f| f != u16::MAX)
+        };
+        let color = cf
+            .color()
+            .or_else(|| ColorIndex::parse_bytes(&master("font.color")?.to_le_bytes()).ok());
+        TextStyle {
+            character: crate::text_edit::RunFormat {
+                bold: flag(1, flags.bold()),
+                italic: flag(2, flags.italic()),
+                underline: flag(4, flags.underline()),
+                size: cf
+                    .font_size()
+                    .and_then(|s| u16::try_from(s).ok())
+                    .or_else(|| font("font.size")),
+                color: color.and_then(|c| self.rgb(c)),
+            },
+            baseline: Some(
+                cf.position()
+                    .unwrap_or_else(|| master("superscript").unwrap_or(0) as i16),
+            ),
+            font: cf.font_ref().or_else(|| font("font.index")),
+            east_asian_font: cf
+                .old_east_asian_font_ref()
+                .or_else(|| font("asian.font.index")),
+            paragraph: ParagraphFormat::default(),
+        }
+    }
+
+    pub(crate) fn paragraph(
+        &self,
+        level: u16,
+        pf: &TextPFException,
+        mut change: ParagraphFormat,
+    ) -> ParagraphFormat {
+        let master = |key| self.lookup(level, |l| l.paragraph.get_value(key));
+        let inherited = |key| master(key).map(|v| v as u16);
+        let alignment = pf
+            .text_alignment()
+            .or_else(|| {
+                crate::text_format_exception::codec::parse_alignment(inherited("alignment")?).ok()
+            })
+            .unwrap_or(ParagraphAlignment::Left);
+        let direction = pf
+            .text_direction()
+            .or_else(|| {
+                crate::text_format_exception::codec::parse_text_direction(inherited(
+                    "textDirection",
+                )?)
+                .ok()
+            })
+            .unwrap_or(ParagraphTextDirection::LeftToRight);
+        omit(&mut change.alignment, Some(alignment));
+        omit(&mut change.direction, Some(direction));
+        omit(&mut change.level, Some(level));
+        for (key, explicit, default, request) in [
+            ("linespacing", pf.line_spacing(), 100, &mut change.line),
+            ("spacebefore", pf.space_before(), 0, &mut change.before),
+            ("spaceafter", pf.space_after(), 0, &mut change.after),
+        ] {
+            omit(
+                request,
+                Some(explicit.unwrap_or_else(|| master(key).unwrap_or(default) as i16)),
+            );
+        }
+        let enabled = pf
+            .bullet_flags()
+            .filter(|_| pf.masks() & 1 != 0)
+            .map(|b| b.has_bullet())
+            .or_else(|| {
+                self.lookup(level, |l| {
+                    if l.paragraph.property_mask & 1 == 0 {
+                        return None;
+                    }
+                    Some(l.paragraph.get_value("paragraph.flags")? & 1 != 0)
+                })
+            });
+        let bullet = pf
+            .bullet_char()
+            .or_else(|| inherited("bullet.char"))
+            .and_then(|c| char::from_u32(u32::from(c)));
+        if let Some(on) = enabled {
+            omit(
+                &mut change.bullet,
+                if on { bullet.map(Some) } else { Some(None) },
+            );
+        }
+        change
+    }
+}
+
+fn omit<T: PartialEq>(requested: &mut Option<T>, current: Option<T>) {
+    if *requested == current {
+        *requested = None;
+    }
+}

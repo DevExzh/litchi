@@ -736,7 +736,7 @@ fn require_bytes(data: &[u8], offset: usize, needed: usize, field: &str) -> Resu
     Ok(())
 }
 
-fn parse_alignment(value: u16) -> Result<ParagraphAlignment> {
+pub(crate) fn parse_alignment(value: u16) -> Result<ParagraphAlignment> {
     match value {
         0 => Ok(ParagraphAlignment::Left),
         1 => Ok(ParagraphAlignment::Center),
@@ -780,7 +780,7 @@ const fn font_alignment_raw(alignment: ParagraphFontAlignment) -> u16 {
     }
 }
 
-fn parse_text_direction(value: u16) -> Result<ParagraphTextDirection> {
+pub(crate) fn parse_text_direction(value: u16) -> Result<ParagraphTextDirection> {
     match value {
         0 => Ok(ParagraphTextDirection::LeftToRight),
         1 => Ok(ParagraphTextDirection::RightToLeft),

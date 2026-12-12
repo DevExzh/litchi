@@ -28,7 +28,11 @@ pub(in crate::format::ppt) struct ShapeStyle {
 }
 
 impl ShapeStyle {
-    pub(in crate::format::ppt) fn read(slide: &Slide<'_>, id: u32) -> Result<Self> {
+    pub(in crate::format::ppt) fn read(
+        slide: &Slide<'_>,
+        id: u32,
+        reader: &litchi_ppt::Presentation,
+    ) -> Result<Self> {
         let Some(drawing) = slide.officeart_drawing()? else {
             return Ok(Self::default());
         };
@@ -36,22 +40,24 @@ impl ShapeStyle {
         while let Some(shape) = pending.pop() {
             if shape.id() == id {
                 let props = shape.props();
+                let defaults = reader.drawing_defaults(slide, props).unwrap_or_default();
+                let scalar = |id| props.get_int(id).or_else(|| defaults.scalar(id));
                 let crops = [
                     Id::BlipCropFromLeft,
                     Id::BlipCropFromTop,
                     Id::BlipCropFromRight,
                     Id::BlipCropFromBottom,
                 ]
-                .map(|id| props.get_int(id));
+                .map(scalar);
                 return Ok(Self {
-                    direct: super::super::styles::read(props),
-                    rotation: props.get_int(Id::Rotation).unwrap_or(0),
+                    direct: super::super::styles::read(props, &defaults),
+                    rotation: scalar(Id::Rotation).unwrap_or(0),
                     geometry: Some(shape.native_kind().raw()),
                     flip_h: shape.flags().contains(odraw::Flags::FLIP_H),
                     flip_v: shape.flags().contains(odraw::Flags::FLIP_V),
-                    width: props.get_int(Id::LineWidth),
-                    fill: color(slide, shape, Id::FillColor, Id::Filled)?,
-                    line: color(slide, shape, Id::LineColor, Id::AnyLine)?,
+                    width: scalar(Id::LineWidth),
+                    fill: color(&defaults, shape, Id::FillColor, Id::Filled),
+                    line: color(&defaults, shape, Id::LineColor, Id::AnyLine),
                     crop: crops
                         .iter()
                         .any(Option::is_some)
@@ -100,58 +106,40 @@ impl ShapeStyle {
 }
 
 fn color(
-    slide: &Slide<'_>,
+    defaults: &litchi_ppt::slide_order::DrawingDefaults,
     shape: &odraw::Shape<'_>,
     id: Id,
     enabled: Id,
-) -> Result<Option<String>> {
-    if shape.props().get_bool(enabled) == Some(false) {
-        return Ok(Some("none".into()));
+) -> Option<String> {
+    let props = shape.props();
+    let value = |id| props.get_int(id).or_else(|| defaults.scalar(id));
+    let terminal = enabled.raw() | 0x3f;
+    let mask = 1 << (terminal - enabled.raw());
+    let on = props.get_bool(enabled).or_else(|| {
+        defaults
+            .scalar(Id::from(terminal))
+            .filter(|v| v & (mask << 16) != 0)
+            .map(|v| v & mask != 0)
+    });
+    if on == Some(false) {
+        return Some("none".into());
     }
-    if id == Id::FillColor
-        && shape
-            .props()
-            .get_int(Id::FillType)
-            .is_some_and(|kind| kind != 0)
-    {
-        return Ok(None);
-    }
-    let Some(c) = shape.props().get_color(id) else {
-        return Ok(None);
-    };
-    let rgb = if let Some(rgb) = c.rgb() {
-        rgb
-    } else if c.flags() == 8 {
-        let Some(atom) = slide
-            .record()
-            .children
-            .iter()
-            .find(|r| r.record_type_raw == 0x07f0 && r.instance == 1)
-        else {
-            return Ok(None);
-        };
-        let s = litchi_ppt::ColorSchemeAtom::parse(atom)?.scheme;
-        let palette = [
-            s.background,
-            s.text_and_lines,
-            s.shadows,
-            s.title_text,
-            s.fills,
-            s.accent,
-            s.accent_and_hyperlink,
-            s.accent_and_followed_hyperlink,
-        ];
-        let Some(rgb) = palette.get((c.raw() & 255) as usize) else {
-            return Ok(None);
-        };
-        (rgb.red, rgb.green, rgb.blue)
+    let paint = if id == Id::FillColor {
+        Id::FillType
     } else {
-        return Ok(None);
+        Id::LineType
     };
-    Ok(Some(Color::rgb(rgb.0, rgb.1, rgb.2).to_string()))
+    if value(paint).is_some_and(|v| v != 0) {
+        return None;
+    }
+    let [r, g, b] = defaults.rgb(value(id)?)?;
+    Some(Color::rgb(r, g, b).to_string())
 }
 
-pub(super) fn background(slide: &Slide<'_>) -> Result<Option<String>> {
+pub(super) fn background(
+    slide: &Slide<'_>,
+    reader: &litchi_ppt::Presentation,
+) -> Result<Option<String>> {
     let Some(drawing) = slide.officeart_drawing()? else {
         return Ok(None);
     };
@@ -167,7 +155,10 @@ pub(super) fn background(slide: &Slide<'_>) -> Result<Option<String>> {
             let shape = odraw::Shape::from_record(record, root.limits())
                 .map_err(litchi_ppt::Error::from)?;
             if shape.flags().contains(odraw::Flags::BACKGROUND) {
-                return color(slide, &shape, Id::FillColor, Id::Filled);
+                let defaults = reader
+                    .drawing_defaults(slide, shape.props())
+                    .unwrap_or_default();
+                return Ok(color(&defaults, &shape, Id::FillColor, Id::Filled));
             }
         }
     }
@@ -208,15 +199,13 @@ impl ParagraphStyle {
             .take(index)
             .map(|s| s.encode_utf16().count() + 1)
             .sum();
-        let run = body
-            .runs()
-            .iter()
-            .find(|r| r.start <= offset && offset < r.start + r.length);
-        let character = run
-            .map(|r| crate::format::ppt::elements::CharacterStyle::read(&r.format))
+        let effective = body.effective_character(file.reader()?, slide, offset);
+        let character = effective
+            .as_ref()
+            .map(crate::format::ppt::elements::CharacterStyle::read)
             .unwrap_or_default();
-        let (font, east_asian) = if let Some(r) = run {
-            super::super::elements::fonts(file, &r.format)?
+        let (font, east_asian) = if let Some(format) = &effective {
+            super::super::elements::fonts(file, format)?
         } else {
             (None, None)
         };

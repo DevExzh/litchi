@@ -777,17 +777,18 @@ impl Transaction {
                 }
             }
         }
+        let index = self
+            .working
+            .document
+            .slides()
+            .iter()
+            .position(|s| s.persist_id() == persist_id)
+            .ok_or(Error::Refused(Refusal::UncommittedSlideDependency))?;
+        let slide = presentation.slide_at(index)?.ok_or_else(missing_record)?;
+        let defaults = super::effective::Defaults::for_slide(&presentation, &slide);
         let id = if let Some((row, column)) = cell {
             self.table_cell_shape_id(target, row, column)?
         } else {
-            let index = self
-                .working
-                .document
-                .slides()
-                .iter()
-                .position(|s| s.persist_id() == persist_id)
-                .ok_or(Error::Refused(Refusal::UncommittedSlideDependency))?;
-            let slide = presentation.slide_at(index)?.ok_or_else(missing_record)?;
             let shape = slide
                 .shapes()?
                 .get(target.shape().get())
@@ -813,7 +814,13 @@ impl Transaction {
                 persist_id,
                 id,
                 &|records| {
-                    crate::text_edit::runs::style_body(records, range.clone(), style, limits)
+                    crate::text_edit::runs::style_body(
+                        records,
+                        range.clone(),
+                        style,
+                        limits,
+                        &defaults,
+                    )
                 },
             )?;
             Ok(Replacement { slide, document })
@@ -850,7 +857,7 @@ impl Transaction {
                 reason: "a font size is 1 to 4000 points",
             }));
         }
-        let (persist_id, shape_id, runs, _) = self.shape_runs(target)?;
+        let (_, _, runs, _) = self.shape_runs(target)?;
         let runs = runs.ok_or(Error::Refused(Refusal::ElementNotFound { element: "run" }))?;
         let end = start
             .checked_add(length)
@@ -859,29 +866,15 @@ impl Transaction {
                 element: "run",
                 reason: "the range is outside the shape's text",
             }))?;
-        let interaction_limits =
-            crate::text_edit::runs::interaction_limits_for_source(self.source.limits());
-        self.stage_records(Some(target.slide()), true, |view| {
-            let slide = view.slide.ok_or_else(missing_record)?;
-            let document = view.document.ok_or_else(missing_record)?;
-            let (slide, document) = crate::text_edit::runs::rewrite(
-                slide.bytes,
-                document,
-                persist_id,
-                shape_id,
-                &|records| {
-                    crate::text_edit::runs::format_body(
-                        records,
-                        start,
-                        end,
-                        format,
-                        interaction_limits,
-                    )
-                },
-            )?;
-            Ok(Replacement { slide, document })
-        })
-        .map(drop)
+        self.set_text_style(
+            target,
+            None,
+            start..end,
+            &crate::text_edit::TextStyle {
+                character: *format,
+                ..Default::default()
+            },
+        )
     }
 
     /// Set (`Some`) or remove (`None`) the click hyperlink over exactly the
