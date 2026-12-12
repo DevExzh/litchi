@@ -540,3 +540,232 @@ fn outline_hyperlinks_extend_the_existing_office_link_cache() {
         assert_eq!(cached(&file), before);
     }
 }
+
+#[test]
+fn whole_body_and_paragraph_edits_check_each_run_independently() {
+    let shape = "/slide[1]/shape[2]";
+    let para = "/slide[1]/shape[2]/paragraph[2]";
+    let run = "/slide[1]/shape[2]/paragraph[2]/run[2]";
+    let source = set(&open(TEXT), shape, &["bold=true"]);
+    let mixed = set(&source, run, &["bold=false"]);
+    for target in [shape, para] {
+        assert!(!props(&mixed, target).contains_key("bold"));
+        let one = set(&mixed, target, &["bold=true"]);
+        let both = set(&mixed, target, &["bold=true", "align=right"]);
+        let align = set(&mixed, target, &["align=right"]);
+        assert_eq!(props(&one, run)["bold"], "true");
+        assert_eq!(props(&both, run)["bold"], "true");
+        assert_eq!(props(&align, run)["bold"], "false");
+        assert_eq!(
+            set(&source, target, &["align=right"]).to_bytes().unwrap(),
+            set(&source, target, &["bold=true", "align=right"])
+                .to_bytes()
+                .unwrap()
+        );
+        same(&both, target, &["align=right", "bold=true"]);
+    }
+}
+
+#[test]
+fn new_and_replaced_text_clicks_keep_neighbor_destinations() {
+    let first = "/slide[1]/shape[2]/paragraph[1]/run[1]";
+    let second = "/slide[1]/shape[2]/paragraph[2]/run[1]";
+    let third = "/slide[1]/shape[2]/paragraph[4]/run[1]";
+    let f = open(LINKS);
+    let old = props(&f, third)["link"].clone();
+    let next = set(&f, first, &["link=https://example.org/second"]);
+    assert_eq!(props(&next, second)["link"], props(&f, second)["link"]);
+    let next = set(&next, second, &["link=https://example.org/replacement"]);
+    assert_eq!(props(&next, first)["link"], "https://example.org/second");
+    assert_eq!(
+        props(&next, second)["link"],
+        "https://example.org/replacement"
+    );
+    assert_eq!(props(&next, third)["link"], old);
+    same(&next, first, &["link=https://example.org/second"]);
+    let cleared = set(&next, first, &["link=none"]);
+    assert_eq!(props(&cleared, third)["link"], old);
+}
+
+fn shape_field(file: &File, shape: usize, id: litchi_ppt::odraw::prop::Id) -> i32 {
+    let pkg = litchi_ppt::Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+    let p = pkg.presentation().unwrap();
+    let slide = p.slide_at(0).unwrap().unwrap();
+    let sid = slide.shapes().unwrap()[shape].id();
+    slide
+        .officeart_drawing()
+        .unwrap()
+        .unwrap()
+        .shapes()
+        .iter()
+        .find(|s| s.id() == sid)
+        .unwrap()
+        .props()
+        .get_int(id)
+        .unwrap()
+}
+
+#[test]
+fn changed_scheme_colors_stay_bound_when_the_matching_slot_is_unique() {
+    use litchi_ppt::odraw::prop::Id;
+    let f = set(&open(SHAPES), RECT, &["fill=#333399", "line=#BBE0E3"]);
+    assert_eq!(shape_field(&f, 2, Id::FillColor), 0x0800_0005);
+    assert_eq!(shape_field(&f, 2, Id::LineColor), 0x0800_0004);
+    assert_eq!(props(&f, RECT)["line"], "#BBE0E3");
+    let f = set(&f, RUN, &["color=#333399"]);
+    let pkg = litchi_ppt::Package::from_bytes(&f.to_bytes().unwrap()).unwrap();
+    let p = pkg.presentation().unwrap();
+    let slide = p.slide_at(0).unwrap().unwrap();
+    let body = slide
+        .shape_text_runs(slide.shapes().unwrap()[2].id())
+        .unwrap()
+        .unwrap();
+    assert_eq!(body.runs()[0].format.color().unwrap().kind as u8, 5);
+    assert_eq!(props(&f, RUN)["color"], "#333399");
+}
+
+#[test]
+fn picture_endpoints_and_rounded_values_survive_mixed_edits() {
+    use litchi_ppt::{
+        odraw::prop::Id,
+        package::edit::{Position, Target},
+        slide_order::DrawingChange,
+    };
+    let path = "/slide[1]/picture[1]";
+    let f = open(PNG);
+    for (percent, brightness, contrast) in [(100, 32768, i32::MAX), (-100, -32768, 0)] {
+        let edited = set(
+            &f,
+            path,
+            &[
+                &format!("brightness={percent}"),
+                &format!("contrast={percent}"),
+            ],
+        );
+        assert_eq!(shape_field(&edited, 0, Id::PictureBrightness), brightness);
+        assert_eq!(shape_field(&edited, 0, Id::PictureContrast), contrast);
+        assert_eq!(props(&edited, path)["brightness"], percent.to_string());
+    }
+    let pkg = litchi_ppt::Package::from_bytes(&f.to_bytes().unwrap()).unwrap();
+    let mut e = pkg.edit().unwrap();
+    e.set_drawing(
+        Target::new(Position::new(0), Position::new(0)),
+        None,
+        &[
+            DrawingChange::Scalar(Id::PictureBrightness, 0x1fef),
+            DrawingChange::Scalar(Id::PictureContrast, 0x8001),
+        ],
+    )
+    .unwrap();
+    let orig = litchi_ops::open_bytes(e.commit().unwrap().package().to_bytes().unwrap()).unwrap();
+    let edit = set(&orig, path, &["brightness=25", "contrast=-50", "alt=Fresh"]);
+    assert_eq!(shape_field(&edit, 0, Id::PictureBrightness), 0x1fef);
+    assert_eq!(shape_field(&edit, 0, Id::PictureContrast), 0x8001);
+    assert_eq!(
+        edit.to_bytes().unwrap(),
+        set(&orig, path, &["alt=Fresh"]).to_bytes().unwrap()
+    );
+}
+
+#[test]
+fn unchanged_review_history_metadata_and_shape_do_not_need_a_structural_edit() {
+    let f = set(&open("govdocs1/ppt/123307.ppt"), "/", &["author=Reporter"]);
+    same(&f, "/", &["author=Reporter"]);
+    let shape = "/slide[1]/shape[1]";
+    let x = props(&f, shape)["x"].clone();
+    same(&f, shape, &[&format!("x={x}")]);
+    let pkg = litchi_ppt::Package::from_bytes(&f.to_bytes().unwrap()).unwrap();
+    assert!(pkg.edit().unwrap().commit().unwrap().patch().is_noop());
+}
+
+#[test]
+fn ordinary_line_reports_its_updated_bounds() {
+    let shape = "/slide[1]/shape[1]";
+    let change = ["x=38pt", "y=62pt", "width=200pt", "height=40pt"];
+    let f = set(&open(CONNECTORS), shape, &change);
+    let values = props(&f, shape);
+    for a in change {
+        let (k, v) = a.split_once('=').unwrap();
+        assert_eq!(values[k], v);
+    }
+    same(&f, shape, &change);
+}
+
+#[test]
+fn a_run_rejects_embedded_line_feeds_atomically() {
+    for (name, path) in [
+        (SHAPES, RUN),
+        (TEXT, "/slide[1]/shape[2]/paragraph[2]/run[2]"),
+    ] {
+        let f = open(name);
+        let before = f.to_bytes().unwrap();
+        for t in ["Hi\nThere", "Hi\rThere", "Hi\u{b}There"] {
+            let err=f.set(path,litchi_ops::props!{litchi_ops::Key::wire("text")=>t,litchi_ops::Key::wire("baseline")=>"12%"}).unwrap_err();
+            assert_eq!(err.code(), Code::InvalidValue);
+            assert_eq!(f.to_bytes().unwrap(), before);
+        }
+    }
+}
+
+fn read_only(name: &str, path: &str, kind: &str, key: &str, value: &str) {
+    let file = open(name);
+    let before = file.to_bytes().unwrap();
+    let error = file
+        .set(path, litchi_ops::props! {litchi_ops::Key::wire(key)=>value})
+        .unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedProperty);
+    let schema = litchi_ops::schema(FileFormat::Ppt);
+    let property = schema
+        .element_named(kind)
+        .unwrap()
+        .properties()
+        .find(|p| p.name() == key)
+        .unwrap();
+    assert!(!property.set());
+    assert_eq!(file.to_bytes().unwrap(), before);
+}
+
+#[test]
+fn group_links_and_tooltips_are_read_only() {
+    for (key, value) in [("link", "https://example.org/abc"), ("tooltip", "Help")] {
+        read_only(VISUAL, "/slide[5]/group[1]", "group", key, value);
+    }
+}
+#[test]
+fn table_cell_direction_is_read_only() {
+    for value in ["vertical90", "vertical270"] {
+        read_only(
+            TEXT,
+            "/slide[3]/table[1]/tr[2]/tc[1]",
+            "tc",
+            "textDirection",
+            value,
+        );
+    }
+}
+
+#[test]
+fn changing_slide_show_settings_retains_ignored_producer_bits() {
+    let flags = |f: &File| {
+        let pkg = litchi_ppt::Package::from_bytes(&f.to_bytes().unwrap()).unwrap();
+        let p = pkg.presentation().unwrap();
+        let rec = p
+            .live_document_ref()
+            .unwrap()
+            .find_child(litchi_ppt::RecordType::SlideShowDocInfoAtom)
+            .unwrap();
+        u16::from_le_bytes([rec.data[76], rec.data[77]])
+    };
+    let f = open("poi/test-data/slideshow/testPPT_oleWorkbook.ppt");
+    assert_eq!(flags(&f), 0x401);
+    for (command, bit) in [
+        ("show.loop=true", 128),
+        ("show.useTimings=false", 1),
+        ("show.animation=false", 2),
+        ("show.narration=false", 64),
+    ] {
+        let changed = set(&f, "/", &[command]);
+        assert_eq!(flags(&changed), 0x401 ^ bit);
+        same(&changed, "/", &[command]);
+    }
+}
