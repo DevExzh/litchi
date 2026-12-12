@@ -1128,3 +1128,39 @@ fn explicit_empty_number_format_suppresses_the_display_but_keeps_the_value() {
         Some(";;;")
     );
 }
+
+#[test]
+fn covered_cell_format_references_are_independent_of_their_other_uses() {
+    let styles = r##"<style:style style:name="C" style:family="table-cell"><style:table-cell-properties fo:background-color="#11ff22" fo:border-right="1pt solid #ff0000"/></style:style>"##;
+    let input = sample(
+        Kind::Spreadsheet,
+        styles,
+        r#"<table:table table:name="S"><table:table-row><table:table-cell table:number-columns-spanned="2"/><table:covered-table-cell table:style-name="C"/><table:table-cell table:style-name="C" office:value-type="float" office:value="5"/></table:table-row></table:table>"#,
+    );
+    let options = Options::new();
+    let mut rec = Recorder::new(&options);
+    read(&input, &mut rec).unwrap();
+    assert!(
+        rec.finish(())
+            .report
+            .findings_in(Category::CellStyles)
+            .any(|f| f.location
+                == Location::Cell {
+                    sheet: 0,
+                    row: 0,
+                    column: 1
+                })
+    );
+}
+
+#[test]
+fn a_covered_unlocked_cell_on_a_protected_sheet_requires_a_finding() {
+    let input = sample(
+        Kind::Spreadsheet,
+        r#"<style:style style:name="Open" style:family="table-cell"><style:table-cell-properties style:cell-protect="none"/></style:style>"#,
+        r#"<table:table table:name="S" table:protected="true"><table:table-row><table:table-cell table:number-columns-spanned="2"/><table:covered-table-cell table:style-name="Open"/><table:table-cell table:style-name="Open" office:value-type="float" office:value="1"/></table:table-row></table:table>"#,
+    );
+    assert!(
+        matches!(convert(&input,FileFormat::Xlsx,&Options::new().on_loss(crate::OnLoss::Fail)),Err(Error::LossRefused{finding}) if finding.category==Category::Protection)
+    );
+}

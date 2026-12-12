@@ -864,35 +864,53 @@ impl Grid<'_, '_, '_> {
             let end = col
                 .saturating_add(columns)
                 .min(litchi_sheet::formula::MAX_COLUMN + 1);
-            let style = cell.attribute((TABLENS, "style-name"));
-            if cell.has_tag_name((TABLENS, "covered-table-cell"))
-                && (cell.children().any(|c| c.is_element())
-                    || cell.attribute((OFFICENS, "value-type")).is_some()
-                    || cell.attribute((TABLENS, "formula")).is_some())
-            {
-                // The target keeps only the first cell of a merged area.
-                self.rec.dropped(
-                    Category::Cells,
-                    Location::Cell {
-                        sheet: self.index,
-                        row,
-                        column: col,
-                    },
-                    Reason::NotRepresentable,
-                )?;
+            if cell.has_tag_name((TABLENS, "covered-table-cell")) {
+                let loc = Location::Cell {
+                    sheet: self.index,
+                    row,
+                    column: col,
+                };
+                // A covered position can override the fill, border and lock
+                // even when another cell uses the same style definition.
+                if let Some(style) = cell.raw.attribute((TABLENS, "style-name")) {
+                    let category = if sheet.protection.protected
+                        && self
+                            .formats
+                            .styles
+                            .property(
+                                "table-cell",
+                                style,
+                                "table-cell-properties",
+                                STYLENS,
+                                "cell-protect",
+                            )
+                            .is_some()
+                    {
+                        Category::Protection
+                    } else {
+                        Category::CellStyles
+                    };
+                    self.rec.dropped(category, loc, Reason::NotYetSupported)?;
+                }
+                if cell.children().any(|c| c.is_element())
+                    || cell.raw.attribute((OFFICENS, "value-type")).is_some()
+                    || cell.raw.attribute((TABLENS, "formula")).is_some()
+                {
+                    self.rec
+                        .dropped(Category::Cells, loc, Reason::NotRepresentable)?;
+                }
+                col = col.saturating_add(columns);
+                continue;
             }
-            if cell.has_tag_name((TABLENS, "table-cell"))
-                && (style.is_some()
-                    || cell.children().any(|n| n.is_element())
-                    || cell.attributes().any(|a| {
-                        matches!(
-                            a.name(),
-                            "value-type"
-                                | "formula"
-                                | "number-columns-spanned"
-                                | "number-rows-spanned"
-                        )
-                    }))
+            let style = cell.attribute((TABLENS, "style-name"));
+            if style.is_some()
+                || cell.children().any(|n| n.is_element())
+                || cell.attributes().any(|a| {
+                    matches!(
+                        a.name(),
+                        "value-type" | "formula" | "number-columns-spanned" | "number-rows-spanned"
+                    )
+                })
             {
                 let loc = Location::Cell {
                     sheet: self.index,
