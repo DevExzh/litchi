@@ -287,6 +287,8 @@ impl Tracker {
                 true
             },
             D::Text if f.cell && matches!(name, "ql" | "qr" | "qc" | "qj") => true,
+            // Revision text cannot encode these positioned story boundaries.
+            D::Text if f.deleted && matches!(name, "page" | "column" | "par") => false,
             D::Text if matches!(name, "tab" | "par") => true,
             D::Text if name == "line" => f.story == Story::Body && !f.deleted,
             D::Text if name == "page" => {

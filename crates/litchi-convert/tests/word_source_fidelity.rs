@@ -434,3 +434,15 @@ fn hidden_field_occurrences_cannot_expose_text_in_strict_output() {
         }
     }
 }
+
+#[test]
+fn deleted_breaks_require_a_revision_finding() {
+    for kind in ["page", "column", "par"] {
+        let rtf = format!(
+            r"{{\rtf1\ansi {{\*\revtbl {{Unknown;}}{{Lee;}}}}A{{\deleted\revauthdel1 B\{kind} C}}Z}}"
+        );
+        for target in [F::Docx, F::Doc] {
+            loss(rtf.as_bytes(), target, Category::TrackedChanges);
+        }
+    }
+}
