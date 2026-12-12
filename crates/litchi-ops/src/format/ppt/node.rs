@@ -8,6 +8,7 @@
 
 #[path = "visual.rs"]
 mod visual;
+pub(super) use visual::transition;
 
 use crate::vocab::ElementKind;
 use std::borrow::Cow;
@@ -241,6 +242,12 @@ impl<'f> Node<'f> {
     /// returning `None` until the native transaction grows a group-aware
     /// target identity.
     pub(crate) fn native_shape_target(&self) -> Option<litchi_ppt::text_edit::Target> {
+        if let Some(Element::Chart { slide, chart }) = self.element_item() {
+            return Some(litchi_ppt::text_edit::Target::new(
+                Position::new(*slide),
+                Position::new(chart.frame_index?),
+            ));
+        }
         let shape = self.shape_item()?;
         let [position] = shape.path.as_ref() else {
             return None;
@@ -258,6 +265,9 @@ impl<'f> Node<'f> {
     /// the slide, the enclosing group's child coordinates for a group
     /// member. [`Self::placed_bound`] reports them on the slide.
     pub(crate) fn anchor_bounds(&self) -> Option<(i32, i32, i32, i32)> {
+        if let Some(Element::Chart { chart, .. }) = self.element_item() {
+            return chart.bounds;
+        }
         match self.shape()? {
             ShapeEnum::TextBox(shape) => {
                 let properties = shape.properties();
@@ -301,7 +311,7 @@ impl<'f> Node<'f> {
             ShapeEnum::Group(shape) => {
                 Some((shape.left(), shape.top(), shape.width(), shape.height()))
             },
-            ShapeEnum::Line(_) => None,
+            ShapeEnum::Line(line) => line_bounds(line),
         }
     }
 
@@ -559,7 +569,7 @@ enum PropKind<'a> {
         number: usize,
         slide_id: u32,
         persist_id: u32,
-        hidden: Option<bool>,
+        timing: Option<litchi_ppt::ParsedSlideTiming>,
         background: Option<String>,
         transition: Option<&'static str>,
     },
@@ -570,6 +580,7 @@ enum PropKind<'a> {
         space: GroupSpace,
         style: visual::ShapeStyle,
         list: Option<String>,
+        character: super::elements::CharacterStyle,
     },
     /// An element's values, in its table's order.
     Element(Values<'a>),
@@ -595,12 +606,12 @@ impl<'a> Props<'a> {
                     number: selected.slide_number(),
                     slide_id: selected.slide_id(),
                     persist_id: selected.persist_id(),
-                    hidden: selected.timing().map(|timing| timing.hidden),
+                    timing: selected.timing(),
                     background: visual::background(&selected)?,
                     transition: selected
                         .transition()?
                         .filter(|t| t.has_effect())
-                        .map(|t| visual::transition(t.transition_type)),
+                        .map(|t| transition(t.transition_type)),
                 }
             },
             Item::Shape(item) => {
@@ -611,6 +622,11 @@ impl<'a> Props<'a> {
                     .slide_at(item.slide)?
                     .ok_or_else(|| missing_slide(item.slide))?;
                 let kind = node.property_kind();
+                let paragraph = if matches!(kind, Kind::Shape | Kind::Placeholder) {
+                    visual::ParagraphStyle::read(&slide, shape, 0)?
+                } else {
+                    Default::default()
+                };
                 PropKind::Shape {
                     kind,
                     shape,
@@ -620,11 +636,8 @@ impl<'a> Props<'a> {
                     } else {
                         Default::default()
                     },
-                    list: if matches!(kind, Kind::Shape | Kind::Placeholder) {
-                        visual::ParagraphStyle::read(&slide, shape, 0)?.list
-                    } else {
-                        None
-                    },
+                    list: paragraph.list,
+                    character: paragraph.character,
                 }
             },
             Item::Notes(_) => PropKind::Text(node.text_member()?.ok_or_else(vanished)?),
@@ -665,7 +678,7 @@ impl<'a> Props<'a> {
                 number,
                 slide_id,
                 persist_id,
-                hidden,
+                timing,
                 background,
                 transition,
             } => match Kind::Slide.spec().props.get(index)?.name {
@@ -676,7 +689,14 @@ impl<'a> Props<'a> {
                 "slideNumber" => Some(Value::Int(i64::try_from(*number).unwrap_or(i64::MAX))),
                 "slideId" => Some(Value::Int(i64::from(*slide_id))),
                 "persistId" => Some(Value::Int(i64::from(*persist_id))),
-                "hidden" => hidden.as_ref().map(|value| Value::Bool(*value)),
+                "hidden" => timing.as_ref().map(|value| Value::Bool(value.hidden)),
+                "advanceClick" => timing
+                    .as_ref()
+                    .map(|value| Value::Bool(value.advance_on_click)),
+                "advanceTime" => timing
+                    .as_ref()
+                    .filter(|value| value.auto_advance)
+                    .map(|value| Value::Int(i64::from(value.advance_time_ms))),
                 _ => None,
             },
             PropKind::Shape {
@@ -685,10 +705,13 @@ impl<'a> Props<'a> {
                 space,
                 style,
                 list,
+                character,
             } => {
                 let key = kind.spec().props.get(index)?.name;
                 if key == "list" {
-                    list.clone().map(|value| Value::Text(Cow::Owned(value)))
+                    list.clone().map(|s| Value::Text(Cow::Owned(s)))
+                } else if super::spec::is_character_key(key) {
+                    character.value(key)
                 } else {
                     style
                         .value(key)
@@ -965,12 +988,20 @@ fn group_value<'a>(
     }
 }
 
+fn line_bounds(line: &litchi_ppt::shapes::shape_enum::LineShape) -> Option<(i32, i32, i32, i32)> {
+    let (x1, y1, x2, y2) = line.endpoints();
+    Some((x1, y1, x2.checked_sub(x1)?, y2.checked_sub(y1)?))
+}
+
 fn connector_value<'a>(
     shape: &'a ShapeEnum<'static>,
     space: GroupSpace,
     key: &str,
 ) -> Option<Value<'a>> {
     let line = shape.as_line()?;
+    if let Some(axis) = axis(key) {
+        return Some(placed(space, line_bounds(line)?, axis));
+    }
     match key {
         "id" => Some(Value::Int(i64::from(line.id()))),
         "shapeType" => Some(Value::Text(Cow::Owned(line.shape_type().to_string()))),

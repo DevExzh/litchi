@@ -718,3 +718,158 @@ fn ole_and_media_frames_read_their_object_kinds() {
             .is_err()
     );
 }
+
+#[test]
+fn native_frames_keep_content_when_their_anchor_changes() {
+    use litchi_ops::props::wire_entries;
+    for (bytes, path) in [
+        (table_deck(), "/slide[1]/table[1]"),
+        (chart_deck(), "/slide[1]/chart[1]"),
+    ] {
+        each_owner(&bytes, |file| {
+            let before = file.to_bytes().unwrap();
+            let edited = file
+                .set(
+                    path,
+                    wire_entries(&["x=2in", "y=1in", "width=3in", "height=2in"][..]),
+                )
+                .unwrap();
+            for owner in [&edited, &reopen(&edited)] {
+                for (key, expected) in [
+                    ("x", "5.08cm"),
+                    ("y", "2.54cm"),
+                    ("width", "7.62cm"),
+                    ("height", "5.08cm"),
+                ] {
+                    assert_eq!(
+                        prop(owner, path, key).as_deref(),
+                        Some(expected),
+                        "{path} {key}"
+                    );
+                }
+            }
+            assert!(file.set(path, wire_entries(&["width=-1in"][..])).is_err());
+            assert_eq!(file.to_bytes().unwrap(), before);
+        });
+    }
+}
+
+#[test]
+fn slide_advance_and_transition_share_the_native_timing_record() {
+    use litchi_ops::props::wire_entries;
+    let mut writer = litchi_ppt::writer::Builder::new();
+    let slide = writer.add_slide().unwrap();
+    writer
+        .set_slide_timing(slide, litchi_ppt::writer::SlideTiming::default())
+        .unwrap();
+    let mut output = std::io::Cursor::new(Vec::new());
+    litchi_ppt::raw::encode(&mut writer, &mut output).unwrap();
+    each_owner(&output.into_inner(), |file| {
+        let f = file
+            .set(
+                "/slide[1]",
+                wire_entries(&["advanceTime=3250", "advanceClick=false", "transition=wipe"][..]),
+            )
+            .unwrap();
+        let f = reopen(&f);
+        for (key, want) in [
+            ("advanceTime", "3250"),
+            ("advanceClick", "false"),
+            ("transition", "wipe"),
+        ] {
+            assert_eq!(prop(&f, "/slide[1]", key).as_deref(), Some(want));
+        }
+        assert_eq!(
+            f.set(
+                "/slide[1]",
+                wire_entries(&["advanceClick=true", "advanceTime=86400001"][..])
+            )
+            .unwrap_err()
+            .code(),
+            Code::InvalidValue
+        );
+        assert_eq!(
+            prop(&f, "/slide[1]", "advanceClick").as_deref(),
+            Some("false")
+        );
+    });
+}
+
+#[test]
+fn a_level_connector_can_be_moved_without_changing_its_height() {
+    use litchi_ops::props::wire_entries;
+    let mut writer = litchi_ppt::writer::Builder::new();
+    let slide = writer.add_slide().unwrap();
+    writer.add_connector(slide, 10, 20, 110, 20).unwrap();
+    let mut out = std::io::Cursor::new(Vec::new());
+    litchi_ppt::raw::encode(&mut writer, &mut out).unwrap();
+    each_owner(&out.into_inner(), |file| {
+        let path = "/slide[1]/connector[1]";
+        let f = reopen(
+            &file
+                .set(path, wire_entries(&["x=1in", "y=2in"][..]))
+                .unwrap(),
+        );
+        for (key, want) in [("x", "2.54cm"), ("y", "5.08cm"), ("height", "0cm")] {
+            assert_eq!(prop(&f, path, key).as_deref(), Some(want));
+        }
+    });
+}
+
+#[test]
+fn binary_body_formatting_covers_the_selected_text_and_keeps_the_owner() {
+    use litchi_ops::props::wire_entries;
+    let mut writer = litchi_ppt::writer::Builder::new();
+    let slide = writer.add_slide().unwrap();
+    writer
+        .add_textbox(slide, 10, 10, 240, 40, "First\rSecond")
+        .unwrap();
+    let mut out = std::io::Cursor::new(Vec::new());
+    litchi_ppt::raw::encode(&mut writer, &mut out).unwrap();
+    each_owner(&out.into_inner(), |file| {
+        let shape = "/slide[1]/shape[1]";
+        let first = "/slide[1]/shape[1]/paragraph[1]";
+        let second = "/slide[1]/shape[1]/paragraph[2]";
+        let f = file
+            .edit(|tx| {
+                tx.set(
+                    shape,
+                    wire_entries(&["bold=true", "size=21pt", "color=336699", "x=1in"][..]),
+                )?;
+                tx.set(
+                    second,
+                    wire_entries(&["italic=true", "underline=single", "color=AA4400"][..]),
+                )?;
+                Ok(())
+            })
+            .unwrap()
+            .into_file();
+        let f = reopen(&f);
+        for (path, key, value) in [
+            (shape, "bold", "true"),
+            (first, "color", "#336699"),
+            (second, "italic", "true"),
+            (second, "underline", "single"),
+            (second, "color", "#AA4400"),
+            (first, "size", "21pt"),
+            (shape, "x", "2.54cm"),
+        ] {
+            assert_eq!(prop(&f, path, key).as_deref(), Some(value), "{path}.{key}");
+        }
+        assert_eq!(prop(&file, shape, "bold"), None);
+        assert_eq!(
+            f.set(second, wire_entries(&["bold=false", "size=13.5pt"][..]))
+                .unwrap_err()
+                .code(),
+            Code::InvalidValue
+        );
+        let before = f.to_bytes().unwrap();
+        assert_eq!(
+            f.set(shape, wire_entries(&["text=Replaced", "bold=true"][..]))
+                .unwrap_err()
+                .code(),
+            Code::InvalidValue
+        );
+        assert_eq!(f.to_bytes().unwrap(), before);
+    });
+}

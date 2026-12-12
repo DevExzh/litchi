@@ -181,7 +181,24 @@
         "transition": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
+          "get": true
+        },
+        "advanceTime": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 86399000
+          },
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "advanceClick": {
+          "type": "bool",
+          "add": false,
+          "set": true,
           "get": true
         }
       },
@@ -342,6 +359,45 @@
           "set": false,
           "get": true
         },
+        "size": {
+          "type": "font-size",
+          "unit": "pt",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "bold": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "italic": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "underline": {
+          "type": "enum",
+          "values": [
+            "single",
+            "none"
+          ],
+          "valueAliases": {
+            "sng": "single"
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "color": {
+          "type": "color",
+          "colorContext": "drawing",
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "text": {
           "type": "string",
           "clearable": true,
@@ -474,6 +530,45 @@
           "set": false,
           "get": true
         },
+        "size": {
+          "type": "font-size",
+          "unit": "pt",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "bold": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "italic": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "underline": {
+          "type": "enum",
+          "values": [
+            "single",
+            "none"
+          ],
+          "valueAliases": {
+            "sng": "single"
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "color": {
+          "type": "color",
+          "colorContext": "drawing",
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "text": {
           "type": "string",
           "clearable": true,
@@ -539,28 +634,36 @@
           "type": "length",
           "unit": "emu",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "y": {
           "type": "length",
           "unit": "emu",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "width": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 9223372036854775807
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "height": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 9223372036854775807
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "rotation": {
@@ -644,7 +747,7 @@
       ],
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -693,28 +796,36 @@
           "type": "length",
           "unit": "emu",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "y": {
           "type": "length",
           "unit": "emu",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "width": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 9223372036854775807
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "height": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 9223372036854775807
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         }
       },
@@ -827,7 +938,7 @@
       ],
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -862,28 +973,36 @@
           "type": "length",
           "unit": "emu",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "y": {
           "type": "length",
           "unit": "emu",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "width": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 9223372036854775807
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "height": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 9223372036854775807
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "chartType": {
@@ -918,7 +1037,7 @@
       ],
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -995,28 +1114,36 @@
           "type": "length",
           "unit": "emu",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "y": {
           "type": "length",
           "unit": "emu",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "width": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 9223372036854775807
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "height": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 9223372036854775807
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         }
       },
@@ -1042,7 +1169,7 @@
       ],
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -1069,6 +1196,42 @@
           "type": "string",
           "add": false,
           "set": false,
+          "get": true
+        },
+        "x": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "y": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "width": {
+          "type": "length",
+          "unit": "emu",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 9223372036854775807
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "height": {
+          "type": "length",
+          "unit": "emu",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 9223372036854775807
+          },
+          "add": false,
+          "set": true,
           "get": true
         },
         "length": {
@@ -1130,7 +1293,7 @@
       ],
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -1163,28 +1326,36 @@
           "type": "length",
           "unit": "emu",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "y": {
           "type": "length",
           "unit": "emu",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "width": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 9223372036854775807
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "height": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 9223372036854775807
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         }
       },
@@ -1275,6 +1446,45 @@
           "type": "int",
           "add": false,
           "set": false,
+          "get": true
+        },
+        "size": {
+          "type": "font-size",
+          "unit": "pt",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "bold": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "italic": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "underline": {
+          "type": "enum",
+          "values": [
+            "single",
+            "none"
+          ],
+          "valueAliases": {
+            "sng": "single"
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "color": {
+          "type": "color",
+          "colorContext": "drawing",
+          "add": false,
+          "set": true,
           "get": true
         },
         "text": {
@@ -1525,7 +1735,7 @@
       ],
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -1546,28 +1756,36 @@
           "type": "length",
           "unit": "emu",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "y": {
           "type": "length",
           "unit": "emu",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "width": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 9223372036854775807
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "height": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 9223372036854775807
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         }
       },
@@ -1590,7 +1808,7 @@
       ],
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -1611,28 +1829,36 @@
           "type": "length",
           "unit": "emu",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "y": {
           "type": "length",
           "unit": "emu",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "width": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 9223372036854775807
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "height": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 9223372036854775807
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         }
       },
@@ -1655,7 +1881,7 @@
       ],
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -1676,28 +1902,36 @@
           "type": "length",
           "unit": "emu",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "y": {
           "type": "length",
           "unit": "emu",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "width": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 9223372036854775807
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "height": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 9223372036854775807
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         }
       },
@@ -2470,7 +2704,7 @@
       "context": "object-storage",
       "code": "unsupported_capability",
       "followUp": "PPT OLE object writes",
-      "reason": "embedding an OLE object needs a new ExOleObjStg storage, an ExOleEmbedContainer and a picture frame with its preview; OLE frames are read (progId, linked, frame) only"
+      "reason": "embedding an OLE object needs a new ExOleObjStg storage, an ExOleEmbedContainer and a picture frame with its preview; existing OLE frame bounds can be edited separately"
     },
     {
       "subject": "operation",
@@ -2479,7 +2713,7 @@
       "context": "object-storage",
       "code": "unsupported_capability",
       "followUp": "PPT OLE object writes",
-      "reason": "OLE frame geometry and object replacement are not written; the frame is read only"
+      "reason": "the native writer can move the OLE picture frame but cannot replace its embedded object"
     },
     {
       "subject": "operation",
@@ -2488,7 +2722,7 @@
       "context": "media-objects",
       "code": "unsupported_capability",
       "followUp": "PPT media writes",
-      "reason": "a movie or sound needs an external-media object, its sound collection entry and a media picture frame; media frames are read only"
+      "reason": "a movie or sound needs an external-media object, its sound collection entry and a media picture frame; the native writer can move existing media frames"
     },
     {
       "subject": "operation",
@@ -2497,7 +2731,7 @@
       "context": "media-objects",
       "code": "unsupported_capability",
       "followUp": "PPT media writes",
-      "reason": "media frame geometry and playback are not written through the media element; the frame is read only"
+      "reason": "the media element edits frame bounds; playback settings require the external media record"
     },
     {
       "subject": "operation",
@@ -2515,7 +2749,7 @@
       "context": "graph-object",
       "code": "unsupported_capability",
       "followUp": "PPT chart series and axes",
-      "reason": "the embedded Graph object's chart stream is read through MS-OGRAPH; chart, series and axis writes are not integrated"
+      "reason": "the embedded Graph object's chart stream is read through MS-OGRAPH; the native anchor edit changes the frame bounds; editing the embedded chart stream is unsupported"
     },
     {
       "subject": "operation",
@@ -2613,8 +2847,8 @@
       "element": "slide",
       "context": "native-visibility-record",
       "code": "unsupported_capability",
-      "followUp": "PPT visibility atom insertion",
-      "reason": "slide visibility writes require one native-admitted SSSlideInfoAtom; insertion of missing timing records is not integrated"
+      "followUp": "PPT timing record insertion",
+      "reason": "Slide visibility, automatic advance and transition effects require one editable SlideShowSlideInfoAtom."
     },
     {
       "subject": "operation",
@@ -2622,8 +2856,8 @@
       "element": "shape",
       "context": "native-shape-preservation",
       "code": "unsupported_capability",
-      "followUp": "PPT nested-shape and rich-text edits",
-      "reason": "top-level shape, outline placeholder, paragraph and notes text and shape anchors require native closure admission: formatting and language runs follow the minimal edit of the text, and a changed text length refuses where it would cut a field metacharacter, bookmark or interaction range; nested groups and rich-text formatting remain unsupported"
+      "followUp": "PPT nested shape and dependent text edits",
+      "reason": "Text and character formatting require an editable top-level text body. A text replacement that would cut a field, bookmark or interaction range is refused. Frame bounds require an editable client anchor."
     },
     {
       "subject": "operation",

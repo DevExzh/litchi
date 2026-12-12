@@ -156,6 +156,7 @@ pub(super) fn background(slide: &Slide<'_>) -> Result<Option<String>> {
 
 #[derive(Default)]
 pub(super) struct ParagraphStyle {
+    pub(super) character: crate::format::ppt::elements::CharacterStyle,
     pub(super) list: Option<String>,
     align: Option<&'static str>,
     indent: Option<i32>,
@@ -181,8 +182,17 @@ impl ParagraphStyle {
             .take(index)
             .map(|s| s.encode_utf16().count() + 1)
             .sum();
+        let character = body
+            .runs()
+            .iter()
+            .find(|r| r.start <= offset && offset < r.start + r.length)
+            .map(|r| crate::format::ppt::elements::CharacterStyle::read(&r.format))
+            .unwrap_or_default();
         let Some((level, pf)) = body.paragraph_style_at(offset) else {
-            return Ok(Self::default());
+            return Ok(Self {
+                character,
+                ..Self::default()
+            });
         };
         use litchi_ppt::text_run::ParagraphAlignment as A;
         let align = pf.text_alignment().map(|a| match a {
@@ -241,6 +251,7 @@ impl ParagraphStyle {
             enabled.map(|_| "bullet".into())
         };
         Ok(Self {
+            character,
             list,
             align,
             indent: pf
@@ -259,12 +270,14 @@ impl ParagraphStyle {
             "indent" => self.indent.map(super::length),
             "marginLeft" => self.margin.map(|v| super::length(i32::from(v))),
             "level" => self.level.map(|v| Value::Int(i64::from(v))),
-            _ => None,
+            _ => self.character.value(key),
         }
     }
 }
 
-pub(super) fn transition(kind: litchi_ppt::transition::TransitionType) -> &'static str {
+pub(in crate::format::ppt) fn transition(
+    kind: litchi_ppt::transition::TransitionType,
+) -> &'static str {
     use litchi_ppt::transition::TransitionType as T;
     match kind {
         T::None => "none",

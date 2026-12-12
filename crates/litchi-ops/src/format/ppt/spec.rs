@@ -226,6 +226,8 @@ const SLIDE_PROPS: &[PropSpec] = &[
     PropSpec::new("hidden", ValueType::Bool),
     PropSpec::new("background", ValueType::Text),
     PropSpec::new("transition", ValueType::Text),
+    PropSpec::new("advanceTime", ValueType::Int),
+    PropSpec::new("advanceClick", ValueType::Bool),
 ];
 
 const SHAPE_PROPS: &[PropSpec] = &[
@@ -247,6 +249,11 @@ const SHAPE_PROPS: &[PropSpec] = &[
     length("lineWidth", LengthSpec::EXTENT),
     PropSpec::new("geometry", ValueType::Text),
     PropSpec::new("list", ValueType::Text),
+    RUN_PROPS[1],
+    RUN_PROPS[2],
+    RUN_PROPS[3],
+    RUN_PROPS[4],
+    RUN_PROPS[5],
 ];
 
 const PLACEHOLDER_PROPS: &[PropSpec] = &[
@@ -265,6 +272,11 @@ const PLACEHOLDER_PROPS: &[PropSpec] = &[
     PropSpec::new("flipV", ValueType::Bool),
     PropSpec::new("hidden", ValueType::Bool),
     PropSpec::new("list", ValueType::Text),
+    RUN_PROPS[1],
+    RUN_PROPS[2],
+    RUN_PROPS[3],
+    RUN_PROPS[4],
+    RUN_PROPS[5],
 ];
 
 const PICTURE_PROPS: &[PropSpec] = &[
@@ -318,6 +330,10 @@ const CONNECTOR_PROPS: &[PropSpec] = &[
     PropSpec::new("alt", ValueType::Text),
     raw("sourceIndex", ValueType::Int),
     PropSpec::new("shapeType", ValueType::Text),
+    length("x", LengthSpec::POSITION),
+    length("y", LengthSpec::POSITION),
+    length("width", LengthSpec::EXTENT),
+    length("height", LengthSpec::EXTENT),
     PropSpec::new("length", ValueType::Number),
 ];
 
@@ -491,6 +507,11 @@ const PARAGRAPH_PROPS: &[PropSpec] = &[
     length("indent", LengthSpec::POSITION),
     length("marginLeft", LengthSpec::POSITION),
     PropSpec::new("level", ValueType::Int),
+    RUN_PROPS[1],
+    RUN_PROPS[2],
+    RUN_PROPS[3],
+    RUN_PROPS[4],
+    RUN_PROPS[5],
 ];
 
 const fn element(
@@ -1059,6 +1080,9 @@ pub(super) enum ShapeSetter {
 #[derive(Clone, Copy)]
 pub(super) enum SlideSetter {
     Hidden,
+    AdvanceTime,
+    AdvanceClick,
+    Transition,
 }
 
 const fn shape_write_entries<const N: usize>(
@@ -1087,8 +1111,6 @@ const fn shape_write_entries<const N: usize>(
             }
         } else if same_name(readable[index].name, "flipV") {
             Some(ShapeSetter::FlipV)
-        } else if matches!(kind, Kind::Picture) {
-            None
         } else if same_name(readable[index].name, "x") {
             Some(ShapeSetter::X)
         } else if same_name(readable[index].name, "y") {
@@ -1111,10 +1133,45 @@ const fn shape_write_entries<const N: usize>(
         }
         index += 1;
     }
-    if !matches!(kind, Kind::Picture) {
+    if N > readable.len() {
         entries[N - 1] = text;
     }
     entries
+}
+
+/// Frame edits use the same native ClientAnchor transaction as ordinary shapes.
+macro_rules! frame_tables {
+    ($($table:ident: $props:ident => $kind:ident),+ $(,)?) => {$(
+        pub(super) const $table: crate::registry::Table<ShapeSetter, { $props.len() }, 0> =
+            crate::registry::Table::new(shape_write_entries($props, Kind::$kind), []);
+    )+};
+}
+frame_tables! {
+    TABLE_FRAME: TABLE_PROPS => Table, GROUP_FRAME: GROUP_PROPS => Group,
+    CONNECTOR_FRAME: CONNECTOR_PROPS => Connector, CHART_FRAME: CHART_PROPS => Chart,
+    OLE_FRAME: OLE_PROPS => Ole, MEDIA_FRAME: MEDIA_PROPS => Media,
+}
+
+pub(super) fn is_character_key(key: &str) -> bool {
+    RUN_PROPS[1..]
+        .iter()
+        .any(|spec| spec.name.eq_ignore_ascii_case(key))
+}
+
+const fn body_capabilities<const N: usize>(mut properties: [PropSpec; N]) -> [PropSpec; N] {
+    let run = RUN_WRITE_TABLE.readable();
+    let mut i = 0;
+    while i < N {
+        let mut j = 1;
+        while j < RUN_PROPS.len() {
+            if same_name(properties[i].name, run[j].name) {
+                properties[i] = run[j];
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    properties
 }
 
 const fn same_name(left: &str, right: &str) -> bool {
@@ -1141,7 +1198,8 @@ pub(super) const SHAPE_WRITE_TABLE: crate::registry::Table<ShapeSetter, SHAPE_WR
         shape_write_entries::<SHAPE_WRITE_COUNT>(SHAPE_PROPS, Kind::Shape),
         [],
     );
-pub(crate) const SHAPE_CAPABILITY_PROPS: &[PropSpec] = &SHAPE_WRITE_TABLE.readable();
+pub(crate) const SHAPE_CAPABILITY_PROPS: &[PropSpec] =
+    &body_capabilities(SHAPE_WRITE_TABLE.readable());
 
 pub(super) const PLACEHOLDER_WRITE_TABLE: crate::registry::Table<
     ShapeSetter,
@@ -1151,7 +1209,8 @@ pub(super) const PLACEHOLDER_WRITE_TABLE: crate::registry::Table<
     shape_write_entries::<PLACEHOLDER_WRITE_COUNT>(PLACEHOLDER_PROPS, Kind::Placeholder),
     [],
 );
-pub(crate) const PLACEHOLDER_CAPABILITY_PROPS: &[PropSpec] = &PLACEHOLDER_WRITE_TABLE.readable();
+pub(crate) const PLACEHOLDER_CAPABILITY_PROPS: &[PropSpec] =
+    &body_capabilities(PLACEHOLDER_WRITE_TABLE.readable());
 
 pub(super) const PICTURE_WRITE_TABLE: crate::registry::Table<
     ShapeSetter,
@@ -1170,6 +1229,17 @@ const fn slide_write_entries() -> [crate::registry::Entry<SlideSetter>; SLIDE_WR
         entries[index] = Entry::read(SLIDE_PROPS[index]);
         if same_name(SLIDE_PROPS[index].name, "hidden") {
             entries[index].access = WriteAccess::Set(SlideSetter::Hidden);
+        } else if same_name(SLIDE_PROPS[index].name, "advanceClick") {
+            entries[index].access = WriteAccess::Set(SlideSetter::AdvanceClick);
+        } else if same_name(SLIDE_PROPS[index].name, "advanceTime") {
+            entries[index].access = WriteAccess::Set(SlideSetter::AdvanceTime);
+            entries[index].clear = true;
+            entries[index].constraint = crate::registry::Constraint::Int {
+                min: 0,
+                max: litchi_ppt::slide_order::MAX_SLIDE_ADVANCE_MS as i64,
+            };
+        } else if same_name(SLIDE_PROPS[index].name, "transition") {
+            entries[index].access = WriteAccess::Set(SlideSetter::Transition);
         }
         index += 1;
     }
@@ -1225,7 +1295,8 @@ pub(super) const PARAGRAPH_WRITE_TABLE: crate::registry::Table<
     PARAGRAPH_WRITE_COUNT,
     0,
 > = crate::registry::Table::new(text_body_write_entries(PARAGRAPH_PROPS), []);
-pub(crate) const PARAGRAPH_CAPABILITY_PROPS: &[PropSpec] = &PARAGRAPH_WRITE_TABLE.readable();
+pub(crate) const PARAGRAPH_CAPABILITY_PROPS: &[PropSpec] =
+    &body_capabilities(PARAGRAPH_WRITE_TABLE.readable());
 
 const CELL_WRITE_COUNT: usize = CELL_PROPS.len() + 1;
 pub(super) const CELL_WRITE_TABLE: crate::registry::Table<TextSetter, CELL_WRITE_COUNT, 0> =

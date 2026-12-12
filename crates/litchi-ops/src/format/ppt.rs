@@ -50,6 +50,14 @@ use spec::{
 /// PPT elements the unified `set` verb writes.
 pub(crate) const SETTABLE: &[&str] = &[
     "presentation",
+    "table",
+    "group",
+    "connector",
+    "chart",
+    "ole",
+    "video",
+    "audio",
+    "media",
     "slide",
     "shape",
     "placeholder",
@@ -74,6 +82,14 @@ pub(crate) const REMOVABLE: &[&str] = &["slide", "comment", "hyperlink", "equati
 /// registry differs from its read table.
 pub(crate) fn capability_props(name: &str) -> Option<&'static [PropSpec]> {
     Some(match name {
+        "table" => const { &spec::TABLE_FRAME.readable() },
+        "group" => const { &spec::GROUP_FRAME.readable() },
+        "connector" => const { &spec::CONNECTOR_FRAME.readable() },
+        "chart" => const { &spec::CHART_FRAME.readable() },
+        "ole" => const { &spec::OLE_FRAME.readable() },
+        "video" => const { &spec::MEDIA_FRAME.readable() },
+        "audio" => const { &spec::MEDIA_FRAME.readable() },
+        "media" => const { &spec::MEDIA_FRAME.readable() },
         "shape" => SHAPE_CAPABILITY_PROPS,
         "picture" => spec::PICTURE_CAPABILITY_PROPS,
         "placeholder" => PLACEHOLDER_CAPABILITY_PROPS,
@@ -99,7 +115,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "PPT OLE object writes",
-        reason: "embedding an OLE object needs a new ExOleObjStg storage, an ExOleEmbedContainer and a picture frame with its preview; OLE frames are read (progId, linked, frame) only",
+        reason: "embedding an OLE object needs a new ExOleObjStg storage, an ExOleEmbedContainer and a picture frame with its preview; existing OLE frame bounds can be edited separately",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -109,7 +125,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "PPT OLE object writes",
-        reason: "OLE frame geometry and object replacement are not written; the frame is read only",
+        reason: "the native writer can move the OLE picture frame but cannot replace its embedded object",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -119,7 +135,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "PPT media writes",
-        reason: "a movie or sound needs an external-media object, its sound collection entry and a media picture frame; media frames are read only",
+        reason: "a movie or sound needs an external-media object, its sound collection entry and a media picture frame; the native writer can move existing media frames",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -129,7 +145,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "PPT media writes",
-        reason: "media frame geometry and playback are not written through the media element; the frame is read only",
+        reason: "the media element edits frame bounds; playback settings require the external media record",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -149,7 +165,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "PPT chart series and axes",
-        reason: "the embedded Graph object's chart stream is read through MS-OGRAPH; chart, series and axis writes are not integrated",
+        reason: "the embedded Graph object's chart stream is read through MS-OGRAPH; the native anchor edit changes the frame bounds; editing the embedded chart stream is unsupported",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -258,8 +274,8 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             context: "native-visibility-record",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "PPT visibility atom insertion",
-        reason: "slide visibility writes require one native-admitted SSSlideInfoAtom; insertion of missing timing records is not integrated",
+        follow_up: "PPT timing record insertion",
+        reason: "Slide visibility, automatic advance and transition effects require one editable SlideShowSlideInfoAtom.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -268,8 +284,8 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             context: "native-shape-preservation",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "PPT nested-shape and rich-text edits",
-        reason: "top-level shape, outline placeholder, paragraph and notes text and shape anchors require native closure admission: formatting and language runs follow the minimal edit of the text, and a changed text length refuses where it would cut a field metacharacter, bookmark or interaction range; nested groups and rich-text formatting remain unsupported",
+        follow_up: "PPT nested shape and dependent text edits",
+        reason: "Text and character formatting require an editable top-level text body. A text replacement that would cut a field, bookmark or interaction range is refused. Frame bounds require an editable client anchor.",
     },
     GapSpec {
         subject: Subject::OperationWire {
