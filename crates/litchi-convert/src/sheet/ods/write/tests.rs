@@ -1098,3 +1098,23 @@ fn workbook_names_can_follow_the_calling_sheet() {
     let bytes = write(&book, &Default::default(), &mut Recorder::new(&opts)).unwrap();
     assert!(part(&bytes, "content.xml").contains(r#"table:expression="of:=[.$A$1]""#));
 }
+
+#[test]
+fn repeating_column_formats_survive_style_cache_collisions() {
+    let mut book = Workbook::default();
+    book.styles.cell_xfs.resize(66, Xf::default());
+    book.styles.cell_xfs[1].number_format = 14;
+    book.styles.cell_xfs[65].number_format = 10;
+    let mut sheet = Sheet::new("Formats");
+    for row in 0..100 {
+        for (column, xf) in [0, 1, 65, 1].into_iter().enumerate() {
+            sheet.cells.push(cell(row, column as u32, xf, Value::Blank));
+        }
+    }
+    book.sheets.push(sheet);
+    let options = Options::new();
+    let styles = styles::Styles::new(&book, &mut Recorder::new(&options)).unwrap();
+    assert_eq!(styles.cell(0).1, numfmt::Kind::Number);
+    assert_eq!(styles.cell(1).1, numfmt::Kind::Date);
+    assert_eq!(styles.cell(65).1, numfmt::Kind::Percentage);
+}

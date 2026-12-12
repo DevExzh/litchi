@@ -25,8 +25,18 @@ impl Styles {
         let mut used = BTreeSet::from([0]);
         let mut heights = BTreeSet::new();
         let mut widths = BTreeSet::new();
+        // A sheet may store millions of blanks cycling through the same
+        // few column formats. Insert each recently seen XF only once. Zero
+        // is already in the ordered set, and collisions just evict a hint.
+        let mut recent = [0u32; 64];
         for sheet in &book.sheets {
-            used.extend(sheet.cells.iter().map(|cell| cell.xf));
+            for cell in &sheet.cells {
+                let slot = cell.xf as usize % recent.len();
+                if recent[slot] != cell.xf {
+                    used.insert(cell.xf);
+                    recent[slot] = cell.xf;
+                }
+            }
             used.extend(sheet.columns.iter().filter_map(|col| col.xf));
             used.extend(sheet.rows.values().filter_map(|row| row.xf));
             heights.extend(sheet.default_row_height);
