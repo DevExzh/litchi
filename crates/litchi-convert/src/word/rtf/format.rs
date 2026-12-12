@@ -11,6 +11,14 @@ pub(super) struct Styles {
     pub(super) lists: HashMap<i32, usize>,
 }
 
+// A neutral language control such as lang9 inherits the matching
+// document locale. Keep an unrelated or fully qualified LCID intact.
+pub(super) fn language(id: u16, default: Option<u16>) -> u16 {
+    default
+        .filter(|primary| id != 0 && id == primary & 0x03ff)
+        .unwrap_or(id)
+}
+
 impl Styles {
     pub(super) fn run(&self, f: &r::Formatting, raw: &r::Tree<'_>) -> RunProps {
         let color = |index| {
@@ -94,7 +102,12 @@ impl Styles {
                 .then(|| u16::try_from(f.char_scale).ok())
                 .flatten(),
             language: Languages {
-                latin: f.language.map(|v| v.value()),
+                latin: f.language.map(|v| {
+                    language(
+                        v.value(),
+                        raw.language_defaults().primary.map(|l| l.value()),
+                    )
+                }),
                 east_asia: f.east_asian_language.map(|v| v.value()),
                 bidi: f.associated.language.map(|lang| lang.value()),
             },

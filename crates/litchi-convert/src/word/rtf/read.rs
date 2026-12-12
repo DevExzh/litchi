@@ -95,7 +95,11 @@ fn field(
         return Ok(Vec::new());
     };
     let p = &if let Some(format) = raw.field_character_format(index) {
-        audit_run(format, rec)?;
+        audit_run(
+            format,
+            raw.language_defaults().primary.map(|v| v.value()),
+            rec,
+        )?;
         styles.run(format, raw)
     } else {
         RunProps::default()
@@ -812,7 +816,7 @@ pub(super) fn lower(
                     start = stop;
                 }
                 if let Some(f) = next {
-                    audit_run(f, rec)?;
+                    audit_run(f, raw.language_defaults().primary.map(|v| v.value()), rec)?;
                     props = styles.run(f, raw).minus(&doc.defaults.run);
                 }
                 start = end;
@@ -1975,7 +1979,6 @@ fn audit_source(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Result<
     }
     nondefault!(
         Category::Settings,
-        document_view,
         review_display,
         kinsoku,
         save_preferences,
@@ -1997,11 +2000,35 @@ fn audit_source(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Result<
         table_layout_compatibility,
         legacy_layout_compatibility,
         asian_grid_compatibility,
-        compatibility_policy,
         word_2003_compatibility
     );
+    // Normal editor view and unrestricted UI feature selection are
+    // passive preferences. All other view and compatibility flags still
+    // require accounting, including visibility and zoom.
+    let mut view = *t.document_view();
+    if view.kind == Some(r::DocumentViewKind::Normal) {
+        view.kind = None;
+    }
+    let mut compatibility = *t.compatibility_policy();
+    if compatibility.feature_throttle == Some(r::DocumentFeatureThrottle::Unrestricted) {
+        compatibility.feature_throttle = None;
+    }
+    if view != Default::default() || compatibility != Default::default() {
+        unsupported(rec, Category::Settings)?;
+    }
     let mut layout = *t.print_layout_settings();
     layout.facing_pages = false;
+    // The reader copies the document gutter into the effective section
+    // props. Only claim it when every section actually carries that value.
+    if let Some(gutter) = layout.document_gutter_twips
+        && !source.sections().is_empty()
+        && source
+            .sections()
+            .iter()
+            .all(|s| u32::try_from(s.properties.margin_gutter) == Ok(gutter))
+    {
+        layout.document_gutter_twips = None;
+    }
     if layout != Default::default() {
         unsupported(rec, Category::Settings)?;
     }
@@ -2027,32 +2054,38 @@ fn audit_source(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Result<
             unsupported(rec, Category::Fonts)?;
         }
     }
+    let default_language = t.language_defaults().primary.map(|id| id.value());
+    let automatic = t.color_table().colors().is_empty() || t.color_table().is_automatic(0);
     for b in t.blocks() {
-        audit_run(&b.formatting, rec)?;
-        audit_paragraph(&b.paragraph, rec)?;
+        audit_run(&b.formatting, default_language, rec)?;
+        audit_paragraph(&b.paragraph, automatic, rec)?;
     }
     for note in source.notes() {
-        audit_run(&note.formatting, rec)?;
+        audit_run(&note.formatting, default_language, rec)?;
     }
     for section in source.sections() {
         for hf in &section.headers_footers {
             for p in &hf.paragraphs {
-                audit_run(&p.formatting, rec)?;
-                audit_paragraph(&p.paragraph, rec)?;
+                audit_run(&p.formatting, default_language, rec)?;
+                audit_paragraph(&p.paragraph, automatic, rec)?;
             }
         }
     }
     for s in source.styles().iter() {
-        audit_run(&s.formatting, rec)?;
+        audit_run(&s.formatting, default_language, rec)?;
         if let Some(p) = &s.paragraph {
-            audit_paragraph(p, rec)?;
+            audit_paragraph(p, automatic, rec)?;
         }
     }
     Ok(())
 }
 macro_rules! differs {($one:expr,$base:expr,$($k:ident),+) => {false $(|| $one.$k!=$base.$k)+};}
 
-fn audit_run(f: &r::Formatting, rec: &mut Recorder<'_>) -> Result<()> {
+fn audit_run(
+    f: &r::Formatting,
+    default_language: Option<u16>,
+    rec: &mut Recorder<'_>,
+) -> Result<()> {
     let base = r::Formatting::default();
     let unmapped_associated = r::AssociatedCharacterFormatting {
         bold: None,
@@ -2063,7 +2096,10 @@ fn audit_run(f: &r::Formatting, rec: &mut Recorder<'_>) -> Result<()> {
         ..f.associated
     };
     if unmapped_associated != Default::default()
-        || (f.language_no_proof.is_some() && f.language_no_proof != f.language)
+        || (f.language_no_proof.is_some()
+            && f.language_no_proof.map(|l| l.value())
+                != f.language
+                    .map(|l| super::format::language(l.value(), default_language)))
         || (f.east_asian_language_no_proof.is_some()
             && f.east_asian_language_no_proof != f.east_asian_language)
         || f.underline == r::UnderlineStyle::Hairline
@@ -2087,9 +2123,14 @@ fn audit_run(f: &r::Formatting, rec: &mut Recorder<'_>) -> Result<()> {
     }
     Ok(())
 }
-fn audit_paragraph(p: &r::Paragraph, rec: &mut Recorder<'_>) -> Result<()> {
+fn audit_paragraph(p: &r::Paragraph, automatic: bool, rec: &mut Recorder<'_>) -> Result<()> {
     let para = r::Paragraph::default();
-    if p.spacing_policy.list_before.is_some()
+    let mut shading = p.shading;
+    if automatic && shading.background_color == Some(0) {
+        shading.background_color = None;
+    }
+    if shading != Default::default()
+        || p.spacing_policy.list_before.is_some()
         || p.spacing_policy.list_after.is_some()
         || !p.spacing_policy.snap_to_line_grid
         || p.line_breaking.adjust_right_indent
@@ -2099,7 +2140,6 @@ fn audit_paragraph(p: &r::Paragraph, rec: &mut Recorder<'_>) -> Result<()> {
             p,
             para,
             borders,
-            shading,
             frame,
             drop_cap,
             revision,
