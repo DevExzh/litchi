@@ -91,9 +91,11 @@ impl<'a> Parser<'a> {
 
         if is_start {
             if self.next_protection_range_order >= crate::protection_range::MAX_PROTECTION_RANGES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF protection-range count exceeds the safety limit".to_string(),
-                ));
+                return Err(crate::Error::LimitExceeded {
+                    resource: "protection-range count",
+                    observed: self.next_protection_range_order + 1,
+                    limit: crate::protection_range::MAX_PROTECTION_RANGES,
+                });
             }
             let range = OpenProtectionRange {
                 id: range_id.clone(),
@@ -174,9 +176,11 @@ impl<'a> Parser<'a> {
         }
         if is_start {
             if self.next_editable_region_order >= crate::editable_region::MAX_EDITABLE_REGIONS {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF editable-region count exceeds the safety limit".to_string(),
-                ));
+                return Err(crate::Error::LimitExceeded {
+                    resource: "editable-region count",
+                    observed: self.next_editable_region_order + 1,
+                    limit: crate::editable_region::MAX_EDITABLE_REGIONS,
+                });
             }
             self.body_story_events.push(ParsedBodyStoryEvent::Resolved(
                 crate::BodyStoryEvent::EditableRegionStart(self.next_editable_region_order),

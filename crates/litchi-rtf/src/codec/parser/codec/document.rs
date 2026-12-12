@@ -90,9 +90,11 @@ impl<'a> Parser<'a> {
                         ));
                     }
                     if self.revision_save_ids.len() >= crate::revision_save::MAX_REVISION_SAVE_IDS {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF revision-save ID count exceeds the safety limit".to_string(),
-                        ));
+                        return Err(crate::Error::LimitExceeded {
+                            resource: "revision-save ID count",
+                            observed: self.revision_save_ids.len() + 1,
+                            limit: crate::revision_save::MAX_REVISION_SAVE_IDS,
+                        });
                     }
                     if self.revision_save_ids.contains(&save_id) {
                         return Err(crate::Error::MalformedDocument(
@@ -507,10 +509,11 @@ impl<'a> Parser<'a> {
                         )?,
                         ControlWord::MailMergeRecipientData => {
                             if object.recipient_data.len() >= crate::MAX_MAIL_MERGE_RECIPIENT_DATA {
-                                return Err(crate::Error::MalformedDocument(
-                                    "RTF mail-merge recipient-data count exceeds the safety limit"
-                                        .to_string(),
-                                ));
+                                return Err(crate::Error::LimitExceeded {
+                                    resource: "mail-merge recipient-data count",
+                                    observed: object.recipient_data.len() + 1,
+                                    limit: crate::MAX_MAIL_MERGE_RECIPIENT_DATA,
+                                });
                             }
                             let value = self.parse_mail_merge_text_destination(
                                 &ControlWord::MailMergeRecipientData,
@@ -520,10 +523,11 @@ impl<'a> Parser<'a> {
                         },
                         ControlWord::MailMergeFieldMapData => {
                             if object.field_mappings.len() >= crate::MAX_MAIL_MERGE_FIELD_MAPPINGS {
-                                return Err(crate::Error::MalformedDocument(
-                                    "RTF mail-merge field-mapping count exceeds the safety limit"
-                                        .to_string(),
-                                ));
+                                return Err(crate::Error::LimitExceeded {
+                                    resource: "mail-merge field-mapping count",
+                                    observed: object.field_mappings.len() + 1,
+                                    limit: crate::MAX_MAIL_MERGE_FIELD_MAPPINGS,
+                                });
                             }
                             object
                                 .field_mappings

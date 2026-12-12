@@ -441,9 +441,11 @@ impl Parser<'_> {
             let field_safety = crate::validation::classify_field(&field);
 
             if self.fields.len() >= crate::field::MAX_GENERIC_FIELDS {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF generic field count exceeds the safety limit".to_string(),
-                ));
+                return Err(crate::Error::LimitExceeded {
+                    resource: "generic field count",
+                    observed: self.fields.len() + 1,
+                    limit: crate::field::MAX_GENERIC_FIELDS,
+                });
             }
             let field_index = self.fields.len();
             if !line_breaks.is_empty() {
@@ -497,9 +499,11 @@ impl Parser<'_> {
 
         if let Some(builder) = form_field {
             if self.form_fields.len() >= super::super::super::form_field::MAX_FORM_FIELDS {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF form-field count exceeds the safety limit".to_string(),
-                ));
+                return Err(crate::Error::LimitExceeded {
+                    resource: "form-field count",
+                    observed: self.form_fields.len() + 1,
+                    limit: super::super::super::form_field::MAX_FORM_FIELDS,
+                });
             }
             let field_type = builder.field_type.ok_or_else(|| {
                 crate::Error::MalformedDocument(

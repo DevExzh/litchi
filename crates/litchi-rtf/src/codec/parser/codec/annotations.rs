@@ -15,9 +15,11 @@ impl Parser<'_> {
         if !self.annotation_ranges.contains_key(&reference)
             && self.annotation_ranges.len() >= MAX_ANNOTATIONS
         {
-            return Err(crate::Error::MalformedDocument(
-                "RTF annotation range count exceeds the safety limit".to_string(),
-            ));
+            return Err(crate::Error::LimitExceeded {
+                resource: "annotation range count",
+                observed: self.annotation_ranges.len() + 1,
+                limit: MAX_ANNOTATIONS,
+            });
         }
         if is_start {
             if self.annotation_ranges.contains_key(&reference) {
@@ -49,9 +51,11 @@ impl Parser<'_> {
 
     pub(super) fn parse_annotation_destination(&mut self) -> crate::Result<()> {
         if self.annotations.len() >= MAX_ANNOTATIONS {
-            return Err(crate::Error::MalformedDocument(
-                "RTF annotation count exceeds the safety limit".to_string(),
-            ));
+            return Err(crate::Error::LimitExceeded {
+                resource: "annotation count",
+                observed: self.annotations.len() + 1,
+                limit: MAX_ANNOTATIONS,
+            });
         }
         if !self.pending_annotation.mark {
             return Err(crate::Error::MalformedDocument(

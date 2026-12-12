@@ -636,9 +636,11 @@ impl<'a> Parser<'a> {
                 .and_then(|index| self.states.get(index))
                 .is_some_and(|state| state.destination == super::Destination::DocumentBody);
         if self.notes.len() >= super::super::super::section::MAX_NOTES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF note count exceeds the safety limit".to_string(),
-            ));
+            return Err(crate::Error::LimitExceeded {
+                resource: "note count",
+                observed: self.notes.len() + 1,
+                limit: super::super::super::section::MAX_NOTES,
+            });
         }
         self.current_note_buffer.clear();
         self.current_note_shapes.clear();

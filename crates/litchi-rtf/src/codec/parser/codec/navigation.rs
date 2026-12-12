@@ -73,9 +73,11 @@ impl<'a> Parser<'a> {
         if self.generated_list_markers.len()
             >= crate::generated_list_marker::MAX_GENERATED_LIST_MARKERS
         {
-            return Err(crate::Error::MalformedDocument(
-                "RTF generated list-marker count exceeds the safety limit".to_string(),
-            ));
+            return Err(crate::Error::LimitExceeded {
+                resource: "generated list-marker count",
+                observed: self.generated_list_markers.len() + 1,
+                limit: crate::generated_list_marker::MAX_GENERATED_LIST_MARKERS,
+            });
         }
 
         let marker_start = self.pos.saturating_sub(1);

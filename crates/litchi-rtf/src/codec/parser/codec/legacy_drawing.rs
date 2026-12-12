@@ -137,9 +137,11 @@ impl<'a> Parser<'a> {
                     text_box.validate()?;
                     if self.legacy_text_boxes.len() >= crate::legacy_text_box::MAX_LEGACY_TEXT_BOXES
                     {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF legacy text-box count exceeds the safety limit".to_string(),
-                        ));
+                        return Err(crate::Error::LimitExceeded {
+                            resource: "legacy text-box count",
+                            observed: self.legacy_text_boxes.len() + 1,
+                            limit: crate::legacy_text_box::MAX_LEGACY_TEXT_BOXES,
+                        });
                     }
                     self.legacy_text_box_text_bytes = self
                         .legacy_text_box_text_bytes
@@ -558,9 +560,11 @@ impl<'a> Parser<'a> {
         };
         drawing.validate()?;
         if self.legacy_drawings.len() >= crate::MAX_LEGACY_DRAWINGS {
-            return Err(Self::legacy_error(
-                "top-level count exceeds the safety limit",
-            ));
+            return Err(crate::Error::LimitExceeded {
+                resource: "legacy drawing top-level count",
+                observed: self.legacy_drawings.len() + 1,
+                limit: crate::MAX_LEGACY_DRAWINGS,
+            });
         }
         Ok(Some(drawing))
     }
@@ -643,9 +647,11 @@ impl<'a> Parser<'a> {
             .checked_add(1)
             .ok_or_else(|| Self::legacy_error("primitive count overflow"))?;
         if self.legacy_drawing_primitives > crate::MAX_LEGACY_DRAWING_PRIMITIVES {
-            return Err(Self::legacy_error(
-                "primitive count exceeds the safety limit",
-            ));
+            return Err(crate::Error::LimitExceeded {
+                resource: "legacy drawing primitive count",
+                observed: self.legacy_drawing_primitives,
+                limit: crate::MAX_LEGACY_DRAWING_PRIMITIVES,
+            });
         }
         self.skip_legacy_whitespace();
         let control = self
@@ -767,10 +773,15 @@ impl<'a> Parser<'a> {
                 .map_err(|_err| Self::legacy_error("invalid polyline point count"))?,
             _ => return Err(Self::legacy_error("dppolyline lacks dppolycount")),
         };
-        if count == 0 || count > crate::MAX_LEGACY_DRAWING_POINTS {
-            return Err(Self::legacy_error(
-                "polyline point count exceeds the safety limit",
-            ));
+        if count == 0 {
+            return Err(Self::legacy_error("polyline must have points"));
+        }
+        if count > crate::MAX_LEGACY_DRAWING_POINTS {
+            return Err(crate::Error::LimitExceeded {
+                resource: "legacy drawing polyline point count",
+                observed: count,
+                limit: crate::MAX_LEGACY_DRAWING_POINTS,
+            });
         }
         self.pos += 1;
         let mut points = Vec::with_capacity(count);
@@ -782,9 +793,11 @@ impl<'a> Parser<'a> {
             .checked_add(count)
             .ok_or_else(|| Self::legacy_error("point count overflow"))?;
         if self.legacy_drawing_points > crate::MAX_LEGACY_DRAWING_TOTAL_POINTS {
-            return Err(Self::legacy_error(
-                "aggregate point count exceeds the safety limit",
-            ));
+            return Err(crate::Error::LimitExceeded {
+                resource: "legacy drawing aggregate point count",
+                observed: self.legacy_drawing_points,
+                limit: crate::MAX_LEGACY_DRAWING_TOTAL_POINTS,
+            });
         }
         let (geometry, properties, _) =
             self.parse_legacy_simple_tail(LegacySimpleKind::Polyline)?;

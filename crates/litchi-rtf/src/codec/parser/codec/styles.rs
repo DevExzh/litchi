@@ -366,9 +366,11 @@ impl<'a> Parser<'a> {
             };
             candidate.validate()?;
             if entries.len() >= crate::latent_style::MAX_LATENT_STYLE_EXCEPTIONS {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF latent-style exception count exceeds the safety limit".to_string(),
-                ));
+                return Err(crate::Error::LimitExceeded {
+                    resource: "latent-style exception count",
+                    observed: entries.len() + 1,
+                    limit: crate::latent_style::MAX_LATENT_STYLE_EXCEPTIONS,
+                });
             }
             let next_text_bytes = text_bytes.checked_add(entry_name.len()).ok_or_else(|| {
                 crate::Error::MalformedDocument(
@@ -1035,9 +1037,11 @@ impl<'a> Parser<'a> {
 
     pub(super) fn parse_protection_user_entry(&mut self) -> crate::Result<()> {
         if self.protection_users.len() >= crate::MAX_PROTECTION_USERS {
-            return Err(crate::Error::MalformedDocument(
-                "RTF protection-user count exceeds the safety limit".to_string(),
-            ));
+            return Err(crate::Error::LimitExceeded {
+                resource: "protection-user count",
+                observed: self.protection_users.len() + 1,
+                limit: crate::MAX_PROTECTION_USERS,
+            });
         }
         self.expect_token(&Token::OpenBrace)?;
         let mut name = String::new();
@@ -1103,9 +1107,11 @@ impl<'a> Parser<'a> {
 
     pub(super) fn parse_xml_namespace_entry(&mut self) -> crate::Result<()> {
         if self.xml_namespaces.len() >= crate::xml_namespace::MAX_XML_NAMESPACES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF XML namespace count exceeds the safety limit".to_string(),
-            ));
+            return Err(crate::Error::LimitExceeded {
+                resource: "XML namespace count",
+                observed: self.xml_namespaces.len() + 1,
+                limit: crate::xml_namespace::MAX_XML_NAMESPACES,
+            });
         }
         self.expect_token(&Token::OpenBrace)?;
         let id = match self.tokens.get(self.pos) {
@@ -1326,9 +1332,11 @@ impl<'a> Parser<'a> {
 
     pub(super) fn push_revision_author(&mut self, author: &str) -> crate::Result<()> {
         if self.revision_authors.len() >= MAX_REVISION_AUTHORS {
-            return Err(crate::Error::MalformedDocument(
-                "RTF revision author count exceeds the safety limit".to_string(),
-            ));
+            return Err(crate::Error::LimitExceeded {
+                resource: "revision author count",
+                observed: self.revision_authors.len() + 1,
+                limit: MAX_REVISION_AUTHORS,
+            });
         }
         let revision_author_text_bytes = self
             .revision_author_text_bytes
@@ -1468,9 +1476,11 @@ impl<'a> Parser<'a> {
                     ) =>
                 {
                     if indices.len() >= 65_536 {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF list-picture record count exceeds the safety limit".to_string(),
-                        ));
+                        return Err(crate::Error::LimitExceeded {
+                            resource: "list-picture record count",
+                            observed: indices.len() + 1,
+                            limit: 65_536,
+                        });
                     }
                     indices.push(Some(self.parse_list_shape_picture_destination()?));
                 },
@@ -1644,9 +1654,11 @@ impl<'a> Parser<'a> {
         }
         if has_id {
             if self.list_table.lists().len() >= MAX_LISTS {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF list count exceeds the safety limit".to_string(),
-                ));
+                return Err(crate::Error::LimitExceeded {
+                    resource: "list count",
+                    observed: self.list_table.lists().len() + 1,
+                    limit: MAX_LISTS,
+                });
             }
             self.list_table.add(list);
         }
@@ -1987,9 +1999,11 @@ impl<'a> Parser<'a> {
         }
         if let (Some(list_index), Some(override_list_id)) = (index, list_id) {
             if self.list_override_table.overrides().len() >= MAX_LISTS {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF list override count exceeds the safety limit".to_string(),
-                ));
+                return Err(crate::Error::LimitExceeded {
+                    resource: "list override count",
+                    observed: self.list_override_table.overrides().len() + 1,
+                    limit: MAX_LISTS,
+                });
             }
             let mut entry =
                 super::super::super::list::ListOverride::new(list_index, override_list_id);
@@ -2795,9 +2809,11 @@ impl<'a> Parser<'a> {
             ));
         }
         if self.stylesheet.styles().len() >= MAX_STYLES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF style count exceeds the safety limit".to_string(),
-            ));
+            return Err(crate::Error::LimitExceeded {
+                resource: "style count",
+                observed: self.stylesheet.styles().len() + 1,
+                limit: MAX_STYLES,
+            });
         }
         let style_name = name.trim().to_string();
         let allocated = self.arena.alloc_str(&style_name);

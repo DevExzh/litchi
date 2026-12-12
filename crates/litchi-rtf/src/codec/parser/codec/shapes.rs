@@ -152,9 +152,11 @@ impl<'a> Parser<'a> {
                     }
                     saw_property = true;
                     if shape.properties.len() >= MAX_SHAPE_PROPERTIES {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF shape property count exceeds the safety limit".to_string(),
-                        ));
+                        return Err(crate::Error::LimitExceeded {
+                            resource: "shape property count",
+                            observed: shape.properties.len() + 1,
+                            limit: MAX_SHAPE_PROPERTIES,
+                        });
                     }
                     let (name, value, binary_value, theme_value, hyperlink) =
                         self.parse_shape_property_group()?;
@@ -368,9 +370,11 @@ impl<'a> Parser<'a> {
                         },
                     };
                     if shape.info.len() >= 32 {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF shape-info count exceeds the safety limit".to_string(),
-                        ));
+                        return Err(crate::Error::LimitExceeded {
+                            resource: "shape-info count",
+                            observed: shape.info.len() + 1,
+                            limit: 32,
+                        });
                     }
                     shape.info.push(info);
                     saw_shape_info = true;
@@ -741,10 +745,19 @@ impl<'a> Parser<'a> {
                 },
             }
         }
-        if shapes.len() > MAX_SHAPES || shape_groups.len() > MAX_SHAPE_GROUPS {
-            return Err(crate::Error::MalformedDocument(
-                "RTF story drawing count exceeds the safety limit".to_string(),
-            ));
+        if shapes.len() > MAX_SHAPES {
+            return Err(crate::Error::LimitExceeded {
+                resource: "story shapes",
+                observed: shapes.len(),
+                limit: MAX_SHAPES,
+            });
+        }
+        if shape_groups.len() > MAX_SHAPE_GROUPS {
+            return Err(crate::Error::LimitExceeded {
+                resource: "story shape groups",
+                observed: shape_groups.len(),
+                limit: MAX_SHAPE_GROUPS,
+            });
         }
         Ok(())
     }
@@ -1529,9 +1542,11 @@ impl<'a> Parser<'a> {
                         ));
                     }
                     if group.properties.len() >= MAX_SHAPE_PROPERTIES {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF shape group property count exceeds the safety limit".to_string(),
-                        ));
+                        return Err(crate::Error::LimitExceeded {
+                            resource: "shape group property count",
+                            observed: group.properties.len() + 1,
+                            limit: MAX_SHAPE_PROPERTIES,
+                        });
                     }
                     let (name, value, binary_value, theme_value, hyperlink) =
                         self.parse_shape_property_group()?;
@@ -1724,9 +1739,11 @@ impl<'a> Parser<'a> {
                         )),
                     };
                     if group.info.len() >= 32 {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF shape-group info count exceeds the safety limit".to_string(),
-                        ));
+                        return Err(crate::Error::LimitExceeded {
+                            resource: "shape-group info count",
+                            observed: group.info.len() + 1,
+                            limit: 32,
+                        });
                     }
                     group.info.push(info);
                     self.pos += 1;

@@ -1036,9 +1036,11 @@ impl Parser<'_> {
                                 ));
                             }
                             if self.shapes.len() >= MAX_SHAPES {
-                                return Err(crate::Error::MalformedDocument(
-                                    "RTF shape count exceeds the safety limit".to_string(),
-                                ));
+                                return Err(crate::Error::LimitExceeded {
+                                    resource: "shape count",
+                                    observed: self.shapes.len() + 1,
+                                    limit: MAX_SHAPES,
+                                });
                             }
                             let shape = self.parse_background_destination()?;
                             self.background_shape_index = Some(self.shapes.len());
@@ -1239,9 +1241,11 @@ impl Parser<'_> {
                         RootDrawingOwner::Body => self.shapes.len(),
                     };
                     if count >= MAX_SHAPES {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF shape count exceeds the safety limit".to_string(),
-                        ));
+                        return Err(crate::Error::LimitExceeded {
+                            resource: "shape count",
+                            observed: count + 1,
+                            limit: MAX_SHAPES,
+                        });
                     }
                     let mut shape = self.parse_shape_destination(true)?;
                     match owner {
@@ -1375,9 +1379,11 @@ impl Parser<'_> {
                         RootDrawingOwner::Body => self.shape_groups.len(),
                     };
                     if count >= MAX_SHAPE_GROUPS {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF shape group count exceeds the safety limit".to_string(),
-                        ));
+                        return Err(crate::Error::LimitExceeded {
+                            resource: "shape group count",
+                            observed: count + 1,
+                            limit: MAX_SHAPE_GROUPS,
+                        });
                     }
                     let mut group = self.parse_shape_group_destination()?;
                     match owner {
@@ -1510,9 +1516,11 @@ impl Parser<'_> {
                 },
                 Token::Control(ControlWord::Object) => {
                     if self.objects.len() >= MAX_OBJECTS {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF embedded object count exceeds the safety limit".to_string(),
-                        ));
+                        return Err(crate::Error::LimitExceeded {
+                            resource: "embedded object count",
+                            observed: self.objects.len() + 1,
+                            limit: MAX_OBJECTS,
+                        });
                     }
                     let state = self.current_state()?;
                     if state.destination != Destination::DocumentBody || state.in_table {

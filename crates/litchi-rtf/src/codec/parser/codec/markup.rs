@@ -124,9 +124,11 @@ impl Parser<'_> {
 
         if is_start {
             if self.next_bookmark_order >= MAX_BOOKMARKS {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF bookmark count exceeds the safety limit".to_string(),
-                ));
+                return Err(crate::Error::LimitExceeded {
+                    resource: "bookmark count",
+                    observed: self.next_bookmark_order + 1,
+                    limit: MAX_BOOKMARKS,
+                });
             }
             let bookmark = OpenBookmark {
                 name: bookmark_name.clone(),
@@ -279,9 +281,11 @@ impl Parser<'_> {
                         ));
                     }
                     if attributes.len() >= crate::smart_tag::MAX_SMART_TAG_ATTRIBUTES_PER_TAG {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF SmartTag attribute count exceeds the safety limit".to_string(),
-                        ));
+                        return Err(crate::Error::LimitExceeded {
+                            resource: "SmartTag attribute count",
+                            observed: attributes.len() + 1,
+                            limit: crate::smart_tag::MAX_SMART_TAG_ATTRIBUTES_PER_TAG,
+                        });
                     }
                     attributes.push(self.parse_smart_tag_attribute_group()?);
                 },
@@ -301,9 +305,11 @@ impl Parser<'_> {
             ));
         }
         if self.next_smart_tag_order >= crate::smart_tag::MAX_SMART_TAGS {
-            return Err(crate::Error::MalformedDocument(
-                "RTF SmartTag count exceeds the safety limit".to_string(),
-            ));
+            return Err(crate::Error::LimitExceeded {
+                resource: "SmartTag count",
+                observed: self.next_smart_tag_order + 1,
+                limit: crate::smart_tag::MAX_SMART_TAGS,
+            });
         }
         if self.open_smart_tags.len() >= crate::smart_tag::MAX_SMART_TAG_DEPTH {
             return Err(crate::Error::MalformedDocument(
@@ -612,9 +618,11 @@ impl Parser<'_> {
             let (author, date) = decode_move_hex(payload)?;
             let order = self.next_move_bookmark_order;
             if order >= crate::move_bookmark::MAX_MOVE_BOOKMARKS {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF move-bookmark count exceeds the safety limit".to_string(),
-                ));
+                return Err(crate::Error::LimitExceeded {
+                    resource: "move-bookmark count",
+                    observed: order + 1,
+                    limit: crate::move_bookmark::MAX_MOVE_BOOKMARKS,
+                });
             }
             self.next_move_bookmark_order = self
                 .next_move_bookmark_order
@@ -824,9 +832,11 @@ impl Parser<'_> {
             )
         })?;
         if attributes.len() >= crate::custom_xml::MAX_CUSTOM_XML_ATTRIBUTES_PER_TAG {
-            return Err(crate::Error::MalformedDocument(
-                "RTF custom XML attribute count exceeds the safety limit".to_string(),
-            ));
+            return Err(crate::Error::LimitExceeded {
+                resource: "custom XML attribute count",
+                observed: attributes.len() + 1,
+                limit: crate::custom_xml::MAX_CUSTOM_XML_ATTRIBUTES_PER_TAG,
+            });
         }
         if attributes.iter().any(|(existing, _)| *existing == name) {
             return Err(crate::Error::MalformedDocument(
@@ -969,9 +979,11 @@ impl Parser<'_> {
                 ));
             }
             if self.next_custom_xml_order >= crate::custom_xml::MAX_CUSTOM_XML_TAGS {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF custom XML tag count exceeds the safety limit".to_string(),
-                ));
+                return Err(crate::Error::LimitExceeded {
+                    resource: "custom XML tag count",
+                    observed: self.next_custom_xml_order + 1,
+                    limit: crate::custom_xml::MAX_CUSTOM_XML_TAGS,
+                });
             }
             self.custom_xml_text_bytes = self
                 .custom_xml_text_bytes
@@ -1114,9 +1126,11 @@ impl Parser<'_> {
             return Ok(());
         }
         if self.smart_tag_spans.len() > crate::smart_tag::MAX_SMART_TAGS {
-            return Err(crate::Error::MalformedDocument(
-                "RTF SmartTag count exceeds the safety limit".to_string(),
-            ));
+            return Err(crate::Error::LimitExceeded {
+                resource: "SmartTag count",
+                observed: self.smart_tag_spans.len(),
+                limit: crate::smart_tag::MAX_SMART_TAGS,
+            });
         }
 
         self.smart_tag_spans
@@ -1220,9 +1234,11 @@ impl Parser<'_> {
             .values()
             .any(|spans| !spans.is_empty());
         if self.move_bookmark_spans.len() > crate::move_bookmark::MAX_MOVE_BOOKMARKS {
-            return Err(crate::Error::MalformedDocument(
-                "RTF move-bookmark count exceeds the safety limit".to_string(),
-            ));
+            return Err(crate::Error::LimitExceeded {
+                resource: "move-bookmark count",
+                observed: self.move_bookmark_spans.len(),
+                limit: crate::move_bookmark::MAX_MOVE_BOOKMARKS,
+            });
         }
         self.move_bookmark_spans
             .sort_unstable_by_key(|span| span.bookmark.order);

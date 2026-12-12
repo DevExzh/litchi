@@ -989,9 +989,11 @@ impl<'a> Parser<'a> {
             return Ok(());
         }
         if self.revisions.len() >= MAX_REVISIONS {
-            return Err(crate::Error::MalformedDocument(
-                "RTF revision count exceeds the safety limit".to_string(),
-            ));
+            return Err(crate::Error::LimitExceeded {
+                resource: "revision count",
+                observed: self.revisions.len() + 1,
+                limit: MAX_REVISIONS,
+            });
         }
         let revision = super::super::super::annotation::Revision {
             revision_type,

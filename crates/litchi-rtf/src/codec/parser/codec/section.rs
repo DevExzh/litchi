@@ -256,9 +256,11 @@ impl Parser<'_> {
 
     pub(super) fn begin_section(&mut self) -> crate::Result<()> {
         if self.sections.len() >= MAX_SECTIONS {
-            return Err(crate::Error::MalformedDocument(
-                "RTF section count exceeds the safety limit".to_string(),
-            ));
+            return Err(crate::Error::LimitExceeded {
+                resource: "section count",
+                observed: self.sections.len() + 1,
+                limit: MAX_SECTIONS,
+            });
         }
         let inherited = self
             .sections
