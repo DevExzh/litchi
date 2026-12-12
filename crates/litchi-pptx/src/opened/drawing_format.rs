@@ -5,8 +5,8 @@ use litchi_drawingml::line::PresetDash;
 use quick_xml::{Reader, events::Event};
 
 use super::{
-    ChildChange, DrawingSibling, Node, Result, ShapeFill, Splices, bool_value, child, children,
-    invalid, qualified, rewrite_properties, root, sppr_rank, srgb_fill,
+    ChildChange, DrawingSibling, Node, Result, ShapeFill, Splices, bool_value, child, invalid,
+    qualified, rewrite_properties, root, sppr_rank, srgb_fill,
 };
 use crate::Error;
 
@@ -228,6 +228,7 @@ pub(super) fn shape_properties(
     format: &DrawingFormat,
     strict: bool,
     changes: &mut Vec<ChildChange>,
+    scope: &quick_xml::name::NamespaceResolver,
 ) -> Result<()> {
     let rot = format.rotation.map(|v| v.to_string());
     if rot.is_some() || format.flip_h.is_some() || format.flip_v.is_some() {
@@ -264,7 +265,7 @@ pub(super) fn shape_properties(
             child(element, kids, b"ln").map_or(empty.as_slice(), |ln| &element[ln.span.clone()]);
         changes.push(ChildChange {
             rank: sppr_rank(b"ln"),
-            bytes: Some(rewrite_line(line, format, strict, None)?),
+            bytes: Some(rewrite_line(line, format, strict, Some(scope))?),
         });
     }
     Ok(())
@@ -276,6 +277,7 @@ pub(super) fn crop(
     sides: &[Option<i32>; 4],
     strict: bool,
     splices: &mut Splices,
+    inherited: &quick_xml::name::NamespaceResolver,
 ) -> Result<()> {
     let fill = child(shape, kids, b"blipFill").ok_or_else(|| {
         Error::refused(
@@ -284,7 +286,7 @@ pub(super) fn crop(
             "the drawing has no picture fill",
         )
     })?;
-    let fill_kids = children(shape, fill)?;
+    let fill_kids = super::drawing_children(shape, fill, Some(inherited))?;
     let blip =
         child(shape, &fill_kids, b"blip").ok_or_else(|| invalid("the picture has no blip"))?;
     let existing = child(shape, &fill_kids, b"srcRect");
@@ -360,6 +362,7 @@ pub(super) fn image(
     format: &DrawingFormat,
     strict: bool,
     splices: &mut Splices,
+    inherited: &quick_xml::name::NamespaceResolver,
 ) -> Result<()> {
     let fill = child(shape, kids, b"blipFill").ok_or_else(|| {
         Error::refused(
@@ -368,12 +371,13 @@ pub(super) fn image(
             "the drawing has no picture fill",
         )
     })?;
-    let fill_kids = children(shape, fill)?;
+    let fill_kids = super::drawing_children(shape, fill, Some(inherited))?;
     let blip =
         child(shape, &fill_kids, b"blip").ok_or_else(|| invalid("picture fill has no blip"))?;
     let raw = &shape[blip.span.clone()];
     let node = root(raw)?;
-    let kids = children(raw, &node)?;
+    let fill_scope = super::element_scope(shape, fill, inherited)?;
+    let kids = super::drawing_children(raw, &node, Some(&fill_scope))?;
     let mut updated = Splices::new();
     let mut new_effects = Vec::new();
     let amounts = [

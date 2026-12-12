@@ -1,6 +1,6 @@
 //! Source-preserving changes to the properties of a DrawingML text body.
 
-use super::{ChildChange, Result, child, children, qualified, rewrite_properties, root};
+use super::{ChildChange, Result, child, qualified, rewrite_properties, root};
 use litchi_drawingml::text::{Anchor, Autofit, Columns, Direction, Wrap};
 
 /// Local text frame edits. An absent field preserves its source value.
@@ -68,9 +68,14 @@ fn rank(local: &[u8]) -> u8 {
     }
 }
 
-pub(super) fn rewrite(element: &[u8], format: &TextFrameFormat, strict: bool) -> Result<Vec<u8>> {
+pub(super) fn rewrite(
+    element: &[u8],
+    format: &TextFrameFormat,
+    strict: bool,
+    scope: Option<&quick_xml::name::NamespaceResolver>,
+) -> Result<Vec<u8>> {
     let node = root(element)?;
-    let kids = children(element, &node)?;
+    let kids = super::drawing_children(element, &node, scope)?;
     let prefix = node.prefix(element);
     let mut attrs: Vec<(&[u8], Option<&[u8]>)> = Vec::new();
     let cols = format.columns.map(|v| v.map(|v| v.get().to_string()));
@@ -159,5 +164,5 @@ pub(super) fn rewrite(element: &[u8], format: &TextFrameFormat, strict: bool) ->
         };
         changes.push(ChildChange { rank: 1, bytes });
     }
-    rewrite_properties(element, &attrs, &changes, rank)
+    super::rewrite_scoped_properties(element, &attrs, &changes, rank, scope)
 }

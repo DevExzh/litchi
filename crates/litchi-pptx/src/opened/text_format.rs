@@ -793,7 +793,13 @@ fn stage_admitted_text_edits(
                             unreachable!("the shape's paragraphs were just located")
                         };
                         let current = located.paragraph(element, paragraph)?;
-                        let rewritten = rewrite_paragraph(current, run, span, &edit.properties)?;
+                        let rewritten = rewrite_scoped_paragraph(
+                            current,
+                            run,
+                            span,
+                            &edit.properties,
+                            Some(&located.scope),
+                        )?;
                         if rewritten.as_slice() != current
                             && (edit.properties.text.is_some()
                                 || !same_property_element(
@@ -815,7 +821,9 @@ fn stage_admitted_text_edits(
                         {
                             elements[slot].2 = located.splice(&elements[slot].2)?;
                         }
-                        rewrite_shape(&elements[slot].2, edit.target, &edit.properties)?
+                        let scope =
+                            crate::table::shape::inherited_scope(xml, elements[slot].1.start)?;
+                        rewrite_shape(&elements[slot].2, edit.target, &edit.properties, &scope)?
                     },
                 }
             },
@@ -1184,11 +1192,50 @@ fn element_scope(
     Ok(scope)
 }
 
+// An inherited scope may be borrowed until an element shadows a binding.
+fn child_scope<'a>(
+    xml: &[u8],
+    node: &Node,
+    scope: Option<&'a NamespaceResolver>,
+) -> Result<Option<std::borrow::Cow<'a, NamespaceResolver>>> {
+    use std::borrow::Cow;
+    let Some(scope) = scope else {
+        return Ok(None);
+    };
+    if memchr::memmem::find(&xml[node.span.start..node.open_end], b"xmlns").is_none() {
+        return Ok(Some(Cow::Borrowed(scope)));
+    }
+    Ok(Some(Cow::Owned(element_scope(xml, node, scope)?)))
+}
+
 /// Keep foreign children in the gaps between the DrawingML nodes we splice.
 fn drawing_children(
     xml: &[u8],
     parent: &Node,
     inherited: Option<&NamespaceResolver>,
+) -> Result<Vec<Node>> {
+    children_in(
+        xml,
+        parent,
+        inherited,
+        |ns| matches!(ns,quick_xml::name::ResolveResult::Bound(quick_xml::name::Namespace(uri)) if *uri==litchi_ooxml_common::xml::DRAWINGML_NAMESPACE || *uri==litchi_ooxml_common::xml::STRICT_DRAWINGML_NAMESPACE),
+    )
+}
+
+fn shape_children(xml: &[u8], parent: &Node, inherited: &NamespaceResolver) -> Result<Vec<Node>> {
+    children_in(
+        xml,
+        parent,
+        Some(inherited),
+        super::xml::is_presentation_namespace,
+    )
+}
+
+fn children_in(
+    xml: &[u8],
+    parent: &Node,
+    inherited: Option<&NamespaceResolver>,
+    accept: fn(&quick_xml::name::ResolveResult<'_>) -> bool,
 ) -> Result<Vec<Node>> {
     let kids = children(xml, parent)?;
     let Some(inherited) = inherited else {
@@ -1207,7 +1254,7 @@ fn drawing_children(
                 &scope
             };
         let (ns, _) = bindings.resolve_element(name);
-        if crate::table::shape::is_drawingml(&ns, name, kid.local(xml), &None, false) {
+        if accept(&ns) {
             drawing.push(kid);
         }
     }
@@ -1761,7 +1808,15 @@ fn bool_value(value: bool) -> &'static [u8] {
 }
 
 /// Rewrite an `a:rPr` (or `a:endParaRPr`) element's bytes.
+#[cfg(test)]
 fn rewrite_rpr(element: &[u8], properties: &TextProperties<'_>) -> Result<Vec<u8>> {
+    rewrite_scoped_rpr(element, properties, None)
+}
+fn rewrite_scoped_rpr(
+    element: &[u8],
+    properties: &TextProperties<'_>,
+    scope: Option<&NamespaceResolver>,
+) -> Result<Vec<u8>> {
     let prefix = root(element)?.prefix(element);
     let size;
     let mut attributes: Vec<(&[u8], Option<&[u8]>)> = Vec::new();
@@ -1826,7 +1881,7 @@ fn rewrite_rpr(element: &[u8], properties: &TextProperties<'_>) -> Result<Vec<u8
         || extra.complex_script.is_some()
     {
         let node = root(element)?;
-        let kids = children(element, &node)?;
+        let kids = drawing_children(element, &node, scope)?;
         for (name, face) in [
             ("latin", properties.latin),
             ("ea", extra.east_asian),
@@ -1866,7 +1921,7 @@ fn rewrite_rpr(element: &[u8], properties: &TextProperties<'_>) -> Result<Vec<u8
             }
         }
     }
-    rewrite_properties(element, &attributes, &changes, rpr_rank)
+    rewrite_scoped_properties(element, &attributes, &changes, rpr_rank, scope)
 }
 
 fn alignment_token(value: Alignment) -> &'static [u8] {
@@ -1918,6 +1973,15 @@ pub(super) fn rewrite_run(
     properties: &TextProperties<'_>,
     text: Option<&str>,
 ) -> Result<Vec<u8>> {
+    rewrite_scoped_run(run, properties, text, None)
+}
+
+fn rewrite_scoped_run(
+    run: &[u8],
+    properties: &TextProperties<'_>,
+    text: Option<&str>,
+    inherited: Option<&NamespaceResolver>,
+) -> Result<Vec<u8>> {
     let node = root(run)?;
     let prefix = node.prefix(run).to_vec();
     let field = node.local(run) == b"fld";
@@ -1928,7 +1992,8 @@ pub(super) fn rewrite_run(
             "run text applies to a text run (a:r) or a field's cached result (a:fld)",
         ));
     }
-    let kids = children(run, &node)?;
+    let kids = drawing_children(run, &node, inherited)?;
+    let scope = child_scope(run, &node, inherited)?;
     let mut splices = Splices::new();
     let mut body = run.to_vec();
     let mut node = node;
@@ -1958,14 +2023,15 @@ pub(super) fn rewrite_run(
     if properties.has_run_properties() {
         match child(&body, &kids, b"rPr") {
             Some(rpr) if !kids.is_empty() => {
-                let replaced = rewrite_rpr(&body[rpr.span.clone()], properties)?;
+                let replaced =
+                    rewrite_scoped_rpr(&body[rpr.span.clone()], properties, scope.as_deref())?;
                 splices.replace(rpr.span.clone(), replaced);
             },
             _ => {
                 let mut empty = b"<".to_vec();
                 empty.extend_from_slice(&qualified(&prefix, "rPr"));
                 empty.extend_from_slice(b"/>");
-                let created = rewrite_rpr(&empty, properties)?;
+                let created = rewrite_scoped_rpr(&empty, properties, scope.as_deref())?;
                 if created != empty {
                     splices.insert(node.open_end, created);
                 } else if originally_empty && text.is_none() {
@@ -2009,7 +2075,12 @@ pub(super) fn rewrite_run(
 /// Split a text run so that bytes `span` of its text are a run of their
 /// own, with `properties` (and their replacement text) applied to it; the
 /// other parts keep the run's markup with their part of the text.
-fn split_run(run: &[u8], span: Range<usize>, properties: &TextProperties<'_>) -> Result<Vec<u8>> {
+fn split_run(
+    run: &[u8],
+    span: Range<usize>,
+    properties: &TextProperties<'_>,
+    inherited: Option<&NamespaceResolver>,
+) -> Result<Vec<u8>> {
     let node = root(run)?;
     if node.local(run) != b"r" {
         return Err(Error::refused(
@@ -2018,7 +2089,7 @@ fn split_run(run: &[u8], span: Range<usize>, properties: &TextProperties<'_>) ->
             "a run span applies to a text run (a:r)",
         ));
     }
-    let kids = children(run, &node)?;
+    let kids = drawing_children(run, &node, inherited)?;
     let t = child(run, &kids, b"t").ok_or_else(|| invalid("a text run has no a:t element"))?;
     let text = if t.empty {
         String::new()
@@ -2048,12 +2119,27 @@ fn split_run(run: &[u8], span: Range<usize>, properties: &TextProperties<'_>) ->
     let plain = TextProperties::default();
     let mut output = Vec::with_capacity(run.len() * 3);
     if span.start > 0 {
-        output.extend_from_slice(&rewrite_run(run, &plain, Some(&text[..span.start]))?);
+        output.extend_from_slice(&rewrite_scoped_run(
+            run,
+            &plain,
+            Some(&text[..span.start]),
+            inherited,
+        )?);
     }
     let middle = properties.text.unwrap_or(&text[span.clone()]);
-    output.extend_from_slice(&rewrite_run(run, properties, Some(middle))?);
+    output.extend_from_slice(&rewrite_scoped_run(
+        run,
+        properties,
+        Some(middle),
+        inherited,
+    )?);
     if span.end < text.len() {
-        output.extend_from_slice(&rewrite_run(run, &plain, Some(&text[span.end..]))?);
+        output.extend_from_slice(&rewrite_scoped_run(
+            run,
+            &plain,
+            Some(&text[span.end..]),
+            inherited,
+        )?);
     }
     Ok(output)
 }
@@ -2122,9 +2208,28 @@ fn rewrite_paragraph(
     span: Option<Range<usize>>,
     properties: &TextProperties<'_>,
 ) -> Result<Vec<u8>> {
+    rewrite_scoped_paragraph(paragraph, run, span, properties, None)
+}
+
+fn rewrite_scoped_paragraph(
+    paragraph: &[u8],
+    run: Option<usize>,
+    span: Option<Range<usize>>,
+    properties: &TextProperties<'_>,
+    inherited: Option<&NamespaceResolver>,
+) -> Result<Vec<u8>> {
     let node = root(paragraph)?;
     let prefix = node.prefix(paragraph).to_vec();
-    let kids = children(paragraph, &node)?;
+    let kids = drawing_children(paragraph, &node, inherited)?;
+    let scope = child_scope(paragraph, &node, inherited)?;
+    let scope = scope.as_deref();
+    if properties.text.is_some()
+        && run.is_none()
+        && inherited.is_some()
+        && children(paragraph, &node)?.len() != kids.len()
+    {
+        return Err(dropped_content());
+    }
     let mut splices = Splices::new();
     if let Some(run) = run {
         let target = kids
@@ -2140,8 +2245,8 @@ fn rewrite_paragraph(
             })?;
         let element = &paragraph[target.span.clone()];
         let replaced = match span {
-            Some(span) => split_run(element, span, properties)?,
-            None => rewrite_run(element, properties, properties.text)?,
+            Some(span) => split_run(element, span, properties, scope)?,
+            None => rewrite_scoped_run(element, properties, properties.text, scope)?,
         };
         splices.replace(target.span.clone(), replaced);
         return splices.apply(paragraph);
@@ -2157,6 +2262,7 @@ fn rewrite_paragraph(
             properties.align,
             &properties.paragraph,
             properties.strict,
+            scope,
         )?;
         if before != after {
             if let Some(ppr) = ppr {
@@ -2177,7 +2283,7 @@ fn rewrite_paragraph(
             } else {
                 template
             };
-            rewrite_rpr(&base, properties)?
+            rewrite_scoped_rpr(&base, properties, scope)?
         } else {
             template
         };
@@ -2229,7 +2335,7 @@ fn rewrite_paragraph(
             let empty = [b"<", name.as_slice(), b"/>"].concat();
             let mark = child(paragraph, &kids, b"endParaRPr");
             let before = mark.map_or(empty.as_slice(), |m| &paragraph[m.span.clone()]);
-            let after = rewrite_rpr(before, properties)?;
+            let after = rewrite_scoped_rpr(before, properties, scope)?;
             if before != after {
                 if let Some(mark) = mark {
                     splices.replace(mark.span.clone(), after);
@@ -2239,7 +2345,8 @@ fn rewrite_paragraph(
             }
         } else {
             for kid in runs {
-                let replaced = rewrite_run(&paragraph[kid.span.clone()], properties, None)?;
+                let replaced =
+                    rewrite_scoped_run(&paragraph[kid.span.clone()], properties, None, scope)?;
                 splices.replace(kid.span.clone(), replaced);
             }
         }
@@ -2278,9 +2385,11 @@ fn rewrite_body(
     run: Option<usize>,
     span: Option<Range<usize>>,
     properties: &TextProperties<'_>,
+    inherited: Option<&NamespaceResolver>,
 ) -> Result<Vec<u8>> {
     let node = root(body)?;
-    let kids = children(body, &node)?;
+    let kids = drawing_children(body, &node, inherited)?;
+    let scope = child_scope(body, &node, inherited)?;
     let paragraphs: Vec<&Node> = kids.iter().filter(|kid| kid.local(body) == b"p").collect();
     let mut splices = Splices::new();
     match paragraph {
@@ -2289,13 +2398,24 @@ fn rewrite_body(
                 index,
                 len: paragraphs.len(),
             })?;
-            let replaced = rewrite_paragraph(&body[target.span.clone()], run, span, properties)?;
+            let replaced = rewrite_scoped_paragraph(
+                &body[target.span.clone()],
+                run,
+                span,
+                properties,
+                scope.as_deref(),
+            )?;
             splices.replace(target.span.clone(), replaced);
         },
         None => {
             for target in paragraphs {
-                let replaced =
-                    rewrite_paragraph(&body[target.span.clone()], None, None, properties)?;
+                let replaced = rewrite_scoped_paragraph(
+                    &body[target.span.clone()],
+                    None,
+                    None,
+                    properties,
+                    scope.as_deref(),
+                )?;
                 splices.replace(target.span.clone(), replaced);
             }
         },
@@ -2304,7 +2424,12 @@ fn rewrite_body(
         let node = child(body, &kids, b"bodyPr")
             .ok_or_else(|| invalid("the selected text body has no bodyPr"))?;
         let before = &body[node.span.clone()];
-        let after = body_format::rewrite(before, &properties.frame, properties.strict)?;
+        let after = body_format::rewrite(
+            before,
+            &properties.frame,
+            properties.strict,
+            scope.as_deref(),
+        )?;
         if after != before {
             splices.replace(node.span.clone(), after);
         }
@@ -2410,6 +2535,7 @@ fn rewrite_sppr(
     kids: &[Node],
     properties: &TextProperties<'_>,
     splices: &mut Splices,
+    inherited: &NamespaceResolver,
 ) -> Result<()> {
     let sppr = child(shape, kids, b"spPr")
         .or_else(|| child(shape, kids, b"grpSpPr"))
@@ -2418,7 +2544,8 @@ fn rewrite_sppr(
             "set_text_properties",
             "the shape has no shape properties",
         ))?;
-    let sppr_kids = children(shape, sppr)?;
+    let sppr_kids = drawing_children(shape, sppr, Some(inherited))?;
+    let scope = element_scope(shape, sppr, inherited)?;
     let sibling = DrawingSibling::new(shape, sppr_kids.first(), properties.strict);
     let prefix = sibling.prefix;
     let mut changes = Vec::new();
@@ -2429,6 +2556,7 @@ fn rewrite_sppr(
         &properties.drawing,
         properties.strict,
         &mut changes,
+        &scope,
     )?;
     if let Some(preset) = properties.geometry {
         let current = child(shape, &sppr_kids, b"prstGeom")
@@ -2477,7 +2605,7 @@ fn rewrite_sppr(
         return Ok(());
     }
     let element = &shape[sppr.span.clone()];
-    let rewritten = rewrite_properties(element, &[], &changes, sppr_rank)?;
+    let rewritten = rewrite_scoped_properties(element, &[], &changes, sppr_rank, Some(inherited))?;
     if rewritten != element {
         splices.replace(sppr.span.clone(), rewritten);
     }
@@ -2489,9 +2617,11 @@ fn rewrite_shape(
     shape: &[u8],
     target: TextTarget,
     properties: &TextProperties<'_>,
+    inherited: &NamespaceResolver,
 ) -> Result<Vec<u8>> {
     let node = root(shape)?;
-    let kids = children(shape, &node)?;
+    let kids = shape_children(shape, &node, inherited)?;
+    let scope = element_scope(shape, &node, inherited)?;
     let mut splices = Splices::new();
     if properties.drawing.crop.iter().any(Option::is_some) {
         drawing_format::crop(
@@ -2500,6 +2630,7 @@ fn rewrite_shape(
             &properties.drawing.crop,
             properties.strict,
             &mut splices,
+            &scope,
         )?;
     }
     let drawing = &properties.drawing;
@@ -2508,13 +2639,20 @@ fn rewrite_shape(
         || drawing.contrast.is_some()
         || drawing.compression.is_some()
     {
-        drawing_format::image(shape, &kids, drawing, properties.strict, &mut splices)?;
+        drawing_format::image(
+            shape,
+            &kids,
+            drawing,
+            properties.strict,
+            &mut splices,
+            &scope,
+        )?;
     }
     if properties.geometry.is_some()
         || properties.shape_fill.is_some()
         || drawing.has_shape_properties()
     {
-        rewrite_sppr(shape, &kids, properties, &mut splices)?;
+        rewrite_sppr(shape, &kids, properties, &mut splices, &scope)?;
     }
     if !properties.has_body_properties() {
         return splices.apply(shape);
@@ -2544,8 +2682,10 @@ fn rewrite_shape(
     };
     let element = &shape[body.span.clone()];
     let replaced = match (target, properties.text) {
-        (TextTarget::Shape { .. }, Some(text)) => rewrite_body_text(element, text, properties)?,
-        _ => rewrite_body(element, paragraph, run, span, properties)?,
+        (TextTarget::Shape { .. }, Some(text)) => {
+            rewrite_body_text(element, text, properties, Some(&scope))?
+        },
+        _ => rewrite_body(element, paragraph, run, span, properties, Some(&scope))?,
     };
     splices.replace(body.span.clone(), replaced);
     splices.apply(shape)
@@ -2568,7 +2708,7 @@ struct ShapeParagraphs {
 impl ShapeParagraphs {
     fn locate(shape: &[u8], inherited: &NamespaceResolver) -> Result<Self> {
         let node = root(shape)?;
-        let kids = children(shape, &node)?;
+        let kids = shape_children(shape, &node, inherited)?;
         let body = child(shape, &kids, b"txBody").ok_or(Error::refused(
             litchi_core::edit::RefusalKind::UnsupportedTarget,
             "set_text_properties",
@@ -2576,7 +2716,7 @@ impl ShapeParagraphs {
         ))?;
         let shape_scope = element_scope(shape, &node, inherited)?;
         let scope = element_scope(shape, body, &shape_scope)?;
-        let spans = children(shape, body)?
+        let spans = drawing_children(shape, body, Some(&shape_scope))?
             .into_iter()
             .filter(|kid| kid.local(shape) == b"p")
             .map(|paragraph| paragraph.span)
@@ -2701,6 +2841,7 @@ fn rewrite_cell_run(
         Some(run),
         span,
         properties,
+        Some(&element_scope(cell, &node, inherited)?),
     )?;
     let mut splices = Splices::new();
     splices.replace(body.span.clone(), rewritten);
@@ -2731,6 +2872,7 @@ fn rewrite_cell_paragraph(
         None,
         None,
         properties,
+        Some(&element_scope(cell, &node, inherited)?),
     )?;
     let mut splices = Splices::new();
     splices.replace(body.span.clone(), rewritten);
@@ -2787,9 +2929,17 @@ fn rewrite_scoped_cell(
             "the table cell has no text body",
         ))?;
         let element = &cell[body.span.clone()];
+        let parent_scope = child_scope(cell, &node, scope)?;
         let rewritten = match properties.text {
-            Some(text) => rewrite_body_text(element, text, properties)?,
-            None => rewrite_body(element, None, None, None, properties)?,
+            Some(text) => rewrite_body_text(element, text, properties, parent_scope.as_deref())?,
+            None => rewrite_body(
+                element,
+                None,
+                None,
+                None,
+                properties,
+                parent_scope.as_deref(),
+            )?,
         };
         splices.replace(body.span.clone(), rewritten);
     }
@@ -2914,9 +3064,18 @@ fn rewrite_scoped_cell(
 /// Replace a text body's paragraphs with one paragraph per line, keeping the
 /// first paragraph's `a:pPr`, its first run's `a:rPr` and its
 /// `a:endParaRPr`.
-fn rewrite_body_text(body: &[u8], text: &str, properties: &TextProperties<'_>) -> Result<Vec<u8>> {
+fn rewrite_body_text(
+    body: &[u8],
+    text: &str,
+    properties: &TextProperties<'_>,
+    inherited: Option<&NamespaceResolver>,
+) -> Result<Vec<u8>> {
     let node = root(body)?;
-    let kids = children(body, &node)?;
+    let kids = drawing_children(body, &node, inherited)?;
+    let scope = child_scope(body, &node, inherited)?;
+    if inherited.is_some() && children(body, &node)?.len() != kids.len() {
+        return Err(dropped_content());
+    }
     let paragraphs: Vec<&Node> = kids.iter().filter(|kid| kid.local(body) == b"p").collect();
     if let (Some(first), Some(last)) = (paragraphs.first(), paragraphs.last()) {
         let replaced = first.span.start..last.span.end;
@@ -2997,7 +3156,12 @@ fn rewrite_body_text(body: &[u8], text: &str, properties: &TextProperties<'_>) -
         let node = child(body, &kids, b"bodyPr")
             .ok_or_else(|| invalid("the selected text body has no bodyPr"))?;
         let before = &body[node.span.clone()];
-        let after = body_format::rewrite(before, &properties.frame, properties.strict)?;
+        let after = body_format::rewrite(
+            before,
+            &properties.frame,
+            properties.strict,
+            scope.as_deref(),
+        )?;
         if after != before {
             splices.replace(node.span.clone(), after);
         }

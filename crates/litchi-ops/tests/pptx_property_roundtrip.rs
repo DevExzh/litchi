@@ -1567,12 +1567,12 @@ fn cell_format_and_run_paths_omit_invalid_optional_values_independently() {
 
 #[test]
 fn display_text_keeps_structural_and_resource_errors() {
-    use litchi_drawingml::text::body::reader::{Limits, for_display};
+    use litchi_drawingml::text::body::reader::{Limits, paragraphs_for_display};
     use quick_xml::name::NamespaceResolver;
     let xml=br#"<a:txBody xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:p><a:r><a:rPr b="bad"/><a:t>abc</a:t></a:r></a:p></a:txBody>"#;
-    assert!(for_display(xml, NamespaceResolver::default(), Limits::DEFAULT).is_ok());
+    assert!(paragraphs_for_display(xml, NamespaceResolver::default(), Limits::DEFAULT).is_ok());
     assert!(
-        for_display(
+        paragraphs_for_display(
             &xml[..xml.len() - 10],
             NamespaceResolver::default(),
             Limits::DEFAULT
@@ -1580,7 +1580,7 @@ fn display_text_keeps_structural_and_resource_errors() {
         .is_err()
     );
     assert!(matches!(
-        for_display(
+        paragraphs_for_display(
             xml,
             NamespaceResolver::default(),
             Limits::new(1, 1, 1, 1).unwrap()

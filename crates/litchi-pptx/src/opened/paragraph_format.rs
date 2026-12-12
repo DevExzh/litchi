@@ -120,6 +120,7 @@ pub(super) fn rewrite(
     align: Option<Option<Alignment>>,
     format: &ParagraphFormat,
     strict: bool,
+    scope: Option<&quick_xml::name::NamespaceResolver>,
 ) -> Result<Vec<u8>> {
     let prefix = qualified(prefix, "");
     let prefix = std::str::from_utf8(&prefix).map_err(|_| invalid("invalid paragraph prefix"))?;
@@ -160,7 +161,7 @@ pub(super) fn rewrite(
     }
     if let Some(list) = format.list {
         let node = super::root(element)?;
-        let kids = super::children(element, &node)?;
+        let kids = super::drawing_children(element, &node, scope)?;
         let attr = |child: &[u8], key: &[u8]| -> Result<Option<String>> {
             match super::child(element, &kids, child) {
                 Some(n) => super::element_attribute(&element[n.span.clone()], key),
@@ -177,7 +178,7 @@ pub(super) fn rewrite(
             _ => false,
         };
         if same {
-            return rewrite_properties(element, &attrs, &changes, rank);
+            return super::rewrite_scoped_properties(element, &attrs, &changes, rank, scope);
         }
 
         // Replace any local or inherited symbol font when switching list styles.
@@ -226,7 +227,7 @@ pub(super) fn rewrite(
             bytes: bullet,
         });
     }
-    rewrite_properties(element, &attrs, &changes, rank)
+    super::rewrite_scoped_properties(element, &attrs, &changes, rank, scope)
 }
 
 #[cfg(test)]
@@ -239,12 +240,18 @@ mod tests {
             list: Some(Some(ListStyle::Character('§'))),
             ..Default::default()
         };
-        assert_eq!(rewrite(source, b"x", None, &format, false).unwrap(), source);
+        assert_eq!(
+            rewrite(source, b"x", None, &format, false, None).unwrap(),
+            source
+        );
         let clear = ParagraphFormat {
             list: Some(None),
             ..Default::default()
         };
         let font = br#"<x:pPr><x:buFont typeface="Wingdings"/></x:pPr>"#;
-        assert_eq!(rewrite(font, b"x", None, &clear, false).unwrap(), font);
+        assert_eq!(
+            rewrite(font, b"x", None, &clear, false, None).unwrap(),
+            font
+        );
     }
 }

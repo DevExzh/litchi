@@ -385,3 +385,57 @@ fn a_grid_with_a_missing_column_cannot_shrink_the_frame() {
         }
     }
 }
+
+#[test]
+fn local_rebindings_and_undeclarations_do_not_select_foreign_namesakes() {
+    let bytes = edit_part(&fixture(SHAPES), SLIDE, |s| {
+        let s = replace(
+            s,
+            "<p:sld ",
+            r#"<p:sld xmlns:q="http://schemas.openxmlformats.org/drawingml/2006/ma&#x69;n" "#,
+        );
+        let s = replace(
+            &s,
+            "<a:noFill/></p:spPr>",
+            r#"<a:noFill/><q:ln xmlns:q="urn:other" w="123"/><q:ln w="25400"/></p:spPr>"#,
+        );
+        let s = replace(
+            &s,
+            "<a:spAutoFit/>",
+            r#"<normAutofit xmlns="" fontScale="45000"/><q:normAutofit fontScale="77000"/>"#,
+        );
+        replace(
+            &s,
+            "<a:tcPr/>",
+            r#"<q:tcPr xmlns:q="urn:other" marL="123"/><q:tcPr marL="25400"/>"#,
+        )
+    });
+    for file in owners(&bytes) {
+        let changed = file
+            .set(
+                SHAPE,
+                props! {Key::wire("lineWidth")=>"4pt",Key::wire("fontScale")=>"80%"},
+            )
+            .unwrap()
+            .set(CELL, props! {Key::wire("padding.left")=>"4pt"})
+            .unwrap()
+            .to_bytes()
+            .unwrap();
+        let package = litchi_opc::OpcPackage::from_bytes(&changed, Default::default()).unwrap();
+        let part = package
+            .get_part(&litchi_opc::PackURI::new(SLIDE).unwrap())
+            .unwrap();
+        let slide = std::str::from_utf8(part.blob()).unwrap();
+        for foreign in [
+            r#"<q:ln xmlns:q="urn:other" w="123"/>"#,
+            r#"<normAutofit xmlns="" fontScale="45000"/>"#,
+            r#"<q:tcPr xmlns:q="urn:other" marL="123"/>"#,
+        ] {
+            assert!(slide.contains(foreign), "lost {foreign}");
+        }
+        let after = open_bytes(changed).unwrap();
+        assert_eq!(value(&after, SHAPE, "lineWidth").as_deref(), Some("4pt"));
+        assert_eq!(value(&after, SHAPE, "fontScale").as_deref(), Some("80%"));
+        assert_eq!(value(&after, CELL, "padding.left").as_deref(), Some("4pt"));
+    }
+}
