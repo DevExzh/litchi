@@ -339,7 +339,13 @@ impl NameTable {
             Expr::Name(operand) | Expr::Call(Function::Custom(operand), _) => {
                 self.resolve(operand, current, sheet_index, NameSyntax::SpreadsheetMl)
             },
-            Expr::Call(Function::Named(spelling), _) => self.lookup(spelling, current, true),
+            // An unqualified native call is a function token. PtgName
+            // operands and explicitly qualified calls remain name operands.
+            Expr::Call(Function::Named(spelling), _)
+                if crate::formula::functions::biff12_by_name(spelling).is_none() =>
+            {
+                self.lookup(spelling, current, true)
+            },
             _ => None,
         }
     }

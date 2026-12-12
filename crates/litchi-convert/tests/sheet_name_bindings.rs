@@ -1311,3 +1311,55 @@ fn transfer_detects_reordered_and_divergent_cycles() {
     transfer_name(&source, &equivalent, true);
     transfer_name(&source, &broken, false);
 }
+
+#[test]
+fn native_calls_do_not_bind_to_same_spelled_function_declarations() {
+    for function in ["SUM", "MIN", "AVERAGE"] {
+        let mut book = xml::Workbook::default();
+        let mut name = declaration(function, xml::NameScope::Workbook, "89");
+        name.function = true;
+        book.names.push(name);
+        let mut sheet = xml::Sheet::new("East");
+        let formula = format!("{function}($C$1:$C$1)");
+        sheet.cells.push(operand_cell(0, &formula, 3.));
+        sheet.cells.push(xml::Cell {
+            row: 0,
+            column: 2,
+            xf: 0,
+            value: xml::Value::Number(3.),
+            formula: None,
+        });
+        add_rules(&mut sheet, &formula);
+        book.sheets.push(sheet);
+        let bytes = xlsx_bytes(&book);
+        for target in [FileFormat::Xls, FileFormat::Xlsb] {
+            let result = convert(&bytes, target, &Options::new()).unwrap();
+            assert!(
+                result
+                    .report
+                    .findings()
+                    .iter()
+                    .all(|f| f.category == Category::DefinedNames),
+                "{:?}",
+                result.report.findings()
+            );
+            let back = convert(&result.output, FileFormat::Xlsx, &Options::new()).unwrap();
+            let part =
+                litchi_opc::OpcPackage::from_bytes(&back.output, Default::default()).unwrap();
+            let xml = std::str::from_utf8(
+                part.get_part(&litchi_opc::PackURI::new("/xl/worksheets/sheet1.xml").unwrap())
+                    .unwrap()
+                    .blob(),
+            )
+            .unwrap();
+            assert_eq!(xml.matches(&format!("{function}(")).count(), 4, "{xml}");
+        }
+        let pkg = litchi_xlsx::Package::from_bytes(&bytes).unwrap();
+        assert!(
+            pkg.workbook_ref()
+                .defined_name_dependency(0)
+                .unwrap()
+                .is_none()
+        );
+    }
+}
