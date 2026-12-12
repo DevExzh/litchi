@@ -160,10 +160,12 @@ def rendering_contracts(directory):
     plain = "Apple 123"
     longest = "W" * 32
     for control in ("", r"\pard", r"\b", r"\i", r"\qr", r"\qc"):
-        for text in (plain, longest):
-            path = directory / f"body-{control[1:]}-{len(text)}.rtf"
-            path.write_text(r"{\rtf1\ansi" + control + " " + text + "}", encoding="ascii")
-            yield path
+        for delimiter in ("", " ") if control else ("",):
+            for text in (plain, longest):
+                path = directory / f"body-{control[1:]}-{len(delimiter)}-{len(text)}.rtf"
+                source = r"{\rtf1\ansi" + delimiter + control + " " + text + "}"
+                path.write_text(source, encoding="ascii")
+                yield path
     for name in ("PAGE", "NUMPAGES"):
         path = directory / f"{name}.rtf"
         path.write_text(r"{\rtf1\ansi {\field{\*\fldinst " + name + r"}{\fldrslt 1}}}",

@@ -91,9 +91,18 @@ impl Rendering {
             }
             // Each body sample has at most one argument-free initial
             // control, applied to the whole single visible paragraph.
-            if [" ", r"\pard ", r"\b ", r"\i ", r"\qr ", r"\qc "]
-                .iter()
-                .any(|prefix| body.strip_prefix(prefix).is_some_and(single_line))
+            // The delimiter after \ansi is required before plain text
+            // and optional before a backslash. Never trim body text.
+            let delimited = body.strip_prefix(' ');
+            if delimited.is_some_and(single_line)
+                || [r"\pard ", r"\b ", r"\i ", r"\qr ", r"\qc "]
+                    .iter()
+                    .any(|prefix| {
+                        delimited
+                            .unwrap_or(body)
+                            .strip_prefix(prefix)
+                            .is_some_and(single_line)
+                    })
             {
                 return false;
             }

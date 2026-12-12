@@ -1278,6 +1278,29 @@ fn binary_table_record_limits_are_measured_in_bytes() {
 }
 
 #[test]
+fn rtf_control_delimiters_do_not_consume_visible_whitespace() {
+    for target in [F::Docx, F::Doc] {
+        for delimiter in ["", " "] {
+            let input = format!(r"{{\rtf1\ansi{delimiter}\qr Berry}}");
+            convert(
+                input.as_bytes(),
+                target,
+                &Options::new().on_loss(OnLoss::Fail),
+            )
+            .unwrap();
+        }
+        for input in [
+            br"{\rtf1\ansi  Berry}".as_slice(),
+            br"{\rtf1\ansi \qr  Berry}",
+            br"{\rtf1\ansi \qr Berry }",
+            br"{\rtf1\ansi \qr\b Berry}",
+        ] {
+            loss(input, target, Category::ParagraphFormatting);
+        }
+    }
+}
+
+#[test]
 fn rendered_word_contracts_distinguish_decoding_from_layout() {
     let simple = format!(
         "<?xml version=\"1.0\"?>{}",
