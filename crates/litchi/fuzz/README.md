@@ -17,6 +17,7 @@
 | `odf_grid_limits` | Check XML limits and repeated rows and columns in OpenDocument spreadsheets. |
 | `rtf_group_limits` | Check the exact event budget for repeated, nested RTF paragraphs. |
 | `sheet_formulas` | Write and recalculate small arithmetic formulas in XLS, XLSB and XLSX workbooks. |
+| `open_limited` | Open arbitrary bytes under tight limits, then read, recalculate, edit and save. |
 
 ```sh
 cargo +nightly fuzz run <target>

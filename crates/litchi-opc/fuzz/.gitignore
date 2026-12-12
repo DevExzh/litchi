@@ -3,3 +3,5 @@
 /coverage/
 /corpus/**
 !/corpus/**/
+!/corpus/parse_opc/comment.docx
+!/corpus/parse_opc/column_style.xlsx

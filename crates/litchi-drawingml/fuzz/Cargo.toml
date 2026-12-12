@@ -16,6 +16,13 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "parse_theme"
+path = "fuzz_targets/parse_theme.rs"
+test = false
+doc = false
+bench = false
+
 [dependencies]
 libfuzzer-sys = "0.4.13"
 litchi-drawingml = { path = ".." }

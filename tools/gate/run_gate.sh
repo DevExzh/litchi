@@ -40,7 +40,7 @@ export PATH="$GATE_DIR/tools/gate/bin:$CARGO_HOME/bin:/usr/local/bin:/usr/bin:/b
 unset LITCHI_CAPPED RUSTC
 
 export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-8} RUST_TEST_THREADS=${RUST_TEST_THREADS:-8}
-export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$GATE_DIR/target} CARGO_INCREMENTAL=0
+export CARGO_TARGET_DIR=$GATE_DIR/target CARGO_INCREMENTAL=0
 export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_TERM_COLOR=never
 [ "${GATE_OFFLINE:-}" = 1 ] && export CARGO_NET_OFFLINE=true
 export TMPDIR=${GATE_TMPDIR:-/tmp/litchi-gate-$(id -u)/$NAME}
@@ -149,6 +149,12 @@ selected() {  # selected <index> <name>
 SELECT=("$@")
 G=${GATE_OUT:-$GATE_DIR/target/gate-results/$NAME}
 export GATE_RESULTS=$G
+# The headroom check deletes generated caches under the target; a symbolic
+# link would point that deletion at a directory the gate does not own.
+if [ -L "$CARGO_TARGET_DIR" ]; then
+    echo "$CARGO_TARGET_DIR is a symbolic link; replace it with a real directory" >&2
+    exit 2
+fi
 mkdir -p "$TMPDIR" "$G" "$CARGO_TARGET_DIR"
 
 {

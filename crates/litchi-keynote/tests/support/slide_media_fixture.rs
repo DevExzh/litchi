@@ -657,6 +657,11 @@ pub(super) fn with_movie_payload(
 const THEME: u64 = 80;
 const STYLESHEET: u64 = 81;
 
+/// Add the type-11015 DataMetadataMap witness required when a lifecycle edit
+/// removes the final physical owner of a DataInfo record.  The existing media
+/// replacement fixture intentionally omits that optional graph because it
+/// never removes records; lifecycle tests keep the two admission profiles
+/// separate instead of weakening the shared fixture.
 pub(super) fn with_data_metadata_map(source: &[u8]) -> TestResult<Vec<u8>> {
     let mut metadata = tsp::PackageMetadata::decode(metadata_stream(source)?.as_slice())?;
     metadata.data_metadata_map = Some(tsp::Reference {

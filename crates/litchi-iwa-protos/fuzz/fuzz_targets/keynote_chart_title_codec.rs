@@ -854,14 +854,6 @@ fn assert_unknown_fields_preserved(source: &[u8], output: &[u8]) {
     );
 }
 
-fn selected_field_spans(source: &[u8]) -> Vec<&[u8]> {
-    wire_field_spans(source)
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|(number, raw)| is_selected_field(number).then_some(raw))
-        .collect()
-}
-
 fn unknown_field_spans(source: &[u8]) -> Vec<&[u8]> {
     wire_field_spans(source)
         .unwrap_or_default()

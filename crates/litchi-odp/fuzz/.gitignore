@@ -3,3 +3,5 @@
 /coverage/
 /corpus/**
 !/corpus/**/
+!/corpus/parse_odp/comments.odp
+!/corpus/parse_odp/parts.odp

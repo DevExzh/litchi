@@ -3,3 +3,5 @@
 /coverage/
 /corpus/**
 !/corpus/**/
+!/corpus/parse_zip/zip32-signed-store-deflate.zip
+!/corpus/parse_zip/zip64-central-local-signed.zip

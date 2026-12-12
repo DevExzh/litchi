@@ -16,6 +16,13 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "parse_vba_project"
+path = "fuzz_targets/parse_vba_project.rs"
+test = false
+doc = false
+bench = false
+
 [dependencies]
 libfuzzer-sys = "0.4.13"
 litchi-vba = { path = ".." }

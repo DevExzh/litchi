@@ -16,6 +16,13 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "parse_odp"
+path = "fuzz_targets/parse_odp.rs"
+test = false
+doc = false
+bench = false
+
 [dependencies]
 libfuzzer-sys = "0.4.13"
 litchi-odp = { path = ".." }

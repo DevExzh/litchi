@@ -3,3 +3,6 @@
 /coverage/
 /corpus/**
 !/corpus/**/
+!/corpus/parse_cfb/Simple.xls
+!/corpus/parse_cfb/documentProperties.doc
+!/corpus/parse_cfb/empty.ppt
