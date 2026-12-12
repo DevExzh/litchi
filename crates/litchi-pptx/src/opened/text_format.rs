@@ -1476,7 +1476,7 @@ fn rewrite_start_tag(
 }
 
 fn escape_attribute(value: &str) -> Vec<u8> {
-    quick_xml::escape::escape(value).as_bytes().to_vec()
+    litchi_drawingml::lexical::escape_attribute(value).into_bytes()
 }
 
 fn escape_text(value: &str, maximum: usize) -> Result<Vec<u8>> {

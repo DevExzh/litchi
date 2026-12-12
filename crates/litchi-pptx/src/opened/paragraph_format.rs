@@ -205,7 +205,7 @@ pub(super) fn rewrite(
             Some(ListStyle::Character(ch)) => Some(
                 format!(
                     r#"<{prefix}buChar char="{}"/>"#,
-                    quick_xml::escape::escape(ch.to_string())
+                    litchi_drawingml::lexical::escape_attribute(&ch.to_string())
                 )
                 .into_bytes(),
             ),

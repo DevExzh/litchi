@@ -764,3 +764,29 @@ fn retained_attribute_quotes_accept_both_quote_characters() {
         }
     }
 }
+
+#[test]
+fn string_attributes_keep_spaces_and_referenced_whitespace() {
+    let run = "/slide[1]/shape[1]/paragraph[1]/run[1]";
+    let bytes = edit_part(&fixture(SHAPES), SLIDE, |xml| {
+        replace(xml, r#"lang="en-US""#, r#"lang=" en-US ""#)
+    });
+    let file = open_bytes(bytes.clone()).unwrap();
+    assert_eq!(value(&file, run, "lang").as_deref(), Some(" en-US "));
+    assert_reapply(&bytes, run, "lang");
+    for requested in ["A\tB", "A\nB", "A\rB", " A  B ", "A & B's"] {
+        for key in ["font.ea", "font.cs", "lang"] {
+            let after = file
+                .set(run, props! {Key::wire(key)=>requested})
+                .unwrap()
+                .to_bytes()
+                .unwrap();
+            assert_eq!(
+                value(&open_bytes(after.clone()).unwrap(), run, key).as_deref(),
+                Some(requested),
+                "{key}"
+            );
+            assert_reapply(&after, run, key);
+        }
+    }
+}
