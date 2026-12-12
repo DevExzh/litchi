@@ -491,11 +491,6 @@ pub enum ChartFeature {
 #[non_exhaustive]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Reason {
-    /// An explicit source item was not consumed by the Word projection.
-    UnmappedSourceItem {
-        /// Qualified element, attribute or RTF control with its source context.
-        name: String,
-    },
     /// The target format has no equivalent construct.
     NotRepresentable,
     /// Select the `.xlsm` extension or [`Options::xlsm`](crate::Options::xlsm) to preserve this VBA project.
@@ -613,6 +608,11 @@ pub enum Reason {
     PivotTable {
         /// The cache, view or layout feature that prevented conversion.
         detail: &'static str,
+    },
+    /// An explicit source item was not consumed by the Word projection.
+    UnmappedSourceItem {
+        /// Qualified element, attribute or RTF control with its source context.
+        name: String,
     },
     /// A top-level compound-file stream or storage was left out of the output.
     OmittedCompoundEntry {

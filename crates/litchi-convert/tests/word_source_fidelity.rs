@@ -378,3 +378,37 @@ fn a_bookmark_enclosing_an_rtf_field_has_nonempty_binary_word_positions() {
     assert_eq!(marks[0].start, 1);
     assert!(marks[0].end > marks[0].start);
 }
+
+#[test]
+fn a_large_font_catalog_preserves_text_and_fits_the_native_docx_limit() {
+    use std::fmt::Write;
+    let mut input = String::from(r"{\rtf1\ansi{\fonttbl");
+    for index in 0..660 {
+        write!(
+            input,
+            r"{{\f{index}\fswiss\fcharset0\fprq2 Orchard international {index:03};}}"
+        )
+        .unwrap();
+    }
+    input.push_str(r"}\f659 Fruit}");
+    let out = convert(input.as_bytes(), F::Docx, &Options::new()).unwrap();
+    assert!(out.report.findings_in(Category::Fonts).next().is_some());
+    let pkg = Package::from_bytes(&out.output).unwrap();
+    let fonts = pkg.fonts().unwrap().unwrap();
+    assert!(!fonts.is_empty() && fonts.len() < 660);
+    assert!(pkg.document().unwrap().text().unwrap().contains("Fruit"));
+    let xml = pkg.part_xml("/word/document.xml").unwrap().unwrap();
+    assert!(
+        std::str::from_utf8(&xml)
+            .unwrap()
+            .contains("Orchard international 659")
+    );
+    assert!(matches!(
+        convert(
+            input.as_bytes(),
+            F::Docx,
+            &Options::new().on_loss(OnLoss::Fail)
+        ),
+        Err(Error::LossRefused { .. })
+    ));
+}

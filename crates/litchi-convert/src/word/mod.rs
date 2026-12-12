@@ -116,11 +116,61 @@ fn write_docx(
     let compose_options = litchi_docx::compose::Options::new()
         .max_xml_attributes(recorder.options().limits.max_xml_attributes)
         .map_err(|error| Error::write(FileFormat::Docx, error))?;
-    let written = litchi_docx::compose::write_with_options(&document, compose_options)
-        .map_err(|error| Error::write(FileFormat::Docx, error))?;
+    let written = match litchi_docx::compose::write_with_options(&document, compose_options) {
+        Err(litchi_docx::Error::FontLimit {
+            kind: litchi_docx::font::LimitKind::XmlAttributeBytes,
+            actual,
+            maximum,
+        }) if !document.font_faces.is_empty() => {
+            recorder.degraded(
+                Category::Fonts,
+                Location::Document,
+                Reason::ExceedsTargetLimit {
+                    limit: crate::report::TargetLimit::RecordSize,
+                    value: actual as u64,
+                    maximum: maximum as u64,
+                },
+            )?;
+            fit_font_table(&mut document.font_faces)?;
+            litchi_docx::compose::write_with_options(&document, compose_options)
+        },
+        result => result,
+    }
+    .map_err(|error| Error::write(FileFormat::Docx, error))?;
     bridge::record(&written.notices, recorder)?;
     audit_compose_shape(document, &written.package, recorder)?;
     Ok(written.package)
+}
+
+// Font names are part of the runs. Only the optional classification and
+// substitution table is trimmed when its own attribute budget is exhausted.
+fn fit_font_table(table: &mut litchi_docx::font::Table) -> Result<()> {
+    use litchi_docx::font::{Conformance, LimitKind, Limits};
+    let mut accepted = 0;
+    let mut rejected = table.len();
+    while accepted + 1 < rejected {
+        let count = accepted + (rejected - accepted) / 2;
+        let mut candidate = table.clone();
+        while candidate.len() > count {
+            candidate
+                .remove(candidate.len() - 1)
+                .map_err(|e| Error::write(FileFormat::Docx, e))?;
+        }
+        match candidate.xml(Conformance::Transitional, &Limits::DEFAULT) {
+            Ok(_) => accepted = count,
+            Err(litchi_docx::Error::FontLimit {
+                kind: LimitKind::XmlAttributeBytes,
+                ..
+            }) => rejected = count,
+            Err(error) => return Err(Error::write(FileFormat::Docx, error)),
+        }
+    }
+    while table.len() > accepted {
+        table
+            .remove(table.len() - 1)
+            .map_err(|e| Error::write(FileFormat::Docx, e))?;
+    }
+    Ok(())
 }
 
 fn audit_source_doc_shape(
