@@ -811,6 +811,63 @@ fn corpus_reads_agree_between_paragraphs_and_runs() {
 }
 
 #[test]
+fn relative_size_keeps_unrelated_effective_values_byte_identical() {
+    // A style-relative bold toggle, 16pt size, then a one-point increment.
+    let bytes = doc_with_run_modifiers([0x35, 8, 0x81, 0x43, 0x4a, 32, 0, 0x44, 0x2a, 1]);
+    let file = open_bytes(bytes.clone()).unwrap();
+    for path in ["/body/p[1]/r[1]", "/body/p[1]"] {
+        let edited = file
+            .set(
+                path,
+                props! {
+                    litchi_ops::Key::wire("bold") => true,
+                    litchi_ops::Key::wire("italic") => false,
+                    litchi_ops::Key::wire("hidden") => false,
+                    litchi_ops::Key::wire("highlight") => "none",
+                    litchi_ops::Key::wire("charSpacing") => "0pt",
+                    litchi_ops::Key::wire("underline") => "none",
+                    litchi_ops::Key::wire("dstrike") => false
+                },
+            )
+            .unwrap();
+        assert_eq!(edited.to_bytes().unwrap(), bytes);
+    }
+    let path = "/body/p[1]/r[1]";
+    let size = props! { litchi_ops::Key::wire("size") => "16pt" };
+    let changed = file.set(path, size.clone()).unwrap();
+    let read = reopen(&changed);
+    assert_eq!(prop(&read, path, "size").as_deref(), Some("16pt"));
+    assert_eq!(
+        read.set(path, size).unwrap().to_bytes().unwrap(),
+        changed.to_bytes().unwrap()
+    );
+}
+
+// Substitute an equal-length group in the builder's sole formatted run.
+fn doc_with_run_modifiers(group: [u8; 10]) -> Vec<u8> {
+    let mut builder = litchi_doc::Builder::new();
+    let format = CharacterFormatting {
+        bold: Some(true),
+        italic: Some(true),
+        font_size: Some(32),
+        ..Default::default()
+    };
+    builder
+        .add_paragraph_runs(vec![("text".into(), format)], Default::default())
+        .unwrap();
+    let mut bytes = builder.build().unwrap().to_bytes().unwrap();
+    let marker = [0x35, 8, 1, 0x36, 8, 1, 0x43, 0x4a, 32, 0];
+    let mut positions = bytes
+        .windows(marker.len())
+        .enumerate()
+        .filter_map(|(pos, value)| (value == marker).then_some(pos));
+    let offset = positions.next().unwrap();
+    assert_eq!(positions.next(), None);
+    bytes[offset..offset + group.len()].copy_from_slice(&group);
+    bytes
+}
+
+#[test]
 fn assigning_an_equal_bidi_language_repairs_the_old_opcode() {
     let mut builder = litchi_doc::Builder::new();
     builder

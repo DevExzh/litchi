@@ -26,6 +26,7 @@ pub struct CharacterSymbol {
 pub(crate) struct CharacterSource {
     pub(crate) legacy_complex_script_language: bool,
     pub(crate) requires_ordered_format_check: bool,
+    pub(crate) requires_ordered_size_check: bool,
 }
 
 /// Character Properties structure.

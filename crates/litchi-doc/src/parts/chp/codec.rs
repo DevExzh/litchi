@@ -392,7 +392,7 @@ impl CharacterProperties {
             },
             // Operation 0x3F: sprmCSizePos - Size and position (complex)
             0x3F => {
-                source.requires_ordered_format_check = true;
+                source.requires_ordered_size_check = true;
                 if let Some(operand) = sprm.operand_dword() {
                     let hps = operand & 0xFF;
                     if hps != 0 {
@@ -453,12 +453,13 @@ impl CharacterProperties {
             // Operation 0x43: sprmCHps - Font size in half-points
             0x43 => {
                 if let Some(hps) = sprm.operand_word() {
+                    source.requires_ordered_size_check = false;
                     chp.font_size = Some(hps);
                 }
             },
             // Operation 0x44: sprmCHpsInc - Font size increment
             0x44 => {
-                source.requires_ordered_format_check = true;
+                source.requires_ordered_size_check = true;
                 if let Some(inc) = sprm.operand_byte() {
                     let current = chp.font_size.unwrap_or(24);
                     chp.font_size = Some((i32::from(current) + i32::from(inc) * 2).max(2) as u16);
@@ -473,7 +474,7 @@ impl CharacterProperties {
             },
             // Operation 0x46: sprmCHpsPosAdj - Position adjustment
             0x46 => {
-                source.requires_ordered_format_check = true;
+                source.requires_ordered_size_check = true;
                 // Position adjustment
             },
             // Operation 0x47: sprmCMajority - Majority formatting
@@ -494,14 +495,14 @@ impl CharacterProperties {
             },
             // Operation 0x49: sprmCHpsNew50 - Font size (Word 6.0)
             0x49 => {
-                source.requires_ordered_format_check = true;
+                source.requires_ordered_size_check = true;
                 if let Some(hps) = sprm.operand_word() {
                     chp.font_size = Some(hps);
                 }
             },
             // Operation 0x4A: sprmCHpsInc1 - Font size increment
             0x4A => {
-                source.requires_ordered_format_check = true;
+                source.requires_ordered_size_check = true;
                 if let Some(inc) = sprm.operand_i16() {
                     let current = chp.font_size.unwrap_or(24);
                     chp.font_size = Some((i32::from(current) + i32::from(inc)).max(8) as u16);
@@ -520,7 +521,7 @@ impl CharacterProperties {
             },
             // Operation 0x4D: sprmCHpsMul - Font size multiplier
             0x4D => {
-                source.requires_ordered_format_check = true;
+                source.requires_ordered_size_check = true;
                 if let Some(multiplier) = sprm.operand_word() {
                     let percentage = f32::from(multiplier) / 100.0;
                     let current = chp.font_size.unwrap_or(24);

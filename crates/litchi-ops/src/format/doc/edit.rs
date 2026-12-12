@@ -52,7 +52,9 @@ impl Format {
         match self {
             Self::Bold(value) => run.bold().unwrap_or(false) == *value,
             Self::Italic(value) => run.italic().unwrap_or(false) == *value,
-            Self::Size(value) => run.font_size() == Some(*value),
+            Self::Size(value) => {
+                !run.requires_ordered_size_check() && run.font_size() == Some(*value)
+            },
             Self::Color(value) => {
                 run.color().map(|(red, green, blue)| [red, green, blue]) == *value
             },

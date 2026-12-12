@@ -633,6 +633,12 @@ impl Run {
         self.source.requires_ordered_format_check
     }
 
+    /// Whether a size adjustment follows the last explicit font size.
+    #[must_use]
+    pub fn requires_ordered_size_check(&self) -> bool {
+        self.source.requires_ordered_size_check
+    }
+
     /// Whether the effective complex-script language uses the obsolete 0x4A5F spelling.
     #[must_use]
     pub fn has_legacy_complex_script_language(&self) -> bool {
