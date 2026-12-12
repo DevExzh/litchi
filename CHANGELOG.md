@@ -574,6 +574,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- PPTX shape transfers leave vendor IDs alone, keep processed extension lists last and refuse inherited compatibility directives they cannot preserve.
+- PPTX text-box patches accept safe historical IDs and reject duplicate IDs or shapes after the tree extension list.
 - PPTX patches accept the earlier text-box whitespace attribute. Shape transfers preserve inherited namespaces and keep alternate extension lists last.
 - Cross-presentation slide copy refuses plans whose inverse cannot restore the original ZIP bytes.
 - PPTX shape additions reserve the shape-tree ID, keep extension lists last and emit schema-valid text. Command and batch text edits now agree with direct edits on slides containing alternate content.
