@@ -282,7 +282,7 @@ fn outline_groups_collapse_and_covered_text_is_reported() {
     let sheet = &book.sheets[0];
     for r in [1, 2] {
         assert_eq!(sheet.rows[&r].outline, 1);
-        assert!(sheet.rows[&r].hidden);
+        assert!(!sheet.rows[&r].hidden);
     }
     assert!(sheet.rows[&3].collapsed);
     assert_eq!(sheet.columns[0].outline, 1);
@@ -1409,6 +1409,27 @@ fn inherited_covered_cells_report_each_missing_lock_and_fill() {
                             column: 1
                         })
             );
+        }
+    }
+}
+
+#[test]
+fn collapsed_outline_does_not_hide_subtotal_members() {
+    for visibility in [
+        "",
+        r#" table:visibility="visible""#,
+        r#" table:visibility="collapse""#,
+    ] {
+        let body = format!(
+            r#"<table:table table:name="S"><table:table-row-group table:display="false"><table:table-row{visibility}><table:table-cell office:value-type="float" office:value="11"/></table:table-row></table:table-row-group><table:table-row><table:table-cell office:value-type="float" office:value="9"/></table:table-row><table:table-row><table:table-cell table:formula="of:=SUBTOTAL(109;[.A1:.A2])" office:value-type="float" office:value="20"/></table:table-row></table:table>"#
+        );
+        let (book, report) = workbook(&body);
+        let hidden = visibility.contains("collapse");
+        let rows = &book.sheets[0].rows;
+        assert_eq!(rows[&0].hidden, hidden);
+        assert!(rows[&1].collapsed);
+        if !hidden {
+            assert!(report.findings_in(Category::Calculation).next().is_some());
         }
     }
 }

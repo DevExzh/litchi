@@ -99,6 +99,7 @@ pub(in crate::sheet) fn read_for_target(
     }
     formats.named_styles(common.iter().chain([&doc]), &mut book, target, rec)?;
     let mut retained = 0u64;
+    let mut ambiguous_outline = None;
     // Row properties stay runs until every sheet has been counted.
     let mut row_runs = Vec::<(usize, u32, u32, RowInfo)>::new();
     let mut row_bytes = 0u64;
@@ -195,7 +196,6 @@ pub(in crate::sheet) fn read_for_target(
             if row
                 .attribute((TABLENS, "visibility"))
                 .is_some_and(|v| v != "visible")
-                || grouping(row, table, "table-row-group").1
             {
                 hidden_rows += count;
             }
@@ -252,12 +252,16 @@ pub(in crate::sheet) fn read_for_target(
                 .take_while(|a| *a != table)
                 .filter(|a| {
                     a.has_tag_name((TABLENS, "table-row-group"))
-                        && a.attribute((TABLENS, "display")) == Some("false")
+                        && matches!(a.attribute((TABLENS, "display")), Some("false" | "0"))
                 })
                 .count();
+            // Calc can retain a collapsed outline button while still including
+            // visible members in SUBTOTAL. Visibility belongs to the row.
+            if collapsed && !row_hidden(n) {
+                ambiguous_outline.get_or_insert(Location::Row { sheet: i, row });
+            }
             let group = RowInfo {
                 outline: outline.min(7) as u8,
-                hidden: collapsed,
                 collapsed: closed < folded,
                 ..Default::default()
             };
@@ -348,6 +352,30 @@ pub(in crate::sheet) fn read_for_target(
         }
     }
     names(body, NameScope::Workbook, &mut book, rec)?;
+    if let Some(loc) = ambiguous_outline {
+        let sensitive = |expr: &Expr| {
+            let mut found = false;
+            expr.walk(&mut |e| {
+                if let Expr::Call(litchi_sheet::formula::Function::Named(name), _) = e {
+                    found |= matches!(name.as_str(), "SUBTOTAL" | "AGGREGATE" | "_xlfn.AGGREGATE");
+                }
+            });
+            found
+        };
+        if book
+            .sheets
+            .iter()
+            .flat_map(|s| &s.cells)
+            .any(|cell| cell.formula.as_ref().is_some_and(|f| sensitive(&f.expr)))
+            || book
+                .names
+                .iter()
+                .any(|n| n.formula.as_ref().is_some_and(sensitive))
+        {
+            rec.degraded(Category::Calculation, loc, Reason::Approximated)?;
+        }
+        rec.degraded(Category::Dimensions, loc, Reason::Approximated)?;
+    }
     audit_calculation(settings, &book, rec)?;
     for n in body.descendants().filter(Node::is_element) {
         let cat = match (n.tag_name().namespace(), n.tag_name().name()) {
@@ -463,7 +491,7 @@ fn grouping(n: Node<'_, '_>, table: Node<'_, '_>, tag: &str) -> (usize, bool) {
             g.consumed();
             (
                 depth + 1,
-                collapsed || g.copied((TABLENS, "display")) == Some("false"),
+                collapsed || matches!(g.copied((TABLENS, "display")), Some("false" | "0")),
             )
         })
 }
@@ -921,7 +949,7 @@ impl Grid<'_, '_, '_> {
         let info = RowInfo {
             height,
             xf: output_xf,
-            hidden: group.hidden || row_hidden(n),
+            hidden: row_hidden(n),
             ..group
         };
         let default = RowInfo {
