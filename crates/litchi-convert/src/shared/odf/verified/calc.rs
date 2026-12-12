@@ -325,7 +325,12 @@ fn sheet(n: Element<'_>, styles: &Styles<'_>, names: &mut BTreeSet<String>) -> O
                 return None;
             }
             cols += count;
-            width += *styles.widths.get(band.attribute(STYLE)?)? * count as i64;
+            // Hidden bands still need metric and style checks, but do not
+            // consume printable space. Count all of them toward the grid cap.
+            let step = *styles.widths.get(band.attribute(STYLE)?)?;
+            if band.attribute(VIS) != Some("collapse") {
+                width += step * count as i64;
+            }
             if cols > 16 || width > 5_760_000 {
                 return None;
             }
@@ -335,8 +340,11 @@ fn sheet(n: Element<'_>, styles: &Styles<'_>, names: &mut BTreeSet<String>) -> O
             return None;
         }
         rows += 1;
-        height += u32::from(*styles.heights.get(band.attribute(STYLE)?)?);
-        if height > 640 {
+        let step = *styles.heights.get(band.attribute(STYLE)?)?;
+        if band.attribute(VIS) != Some("collapse") {
+            height += u32::from(step);
+        }
+        if height > 640 || rows > 64 {
             return None;
         }
         let mut covered = 0;

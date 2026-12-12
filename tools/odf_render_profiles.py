@@ -58,13 +58,13 @@ def accepted(folder):
         ("account", {}),
         ("totals", dict(font="Arial", size=12, height=24, alignment="end",
                         weight="bold", emphasis="italic", width="3.5cm")),
-        ("bands", dict(alignment="center", hidden=True, second=True)),
+        ("bands", dict(alignment="center", hidden=True, second=True, width="4cm")),
         ("fixed", dict(alignment="center", paper="a4", size=11, color="#990044")),
     ]:
         targets = ("xlsx",) if "paper" in options else ("xlsx", "xlsb")
         yield bill(folder, name, **options), targets
     yield bill(folder, "legacy", margin="1.5cm"), ("xls", "xlsx", "xlsb")
-    yield bill(folder, "regional", margin="1.5cm", hidden=True, second=True), ("xls", "xlsx", "xlsb")
+    yield bill(folder, "regional", margin="1.5cm", hidden=True, second=True, width="3.5cm"), ("xls", "xlsx", "xlsb")
 
     for name, options in [
         ("notes", dict(notes=note_frame())),
@@ -93,6 +93,7 @@ def refused(folder):
     yield bill(folder, "computed", formula='INDIRECT("A2")+8'), ("xlsx",)
     yield bill(folder, "inherited", formula="[.D1]+[.B2]"), ("xlsx",)
     yield bill(folder, "oversize", width="8cm"), ("xlsx",)
+    yield bill(folder, "over-page", width="4.5cm", hidden=True), ("xlsx", "xlsb")
 
 
 def deck(folder, name, *, title="Budget", text="Sales outlook", points=18, foreground="#213769",
