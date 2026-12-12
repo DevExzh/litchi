@@ -288,7 +288,7 @@ impl<'a> Styles<'a> {
             (Some(DRAWNS), "style-name") => "graphic",
             (Some(PRESENTATIONNS), "style-name") => "presentation",
             (Some(PRESENTATIONNS), "presentation-page-layout-name") => "presentation-page-layout",
-            (Some(DRAWNS), "master-page-name") => "master-page",
+            (Some(DRAWNS | STYLENS), "master-page-name") => "master-page",
             (Some(TEXTNS), "style-name") => match n.tag_name().name() {
                 "p" | "h" => "paragraph",
                 "list" => "list-style",

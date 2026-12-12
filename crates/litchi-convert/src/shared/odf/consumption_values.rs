@@ -64,6 +64,7 @@ pub(super) fn mapped(n: roxmltree::Node<'_, '_>, a: Attribute<'_, '_>) -> bool {
             | "font-name-complex"
             | "data-style-name"
             | "page-layout-name"
+            | "master-page-name"
             | "display-name"
             | "condition"
             | "apply-style-name"
@@ -92,6 +93,7 @@ pub(super) fn mapped(n: roxmltree::Node<'_, '_>, a: Attribute<'_, '_>) -> bool {
                 .and_then(|s| s.parse::<u32>().ok())
                 .is_some_and(|n| n.checked_mul(1000).is_some())
         },
+        (Some(FONS), "margin") if n.has_tag_name((STYLENS, "page-layout-properties")) => length(),
         (Some(FONS), "font-family") => !v.contains(','),
         (Some(FONS), "font-size") => parse_length(v)
             .and_then(|l| l.twips())

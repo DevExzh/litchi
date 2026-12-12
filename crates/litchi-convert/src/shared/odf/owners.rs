@@ -244,6 +244,7 @@ fn number(tag: &str, key: Key<'_>) -> bool {
 
 fn style(tag: &str, key: Key<'_>, part: &str, sheet: bool) -> bool {
     match tag {
+        "style" if sheet && key == (Some(STYLENS), "master-page-name") => part == "content.xml",
         "style" => matches!(
             key,
             (
@@ -306,6 +307,14 @@ fn style(tag: &str, key: Key<'_>, part: &str, sheet: bool) -> bool {
         },
         "list-level-label-alignment" => {
             !sheet && matches!(key, (Some(FONS), "margin-left" | "text-indent"))
+        },
+        "master-page" if sheet => {
+            part == "styles.xml" && matches!(key, (Some(STYLENS), "name" | "page-layout-name"))
+        },
+        "page-layout" if sheet => part == "styles.xml" && key == (Some(STYLENS), "name"),
+        "page-layout-properties" if sheet => {
+            part == "styles.xml"
+                && matches!(key, (Some(FONS), "page-width" | "page-height" | "margin"))
         },
         "master-page" => {
             !sheet

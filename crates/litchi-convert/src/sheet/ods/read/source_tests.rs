@@ -2060,3 +2060,30 @@ fn strict_hidden_grids_reset_declared_bands_between_sheets() {
         ));
     }
 }
+
+#[test]
+fn calc_fixed_print_layout_preserves_physical_dimensions() {
+    use crate::shared::odf::package::{StylesXml, sample_with_styles};
+    let styles = StylesXml {
+        automatic_styles:r#"<style:page-layout style:name="Paper"><style:page-layout-properties fo:page-width="8.5in" fo:page-height="11in" fo:margin="2cm"/></style:page-layout>"#.into(),
+        master_styles:r#"<style:master-page style:name="Default" style:page-layout-name="Paper"/>"#.into(),
+        ..Default::default()
+    };
+    let table = r#"<table:table table:name="Sheet1" table:style-name="T"><table:table-column table:style-name="W"/><table:table-row><table:table-cell/></table:table-row></table:table>"#;
+    let auto = r#"<style:style style:name="T" style:family="table" style:master-page-name="Default"/><style:style style:name="W" style:family="table-column"><style:table-column-properties style:column-width="1in"/></style:style>"#;
+    let bytes = sample_with_styles(Kind::Spreadsheet, auto, table, &styles);
+    let options = Options::new();
+    let mut rec = Recorder::new(&options);
+    let book = read(&bytes, &mut rec).unwrap();
+    let sheet = &book.sheets[0];
+    assert_eq!(sheet.page_setup.paper_size, Some(1));
+    assert_eq!(sheet.page_setup.margins.unwrap()[0], 2.0 / 2.54);
+    assert_eq!(sheet.columns[0].width, Some(1440.0 / 111.0));
+    assert!(
+        !rec.finish(())
+            .report
+            .findings()
+            .iter()
+            .any(|f| matches!(f.reason, Reason::UnmappedOdf { .. }))
+    );
+}

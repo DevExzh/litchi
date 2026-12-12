@@ -137,6 +137,11 @@ pub(in crate::sheet) fn read_for_target(
         {
             rec.degraded(Category::Protection, loc, Reason::NotRepresentable)?;
         }
+        let explicit_page = print::layout(table, &formats.styles);
+        let physical_widths = explicit_page.is_some();
+        if let Some(setup) = explicit_page {
+            sheet.page_setup = setup;
+        }
         let mut titles = print::Titles::default();
         let mut first = 0u32;
         let mut conditional_columns = Vec::new();
@@ -178,8 +183,15 @@ pub(in crate::sheet) fn read_for_target(
                         "column-width",
                     )
                     .and_then(parse_length)
-                    .and_then(|l| l.emu())
-                    .map(|v| v.value as f64 / (9525.0 * 7.0));
+                    .and_then(|length| {
+                        // Calc quantizes physical column widths to twips. Its
+                        // Excel import uses 111 twips per digit at 10 pt.
+                        if physical_widths {
+                            length.twips().map(|v| v.value as f64 / 111.0)
+                        } else {
+                            length.emu().map(|v| v.value as f64 / (9525.0 * 7.0))
+                        }
+                    });
                 let default_style = col.copied((TABLENS, "default-cell-style-name"));
                 if let Some(node) = default_style.and_then(|name| formats.conditional_style(name)) {
                     conditional_columns.push((first, end, node));

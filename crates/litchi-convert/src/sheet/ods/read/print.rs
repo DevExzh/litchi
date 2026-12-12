@@ -181,3 +181,50 @@ fn union(prev: Option<Expr>, next: Expr) -> Expr {
         None => next,
     }
 }
+
+/// Resolve the page selected by the table style. A page with no header or
+/// footer has no reserved header area. Leave running content and unrecognized
+/// layouts to the loss tracker instead of guessing a print origin.
+pub(super) fn layout(table: Node<'_, '_>, styles: &Styles<'_>) -> Option<PageSetup> {
+    let selected = styles.get("table", table.attribute((TABLENS, "style-name"))?)?;
+    let master = styles.get(
+        "master-page",
+        selected.attribute((STYLENS, "master-page-name"))?,
+    )?;
+    if master.children().any(|c| c.is_element()) {
+        return None;
+    }
+    let layout = styles.get(
+        "page-layout",
+        master.attribute((STYLENS, "page-layout-name"))?,
+    )?;
+    let props = layout
+        .children()
+        .find(|n| n.has_tag_name((STYLENS, "page-layout-properties")))?;
+    let length = |key| {
+        parse_length(props.attribute((FONS, key))?)?
+            .emu()
+            .map(|x| x.value)
+    };
+    let paper_size = match (length("page-width")?, length("page-height")?) {
+        (7_772_400, 10_058_400) => 1, // Letter
+        (7_560_000, 10_692_000) => 9, // A4
+        _ => return None,
+    };
+    let margin = length("margin")?;
+    if !(0..=1_828_800).contains(&margin) {
+        return None;
+    }
+    selected.accept((STYLENS, "master-page-name"));
+    master.accept((STYLENS, "page-layout-name"));
+    props.consumed();
+    for key in ["page-width", "page-height", "margin"] {
+        props.accept((FONS, key));
+    }
+    let m = margin as f64 / 914_400.0;
+    Some(PageSetup {
+        paper_size: Some(paper_size),
+        margins: Some([m, m, m, m, 0.0, 0.0]),
+        ..PageSetup::default()
+    })
+}
