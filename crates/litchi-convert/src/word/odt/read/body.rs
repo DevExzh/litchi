@@ -328,7 +328,12 @@ impl<'a> Reader<'a, '_, '_> {
                             self.loss(Category::Bookmarks)?;
                         }
                     } else {
-                        line.flush(&mut self.budget)?;
+                        if line.pending.is_some() {
+                            line.flush(&mut self.budget)?;
+                            // A zero-width range marker does not start a
+                            // fresh sequence of ordinary whitespace.
+                            line.visible = false;
+                        }
                         let id = self.next_bookmark;
                         self.next_bookmark += 1;
                         self.budget.push_inline(

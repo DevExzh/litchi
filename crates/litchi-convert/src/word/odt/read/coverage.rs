@@ -69,18 +69,24 @@ impl<'a> Xml<'a> {
     pub(super) fn descendants(&self) -> impl Iterator<Item = Element<'_>> {
         self.root_element().descendants()
     }
-    pub(super) fn finish(&self, rec: &mut Recorder<'_>) -> Result<()> {
+    pub(super) fn finish(&self, rec: &mut Recorder<'_>, rendering: &mut Rendering) -> Result<()> {
         for n in self.descendants() {
             let bit = n.bit();
             if n.is_element() {
-                if !self.coverage.marked(bit) && !fidelity::irrelevant_element(n.raw) {
-                    fidelity::unmapped(n.raw, None, rec)?;
+                if !fidelity::irrelevant_element(n.raw) {
+                    if self.coverage.marked(bit) {
+                        rendering.odt(n.raw, None);
+                    } else {
+                        fidelity::unmapped(n.raw, None, rec)?;
+                    }
                 }
                 for (i, a) in n.raw.attributes().enumerate() {
-                    if !self.coverage.marked(bit + 1 + i)
-                        && !fidelity::irrelevant_attribute(n.raw, a)
-                    {
-                        fidelity::unmapped(n.raw, Some(a), rec)?;
+                    if !fidelity::irrelevant_attribute(n.raw, a) {
+                        if self.coverage.marked(bit + 1 + i) {
+                            rendering.odt(n.raw, Some(a));
+                        } else {
+                            fidelity::unmapped(n.raw, Some(a), rec)?;
+                        }
                     }
                 }
             } else if n.is_text()
@@ -187,7 +193,7 @@ mod tests {
         assert_eq!(root.attribute("a"), Some("x"));
         let options = crate::Options::new();
         let mut rec = Recorder::new(&options);
-        d.finish(&mut rec).unwrap();
+        d.finish(&mut rec, &mut Rendering::default()).unwrap();
         let report = rec.finish(()).report;
         assert_eq!(report.findings().len(), 2);
     }

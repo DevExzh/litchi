@@ -17,6 +17,7 @@ use crate::word::{
     bridge,
     model::*,
     retained::{self, Budget},
+    verified::Rendering,
 };
 use coverage::{Element, Xml};
 use litchi_core::{FileFormat, Metadata};
@@ -101,8 +102,13 @@ fn open_options(rec: &Recorder<'_>) -> Result<litchi_odf_common::OpenOptions> {
     Ok(OpenOptions::new().source_limits(bounds))
 }
 
-pub(in crate::word) fn read(bytes: &[u8], rec: &mut Recorder<'_>) -> Result<Composition> {
+pub(in crate::word) fn read(
+    bytes: &[u8],
+    target: FileFormat,
+    rec: &mut Recorder<'_>,
+) -> Result<Composition> {
     let options = open_options(rec)?;
+    let mut rendering = Rendering::new(target);
     if bytes.starts_with(litchi_core::detection::utils::ZIP_SIGNATURE) {
         let package =
             litchi_odt::Package::from_bytes_with_options(bytes, options).map_err(read_error)?;
@@ -128,7 +134,7 @@ pub(in crate::word) fn read(bytes: &[u8], rec: &mut Recorder<'_>) -> Result<Comp
                     std::str::from_utf8(&bytes).map_err(|_| invalid("invalid UTF-8 in ODT XML"))?,
                 )?;
                 fidelity::auxiliary(dom.root_element(), &mut metadata, rec)?;
-                dom.finish(rec)?;
+                dom.finish(rec, &mut rendering)?;
             }
         }
         let content = part("content.xml")?.ok_or_else(|| invalid("missing ODT content.xml"))?;
@@ -142,7 +148,14 @@ pub(in crate::word) fn read(bytes: &[u8], rec: &mut Recorder<'_>) -> Result<Comp
             .transpose()?
             .map(parse)
             .transpose()?;
-        lower(&content, styles.as_ref(), metadata, Some(&source), rec)
+        lower(
+            &content,
+            styles.as_ref(),
+            metadata,
+            Some(&source),
+            rec,
+            rendering,
+        )
     } else {
         let source = litchi_odt::flat::Document::from_bytes_with_options(bytes, options)
             .map_err(read_error)?;
@@ -153,12 +166,14 @@ pub(in crate::word) fn read(bytes: &[u8], rec: &mut Recorder<'_>) -> Result<Comp
             source.metadata().map_err(read_error)?,
             None,
             rec,
+            rendering,
         )
     }
 }
 
 struct Reader<'a, 'r, 'o> {
     doc: Document,
+    rendering: Rendering,
     resources: CompositionResources,
     rec: &'r mut Recorder<'o>,
     package: Option<&'a litchi_odt::Document>,
@@ -191,8 +206,10 @@ fn lower<'a>(
     metadata: Metadata,
     package: Option<&'a litchi_odt::Document>,
     rec: &mut Recorder<'_>,
+    rendering: Rendering,
 ) -> Result<Composition> {
     let mut reader = Reader::new(metadata, package, rec);
+    reader.rendering = rendering;
     reader
         .budget
         .charge(retained::metadata_bytes(&reader.doc.metadata))?;
@@ -220,8 +237,9 @@ fn lower<'a>(
         reader.loss(Category::TrackedChanges)?;
     }
     for dom in styles.into_iter().chain(std::iter::once(content)) {
-        dom.finish(reader.rec)?;
+        dom.finish(reader.rec, &mut reader.rendering)?;
     }
+    reader.rendering.finish(&reader.doc, reader.rec)?;
     bridge::count(&reader.doc, reader.rec);
     Ok((reader.doc, reader.resources))
 }
@@ -233,6 +251,7 @@ impl<'a, 'r, 'o> Reader<'a, 'r, 'o> {
         rec: &'r mut Recorder<'o>,
     ) -> Self {
         Self {
+            rendering: Default::default(),
             resources: Default::default(),
             doc: Document {
                 metadata,

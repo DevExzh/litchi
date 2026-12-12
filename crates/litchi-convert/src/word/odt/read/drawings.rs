@@ -77,9 +77,9 @@ impl<'a> Reader<'a, '_, '_> {
                 self.budget.charge(dom.bytes())?;
                 if let Some(math) = dom.descendants().find(|v| v.has_tag_name((MATHNS, "math"))) {
                     equation_frame(self, math, line)?;
-                    return dom.finish(self.rec);
+                    return dom.finish(self.rec, &mut self.rendering);
                 }
-                dom.finish(self.rec)?;
+                dom.finish(self.rec, &mut self.rendering)?;
             }
             self.loss(Category::EmbeddedObjects)?;
         }

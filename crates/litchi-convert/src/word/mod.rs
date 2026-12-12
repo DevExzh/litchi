@@ -19,6 +19,8 @@ mod revision;
 #[cfg(feature = "rtf")]
 mod rtf;
 mod to_doc;
+#[cfg(any(feature = "odt", feature = "rtf"))]
+mod verified;
 
 /// The neutral word-processing model: the leaf crate's composition model.
 mod model {
@@ -894,7 +896,7 @@ pub(crate) fn read_ir(
             read_docx(&package, recorder)
         },
         #[cfg(feature = "odt")]
-        FileFormat::Odt => odt::read::read(input, recorder),
+        FileFormat::Odt => odt::read::read(input, target, recorder),
         #[cfg(feature = "rtf")]
         FileFormat::Rtf => rtf::read::read(input, target, recorder),
         _ => Err(Error::not_implemented(source, target)),

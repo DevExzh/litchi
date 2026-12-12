@@ -523,7 +523,10 @@ fn embedded_equations_audit_each_mathml_occurrence() {
         if lost {
             loss(&input, F::Docx, Category::Equations);
         } else {
-            convert(&input, F::Docx, &Options::new().on_loss(OnLoss::Fail)).unwrap();
+            let doc = xml(&input, "/word/document.xml");
+            assert!(doc.contains(">x<"));
+            // Presentation survives, but baseline alignment varies.
+            loss(&input, F::Docx, Category::Equations);
         }
     }
 }
@@ -1258,4 +1261,48 @@ fn binary_table_record_limits_are_measured_in_bytes() {
     input.push_str(r"\row}");
     let out = convert(input.as_bytes(), F::Doc, &Options::new()).unwrap();
     assert!(out.report.findings_in(Category::Tables).any(|r|matches!(r.reason,litchi_convert::Reason::ExceedsTargetLimit{value,maximum:400,..}if value>400)));
+}
+
+#[test]
+fn rendered_word_contracts_distinguish_decoding_from_layout() {
+    let simple = odt("", "<t:p>Apple</t:p>");
+    let wide = odt("", &format!("<t:p>{}</t:p>", "Apple ".repeat(90)));
+    for target in [F::Docx, F::Doc] {
+        for accepted in [br"{\rtf1\ansi Apple}".as_slice(), &simple] {
+            let clean = convert(accepted, target, &Options::new().on_loss(OnLoss::Fail)).unwrap();
+            assert_eq!(
+                clean.output,
+                convert(accepted, target, &Options::new()).unwrap().output
+            );
+        }
+        for uncertain in [
+            br"{\rtf1\ansi\rtlpar\qr \u1508?\u1512?\u1497?}".as_slice(),
+            &wide,
+        ] {
+            loss(uncertain, target, Category::ParagraphFormatting);
+            let strict = Options::new()
+                .limits(litchi_convert::Limits::default().max_findings(0))
+                .on_loss(OnLoss::Fail);
+            assert!(matches!(
+                convert(uncertain, target, &strict),
+                Err(Error::LossRefused { .. })
+            ));
+        }
+    }
+}
+
+#[test]
+fn bookmarks_do_not_split_collapsible_whitespace() {
+    let input = odt(
+        "",
+        r#"<t:p>A <t:bookmark-start t:name="Item"/> Berry <t:bookmark-end t:name="Item"/> Z</t:p>"#,
+    );
+    let result = xml(&input, "/word/document.xml");
+    let doc = roxmltree::Document::parse(&result).unwrap();
+    let text: String = doc
+        .descendants()
+        .filter(|n| n.tag_name().name() == "t")
+        .filter_map(|n| n.text())
+        .collect();
+    assert_eq!(text, "A Berry Z");
 }

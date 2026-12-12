@@ -63,12 +63,17 @@ struct Tracker {
     pending_body: bool,
 }
 
-pub(super) fn open(bytes: &[u8], rec: &mut Recorder<'_>) -> Result<litchi_rtf::Package> {
+pub(super) fn open(
+    bytes: &[u8],
+    rendering: &mut crate::word::verified::Rendering,
+    rec: &mut Recorder<'_>,
+) -> Result<litchi_rtf::Package> {
     let options = open_options(rec.options())?;
     let mut tracker = Tracker::default();
     let mut status = Ok(());
     let pkg = litchi_rtf::Package::from_bytes_with_control_visitor(bytes, options, |item| {
         if status.is_ok() {
+            rendering.rtf(item);
             status = tracker.visit(item, rec);
         }
     })
@@ -693,6 +698,7 @@ mod tests {
         let mut rec = Recorder::new(&options);
         open(
             br"{\rtf1\ansi {\b Body}{\field{\*\fldinst AUTHOR}{\fldrslt {\b Result}}}}",
+            &mut Default::default(),
             &mut rec,
         )
         .unwrap();
