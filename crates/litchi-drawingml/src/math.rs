@@ -176,7 +176,8 @@ impl HostRun {
         self.attributes
             .iter()
             .find(|(key, _)| key == "sz")
-            .and_then(|(_, value)| crate::lexical::integer::<u32>(value).ok())
+            .and_then(|(_, value)| crate::lexical::spanned_string(value.as_bytes()).ok())
+            .and_then(|value| crate::lexical::integer::<u32>(&value).ok())
             .filter(|size| (100..=400_000).contains(size))
             .map(|size| f64::from(size) / 100.0)
     }
@@ -438,17 +439,16 @@ pub fn root_bindings(xml: &[u8]) -> Result<Bindings> {
     loop {
         match reader.read_event().map_err(xml_error)? {
             Event::Start(ref element) | Event::Empty(ref element) => {
-                return Ok(element
-                    .checked_attributes()
-                    .flatten()
-                    .filter_map(|attribute| {
-                        attribute
-                            .key
-                            .as_ref()
-                            .strip_prefix(b"xmlns:")
-                            .map(|prefix| (prefix.to_vec(), attribute.value.into_owned()))
-                    })
-                    .collect());
+                let mut bindings = Vec::new();
+                for attribute in element.checked_attributes() {
+                    let attribute = attribute.map_err(xml_error)?;
+                    if let Some(prefix) = attribute.key.as_ref().strip_prefix(b"xmlns:") {
+                        let ns = crate::lexical::string(&attribute, element.decoder())
+                            .map_err(xml_error)?;
+                        bindings.push((prefix.to_vec(), ns.into_owned().into_bytes()));
+                    }
+                }
+                return Ok(bindings);
             },
             Event::Eof => return Ok(Vec::new()),
             _ => {},
@@ -618,14 +618,23 @@ impl Form {
                             .checked_attributes()
                             .flatten()
                             .find(|attribute| attribute.key.local_name().as_ref() == b"val")
-                            .map(|attribute| attribute.value.into_owned());
-                        return Ok(Self::Display(match value.as_deref() {
-                            Some(b"left") => Some(Justification::Left),
-                            Some(b"right") => Some(Justification::Right),
-                            Some(b"center") => Some(Justification::Center),
-                            Some(b"centerGroup") => Some(Justification::CenterGroup),
-                            _ => None,
-                        }));
+                            .map(|attr| {
+                                crate::lexical::string(&attr, element.decoder()).map_err(xml_error)
+                            })
+                            .transpose()?;
+                        return Ok(Self::Display(
+                            match value
+                                .as_deref()
+                                .map(crate::lexical::scalar)
+                                .map(str::as_bytes)
+                            {
+                                Some(b"left") => Some(Justification::Left),
+                                Some(b"right") => Some(Justification::Right),
+                                Some(b"center") => Some(Justification::Center),
+                                Some(b"centerGroup") => Some(Justification::CenterGroup),
+                                _ => None,
+                            },
+                        ));
                     } else if local.as_ref() == b"oMath" {
                         return Ok(Self::Display(None));
                     }

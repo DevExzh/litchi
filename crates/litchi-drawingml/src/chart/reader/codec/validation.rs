@@ -453,8 +453,6 @@ pub(super) fn get_attr(e: &BytesStart<'_>, name: &[u8]) -> Option<Vec<u8>> {
     first_wins(e)
         .filter_map(std::result::Result::ok)
         .find(|a| a.key.as_ref() == name)
-        .map(|a| {
-            crate::lexical::decode(e.local_name().as_ref(), &a, e.decoder())
-                .map_or_else(|_| a.value.to_vec(), |v| v.into_owned().into_bytes())
-        })
+        .and_then(|a| crate::lexical::decode(e.local_name().as_ref(), &a, e.decoder()).ok())
+        .map(|v| v.into_owned().into_bytes())
 }

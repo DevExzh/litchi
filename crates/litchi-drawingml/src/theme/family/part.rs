@@ -1562,10 +1562,7 @@ fn extension_uri(element: &BytesStart<'_>) -> Result<Option<String>> {
                 return Err(invalid("Theme extension has duplicate uri attributes"));
             }
             uri = Some(normalize_token(
-                &quick_xml::escape::unescape(
-                    std::str::from_utf8(attribute.value.as_ref()).map_err(xml_error)?,
-                )
-                .map_err(xml_error)?,
+                &crate::lexical::string(&attribute, element.decoder()).map_err(xml_error)?,
             ));
         }
     }

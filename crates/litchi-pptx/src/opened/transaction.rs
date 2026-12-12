@@ -3820,11 +3820,7 @@ fn shape_relationship_ids(
                     if key == b"xmlns" || key.starts_with(b"xmlns:") {
                         continue;
                     }
-                    let value = attribute
-                        .decoded_and_normalized_value(
-                            quick_xml::XmlVersion::Implicit1_0,
-                            reader.decoder(),
-                        )
+                    let value = litchi_drawingml::lexical::string(&attribute, element.decoder())
                         .map_err(|_error| Error::Xml("invalid transferred shape XML".into()))?;
                     let (namespace, _) = reader.resolver().resolve_attribute(attribute.key);
                     let is_relationship_namespace = matches!(

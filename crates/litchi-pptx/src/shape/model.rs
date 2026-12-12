@@ -8,7 +8,6 @@ use litchi_drawingml::text::body::reader::{self as text_reader};
 use litchi_drawingml::transform::Transform;
 use litchi_ooxml_common::mce::InScopeNamespaces;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
-use quick_xml::XmlVersion;
 use quick_xml::events::attributes::Attribute;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, NamespaceResolver, PrefixDeclaration, QName};
@@ -817,12 +816,8 @@ fn raw_in<'a>(tag: &'a [u8], attribute: &Attribute<'_>) -> Result<&'a [u8]> {
 /// Decode an attribute value as XML 1.0 attribute-value normalization does:
 /// UTF-8, character and predefined entity references, and whitespace.
 fn decode_attribute_value(raw: &[u8]) -> Result<Cow<'_, str>> {
-    Attribute {
-        key: QName(b"value"),
-        value: Cow::Borrowed(raw),
-    }
-    .normalized_value(XmlVersion::Explicit1_0)
-    .map_err(|_| Error::Invalid("malformed shape attribute XML".into()))
+    litchi_drawingml::lexical::spanned_string(raw)
+        .map_err(|_| Error::Invalid("malformed shape attribute XML".into()))
 }
 
 macro_rules! leaf {

@@ -669,10 +669,7 @@ pub(crate) fn anchor_bw_mode_with_key(
     let Some(attribute) = raw_attribute_span(tag, key.unwrap_or_default()) else {
         return Ok((None, None));
     };
-    let value = std::str::from_utf8(&tag[attribute.value])
-        .map_err(|_err| invalid("content-part p14:bwMode value is not UTF-8"))?;
-    let value =
-        quick_xml::escape::unescape(value).map_err(|error| Error::Xml(error.to_string()))?;
+    let value = litchi_drawingml::lexical::spanned_string(&tag[attribute.value])?;
     Ok((
         Some(BlackWhiteMode::parse(&value)?),
         Some(key.unwrap_or_default().into()),

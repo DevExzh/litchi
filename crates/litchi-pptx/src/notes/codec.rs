@@ -689,8 +689,8 @@ fn inspect_element(
         let (namespace, attr_local) = resolver.resolve_attribute(item.key);
         let namespace = resolved(namespace)?;
         let attr_local = std::str::from_utf8(attr_local.into_inner()).map_err(xml_error)?;
-        let raw_value = std::str::from_utf8(item.value.as_ref()).map_err(xml_error)?;
-        let value = quick_xml::escape::unescape(raw_value).map_err(xml_error)?;
+        let value =
+            litchi_drawingml::lexical::string(&item, element.decoder()).map_err(xml_error)?;
         let added = namespace
             .len()
             .checked_add(attr_local.len())
@@ -1446,8 +1446,7 @@ mod tests {
             let (namespace, attr_local) = reader.resolver().resolve_attribute(item.key);
             let namespace = resolved_owned_oracle(namespace)?;
             let attr_local = std::str::from_utf8(attr_local.as_ref()).map_err(xml_error)?;
-            let raw_value = std::str::from_utf8(item.value.as_ref()).map_err(xml_error)?;
-            let value = quick_xml::escape::unescape(raw_value)
+            let value = litchi_drawingml::lexical::string(&item, element.decoder())
                 .map_err(xml_error)?
                 .into_owned();
             let added = namespace

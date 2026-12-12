@@ -2703,7 +2703,9 @@ fn direct_embedded_images(
                         if attribute.key.prefix().is_none() && key == b"uri" && !uri_seen {
                             uri_seen = true;
                             chart_uri_matches =
-                                attribute.value.as_ref() == expected_chart_namespace;
+                                litchi_drawingml::lexical::string(&attribute, element.decoder())?
+                                    .as_bytes()
+                                    == expected_chart_namespace;
                         } else {
                             return refusal(
                                 SlideCopyRefusal::UnknownSemanticSurface,
@@ -2771,14 +2773,10 @@ fn direct_embedded_images(
                                     "source slide chart host has an invalid relationship attribute",
                                 );
                             }
-                            let relationship_id = std::str::from_utf8(attribute.value.as_ref())
-                                .map_err(|_| {
-                                    Error::Invalid(
-                                        "source slide chart relationship ID is not UTF-8".into(),
-                                    )
-                                })?;
+                            let relationship_id =
+                                litchi_drawingml::lexical::string(&attribute, element.decoder())?;
                             chart_relationship_id = Some(clone_string(
-                                relationship_id,
+                                &relationship_id,
                                 "source-backed validated chart relationship ID",
                             )?);
                             let mut key_copy = Vec::new();
@@ -2932,17 +2930,12 @@ fn direct_embedded_images(
                                             "source slide picture has multiple or empty image IDs",
                                         );
                                     }
-                                    let relationship_id = std::str::from_utf8(
-                                        attribute.value.as_ref(),
-                                    )
-                                    .map_err(|_| {
-                                        Error::Invalid(
-                                            "source slide image relationship ID is not UTF-8"
-                                                .into(),
-                                        )
-                                    })?;
+                                    let relationship_id = litchi_drawingml::lexical::string(
+                                        &attribute,
+                                        element.decoder(),
+                                    )?;
                                     blip_relationship_id = Some(clone_string(
-                                        relationship_id,
+                                        &relationship_id,
                                         "source-backed validated image relationship ID",
                                     )?);
                                     let mut key_copy = Vec::new();
@@ -5318,14 +5311,10 @@ fn validate_xml_with_policy(
                         }
                         if key != b"val"
                             || value_seen
-                            || attribute.value.is_empty()
-                            || !attribute.value.iter().all(u8::is_ascii_digit)
-                            || std::str::from_utf8(attribute.value.as_ref())
-                                .ok()
-                                .and_then(|value| {
-                                    litchi_drawingml::lexical::integer::<u32>(value).ok()
-                                })
-                                .is_none()
+                            || litchi_drawingml::lexical::integer::<u32>(
+                                &litchi_drawingml::lexical::string(&attribute, element.decoder())?,
+                            )
+                            .is_err()
                         {
                             return refusal(
                                 SlideCopyRefusal::UnknownSemanticSurface,

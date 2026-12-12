@@ -392,9 +392,19 @@ fn append_edits(
                             for (name, value) in [(x, cx), (y, cy)] {
                                 let relative = raw_attribute_value_span(&xml[start..end], name)?;
                                 let span = start + relative.start..start + relative.end;
-                                let value = value.to_string().into_bytes();
-                                if xml[span.clone()] != value {
-                                    edits.push(Replacement { span, value });
+                                let old =
+                                    litchi_drawingml::lexical::spanned_string(&xml[span.clone()])?;
+                                let value = value.to_string();
+                                if !litchi_drawingml::lexical::equivalent(
+                                    local.as_ref(),
+                                    name,
+                                    &old,
+                                    &value,
+                                ) {
+                                    edits.push(Replacement {
+                                        span,
+                                        value: value.into_bytes(),
+                                    });
                                 }
                             }
                         }

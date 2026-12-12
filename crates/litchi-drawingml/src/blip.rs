@@ -64,7 +64,7 @@ impl Default for Limits {
 /// Returns an error when input violates DrawingML constraints, exceeds a configured
 /// bound, or an underlying XML, MCE, I/O, or formatting operation fails.
 pub fn write_embed(xml: &mut String, relationship_id: &str, include_xmlns_r: bool) -> fmt::Result {
-    let relationship_id = quick_xml::escape::escape(relationship_id);
+    let relationship_id = crate::lexical::escape_attribute(relationship_id);
     if include_xmlns_r {
         write!(
             xml,
@@ -107,9 +107,9 @@ pub fn read_embed(element: &BytesStart<'_>) -> Result<Option<String>> {
             continue;
         }
 
-        let relationship_id =
-            std::str::from_utf8(&attribute.value).map_err(|error| Error::Xml(error.to_string()))?;
-        return Ok(Some(relationship_id.to_owned()));
+        return Ok(Some(
+            crate::lexical::string(&attribute, element.decoder())?.into_owned(),
+        ));
     }
     Ok(None)
 }
@@ -165,6 +165,12 @@ mod tests {
 
     #[test]
     fn writes_escaped_ids_and_reads_normal_ids() {
+        assert_eq!(
+            find_first_embed(br#"<a:blip r:embed='r&#73;d&#50;'/>"#, Limits::DEFAULT)
+                .unwrap()
+                .as_deref(),
+            Some("rId2")
+        );
         let mut xml = String::new();
         write_embed(&mut xml, "rId<&\"", false).expect("String formatting is infallible");
         assert_eq!(xml, r#"<a:blip r:embed="rId&lt;&amp;&quot;"/>"#);

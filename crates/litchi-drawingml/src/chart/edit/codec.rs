@@ -374,7 +374,8 @@ impl Document {
             parse_attributes_with_base(&xml[node.start..node.open_end], node.start)?
                 .into_iter()
                 .find(|attribute| attribute.name == name)
-                .map(|attribute| decode_attribute(&attribute.value)),
+                .map(|attribute| decode_attribute(&attribute.value))
+                .transpose()?,
         )
     }
 
@@ -1362,9 +1363,9 @@ fn parse_namespace_attributes(xml: &[u8], root: &Node) -> Result<Vec<(Vec<u8>, V
     let mut namespaces = Vec::new();
     for attribute in parse_attributes(&xml[root.start..root.open_end])? {
         if attribute.name == b"xmlns" {
-            namespaces.push((Vec::new(), decode_attribute(&attribute.value)));
+            namespaces.push((Vec::new(), decode_attribute(&attribute.value)?));
         } else if let Some(prefix) = attribute.name.strip_prefix(b"xmlns:") {
-            namespaces.push((prefix.to_vec(), decode_attribute(&attribute.value)));
+            namespaces.push((prefix.to_vec(), decode_attribute(&attribute.value)?));
         }
     }
     Ok(namespaces)
@@ -1446,9 +1447,10 @@ fn parse_attributes_with_base(raw: &[u8], base: usize) -> Result<Vec<Attribute>>
     Ok(attributes)
 }
 
-fn decode_attribute(value: &[u8]) -> Vec<u8> {
-    std::str::from_utf8(value)
-        .map_or_else(|_| value.to_vec(), |value| unescape_xml(value).into_bytes())
+fn decode_attribute(value: &[u8]) -> Result<Vec<u8>> {
+    Ok(crate::lexical::spanned_string(value)?
+        .into_owned()
+        .into_bytes())
 }
 
 fn parse_u32(value: &[u8]) -> Result<u32> {
@@ -1494,7 +1496,7 @@ fn replace_attribute_if_changed(
             format!(r#" {name}="{}""#, crate::lexical::escape_attribute(value)).as_bytes(),
         );
     };
-    if decode_attribute(&attribute.value) == value.as_bytes() {
+    if decode_attribute(&attribute.value)? == value.as_bytes() {
         return Ok(xml.to_vec());
     }
     replace_range(

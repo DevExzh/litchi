@@ -431,8 +431,10 @@ pub(crate) fn frame_relationships(fragment: &[u8]) -> Result<Option<[String; 4]>
                         b"cs" => 3,
                         _ => continue,
                     };
-                    ids[slot] =
-                        Some(String::from_utf8_lossy(attribute.value.as_ref()).into_owned());
+                    ids[slot] = Some(
+                        litchi_drawingml::lexical::string(&attribute, element.decoder())?
+                            .into_owned(),
+                    );
                 }
                 let [Some(dm), Some(lo), Some(qs), Some(cs)] = ids else {
                     return Ok(None);

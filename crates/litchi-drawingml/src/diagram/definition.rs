@@ -271,10 +271,8 @@ fn attribute(element: &BytesStart<'_>, name: &str) -> Result<Option<String>> {
     for item in element.checked_attributes() {
         let item = item.map_err(xml_error)?;
         if item.key.local_name().as_ref() == name.as_bytes() {
-            let value = std::str::from_utf8(item.value.as_ref()).map_err(xml_error)?;
             return Ok(Some(
-                quick_xml::escape::unescape(value)
-                    .map_err(xml_error)?
+                crate::lexical::decode(element.local_name().as_ref(), &item, element.decoder())?
                     .into_owned(),
             ));
         }
