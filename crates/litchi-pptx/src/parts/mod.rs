@@ -474,8 +474,7 @@ pub(crate) fn invalid(message: impl Into<String>) -> Error {
 }
 
 pub(crate) fn parse_u32(value: &str, field: &str) -> Result<u32> {
-    value
-        .parse()
+    litchi_drawingml::lexical::integer(value)
         .map_err(|_err| invalid(format!("invalid {field} value '{value}'")))
 }
 

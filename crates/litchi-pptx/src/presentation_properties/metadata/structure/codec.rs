@@ -976,8 +976,7 @@ fn parse_show(
     limits: Limits,
 ) -> Result<RawShow> {
     let attributes = attributes_ns(element, decoder, reader, limits)?;
-    let id = required(&attributes, "id")?
-        .parse::<u32>()
+    let id = litchi_drawingml::lexical::integer::<u32>(required(&attributes, "id")?)
         .map_err(|_err| invalid("invalid custom-show ID"))?;
     let name = required(&attributes, "name")?;
     if name.len() > limits.max_string_bytes() {
@@ -1004,8 +1003,7 @@ fn parse_slide_reference(
     limits: Limits,
 ) -> Result<(u32, String)> {
     let attributes = attributes_ns(element, decoder, reader, limits)?;
-    let id = required_unqualified(&attributes, "id")?
-        .parse::<u32>()
+    let id = litchi_drawingml::lexical::integer::<u32>(required_unqualified(&attributes, "id")?)
         .map_err(|_err| invalid("invalid presentation slide ID"))?;
     if !(256..=MAX_SLIDE_ID).contains(&id) {
         return Err(invalid("presentation slide ID is outside 256..=2147483647"));

@@ -96,59 +96,24 @@ impl Progress {
     pub const fn thousandths(self) -> u32 {
         self.0.get() - 1
     }
-
-    fn parse_percent(value: &str) -> Result<Self> {
-        let (whole, fraction) = value
-            .split_once('.')
-            .map_or((value, None), |(whole, fraction)| (whole, Some(fraction)));
-        let valid_whole = !whole.is_empty()
-            && whole.len() <= 3
-            && whole.bytes().all(|byte| byte.is_ascii_digit())
-            && (whole.len() < 3 || whole == "100");
-        let valid_fraction = fraction.is_none_or(|fraction| {
-            (1..=2).contains(&fraction.len()) && fraction.bytes().all(|byte| byte.is_ascii_digit())
-        });
-        if !valid_whole || !valid_fraction {
-            return Err(invalid(format!(
-                "invalid positive fixed percentage '{value}%'"
-            )));
-        }
-
-        let whole = whole
-            .parse::<u32>()
-            .map_err(|_err| invalid(format!("invalid positive fixed percentage '{value}%'")))?;
-        let fractional_thousandths = match fraction {
-            Some(fraction) => {
-                let mut digits = fraction.bytes().map(|digit| u32::from(digit - b'0'));
-                let tenths = digits.next().ok_or_else(|| {
-                    invalid(format!("invalid positive fixed percentage '{value}%'"))
-                })?;
-                tenths * 100 + digits.next().unwrap_or_default() * 10
-            },
-            None => 0,
-        };
-        let thousandths = whole * 1_000 + fractional_thousandths;
-        Self::from_thousandths(thousandths)
-            .map_err(|_err| invalid(format!("invalid positive fixed percentage '{value}%'")))
-    }
 }
 
 impl FromStr for Progress {
     type Err = Error;
 
     fn from_str(value: &str) -> Result<Self> {
-        if let Some(percent) = value.strip_suffix('%') {
-            return Self::parse_percent(percent);
+        let value = litchi_drawingml::lexical::scalar(value);
+        let invalid_value = || invalid(format!("invalid positive fixed percentage '{value}'"));
+        // Modern comments allow at most hundredths in the percent spelling.
+        if let Some(decimal) = value.strip_suffix('%')
+            && let Some((_, fraction)) = decimal.split_once('.')
+            && fraction.trim_end_matches('0').len() > 2
+        {
+            return Err(invalid_value());
         }
-        let digits = value.strip_prefix('+').unwrap_or(value);
-        if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
-            return Err(invalid(format!(
-                "invalid positive fixed percentage '{value}'"
-            )));
-        }
-        let thousandths = value
-            .parse::<u32>()
-            .map_err(|_err| invalid(format!("invalid positive fixed percentage '{value}'")))?;
+        let thousandths =
+            litchi_drawingml::lexical::percentage_in(value, 0, MAX_PROGRESS_THOUSANDTHS as i32)
+                .map_err(|_| invalid_value())? as u32;
         Self::from_thousandths(thousandths)
     }
 }

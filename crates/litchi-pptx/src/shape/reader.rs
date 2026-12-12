@@ -949,7 +949,7 @@ impl<'a> Scanner<'a> {
             // already models as absent.
             let id = match litchi_drawingml::lexical::attribute(element, b"id", decoder)? {
                 Some(value) => {
-                    let parsed = value.parse::<u32>().ok();
+                    let parsed = litchi_drawingml::lexical::integer::<u32>(&value).ok();
                     if parsed.is_none() {
                         self.tolerance.record(ShapeDefect::InvalidShapeId, 0);
                     }
@@ -985,12 +985,14 @@ impl<'a> Scanner<'a> {
             let kind = litchi_drawingml::lexical::attribute(element, b"type", decoder)?;
             // An unparseable index falls back to the schema default `0`.
             let index = match litchi_drawingml::lexical::attribute(element, b"idx", decoder)? {
-                Some(value) => value.parse::<u32>().unwrap_or_else(|_err| {
-                    let id = shape_id(&self.records, owner);
-                    self.tolerance
-                        .record(ShapeDefect::InvalidPlaceholderIndex, id);
-                    0
-                }),
+                Some(value) => {
+                    litchi_drawingml::lexical::integer::<u32>(&value).unwrap_or_else(|_err| {
+                        let id = shape_id(&self.records, owner);
+                        self.tolerance
+                            .record(ShapeDefect::InvalidPlaceholderIndex, id);
+                        0
+                    })
+                },
                 None => 0,
             };
             let kind = kind

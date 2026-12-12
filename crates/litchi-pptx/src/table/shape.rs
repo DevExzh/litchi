@@ -2031,11 +2031,8 @@ fn on_off(
 ) -> Result<bool> {
     match litchi_drawingml::lexical::attribute(element, name, decoder)? {
         None => Ok(false),
-        Some(value) => match value.as_str() {
-            "true" | "1" | "on" => Ok(true),
-            "false" | "0" | "off" => Ok(false),
-            _ => Err(invalid(format!("invalid table property value '{value}'"))),
-        },
+        Some(value) => litchi_drawingml::lexical::on_off(value.as_str())
+            .ok_or_else(|| invalid(format!("invalid table property value '{value}'"))),
     }
 }
 

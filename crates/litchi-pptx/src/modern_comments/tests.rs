@@ -257,6 +257,10 @@ mod comment_tests {
     fn progress_is_bounded_typed_and_written_in_office_units() {
         assert_eq!(size_of::<Option<Progress>>(), size_of::<u32>());
         assert_eq!(Progress::ZERO.thousandths(), 0);
+        for spelling in [" +050.25000% ", "0050250"] {
+            assert_eq!(spelling.parse::<Progress>().unwrap().thousandths(), 50_250);
+        }
+        assert_eq!("-0".parse::<Progress>().unwrap(), Progress::ZERO);
         assert_eq!(Progress::FULL.thousandths(), 100_000);
         assert_eq!(Progress::new(25).unwrap().thousandths(), 25_000);
         assert_eq!(

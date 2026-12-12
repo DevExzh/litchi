@@ -925,10 +925,7 @@ fn copy_xml_name(value: &[u8], resource: &'static str) -> Result<Vec<u8>, XmlIns
 }
 
 fn parse_numeric_id(value: &str) -> Option<u64> {
-    if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    let value = value.parse().ok()?;
+    let value = litchi_drawingml::lexical::integer(value).ok()?;
     (MIN_SLIDE_ID..=MAX_SLIDE_ID)
         .contains(&value)
         .then_some(value)

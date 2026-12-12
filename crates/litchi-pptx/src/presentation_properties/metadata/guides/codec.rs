@@ -1290,8 +1290,7 @@ fn parse_list(node: &Node, limits: Limits) -> Result<List> {
 }
 
 fn parse_guide(node: &Node, limits: Limits) -> Result<Guide> {
-    let id = required_attr(node, "id")?
-        .parse::<u32>()
+    let id = litchi_drawingml::lexical::integer::<u32>(&required_attr(node, "id")?)
         .map_err(|_err| invalid("invalid extended guide ID"))?;
     let name = optional_attr(node, "name")?;
     if let Some(name) = &name {
@@ -1306,8 +1305,7 @@ fn parse_guide(node: &Node, limits: Limits) -> Result<Guide> {
         .transpose()?;
     let position = optional_attr(node, "pos")?
         .map(|value| {
-            value
-                .parse::<i32>()
+            litchi_drawingml::lexical::integer::<i32>(&value)
                 .map_err(|_err| invalid("invalid extended guide position"))
         })
         .transpose()?;
@@ -1740,11 +1738,8 @@ fn bounded_string(value: &str, limits: Limits) -> Result<()> {
 }
 
 fn parse_bool(value: &str, name: &str) -> Result<bool> {
-    match value {
-        "1" | "true" => Ok(true),
-        "0" | "false" => Ok(false),
-        _ => Err(invalid(format!("invalid boolean '{name}'"))),
-    }
+    litchi_drawingml::lexical::boolean(value)
+        .ok_or_else(|| invalid(format!("invalid boolean '{name}'")))
 }
 
 fn node_xml(node: &Node, strict: bool, limits: Limits) -> Result<Vec<u8>> {

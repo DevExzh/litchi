@@ -322,9 +322,7 @@ fn member_id(element: &BytesStart<'_>, reader: &NsReader<&[u8]>) -> Result<u32> 
     let value =
         litchi_ooxml_common::xml::unqualified_attribute_value(element, b"id", reader.decoder())?
             .ok_or_else(|| refusal("a section entry has no slide identifier"))?;
-    value
-        .trim()
-        .parse::<u32>()
+    litchi_drawingml::lexical::integer::<u32>(&value)
         .map_err(|_error| refusal("a section entry has an invalid slide identifier"))
 }
 

@@ -879,7 +879,7 @@ fn optional<'a>(node: &'a Node, name: &str) -> Option<&'a str> {
 }
 
 fn required_u32(node: &Node, name: &str) -> Result<u32> {
-    required(node, name)?.parse().map_err(|_err| {
+    litchi_drawingml::lexical::integer(required(node, name)?).map_err(|_err| {
         invalid(format!(
             "invalid unsigned integer '{name}' on {}",
             node.name
@@ -888,8 +888,7 @@ fn required_u32(node: &Node, name: &str) -> Result<u32> {
 }
 
 fn required_i64(node: &Node, name: &str) -> Result<i64> {
-    required(node, name)?
-        .parse()
+    litchi_drawingml::lexical::integer(required(node, name)?)
         .map_err(|_err| invalid(format!("invalid coordinate '{name}' on {}", node.name)))
 }
 

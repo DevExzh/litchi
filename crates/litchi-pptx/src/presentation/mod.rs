@@ -55,12 +55,16 @@ pub(crate) fn first_slide_number(xml: &[u8]) -> crate::Result<u32> {
                     let attribute =
                         attribute.map_err(|error| crate::Error::Xml(error.to_string()))?;
                     if attribute.key.local_name().as_ref() == b"firstSlideNum" {
-                        return std::str::from_utf8(&attribute.value)
-                            .ok()
-                            .and_then(|value| value.trim().parse::<u32>().ok())
-                            .ok_or_else(|| {
-                                crate::Error::Xml("invalid presentation firstSlideNum".to_owned())
-                            });
+                        return litchi_drawingml::lexical::decode(
+                            b"presentation",
+                            &attribute,
+                            root.decoder(),
+                        )
+                        .ok()
+                        .and_then(|value| litchi_drawingml::lexical::integer::<u32>(&value).ok())
+                        .ok_or_else(|| {
+                            crate::Error::Xml("invalid presentation firstSlideNum".to_owned())
+                        });
                     }
                 }
                 return Ok(1);

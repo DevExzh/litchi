@@ -245,17 +245,15 @@ fn parse_control(
         Ok(value)
     };
     let show_as_icon = optional(b"showAsIcon", "control show-as-icon")?
-        .map(|value| match value.as_str() {
-            "true" | "1" => Ok(true),
-            "false" | "0" => Ok(false),
-            _ => Err(invalid("invalid control show-as-icon flag")),
+        .map(|value| {
+            litchi_drawingml::lexical::boolean(value.as_str())
+                .ok_or_else(|| invalid("invalid control show-as-icon flag"))
         })
         .transpose()?;
     let number = |name: &[u8], label: &'static str| -> Result<Option<u32>> {
         optional(name, label)?
             .map(|value| {
-                value
-                    .parse()
+                litchi_drawingml::lexical::integer(&value)
                     .map_err(|_err| invalid(format!("invalid {label}")))
             })
             .transpose()

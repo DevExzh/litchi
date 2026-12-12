@@ -425,8 +425,7 @@ impl TimingParser {
             }
             let level = attribute(element, b"lvl", decoder)?
                 .map(|value| {
-                    value
-                        .parse::<u8>()
+                    litchi_drawingml::lexical::integer::<u8>(&value)
                         .map_err(|_err| invalid("invalid paragraph template level"))
                 })
                 .transpose()?
@@ -518,8 +517,7 @@ impl TimingParser {
                     let build_level = build_level_attribute
                         .as_deref()
                         .map(|value| {
-                            value
-                                .parse::<u32>()
+                            litchi_drawingml::lexical::integer::<u32>(value)
                                 .map_err(|_err| invalid("invalid paragraph build level"))
                         })
                         .transpose()?
@@ -785,8 +783,7 @@ impl TimingParser {
                         MAX_ANIMATIONS,
                     ));
                 }
-                let preset_id = preset_id
-                    .parse::<u32>()
+                let preset_id = litchi_drawingml::lexical::integer::<u32>(&preset_id)
                     .map_err(|_err| invalid("invalid animation preset ID"))?;
                 let preset_class = attribute(element, b"presetClass", decoder)?
                     .unwrap_or_else(|| "entr".to_string());
@@ -798,8 +795,7 @@ impl TimingParser {
                 }
                 let preset_subtype = attribute(element, b"presetSubtype", decoder)?
                     .map(|value| {
-                        value
-                            .parse::<u32>()
+                        litchi_drawingml::lexical::integer::<u32>(&value)
                             .map_err(|_err| invalid("invalid animation preset subtype"))
                     })
                     .transpose()?
@@ -833,8 +829,7 @@ impl TimingParser {
                     .transpose()?;
                 let speed = attribute(element, b"spd", decoder)?
                     .map(|value| {
-                        let value = value
-                            .parse::<i32>()
+                        let value = litchi_drawingml::lexical::percentage(&value)
                             .map_err(|_err| invalid("invalid animation speed percentage"))?;
                         Speed::new(value)
                     })

@@ -529,8 +529,7 @@ fn parse_slide_id_list(node: &Node, total: &mut usize, limits: Limits) -> Result
     let mut seen = HashSet::new();
     for slide in children(node)? {
         expect(slide, &[P14], "sldId")?;
-        let id = required_attr(slide, "id")?
-            .parse::<u32>()
+        let id = litchi_drawingml::lexical::integer::<u32>(&required_attr(slide, "id")?)
             .map_err(|_err| invalid("invalid section slide ID"))?;
         if id < 256 {
             return Err(invalid("section slide ID is below 256"));

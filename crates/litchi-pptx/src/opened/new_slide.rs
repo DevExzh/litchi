@@ -173,8 +173,7 @@ fn attributes(fragment: &[u8]) -> Result<Option<Planned>> {
             let index = match value(b"idx")? {
                 None => None,
                 Some(text) => Some(
-                    text.trim()
-                        .parse::<u32>()
+                    litchi_drawingml::lexical::integer::<u32>(&text)
                         .map_err(|_error| unsupported("invalid layout placeholder index"))?,
                 ),
             };

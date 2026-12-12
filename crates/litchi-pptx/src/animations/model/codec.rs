@@ -263,8 +263,7 @@ impl NormalizedTime {
                 scale: 1,
             });
         }
-        let numerator = fraction
-            .parse::<u64>()
+        let numerator = litchi_drawingml::lexical::integer::<u64>(fraction)
             .map_err(|_err| invalid("normalized time decimal overflows"))?;
         let scale = 10u64
             .checked_pow(

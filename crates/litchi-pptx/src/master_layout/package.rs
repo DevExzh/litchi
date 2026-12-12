@@ -778,11 +778,14 @@ fn push_layout_id_entry(
         let attribute = attribute.map_err(|error| Error::Xml(error.to_string()))?;
         let name = std::str::from_utf8(attribute.key.as_ref())
             .map_err(|error| Error::Xml(error.to_string()))?;
-        let value = std::str::from_utf8(attribute.value.as_ref())
-            .map_err(|error| Error::Xml(error.to_string()))?;
+        let value = litchi_drawingml::lexical::decode(
+            element.local_name().as_ref(),
+            &attribute,
+            element.decoder(),
+        )
+        .map_err(|error| Error::Xml(error.to_string()))?;
         if name == "id" {
-            let parsed = value
-                .parse::<u32>()
+            let parsed = litchi_drawingml::lexical::integer::<u32>(&value)
                 .map_err(|_err| invalid(format!("invalid slide-layout ID '{value}'")))?;
             if parsed < MIN_MASTER_OR_LAYOUT_ID {
                 return Err(invalid(format!(
@@ -791,7 +794,7 @@ fn push_layout_id_entry(
             }
             layout_id = Some(parsed);
         } else if name.rsplit_once(':').map(|(_, local)| local) == Some("id") {
-            relationship_id = Some(value.to_owned());
+            relationship_id = Some(value.into_owned());
         }
     }
     let relationship_id = relationship_id
@@ -897,11 +900,14 @@ fn push_master_id_entry(
         let attribute = attribute.map_err(|error| Error::Xml(error.to_string()))?;
         let name = std::str::from_utf8(attribute.key.as_ref())
             .map_err(|error| Error::Xml(error.to_string()))?;
-        let value = std::str::from_utf8(attribute.value.as_ref())
-            .map_err(|error| Error::Xml(error.to_string()))?;
+        let value = litchi_drawingml::lexical::decode(
+            element.local_name().as_ref(),
+            &attribute,
+            element.decoder(),
+        )
+        .map_err(|error| Error::Xml(error.to_string()))?;
         if name == "id" {
-            let parsed = value
-                .parse::<u32>()
+            let parsed = litchi_drawingml::lexical::integer::<u32>(&value)
                 .map_err(|_err| invalid(format!("invalid slide-master ID '{value}'")))?;
             if parsed < MIN_MASTER_OR_LAYOUT_ID {
                 return Err(invalid(format!(
@@ -910,7 +916,7 @@ fn push_master_id_entry(
             }
             id = Some(parsed);
         } else if name.rsplit_once(':').map(|(_, local)| local) == Some("id") {
-            relationship_id = Some(value.to_owned());
+            relationship_id = Some(value.into_owned());
         }
     }
     let id = id.ok_or_else(|| invalid("slide-master entry is missing its ID"))?;

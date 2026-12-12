@@ -577,9 +577,7 @@ fn parse_shape_id(
 ) -> Result<Option<u32>> {
     attr(element, b"id", None, decoder, start, limits)?
         .map(|value| {
-            value
-                .value
-                .parse::<u32>()
+            litchi_drawingml::lexical::integer::<u32>(&value.value)
                 .map_err(|_err| invalid("media shape cNvPr/@id is not an unsigned integer"))
         })
         .transpose()

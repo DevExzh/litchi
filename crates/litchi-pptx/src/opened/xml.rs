@@ -2314,9 +2314,11 @@ pub(crate) fn connector_connection_ids(source: &[u8]) -> Result<BTreeSet<u32>> {
                             reader.decoder(),
                         )
                         .map_err(|error| Error::Xml(error.to_string()))?;
-                    identity = Some(value.parse::<u32>().map_err(|_err| {
-                        invalid("opened-presentation connector endpoint identity is invalid")
-                    })?);
+                    identity = Some(litchi_drawingml::lexical::integer::<u32>(&value).map_err(
+                        |_err| {
+                            invalid("opened-presentation connector endpoint identity is invalid")
+                        },
+                    )?);
                 }
                 connections.insert(identity.ok_or_else(|| {
                     invalid("opened-presentation connector endpoint identity is missing")
@@ -2562,17 +2564,19 @@ pub(crate) fn shape_reference_ids(source: &[u8]) -> Result<BTreeSet<u32>> {
             let value = attribute
                 .decoded_and_normalized_value(quick_xml::XmlVersion::Implicit1_0, decoder)
                 .map_err(|error| Error::Xml(error.to_string()))?;
-            identity = Some(value.trim().parse::<u32>().map_err(|_| {
-                if local.as_ref() == b"control" {
-                    Error::refused(
-                        litchi_core::edit::RefusalKind::UnsupportedContent,
-                        "remove_shape",
-                        "legacy control shape associations cannot be resolved for removal",
-                    )
-                } else {
-                    invalid("opened-presentation shape reference identity is invalid")
-                }
-            })?);
+            identity = Some(
+                litchi_drawingml::lexical::integer::<u32>(&value).map_err(|_| {
+                    if local.as_ref() == b"control" {
+                        Error::refused(
+                            litchi_core::edit::RefusalKind::UnsupportedContent,
+                            "remove_shape",
+                            "legacy control shape associations cannot be resolved for removal",
+                        )
+                    } else {
+                        invalid("opened-presentation shape reference identity is invalid")
+                    }
+                })?,
+            );
         }
         if let Some(identity) = identity {
             references.insert(identity);
@@ -2658,9 +2662,10 @@ fn write_remapped_shape_start(
                 format!("{decoded} Copy {destination_id}")
             }
         } else if is_connection && key == b"id" {
-            let connected_id = decoded.parse::<u32>().map_err(|_err| {
-                invalid("opened-presentation connector endpoint identity is invalid")
-            })?;
+            let connected_id =
+                litchi_drawingml::lexical::integer::<u32>(&decoded).map_err(|_err| {
+                    invalid("opened-presentation connector endpoint identity is invalid")
+                })?;
             remap
                 .shape_ids
                 .get(&connected_id)
@@ -2718,8 +2723,7 @@ fn shape_identity_from_attributes(attributes: &[(Vec<u8>, String)]) -> Result<Op
             "opened-presentation non-visual identity has duplicate id attributes",
         ));
     }
-    value
-        .parse::<u32>()
+    litchi_drawingml::lexical::integer::<u32>(value)
         .map(Some)
         .map_err(|_err| invalid("opened-presentation non-visual shape identity is invalid"))
 }
@@ -2957,8 +2961,7 @@ fn parse_slide_id(
     let value =
         litchi_ooxml_common::xml::unqualified_attribute_value(element, b"id", reader.decoder())?
             .ok_or_else(|| invalid("opened-presentation slide ID lacks id"))?;
-    let id = value
-        .parse::<u32>()
+    let id = litchi_drawingml::lexical::integer::<u32>(&value)
         .map_err(|_err| invalid("opened-presentation slide ID is invalid"))?;
     let relationship_id = crate::parts::relationship_attribute(element, reader)?
         .ok_or_else(|| invalid("opened-presentation slide ID lacks r:id"))?;

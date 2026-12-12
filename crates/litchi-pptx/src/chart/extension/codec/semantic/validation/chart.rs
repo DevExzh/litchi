@@ -488,7 +488,7 @@ pub(super) fn offset_feature_allowed(version: &str, features: &[String]) -> bool
     version
         .split('.')
         .next()
-        .and_then(|value| value.parse::<u32>().ok())
+        .and_then(|value| litchi_drawingml::lexical::integer::<u32>(value).ok())
         .is_some_and(|major| major >= 1)
         || features.iter().any(|feature| feature == "mp")
 }

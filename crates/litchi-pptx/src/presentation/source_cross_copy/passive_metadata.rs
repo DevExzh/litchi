@@ -130,7 +130,7 @@ impl<'a> Proof<'a> {
                         };
                         if value.is_empty()
                             || !value.bytes().all(|b| b.is_ascii_digit())
-                            || value.parse::<u32>().is_err()
+                            || litchi_drawingml::lexical::integer::<u32>(value).is_err()
                         {
                             return refused();
                         }

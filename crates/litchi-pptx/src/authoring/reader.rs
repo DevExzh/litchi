@@ -1257,8 +1257,10 @@ impl Reader<'_> {
                 .map(|list| {
                     list.children_named("gd")
                         .filter_map(|gd| {
-                            let value =
-                                gd.attr("fmla")?.strip_prefix("val ")?.trim().parse().ok()?;
+                            let value = litchi_drawingml::lexical::integer(
+                                gd.attr("fmla")?.strip_prefix("val ")?,
+                            )
+                            .ok()?;
                             Some((gd.attr("name")?.to_owned(), value))
                         })
                         .collect()
@@ -1887,7 +1889,9 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
 }
 
 fn coordinate(value: Option<&str>) -> i64 {
-    value.and_then(|v| v.trim().parse().ok()).unwrap_or(0)
+    value
+        .and_then(|v| litchi_drawingml::lexical::integer(v).ok())
+        .unwrap_or(0)
 }
 
 fn xfrm_of(element: &Element) -> Option<Xfrm> {
@@ -1935,7 +1939,7 @@ fn body_props_of(element: &Element) -> BodyProps {
                 adjustments[index] = guide
                     .attr("fmla")
                     .and_then(|f| f.strip_prefix("val "))
-                    .and_then(|v| v.parse().ok());
+                    .and_then(|v| litchi_drawingml::lexical::integer(v).ok());
             }
             Some(super::model::TextWarp {
                 preset,

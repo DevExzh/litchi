@@ -5322,7 +5322,9 @@ fn validate_xml_with_policy(
                             || !attribute.value.iter().all(u8::is_ascii_digit)
                             || std::str::from_utf8(attribute.value.as_ref())
                                 .ok()
-                                .and_then(|value| value.parse::<u32>().ok())
+                                .and_then(|value| {
+                                    litchi_drawingml::lexical::integer::<u32>(value).ok()
+                                })
                                 .is_none()
                         {
                             return refusal(
@@ -5790,13 +5792,14 @@ fn slide_elements(
                     );
                 }
                 if list_depth == Some(depth) && pml && element.local_name().as_ref() == b"sldId" {
-                    let id = litchi_ooxml_common::xml::unqualified_attribute_value(
-                        &element,
-                        b"id",
-                        reader.decoder(),
-                    )?
-                    .ok_or_else(|| invalid("slide ID lacks id"))?
-                    .parse::<u32>()
+                    let id = litchi_drawingml::lexical::integer::<u32>(
+                        &litchi_ooxml_common::xml::unqualified_attribute_value(
+                            &element,
+                            b"id",
+                            reader.decoder(),
+                        )?
+                        .ok_or_else(|| invalid("slide ID lacks id"))?,
+                    )
                     .map_err(|_| invalid("slide ID is invalid"))?;
                     let relationship_id = crate::namespace::relationship_attribute_value(
                         &element,

@@ -11,6 +11,17 @@ use super::model::{
 };
 use crate::error::{Error, Result};
 
+// Legacy background fragments use the first occurrence of each attribute.
+// Apply XML decoding after that selection so duplicates remain tolerated.
+fn attribute(element: &quick_xml::events::BytesStart<'_>, name: &[u8]) -> Option<String> {
+    let attr = first_wins(element)
+        .flatten()
+        .find(|attr| attr.key.as_ref() == name)?;
+    litchi_drawingml::lexical::decode(element.local_name().as_ref(), &attr, element.decoder())
+        .ok()
+        .map(|s| s.into_owned())
+}
+
 fn write_color(xml: &mut String, color: &BackgroundColor) {
     match color {
         BackgroundColor::Rgb(value) => {
@@ -85,17 +96,9 @@ impl SlideBackground {
                         }
                         // Parse pattern fill
                         else if tag_name.as_ref() == b"pattFill" {
-                            let pattern_type = first_wins(e)
-                                .flatten()
-                                .find_map(|attr| {
-                                    (attr.key.as_ref() == b"prst")
-                                        .then(|| {
-                                            std::str::from_utf8(&attr.value)
-                                                .ok()
-                                                .map(Self::pattern_from_xml)
-                                        })
-                                        .flatten()
-                                })
+                            let pattern_type = attribute(e, b"prst")
+                                .as_deref()
+                                .map(Self::pattern_from_xml)
                                 .unwrap_or(PatternType::Pct50);
                             if let Some(pattern) = Self::parse_pattern(&mut reader, pattern_type)? {
                                 background = Some(pattern);
@@ -123,11 +126,7 @@ impl SlideBackground {
             match reader.read_event() {
                 Ok(Event::Empty(ref e)) => {
                     let tag_name = e.local_name();
-                    let token = first_wins(e)
-                        .flatten()
-                        .find(|attr| attr.key.as_ref() == b"val")
-                        .map(|attr| String::from_utf8_lossy(&attr.value).into_owned())
-                        .unwrap_or_default();
+                    let token = attribute(e, b"val").unwrap_or_default();
                     return Ok(Some(match tag_name.as_ref() {
                         b"srgbClr" => {
                             BackgroundColor::srgb(&token).map_err(Error::BackgroundColor)?
@@ -143,11 +142,7 @@ impl SlideBackground {
                     if !matches!(tag_name.as_ref(), b"srgbClr" | b"schemeClr") {
                         continue;
                     }
-                    let token = first_wins(e)
-                        .flatten()
-                        .find(|attr| attr.key.as_ref() == b"val")
-                        .map(|attr| String::from_utf8_lossy(&attr.value).into_owned())
-                        .unwrap_or_default();
+                    let token = attribute(e, b"val").unwrap_or_default();
                     let mut color = if tag_name.as_ref() == b"srgbClr" {
                         BackgroundColor::srgb(&token).map_err(Error::BackgroundColor)?
                     } else {
@@ -157,14 +152,11 @@ impl SlideBackground {
                         match reader.read_event() {
                             Ok(Event::Empty(alpha)) if alpha.local_name().as_ref() == b"alpha" => {
                                 if let BackgroundColor::Rgb(rgb) = &color {
-                                    if let Some(value) = first_wins(&alpha)
-                                        .flatten()
-                                        .find(|attr| attr.key.as_ref() == b"val")
-                                        .and_then(|attr| {
-                                            String::from_utf8(attr.value.to_vec()).ok()
-                                        })
-                                        .and_then(|value| value.parse::<u32>().ok())
-                                    {
+                                    if let Some(value) = attribute(&alpha, b"val").and_then(|v| {
+                                        litchi_drawingml::lexical::percentage_in(&v, 0, 100_000)
+                                            .ok()
+                                    }) {
+                                        let value = value as u32;
                                         let alpha = u8::try_from(
                                             value.saturating_mul(255).saturating_add(50_000)
                                                 / 100_000,
@@ -209,18 +201,16 @@ impl SlideBackground {
 
                     // Parse gradient stops
                     if tag_name.as_ref() == b"gs" {
-                        let mut position = 0.0;
-                        for attr in first_wins(e).flatten() {
-                            if attr.key.as_ref() == b"pos" {
-                                // Position is in percentage * 1000
-                                if let Ok(pos_str) = std::str::from_utf8(&attr.value)
-                                    && let Ok(pos_val) = pos_str.parse::<f64>()
-                                {
-                                    position = pos_val / 100_000.0;
-                                }
-                            }
-                        }
-
+                        let position = attribute(e, b"pos")
+                            .map(|v| {
+                                litchi_drawingml::lexical::percentage_in(&v, 0, 100_000)
+                                    .map(|n| f64::from(n) / 100_000.0)
+                                    .map_err(|_| {
+                                        Error::Invalid("invalid gradient stop position".into())
+                                    })
+                            })
+                            .transpose()?
+                            .unwrap_or(0.0);
                         // Parse color for this stop
                         if let Some(color) = Self::parse_color(reader)? {
                             stops.push(GradientStop::new(position, color)?);
@@ -260,29 +250,21 @@ impl SlideBackground {
         match element.local_name().as_ref() {
             b"lin" => {
                 *gradient_type = GradientType::Linear;
-                for attr in first_wins(element).flatten() {
-                    if attr.key.as_ref() == b"ang"
-                        && let Ok(value) = std::str::from_utf8(&attr.value)
-                        && let Ok(value) = value.parse::<f64>()
-                    {
-                        // DrawingML fixed angles are measured in 60,000ths
-                        // of a degree.
-                        *angle = Some(value / 60000.0);
-                    }
+                if let Some(value) = attribute(element, b"ang")
+                    .and_then(|v| litchi_drawingml::lexical::number(&v).ok())
+                {
+                    // DrawingML fixed angles are measured in 60,000ths of a degree.
+                    *angle = Some(value / 60000.0);
                 }
             },
             b"path" => {
-                for attr in first_wins(element).flatten() {
-                    if attr.key.as_ref() == b"path"
-                        && let Ok(value) = std::str::from_utf8(&attr.value)
-                    {
-                        *gradient_type = match value {
-                            "circle" => GradientType::Radial,
-                            "rect" => GradientType::Rectangular,
-                            "shape" => GradientType::Path,
-                            _ => GradientType::Linear,
-                        };
-                    }
+                if let Some(value) = attribute(element, b"path") {
+                    *gradient_type = match value.as_str() {
+                        "circle" => GradientType::Radial,
+                        "rect" => GradientType::Rectangular,
+                        "shape" => GradientType::Path,
+                        _ => GradientType::Linear,
+                    };
                 }
             },
             _ => {},
@@ -601,4 +583,23 @@ impl SlideBackground {
             PatternType::ZigZag => "zigZag",
         }
     }
+}
+
+#[test]
+fn gradient_stops_and_alpha_accept_encoded_percentages() {
+    let xml = |pos: &str, alpha: &str| {
+        format!(
+            r#"<p:bg><p:bgPr><a:gradFill><a:gsLst><a:gs pos="{pos}"><a:srgbClr val="ABCDEF"><a:alpha val="{alpha}"/></a:srgbClr></a:gs><a:gs pos="100000"><a:srgbClr val="000000"/></a:gs></a:gsLst></a:gradFill></p:bgPr></p:bg>"#
+        )
+    };
+    let gradient = |pos, alpha| {
+        SlideBackground::from_xml(xml(pos, alpha).as_bytes())
+            .unwrap()
+            .unwrap()
+    };
+    assert_eq!(
+        gradient(" +02&#53;.0000% ", " 80.000&#48;% "),
+        gradient("25000", "80000")
+    );
+    assert_ne!(gradient("25000", "80000"), gradient("0", "100000"));
 }

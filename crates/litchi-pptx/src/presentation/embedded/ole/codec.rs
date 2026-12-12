@@ -220,8 +220,7 @@ fn parse_frame(frame: &Node) -> Result<Option<Parsed>> {
     let shape_id = non_visual
         .and_then(|node| attr(node, "id", false))
         .map(|value| {
-            value
-                .parse()
+            litchi_drawingml::lexical::integer(value)
                 .map_err(|_err| invalid("invalid OLE shape ID"))
         })
         .transpose()?;
@@ -261,15 +260,13 @@ fn parse_frame(frame: &Node) -> Result<Option<Parsed>> {
             .transpose()?,
         preview_width: attr(object, "imgW", false)
             .map(|value| {
-                value
-                    .parse()
+                litchi_drawingml::lexical::integer(value)
                     .map_err(|_err| invalid("invalid OLE preview width"))
             })
             .transpose()?,
         preview_height: attr(object, "imgH", false)
             .map(|value| {
-                value
-                    .parse()
+                litchi_drawingml::lexical::integer(value)
                     .map_err(|_err| invalid("invalid OLE preview height"))
             })
             .transpose()?,
@@ -288,10 +285,11 @@ fn parse_anchor(node: &Node) -> Result<Option<Frame>> {
         return Ok(None);
     };
     let parse = |node: &Node, name: &str| {
-        attr(node, name, false)
-            .ok_or_else(|| invalid(format!("missing OLE anchor attribute '{name}'")))?
-            .parse::<i64>()
-            .map_err(|_err| invalid(format!("invalid OLE anchor attribute '{name}'")))
+        litchi_drawingml::lexical::integer::<i64>(
+            attr(node, name, false)
+                .ok_or_else(|| invalid(format!("missing OLE anchor attribute '{name}'")))?,
+        )
+        .map_err(|_err| invalid(format!("invalid OLE anchor attribute '{name}'")))
     };
     Ok(Some(Frame::new(
         parse(off, "x")?,
@@ -324,11 +322,7 @@ fn attr<'a>(node: &'a Node, local: &str, relationship: bool) -> Option<&'a str> 
 }
 
 fn parse_bool(value: &str) -> Result<bool> {
-    match value {
-        "true" | "1" => Ok(true),
-        "false" | "0" => Ok(false),
-        _ => Err(invalid("invalid OLE boolean")),
-    }
+    litchi_drawingml::lexical::boolean(value).ok_or_else(|| invalid("invalid OLE boolean"))
 }
 
 #[cfg(test)]

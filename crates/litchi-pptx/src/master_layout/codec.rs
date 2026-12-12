@@ -717,9 +717,13 @@ pub(super) fn element_relationship_id(
         let name = std::str::from_utf8(attribute.key.as_ref())
             .map_err(|error| Error::Xml(error.to_string()))?;
         if name.rsplit_once(':').map(|(_, local)| local) == Some("id") && name.contains(':') {
-            let value = std::str::from_utf8(attribute.value.as_ref())
-                .map_err(|error| Error::Xml(error.to_string()))?;
-            return Ok(Some(value.to_owned()));
+            let value = litchi_drawingml::lexical::decode(
+                element.local_name().as_ref(),
+                &attribute,
+                element.decoder(),
+            )
+            .map_err(|error| Error::Xml(error.to_string()))?;
+            return Ok(Some(value.into_owned()));
         }
     }
     Ok(None)
@@ -742,10 +746,13 @@ pub(super) fn next_shape_id(xml: &[u8]) -> Result<u32> {
                     for attribute in element.checked_attributes() {
                         let attribute = attribute.map_err(|error| Error::Xml(error.to_string()))?;
                         if attribute.key.as_ref() == b"id" {
-                            let value = std::str::from_utf8(attribute.value.as_ref())
-                                .map_err(|error| Error::Xml(error.to_string()))?;
-                            let id = value
-                                .parse::<u32>()
+                            let value = litchi_drawingml::lexical::decode(
+                                element.local_name().as_ref(),
+                                &attribute,
+                                element.decoder(),
+                            )
+                            .map_err(|error| Error::Xml(error.to_string()))?;
+                            let id = litchi_drawingml::lexical::integer::<u32>(&value)
                                 .map_err(|_err| invalid(format!("invalid shape ID '{value}'")))?;
                             max_id = max_id.max(id);
                         }

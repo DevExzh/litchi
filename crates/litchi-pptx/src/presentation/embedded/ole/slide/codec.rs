@@ -277,8 +277,11 @@ fn scan_attributes(
         let (namespace, _) = resolver.resolve_attribute(key);
         let namespace = resolve_namespace(&namespace);
         let local = element_local(&qualified);
-        let value = decoder
-            .decode(&source[value_start..value_end])
+        let raw = quick_xml::events::attributes::Attribute {
+            key,
+            value: std::borrow::Cow::Borrowed(&source[value_start..value_end]),
+        };
+        let value = litchi_drawingml::lexical::decode(&[], &raw, decoder)
             .map_err(|error| Error::Xml(error.to_string()))?
             .into_owned();
         bounded(&value, crate::error::CodecLimitKind::XmlAttributeBytes)?;
@@ -485,8 +488,7 @@ fn max_shape_id(root: &Node) -> Result<u32> {
             && let Some(value) = attribute(node, b"id", false)
         {
             let value = String::from_utf8_lossy(&value);
-            let parsed = value
-                .parse::<u32>()
+            let parsed = litchi_drawingml::lexical::integer::<u32>(&value)
                 .map_err(|_err| invalid("invalid PresentationML shape ID"))?;
             maximum = maximum.max(parsed);
         }
@@ -604,12 +606,7 @@ fn is_space(byte: u8) -> bool {
 }
 
 fn escape(value: &str) -> String {
-    value
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
+    litchi_drawingml::lexical::escape_attribute(value)
 }
 
 #[cfg(test)]

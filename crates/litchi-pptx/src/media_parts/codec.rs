@@ -146,8 +146,7 @@ fn parse_picture(node: &Node, conformance: Conformance, limits: Limits) -> Resul
     let relationship_id = required(media, conformance.rel(), "link")?.to_owned();
     no_attributes(media, &[(conformance.rel(), "link")])?;
     let c_nv_pr = required_child(nv_pic, conformance.pml(), "cNvPr")?;
-    let shape_id = required(c_nv_pr, "", "id")?
-        .parse()
+    let shape_id = litchi_drawingml::lexical::integer(required(c_nv_pr, "", "id")?)
         .map_err(|_err| invalid("invalid media shape id"))?;
     let name = optional(c_nv_pr, "", "name").unwrap_or_default().to_owned();
     let poster = parse_poster(node, conformance)?;

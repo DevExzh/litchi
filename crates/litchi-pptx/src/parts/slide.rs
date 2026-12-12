@@ -546,8 +546,7 @@ fn parse_layout_native_id(
     else {
         return Ok(None);
     };
-    let value = value
-        .parse::<u32>()
+    let value = litchi_drawingml::lexical::integer::<u32>(&value)
         .ok()
         .filter(|value| *value >= MIN_NATIVE_ID)
         .ok_or_else(|| invalid("slide-layout native ID is invalid"))?;
@@ -565,10 +564,9 @@ fn root_bool(part: &dyn Part, attribute: &[u8], field: &str, default: bool) -> R
                     attribute,
                     reader.decoder(),
                 )?;
-                return value.map_or(Ok(default), |value| match value.as_str() {
-                    "1" | "true" => Ok(true),
-                    "0" | "false" => Ok(false),
-                    _ => Err(invalid(format!("{field} must be 0, 1, true, or false"))),
+                return value.map_or(Ok(default), |value| {
+                    litchi_drawingml::lexical::boolean(value.as_str())
+                        .ok_or_else(|| invalid(format!("{field} must be 0, 1, true, or false")))
                 });
             },
             Event::Decl(_) | Event::Comment(_) => {},

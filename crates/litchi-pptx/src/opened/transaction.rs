@@ -3437,9 +3437,7 @@ fn max_shape_reference_id(xml: &[u8]) -> Result<Option<u32>> {
             let value = attribute
                 .decoded_and_normalized_value(quick_xml::XmlVersion::Implicit1_0, reader.decoder())
                 .map_err(|error| Error::Xml(error.to_string()))?;
-            let value = value
-                .trim()
-                .parse::<u32>()
+            let value = litchi_drawingml::lexical::integer::<u32>(&value)
                 .map_err(|_| invalid("opened-presentation shape reference identity is invalid"))?;
             maximum = Some(maximum.map_or(value, |current: u32| current.max(value)));
         }

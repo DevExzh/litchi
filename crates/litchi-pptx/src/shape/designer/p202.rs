@@ -489,11 +489,8 @@ fn prefix_is_proven(proof: Option<&[u8]>, prefix: &[u8]) -> bool {
 }
 
 fn parse_bool(value: &str) -> Result<bool> {
-    match value.trim() {
-        "true" | "1" => Ok(true),
-        "false" | "0" => Ok(false),
-        _ => Err(invalid("edtDesignElem is not an xsd:boolean")),
-    }
+    litchi_drawingml::lexical::boolean(value)
+        .ok_or_else(|| invalid("edtDesignElem is not an xsd:boolean"))
 }
 
 fn position(reader: &NsReader<&[u8]>, origin: ReaderOrigin) -> Result<usize> {

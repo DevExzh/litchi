@@ -2019,9 +2019,7 @@ fn attr_u32(node: &Node, key: &[u8]) -> Result<Option<u32>> {
     let Some(value) = attr_string(node, key) else {
         return Ok(None);
     };
-    value
-        .trim()
-        .parse()
+    litchi_drawingml::lexical::integer(&value)
         .map(Some)
         .map_err(|_| invalid("legacy comment collaboration unsigned integer is invalid"))
 }
@@ -2030,9 +2028,7 @@ fn attr_i32(node: &Node, key: &[u8]) -> Result<Option<i32>> {
     let Some(value) = attr_string(node, key) else {
         return Ok(None);
     };
-    value
-        .trim()
-        .parse()
+    litchi_drawingml::lexical::integer(&value)
         .map(Some)
         .map_err(|_| invalid("threadingInfo timeZoneBias is not an xsd:int"))
 }

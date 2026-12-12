@@ -57,11 +57,10 @@ impl crate::authoring::HeaderFooter {
                                 b"sldNum" => &mut flags.number,
                                 _ => continue,
                             };
-                            *dest = match a.value.as_ref() {
-                                b"true" | b"1" => true,
-                                b"false" | b"0" => false,
-                                _ => return Err(invalid("invalid header/footer visibility flag")),
-                            };
+                            let value = litchi_drawingml::lexical::decode(b"hf", &a, e.decoder())
+                                .map_err(|e| Error::Xml(e.to_string()))?;
+                            *dest = litchi_drawingml::lexical::boolean(&value)
+                                .ok_or_else(|| invalid("invalid header/footer visibility flag"))?;
                         }
                         return Ok(Some(flags));
                     }
@@ -711,13 +710,11 @@ fn target_value(
 }
 
 fn parse_bool(value: &str, field: &str) -> Result<bool> {
-    match value {
-        "1" | "true" => Ok(true),
-        "0" | "false" => Ok(false),
-        _ => Err(invalid(format!(
+    litchi_drawingml::lexical::boolean(value).ok_or_else(|| {
+        invalid(format!(
             "opened-presentation {field} must be 0, 1, true, or false"
-        ))),
-    }
+        ))
+    })
 }
 
 fn pml_namespace<'a>(namespace: &'a ResolveResult<'a>) -> Result<&'a [u8]> {
@@ -876,4 +873,13 @@ mod tests {
         let xml = format!(r#"<p:sld xmlns:p="{PML}"><p:cSld/></p:wrong>"#);
         assert!(stage_slide_properties(xml.as_bytes(), Some("x"), None, 4096).is_err());
     }
+}
+
+#[test]
+fn header_footer_flags_accept_referenced_and_padded_booleans() {
+    let xml = br#"<p:sldMaster xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:hf dt=" &#x30; " hdr=" t&#114;ue " ftr="false" sldNum=" 1 "/></p:sldMaster>"#;
+    let flags = crate::authoring::HeaderFooter::from_master_xml(xml)
+        .unwrap()
+        .unwrap();
+    assert!(!flags.date && flags.header && !flags.footer && flags.number);
 }

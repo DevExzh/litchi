@@ -1351,29 +1351,29 @@ fn arel(n: &Node, l: &str) -> Result<String> {
     v.ok_or_else(|| invalid(format!("missing relationship attribute '{l}'")))
 }
 fn bopt(n: &Node, l: &str) -> Result<Option<bool>> {
-    match aopt(n, l)?.as_deref() {
-        None => Ok(None),
-        Some("1" | "true") => Ok(Some(true)),
-        Some("0" | "false") => Ok(Some(false)),
-        _ => Err(invalid(format!("invalid boolean '{l}'"))),
-    }
+    aopt(n, l)?
+        .map(|s| {
+            litchi_drawingml::lexical::boolean(&s)
+                .ok_or_else(|| invalid(format!("invalid boolean '{l}'")))
+        })
+        .transpose()
 }
 fn i64req(n: &Node, l: &str) -> Result<i64> {
-    aopt(n, l)?
-        .ok_or_else(|| invalid(format!("missing '{l}'")))?
-        .parse()
-        .map_err(|_err| invalid(format!("invalid integer '{l}'")))
+    litchi_drawingml::lexical::integer(
+        &aopt(n, l)?.ok_or_else(|| invalid(format!("missing '{l}'")))?,
+    )
+    .map_err(|_err| invalid(format!("invalid integer '{l}'")))
 }
 fn u32req(n: &Node, l: &str) -> Result<u32> {
-    aopt(n, l)?
-        .ok_or_else(|| invalid(format!("missing '{l}'")))?
-        .parse()
-        .map_err(|_err| invalid(format!("invalid integer '{l}'")))
+    litchi_drawingml::lexical::integer(
+        &aopt(n, l)?.ok_or_else(|| invalid(format!("missing '{l}'")))?,
+    )
+    .map_err(|_err| invalid(format!("invalid integer '{l}'")))
 }
 fn i32opt(n: &Node, l: &str) -> Result<Option<i32>> {
     aopt(n, l)?
         .map(|x| {
-            x.parse()
+            litchi_drawingml::lexical::integer(&x)
                 .map_err(|_err| invalid(format!("invalid integer '{l}'")))
         })
         .transpose()

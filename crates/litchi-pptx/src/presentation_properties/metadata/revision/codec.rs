@@ -717,8 +717,7 @@ fn optional_u32(attributes: &[(String, String)], name: &str) -> Result<Option<u3
         .iter()
         .find(|(key, _)| key == name)
         .map(|(_, value)| {
-            value
-                .parse()
+            litchi_drawingml::lexical::integer(value)
                 .map_err(|_err| invalid(format!("invalid unsigned client revision '{value}'")))
         })
         .transpose()

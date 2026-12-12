@@ -1153,7 +1153,7 @@ fn offset_as_ms(offset: &Offset) -> Option<Ms> {
     if value.contains('.') {
         return None;
     }
-    let value = value.parse::<u64>().ok()?;
+    let value = litchi_drawingml::lexical::integer::<u64>(value).ok()?;
     let value = u32::try_from(value).ok()?;
     Ms::new(value).ok()
 }

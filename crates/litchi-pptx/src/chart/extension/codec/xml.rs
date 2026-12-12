@@ -230,9 +230,9 @@ pub(super) fn inspect_start(
                 if empty || scan.current_data.is_some() {
                     return invalid(" data must be a non-empty direct chartData child");
                 }
-                let id = required(&attributes, "", "id")?
-                    .parse::<u32>()
-                    .map_err(|_err| invalid_error("invalid  data ID"))?;
+                let id =
+                    litchi_drawingml::lexical::integer::<u32>(required(&attributes, "", "id")?)
+                        .map_err(|_err| invalid_error("invalid  data ID"))?;
                 if !scan.data_ids.insert(id) || scan.data_ids.len() > MAX_DATA_SETS {
                     return invalid(" data IDs are duplicate or excessive");
                 }
@@ -488,13 +488,11 @@ pub(super) fn one_child<'a>(
 }
 
 pub(super) fn parse_u32(value: &str, label: &str) -> Result<u32> {
-    value
-        .parse()
+    litchi_drawingml::lexical::integer(value)
         .map_err(|_err| invalid_error(format!("invalid  {label}")))
 }
 pub(super) fn parse_i32(value: &str, label: &str) -> Result<i32> {
-    value
-        .parse()
+    litchi_drawingml::lexical::integer(value)
         .map_err(|_err| invalid_error(format!("invalid  {label}")))
 }
 pub(super) fn bounded_optional(node: &MiniNode, name: &str, max: usize) -> Result<Option<String>> {
@@ -509,7 +507,8 @@ pub(super) fn bounded_optional(node: &MiniNode, name: &str, max: usize) -> Resul
         .transpose()
 }
 pub(super) fn valid_xml_double(value: &str) -> bool {
-    matches!(value, "INF" | "-INF" | "NaN") || (!value.is_empty() && value.parse::<f64>().is_ok())
+    matches!(value, "INF" | "-INF" | "NaN")
+        || (!value.is_empty() && litchi_drawingml::lexical::number(value).is_ok())
 }
 
 pub(super) fn attributes(
@@ -563,9 +562,8 @@ pub(super) fn parse_features(value: &str) -> Result<Vec<String>> {
 }
 
 pub(super) fn parse_bool(value: &str) -> Result<bool> {
-    match value {
-        "0" | "false" => Ok(false),
-        "1" | "true" => Ok(true),
+    match litchi_drawingml::lexical::boolean(value) {
+        Some(value) => Ok(value),
         _ => invalid("invalid  boolean"),
     }
 }
