@@ -1184,3 +1184,21 @@ fn dates_with_a_clock_get_a_datetime_format_without_a_data_style() {
             .contains("h:mm:ss")
     );
 }
+
+#[test]
+fn hyperlink_targets_resolve_dotted_names_before_sheet_qualified_addresses() {
+    let body = r##"<table:table table:name="S"><table:table-row><table:table-cell office:value-type="string"><text:p><text:a xlink:href="#Sales.Total">Name</text:a></text:p></table:table-cell><table:table-cell office:value-type="string"><text:p><text:a xlink:href="#'Q1 Costs'.A2:.B2">Area</text:a></text:p></table:table-cell></table:table-row></table:table><table:table table:name="Q1 Costs"/><table:named-expressions><table:named-range table:name="Sales.Total" table:base-cell-address="$S.$A$1" table:cell-range-address="$S.$A$2:.$B$2"/></table:named-expressions>"##;
+    let (book, report) = workbook(body);
+    let links = &book.sheets[0].hyperlinks;
+    assert_eq!(links[0].location.as_deref(), Some("Sales.Total"));
+    assert_eq!(links[1].location.as_deref(), Some("'Q1 Costs'!A2:B2"));
+    assert_eq!(report.findings_in(Category::Hyperlinks).count(), 0);
+}
+
+#[test]
+fn unresolved_spreadsheet_fragments_require_a_link_finding() {
+    let (_, report) = workbook(
+        r##"<table:table table:name="S"><table:table-row><table:table-cell office:value-type="string"><text:p><text:a xlink:href="#Missing.A1">Jump</text:a></text:p></table:table-cell></table:table-row></table:table>"##,
+    );
+    assert!(report.findings_in(Category::Hyperlinks).next().is_some());
+}

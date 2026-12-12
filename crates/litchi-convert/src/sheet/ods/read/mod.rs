@@ -1,5 +1,6 @@
 //! Read a packaged Calc workbook into the sheet conversion model.
 
+mod links;
 mod print;
 mod styles;
 mod views;
@@ -375,6 +376,7 @@ pub(in crate::sheet) fn read_for_target(
     crate::shared::odf::read::auxiliary(&pkg, FORMAT, target, rec, |d, r| {
         views::read(d, &mut book, target, r)
     })?;
+    links::resolve(&mut book, rec)?;
     Ok(book)
 }
 
@@ -1182,13 +1184,7 @@ impl Grid<'_, '_, '_> {
                     }
                     if let Some(href) = link {
                         let (target, location) = if let Some(fragment) = href.strip_prefix('#') {
-                            (
-                                None,
-                                Some(fragment.rsplit_once('.').map_or_else(
-                                    || fragment.to_owned(),
-                                    |(s, c)| format!("{s}!{c}"),
-                                )),
-                            )
+                            (None, Some(fragment.to_owned()))
                         } else {
                             (Some(href.to_owned()), None)
                         };
