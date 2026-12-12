@@ -710,24 +710,53 @@ impl Writer<'_, '_, '_> {
             .cp
             .saturating_add(paragraph_output_length(paragraph).max(1));
         let mut reference_ordinal = 0u32;
-        let mut field_depth = 0usize;
+        let mut fields: Vec<(&str, bool)> = Vec::new();
+        let mut cached_depth = 0usize;
         for (position, inline) in paragraph.inlines.iter().enumerate() {
-            // Nested result fields are not indexed by the DOC field table.
-            // Keep their cached result, never their instructions as text.
             match inline {
                 Inline::FieldBegin(_) => {
-                    field_depth += 1;
-                    if field_depth > 1 {
+                    let instruction = match paragraph.inlines.get(position + 1) {
+                        Some(Inline::FieldCode { code, .. }) => code.trim_start(),
+                        _ => "",
+                    };
+                    let mut parts = instruction.split_whitespace();
+                    let name = parts.next().unwrap_or_default();
+                    // Instruction operands (IF with a MERGEFIELD, for example)
+                    // and a TOC's local links and page references are live fields.
+                    // Other nested results can display the instruction itself.
+                    let supported = match fields.last() {
+                        None | Some((_, false)) => true,
+                        Some((parent, true)) if parent.eq_ignore_ascii_case("TOC") => {
+                            name.eq_ignore_ascii_case("PAGEREF")
+                                || name.eq_ignore_ascii_case("HYPERLINK")
+                                    && parts.next() == Some(r"\l")
+                        },
+                        Some((parent, true)) => {
+                            parent.eq_ignore_ascii_case("HYPERLINK")
+                                && name.eq_ignore_ascii_case("PAGEREF")
+                        },
+                    };
+                    if cached_depth > 0 || !supported {
                         self.loss_once(Category::Fields, location, Reason::CachedValueOnly)?;
+                        cached_depth += 1;
                         continue;
+                    }
+                    fields.push((name, false));
+                },
+                Inline::FieldCode { .. } | Inline::FieldSeparator(_) if cached_depth > 0 => {
+                    continue;
+                },
+                Inline::FieldSeparator(_) => {
+                    if let Some((_, result)) = fields.last_mut() {
+                        *result = true;
                     }
                 },
-                Inline::FieldCode { .. } | Inline::FieldSeparator(_) if field_depth > 1 => continue,
+                Inline::FieldEnd(_) if cached_depth > 0 => {
+                    cached_depth -= 1;
+                    continue;
+                },
                 Inline::FieldEnd(_) => {
-                    field_depth = field_depth.saturating_sub(1);
-                    if field_depth > 0 {
-                        continue;
-                    }
+                    fields.pop();
                 },
                 _ => {},
             }
