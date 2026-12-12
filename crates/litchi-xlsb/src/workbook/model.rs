@@ -151,13 +151,13 @@ impl Workbook {
         let missing: std::collections::HashSet<_> = entries
             .iter()
             .enumerate()
-            .filter(|(_, e)| {
+            .filter(|(index, e)| {
                 !e.formula_binding
-                    && (e
-                        .formula
-                        .as_deref()
-                        .and_then(|f| litchi_sheet::formula::text::parse(f).ok())
-                        .is_none()
+                    && (projection.table().entries()[*index].kind.is_procedure()
+                        || e.formula
+                            .as_deref()
+                            .and_then(|f| litchi_sheet::formula::text::parse(f).ok())
+                            .is_none()
                         || (e.built_in
                             && litchi_sheet::names::BuiltinName::from_name(&e.name).is_none()))
             })

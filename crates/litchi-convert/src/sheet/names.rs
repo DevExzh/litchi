@@ -72,6 +72,10 @@ pub(super) fn check_consumers(
     let mut dependencies = vec![Vec::new(); workbook.names.len()];
     let mut missing = Vec::new();
     for (i, name) in workbook.names.iter().enumerate() {
+        if bindings.entries()[i].kind.is_procedure() {
+            missing.push(i);
+            continue;
+        }
         let Some(formula) = &name.formula else {
             missing.push(i);
             continue;

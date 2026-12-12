@@ -643,11 +643,18 @@ impl DefinedName {
     /// Resolve SpreadsheetML's qualified built-in spelling and localSheetId.
     pub fn binding(&self, ordinal: usize) -> litchi_sheet::names::NameBinding {
         use litchi_sheet::names::{NameBinding, NameScope};
-        NameBinding::from_xml(
+        let mut binding = NameBinding::from_xml(
             ordinal,
             NameScope::from_sheet(self.local_sheet_id.map(|i| i as usize)),
             &self.name,
-        )
+        );
+        binding.hidden = self.hidden;
+        binding.kind = litchi_sheet::names::NameKind {
+            function: self.function,
+            vb_procedure: self.vb_procedure,
+            xlm: self.xlm,
+        };
+        binding
     }
 }
 

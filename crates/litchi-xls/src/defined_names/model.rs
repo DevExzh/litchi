@@ -80,6 +80,11 @@ impl DefinedName {
             builtin.map_or_else(|| self.name.clone(), |b| b.name().into()),
         );
         binding.hidden = self.hidden;
+        binding.kind = litchi_sheet::names::NameKind {
+            function: self.function,
+            vb_procedure: self.vba_procedure,
+            xlm: self.procedure && !self.vba_procedure,
+        };
         binding
     }
     #[must_use]

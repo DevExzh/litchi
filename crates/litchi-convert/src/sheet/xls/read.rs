@@ -1419,7 +1419,7 @@ fn read_names(
                 })
         };
         dependencies[index] = refs.into_inner();
-        if formula.is_none() {
+        if formula.is_none() || (context.qualify_names && binding.kind.is_procedure()) {
             missing.push(index);
         }
         let definition = DefinedName {

@@ -42,8 +42,7 @@ impl BuilderContext {
 
     /// Add the next declaration with its native built-in identity.
     pub fn add_name_binding(&mut self, binding: litchi_sheet::names::NameBinding) {
-        self.defined_names
-            .push(binding.scope, binding.builtin, binding.spelling);
+        self.defined_names.push_binding(binding);
     }
 
     /// Give an indexed declaration a compiler-only spelling. This lets an

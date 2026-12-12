@@ -1017,7 +1017,15 @@ pub struct DefinedName {
 impl DefinedName {
     /// Identity of this declaration at its position in the workbook name table.
     pub fn binding(&self, ordinal: usize) -> litchi_sheet::names::NameBinding {
-        litchi_sheet::names::NameBinding::new(ordinal, self.scope, self.builtin, self.name.clone())
+        let mut binding = litchi_sheet::names::NameBinding::new(
+            ordinal,
+            self.scope,
+            self.builtin,
+            self.name.clone(),
+        );
+        binding.hidden = self.hidden;
+        binding.kind.function = self.function;
+        binding
     }
 }
 

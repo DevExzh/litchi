@@ -1029,3 +1029,47 @@ fn dependency_checks_follow_workbook_alias_scope_and_worksheet_rule_operands() {
         assert_eq!(dep, Some(format!("/sheet[1]/{surface}[1]")));
     }
 }
+
+#[test]
+fn macro_and_function_declarations_cannot_become_ordinary_values() {
+    let book = alias_book("37");
+    let input = xlsx_bytes(&book);
+    for flags in ["function=\"1\"", "vbProcedure=\"1\"", "xlm=\"1\""] {
+        let data = edit_part(&input, "/xl/workbook.xml", |bytes| {
+            let source = String::from_utf8(std::mem::take(bytes)).unwrap();
+            *bytes = source
+                .replace("name=\"Price\"", &format!("name=\"Price\" {flags}"))
+                .into_bytes();
+        });
+        for target in [FileFormat::Xlsb, FileFormat::Xls] {
+            assert_unavailable_consumers(&data, target);
+        }
+    }
+    let binary = strict_export(&input, FileFormat::Xlsb);
+    for flags in [8, 10, 12, 14] {
+        let source = edit_part(&binary, "/xl/workbook.bin", |bytes| {
+            use litchi_xlsb::raw::{Encoder, Limits, Records, kind};
+            let original = std::mem::take(bytes);
+            let mut writer = Encoder::new(bytes, Limits::DEFAULT);
+            let mut changed = false;
+            for record in Records::new(&original, Limits::DEFAULT).map(Result::unwrap) {
+                if !changed && record.kind() == kind::NAME {
+                    let mut payload = record.payload().to_vec();
+                    payload[0] |= flags;
+                    if flags & 2 == 0 {
+                        payload[4] = b'P';
+                    }
+                    // Four additional nullable strings follow a macro declaration.
+                    payload.extend([0xff; 16]);
+                    writer.write_record(record.kind(), &payload).unwrap();
+                    changed = true;
+                } else {
+                    writer
+                        .write_record(record.kind(), record.payload())
+                        .unwrap();
+                }
+            }
+        });
+        assert_unavailable_consumers(&source, FileFormat::Xlsx);
+    }
+}

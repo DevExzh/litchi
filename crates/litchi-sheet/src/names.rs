@@ -94,6 +94,21 @@ impl NameScope {
     }
 }
 
+/// Excel procedure and function flags are independent of a name's spelling.
+/// A procedure cannot safely be published as an ordinary value definition.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NameKind {
+    pub function: bool,
+    pub vb_procedure: bool,
+    pub xlm: bool,
+}
+
+impl NameKind {
+    pub fn is_procedure(self) -> bool {
+        self.function || self.vb_procedure || self.xlm
+    }
+}
+
 /// One declaration. Ordinals and sheet indices are zero-based in this model.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NameBinding {
@@ -102,6 +117,7 @@ pub struct NameBinding {
     pub builtin: Option<BuiltinName>,
     pub spelling: String,
     pub hidden: bool,
+    pub kind: NameKind,
 }
 
 impl NameBinding {
@@ -117,6 +133,7 @@ impl NameBinding {
             builtin,
             spelling,
             hidden: false,
+            kind: NameKind::default(),
         }
     }
 
