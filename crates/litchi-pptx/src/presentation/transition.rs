@@ -2,11 +2,10 @@
 
 use std::ops::Range;
 
+use crate::namespace::NsReader;
 use litchi_core::xml::ReaderOrigin;
-use quick_xml::XmlVersion;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, QName, ResolveResult};
-use quick_xml::reader::NsReader;
 
 use crate::transition::{Kind, Transition};
 use crate::{Error, Result};
@@ -451,7 +450,7 @@ fn validate_active_transition(
     // The preprocessor declares each namespace once, where XML requires it, so
     // the sliced owner is re-declared with every binding it inherits before it
     // is validated standalone.
-    let active = litchi_ooxml_common::mce::self_contained_fragment(
+    let active = crate::namespace::self_contained_fragment(
         processed.as_ref(),
         range.start,
         range.len(),
@@ -839,9 +838,7 @@ fn root_has_namespace(root: &[u8], prefix: &str, expected: &str) -> Result<bool>
         {
             continue;
         }
-        let value = attribute
-            .decoded_and_normalized_value(XmlVersion::Explicit1_0, reader.decoder())
-            .map_err(|error| Error::Xml(error.to_string()))?;
+        let value = crate::namespace::decoded_uri(&attribute.value, reader.decoder())?;
         if value != expected {
             return Err(invalid(
                 "AlternateContent extension prefix has a conflicting namespace binding",

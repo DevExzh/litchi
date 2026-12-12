@@ -2,6 +2,7 @@
 
 use super::codec::{check_element, check_empty_depth};
 use super::{Limits, Master};
+use crate::namespace::NsReader;
 use crate::presentation_properties::metadata::process_str;
 use crate::presentation_properties::{A_NS, A_STRICT, P_NS, P_STRICT};
 use crate::{CodecLimitKind, Error, LimitKind, Result};
@@ -10,7 +11,6 @@ use litchi_ooxml_common::xml::decode_xml_reference;
 use quick_xml::encoding::Decoder;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
-use quick_xml::reader::NsReader;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Context {

@@ -22,10 +22,10 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
+use crate::namespace::NsReader;
 use litchi_core::xml::ReaderOrigin;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
-use quick_xml::reader::NsReader;
 
 use super::xml::{MAX_XML_DEPTH, bump, is_presentation_namespace, position, span_bytes};
 use crate::{Error, Result, SlideOrderRefusal};

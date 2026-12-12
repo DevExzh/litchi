@@ -2,11 +2,11 @@
 
 use std::collections::HashSet;
 
+use crate::namespace::NsReader;
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 use litchi_opc::{OpcPackage, Part};
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
-use quick_xml::reader::NsReader;
 
 use super::{
     MAX_SLIDES, expected_main_content_type, invalid, processed_xml, relationship_attribute,

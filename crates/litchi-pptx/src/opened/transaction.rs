@@ -25,10 +25,10 @@ pub use smartart::SmartArtParts;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, OnceLock, Weak};
 
+use crate::namespace::NsReader;
 use litchi_opc::{BlobPart, OpcPackage, PackURI, Part, TargetMode};
 use quick_xml::events::Event;
 use quick_xml::name::{Namespace, ResolveResult};
-use quick_xml::reader::NsReader;
 
 pub use litchi_core::edit::Diagnostics;
 
@@ -1670,7 +1670,7 @@ impl Edit {
                 root.name().unwrap_or("Shape")
             );
             let fragment = if plain {
-                litchi_ooxml_common::mce::self_contained_fragment(
+                crate::namespace::self_contained_fragment(
                     source_owner.blob(),
                     span.start,
                     span.len(),

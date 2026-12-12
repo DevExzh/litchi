@@ -264,6 +264,49 @@ mod tests {
     }
 
     #[test]
+    fn escaped_tree_boundaries_and_references_match_on_indexed_and_ordinary_appends() {
+        for (pml, dml) in [
+            (
+                media_parts::PML,
+                "http://schemas.openxmlformats.org/drawingml/2006/main",
+            ),
+            (
+                media_parts::STRICT_PML,
+                "http://purl.oclc.org/ooxml/drawingml/main",
+            ),
+        ] {
+            let p = pml.replace("/main", "/ma&#105;n");
+            let a = dml.replace("/main", "/ma&#x69;n");
+            let mut xml = Arc::new(format!(
+                r#"<p:sld xmlns:p="{pml}" xmlns:z="{p}" xmlns:d="{a}"><p:cSld><p:spTree><p:nvGrpSpPr><z:cNvPr id="4" name="root"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/><p:cxnSp><p:nvCxnSpPr><p:cNvPr id="2" name="link"/><p:cNvCxnSpPr><d:stCxn id="85" idx="0"/></p:cNvCxnSpPr><p:nvPr/></p:nvCxnSpPr><p:spPr/></p:cxnSp><z:extLst/></p:spTree></p:cSld></p:sld>"#
+            ).into_bytes());
+            let cache = TextBoxCache::default();
+            for expected in [86, 87] {
+                let append = |key| {
+                    cache
+                        .append(
+                            &xml,
+                            key,
+                            None,
+                            "new",
+                            (0, 0, 3, 4),
+                            1 << 20,
+                            Limits::DEFAULT,
+                            litchi_opc::SourceLimits::default(),
+                        )
+                        .unwrap()
+                };
+                let ordinary = append(None);
+                let (after, id) = append(Some(Arc::clone(&xml)));
+                assert_eq!(id, expected);
+                assert_eq!(ordinary, (Arc::clone(&after), id));
+                assert!(after.ends_with(b"</p:sp><z:extLst/></p:spTree></p:cSld></p:sld>"));
+                xml = after;
+            }
+        }
+    }
+
+    #[test]
     fn appended_events_do_not_reuse_the_original_physical_admission() {
         let source = slide();
         let usage = media_parts::fragment_usage(&source).unwrap();

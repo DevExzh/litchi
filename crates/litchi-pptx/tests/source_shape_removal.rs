@@ -763,3 +763,161 @@ fn repeated_group_removals_round_once_and_replay_from_the_original_coordinates()
         );
     }
 }
+
+mod namespace_declarations {
+    use super::*;
+
+    const SAMPLE: &[u8] = include_bytes!("../../../test-data/ooxml/pptx/sample.pptx");
+    const CONNECTORS: &[u8] =
+        include_bytes!("../../../test-data/ooxml/pptx/connectorConnection.pptx");
+    const PML: &str = "http://schemas.openxmlformats.org/presentationml/2006/main";
+    const DML: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
+
+    // Vary declarations without changing character data, relationship IDs or
+    // embedded payloads. Default namespaces qualify elements only.
+    fn spelling(xml: &str, prefix: &str, uri: &str, alias: &str, escaped: &str) -> String {
+        let ns = if alias.is_empty() {
+            String::new()
+        } else {
+            format!(":{alias}")
+        };
+        let name = if alias.is_empty() {
+            String::new()
+        } else {
+            format!("{alias}:")
+        };
+        xml.replace(
+            &format!(r#"xmlns:{prefix}="{uri}""#),
+            &format!(r#"xmlns{ns}="{escaped}""#),
+        )
+        .replace(&format!("<{prefix}:"), &format!("<{name}"))
+        .replace(&format!("</{prefix}:"), &format!("</{name}"))
+    }
+
+    fn add_twice(bytes: &[u8], next: u32) -> Vec<u8> {
+        let mut package = open_source(bytes);
+        for id in [next, next + 1] {
+            let mut edit = package.edit().unwrap();
+            assert_eq!(edit.add_text_box(0, "New", (0, 0, 100, 100)).unwrap(), id);
+            let (updated, patch) = edit.commit().unwrap().into_parts();
+            let patch = transported(&patch);
+            assert_eq!(
+                package
+                    .apply(&patch)
+                    .unwrap()
+                    .into_package()
+                    .to_bytes()
+                    .unwrap(),
+                updated.to_bytes().unwrap()
+            );
+            assert_eq!(
+                updated
+                    .apply(&transported(&patch.inverse()))
+                    .unwrap()
+                    .into_package()
+                    .to_bytes()
+                    .unwrap(),
+                package.to_bytes().unwrap()
+            );
+            package = updated;
+        }
+        member(&package.to_bytes().unwrap(), SLIDE)
+    }
+
+    #[test]
+    fn tracked_slides_keep_identity_and_text_under_namespace_rewrites() {
+        for (bytes, next) in [(SAMPLE, 2051), (CONNECTORS, 10)] {
+            let ids = shape_ids(bytes);
+            let texts = source_texts(&open_source(bytes));
+            for (prefix, uri) in [("p", PML), ("a", DML)] {
+                for alias in [prefix, "other", ""] {
+                    for spelling_of_i in ["i", "&#x69;", "&#105;"] {
+                        let encoded = uri.replace("/main", &format!("/ma{spelling_of_i}n"));
+                        let rewritten = rewrite_slide(bytes, |xml| {
+                            spelling(
+                                std::str::from_utf8(&xml).unwrap(),
+                                prefix,
+                                uri,
+                                alias,
+                                &encoded,
+                            )
+                            .into_bytes()
+                        });
+                        assert_eq!(shape_ids(&rewritten), ids);
+                        assert_eq!(source_texts(&open_source(&rewritten)), texts);
+                        add_twice(&rewritten, next);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn aliased_non_visual_ids_and_tree_extensions_use_decoded_namespaces() {
+        let element = r#"<p:sp><p:nvSpPr><p:cNvPr id="5" name="Shape 5"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/></p:sp>"#;
+        let targets = [
+            element.replace("<p:cNvPr", "<z:cNvPr"),
+            element.replace("p:nvSpPr", "z:nvSpPr"),
+            element.replace("p:", "z:"),
+            element.replace("p:sp>", "z:sp>"),
+            format!(r#"<p:grpSp><p:nvGrpSpPr><p:cNvPr id="3" name="Group"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>{}</p:grpSp>"#,element.replace("<p:cNvPr","<z:cNvPr")),
+            r#"<p:pic><p:nvPicPr><z:cNvPr id="5" name="Photo"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr/></p:pic>"#.into(),
+            format!(r#"<p:grpSp><p:nvGrpSpPr><z:cNvPr id="5" name="Group"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>{}</p:grpSp>"#,element.replace(r#"id="5""#,r#"id="3""#)),
+            element.to_owned(),
+            element.replace(r#"id="5""#,r#"id="&#53;""#),
+            element.replace("<p:cNvPr",r#"<cNvPr xmlns="URI""#),
+            element.replace(r#"id="5""#,r#"id=" 05 ""#),
+        ];
+        for target in targets {
+            for uri in [PML.to_owned(), PML.replace("/main", "/ma&#x69;n")] {
+                let xml = format!(
+                    r#"<p:sld xmlns:p="{PML}" xmlns:a="{DML}" xmlns:z="{uri}"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="4" name="Group"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>{}{}<z:extLst/></p:spTree></p:cSld></p:sld>"#,
+                    element.replace(r#"id="5""#, r#"id="2""#),
+                    target.replace("URI", &uri)
+                );
+                let bytes = rewrite_slide(SAMPLE, |_| xml.into_bytes());
+                let output = add_twice(&bytes, 6);
+                let xml = std::str::from_utf8(&output).unwrap();
+                assert!(xml.contains("</p:sp><z:extLst/></p:spTree>"));
+            }
+        }
+    }
+
+    #[test]
+    fn transferred_shapes_resolve_inherited_prefixes_once() {
+        let transfer = |bytes: &[u8]| {
+            let source = Package::from_reader(std::io::Cursor::new(bytes.to_vec())).unwrap();
+            let destination = Package::from_reader(std::io::Cursor::new(SAMPLE.to_vec())).unwrap();
+            let mut edit = destination.edit().unwrap();
+            let id = edit
+                .transfer_shape(
+                    &source.opened_presentation().unwrap(),
+                    0usize,
+                    0usize,
+                    0usize,
+                )
+                .unwrap();
+            let published = edit.commit().unwrap().into_package();
+            (id, member(&published.to_bytes().unwrap(), SLIDE))
+        };
+        for (prefix, uri) in [("p", PML), ("a", DML)] {
+            for alias in [prefix, "other", ""] {
+                let rewrite = |encoded: &str| {
+                    rewrite_slide(SAMPLE, |xml| {
+                        spelling(
+                            std::str::from_utf8(&xml).unwrap(),
+                            prefix,
+                            uri,
+                            alias,
+                            encoded,
+                        )
+                        .into_bytes()
+                    })
+                };
+                let plain = transfer(&rewrite(uri));
+                let escaped = transfer(&rewrite(&uri.replace("/main", "/ma&#105;n")));
+                assert_eq!(plain, escaped);
+            }
+        }
+    }
+}

@@ -25,10 +25,10 @@ use std::ops::Range;
 #[cfg(feature = "equation")]
 use std::sync::{Arc, OnceLock};
 
+use crate::namespace::NsReader;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
-use quick_xml::reader::NsReader;
 
 use super::{MAX_DEPTH, MAX_EQUATIONS, MAX_NODES, MCE, PML, STRICT_PML, invalid};
 use crate::{Error, Result};

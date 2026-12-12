@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 #[cfg(test)]
 use std::cell::Cell;
 
+use crate::namespace::NsReader;
 #[cfg(any(unix, windows))]
 use litchi_core::FileSource;
 use litchi_core::{
@@ -29,7 +30,6 @@ use litchi_opc::{
 };
 use quick_xml::events::Event;
 use quick_xml::name::{Namespace, ResolveResult};
-use quick_xml::reader::NsReader;
 
 use crate::parts::{PresentationPart, SlidePart, SlideReference};
 use crate::shape::{Bounds, Shape};

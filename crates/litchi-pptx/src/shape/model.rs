@@ -6,7 +6,6 @@ use std::ops::Range;
 use litchi_drawingml::text::body::Body;
 use litchi_drawingml::text::body::reader::{self as text_reader};
 use litchi_drawingml::transform::Transform;
-use litchi_ooxml_common::mce::InScopeNamespaces;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::XmlVersion;
 use quick_xml::events::attributes::Attribute;
@@ -425,12 +424,12 @@ impl<'a> Common<'a> {
     pub fn self_contained_xml(self) -> Result<Cow<'a, [u8]>> {
         let range = self.record.span.range(self.xml.len())?;
         let length = range.len();
-        Ok(litchi_ooxml_common::mce::self_contained_fragment(
+        crate::namespace::self_contained_fragment(
             self.xml,
             range.start,
             length,
             &shape_mce_limits(self.limits),
-        )?)
+        )
     }
 
     /// Decoded producer name from `cNvPr`.
@@ -697,15 +696,21 @@ impl<'a> Common<'a> {
             let mut resolver = NamespaceResolver::default();
             for tag in [self.xml, self.xml.get(shape.start..).unwrap_or_default()] {
                 if let Some(element) = first_start_tag(tag)? {
-                    resolver.push(&element).map_err(|_| {
+                    crate::namespace::push_bindings(
+                        &mut resolver,
+                        &element,
+                        quick_xml::Reader::from_reader(tag).decoder(),
+                    )
+                    .map_err(|_| {
                         Error::Invalid("shape text body namespace scope is invalid".into())
                     })?;
                 }
             }
             return Ok(resolver);
         }
-        let scope = InScopeNamespaces::at_offset(self.xml, offset, &shape_mce_limits(self.limits))
-            .map_err(|_| Error::Invalid("shape text body namespace scope is invalid".into()))?;
+        let scope =
+            crate::namespace::inherited(self.xml, offset, &shape_mce_limits(self.limits))
+                .map_err(|_| Error::Invalid("shape text body namespace scope is invalid".into()))?;
         let mut resolver = NamespaceResolver::default();
         for (prefix, namespace) in scope.iter() {
             let declaration = if prefix.is_empty() {

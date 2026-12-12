@@ -733,3 +733,52 @@ fn historical_replacement_can_add_before_removing_the_largest_shape() {
         bytes
     );
 }
+
+#[test]
+fn historical_namespace_aliases_cannot_hide_collisions_or_misplaced_boxes() {
+    const URI: &str = "http://schemas.openxmlformats.org/presentationml/2006/main";
+    for (root, tail, id, accepted) in [
+        (42, "", 3, true),
+        (3, "", 3, false),
+        (1, "<p:extLst/>", 3, false),
+    ] {
+        let (_, add, undo) = text_box_pair(root, true, tail, id, true);
+        for spelling in ["main", "ma&#105;n", "ma&#x69;n"] {
+            let uri = URI.replace("main", spelling);
+            for prefix in ["z:", ""] {
+                let binding = if prefix.is_empty() {
+                    "xmlns"
+                } else {
+                    "xmlns:z"
+                };
+                let rewrite = |xml: &[u8]| {
+                    std::str::from_utf8(xml)
+                        .unwrap()
+                        .replacen(
+                            "<p:cNvPr",
+                            &format!(r#"<{prefix}cNvPr {binding}="{uri}""#),
+                            1,
+                        )
+                        .replace(
+                            "<p:extLst/>",
+                            &format!(r#"<{prefix}extLst {binding}="{uri}"/>"#),
+                        )
+                };
+                for wire in [&add, &undo] {
+                    let body = &wire[8..];
+                    let (before, after) = xmls(body);
+                    let encoded = [
+                        &wire[..8],
+                        &with_xmls(body, rewrite(before).as_bytes(), rewrite(after).as_bytes()),
+                    ]
+                    .concat();
+                    assert_eq!(
+                        Patch::from_bytes(&encoded).is_ok(),
+                        accepted,
+                        "root {root}, namespace {uri}"
+                    );
+                }
+            }
+        }
+    }
+}

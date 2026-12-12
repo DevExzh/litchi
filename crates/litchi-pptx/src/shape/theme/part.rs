@@ -1,3 +1,4 @@
+use crate::namespace::NsReader;
 use crate::{Error, Result};
 /// Summary parts for `PowerPoint` presentations.
 ///
@@ -8,7 +9,6 @@ use litchi_opc::part::Part as OpcPart;
 use quick_xml::encoding::Decoder;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{QName, ResolveResult};
-use quick_xml::reader::NsReader;
 
 /// Color information from a theme.
 #[derive(Debug, Clone, PartialEq, Eq)]
