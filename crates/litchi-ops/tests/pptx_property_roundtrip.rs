@@ -938,16 +938,31 @@ fn replacing_an_encoded_picture_uses_the_decoded_id_and_only_splices_its_span() 
             let part = package
                 .get_part(&litchi_opc::PackURI::new(SLIDE).unwrap())
                 .unwrap();
-            let xml = std::str::from_utf8(part.blob()).unwrap();
-            let id = xml
-                .split_once(r#"r:embed=""#)
-                .unwrap()
-                .1
-                .split('"')
-                .next()
-                .unwrap();
-            assert!(image_bytes(&after, id) == expected);
-            assert!(xml.contains(r#"r:embed="rId&#50;""#));
+            // Changed slides compact XML references on publication. Verify
+            // the two independent bindings in the reopened package.
+            let mut reader = quick_xml::Reader::from_reader(part.blob());
+            let mut ids = Vec::new();
+            loop {
+                use quick_xml::events::Event;
+                match reader.read_event().unwrap() {
+                    Event::Start(tag) | Event::Empty(tag)
+                        if tag.local_name().as_ref() == b"blip" =>
+                    {
+                        let embed = tag.try_get_attribute("r:embed").unwrap().unwrap();
+                        ids.push(
+                            embed
+                                .normalized_value(quick_xml::XmlVersion::Explicit1_0)
+                                .unwrap()
+                                .into_owned(),
+                        );
+                    },
+                    Event::Eof => break,
+                    _ => {},
+                }
+            }
+            assert_eq!(ids.len(), 2);
+            assert_eq!(ids[1], "rId2");
+            assert!(image_bytes(&after, &ids[0]) == expected);
             let reopened = open_bytes(after.clone()).unwrap();
             assert!(
                 reopened

@@ -160,7 +160,7 @@ fn deck(source: &[u8]) -> Vec<u8> {
     let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for i in 0..input.len() {
         let mut part = input.by_index(i).unwrap();
-        let name = part.name().to_owned();
+        let name = part.name().unwrap().into_owned();
         if name.starts_with("ppt/") && (name.ends_with(".xml") || name.ends_with(".rels")) {
             let mut content = Vec::new();
             part.read_to_end(&mut content).unwrap();

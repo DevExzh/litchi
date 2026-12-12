@@ -114,7 +114,15 @@ fn malformed_optional_scalars_leave_unrelated_facts_and_edits_available() {
                     .to_string()
             };
             let saved = read(&file);
-            let edited = file.set(SHAPE, props! {"bold"=>"true"}).unwrap();
+            let edit = file.set(SHAPE, props! {litchi_ops::Key::wire("bold")=>"true"});
+            // The transition reader tolerates a defective advance time, but
+            // publication still requires a slide with a valid transition.
+            if path == "/slide[1]" {
+                assert_eq!(edit.unwrap_err().code(), Code::CorruptFile);
+                assert!(file.to_bytes().unwrap() == bytes);
+                continue;
+            }
+            let edited = edit.unwrap_or_else(|e| panic!("editing with {new}: {e}"));
             assert_eq!(read(&open(edited.to_bytes().unwrap())), saved);
         }
     }

@@ -370,13 +370,11 @@ impl Document {
 
     fn attribute_from(&self, xml: &[u8], index: usize, name: &[u8]) -> Result<Option<Vec<u8>>> {
         let node = self.node(index);
-        Ok(
-            parse_attributes_with_base(&xml[node.start..node.open_end], node.start)?
-                .into_iter()
-                .find(|attribute| attribute.name == name)
-                .map(|attribute| decode_attribute(&attribute.value))
-                .transpose()?,
-        )
+        parse_attributes_with_base(&xml[node.start..node.open_end], node.start)?
+            .into_iter()
+            .find(|attribute| attribute.name == name)
+            .map(|attribute| decode_attribute(&attribute.value))
+            .transpose()
     }
 
     fn find_attribute(&self, xml: &[u8], index: usize, name: &[u8]) -> Result<Option<Attribute>> {
