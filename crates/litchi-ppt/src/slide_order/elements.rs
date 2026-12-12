@@ -749,8 +749,9 @@ impl Transaction {
             }));
         }
         let (persist, id, body, presentation) = self.shape_runs(target)?;
-        let body = body.ok_or(Error::Refused(Refusal::ElementNotFound {
-            element: "text body",
+        let body = body.ok_or(Error::Refused(Refusal::UnsupportedElement {
+            element: "paragraph",
+            reason: "a ruler requires a local text body",
         }))?;
         let slide = presentation
             .slides()?
@@ -763,6 +764,12 @@ impl Transaction {
             && indent.is_none_or(|d| Some(i32::from(d)) == delta)
         {
             return Ok(());
+        }
+        if body.text().is_empty() {
+            return Err(Error::Refused(Refusal::UnsupportedElement {
+                element: "paragraph",
+                reason: "a ruler on an empty text body is lost on import",
+            }));
         }
         let defaults = super::effective::Defaults::for_slide(&presentation, &slide);
         self.stage_records(Some(target.slide()), false, |view| {

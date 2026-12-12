@@ -867,3 +867,20 @@ fn review_history_identity_still_applies_the_snapshot_budget() {
     assert_eq!(error.code(), Code::LimitExceeded);
     assert_eq!(original.to_bytes().unwrap(), before);
 }
+
+#[test]
+fn an_empty_title_cannot_publish_invisible_ruler_changes() {
+    let file = open("poi/test-data/slideshow/testPPT_oleWorkbook.ppt");
+    let bytes = file.to_bytes().unwrap();
+    for path in ["/slide[1]/shape[1]", "/slide[1]/shape[1]/paragraph[1]"] {
+        assert_eq!(text(&file, path), "");
+        same(&file, path, &["indent=0pt"]);
+        assert_eq!(
+            file.set(path, wire_entries(&["marginLeft=18pt"][..]))
+                .unwrap_err()
+                .code(),
+            Code::UnsupportedCapability
+        );
+        assert_eq!(file.to_bytes().unwrap(), bytes);
+    }
+}
