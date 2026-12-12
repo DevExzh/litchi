@@ -25,8 +25,8 @@ fn styled_run(style: Option<usize>, character: bool, modifiers: &[u8]) -> Vec<u8
     group.extend([0x43, 0x4a, 22, 0, 0x6d, 0x48, 9, 4, 0x73, 0x48, 9, 4]);
     if character {
         group.extend([0x50, 0x4a, 0, 0]);
-        // The character style has room for a font and two three-byte flags.
-        group.extend([0x37, 8, 0, 0x38, 8, 0]);
+        // Use unrelated shadow and outline flags to fill this style record.
+        group.extend([0x39, 8, 0, 0x38, 8, 0]);
     }
     bytes[offset..offset + len].copy_from_slice(&group);
 
@@ -233,4 +233,45 @@ fn paragraph_edits_replace_relative_toggles_in_batches_and_transactions() {
         );
     }
     assert!(file.to_bytes().unwrap() == bytes);
+}
+
+#[test]
+fn resets_with_a_character_style_make_disputed_values_explicit() {
+    for (index, key) in KEYS.iter().enumerate() {
+        for (kind, reset) in [PLAIN, &[0x32, 0x2a, 0][..]].iter().enumerate() {
+            // A reader that retains the character style still sees this
+            // attribute enabled. Force either requested result to be clear.
+            let bytes = styled_run(Some(index), true, &[STYLE, *reset].concat());
+            let source = open_bytes(bytes.clone()).unwrap();
+            for value in [false, true] {
+                let props = props! { Key::wire(*key) => value };
+                let data = source.set(RUN, props.clone()).unwrap().to_bytes().unwrap();
+                if !value {
+                    assert!(bytes != data, "{kind} {key}");
+                }
+                let after = open_bytes(data.clone()).unwrap();
+                let mut expected = [false; 4];
+                expected[index] = value;
+                assert_eq!(values(&after), expected);
+                assert!(after.set(RUN, props).unwrap().to_bytes().unwrap() == data);
+                export(&format!("reset-{kind}-{key}"), expected, &data);
+            }
+        }
+    }
+}
+
+#[test]
+fn resetting_an_already_matching_direct_toggle_preserves_the_bytes() {
+    for (index, opcode) in OPCODES.iter().enumerate() {
+        for value in [false, true] {
+            let [lo, hi] = opcode.to_le_bytes();
+            let modifiers = [lo, hi, u8::from(value), 0x33, 0x2a, 0];
+            let bytes = styled_run(value.then_some(index), false, &modifiers);
+            let file = open_bytes(bytes.clone()).unwrap();
+            let out = file
+                .set(RUN, props! { Key::wire(KEYS[index]) => value })
+                .unwrap();
+            assert!(bytes == out.to_bytes().unwrap(), "{}={value}", KEYS[index]);
+        }
+    }
 }

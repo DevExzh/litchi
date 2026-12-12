@@ -35,8 +35,8 @@ def check(directory, program, profile):
         )
     )
     files = sorted(directory.glob("*.doc"))
-    if len(files) != (140 + 24) * 5:
-        raise AssertionError(f"Expected 820 documents, found {len(files)}")
+    if len(files) != (140 + 24) * 5 + 16:
+        raise AssertionError(f"Expected 836 documents, found {len(files)}")
     for path in files:
         expected = path.stem.rsplit("-", 1)[1]
         doc = desktop.loadComponentFromURL(path.as_uri(), "_blank", 0, args)

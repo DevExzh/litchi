@@ -13,18 +13,70 @@ use crate::sprm_operations::{SPRM_C_CNF, get_sprm_operation, get_sprm_type};
 impl CharacterLayer<'_> {
     pub(crate) fn select_style(&mut self, style: &CharacterProperties) {
         self.direct = FormatChecks::empty();
-        self.toggles
-            .set(FormatChecks::BOLD, style.is_bold == Some(true));
-        self.toggles
-            .set(FormatChecks::ITALIC, style.is_italic == Some(true));
-        self.toggles.set(
+        self.toggles = Self::toggle_values(style);
+    }
+
+    fn toggle_values(style: &CharacterProperties) -> FormatChecks {
+        let mut toggles = FormatChecks::empty();
+        toggles.set(FormatChecks::BOLD, style.is_bold == Some(true));
+        toggles.set(FormatChecks::ITALIC, style.is_italic == Some(true));
+        toggles.set(
             FormatChecks::HIDDEN,
             style.is_vanish.or(style.is_hidden) == Some(true),
         );
-        self.toggles.set(
+        toggles.set(
             FormatChecks::DOUBLE_STRIKE,
             style.is_double_strikethrough == Some(true),
         );
+        toggles
+    }
+
+    // Readers can retain a direct value or character style across a
+    // reset. Only a difference from the paragraph baseline makes the
+    // resulting property ambiguous. A style switch can affect every key.
+    #[cold]
+    fn reset_checks(&self, before: &CharacterProperties, source: CharacterSource) -> FormatChecks {
+        if self.direct.is_empty() {
+            return FormatChecks::empty();
+        }
+        let empty = CharacterProperties::default();
+        let (base, inherited) = self
+            .paragraph
+            .unwrap_or((&empty, CharacterSource::default()));
+        let mut changed = Self::toggle_values(before) ^ Self::toggle_values(base);
+        changed.set(
+            FormatChecks::UNDERLINE,
+            before.underline != base.underline
+                || source.unmodeled_underline != inherited.unmodeled_underline,
+        );
+        changed.set(FormatChecks::HIGHLIGHT, before.highlight != base.highlight);
+        changed.set(FormatChecks::SIZE, before.font_size != base.font_size);
+        changed.set(
+            FormatChecks::SPACING,
+            before.char_spacing.unwrap_or(0) != base.char_spacing.unwrap_or(0),
+        );
+        changed.set(FormatChecks::COLOR, before.color != base.color);
+        changed.set(FormatChecks::FONT, before.font_index != base.font_index);
+        changed.set(FormatChecks::STYLE, before.style_index != base.style_index);
+        changed.set(
+            FormatChecks::LATIN_LANGUAGE,
+            before.language_id != base.language_id,
+        );
+        changed.set(
+            FormatChecks::EAST_ASIAN_LANGUAGE,
+            before.language_id_fe != base.language_id_fe,
+        );
+        changed.set(
+            FormatChecks::COMPLEX_SCRIPT_LANGUAGE,
+            before.language_id_bidi != base.language_id_bidi
+                || source.legacy_complex_script_language
+                    != inherited.legacy_complex_script_language,
+        );
+        if self.direct.contains(FormatChecks::STYLE) {
+            changed
+        } else {
+            changed & self.direct
+        }
     }
 
     fn assign(&mut self, source: &mut CharacterSource, property: FormatChecks) {
@@ -224,7 +276,7 @@ impl CharacterProperties {
             | FormatChecks::HIDDEN
             | FormatChecks::UNDERLINE
             | FormatChecks::COLOR;
-        source.ordered |= layer.direct & affected;
+        source.ordered |= layer.reset_checks(self, *source) & affected;
         layer.direct.remove(affected);
         source.relative.remove(affected);
         let baseline = layer.paragraph.map(|(p, _)| p);
@@ -250,7 +302,7 @@ impl CharacterProperties {
         reset.preserve_style_state(self);
         // Retain checks only for earlier direct assignments that the reset
         // hides. A later assignment can discharge its own check.
-        inherited.ordered |= layer.direct | source.ordered;
+        inherited.ordered |= layer.reset_checks(self, *source) | source.ordered;
         inherited.relative = FormatChecks::empty();
         layer.direct = FormatChecks::empty();
         *self = reset;
