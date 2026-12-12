@@ -752,10 +752,15 @@ fn number_format(n: Node<'_, '_>) -> (String, bool) {
             _ => loss = true,
         }
     }
-    // A present, empty text token is a deliberate blank display. Excel
-    // uses four empty sections for this, including the text section.
+    // Three empty numeric sections suppress every sign. Leave Excel's
+    // text section implicit unless Calc also suppresses text.
     if out.is_empty() && !loss && n.children().any(|c| c.has_tag_name((NUMBERNS, "text"))) {
-        return (";;;".into(), false);
+        let code = if n.has_tag_name((NUMBERNS, "text-style")) {
+            ";;;"
+        } else {
+            ";;"
+        };
+        return (code.into(), false);
     }
     if out.is_empty() && !n.has_tag_name((NUMBERNS, "boolean-style")) {
         loss = true;

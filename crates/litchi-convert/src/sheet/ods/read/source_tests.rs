@@ -1125,7 +1125,7 @@ fn explicit_empty_number_format_suppresses_the_display_but_keeps_the_value() {
     let xf = &book.styles.cell_xfs[cell.xf as usize];
     assert_eq!(
         book.styles.number_format_code(xf.number_format).as_deref(),
-        Some(";;;")
+        Some(";;")
     );
 }
 
@@ -1432,4 +1432,20 @@ fn collapsed_outline_does_not_hide_subtotal_members() {
             assert!(report.findings_in(Category::Calculation).next().is_some());
         }
     }
+}
+
+#[test]
+fn empty_numeric_sections_still_display_text() {
+    let input = sample(
+        Kind::Spreadsheet,
+        r#"<number:number-style style:name="N"><number:text/></number:number-style><style:style style:name="X" style:family="table-cell" style:data-style-name="N"/>"#,
+        r#"<table:table table:name="S"><table:table-row><table:table-cell table:style-name="X" office:value-type="string"><text:p>Hi</text:p></table:table-cell><table:table-cell table:style-name="X" office:value-type="float" office:value="123"/></table:table-row></table:table>"#,
+    );
+    let opts = Options::new();
+    let book = read(&input, &mut Recorder::new(&opts)).unwrap();
+    for cell in &book.sheets[0].cells {
+        let id = book.styles.cell_xfs[cell.xf as usize].number_format;
+        assert_eq!(book.styles.number_format_code(id).as_deref(), Some(";;"));
+    }
+    assert_eq!(book.strings[0].text, "Hi");
 }
