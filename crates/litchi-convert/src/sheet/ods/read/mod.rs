@@ -1113,6 +1113,15 @@ impl Grid<'_, '_, '_> {
                 continue;
             }
             let style = cell.copied((TABLENS, "style-name"));
+            // Blank gaps outside every styled band stay implicit.
+            let inline = inline
+                && (xf.is_some_and(|id| id != 0) || {
+                    let first = sheet.columns.partition_point(|b| b.last < col);
+                    sheet.columns[first..]
+                        .iter()
+                        .take_while(|b| b.first < end)
+                        .any(|b| b.xf.is_some_and(|id| id != 0))
+                });
             if inline
                 || style.is_some()
                 || cell.children().any(|n| n.is_element())
