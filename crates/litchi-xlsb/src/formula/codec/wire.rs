@@ -51,21 +51,16 @@ pub(super) fn read_f64_le_at(data: &[u8], offset: usize) -> Result<f64> {
     ]))
 }
 
-impl ParsedFormula {
-    /// Parse a `ParsedFormula` under an explicit raw profile, returning the
-    /// structure and bytes consumed.
-    ///
-    /// Both declared stream lengths are admitted against `limits` before the
-    /// streams are copied.
-    pub fn parse(data: &[u8], limits: crate::raw::Limits) -> Result<(Self, usize)> {
-        let limits = limits.validate()?;
-        if data.len() < 4 {
-            return Err(Error::InvalidLength {
-                expected: 4,
-                found: data.len(),
-            });
-        }
+/// The validated streams of a CellParsedFormula. A scalar read checks both
+/// length fields without allocating or inspecting formula tokens.
+pub(crate) struct FormulaStreams<'a> {
+    tokens: &'a [u8],
+    ancillary: &'a [u8],
+}
 
+impl<'a> FormulaStreams<'a> {
+    pub(crate) fn parse(data: &'a [u8], limits: crate::raw::Limits) -> Result<(Self, usize)> {
+        let limits = limits.validate()?;
         let cce = read_u32_le_at(data, 0)? as usize;
         if cce > MAX_CELL_FORMULA_BYTES {
             return Err(Error::InvalidFormula("cell formula token length exceeds"));
@@ -74,18 +69,13 @@ impl ParsedFormula {
         let cb_offset = 4usize
             .checked_add(cce)
             .ok_or(Error::InvalidFormula("cell formula token length overflow"))?;
-        if data.len() < cb_offset + 4 {
-            return Err(Error::InvalidLength {
-                expected: cb_offset + 4,
-                found: data.len(),
-            });
-        }
-
         let cb = read_u32_le_at(data, cb_offset)? as usize;
         admit_len(cb, limits)?;
-        let end = cb_offset
-            .checked_add(4)
-            .and_then(|offset| offset.checked_add(cb))
+        let ancillary_start = cb_offset.checked_add(4).ok_or(Error::InvalidFormula(
+            "cell formula ancillary length overflow",
+        ))?;
+        let end = ancillary_start
+            .checked_add(cb)
             .ok_or(Error::InvalidFormula(
                 "cell formula ancillary length overflow",
             ))?;
@@ -95,14 +85,32 @@ impl ParsedFormula {
                 found: data.len(),
             });
         }
-
         Ok((
             Self {
-                rgce: data[4..cb_offset].to_vec(),
-                rgcb: data[cb_offset + 4..end].to_vec(),
+                tokens: &data[4..cb_offset],
+                ancillary: &data[ancillary_start..end],
             },
             end,
         ))
+    }
+
+    pub(crate) fn into_owned(self) -> ParsedFormula {
+        ParsedFormula {
+            rgce: self.tokens.to_vec(),
+            rgcb: self.ancillary.to_vec(),
+        }
+    }
+}
+
+impl ParsedFormula {
+    /// Parse a `ParsedFormula` under an explicit raw profile, returning the
+    /// structure and bytes consumed.
+    ///
+    /// Both declared stream lengths are admitted against `limits` before the
+    /// streams are copied.
+    pub fn parse(data: &[u8], limits: crate::raw::Limits) -> Result<(Self, usize)> {
+        let (streams, consumed) = FormulaStreams::parse(data, limits)?;
+        Ok((streams.into_owned(), consumed))
     }
 
     /// Serialize this formula with its two length prefixes under an explicit
