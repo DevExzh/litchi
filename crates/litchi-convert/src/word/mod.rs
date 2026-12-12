@@ -919,6 +919,45 @@ mod tests {
     }
 
     #[test]
+    fn explicit_unrepresentable_page_settings_report_section_loss() {
+        for attributes in [
+            r#"w:start="7" w:fmt="dollarText""#,
+            r#"w:start="7" w:fmt="bahtText""#,
+            r#"w:fmt="custom" w:format="0001""#,
+            r#"w:start="4294967296""#,
+            r#"w:start="-1""#,
+            r#"w:start="invalid""#,
+            r#"w:fmt="""#,
+        ] {
+            let mut opc = litchi_docx::Package::new().unwrap().opc_package().clone();
+            let main = litchi_opc::PackURI::new("/word/document.xml").unwrap();
+            let xml = format!(
+                r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+                <w:p><w:pPr><w:sectPr/></w:pPr></w:p><w:p/>
+                <w:sectPr><w:pgNumType {attributes}/></w:sectPr></w:body></w:document>"#
+            );
+            opc.get_part_mut(&main).unwrap().set_blob(xml.into_bytes());
+            let source = litchi_docx::Package::from_opc_package(opc).unwrap();
+            let options = Options::new().verify_output(false);
+            let converted = docx_to_doc(&source, &options).unwrap();
+            let lost = |finding: &crate::Finding| {
+                finding.category == Category::Sections
+                    && finding.location == Location::Section { index: 1 }
+                    && finding.reason == Reason::NotRepresentable
+            };
+            assert!(converted.report.findings().iter().any(lost), "{attributes}");
+            let strict = options.on_loss(crate::OnLoss::Fail);
+            assert!(
+                matches!(
+                    docx_to_doc(&source, &strict),
+                    Err(Error::LossRefused { finding }) if lost(&finding)
+                ),
+                "{attributes}"
+            );
+        }
+    }
+
+    #[test]
     fn page_restart_with_header_defaults_to_decimal() {
         let mut document = model::Document::default();
         document

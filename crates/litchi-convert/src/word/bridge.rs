@@ -68,6 +68,7 @@ pub(crate) fn record(notices: &[Notice], recorder: &mut Recorder<'_>) -> Result<
             Aspect::TrackedChanges => Category::TrackedChanges,
             Aspect::Macros => Category::Macros,
             Aspect::Metadata => Category::Metadata,
+            Aspect::Sections => Category::Sections,
             _ => Category::Other,
         };
         let location = match notice.place {
@@ -76,6 +77,7 @@ pub(crate) fn record(notices: &[Notice], recorder: &mut Recorder<'_>) -> Result<
                 index,
             },
             Place::Image { index } => Location::Image { index },
+            Place::Section { index } => Location::Section { index },
             _ => Location::Document,
         };
         let reason = match notice.cause {

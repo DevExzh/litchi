@@ -557,7 +557,7 @@ impl<'p> Reader<'p, '_> {
         let mut sections = Vec::new();
         self.body_blocks(body, context, &mut blocks, &mut sections)?;
         let final_section = match body.child("sectPr") {
-            Some(properties) => self.section(properties, part, blocks.len())?,
+            Some(properties) => self.section(properties, part, blocks.len(), sections.len())?,
             None => default_section(blocks.len()),
         };
         sections.push(final_section);
@@ -582,7 +582,12 @@ impl<'p> Reader<'p, '_> {
                     blocks.push(Block::Paragraph(paragraph));
                     if let Some(properties) = node.child("pPr").and_then(|ppr| ppr.child("sectPr"))
                     {
-                        sections.push(self.section(properties, context.part, blocks.len())?);
+                        sections.push(self.section(
+                            properties,
+                            context.part,
+                            blocks.len(),
+                            sections.len(),
+                        )?);
                     }
                 },
                 "tbl" => blocks.push(Block::Table(self.table(node, context)?)),
@@ -626,7 +631,7 @@ impl<'p> Reader<'p, '_> {
         Ok(blocks)
     }
 
-    fn section(&mut self, node: &Node, part: &str, end: usize) -> Result<Section> {
+    fn section(&mut self, node: &Node, part: &str, end: usize, index: usize) -> Result<Section> {
         let mut headers = HeaderFooterSet::default();
         let mut footers = HeaderFooterSet::default();
         for reference in node.elements() {
@@ -659,7 +664,7 @@ impl<'p> Reader<'p, '_> {
         }
         Ok(Section {
             end,
-            props: props::section(node),
+            props: props::section(node, index, self.recorder)?,
             headers,
             footers,
         })
