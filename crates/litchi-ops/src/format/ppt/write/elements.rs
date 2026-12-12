@@ -1006,20 +1006,10 @@ pub(super) fn body_formats<'a>(
         let body = slide
             .shape_text_runs(id)?
             .ok_or_else(|| unsupported_target("the selected shape has no local character runs"))?;
-        let (start, len) = if let Some(index) = n.paragraph_index() {
-            let mut paragraphs = body.text().split('\r');
-            let start = paragraphs
-                .by_ref()
-                .take(index)
-                .map(|p| p.encode_utf16().count() + 1)
-                .sum();
-            let current = paragraphs.next().ok_or_else(|| {
-                unsupported_target("the selected paragraph has no character range")
-            })?;
-            (start, current.encode_utf16().count() + 1)
-        } else {
-            (0, body.text().encode_utf16().count() + 1)
-        };
+        let range = body
+            .paragraph_range(n.paragraph_index())
+            .ok_or_else(|| unsupported_target("the selected paragraph has no character range"))?;
+        let (start, len) = (range.start, range.len());
         spans.push((target, start, len, format));
     }
     Ok(Some((rest, spans)))

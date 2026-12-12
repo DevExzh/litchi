@@ -452,7 +452,11 @@ impl Element {
         })
     }
 
-    pub(crate) fn values<'n>(&'n self, node: &'n Node<'_>) -> Result<Values<'n>> {
+    pub(crate) fn values<'n>(
+        &'n self,
+        node: &'n Node<'_>,
+        include_defaults: bool,
+    ) -> Result<Values<'n>> {
         let props = self.kind().spec().props;
         let values = match self {
             Self::LegacyShape { .. } => Vec::new(),
@@ -504,8 +508,9 @@ impl Element {
                             &slide,
                             None,
                             id,
-                            0,
+                            None,
                             node.file(),
+                            include_defaults,
                         )?,
                     )
                 } else {
@@ -637,17 +642,17 @@ impl Element {
             },
             Self::Run { body, piece, .. } => {
                 let reader = node.file().reader()?;
-                let effective = if let Some(index) = node.slide_position()
-                    && let Some(slide) = reader.slide_at(index)?
-                {
-                    body.effective_character(reader, &slide, piece.start)
-                } else {
-                    None
+                let Some(slide) =
+                    reader.slide_at(node.slide_position().ok_or_else(super::node::vanished)?)?
+                else {
+                    return Err(super::node::vanished());
                 };
-                let format = effective
-                    .as_ref()
-                    .unwrap_or(&body.runs()[piece.format].format);
-                let (font, east_asian) = fonts(node.file(), format)?;
+                let range = piece.start..piece.end;
+                let style = body
+                    .common_style(reader, &slide, range.clone())
+                    .unwrap_or_default();
+                let format = CharacterStyle::common(body, range, &style, include_defaults);
+                let (font, east_asian) = fonts(node.file(), &style)?;
                 let click = run_click(node)?
                     .filter(|((start, end), _)| *start == piece.start && *end == piece.end);
                 props
@@ -656,7 +661,7 @@ impl Element {
                         if super::spec::is_link_key(prop.name) {
                             return link_value(click.as_ref().map(|(_, c)| c), prop.name);
                         }
-                        run_value(format, font.as_deref(), east_asian.as_deref(), prop.name)
+                        run_value(&format, font.as_deref(), east_asian.as_deref(), prop.name)
                     })
                     .collect()
             },
@@ -791,22 +796,28 @@ pub(super) struct CharacterStyle {
 }
 
 impl CharacterStyle {
-    pub(super) fn read(format: &litchi_ppt::text_format_exception::TextCFException) -> Self {
-        use litchi_ppt::text_format_exception::CFStyle;
-        let style = format.font_style();
-        let flag = |mask: u32, value: fn(&CFStyle) -> bool| {
-            (format.masks() & mask != 0).then(|| style.as_ref().is_some_and(value))
+    pub(super) fn common(
+        body: &litchi_ppt::text_edit::TextRuns,
+        range: std::ops::Range<usize>,
+        s: &litchi_ppt::text_edit::TextStyle,
+        include_defaults: bool,
+    ) -> Self {
+        let masks = if include_defaults {
+            u32::MAX
+        } else {
+            body.runs()
+                .iter()
+                .filter(|r| r.start < range.end && r.start + r.length > range.start)
+                .fold(0, |m, r| m | r.format.masks())
         };
+        let cf = s.character;
         Self {
-            bold: flag(0x0001, CFStyle::bold),
-            italic: flag(0x0002, CFStyle::italic),
-            underline: flag(0x0004, CFStyle::underline),
-            baseline: format.position(),
-            size: format.font_size(),
-            rgb: format
-                .color()
-                .filter(|c| c.kind == litchi_ppt::slide_show_settings::ColorIndexKind::Srgb)
-                .map(|c| [c.red, c.green, c.blue]),
+            bold: cf.bold.filter(|v| *v || masks & 1 != 0),
+            italic: cf.italic.filter(|v| *v || masks & 2 != 0),
+            underline: cf.underline.filter(|v| *v || masks & 4 != 0),
+            size: cf.size.and_then(|n| i16::try_from(n).ok()),
+            baseline: s.baseline.filter(|v| *v != 0 || masks & 0x80000 != 0),
+            rgb: cf.color,
         }
     }
 
@@ -835,9 +846,9 @@ impl CharacterStyle {
 
 pub(super) fn fonts(
     file: &super::Ppt,
-    format: &litchi_ppt::text_format_exception::TextCFException,
+    format: &litchi_ppt::text_edit::TextStyle,
 ) -> Result<(Option<String>, Option<String>)> {
-    if format.font_ref().is_none() && format.old_east_asian_font_ref().is_none() {
+    if format.font.is_none() && format.east_asian_font.is_none() {
         return Ok((None, None));
     }
     let fonts = file.reader()?.base_fonts()?;
@@ -848,13 +859,13 @@ pub(super) fn fonts(
             .map(|f| f.name.clone())
     };
     Ok((
-        format.font_ref().and_then(name),
-        format.old_east_asian_font_ref().and_then(name),
+        format.font.and_then(name),
+        format.east_asian_font.and_then(name),
     ))
 }
 
 fn run_value<'a>(
-    format: &litchi_ppt::text_format_exception::TextCFException,
+    format: &CharacterStyle,
     font: Option<&str>,
     east_asian: Option<&str>,
     key: &str,
@@ -864,7 +875,7 @@ fn run_value<'a>(
     } else if key == "font.latin" || key == "font" {
         font.map(|f| Value::Text(Cow::Owned(f.to_owned())))
     } else {
-        CharacterStyle::read(format).value(key)
+        format.value(key)
     }
 }
 

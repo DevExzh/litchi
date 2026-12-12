@@ -112,6 +112,68 @@ impl TextRuns {
         Some(defaults.text(self.text_type).paragraph_style(level, pf))
     }
 
+    /// The selected paragraph, including its paragraph mark, or the entire
+    /// body when no paragraph index is supplied. Offsets count UTF-16 units.
+    #[must_use]
+    pub fn paragraph_range(&self, index: Option<usize>) -> Option<std::ops::Range<usize>> {
+        let Some(index) = index else {
+            return Some(0..self.text.encode_utf16().count() + 1);
+        };
+        let mut parts = self.text.split('\r');
+        let start = parts
+            .by_ref()
+            .take(index)
+            .map(|p| p.encode_utf16().count() + 1)
+            .sum::<usize>();
+        Some(start..start + parts.next()?.encode_utf16().count() + 1)
+    }
+
+    /// Effective properties shared by every character and paragraph run in
+    /// a nonempty UTF-16 range. A mixed property is omitted independently.
+    #[must_use]
+    pub fn common_style(
+        &self,
+        presentation: &crate::Presentation,
+        slide: &crate::Slide<'_>,
+        range: std::ops::Range<usize>,
+    ) -> Option<TextStyle> {
+        if range.is_empty() || range.end > self.runs.last().map(|r| r.start + r.length)? {
+            return None;
+        }
+        let defaults = crate::slide_order::effective::Defaults::for_slide(presentation, slide);
+        let defaults = defaults.text(self.text_type);
+        let empty = crate::text_format_exception::TextPFException::default();
+        let mut offset = range.start;
+        let mut common: Option<TextStyle> = None;
+        let mut character = self.runs.partition_point(|r| r.start + r.length <= offset);
+        let mut paragraph = self
+            .paragraphs
+            .partition_point(|(end, _, _)| *end <= offset);
+        while offset < range.end {
+            let run = self.runs.get(character)?;
+            let (end, level, pf) = self
+                .paragraphs
+                .get(paragraph)
+                .map_or((range.end, 0, &empty), |(e, l, p)| (*e, *l, p));
+            let mut current = defaults.character_style(level, &run.format);
+            current.paragraph = defaults.paragraph_style(level, pf);
+            if let Some(first) = common.as_mut() {
+                first.retain_common(current);
+            } else {
+                common = Some(current);
+            }
+            // Character runs can span paragraphs with different master levels.
+            offset = end.min(run.start + run.length);
+            if offset == end {
+                paragraph += 1;
+            }
+            if offset == run.start + run.length {
+                character += 1;
+            }
+        }
+        common
+    }
+
     /// The body's text; paragraphs end at `\r`.
     #[must_use]
     pub fn text(&self) -> &str {
@@ -191,6 +253,35 @@ pub struct TextStyle {
     pub east_asian_font: Option<u16>,
     /// Paragraph settings. The range must cover complete paragraphs.
     pub paragraph: ParagraphFormat,
+}
+
+impl TextStyle {
+    fn retain_common(&mut self, other: Self) {
+        fn retain<T: PartialEq>(a: &mut Option<T>, b: Option<T>) {
+            if *a != b {
+                *a = None;
+            }
+        }
+        let a = &mut self.character;
+        let b = other.character;
+        retain(&mut a.bold, b.bold);
+        retain(&mut a.italic, b.italic);
+        retain(&mut a.underline, b.underline);
+        retain(&mut a.color, b.color);
+        retain(&mut a.size, b.size);
+        retain(&mut self.font, other.font);
+        retain(&mut self.east_asian_font, other.east_asian_font);
+        retain(&mut self.baseline, other.baseline);
+        let a = &mut self.paragraph;
+        let b = other.paragraph;
+        retain(&mut a.alignment, b.alignment);
+        retain(&mut a.direction, b.direction);
+        retain(&mut a.level, b.level);
+        retain(&mut a.bullet, b.bullet);
+        retain(&mut a.line, b.line);
+        retain(&mut a.before, b.before);
+        retain(&mut a.after, b.after);
+    }
 }
 
 impl RunFormat {

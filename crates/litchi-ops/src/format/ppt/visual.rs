@@ -184,8 +184,9 @@ impl ParagraphStyle {
         slide: &Slide<'_>,
         shape: Option<&ShapeEnum<'static>>,
         id: u32,
-        index: usize,
+        index: Option<usize>,
         file: &super::Ppt,
+        include_defaults: bool,
     ) -> Result<Self> {
         if shape.is_some_and(|s| !super::has_text_body(s)) {
             return Ok(Self::default());
@@ -193,30 +194,21 @@ impl ParagraphStyle {
         let Some(body) = slide.shape_text_runs(id)? else {
             return Ok(Self::default());
         };
-        let offset = body
-            .text()
-            .split('\r')
-            .take(index)
-            .map(|s| s.encode_utf16().count() + 1)
-            .sum();
-        let effective = body.effective_character(file.reader()?, slide, offset);
-        let character = effective
-            .as_ref()
-            .map(crate::format::ppt::elements::CharacterStyle::read)
-            .unwrap_or_default();
-        let (font, east_asian) = if let Some(format) = &effective {
-            super::super::elements::fonts(file, format)?
-        } else {
-            (None, None)
+        let Some(range) = body.paragraph_range(index) else {
+            return Ok(Self::default());
         };
-        let Some(style) = body.effective_paragraph(file.reader()?, slide, offset) else {
-            return Ok(Self {
-                character,
-                font,
-                east_asian,
-                ..Self::default()
-            });
+        let offset = range.start;
+        let Some(shared) = body.common_style(file.reader()?, slide, range.clone()) else {
+            return Ok(Self::default());
         };
+        let character = crate::format::ppt::elements::CharacterStyle::common(
+            &body,
+            range,
+            &shared,
+            include_defaults,
+        );
+        let (font, east_asian) = super::super::elements::fonts(file, &shared)?;
+        let style = shared.paragraph;
         use litchi_ppt::text_run::ParagraphAlignment as A;
         let local = body.paragraph_style_at(offset).map(|(_, pf)| pf);
         let align = style.alignment.map(|a| match a {
@@ -259,11 +251,7 @@ impl ParagraphStyle {
                 }
                 .to_owned(),
             )
-        } else if let Some(c) = style
-            .bullet
-            .flatten()
-            .or_else(|| char::from_u32(u32::from(local?.bullet_char()?)))
-        {
+        } else if let Some(c) = style.bullet.flatten() {
             Some(match c {
                 '•' | '●' | '○' => "bullet".into(),
                 '-' | '–' | '—' => "dash".into(),

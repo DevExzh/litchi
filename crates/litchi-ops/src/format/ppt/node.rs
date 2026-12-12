@@ -488,7 +488,12 @@ impl<'f> Node<'f> {
     }
 
     pub(crate) fn format_member(&self) -> Result<Format<'_>> {
-        let props = Props::new(self)?;
+        self.project_values(false)
+    }
+
+    /// Include implicit Boolean and baseline defaults when testing assignments.
+    pub(super) fn project_values(&self, include_defaults: bool) -> Result<Format<'_>> {
+        let props = Props::new(self, include_defaults)?;
         let table = self.property_kind().spec().props;
         Ok(Format::new(table, Source::Ppt(props)))
     }
@@ -590,7 +595,7 @@ enum PropKind<'a> {
 }
 
 impl<'a> Props<'a> {
-    fn new(node: &'a Node<'_>) -> Result<Self> {
+    fn new(node: &'a Node<'_>, include_defaults: bool) -> Result<Self> {
         let kind = match &node.item {
             Item::Presentation => PropKind::Root {
                 properties: super::metadata::root_values(node.file)?,
@@ -631,7 +636,14 @@ impl<'a> Props<'a> {
                     .ok_or_else(|| missing_slide(item.slide))?;
                 let kind = node.property_kind();
                 let paragraph = if matches!(kind, Kind::Shape | Kind::Placeholder) {
-                    visual::ParagraphStyle::read(&slide, Some(shape), shape.id(), 0, node.file)?
+                    visual::ParagraphStyle::read(
+                        &slide,
+                        Some(shape),
+                        shape.id(),
+                        None,
+                        node.file,
+                        include_defaults,
+                    )?
                 } else {
                     Default::default()
                 };
@@ -673,11 +685,12 @@ impl<'a> Props<'a> {
                     &slide,
                     node.shape(),
                     node.shape().ok_or_else(vanished)?.id(),
-                    item.index,
+                    Some(item.index),
                     node.file,
+                    include_defaults,
                 )?)
             },
-            Item::Element(element) => PropKind::Element(element.values(node)?),
+            Item::Element(element) => PropKind::Element(element.values(node, include_defaults)?),
         };
         Ok(Self { kind })
     }
@@ -790,7 +803,7 @@ pub(crate) fn has_text_body(shape: &ShapeEnum<'_>) -> bool {
     ) || matches!(shape, ShapeEnum::Line(line) if line.text().is_some())
 }
 
-fn vanished() -> Error {
+pub(super) fn vanished() -> Error {
     Error::new(Code::InternalError, "shape vanished from the native scene")
         .with_format(FileFormat::Ppt)
 }

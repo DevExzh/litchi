@@ -543,7 +543,11 @@ fn unchanged(node: &Node<'_>, props: &Props<'_>) -> bool {
             continue;
         }
         let Some(format) = current
-            .get_or_insert_with(|| node.format_member().ok().map(|v| v.collect::<Vec<_>>()))
+            .get_or_insert_with(|| {
+                node.project_values(true)
+                    .ok()
+                    .map(|v| v.collect::<Vec<_>>())
+            })
             .as_ref()
         else {
             return false;
