@@ -99,6 +99,8 @@ impl Transaction {
                 picture.frame_kind() == crate::shapes::PictureFrameKind::Picture
             },
             crate::shapes::ShapeEnum::AutoShape(_)
+            | crate::shapes::ShapeEnum::Group(_)
+            | crate::shapes::ShapeEnum::Line(_)
             | crate::shapes::ShapeEnum::TextBox(_)
             | crate::shapes::ShapeEnum::Placeholder(_) => true,
             _ => false,
@@ -113,7 +115,7 @@ impl Transaction {
             if !supports_flip && updated != original {
                 return Err(Error::Refused(Refusal::UnsupportedElement {
                     element: "shape",
-                    reason: "only pictures, text boxes, AutoShapes and placeholders support this mirror edit",
+                    reason: "this frame does not support mirror edits",
                 }));
             }
             Ok(Replacement {
@@ -289,7 +291,7 @@ fn missing_record() -> Error {
 impl Transaction {
     /// The `OfficeArt` shape ID of the cell at `row`, `column` of the table
     /// at `target` in the working artifact.
-    fn table_cell_shape_id(
+    pub(super) fn table_cell_shape_id(
         &self,
         target: crate::text_edit::Target,
         row: Position,

@@ -268,6 +268,7 @@ fn commit(
                 target: Some((slide, shape)),
                 ..
             } => Plan::Shape(ShapePlan {
+                drawing: Vec::new(),
                 target: litchi_ppt::text_edit::Target::new(
                     Position::new(slide),
                     Position::new(shape),

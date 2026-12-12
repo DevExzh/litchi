@@ -10,8 +10,13 @@ use std::borrow::Cow;
 #[path = "geometry.rs"]
 mod geometry;
 
+pub(in crate::format::ppt) fn preset(name: &str) -> Option<u16> {
+    (1..=23).find(|&kind| geometry::name(kind).eq_ignore_ascii_case(name))
+}
+
 #[derive(Default)]
 pub(super) struct ShapeStyle {
+    direct: Vec<(&'static str, Value<'static>)>,
     fill: Option<String>,
     line: Option<String>,
     width: Option<i32>,
@@ -38,6 +43,7 @@ impl ShapeStyle {
                 ]
                 .map(|id| props.get_int(id));
                 return Ok(Self {
+                    direct: super::super::styles::read(props),
                     geometry: Some(shape.native_kind().raw()),
                     flip_h: shape.flags().contains(odraw::Flags::FLIP_H),
                     flip_v: shape.flags().contains(odraw::Flags::FLIP_V),
@@ -74,7 +80,12 @@ impl ShapeStyle {
             "cropTop" => Value::number(self.crop?[1]),
             "cropRight" => Value::number(self.crop?[2]),
             "cropBottom" => Value::number(self.crop?[3]),
-            _ => None,
+            "margin" => self.value("padding"),
+            _ => self
+                .direct
+                .iter()
+                .find(|(k, _)| *k == key)
+                .map(|(_, v)| v.clone()),
         }
     }
 }

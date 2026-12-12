@@ -398,7 +398,7 @@ pub(crate) fn shape_plan(
         admit_shape_props(props, property_kind, limits)?
     };
     super::bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
-    if values.flips != [None; 2] {
+    if !values.drawing.is_empty() || values.flips != [None; 2] {
         return Ok(None);
     }
     let staged_bytes = values.charge();

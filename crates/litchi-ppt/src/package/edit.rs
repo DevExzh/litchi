@@ -713,6 +713,22 @@ impl Edit {
         })
     }
 
+    /// Change direct OfficeArt properties of one shape, or of a table cell
+    /// at the given zero-based row and column of the selected table.
+    ///
+    /// # Errors
+    ///
+    /// Refuses ambiguous property tables, merged-away cells, unsupported
+    /// frame types, invalid values and changes to signed sources.
+    pub fn set_drawing(
+        &mut self,
+        target: Target,
+        cell: Option<(Position, Position)>,
+        changes: &[slide_order::DrawingChange],
+    ) -> Result<()> {
+        self.stage(1, |inner| inner.set_drawing(target, cell, changes))
+    }
+
     /// Resize the slide canvas in master units (576 per inch). A change
     /// selects the custom slide-size type and preserves the shapes' anchors.
     ///

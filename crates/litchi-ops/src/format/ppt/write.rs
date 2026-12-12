@@ -78,6 +78,7 @@ pub(crate) struct WriteCommit {
 
 #[derive(Debug, Clone, Default)]
 struct ShapeValues {
+    drawing: Vec<litchi_ppt::slide_order::DrawingChange>,
     text: Option<String>,
     geometry: [Option<i64>; 4],
     flips: [Option<bool>; 2],
@@ -102,6 +103,13 @@ impl ShapeValues {
             } else {
                 0
             })
+            .saturating_add(self.drawing.iter().fold(0usize, |n, d| {
+                use litchi_ppt::slide_order::DrawingChange::*;
+                n.saturating_add(size_of_val(d)).saturating_add(match d {
+                    Name(s) | Description(s) => s.len(),
+                    _ => 0,
+                })
+            }))
             .saturating_add(2 * size_of::<usize>())
     }
 }
@@ -116,6 +124,7 @@ struct SlideValues {
 
 #[derive(Debug, Clone)]
 struct ShapePlan {
+    drawing: Vec<litchi_ppt::slide_order::DrawingChange>,
     target: NativeTarget,
     text: Option<String>,
     anchor: Option<Anchor>,
@@ -969,6 +978,7 @@ fn build_plans(
             plans.push(Plan::Shape(ShapePlan {
                 target,
                 text: values.text.clone(),
+                drawing: values.drawing.clone(),
                 flips: values.flips,
                 anchor,
             }));
@@ -1210,6 +1220,7 @@ fn build_paragraph_plans(
     for (target, paragraphs) in by_shape.into_values() {
         plans.push(Plan::Shape(ShapePlan {
             target,
+            drawing: Vec::new(),
             text: Some(paragraphs.join("\r")),
             anchor: None,
             flips: [None; 2],
@@ -1274,6 +1285,13 @@ fn admit_shape_props_from_table<const N: usize, const A: usize>(
         seen_properties |= bit;
         entry
             .prepare(Operation::Set, value, |setter, value| match setter {
+                ShapeSetter::Drawing => {
+                    if let Some(Scalar::Text(s)) = value {
+                        bound(LimitKind::StagedBytes, s.len(), limits.max_staged_bytes())?;
+                    }
+                    super::styles::admit(&mut values.drawing, entry.spec.name, value)
+                        .map_err(|e| e.with_property_wire(entry.spec.name))
+                },
                 ShapeSetter::Text => {
                     let text = match value {
                         Some(Scalar::Text(value)) => value,
@@ -1317,7 +1335,11 @@ fn admit_shape_props_from_table<const N: usize, const A: usize>(
             })
             .map_err(|error| error.with_format(FileFormat::Ppt))?;
     }
-    if values.text.is_none() && !values.has_geometry() && values.flips == [None; 2] {
+    if values.drawing.is_empty()
+        && values.text.is_none()
+        && !values.has_geometry()
+        && values.flips == [None; 2]
+    {
         return Err(Error::new(
             Code::InvalidArgument,
             "the PPT shape write has no writable property",
@@ -1562,6 +1584,7 @@ fn stage_plans(
             Plan::Shape(plan) => {
                 usize::from(plan.text.is_some())
                     + usize::from(plan.anchor.is_some())
+                    + usize::from(!plan.drawing.is_empty())
                     + usize::from(plan.flips != [None; 2])
             },
             Plan::Slide(plan) => {
@@ -1604,8 +1627,9 @@ fn stage_plans(
                     text: Some(_),
                     anchor: None,
                     flips: [None, None],
+                    drawing,
                     ..
-                })
+                }) if drawing.is_empty()
             )
         })
     {
@@ -1637,6 +1661,10 @@ fn stage_plans(
             Plan::Shape(plan) => {
                 if let Some(text) = plan.text {
                     edit.set_shape_text(plan.target, text)
+                        .map_err(native_edit_error)?;
+                }
+                if !plan.drawing.is_empty() {
+                    edit.set_drawing(plan.target, None, &plan.drawing)
                         .map_err(native_edit_error)?;
                 }
                 if plan.flips != [None; 2] {

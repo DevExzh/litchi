@@ -7,7 +7,7 @@
 //! presentation scene for an unrelated sibling.
 
 #[path = "visual.rs"]
-mod visual;
+pub(super) mod visual;
 pub(super) use visual::transition;
 
 use crate::vocab::ElementKind;
@@ -631,7 +631,14 @@ impl<'a> Props<'a> {
                     kind,
                     shape,
                     space: enclosing_space(&item.source, &item.path),
-                    style: if matches!(kind, Kind::Picture | Kind::Shape | Kind::Placeholder) {
+                    style: if matches!(
+                        kind,
+                        Kind::Picture
+                            | Kind::Shape
+                            | Kind::Placeholder
+                            | Kind::Connector
+                            | Kind::Group
+                    ) {
                         visual::ShapeStyle::read(&slide, shape.id())?
                     } else {
                         Default::default()
@@ -708,6 +715,9 @@ impl<'a> Props<'a> {
                 character,
             } => {
                 let key = kind.spec().props.get(index)?.name;
+                if *kind == Kind::Connector && key == "color" {
+                    return style.value("line");
+                }
                 if key == "list" {
                     list.clone().map(|s| Value::Text(Cow::Owned(s)))
                 } else if super::spec::is_character_key(key) {

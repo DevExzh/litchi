@@ -678,7 +678,9 @@ mod artifact {
 use artifact::Artifact;
 
 mod blank;
+mod drawing;
 mod elements;
+pub use drawing::DrawingChange;
 pub(crate) mod records;
 
 // Snapshots memoize their artifact digest through interior mutability

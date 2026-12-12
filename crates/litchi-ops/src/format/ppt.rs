@@ -32,6 +32,7 @@ mod metadata;
 mod nav;
 mod node;
 mod spec;
+mod styles;
 mod views;
 pub(crate) mod write;
 

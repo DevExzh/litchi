@@ -195,6 +195,7 @@ fn base64_encode(bytes: &[u8]) -> String {
 pub(crate) struct ChartSummary {
     pub(super) frame_index: Option<usize>,
     shape_id: u32,
+    alt: Option<String>,
     name: Option<String>,
     pub(super) bounds: Option<(i32, i32, i32, i32)>,
     chart_type: Option<&'static str>,
@@ -278,6 +279,7 @@ pub(crate) fn slide_charts(file: &super::Ppt, slide: usize) -> Result<Vec<ChartS
         out.push(ChartSummary {
             frame_index,
             shape_id: frame.shape(),
+            alt: shape.and_then(|p| p.description()).map(str::to_owned),
             name: shape.and_then(super::node::shape_name).map(str::to_owned),
             bounds,
             chart_type: semantic
@@ -501,6 +503,9 @@ impl Element {
                     .iter()
                     .map(|prop| match prop.name {
                         "id" => picture.map(|shape| Value::Int(i64::from(shape.id()))),
+                        "alt" => picture
+                            .and_then(|p| p.description())
+                            .map(|s| Value::Text(Cow::Borrowed(s))),
                         "name" => picture
                             .and_then(super::node::shape_name)
                             .map(|name| Value::Text(Cow::Borrowed(name))),
@@ -520,6 +525,7 @@ impl Element {
                 .iter()
                 .map(|prop| match prop.name {
                     "id" => Some(Value::Int(i64::from(chart.shape_id))),
+                    "alt" => chart.alt.as_deref().map(|s| Value::Text(Cow::Borrowed(s))),
                     "name" => chart
                         .name
                         .as_deref()

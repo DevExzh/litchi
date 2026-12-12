@@ -254,6 +254,19 @@ const SHAPE_PROPS: &[PropSpec] = &[
     RUN_PROPS[3],
     RUN_PROPS[4],
     RUN_PROPS[5],
+    PropSpec::new("lineDash", ValueType::Token(&super::styles::DASH)),
+    PropSpec::new("lineJoin", ValueType::Token(&super::styles::JOIN)),
+    PropSpec::new("headEnd", ValueType::Token(&super::styles::ARROW)),
+    PropSpec::new("tailEnd", ValueType::Token(&super::styles::ARROW)),
+    PropSpec::new("miterLimit", ValueType::Number),
+    PropSpec::new("lineCap", ValueType::Token(&super::styles::CAP)),
+    PropSpec::new("cmpd", ValueType::Token(&super::styles::COMPOUND)),
+    PropSpec::new("lineOpacity", ValueType::Number),
+    PropSpec::new("valign", ValueType::Token(&super::styles::VERTICAL)),
+    PropSpec::new("wrap", ValueType::Bool),
+    PropSpec::new("textDirection", ValueType::Token(&super::styles::FLOW)),
+    PropSpec::new("opacity", ValueType::Number),
+    length("margin", LengthSpec::EXTENT),
 ];
 
 const PLACEHOLDER_PROPS: &[PropSpec] = &[
@@ -277,6 +290,14 @@ const PLACEHOLDER_PROPS: &[PropSpec] = &[
     RUN_PROPS[3],
     RUN_PROPS[4],
     RUN_PROPS[5],
+    PropSpec::new("fill", ValueType::Text),
+    PropSpec::new("line", ValueType::Text),
+    length("lineWidth", LengthSpec::EXTENT),
+    PropSpec::new("valign", ValueType::Token(&super::styles::VERTICAL)),
+    PropSpec::new("wrap", ValueType::Bool),
+    PropSpec::new("textDirection", ValueType::Token(&super::styles::FLOW)),
+    PropSpec::new("opacity", ValueType::Number),
+    length("margin", LengthSpec::EXTENT),
 ];
 
 const PICTURE_PROPS: &[PropSpec] = &[
@@ -322,6 +343,10 @@ const GROUP_PROPS: &[PropSpec] = &[
     length("y", LengthSpec::POSITION),
     length("width", LengthSpec::EXTENT),
     length("height", LengthSpec::EXTENT),
+    PropSpec::new("rotation", ValueType::Number),
+    PropSpec::new("flipH", ValueType::Bool),
+    PropSpec::new("flipV", ValueType::Bool),
+    PropSpec::new("keepAspect", ValueType::Bool),
 ];
 
 const CONNECTOR_PROPS: &[PropSpec] = &[
@@ -335,6 +360,16 @@ const CONNECTOR_PROPS: &[PropSpec] = &[
     length("width", LengthSpec::EXTENT),
     length("height", LengthSpec::EXTENT),
     PropSpec::new("length", ValueType::Number),
+    PropSpec::new("color", ValueType::Text),
+    length("lineWidth", LengthSpec::EXTENT),
+    PropSpec::new("lineDash", ValueType::Token(&super::styles::DASH)),
+    PropSpec::new("lineJoin", ValueType::Token(&super::styles::JOIN)),
+    PropSpec::new("headEnd", ValueType::Token(&super::styles::ARROW)),
+    PropSpec::new("tailEnd", ValueType::Token(&super::styles::ARROW)),
+    PropSpec::new("miterLimit", ValueType::Number),
+    PropSpec::new("rotation", ValueType::Number),
+    PropSpec::new("flipH", ValueType::Bool),
+    PropSpec::new("flipV", ValueType::Bool),
 ];
 
 const TREE: &[Kind] = &[
@@ -403,6 +438,7 @@ const OLE_PROPS: &[PropSpec] = &[
     length("y", LengthSpec::POSITION),
     length("width", LengthSpec::EXTENT),
     length("height", LengthSpec::EXTENT),
+    PropSpec::new("alt", ValueType::Text),
 ];
 
 /// A media frame: a picture frame playing a movie (`video`) or
@@ -414,6 +450,7 @@ const MEDIA_PROPS: &[PropSpec] = &[
     length("y", LengthSpec::POSITION),
     length("width", LengthSpec::EXTENT),
     length("height", LengthSpec::EXTENT),
+    PropSpec::new("alt", ValueType::Text),
 ];
 
 /// An embedded chart: a Microsoft Graph or Excel chart object
@@ -428,6 +465,7 @@ const CHART_PROPS: &[PropSpec] = &[
     length("height", LengthSpec::EXTENT),
     PropSpec::new("chartType", ValueType::Text),
     PropSpec::new("title", ValueType::Text),
+    PropSpec::new("alt", ValueType::Text),
 ];
 
 /// An equation: an Equation Editor 3.0 (`Equation.3`) or MathType
@@ -1067,6 +1105,7 @@ const _: () = assert!(SPEC.elements.len() <= 128);
 /// Setter keys shared by the PPT shape and placeholder registries.
 #[derive(Clone, Copy)]
 pub(super) enum ShapeSetter {
+    Drawing,
     Text,
     FlipH,
     FlipV,
@@ -1083,6 +1122,46 @@ pub(super) enum SlideSetter {
     AdvanceTime,
     AdvanceClick,
     Transition,
+}
+
+const fn drawing_key(name: &str) -> bool {
+    let names = [
+        "name",
+        "alt",
+        "fill",
+        "line",
+        "lineWidth",
+        "geometry",
+        "hidden",
+        "rotation",
+        "crop",
+        "cropLeft",
+        "cropRight",
+        "cropTop",
+        "cropBottom",
+        "keepAspect",
+        "margin",
+        "lineCap",
+        "cmpd",
+        "lineOpacity",
+        "lineDash",
+        "lineJoin",
+        "headEnd",
+        "tailEnd",
+        "miterLimit",
+        "valign",
+        "wrap",
+        "textDirection",
+        "opacity",
+    ];
+    let mut i = 0;
+    while i < names.len() {
+        if same_name(name, names[i]) {
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
 const fn shape_write_entries<const N: usize>(
@@ -1103,7 +1182,11 @@ const fn shape_write_entries<const N: usize>(
     let mut index = 0;
     while index < readable.len() {
         entries[index] = Entry::read(readable[index]);
-        let setter = if same_name(readable[index].name, "flipH") {
+        let setter = if drawing_key(readable[index].name)
+            || matches!(kind, Kind::Connector) && same_name(readable[index].name, "color")
+        {
+            Some(ShapeSetter::Drawing)
+        } else if same_name(readable[index].name, "flipH") {
             if matches!(kind, Kind::Placeholder) {
                 None
             } else {

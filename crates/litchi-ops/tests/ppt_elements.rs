@@ -873,3 +873,56 @@ fn binary_body_formatting_covers_the_selected_text_and_keeps_the_owner() {
         assert_eq!(f.to_bytes().unwrap(), before);
     });
 }
+
+#[test]
+fn direct_shape_properties_round_trip_and_refuse_ambiguous_edits() {
+    use litchi_ops::Key;
+    let path = "/slide[1]/shape[1]";
+    each_owner(&table_deck(), |file| {
+        let original = file.to_bytes().unwrap();
+        let appearance = || {
+            props! {
+                Key::wire("name")=>"Quarter 📊",
+                Key::wire("alt")=>"Revenue by region",
+                Key::wire("fill")=>"#123456",
+                Key::wire("line")=>"#ABCDEF",
+                Key::wire("lineWidth")=>"2pt",
+                Key::wire("lineDash")=>"dash",
+                Key::wire("lineJoin")=>"round",
+                Key::wire("rotation")=>15,
+                Key::wire("opacity")=>75,
+                Key::wire("wrap")=>true,
+                Key::wire("valign")=>"middle"
+            }
+        };
+        let edited = reopen(&file.set(path, appearance()).unwrap());
+        for (key, want) in [
+            ("name", "Quarter 📊"),
+            ("alt", "Revenue by region"),
+            ("fill", "#123456"),
+            ("line", "#ABCDEF"),
+            ("lineDash", "dash"),
+            ("lineJoin", "round"),
+            ("rotation", "15"),
+            ("opacity", "75"),
+            ("wrap", "true"),
+            ("valign", "middle"),
+        ] {
+            assert_eq!(prop(&edited, path, key).as_deref(), Some(want), "{key}");
+        }
+        assert_eq!(text(&edited, path), "Title");
+        assert_eq!(
+            edited.set(path, appearance()).unwrap().to_bytes().unwrap(),
+            edited.to_bytes().unwrap()
+        );
+        let err = file
+            .set(
+                path,
+                props! {Key::wire("fill")=>"334455",Key::wire("name")=>"bad\0name"},
+            )
+            .unwrap_err();
+        assert_eq!(err.code(), Code::InvalidValue);
+        assert!(file.set(path, props! {Key::wire("opacity")=>101}).is_err());
+        assert_eq!(file.to_bytes().unwrap(), original);
+    });
+}
