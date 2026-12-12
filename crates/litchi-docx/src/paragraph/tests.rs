@@ -1028,6 +1028,31 @@ fn run_traversals_capture_and_share_namespace_context() {
 }
 
 #[test]
+fn runs_share_the_paragraph_scope_until_a_local_declaration() {
+    use std::sync::Arc;
+
+    let xml = Arc::new(br#"<w:p><w:r/><w:r xmlns:q="urn:other"/><w:r/></w:p>"#.to_vec());
+    let inherited: crate::namespace::NamespaceBindings = Arc::from([(
+        Some(b"w".to_vec()),
+        crate::namespace::WORDPROCESSINGML_NAMESPACE.to_vec(),
+    )]);
+    let len = u32::try_from(xml.len()).unwrap();
+    let paragraph = Paragraph::from_arc_range_with_context(xml, 0, len, inherited.clone());
+    let runs = paragraph.runs().unwrap();
+    assert!(Arc::ptr_eq(
+        runs[0].namespaces.as_ref().unwrap(),
+        &inherited
+    ));
+    assert_eq!(runs[1].namespaces.as_ref().unwrap().len(), 2);
+    assert_eq!(runs[2].namespaces.as_ref().unwrap(), &inherited);
+    let inlines = paragraph.inlines().unwrap();
+    let Inline::Run(run) = &inlines[0] else {
+        panic!("expected run")
+    };
+    assert!(Arc::ptr_eq(run.namespaces.as_ref().unwrap(), &inherited));
+}
+
+#[test]
 fn nested_wrappers_reuse_the_paragraph_scope_until_a_prefix_is_rebound() {
     const WORD: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
     for (attribute, expect_run) in [("", true), (" xmlns:q='urn:foreign'", false)] {

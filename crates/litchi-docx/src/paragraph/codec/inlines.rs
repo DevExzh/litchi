@@ -89,7 +89,7 @@ pub(in crate::paragraph) fn parse_inlines(
         let mut paragraph_depth = None;
         let mut capture = None::<(Child, usize, usize)>;
         let mut inlines = Vec::new();
-        let mut namespaces = crate::namespace::NamespaceCapture::default();
+        let mut namespaces = crate::namespace::NamespaceCapture::with_inherited(inherited);
         let mut saw_paragraph = false;
         let mut depth = 0usize;
         let mut nodes = 0usize;
