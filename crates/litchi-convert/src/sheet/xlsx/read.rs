@@ -826,19 +826,9 @@ fn read_sheet(
                                 .unwrap_or(Range::cell(row, column)),
                         )),
                         litchi_xlsx::formula::Kind::Scalar => Some(FormulaKind::Normal),
-                        _ => {
-                            recorder.degraded(
-                                Category::Formulas,
-                                Location::Cell {
-                                    sheet: index,
-                                    row,
-                                    column,
-                                },
-                                Reason::CachedValueOnly,
-                            )?;
-                            None
-                        },
+                        _ => None,
                     };
+                    let unsupported = kind.is_none();
                     let parsed = kind.and_then(|kind| {
                         let text = source.text();
                         if text.is_empty() {
@@ -846,15 +836,15 @@ fn read_sheet(
                         }
                         text::parse(text).ok().map(|expr| Formula { expr, kind })
                     });
-                    if parsed.is_none() && !source.text().is_empty() {
-                        recorder.degraded(
-                            Category::Formulas,
+                    if parsed.is_none() && (unsupported || !source.text().is_empty()) {
+                        crate::sheet::names::lost_formula(
+                            recorder,
                             Location::Cell {
                                 sheet: index,
                                 row,
                                 column,
                             },
-                            Reason::CachedValueOnly,
+                            &cached,
                         )?;
                     }
                     (cached, parsed.map(Box::new))

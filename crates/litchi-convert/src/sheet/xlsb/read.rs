@@ -305,14 +305,14 @@ pub(crate) fn read(
                             kind,
                         });
                         if parsed.is_none() {
-                            recorder.degraded(
-                                Category::Formulas,
+                            crate::sheet::names::lost_formula(
+                                recorder,
                                 Location::Cell {
                                     sheet: index,
                                     row,
                                     column,
                                 },
-                                Reason::CachedValueOnly,
+                                &value,
                             )?;
                         }
                         parsed
@@ -346,14 +346,14 @@ pub(crate) fn read(
                 other => {
                     let value = plain(other, &mut workbook.strings);
                     if cell.formula_resolution_status().is_some() {
-                        recorder.degraded(
-                            Category::Formulas,
+                        crate::sheet::names::lost_formula(
+                            recorder,
                             Location::Cell {
                                 sheet: index,
                                 row,
                                 column,
                             },
-                            Reason::CachedValueOnly,
+                            &value,
                         )?;
                     }
                     (value, None)

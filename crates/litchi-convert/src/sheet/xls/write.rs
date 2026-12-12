@@ -31,6 +31,21 @@ pub(crate) fn write(
                 Location::SheetObject { sheet, index },
                 Reason::FormulaNotTranslatable,
             )?;
+        } else if let leaf::Finding::FormulaNotEncoded {
+            location: leaf::Location::Cell { sheet, row, column },
+            ..
+        } = finding
+        {
+            let cells = &book.sheets[sheet].cells;
+            let cached = cells
+                .binary_search_by_key(&(row, column), |cell| (cell.row, cell.column))
+                .is_ok_and(|i| !matches!(cells[i].value, leaf::Value::Blank));
+            let location = Location::Cell { sheet, row, column };
+            if cached {
+                recorder.degraded(Category::Formulas, location, Reason::CachedValueOnly)?;
+            } else {
+                recorder.dropped(Category::Formulas, location, Reason::FormulaNotTranslatable)?;
+            }
         } else {
             map_finding(finding, recorder)?;
         }

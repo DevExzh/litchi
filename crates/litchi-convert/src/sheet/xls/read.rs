@@ -1102,14 +1102,14 @@ fn read_sheet(
             match read_formula(cell, worksheet, context) {
                 FormulaRead::Formula(read) => formula = Some(Box::new(read)),
                 FormulaRead::ArrayMember => {},
-                FormulaRead::Unreadable => recorder.degraded(
-                    Category::Formulas,
+                FormulaRead::Unreadable => crate::sheet::names::lost_formula(
+                    recorder,
                     Location::Cell {
                         sheet: sheet_index,
                         row,
                         column,
                     },
-                    Reason::CachedValueOnly,
+                    &value,
                 )?,
             }
             if matches!(value, Value::Text(index) if strings.get(index as usize).is_some_and(|text| text.text.is_empty()))
