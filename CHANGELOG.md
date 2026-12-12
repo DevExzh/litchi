@@ -576,6 +576,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- DOC-to-DOCX conversion verifies embedded pictures directly in the output package, avoiding a second copy of their image data.
 - Binary Word edits preserve tracked formatting history, apply properties after resets and keep character spacing independent of font size. Underline patterns, proofing languages and text with split surrogate pairs round-trip. The writer reports unsupported page starts and formatting on regenerated field results or mail-merge instructions before saving.
 - Source-backed DOCX appends check XML publication limits at each item. A malformed later command preserves the first pending edit error.
 - RTF pictures decode mixed-case hexadecimal payloads in chunks, including byte pairs split across whitespace and token boundaries.
