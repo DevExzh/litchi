@@ -5,7 +5,6 @@ use litchi_drawingml::text::{Anchor, Autofit, Coordinate32, Direction, Wrap};
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
 use quick_xml::reader::NsReader;
-use std::borrow::Cow;
 
 /// A directly authored fill choice projected for a shape outline, shape or slide.
 #[derive(Clone)]
@@ -87,15 +86,7 @@ fn malformed(message: impl std::fmt::Display) -> Error {
 }
 
 fn attr(tag: &BytesStart<'_>, key: &[u8]) -> Result<Option<String>> {
-    tag.try_get_attribute(key)
-        .map_err(malformed)?
-        .map(|value| {
-            value
-                .decoded_and_normalized_value(quick_xml::XmlVersion::Implicit1_0, tag.decoder())
-                .map(Cow::into_owned)
-                .map_err(malformed)
-        })
-        .transpose()
+    litchi_drawingml::lexical::attribute(tag, key, tag.decoder()).map_err(malformed)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -357,13 +348,5 @@ impl Appearance {
 }
 
 fn percentage(s: &str) -> Result<f64> {
-    let n = match s.strip_suffix('%') {
-        Some(s) => s.parse::<f64>().map_err(malformed)?,
-        None => f64::from(s.parse::<i32>().map_err(malformed)?) / 1000.0,
-    };
-    if n.is_finite() {
-        Ok(n)
-    } else {
-        Err(malformed("non-finite drawing percentage"))
-    }
+    Ok(f64::from(litchi_drawingml::lexical::percentage(s)?) / 1000.0)
 }

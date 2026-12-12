@@ -430,9 +430,7 @@ fn attributes(
                 String::from_utf8_lossy(key)
             )));
         }
-        let value = attribute
-            .decoded_and_normalized_value(quick_xml::XmlVersion::Explicit1_0, decoder)
-            .map_err(|error| Error::Xml(error.to_string()))?
+        let value = crate::lexical::decode(element.local_name().as_ref(), &attribute, decoder)?
             .into_owned();
         values.push((key.to_vec(), value));
     }

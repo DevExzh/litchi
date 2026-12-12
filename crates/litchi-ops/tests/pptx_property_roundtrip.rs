@@ -3,9 +3,10 @@
 
 use std::path::Path;
 
-use litchi_ops::{Code, Key, NewNode, open_bytes};
+use litchi_ops::{Code, File, Key, NewNode, open_bytes};
 
 const TABLE: &str = "/slide[1]/table[1]";
+const SHAPE: &str = "/slide[1]/shape[1]";
 const SLIDE: &str = "/ppt/slides/slide1.xml";
 const SHAPES: &str = "ooxml/pptx/shapes.pptx";
 
@@ -28,6 +29,20 @@ fn edit_part(bytes: &[u8], name: &str, edit: impl FnOnce(&str) -> String) -> Vec
     let mut bytes = Vec::new();
     package.write_to(std::io::Cursor::new(&mut bytes)).unwrap();
     bytes
+}
+
+fn replace(xml: &str, old: &str, new: &str) -> String {
+    assert!(xml.contains(old), "fixture has no {old}");
+    xml.replacen(old, new, 1)
+}
+
+fn value(file: &File, path: &str, key: &str) -> Option<String> {
+    let node = file.get(path).unwrap();
+    node.view()
+        .format()
+        .unwrap()
+        .find(|p| p.key() == key)
+        .map(|p| p.value().to_string())
 }
 
 #[test]
@@ -53,4 +68,18 @@ fn an_empty_row_cannot_receive_the_fourth_column() {
         );
         assert!(file.to_bytes().unwrap() == bytes);
     }
+}
+#[test]
+fn padded_percentages_are_readable() {
+    let bytes = edit_part(&fixture(SHAPES), SLIDE, |xml| {
+        replace(
+            xml,
+            "<a:spAutoFit/>",
+            r#"<a:normAutofit fontScale=" &#x38;0000 "/>"#,
+        )
+    });
+    assert_eq!(
+        value(&open_bytes(bytes).unwrap(), SHAPE, "fontScale").as_deref(),
+        Some("80%")
+    );
 }

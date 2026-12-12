@@ -60,9 +60,9 @@ pub(crate) struct Merge {
 
 impl Merge {
     pub(crate) fn read(tag: &quick_xml::events::BytesStart<'_>) -> crate::Result<Self> {
-        use litchi_ooxml_common::xml::unqualified_attribute_value;
+        use litchi_drawingml::lexical::attribute;
         let span = |name| -> crate::Result<u32> {
-            match unqualified_attribute_value(tag, name, tag.decoder())? {
+            match attribute(tag, name, tag.decoder())? {
                 None => Ok(1),
                 Some(v) => v
                     .trim()
@@ -71,7 +71,7 @@ impl Merge {
             }
         };
         let flag = |name| -> crate::Result<bool> {
-            let value = unqualified_attribute_value(tag, name, tag.decoder())?;
+            let value = attribute(tag, name, tag.decoder())?;
             match value.as_deref().map(str::trim) {
                 None | Some("false" | "0") => Ok(false),
                 Some("true" | "1") => Ok(true),
@@ -100,9 +100,8 @@ pub(super) fn decoded_attribute<T>(
         .try_get_attribute(name)
         .map_err(|e| crate::Error::Xml(e.to_string()))?;
     attr.map(|v| {
-        let value = v
-            .decoded_and_normalized_value(quick_xml::XmlVersion::Explicit1_0, tag.decoder())
-            .map_err(|e| crate::Error::Xml(e.to_string()))?;
+        let value =
+            litchi_drawingml::lexical::decode(tag.local_name().as_ref(), &v, tag.decoder())?;
         Ok(parse(&value))
     })
     .transpose()

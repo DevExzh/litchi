@@ -1201,9 +1201,7 @@ fn attr(
                 limits.max_attribute_value_bytes,
             )?;
             value = Some(
-                attribute
-                    .decoded_and_normalized_value(quick_xml::XmlVersion::Explicit1_0, decoder)
-                    .map_err(|error| Error::Xml(error.to_string()))?
+                crate::lexical::decode(element.local_name().as_ref(), &attribute, decoder)?
                     .into_owned(),
             );
         }

@@ -545,13 +545,8 @@ fn child_order(local: &[u8]) -> Option<u8> {
 }
 
 fn parse_bool(value: &str, name: &str) -> Result<bool> {
-    match value.trim() {
-        "1" | "true" => Ok(true),
-        "0" | "false" => Ok(false),
-        _ => Err(invalid(format!(
-            "invalid DrawingML transform {name} boolean"
-        ))),
-    }
+    crate::lexical::boolean(value)
+        .ok_or_else(|| invalid(format!("invalid DrawingML transform {name} boolean")))
 }
 
 fn bool_token(value: bool) -> &'static str {
@@ -628,7 +623,7 @@ fn unqualified_attribute_value(
     name: &[u8],
     decoder: quick_xml::encoding::Decoder,
 ) -> Result<Option<String>> {
-    litchi_ooxml_common::xml::unqualified_attribute_value(element, name, decoder).map_err(xml_error)
+    crate::lexical::attribute(element, name, decoder).map_err(xml_error)
 }
 
 fn limit(kind: crate::LimitKind, observed: usize, maximum: usize) -> Error {

@@ -1,0 +1,157 @@
+//! Lexical values of attributes used in DrawingML formatting.
+//!
+//! XML references are decoded before applying the attribute type's whitespace
+//! facet. Strings such as names, typefaces and bullet characters retain spaces.
+
+use std::borrow::Cow;
+
+use quick_xml::encoding::Decoder;
+use quick_xml::events::{BytesStart, attributes::Attribute};
+
+use crate::{Error, Result};
+
+#[derive(Clone, Copy, PartialEq)]
+enum Domain {
+    String,
+    Token,
+    Integer,
+    Boolean,
+    Color,
+    Percentage,
+    Coordinate,
+}
+
+fn domain(element: &[u8], name: &[u8]) -> Domain {
+    match (element, name) {
+        (b"srgbClr", b"val") | (b"sysClr", b"lastClr") => Domain::Color,
+        (b"spcPts", b"val") => Domain::Integer,
+        (
+            b"spcPct" | b"alpha" | b"alphaMod" | b"alphaOff" | b"shade" | b"tint" | b"lumMod"
+            | b"lumOff" | b"satMod" | b"satOff",
+            b"val",
+        )
+        | (b"srcRect", b"l" | b"t" | b"r" | b"b")
+        | (
+            _,
+            b"fontScale" | b"lnSpcReduction" | b"baseline" | b"bright" | b"contrast" | b"amt"
+            | b"lim",
+        ) => Domain::Percentage,
+        (b"off" | b"chOff", b"x" | b"y")
+        | (b"gridCol", b"w")
+        | (b"tr", b"h")
+        | (_, b"lIns" | b"rIns" | b"bIns" | b"tIns")
+        | (b"tcPr", b"marL" | b"marR" | b"marT" | b"marB") => Domain::Coordinate,
+        (
+            _,
+            b"w" | b"cx" | b"cy" | b"rot" | b"spc" | b"sz" | b"kern" | b"numCol" | b"lvl" | b"marL"
+            | b"marR" | b"indent" | b"gridSpan" | b"rowSpan" | b"startAt",
+        ) => Domain::Integer,
+        (
+            _,
+            b"flipH" | b"flipV" | b"rtl" | b"b" | b"i" | b"hMerge" | b"vMerge" | b"bandRow"
+            | b"bandCol" | b"firstRow" | b"lastRow" | b"firstCol" | b"lastCol",
+        ) => Domain::Boolean,
+        (b"schemeClr" | b"sysClr" | b"prstClr" | b"prstDash", b"val")
+        | (
+            _,
+            b"anchor" | b"wrap" | b"vert" | b"algn" | b"cap" | b"cmpd" | b"cstate" | b"prst"
+            | b"lang" | b"u" | b"strike",
+        )
+        | (b"buAutoNum" | b"headEnd" | b"tailEnd", b"type") => Domain::Token,
+        _ => Domain::String,
+    }
+}
+
+/// Strip surrounding XML Schema whitespace from a scalar lexical form.
+pub fn scalar(value: &str) -> &str {
+    value.trim_matches([' ', '\t', '\n', '\r'])
+}
+
+/// Parse either XML Schema spelling of each boolean value.
+pub fn boolean(value: &str) -> Option<bool> {
+    match scalar(value) {
+        "true" | "1" => Some(true),
+        "false" | "0" => Some(false),
+        _ => None,
+    }
+}
+
+/// Parse a signed DrawingML percentage in thousandths of one percent.
+///
+/// # Errors
+/// Returns an error for an invalid or out-of-range lexical form.
+pub fn percentage(value: &str) -> Result<i32> {
+    crate::color::parse_scaled(scalar(value), "percentage")
+}
+
+fn normalize<'a>(element: &[u8], name: &[u8], value: Cow<'a, str>) -> Cow<'a, str> {
+    if domain(element, name) == Domain::String || scalar(&value).len() == value.len() {
+        return value;
+    }
+    match value {
+        Cow::Borrowed(s) => Cow::Borrowed(scalar(s)),
+        Cow::Owned(s) => Cow::Owned(scalar(&s).to_owned()),
+    }
+}
+
+/// Decode an attribute being visited by a bounded XML reader.
+///
+/// # Errors
+/// Returns an error for malformed character data or references.
+pub fn decode<'a>(element: &[u8], attr: &Attribute<'a>, decoder: Decoder) -> Result<Cow<'a, str>> {
+    let value = attr
+        .decoded_and_normalized_value(quick_xml::XmlVersion::Explicit1_0, decoder)
+        .map_err(|_| Error::Xml("malformed DrawingML attribute".into()))?;
+    Ok(normalize(element, attr.key.as_ref(), value))
+}
+
+/// Look up a checked, unqualified attribute and decode its lexical value.
+///
+/// # Errors
+/// Returns an error for malformed attributes or references.
+pub fn attribute(
+    tag: &BytesStart<'_>,
+    name: &[u8],
+    decoder: Decoder,
+) -> std::result::Result<Option<String>, litchi_ooxml_common::XmlError> {
+    let value = litchi_ooxml_common::xml::unqualified_attribute_value(tag, name, decoder)?;
+    Ok(value.map(|v| normalize(tag.local_name().as_ref(), name, Cow::Owned(v)).into_owned()))
+}
+
+/// Compare two already XML-decoded values in the owning attribute's domain.
+pub fn equivalent(element: &[u8], name: &[u8], left: &str, right: &str) -> bool {
+    if left == right {
+        return true;
+    }
+    let kind = domain(element, name);
+    if kind == Domain::String {
+        return false;
+    }
+    let (left, right) = (scalar(left), scalar(right));
+    if left == right {
+        return true;
+    }
+    match kind {
+        Domain::Integer => left
+            .parse::<i64>()
+            .ok()
+            .zip(right.parse::<i64>().ok())
+            .is_some_and(|(a, b)| a == b),
+        Domain::Boolean => boolean(left)
+            .zip(boolean(right))
+            .is_some_and(|(a, b)| a == b),
+        Domain::Color => crate::color::Rgb::parse(left)
+            .ok()
+            .zip(crate::color::Rgb::parse(right).ok())
+            .is_some_and(|(a, b)| a == b),
+        Domain::Percentage => percentage(left)
+            .ok()
+            .zip(percentage(right).ok())
+            .is_some_and(|(a, b)| a == b),
+        Domain::Coordinate => crate::coordinate::Coordinate::parse_emu(left)
+            .ok()
+            .zip(crate::coordinate::Coordinate::parse_emu(right).ok())
+            .is_some_and(|(a, b)| a == b),
+        Domain::Token | Domain::String => false,
+    }
+}

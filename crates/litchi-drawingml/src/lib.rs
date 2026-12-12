@@ -27,6 +27,7 @@ pub mod fill;
 pub mod geom;
 pub mod geometry;
 pub mod ink;
+pub mod lexical;
 pub mod line;
 #[cfg(feature = "equation")]
 pub mod math;

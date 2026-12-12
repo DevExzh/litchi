@@ -1496,23 +1496,11 @@ impl<'a> Cell<'a> {
                 continue;
             }
             let local = start.local_name().as_ref().to_vec();
-            let value = |name: &[u8]| -> Result<Option<Vec<u8>>> {
-                for attribute in start.checked_attributes() {
-                    let attribute = attribute.map_err(|_| invalid("malformed table cell XML"))?;
-                    if attribute.key.as_ref() == name {
-                        return Ok(Some(
-                            attribute
-                                .decoded_and_normalized_value(
-                                    XmlVersion::Explicit1_0,
-                                    start.decoder(),
-                                )
-                                .map_err(|_| invalid("invalid cell property attribute"))?
-                                .into_owned()
-                                .into_bytes(),
-                        ));
-                    }
-                }
-                Ok(None)
+            let value = |key: &[u8]| -> Result<Option<Vec<u8>>> {
+                Ok(
+                    litchi_drawingml::lexical::attribute(start, key, start.decoder())?
+                        .map(String::into_bytes),
+                )
             };
             match (path.len(), path.get(1).map(Vec::as_slice), local.as_slice()) {
                 (1, _, b"tcPr") => {

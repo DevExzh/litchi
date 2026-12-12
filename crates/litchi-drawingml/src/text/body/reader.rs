@@ -38,7 +38,6 @@
 //! # }
 //! ```
 
-use std::borrow::Cow;
 use std::ops::Range;
 use std::str::FromStr;
 
@@ -1320,7 +1319,11 @@ impl<'x> Builder<'x> {
             .map(|paragraph| paragraph.properties.clone())
             .unwrap_or_default();
         let read = for_each_attribute(element, |local, attribute| {
-            let decoded = match self.checked(decode(&attribute, decoder))? {
+            let decoded = match self.checked(crate::lexical::decode(
+                element.local_name().as_ref(),
+                &attribute,
+                decoder,
+            ))? {
                 Some(decoded) => decoded,
                 None => return Ok(()),
             };
@@ -1402,7 +1405,11 @@ impl<'x> Builder<'x> {
         decoder: Decoder,
     ) -> Result<()> {
         let read = for_each_attribute(element, |local, attribute| {
-            let decoded = match self.checked(decode(&attribute, decoder))? {
+            let decoded = match self.checked(crate::lexical::decode(
+                element.local_name().as_ref(),
+                &attribute,
+                decoder,
+            ))? {
                 Some(decoded) => decoded,
                 None => return Ok(()),
             };
@@ -1453,7 +1460,11 @@ impl<'x> Builder<'x> {
         let mut font = Font::default();
         let mut typeface = false;
         let read = for_each_attribute(element, |local, attribute| {
-            let decoded = match self.checked(decode(&attribute, decoder))? {
+            let decoded = match self.checked(crate::lexical::decode(
+                element.local_name().as_ref(),
+                &attribute,
+                decoder,
+            ))? {
                 Some(decoded) => decoded,
                 None => return Ok(()),
             };
@@ -1593,14 +1604,6 @@ fn for_each_attribute<'e>(
         visit(local, attribute)?;
     }
     Ok(())
-}
-
-fn decode<'v>(attribute: &Attribute<'v>, decoder: Decoder) -> Result<Cow<'v, str>> {
-    attribute
-        .decoded_and_normalized_value(XmlVersion::Explicit1_0, decoder)
-        .map_err(|_error| {
-            Error::Common(XmlError::Malformed("malformed text body attribute".into()))
-        })
 }
 
 fn unescaped_text_len(encoded: &str) -> Result<usize> {
