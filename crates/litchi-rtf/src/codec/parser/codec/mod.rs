@@ -807,6 +807,7 @@ enum ParsedBodyStoryEvent {
     RevisionStart(usize),
     RevisionEnd(usize),
     RevisionDeletion(usize),
+    DeletedBreak { owner: usize, offset: usize },
 }
 
 /// Parser state for tracking formatting context.

@@ -803,6 +803,26 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
+    fn record_deleted_break(&mut self) -> crate::Result<()> {
+        let state = self.current_state()?;
+        if state.revision_type == Some(crate::RevisionType::Deletion)
+            && let Some(owner) = state.revision_event_id
+        {
+            // Deleted text takes no space in the main story. Preserve the
+            // second coordinate before the next text token extends the run.
+            let offset = self
+                .revision_event_indices
+                .get(owner)
+                .copied()
+                .flatten()
+                .and_then(|index| self.revisions.get(index))
+                .map_or(0, |r| r.content.len());
+            self.body_story_events
+                .push(ParsedBodyStoryEvent::DeletedBreak { owner, offset });
+        }
+        Ok(())
+    }
+
     pub(super) fn record_body_page_break(&mut self) -> crate::Result<()> {
         let (destination, table_nesting_level, in_table) = {
             let state = self.current_state()?;
@@ -826,6 +846,7 @@ impl<'a> Parser<'a> {
                     self.current_cell_text.len(),
                 )));
         } else {
+            self.record_deleted_break()?;
             self.on_body_event(BodyEvent::PageBreak);
             self.body_story_events.push(ParsedBodyStoryEvent::Resolved(
                 crate::BodyStoryEvent::PageBreak(crate::PageBreak::new(self.body_text_len)),
@@ -857,6 +878,7 @@ impl<'a> Parser<'a> {
                     self.current_cell_text.len(),
                 )));
         } else {
+            self.record_deleted_break()?;
             self.on_body_event(BodyEvent::ColumnBreak);
             self.body_story_events.push(ParsedBodyStoryEvent::Resolved(
                 crate::BodyStoryEvent::ColumnBreak(crate::ColumnBreak::new(self.body_text_len)),

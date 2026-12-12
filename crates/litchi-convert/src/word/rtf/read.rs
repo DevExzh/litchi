@@ -710,6 +710,7 @@ pub(super) fn lower(
             budget,
         )?;
     }
+    let mut breaks = raw.deleted_breaks().iter().copied().peekable();
     for (index, change) in source.revisions().iter().enumerate() {
         let kind = match change.revision_type {
             r::RevisionType::Insertion => RevisionKind::Inserted,
@@ -732,19 +733,50 @@ pub(super) fn lower(
                 .map(|(at, f)| (at, Some(f)))
                 .chain(std::iter::once((change.content.len(), None)))
             {
-                if let Some(text) = change.content.get(start..end).filter(|s| !s.is_empty()) {
+                // A deletion occupies one main-story position. Merge its
+                // character runs and manual breaks in deletion coordinates.
+                loop {
+                    let boundary =
+                        breaks.next_if(|&(_, owner, offset)| owner == index && offset <= end);
+                    let stop = boundary.map_or(end, |(_, _, offset)| offset);
+                    if let Some(text) = change.content.get(start..stop).filter(|s| !s.is_empty()) {
+                        props.revision = Some(revision.clone());
+                        push_event(
+                            &mut events,
+                            (
+                                (change.position, order(Anchor::Deletion, index)),
+                                Event::Inline(Inline::Text {
+                                    text: text.to_owned(),
+                                    props: props.clone(),
+                                }),
+                            ),
+                            budget,
+                        )?;
+                    }
+                    let Some((ordinal, _, _)) = boundary else {
+                        break;
+                    };
+                    let kind = match raw.body_story_events().get(ordinal) {
+                        Some(E::PageBreak(_)) => BreakKind::Page,
+                        Some(E::ColumnBreak(_)) => BreakKind::Column,
+                        _ => {
+                            unsupported(rec, Category::TrackedChanges)?;
+                            continue;
+                        },
+                    };
                     props.revision = Some(revision.clone());
                     push_event(
                         &mut events,
                         (
                             (change.position, order(Anchor::Deletion, index)),
-                            Event::Inline(Inline::Text {
-                                text: text.to_owned(),
-                                props: std::mem::take(&mut props),
+                            Event::Inline(Inline::Break {
+                                kind,
+                                props: props.clone(),
                             }),
                         ),
                         budget,
                     )?;
+                    start = stop;
                 }
                 if let Some(f) = next {
                     audit_run(f, rec)?;
@@ -771,7 +803,11 @@ pub(super) fn lower(
             )?;
         }
     }
+    let mut deleted = raw.deleted_breaks().iter().peekable();
     for (ordinal, e) in raw.body_story_events().iter().enumerate() {
+        if deleted.next_if(|b| b.0 == ordinal).is_some() {
+            continue;
+        }
         let rank = (ordinal, usize::MAX);
         match e {
             E::PageBreak(b) => push_event(

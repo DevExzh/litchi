@@ -457,6 +457,14 @@ impl Parser<'_> {
                     };
                     crate::BodyStoryEvent::RevisionEnd(index)
                 },
+                ParsedBodyStoryEvent::DeletedBreak { owner, offset } => {
+                    if let Some(index) = self.revision_event_indices.get(owner).copied().flatten() {
+                        let breaks = &mut self.text_provenance.deleted_breaks;
+                        crate::error::try_reserve_one(breaks, "deleted break positions")?;
+                        breaks.push((output.len(), index, offset));
+                    }
+                    continue;
+                },
                 ParsedBodyStoryEvent::RevisionDeletion(id) => {
                     let Some(index) = self.revision_event_indices.get(id).copied().flatten() else {
                         continue;

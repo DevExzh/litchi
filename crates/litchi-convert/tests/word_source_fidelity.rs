@@ -1039,3 +1039,30 @@ fn endnote_contents_do_not_imply_identical_pagination() {
     loss(input, F::Docx, Category::FootnotesEndnotes);
     assert!(xml(input, "/word/endnotes.xml").contains("Citation"));
 }
+
+#[test]
+fn deleted_manual_breaks_are_owned_at_the_deleted_text_offset() {
+    for kind in ["page", "column"] {
+        let rtf = format!(
+            r"{{\rtf1\ansi {{\*\revtbl {{Lee;}}}}Apple{{\deleted\revauthdel0 B\{kind} C}}Berry}}"
+        );
+        for accept in [true, false] {
+            let result = decide(rtf.as_bytes(), accept);
+            let parsed = roxmltree::Document::parse(&result).unwrap();
+            let items: Vec<_> = parsed
+                .descendants()
+                .filter_map(|n| match n.tag_name().name() {
+                    "t" => n.text(),
+                    "br" => Some("break"),
+                    _ => None,
+                })
+                .collect();
+            let expected: &[&str] = if accept {
+                &["Apple", "Berry"]
+            } else {
+                &["Apple", "B", "break", "C", "Berry"]
+            };
+            assert_eq!(items, expected, "{result}");
+        }
+    }
+}

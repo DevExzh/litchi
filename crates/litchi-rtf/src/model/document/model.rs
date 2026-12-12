@@ -1162,6 +1162,16 @@ impl<'a> Tree<'a> {
             .collect()
     }
 
+    /// Deleted manual page and column breaks in source order.
+    ///
+    /// Each tuple gives the main-story event index, revision index and
+    /// UTF-8 offset in the deleted text. The corresponding body event
+    /// supplies the break kind, including at an otherwise empty offset.
+    #[must_use]
+    pub fn deleted_breaks(&self) -> &[(usize, usize, usize)] {
+        &self.text_provenance.deleted_breaks
+    }
+
     /// Inherited character formatting at the opening of a parsed field.
     /// The index refers to the field collection, including nested results.
     #[must_use]
