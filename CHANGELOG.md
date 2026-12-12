@@ -574,6 +574,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- PPTX patches accept the earlier text-box whitespace attribute. Shape transfers preserve inherited namespaces and keep alternate extension lists last.
+- Cross-presentation slide copy refuses plans whose inverse cannot restore the original ZIP bytes.
 - PPTX shape additions reserve the shape-tree ID, keep extension lists last and emit schema-valid text. Command and batch text edits now agree with direct edits on slides containing alternate content.
 - Removing a PPTX slide inserted by an earlier commit produces a reversible patch that survives serialization.
 - Source-backed DOCX appends check XML publication limits at each item. A malformed later command preserves the first pending edit error.
