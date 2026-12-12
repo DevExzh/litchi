@@ -756,6 +756,7 @@ fn names(
                 index: book.names.len(),
             };
             let name = n.copied((TABLENS, "name")).unwrap_or("");
+            let mut computed_reference = false;
             let expr = (|| {
                 let base = n
                     .copied((TABLENS, "base-cell-address"))
@@ -775,9 +776,19 @@ fn names(
                         return Err(Reason::ReferenceNotTranslatable);
                     };
                     rebase_name(&mut expr, origin)?;
+                    if origin.row != 0 || origin.column != 0 {
+                        expr.walk(&mut |node| {
+                            computed_reference |= matches!(node, Expr::Call(litchi_sheet::formula::Function::Named(name), _) if name=="OFFSET");
+                        });
+                    }
                 }
                 Ok(expr)
             })();
+            if computed_reference {
+                // OFFSET preserves the current value but changes the named
+                // dependency from a relative reference to a computed one.
+                rec.degraded(Category::DefinedNames, loc, Reason::Approximated)?;
+            }
             match expr {
                 Ok(expr) if formula::valid_name(name) => book.names.push(DefinedName {
                     name: name.to_owned(),
@@ -1259,8 +1270,21 @@ impl Grid<'_, '_, '_> {
             self.rec
                 .degraded(Category::Formulas, loc, Reason::Approximated)?;
         }
-        if let Some(Expr::Error(error)) = formula {
-            value = Value::Error(error);
+        if let Some(expr) = &formula {
+            let mut error_result = false;
+            expr.walk(&mut |node| {
+                error_result |= matches!(node,Expr::Error(_)) ||
+                    matches!(node,Expr::Reference(reference) if reference.target == Target::Error);
+            });
+            if error_result {
+                // The formats have different error vocabularies. Even a
+                // cached error constant may re-evaluate to a different error.
+                self.rec
+                    .degraded(Category::Formulas, loc, Reason::Approximated)?;
+            }
+            if let Expr::Error(error) = expr {
+                value = Value::Error(*error);
+            }
         }
         if matches!(value, Value::Text(_))
             && let Some(number) = formula.as_ref().and_then(formula::constant_number)

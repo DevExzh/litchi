@@ -590,7 +590,7 @@ fn backward_relative_named_areas_keep_their_extent_in_one_offset() {
         litchi_sheet::formula::text::print(book.names[0].formula.as_ref().unwrap()),
         "SUM(OFFSET(A1,-1,-1,2,1))"
     );
-    assert_eq!(report.findings_in(Category::DefinedNames).count(), 1);
+    assert_eq!(report.findings_in(Category::DefinedNames).count(), 2);
 }
 
 #[test]
@@ -1780,6 +1780,27 @@ fn numeric_datevalue_and_omitted_if_branches_keep_their_result_kind() {
                         row: 0,
                         column: 1
                     })
+        );
+    }
+}
+
+#[test]
+fn computed_relative_name_dependencies_are_reported() {
+    let (_, report) = workbook(
+        r#"<table:table table:name="S"/><table:named-expressions><table:named-expression table:name="prior" table:base-cell-address="$S.$B$2" table:expression="of:=[.A1]"/></table:named-expressions>"#,
+    );
+    assert!(report.findings_in(Category::DefinedNames).next().is_some());
+}
+
+#[test]
+fn deleted_references_and_translated_error_constants_require_findings() {
+    for source in ["[#REF!]", "CEILING(-2.5;2;0)", "FLOOR(2.5;-2;1)"] {
+        let (_, report) = workbook(&format!(
+            r#"<table:table table:name="S"><table:table-row><table:table-cell table:formula="of:={source}" office:value-type="float" office:value="3"/></table:table-row></table:table>"#
+        ));
+        assert!(
+            report.findings_in(Category::Formulas).next().is_some(),
+            "{source}"
         );
     }
 }
