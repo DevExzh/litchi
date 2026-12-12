@@ -542,6 +542,50 @@ mod value_axis {
     }
 
     #[test]
+    fn inverse_restores_exact_source_when_edit_crosses_message_length_width() -> TestResult<()> {
+        // Pad the axis message with an unknown outer field so that it fits a
+        // one-byte length prefix before the edit and needs two bytes after it.
+        let base = synthetic_metadata_package(false)?;
+        let mut payload = message_payload(&base, VALUE_NON_STYLES[0], AXIS_NON_STYLE_MESSAGE_TYPE)?;
+        // Field 4778 has a three-byte key; the padding needs a one-byte length.
+        let padding = 120usize
+            .checked_sub(payload.len() + 4)
+            .ok_or_else(|| io::Error::other("synthetic axis payload is too large"))?;
+        append_length_delimited_field(
+            &mut payload,
+            4_778,
+            &vec![b'u'; padding],
+            litchi_iwa_common::WireLimits::DEFAULT,
+        )?;
+        assert_eq!(payload.len(), 120);
+        let source = with_axis_payload(&base, VALUE_NON_STYLES[0], payload)?;
+        let package = Package::from_bytes(&source)?;
+        let source = exact_bytes(&package)?;
+        let target = settings(Some(1.0), Some(100.0), Some(5), Some(1), Scale::Logarithmic);
+        let commit = commit_settings(&package, target)?;
+        let target_bytes = exact_bytes(commit.package())?;
+        let edited = message_payload(
+            &target_bytes,
+            VALUE_NON_STYLES[0],
+            AXIS_NON_STYLE_MESSAGE_TYPE,
+        )?;
+        assert!(
+            edited.len() > 127,
+            "edited message is {} bytes",
+            edited.len()
+        );
+        let reopened = Package::from_bytes(&target_bytes)?;
+        assert_eq!(value_axis(&reopened)?, target);
+        let restored = reopened.apply_slide_chart_value_axis_settings(&commit.patch().inverse())?;
+        assert_eq!(
+            value_axis(restored.package())?,
+            ValueAxisSettings::automatic()
+        );
+        assert_eq!(exact_bytes(restored.package())?, source);
+        Ok(())
+    }
+
+    #[test]
     fn patch_conflicts_are_rejected_without_mutating_source() -> TestResult<()> {
         let source = synthetic_metadata_package(false)?;
         let package = Package::from_bytes(&source)?;

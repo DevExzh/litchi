@@ -13,7 +13,7 @@ use std::{
 
 use litchi_iwa_archive::{Limits, package::Catalog};
 use litchi_iwa_common::wire::append_length_delimited_field;
-use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, FieldType, RawMessage, SnappyStream};
+use litchi_iwa_core::{Archive, FieldInfo, FieldType, SnappyStream};
 use litchi_iwa_protos::{
     keynote_media_lifecycle_codec as lifecycle_codec, kn, tsa, tsd, tsp, tswp,
 };
@@ -88,11 +88,6 @@ fn package() -> TestResult<Package> {
     Ok(Package::from_bytes(&lifecycle_source()?)?)
 }
 
-/// Add the type-11015 DataMetadataMap witness required when a lifecycle edit
-/// removes the final physical owner of a DataInfo record.  The existing media
-/// replacement fixture intentionally omits that optional graph because it
-/// never removes records; lifecycle tests keep the two admission profiles
-/// separate instead of weakening the shared fixture.
 fn with_repeated_content_owner(source: &[u8], repeats: usize) -> TestResult<Vec<u8>> {
     let repeats = u32::try_from(repeats)?;
     let mut archive = Archive::parse(

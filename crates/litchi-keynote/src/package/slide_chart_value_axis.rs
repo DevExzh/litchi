@@ -1582,18 +1582,30 @@ impl Package {
         )?;
         let candidate_settings =
             read_value_axis_settings(&candidate, &candidate_selection, &mut budget)?;
-        let expected_selected_message =
-            patch.after_message.as_deref().ok_or(Error::InvalidSource)?;
         if !selection_matches_patch(&candidate_selection, patch)
             || !value_axis::equal_exact(candidate_settings, patch.after)
         {
             return Err(Error::Verification);
         }
+        // Verify the original encoding against the edited encoding in both
+        // directions. Undo restores the original width of each length field.
+        let (original, edited, original_selection, edited_message) =
+            if patch.target_requires_invalidated_previews {
+                (self, &candidate, &selection, &patch.after_message)
+            } else {
+                (
+                    &candidate,
+                    self,
+                    &candidate_selection,
+                    &patch.before_message,
+                )
+            };
+        let expected_selected_message = edited_message.as_deref().ok_or(Error::InvalidSource)?;
         super::chart_axis_support::verify_package_locality_with_expected_message(
-            self,
-            &candidate,
-            &selection,
-            patch.target_requires_invalidated_previews,
+            original,
+            edited,
+            original_selection,
+            true,
             Some(expected_selected_message),
             &mut budget,
         )
