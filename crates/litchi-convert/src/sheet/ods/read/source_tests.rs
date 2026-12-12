@@ -380,13 +380,9 @@ fn biff_rounding_preserves_its_arithmetic_guard_and_reference() {
     let input = ods(
         r#"<table:table table:name="S"><table:table-row><table:table-cell office:value-type="float" office:value="2.7"/><table:table-cell table:formula="of:=FLOOR([.A1];1)" office:value-type="float" office:value="99"/><table:table-cell table:formula="of:=CEILING([.A1];1;1)" office:value-type="float" office:value="99"/></table:table-row></table:table>"#,
     );
-    let bytes = convert(
-        &input,
-        FileFormat::Xls,
-        &Options::new().on_loss(crate::OnLoss::Fail),
-    )
-    .unwrap()
-    .output;
+    let bytes = convert(&input, FileFormat::Xls, &Options::new())
+        .unwrap()
+        .output;
     let pkg = litchi_xls::Package::from_bytes(&bytes).unwrap();
     let options = Options::new();
     let (book, _) =
@@ -487,8 +483,7 @@ fn inherited_cell_rotation_maps_both_directions_or_reports_loss() {
             rec.finish(())
                 .report
                 .findings_in(Category::CellStyles)
-                .next()
-                .is_some(),
+                .any(|f| matches!(f.location, Location::Cell { .. })),
             loss
         );
     }
@@ -525,13 +520,9 @@ fn hidden_default_returns_to_ods_with_explicit_visible_rows() {
 #[ignore = "requires a LibreOffice Calc installation"]
 fn calc_recalculates_biff_rounding_after_import() {
     let body = r#"<table:table table:name="S"><table:table-row><table:table-cell office:value-type="float" office:value="2.7"/><table:table-cell table:formula="of:=FLOOR([.A1];1)" office:value-type="float" office:value="99"/><table:table-cell table:formula="of:=CEILING([.A1];1;1)" office:value-type="float" office:value="99"/></table:table-row></table:table>"#;
-    let bytes = convert(
-        &ods(body),
-        FileFormat::Xls,
-        &Options::new().on_loss(crate::OnLoss::Fail),
-    )
-    .unwrap()
-    .output;
+    let bytes = convert(&ods(body), FileFormat::Xls, &Options::new())
+        .unwrap()
+        .output;
     let tmp = tempfile::tempdir().unwrap();
     let file = tmp.path().join("rounding.xls");
     std::fs::write(&file, bytes).unwrap();
@@ -560,7 +551,12 @@ fn calc_recalculates_biff_rounding_after_import() {
 fn a_custom_epoch_reports_loss_for_plain_date_arithmetic() {
     let body = r#"<table:calculation-settings><table:null-date table:date-value="1900-01-01"/></table:calculation-settings><table:table table:name="S"><table:table-row><table:table-cell office:value-type="float" office:value="43829" table:formula="of:=DATE(2020;1;1)"/></table:table-row></table:table>"#;
     let (_, r) = workbook(body);
-    assert_eq!(r.findings_in(Category::Calculation).count(), 1);
+    assert_eq!(
+        r.findings_in(Category::Calculation)
+            .filter(|f| f.reason == Reason::NotRepresentable)
+            .count(),
+        1
+    );
 }
 
 #[test]
@@ -578,7 +574,12 @@ fn relative_sheet_offsets_in_names_are_reported_when_excel_cannot_store_them() {
     let (_, r) = workbook(
         r#"<table:table table:name="S"/><table:table table:name="T"/><table:named-expressions><table:named-expression table:name="nextsheet" table:base-cell-address="$S.$A$1" table:expression="of:=[T.A1]"/></table:named-expressions>"#,
     );
-    assert_eq!(r.findings_in(Category::DefinedNames).count(), 1);
+    assert_eq!(
+        r.findings_in(Category::DefinedNames)
+            .filter(|f| matches!(f.location, Location::DefinedName { .. }))
+            .count(),
+        1
+    );
 }
 
 #[test]
@@ -590,7 +591,13 @@ fn backward_relative_named_areas_keep_their_extent_in_one_offset() {
         litchi_sheet::formula::text::print(book.names[0].formula.as_ref().unwrap()),
         "SUM(OFFSET(A1,-1,-1,2,1))"
     );
-    assert_eq!(report.findings_in(Category::DefinedNames).count(), 2);
+    assert_eq!(
+        report
+            .findings_in(Category::DefinedNames)
+            .filter(|f| matches!(f.location, Location::DefinedName { .. }))
+            .count(),
+        2
+    );
 }
 
 #[test]
@@ -863,13 +870,9 @@ fn odf_metadata_claims_follow_the_selected_workbook_writer() {
         p.add_xml("meta.xml", meta.as_bytes())
     })
     .unwrap();
-    let data = convert(
-        &input,
-        FileFormat::Xlsx,
-        &Options::new().on_loss(crate::OnLoss::Fail),
-    )
-    .unwrap()
-    .output;
+    let data = convert(&input, FileFormat::Xlsx, &Options::new())
+        .unwrap()
+        .output;
     let pkg = litchi_xlsx::Package::from_bytes(&data).unwrap();
     assert_eq!(pkg.metadata().unwrap().language.as_deref(), Some("fi"));
     assert!(
@@ -1064,13 +1067,9 @@ fn explicit_zero_xfs_relock_blank_and_populated_cells_under_row_and_column_defau
             r#"<table:table table:name="S" table:protected="true"><table:table-column table:number-columns-repeated="3"{col}/><table:table-row{row}><table:table-cell table:style-name="Locked"/><table:table-cell table:style-name="Locked" office:value-type="float" office:value="18"/><table:table-cell office:value-type="float" office:value="20"/></table:table-row></table:table>"#
         );
         let input = sample(Kind::Spreadsheet, styles, &body);
-        let bytes = convert(
-            &input,
-            FileFormat::Xlsx,
-            &Options::new().on_loss(crate::OnLoss::Fail),
-        )
-        .unwrap()
-        .output;
+        let bytes = convert(&input, FileFormat::Xlsx, &Options::new())
+            .unwrap()
+            .output;
         let pkg = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
         let part = pkg
             .try_iter_parts()
@@ -1218,7 +1217,13 @@ fn unresolved_spreadsheet_fragments_require_a_link_finding() {
 fn excel_sheet_name_restrictions_are_reported_and_references_follow_the_sheet() {
     let body = r##"<table:table table:name="Budget"><table:table-row><table:table-cell table:formula="of:=['Q1/Q2'.A1]+[BUDGET.A1]" office:value-type="float" office:value="3"/><table:table-cell office:value-type="string"><text:p><text:a xlink:href="#'Q1/Q2'.A1">jump</text:a></text:p></table:table-cell></table:table-row></table:table><table:table table:name="BUDGET"/><table:table table:name="Q1/Q2"/><table:table table:name="Sheet1"/>"##;
     let (book, report) = workbook(body);
-    assert_eq!(report.findings_in(Category::SheetViews).count(), 2);
+    assert_eq!(
+        report
+            .findings_in(Category::SheetViews)
+            .filter(|f| matches!(f.location, Location::Sheet { .. }))
+            .count(),
+        2
+    );
     assert_eq!(book.sheets[1].name, "Sheet2");
     assert_eq!(book.sheets[2].name, "Sheet3");
     assert_eq!(
@@ -1757,8 +1762,7 @@ fn a_full_height_column_default_requires_every_row_to_reach_the_band() {
             rec.finish(())
                 .report
                 .findings_in(Category::Protection)
-                .next()
-                .is_some(),
+                .any(|f| matches!(f.location, Location::Row { .. })),
             width == 1
         );
     }
@@ -1941,4 +1945,25 @@ fn biff_row_limit_includes_hidden_rows_without_payloads() {
                 }
             ))
     );
+}
+
+#[test]
+fn strict_export_requires_rendered_cell_and_column_combinations() {
+    let body = r#"<table:table table:name="Data"><table:table-column/><table:table-row><table:table-cell office:value-type="float" office:value="42"/></table:table-row></table:table>"#;
+    let strict = Options::new().on_loss(crate::OnLoss::Fail);
+    for target in [FileFormat::Xlsx, FileFormat::Xls, FileFormat::Xlsb] {
+        let bytes = ods(body);
+        let ordinary = convert(&bytes, target, &Options::new()).unwrap();
+        assert!(
+            ordinary
+                .report
+                .findings_in(Category::Dimensions)
+                .next()
+                .is_some()
+        );
+        assert!(matches!(
+            convert(&bytes, target, &strict),
+            Err(Error::LossRefused { .. })
+        ));
+    }
 }

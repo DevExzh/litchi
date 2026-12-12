@@ -487,10 +487,16 @@ pub(in crate::sheet) fn read_for_target(
     if let Some(d) = &common {
         d.finish("styles.xml", FORMAT, Some(&formats.styles), rec)?;
     }
-    crate::shared::odf::read::auxiliary(&pkg, FORMAT, target, rec, |d, r| {
+    let mut rendering = crate::shared::odf::verified::Rendering::new(FORMAT, target);
+    rendering.part("content.xml", &doc);
+    if let Some(d) = &common {
+        rendering.part("styles.xml", d);
+    }
+    crate::shared::odf::read::auxiliary(&pkg, FORMAT, target, rec, &mut rendering, |d, r| {
         views::read(d, &mut book, target, r)
     })?;
     links::resolve(&mut book, cell_destinations, rec)?;
+    rendering.finish(rec)?;
     Ok(book)
 }
 

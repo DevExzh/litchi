@@ -13,4 +13,6 @@ pub(crate) mod package;
 #[cfg(any(feature = "ods", feature = "odp"))]
 pub(crate) mod read;
 pub(crate) mod units;
+#[cfg(any(feature = "ods", feature = "odp"))]
+pub(crate) mod verified;
 pub(crate) mod xml;

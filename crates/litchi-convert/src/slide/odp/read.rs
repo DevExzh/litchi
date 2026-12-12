@@ -339,7 +339,21 @@ pub(in crate::slide) fn read(
     if let Some(d) = &common {
         d.finish("styles.xml", FORMAT, Some(&styles), reader.rec)?;
     }
-    crate::shared::odf::read::auxiliary(&pkg, FORMAT, target, reader.rec, |_, _| Ok(()))?;
+    let mut rendering = crate::shared::odf::verified::Rendering::new(FORMAT, target);
+    rendering.part("content.xml", &content);
+    if let Some(d) = &common {
+        rendering.part("styles.xml", d);
+    }
+    crate::shared::odf::read::auxiliary(
+        &pkg,
+        FORMAT,
+        target,
+        reader.rec,
+        &mut rendering,
+        |_, _| Ok(()),
+    )?;
+    rendering.images(&reader.images);
+    rendering.finish(reader.rec)?;
     deck.images = reader.images;
     super::super::pptx::count(&deck, reader.rec);
     let mut source = SourceDeck::from(deck);

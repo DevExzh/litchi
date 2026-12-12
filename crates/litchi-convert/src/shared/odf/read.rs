@@ -475,6 +475,7 @@ pub(crate) fn auxiliary(
     format: FileFormat,
     target: FileFormat,
     rec: &mut crate::report::Recorder<'_>,
+    rendering: &mut super::verified::Rendering,
     mut settings: impl FnMut(&Document<'_>, &mut crate::report::Recorder<'_>) -> Result<()>,
 ) -> Result<()> {
     use litchi_odf_common::namespace::{DCNS, METANS, OFFICENS};
@@ -528,6 +529,7 @@ pub(crate) fn auxiliary(
             }
         }
         doc.finish(part, format, None, rec)?;
+        rendering.part(part, &doc);
     }
     Ok(())
 }

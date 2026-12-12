@@ -942,12 +942,7 @@ fn forward_page_links_use_internal_slide_relationships_and_keep_page_names() {
         s.text.as_ref().unwrap().paragraphs[0].runs[0].props.link,
         Some(Link::Slide(1))
     );
-    let converted = convert(
-        &input,
-        FileFormat::Pptx,
-        &Options::new().on_loss(crate::OnLoss::Fail),
-    )
-    .unwrap();
+    let converted = convert(&input, FileFormat::Pptx, &Options::new()).unwrap();
     let result = litchi_opc::OpcPackage::from_bytes(&converted.output, Default::default()).unwrap();
     let mut names = Vec::new();
     for part in result
@@ -1019,12 +1014,7 @@ fn slide_names_keep_xml_characters_and_significant_whitespace() {
         "",
         r#"<draw:page draw:name="A &amp; B &lt;&quot;Q&quot;&gt;&#9;C&#10;D"/>"#,
     );
-    let converted = convert(
-        &input,
-        FileFormat::Pptx,
-        &Options::new().on_loss(crate::OnLoss::Fail),
-    )
-    .unwrap();
+    let converted = convert(&input, FileFormat::Pptx, &Options::new()).unwrap();
     let package =
         litchi_opc::OpcPackage::from_bytes(&converted.output, Default::default()).unwrap();
     let slide = package
@@ -1116,5 +1106,26 @@ fn a_rectangular_table_merge_requires_a_layout_finding() {
         report
             .findings_in(crate::Category::Tables)
             .any(|f| f.reason == crate::Reason::NotRepresentable)
+    );
+}
+
+#[test]
+fn mapped_text_frames_still_require_a_verified_rendering() {
+    let input = odp(
+        "",
+        r#"<draw:frame svg:x="1cm" svg:y="2cm" svg:width="10cm" svg:height="2cm"><draw:text-box><text:p>Unverified dimensions</text:p></draw:text-box></draw:frame>"#,
+    );
+    let strict = Options::new().on_loss(crate::OnLoss::Fail);
+    assert!(matches!(
+        convert(&input, FileFormat::Pptx, &strict),
+        Err(crate::Error::LossRefused { .. })
+    ));
+    assert!(
+        convert(&input, FileFormat::Pptx, &Options::new())
+            .unwrap()
+            .report
+            .findings_in(crate::Category::Shapes)
+            .next()
+            .is_some()
     );
 }
