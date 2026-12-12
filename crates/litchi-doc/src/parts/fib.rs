@@ -537,6 +537,43 @@ mod tests {
         assert_eq!(FileInformationBlock::subdocument_range(&counts, 4), None);
     }
 
+    fn fib_with_counts(nfib: u16, flags: u16, counts: [u32; 3]) -> Vec<u8> {
+        let mut data = vec![0u8; 512];
+        data[0..2].copy_from_slice(&0xA5ECu16.to_le_bytes());
+        data[2..4].copy_from_slice(&nfib.to_le_bytes());
+        data[10..12].copy_from_slice(&flags.to_le_bytes());
+        for (index, count) in counts.into_iter().enumerate() {
+            let offset = 64 + 0xC + index * 4;
+            data[offset..offset + 4].copy_from_slice(&count.to_le_bytes());
+        }
+        data
+    }
+
+    #[test]
+    fn parser_rejects_unrepresentable_subdocument_counts() {
+        let overflowing = fib_with_counts(WORD_97_NFIB, 0, [u32::MAX - 2, 2, 1]);
+        assert!(matches!(
+            FileInformationBlock::parse(&overflowing),
+            Err(PackageError::Corrupted(_))
+        ));
+
+        let boundary = fib_with_counts(WORD_97_NFIB, 0, [u32::MAX - 2, 2, 0]);
+        let fib = FileInformationBlock::parse(&boundary).unwrap();
+        assert_eq!(fib.get_document_parts_end(), Some(u32::MAX));
+        assert_eq!(fib.get_footnote_range(), Some((u32::MAX - 2, u32::MAX)));
+
+        // An encrypted FIB keeps only its clear base readable, and earlier
+        // Word versions lay the counts out differently.
+        let encrypted = fib_with_counts(WORD_97_NFIB, 0x0100, [u32::MAX - 2, 2, 1]);
+        assert!(
+            FileInformationBlock::parse(&encrypted)
+                .unwrap()
+                .is_encrypted()
+        );
+        let legacy = fib_with_counts(WORD_97_NFIB - 1, 0, [u32::MAX - 2, 2, 1]);
+        assert!(FileInformationBlock::parse(&legacy).is_ok());
+    }
+
     #[test]
     fn test_fib_valid() {
         let mut data = vec![0u8; 512];
