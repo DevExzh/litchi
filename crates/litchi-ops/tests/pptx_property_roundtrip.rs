@@ -135,3 +135,10 @@ fn modified_cell_colors_do_not_report_a_flat_fill() {
         assert_eq!(value(&open_bytes(bytes).unwrap(), CELL, "fill"), None);
     }
 }
+#[test]
+fn reapplying_system_theme_colors_keeps_their_bindings() {
+    let bytes = fixture(SHAPES);
+    for key in ["theme.color.dk1", "theme.color.lt1"] {
+        assert_reapply(&bytes, "/", key);
+    }
+}

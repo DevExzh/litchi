@@ -101,17 +101,22 @@ fn typed_rgb(value: &Rgb) -> crate::value::Color {
     crate::value::Color::rgb(value.red(), value.green(), value.blue())
 }
 
+fn reported_rgb(color: &Color) -> Option<&Rgb> {
+    match color {
+        Color::Rgb(rgb) => Some(rgb),
+        Color::System { last, .. } | Color::UnknownSystem { last, .. } => last.as_ref(),
+    }
+}
+
 /// The value of the theme property at `index` (OfficeCLI's readback: a
 /// system color reads as its last computed RGB; empty typefaces are not
 /// reported).
 pub(super) fn value(theme: &Theme, index: usize) -> Option<Value<'_>> {
     let key = ThemeKey::at(index)?;
     if let Some(slot) = slot(key) {
-        return match theme.colors.color(slot)? {
-            Color::Rgb(rgb) => Some(Value::Color(typed_rgb(rgb))),
-            Color::System { last, .. } => last.as_ref().map(typed_rgb).map(Value::Color),
-            Color::UnknownSystem { last, .. } => last.as_ref().map(typed_rgb).map(Value::Color),
-        };
+        return reported_rgb(theme.colors.color(slot)?)
+            .map(typed_rgb)
+            .map(Value::Color);
     }
     if let Some((major, script)) = typeface(key) {
         let face = if major {
@@ -272,7 +277,10 @@ impl Pptx {
                         unreachable!("theme color coercion")
                     };
                     let hex = rgb_hex(&color)?;
-                    colors.push((slot, Color::rgb(&hex).map_err(leaf_error)?));
+                    let next = Color::rgb(&hex).map_err(leaf_error)?;
+                    if theme.colors.color(slot).and_then(reported_rgb) != reported_rgb(&next) {
+                        colors.push((slot, next));
+                    }
                 } else if let Some((major, script)) = typeface(key) {
                     let text = match value {
                         Some(Scalar::Text(text)) => text,
