@@ -1139,6 +1139,17 @@ impl Pptx {
         let mut targets: Vec<(bool, usize, TextTarget)> = Vec::new();
         let mut seen = HashSet::new();
         let mut append = |node: crate::format::pptx::Node<'_>| -> Result<()> {
+            // Display can omit individual malformed scalars. A changed
+            // paragraph or run still needs the strict body used to index
+            // these targets in a coalesced edit.
+            if let Item::Paragraph(text) | Item::Run(text) | Item::LineBreak(text) = node.item()
+                && let Some((row, column)) = text.cell.get()
+            {
+                let table = text.shape.handle.table()?;
+                if let Some(cell) = table.cell(row as usize, column as usize)? {
+                    cell.text_body()?;
+                }
+            }
             let (container, target) = match (kind, node.item()) {
                 (TextKind::Paragraph, Item::Paragraph(text)) => (
                     text.shape.container,

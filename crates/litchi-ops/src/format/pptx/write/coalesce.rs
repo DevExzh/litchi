@@ -67,6 +67,9 @@ pub(crate) struct Plan {
 enum ChangeReport {
     /// The change, judged against the target read while planning.
     Known(bool),
+    /// A reported value. Keep its scope until the overlap check, then
+    /// count the assignment without submitting a native rewrite.
+    Reapplied(Scope),
     /// The leaf reports the change when the run publishes the plan.
     AtCommit,
 }
@@ -76,13 +79,13 @@ impl ChangeReport {
     const fn at_staging(self) -> bool {
         match self {
             Self::Known(changed) => changed,
-            Self::AtCommit => false,
+            Self::AtCommit | Self::Reapplied(_) => false,
         }
     }
 
     const fn is_at_commit(self) -> bool {
         match self {
-            Self::Known(_) => false,
+            Self::Known(_) | Self::Reapplied(_) => false,
             Self::AtCommit => true,
         }
     }
@@ -195,6 +198,9 @@ impl Plan {
     }
 
     fn scope(&self) -> Scope {
+        if let ChangeReport::Reapplied(scope) = self.change {
+            return scope;
+        }
         self.format
             .as_ref()
             .map_or(Scope::Shape, |format| format.scope)
@@ -444,7 +450,9 @@ impl Run {
         let charge = plan.charge();
         let key = plan.key();
         let scope = plan.scope();
-        self.seen.entry(key).or_default().insert(scope)?;
+        if !matches!(plan.change, ChangeReport::Reapplied(_)) {
+            self.seen.entry(key).or_default().insert(scope)?;
+        }
         self.staged_bytes = self.staged_bytes.saturating_add(charge);
         self.target_count = self.target_count.saturating_add(1);
         self.items.push(Item { plan, index });
@@ -465,13 +473,14 @@ impl Run {
             base,
             source,
             mut edit,
-            items,
+            mut items,
             allow_repeated,
             max_snapshot_bytes,
             ..
         } = self;
-        let logical_noop = allow_repeated && logical_noop(&items);
         let authored_operations = items.len();
+        items.retain(|item| !matches!(item.plan.change, ChangeReport::Reapplied(_)));
+        let logical_noop = allow_repeated && logical_noop(&items);
         base.check_source_for_write()?;
         let result = (|| {
             let mut changes = Vec::new();
@@ -575,6 +584,66 @@ fn logical_noop(items: &[Item]) -> bool {
             .all(|(key, value)| originals.get(&key) == Some(&value))
 }
 
+/// A no-op still has to overlap an earlier edit to the same target.
+/// Once that edit publishes, admission compares against its new value.
+fn unchanged_plan(
+    node: &super::super::Node<'_>,
+    props: &Props<'_>,
+    limits: &SemanticLimits,
+) -> Result<Option<Plan>> {
+    use super::super::node::Item;
+    let (owner, scope) = match node.item() {
+        Item::Tree(tree) => (tree, Scope::Shape),
+        Item::Cell(cell) => (
+            &cell.table,
+            Scope::Cell(cell.row as usize, cell.column as usize),
+        ),
+        Item::Paragraph(text) | Item::Run(text) => {
+            let p = text.paragraph as usize;
+            let r = text.run as usize;
+            let scope = match (text.cell.get(), matches!(node.item(), Item::Run(_))) {
+                (None, false) => Scope::Paragraph(p),
+                (None, true) => Scope::Run(p, r),
+                (Some((row, col)), false) => Scope::CellParagraph(row as usize, col as usize, p),
+                (Some((row, col)), true) => Scope::CellRun(row as usize, col as usize, p, r),
+            };
+            (&text.shape, scope)
+        },
+        _ => return Ok(None),
+    };
+    let Some(slide) = owner.container.slide() else {
+        return Ok(None);
+    };
+    let mut seen = HashSet::new();
+    let mut staged_bytes = 0usize;
+    for (key, value) in props.iter() {
+        if !seen.insert(key.as_str().to_ascii_lowercase()) {
+            return Ok(None);
+        }
+        staged_bytes = staged_bytes.saturating_add(super::reapply::charge(value));
+    }
+    bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
+    bound(
+        LimitKind::StagedBytes,
+        staged_bytes,
+        limits.max_staged_bytes(),
+    )?;
+    Ok(Some(Plan {
+        target: Target {
+            slot: true,
+            slide: slide as usize,
+            position: owner.handle.position().get(),
+            bounds: None,
+        },
+        text: None,
+        format: None,
+        change: ChangeReport::Reapplied(scope),
+        staged_bytes,
+        original_text: None,
+        notes: false,
+    }))
+}
+
 /// The path and payload admission shared by the one-shot and run planners.
 fn shape_plan(
     file: &Pptx,
@@ -591,7 +660,7 @@ fn shape_plan(
         // Reuse the same direct-shape cache that native admission uses.
         // A possible no-op must be resolved against the published owner
         // after any pending edits to this target have been flushed.
-        let reported = if let Some((slide, kind, ordinal, None)) = direct {
+        let node = if let Some((slide, kind, ordinal, None)) = direct {
             if scene_cache
                 .as_ref()
                 .is_none_or(|(index, cached)| *index != slide || cached.scene.is_none())
@@ -613,14 +682,27 @@ fn shape_plan(
             };
             let tree =
                 super::super::node::TreeItem::new(slide as u32, element, handle, ordinal as u32);
-            let node = super::super::Node::new(file, super::super::node::Item::Tree(tree));
-            super::reapply::any_reported(&node, props)
+            Some(super::super::Node::new(
+                file,
+                super::super::node::Item::Tree(tree),
+            ))
         } else {
-            crate::path::resolve::get(&super::super::Nav::new(file), path)
-                .is_ok_and(|node| super::reapply::any_reported(&node, props))
+            crate::path::resolve::get(&super::super::Nav::new(file), path).ok()
         };
-        if reported {
-            return Ok(None);
+        if let Some(node) = node {
+            let matches = props
+                .iter()
+                .filter(|(key, value)| super::reapply::matches_report(&node, key.as_str(), value))
+                .count();
+            if matches > 0 {
+                // A mixed request needs the ordinary writer to retain just
+                // the changed fields against the newly published target.
+                if matches != props.len() || (direct.is_none() && story_path(path.path()).is_none())
+                {
+                    return Ok(None);
+                }
+                return unchanged_plan(&node, props, limits);
+            }
         }
     }
     if super::paint::has_rich_color(props) {

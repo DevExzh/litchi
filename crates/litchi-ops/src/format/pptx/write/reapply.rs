@@ -21,7 +21,7 @@ pub(super) fn candidate(target: &TargetArg<'_>, props: &Props<'_>) -> bool {
     })
 }
 
-fn matches_report(node: &Node<'_>, name: &str, wanted: &crate::PropValue<'_>) -> bool {
+pub(super) fn matches_report(node: &Node<'_>, name: &str, wanted: &crate::PropValue<'_>) -> bool {
     if wanted.is_null() {
         return false;
     }
@@ -58,10 +58,11 @@ fn matches_report(node: &Node<'_>, name: &str, wanted: &crate::PropValue<'_>) ->
         || paint::equivalent(spec.name, wanted, &current)
 }
 
-pub(super) fn any_reported(node: &Node<'_>, props: &Props<'_>) -> bool {
-    props
-        .iter()
-        .any(|(key, value)| matches_report(node, key.as_str(), value))
+pub(super) fn charge(value: &crate::PropValue<'_>) -> usize {
+    match value {
+        crate::PropValue::Text(text) => text.len(),
+        _ => size_of::<crate::PropValue<'_>>(),
+    }
 }
 
 impl Pptx {
@@ -115,10 +116,7 @@ impl Pptx {
                 return Ok(None);
             }
             if same {
-                bytes = bytes.saturating_add(match value {
-                    crate::PropValue::Text(text) => text.len(),
-                    _ => size_of::<crate::PropValue<'_>>(),
-                });
+                bytes = bytes.saturating_add(charge(value));
             } else {
                 remaining.push(key.reborrow(), value.reborrow());
             }
