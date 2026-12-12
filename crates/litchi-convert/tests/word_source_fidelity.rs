@@ -1376,3 +1376,20 @@ fn nonpositive_picture_goals_use_intrinsic_dimensions_per_axis() {
         loss(data.as_bytes(), F::Docx, Category::Images);
     }
 }
+
+#[test]
+fn page_break_before_obeys_explicit_zero() {
+    for (control, enabled) in [
+        (r"\pagebb0", false),
+        (r"\pagebb\pagebb0", false),
+        (r"\pagebb", true),
+        (r"\pagebb1", true),
+    ] {
+        let input = format!(r"{{\rtf1\ansi {control} One\par Two\par Three}}");
+        assert_eq!(
+            xml(input.as_bytes(), "/word/document.xml").contains("<w:pageBreakBefore/>"),
+            enabled,
+            "{control}"
+        );
+    }
+}

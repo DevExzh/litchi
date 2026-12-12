@@ -395,7 +395,7 @@ impl<'a> Parser<'a> {
                         | ControlWord::KeepTogether
                         | ControlWord::KeepNext
                         | ControlWord::SideBySide(_)
-                        | ControlWord::PageBreakBefore
+                        | ControlWord::PageBreakBefore(_)
                         | ControlWord::WidowControl
                         | ControlWord::Bold(_)
                         | ControlWord::Italic(_)

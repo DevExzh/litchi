@@ -1957,7 +1957,7 @@ impl<'a> Parser<'a> {
             ControlWord::KeepTogether => "keep",
             ControlWord::KeepNext => "keep-next",
             ControlWord::SideBySide(_) => "side-by-side",
-            ControlWord::PageBreakBefore => "page-break",
+            ControlWord::PageBreakBefore(_) => "page-break",
             ControlWord::WidowControl | ControlWord::NoWidowControl(_) => "widow",
             ControlWord::DropCapLines(_) => "drop-cap-lines",
             ControlWord::DropCapType(_) => "drop-cap-type",
@@ -3671,7 +3671,7 @@ impl<'a> Parser<'a> {
             ControlWord::KeepTogether => state.paragraph.keep_together = true,
             ControlWord::KeepNext => state.paragraph.keep_next = true,
             ControlWord::SideBySide(value) => state.paragraph.side_by_side = *value,
-            ControlWord::PageBreakBefore => state.paragraph.page_break_before = true,
+            ControlWord::PageBreakBefore(value) => state.paragraph.page_break_before = *value,
             ControlWord::WidowControl => state.paragraph.widow_control = true,
             ControlWord::ParagraphNoLineNumbering(param) => {
                 require_parameterless(*param, "noline")?;
