@@ -1588,3 +1588,112 @@ fn display_text_keeps_structural_and_resource_errors() {
         Err(litchi_drawingml::Error::Limit { .. })
     ));
 }
+
+fn assert_exact_set_and_batch(bytes: &[u8], path: &str, key: &str) {
+    use litchi_ops::{BatchItem, BatchMode, ItemResult};
+    for file in owners(bytes) {
+        let reported = value(&file, path, key).unwrap_or_else(|| panic!("missing {path}.{key}"));
+        let props = props! {Key::wire(key)=>reported.as_str()};
+        let direct = file
+            .set(path, props.clone())
+            .unwrap_or_else(|e| panic!("{path}.{key}={reported:?}: {e}"));
+        assert!(
+            direct.to_bytes().unwrap() == bytes,
+            "{path}.{key} republished bytes"
+        );
+        let mut item = BatchItem::new("set");
+        item.path = Some(path.into());
+        item.props = Some(props);
+        let result = file.batch([item], BatchMode::Atomic).unwrap();
+        assert!(
+            matches!(&result.value()[0],ItemResult::Applied(a) if !a.changed),
+            "{path}.{key}"
+        );
+        assert!(result.file().to_bytes().unwrap() == bytes);
+    }
+}
+
+#[test]
+fn exact_reapplication_precedes_authoring_and_preserves_ambiguous_bullet_strings() {
+    let original = fixture(SHAPES);
+    let bytes = edit_part(&original, SLIDE, |s| {
+        replace(s, r#"name="TextBox 3""#, r#"name="""#)
+    });
+    assert_exact_set_and_batch(&bytes, SHAPE, "name");
+    let bytes = edit_part(&original, SLIDE, |s| {
+        replace(
+            s,
+            r#"lang="en-US" dirty="0" smtClean="0"/>"#,
+            r#"lang="en-US"><a:latin typeface=""/><a:ea typeface=""/><a:cs typeface=""/></a:rPr>"#,
+        )
+    });
+    for key in ["font.latin", "font.ea", "font.cs"] {
+        assert_exact_set_and_batch(&bytes, "/slide[1]/shape[1]/paragraph[1]/run[1]", key);
+    }
+    for glyph in ["none", "◼️"] {
+        let bytes = edit_part(&original, SLIDE, |s| {
+            replace(
+                s,
+                "<a:p><a:r>",
+                &format!(r#"<a:p><a:pPr><a:buChar char="{glyph}"/></a:pPr><a:r>"#),
+            )
+        });
+        for path in [SHAPE, "/slide[1]/shape[1]/paragraph[1]"] {
+            assert_exact_set_and_batch(&bytes, path, "list");
+        }
+    }
+}
+
+#[test]
+fn existing_source_geometry_series_references_and_transition_speed_are_preserved() {
+    let comment = fixture("poi/test-data/slideshow/45545_Comment.pptx");
+    for k in ["x", "y", "width", "height"] {
+        assert_exact_set_and_batch(&comment, "/slide[8]/shape[1]", k);
+    }
+    assert_exact_set_and_batch(&comment, "/slide[1]", "transition");
+    assert_exact_set_and_batch(&fixture(SHAPES), "/slide[1]/shape[2]", "geometry");
+    assert_exact_set_and_batch(
+        &fixture("microsoft-office/powerpoint/powerpoint-visual-objects.pptx"),
+        "/slide[4]/chart[1]/series[1]",
+        "name",
+    );
+}
+
+#[test]
+fn exact_reapplication_does_not_validate_unrelated_bad_properties() {
+    for (from, to, path, keys) in [
+        (
+            r#"bandRow="1""#,
+            r#"bandRow="garbage""#,
+            TABLE,
+            "firstRow style",
+        ),
+        (
+            "<p:spPr><a:xfrm>",
+            r#"<p:spPr><a:xfrm rot="garbage">"#,
+            SHAPE,
+            "x y width height",
+        ),
+        (r#"w="1574800""#, r#"w="garbage""#, TABLE, "rowHeight"),
+    ] {
+        let bytes = edit_part(&fixture(SHAPES), SLIDE, |s| replace(s, from, to));
+        for key in keys.split_whitespace() {
+            assert_exact_set_and_batch(&bytes, path, key);
+        }
+    }
+}
+
+#[test]
+fn crop_aggregate_uses_the_same_decimal_as_each_edge() {
+    let bytes = edit_part(&fixture(SHAPES), SLIDE, |s| {
+        replace(s, "<a:stretch>", r#"<a:srcRect l="1.2345%"/><a:stretch>"#)
+    });
+    let file = open_bytes(bytes.clone()).unwrap();
+    assert_eq!(
+        value(&file, PICTURE, "crop").as_deref(),
+        Some("1.2345,0,0,0")
+    );
+    for key in ["crop", "cropLeft"] {
+        assert_exact_set_and_batch(&bytes, PICTURE, key);
+    }
+}

@@ -49,8 +49,12 @@ impl Visual {
                 .map(|v| Value::Length(Length::from_emu(v))),
             "crop" => {
                 let [left, top, right, bottom] = self.0.crop?;
-                let crop =
-                    [left?, top?, right?, bottom?].map(|v| super::super::text::decimal(v, 3));
+                let crop = [left?, top?, right?, bottom?]
+                    .map(|edge| Value::number(edge).map(|value| value.to_string()));
+                let [Some(left), Some(top), Some(right), Some(bottom)] = crop else {
+                    return None;
+                };
+                let crop = [left, top, right, bottom];
                 Some(Value::Text(Cow::Owned(crop.join(","))))
             },
             "cropLeft" => Value::number(self.0.crop?[0]?),

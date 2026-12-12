@@ -589,7 +589,44 @@ fn shape_plan(
     let Some(path) = target.path() else {
         return Ok(None);
     };
-    let Some((slide, kind, ordinal, text)) = direct_path(path.path()) else {
+    let direct = direct_path(path.path());
+    if super::reapply::candidate(props) {
+        // Reuse the same direct-shape cache that native admission uses.
+        // A possible no-op must be resolved against the published owner
+        // after any pending edits to this target have been flushed.
+        let reported = if let Some((slide, kind, ordinal, None)) = direct {
+            if scene_cache
+                .as_ref()
+                .is_none_or(|(index, cached)| *index != slide || cached.scene.is_none())
+            {
+                let Some(scene) = file.slide_scene(slide)? else {
+                    return Ok(None);
+                };
+                *scene_cache = Some((slide, cache_scene(scene)?));
+            }
+            let Some((_, scene)) = scene_cache.as_ref() else {
+                return Ok(None);
+            };
+            let Some(handle) = direct_handle(scene, kind, ordinal)? else {
+                return Ok(None);
+            };
+            let element = match kind {
+                DirectKind::Shape => Kind::Shape,
+                DirectKind::Placeholder => Kind::Placeholder,
+            };
+            let tree =
+                super::super::node::TreeItem::new(slide as u32, element, handle, ordinal as u32);
+            let node = super::super::Node::new(file, super::super::node::Item::Tree(tree));
+            super::reapply::any_reported(&node, props)
+        } else {
+            crate::path::resolve::get(&super::super::Nav::new(file), path)
+                .is_ok_and(|node| super::reapply::any_reported(&node, props))
+        };
+        if reported {
+            return Ok(None);
+        }
+    }
+    let Some((slide, kind, ordinal, text)) = direct else {
         return story_plan(file, path, props, limits, scene_cache);
     };
     if let Some(text) = text {
