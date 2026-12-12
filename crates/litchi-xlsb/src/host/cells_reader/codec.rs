@@ -275,6 +275,13 @@ where
         }
     }
 
+    /// Resume the grid's feature parser after a streaming caller has
+    /// consumed the entire cell table, including BrtEndSheetData.
+    pub(crate) fn read_feature_tail(&mut self, tail: RS) -> Result<()> {
+        self.iter = Stream::new(tail, self.raw_limits);
+        self.read_advanced_features()
+    }
+
     /// Read advanced features after sheet data
     ///
     /// This reads merged cells, hyperlinks, and other advanced features

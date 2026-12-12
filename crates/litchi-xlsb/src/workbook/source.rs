@@ -1406,17 +1406,22 @@ impl SourceBackedWorksheet {
     /// Reads the worksheet stream directly under the workbook's binary-index
     /// byte, record, cell and string limits. This scan needs no binary index.
     /// Numbers are raw serial values and formulas return their stored results.
+    /// The scan checks worksheet framing, row headers, cached cell layouts,
+    /// formula stream lengths and shared or array formula placement. It does
+    /// not resolve or evaluate cell formulas. As in a grid query through XFD,
+    /// cells with zero-based columns above 16,383 are omitted after decoding.
     /// Rows are buffered individually to match the grid's ordering and
     /// last-value semantics for repeated coordinates. Returning
     /// `ControlFlow::Break` stops delivery. The archive reader still checks
-    /// the entire member. A callback can run
-    /// before a later record, ZIP integrity or source freshness error. Use
-    /// the collected results only after this method succeeds.
+    /// the entire member. A callback can run before a later record, ZIP
+    /// integrity or source freshness error. Use the collected results only
+    /// after this method succeeds.
     ///
     /// # Errors
     ///
-    /// Returns an error for a non-worksheet, invalid framing or coordinates,
-    /// an unreadable cached value, a limit violation, or a source failure.
+    /// Returns an error for a non-worksheet, malformed worksheet records,
+    /// invalid row order or row numbers, an unreadable cached value, a
+    /// misplaced formula definition, a limit violation or a source failure.
     pub fn visit_cached_values<B>(
         &self,
         visit: impl FnMut(crate::binary_index::CellOffset, CellValue) -> ControlFlow<B>,
@@ -1443,14 +1448,19 @@ impl SourceBackedWorksheet {
                 crate::binary_index::LimitKind::WorksheetBytes.into(),
             )?;
             // Keep the original managed reservation and work accounting.
-            if self.inner.package.execution_context().is_some() {
-                let data = part.data()?;
-                self.inner
-                    .visit_sheet_values(WorksheetData::Pinned(data.as_bytes()), limits, visit)
+            let data;
+            let worksheet = if self.inner.package.execution_context().is_some() {
+                data = part.data()?;
+                WorksheetData::Pinned(data.as_bytes())
             } else {
-                self.inner
-                    .visit_sheet_values(WorksheetData::Stream(part), limits, visit)
-            }
+                WorksheetData::Stream(part)
+            };
+            self.inner.visit_sheet_values(
+                worksheet,
+                self.metadata().workbook_position,
+                limits,
+                visit,
+            )
         })();
         postflight_package(&self.inner.package)?;
         let (flow, report) = result?;

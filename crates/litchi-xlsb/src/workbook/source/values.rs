@@ -1,21 +1,46 @@
 //! Row-major scalar projection of an XLSB worksheet, independent of the
-//! optional binary index and formula-resolution context.
+//! optional binary index. Only the grid resolves cell formula tokens.
 
+use std::io::Cursor;
 use std::ops::ControlFlow;
 
 use super::{CellValue, Error, Result, SourceInner, Tolerance, ToleranceReport, WorksheetData};
 use crate::binary_index::{CellOffset, LimitKind, Limits, MAX_COLUMN_INDEX};
 use crate::package::cells_reader::{
-    CellContent, DataRecord, FormulaSite, GroupRole, Scalar, decode_cell, orphan_definition,
-    parse_dimensions, parse_row_info, shared_value,
+    CellContent, CellsReader, DataRecord, FormulaSite, GroupRole, Scalar, decode_cell,
+    orphan_definition, parse_row_info, shared_value,
 };
-use crate::raw::kind;
+use crate::package::records::Stream;
+use crate::raw::{self, kind};
 
 enum Phase {
-    Dimensions,
-    BeginData,
+    Preamble,
     Rows,
+    Features,
     Finished,
+}
+
+/// The grid consumes worksheet views and feature collections from a
+/// contiguous stream. Retain only the sections outside the cell table.
+/// Even misplaced cell and group records need only their kind here.
+fn append_metadata(
+    bytes: &mut Vec<u8>,
+    record: raw::Record<'_>,
+    limits: raw::Limits,
+) -> Result<()> {
+    let data = match DataRecord::classify(record.kind()) {
+        DataRecord::Cell | DataRecord::Definition(_) | DataRecord::Row => &[][..],
+        DataRecord::Other | DataRecord::End => record.payload(),
+    };
+    // At most two kind bytes and four length bytes per BIFF12 record.
+    bytes
+        .try_reserve(6 + data.len())
+        .map_err(|source| Error::Allocation {
+            resource: "worksheet metadata records",
+            source,
+        })?;
+    raw::Encoder::new(bytes, limits).write_record(record.kind(), data)?;
+    Ok(())
 }
 
 /// Defer SST expansion until delivery. Repeated references to a long string
@@ -80,6 +105,7 @@ impl SourceInner {
     pub(super) fn visit_sheet_values<B>(
         &self,
         worksheet: WorksheetData<'_>,
+        sheet_index: usize,
         limits: Limits,
         mut visit: impl FnMut(CellOffset, CellValue) -> ControlFlow<B>,
     ) -> Result<(ControlFlow<B>, ToleranceReport)> {
@@ -99,7 +125,10 @@ impl SourceInner {
             Ok(visit(offset, value))
         };
         let cell_xf_count = self.styles()?.cell_xfs.len();
-        let mut phase = Phase::Dimensions;
+        let context = self.formula_context.for_sheet(sheet_index);
+        let mut phase = Phase::Preamble;
+        let mut metadata = Vec::new();
+        let mut reader = None;
         let mut previous_row = None;
         let mut formula: Option<FormulaSite> = None;
         let mut ranges = Vec::new();
@@ -124,19 +153,33 @@ impl SourceInner {
                 let typ = record.kind();
                 let data = record.payload();
                 match phase {
-                    Phase::Dimensions if typ == kind::WS_DIM => {
-                        parse_dimensions(data)?;
-                        phase = Phase::BeginData;
-                        return Ok(ControlFlow::Continue(()));
-                    },
-                    Phase::BeginData if typ == kind::BEGIN_SHEET_DATA => {
-                        phase = Phase::Rows;
+                    Phase::Preamble => {
+                        append_metadata(&mut metadata, record, limits.raw)?;
+                        if typ == kind::BEGIN_SHEET_DATA {
+                            let prefix = Cursor::new(std::mem::take(&mut metadata));
+                            let mut header = CellsReader::new(
+                                Stream::new(prefix, limits.raw),
+                                &[],
+                                &context,
+                                cell_xf_count,
+                                limits.raw,
+                                self.leniency,
+                            )?;
+                            report = std::mem::take(&mut header.tolerance);
+                            reader = Some(header);
+                            phase = Phase::Rows;
+                        }
                         return Ok(ControlFlow::Continue(()));
                     },
                     Phase::Rows => {},
-                    Phase::Dimensions | Phase::BeginData | Phase::Finished => {
+                    Phase::Features => {
+                        append_metadata(&mut metadata, record, limits.raw)?;
+                        if typ == kind::END_SHEET {
+                            phase = Phase::Finished;
+                        }
                         return Ok(ControlFlow::Continue(()));
                     },
+                    Phase::Finished => return Ok(ControlFlow::Continue(())),
                 }
                 let next = DataRecord::classify(typ);
                 if let Some(site) = formula.take() {
@@ -174,7 +217,7 @@ impl SourceInner {
                         if let ControlFlow::Break(value) = current.flush(&mut deliver)? {
                             return Ok(ControlFlow::Break(value));
                         }
-                        phase = Phase::Finished;
+                        phase = Phase::Features;
                     },
                     DataRecord::Cell => {
                         cell_count += 1;
@@ -229,8 +272,12 @@ impl SourceInner {
                 Ok(ControlFlow::Continue(()))
             },
         )?;
-        if flow.is_continue() && !matches!(phase, Phase::Finished) {
-            return Err(Error::UnexpectedEndOfStream("BIFF12 record header"));
+        if flow.is_continue() {
+            let (Some(mut reader), Phase::Features | Phase::Finished) = (reader, phase) else {
+                return Err(Error::UnexpectedEndOfStream("BIFF12 record header"));
+            };
+            reader.read_feature_tail(Cursor::new(metadata))?;
+            report.append(&reader.tolerance);
         }
         Ok((flow, report))
     }
