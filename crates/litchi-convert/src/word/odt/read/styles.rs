@@ -484,6 +484,16 @@ impl<'a> Catalog<'a> {
                 )?;
             }
         }
+        if family == "text"
+            && run.style.is_some()
+            && entries.iter().flatten().any(|e| e.index.is_some())
+        {
+            rec.degraded(
+                Category::CharacterFormatting,
+                Location::Document,
+                Reason::Approximated,
+            )?;
+        }
         let mut rtl = self.default_bidi;
         let mut side = self.default_alignment;
         for e in chain[..len].iter().rev().flatten() {
@@ -493,12 +503,16 @@ impl<'a> Catalog<'a> {
                     side = alignment_name(e.node);
                 }
             }
-            // Named style properties are inherited in the target. Automatic
-            // paragraph/run styles become direct properties on top of them.
+            // Word has one character style slot per run. Materialize the
+            // chain in cascade order so replacing that slot in a nested
+            // span retains properties inherited from enclosing spans.
             if let Some(i) = e.index {
                 match family {
                     "paragraph" => para.style = Some(i),
-                    "text" => run.style = Some(i),
+                    "text" => {
+                        run.style = Some(i);
+                        overlay_run(run, &e.run);
+                    },
                     _ => {},
                 }
             } else {

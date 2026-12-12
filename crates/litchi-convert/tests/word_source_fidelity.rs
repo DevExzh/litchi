@@ -1409,3 +1409,29 @@ fn default_character_style_does_not_recolor_unstyled_paragraphs() {
         loss(&input, target, Category::CharacterFormatting);
     }
 }
+
+#[test]
+fn nested_named_character_styles_retain_enclosing_color() {
+    let input = odt(
+        r##"<o:styles xmlns:f="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><s:style s:name="Outer" s:family="text"><s:text-properties f:color="#ffffff"/></s:style><s:style s:name="Inner" s:family="text"><s:text-properties f:font-style="italic"/></s:style></o:styles>"##,
+        r#"<t:p><t:span t:style-name="Outer">Pre <t:span t:style-name="Inner">USD 3500</t:span> Post</t:span></t:p>"#,
+    );
+    let out = xml(&input, "/word/document.xml");
+    let doc = roxmltree::Document::parse(&out).unwrap();
+    let run = doc
+        .descendants()
+        .find(|node| node.text() == Some("USD 3500"))
+        .unwrap()
+        .parent()
+        .unwrap();
+    assert!(
+        run.descendants().any(|n| n.tag_name().name() == "color"
+            && n.attributes()
+                .any(|a| a.value().eq_ignore_ascii_case("ffffff"))),
+        "{out}"
+    );
+    assert!(run.descendants().any(|n| n.tag_name().name() == "i"));
+    for target in [F::Docx, F::Doc] {
+        loss(&input, target, Category::CharacterFormatting);
+    }
+}
