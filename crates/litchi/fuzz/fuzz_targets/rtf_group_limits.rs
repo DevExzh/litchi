@@ -24,11 +24,12 @@ const STYLES: &[&str] = &[
 
 fuzz_target!(|data: &[u8]| {
     let mut u = Unstructured::new(data);
-    let (Ok(depth), Ok(paragraphs)) = (u.int_in_range(1..=32usize), u.int_in_range(1..=48usize))
+    let (Ok(depth), Ok(paragraphs)) = (u.int_in_range(1..=36usize), u.int_in_range(1..=48usize))
     else {
         return;
     };
     let mut text = String::from("{\\rtf1\\ansi ");
+    let mut deepest = 0;
     for _ in 0..paragraphs {
         let Ok(style) = u.choose(STYLES) else {
             return;
@@ -41,6 +42,7 @@ fuzz_target!(|data: &[u8]| {
             .map(|byte| char::from(b'a' + byte % 26))
             .collect();
         let nested = u.int_in_range(1..=depth).unwrap_or(depth);
+        deepest = deepest.max(nested);
         for _ in 0..nested {
             text.push('{');
             text.push_str(style);
@@ -53,6 +55,15 @@ fuzz_target!(|data: &[u8]| {
         text.push_str("\\par ");
     }
     text.push('}');
+    // The document group and the styled groups share the reader's fixed
+    // nesting bound, which admits at most 31 open groups.
+    if deepest + 1 >= 32 {
+        assert!(matches!(
+            Package::from_bytes(text.as_bytes()),
+            Err(rtf::Error::MalformedDocument(_))
+        ));
+        return;
+    }
     let limits = rtf::SourceLimits::builder()
         .max_events(paragraphs)
         .unwrap()
