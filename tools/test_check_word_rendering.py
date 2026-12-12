@@ -10,14 +10,14 @@ from tools.gate import check_word_rendering as gate
 
 class RenderingTests(unittest.TestCase):
     def test_namespaced_boxes_and_a_late_word(self):
-        xml = b'<html xmlns="http://www.w3.org/1999/xhtml"><page>' + (
+        xml = b'<html xmlns="http://www.w3.org/1999/xhtml"><page width="612" height="792">' + (
             b'<word xMin="72" xMax="96" yMin="60" yMax="72">Pear</word>' * 101
         ) + b"</page></html>"
         text = ["Pear" * 101]
         boxes = gate.word_boxes(xml, text)
-        self.assertEqual(boxes[0][0], (72, 60, 24, 12))
+        self.assertEqual(boxes[0].words[0], (72, 60, 24, 12))
         shifted = gate.word_boxes(xml, text)
-        shifted[0][-1] = (520, 60, 24, 12)
+        shifted[0].words[-1] = (520, 60, 24, 12)
         self.assertIn("word 100", gate.compare((None, text, boxes, []),
                                                 (None, text, shifted, [])))
         with self.assertRaisesRegex(ValueError, "no word boxes"):
@@ -32,7 +32,7 @@ class RenderingTests(unittest.TestCase):
         self.assertIn("visible pixels", gate.raster_difference(left, blank))
         self.assertIn("position", gate.raster_difference(left, right))
         with patch.object(gate, "raster", side_effect=[left, left, left, blank]):
-            pages = (None, ["", ""], [[], []], [])
+            pages = (None, ["", ""], [gate.Page(512, 512, [])] * 2, [])
             self.assertIn("page 2", gate.compare(pages, pages))
 
     def test_strict_loss_can_precede_permissive_writer_limit(self):
@@ -45,13 +45,27 @@ class RenderingTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "unexpected publication failure"):
                 gate.check(("input.rtf", "doc", "ok"), args)
 
-    def test_image_extent_uses_resolution(self):
-        data = b"page num type\n---\n1 0 image 96 96 rgb 3 8 image no 3 0 96 96 50B 1%\n"
+    def test_local_ink_below_the_global_threshold(self):
+        plain = Image.new("RGB", (512, 512), "white")
+        plain.paste("black", (0, 0, 500, 45))
+        marked = plain.copy()
+        marked.paste("black", (15, 110, 22, 120))
+        page = gate.Page(256, 256, [(7, 55, 5, 5)])
+        self.assertIn("visibility", gate.raster_difference(plain, marked, page, page))
+        self.assertIn("localized", gate.raster_difference(marked, plain))
+        colored = marked.copy()
+        colored.paste("blue", (15, 110, 22, 120))
+        self.assertIn("color", gate.raster_difference(marked, colored, page, page))
+
+    def test_image_extent_uses_placed_transform(self):
+        data = b'<document><page><fill_image transform="72 0 0 144 30 40"/></page></document>'
         original = gate.image_extents(data)
-        shrunk = gate.image_extents(data.replace(b"96 96 50B", b"960 960 50B"))
-        self.assertEqual(original, [(1, 72, 72)])
-        self.assertIn("image extent", gate.compare((None, [], [], original),
-                                                    (None, [], [], shrunk)))
+        self.assertEqual(original, [(1, 72, 144, 30, 40)])
+        for matrix, same in [(b"72 0 0 143.9", True), (b"0 72 -144 0", True),
+                             (b"72 0 0 140", False)]:
+            other = gate.image_extents(data.replace(b"72 0 0 144", matrix))
+            result = gate.compare((None, [], [], original), (None, [], [], other))
+            self.assertEqual(result is None, same)
 
 
 if __name__ == "__main__":

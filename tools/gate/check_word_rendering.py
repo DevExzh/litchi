@@ -5,22 +5,24 @@ The TSV needs source and ext columns. The optional permissive_code column
 records the result of an earlier export without strict loss refusal.
 Source paths are relative to one of
 --root's directories, or the last three path components of tracked fixtures.
-Requires Poppler and Pillow. A --renderer command takes an absolute input path and a PDF output path.
+Requires Poppler, MuPDF tools and Pillow. A --renderer command takes an absolute input path and a PDF output path.
 """
 import argparse
 import csv
 import filecmp
 import json
+import math
 import subprocess
 import tempfile
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
+from typing import NamedTuple
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
-from PIL import Image, ImageChops, ImageStat
+from PIL import Image, ImageChops, ImageFilter, ImageStat
 
 
 def run(*args):
@@ -47,6 +49,12 @@ def cases(manifest, roots):
             yield paths[0].resolve(), target, row.get("permissive_code") or row.get("code")
 
 
+class Page(NamedTuple):
+    width: float
+    height: float
+    words: list
+
+
 def word_boxes(data, text):
     root = ElementTree.fromstring(data)
     pages = root.findall(".//{*}page")
@@ -60,25 +68,32 @@ def word_boxes(data, text):
             words.append((x, y, right - x, bottom - y))
         if content and not words:
             raise ValueError(f"page {number} has text but no word boxes")
-        boxes.append(words)
+        width, height = (float(page.attrib[k]) for k in ("width", "height"))
+        if min(width, height) <= 0:
+            raise ValueError(f"page {number} has invalid dimensions")
+        boxes.append(Page(width, height, words))
     return boxes
 
 
 def image_extents(data):
-    # pdfimages reports integer pixels per inch for each placed image.
-    # Compare the physical sizes in points, retaining the page and order.
+    # A PDF image maps the unit square through the placement matrix.
+    # Its two basis vectors give the dimensions even after rotation.
     images = []
-    for line in data.decode().splitlines()[2:]:
-        columns = line.split()
-        if len(columns) < 3 or columns[2] != "image":
-            continue
-        if len(columns) < 14:
-            raise ValueError(f"invalid pdfimages row {line}")
-        x, y = map(float, columns[12:14])
-        if min(x, y) <= 0:
-            raise ValueError(f"unknown image resolution {line}")
-        images.append((int(columns[0]), 72 * int(columns[3]) / x, 72 * int(columns[4]) / y))
+    for number, page in enumerate(ElementTree.fromstring(data).findall(".//{*}page"), 1):
+        for item in page.findall(".//{*}fill_image"):
+            a, b, c, d, x, y = map(float, item.attrib["transform"].split())
+            images.append((number, math.hypot(a, b), math.hypot(c, d), x, y))
     return images
+
+
+def extract(pdf):
+    text = run("pdftotext", "-layout", pdf, "-").decode().split("\f")
+    if not text[-1]:
+        text.pop()
+    pages = ["".join(page.split()) for page in text]
+    boxes = word_boxes(run("pdftotext", "-bbox", pdf, "-"), pages)
+    images = image_extents(run("mutool", "draw", "-q", "-F", "trace", "-o", "-", pdf))
+    return pdf, pages, boxes, images
 
 
 def render(source, directory, renderer):
@@ -90,13 +105,7 @@ def render(source, directory, renderer):
         profile = (directory / "profile").as_uri()
         run("soffice", "-env:UserInstallation=" + profile, "--headless",
             "--convert-to", "pdf", "--outdir", directory, source)
-    text = run("pdftotext", "-layout", pdf, "-").decode().split("\f")
-    if not text[-1]:
-        text.pop()
-    pages = ["".join(page.split()) for page in text]
-    boxes = word_boxes(run("pdftotext", "-bbox", pdf, "-"), pages)
-    images = image_extents(run("pdfimages", "-list", pdf))
-    return pdf, pages, boxes, images
+    return extract(pdf)
 
 
 def raster(pdf, number):
@@ -117,7 +126,51 @@ def visibility(image):
     return ink, coarse
 
 
-def raster_difference(left, right):
+def word_ink(image, page, box):
+    # Map corresponding words independently so subpixel positioning
+    # changes do not turn into missing glyphs.
+    x, y, w, h = box
+    sx, sy = image.width / page.width, image.height / page.height
+    rect = (max(0, math.floor(x * sx)), max(0, math.floor(y * sy)),
+            min(image.width, math.ceil((x + w) * sx)), min(image.height, math.ceil((y + h) * sy)))
+    if rect[0] >= rect[2] or rect[1] >= rect[3]:
+        return 0, (0, 0, 0)
+    ink = ImageChops.invert(image.crop(rect))
+    channels = ImageStat.Stat(ink).sum
+    r, g, b = ink.split()
+    mass = ImageStat.Stat(ImageChops.lighter(r, ImageChops.lighter(g, b))).sum[0]
+    return mass / 255, tuple(value / max(mass, 1) for value in channels)
+
+
+def localized_difference(left, right, old, new):
+    for index, (a, b) in enumerate(zip(old.words, new.words, strict=True)):
+        count, color = word_ink(left, old, a)
+        other, tint = word_ink(right, new, b)
+        if max(count, other) < 2:
+            continue
+        if abs(count - other) > max(count, other) * 0.45:
+            return f"word {index} visibility"
+        if max(abs(x - y) for x, y in zip(color, tint)) > 0.18:
+            return f"word {index} color"
+    return None
+
+
+def missing_ink(left, right):
+    # Include list markers and decorations without text boxes. Look for
+    # concentrated ink with no nearby counterpart on the other rendering.
+    size = (max(1, left.width // 4), max(1, left.height // 4))
+    def density(image):
+        r, g, b = image.resize(size, Image.Resampling.BOX).split()
+        return ImageChops.invert(ImageChops.darker(r, ImageChops.darker(g, b)))
+    a, b = density(left), density(right)
+    for ink, other in ((a, b), (b, a)):
+        nearby = other.filter(ImageFilter.MaxFilter(3))
+        if ImageChops.subtract(ink, nearby).getextrema()[1] > 120:
+            return True
+    return False
+
+
+def raster_difference(left, right, old=None, new=None):
     if left.size != right.size:
         return "page dimensions"
     a, x = visibility(left)
@@ -129,6 +182,12 @@ def raster_difference(left, right):
     mass = max(sum(ImageStat.Stat(img).sum) for img in (x, y))
     if sum(ImageStat.Stat(ImageChops.difference(x, y)).sum) > 0.12 * mass:
         return "ink position or color"
+    if old is not None and new is not None:
+        difference = localized_difference(left, right, old, new)
+        if difference:
+            return difference
+    if missing_ink(left, right):
+        return "localized ink visibility"
     return None
 
 
@@ -138,18 +197,21 @@ def compare(before, after):
     if text != new_text:
         return "text or pagination"
     for page, (old, new) in enumerate(zip(boxes, new_boxes, strict=True), 1):
-        if len(old) != len(new):
+        if abs(old.width - new.width) > 0.5 or abs(old.height - new.height) > 0.5:
+            return f"page {page} dimensions"
+        if len(old.words) != len(new.words):
             return f"page {page} word count"
-        for index, (a, b) in enumerate(zip(old, new)):
+        for index, (a, b) in enumerate(zip(old.words, new.words)):
             if any(abs(x - y) > tol for x, y, tol in zip(a, b, (1.5, 1.5, 1.5, 1.0))):
                 return f"page {page} word {index} bounds {a} -> {b}"
     if len(images) != len(new_images):
         return "image count"
     for a, b in zip(images, new_images):
-        if a[0] != b[0] or any(abs(x - y) > max(0.5, 0.02 * x) for x, y in zip(a[1:], b[1:])):
+        if a[0] != b[0] or any(abs(x - y) > 0.5 for x, y in zip(a[1:], b[1:])):
             return f"image extent {a} -> {b}"
     for page in range(1, len(text) + 1):
-        difference = raster_difference(raster(src, page), raster(dst, page))
+        difference = raster_difference(raster(src, page), raster(dst, page),
+                                       boxes[page - 1], new_boxes[page - 1])
         if difference:
             return f"page {page} {difference}"
     return None
