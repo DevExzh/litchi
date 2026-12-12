@@ -85,7 +85,11 @@ impl<'a> CatalogChange<'a> {
         self.first_change(
             &catalog.sheets,
             book.rels(),
-            |uri| Ok(SourcePayload::Owned(package.get_part(uri)?.blob_arc())),
+            |uri| {
+                Ok(Some(SourcePayload::Owned(
+                    package.get_part(uri)?.blob_arc(),
+                )))
+            },
             package
                 .iter_parts()
                 .filter(|p| is_chart(p.content_type()))
@@ -93,17 +97,25 @@ impl<'a> CatalogChange<'a> {
         )
     }
 
-    pub(crate) fn guard_source(&self, package: &SourceBackedPackage) -> Result<()> {
+    pub(crate) fn guard_source(&self, package: &SourceBackedPackage, xml: &[u8]) -> Result<()> {
         if !self.needs_scan()? {
             return Ok(());
         }
         let book = package.main_document_part()?;
-        let catalog = raw::parse_catalog(book.data()?.as_bytes(), &package.read_limits())?;
+        let catalog = raw::parse_catalog(xml, &package.read_limits())?;
         check(
             self.first_change(
                 &catalog.sheets,
                 book.rels(),
-                |uri| SourcePayload::from_part_data(package, package.part(uri)?.data()?),
+                |uri| {
+                    let part = package.part(uri)?;
+                    let mut probe = FormulaMarkup::default();
+                    part.stream_to(&mut probe)?;
+                    if !probe.found {
+                        return Ok(None);
+                    }
+                    SourcePayload::from_part_data(package, part.data()?).map(Some)
+                },
                 package
                     .iter_parts()
                     .filter(|p| is_chart(p.content_type()))
@@ -116,7 +128,7 @@ impl<'a> CatalogChange<'a> {
         &self,
         tabs: &[raw::Sheet],
         rels: &Relationships,
-        read: impl Fn(&PackURI) -> Result<SourcePayload>,
+        read: impl Fn(&PackURI) -> Result<Option<SourcePayload>>,
         charts: impl Iterator<Item = PackURI>,
     ) -> Result<Option<String>> {
         let index = |name: &str| {
@@ -152,7 +164,9 @@ impl<'a> CatalogChange<'a> {
             if !matches!(rel.reltype(), rt::WORKSHEET | rt::STRICT_WORKSHEET) {
                 continue;
             }
-            let payload = read(&rel.target_partname()?)?;
+            let Some(payload) = read(&rel.target_partname()?)? else {
+                continue;
+            };
             let xml = payload.as_bytes();
             let scope = NameScope::Sheet(i);
             let used = |f: &str| changed(scope, scope, f);
@@ -184,9 +198,11 @@ impl<'a> CatalogChange<'a> {
         for uri in charts {
             // Unqualified chart formulas use the workbook directory,
             // independently of the sheet that owns the drawing.
-            if chart_changed(read(&uri)?.as_bytes(), |f| {
-                changed(NameScope::Workbook, NameScope::Workbook, f)
-            })? {
+            if let Some(payload) = read(&uri)?
+                && chart_changed(payload.as_bytes(), |f| {
+                    changed(NameScope::Workbook, NameScope::Workbook, f)
+                })?
+            {
                 return Ok(Some(uri.to_string()));
             }
         }
@@ -292,5 +308,32 @@ fn mentions(text: &str, name: &str) -> bool {
             .any(|s| s.eq_ignore_ascii_case(name.as_bytes()))
     } else {
         text.to_lowercase().contains(&name.to_lowercase())
+    }
+}
+
+/// A positional edit can verify a part with no formula-bearing elements
+/// without caching it. All formula elements start with f (including xm:f).
+/// Classic cfvo also holds a formula in its val attribute. Retain the last
+/// byte so a namespace delimiter or element name may cross a chunk boundary.
+#[derive(Default)]
+struct FormulaMarkup {
+    previous: u8,
+    found: bool,
+}
+impl std::io::Write for FormulaMarkup {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if !self.found {
+            for &byte in bytes {
+                if byte == 0 || (byte == b'f' && matches!(self.previous, b'<' | b':' | b'c')) {
+                    self.found = true;
+                    break;
+                }
+                self.previous = byte;
+            }
+        }
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
     }
 }

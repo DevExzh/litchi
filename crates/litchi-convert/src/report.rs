@@ -775,7 +775,7 @@ pub(crate) struct Recorder<'options> {
     // A writer sees retained rules in evaluation order. Diagnostics still
     // identify the source document's rule positions.
     #[cfg(feature = "sheet")]
-    rule_positions: std::collections::BTreeMap<(usize, Category), Vec<usize>>,
+    rule_positions: BTreeMap<(usize, Category), Vec<usize>>,
     options: &'options Options,
     report: Report,
     // Package relationships can provide a fallback finding when a sheet

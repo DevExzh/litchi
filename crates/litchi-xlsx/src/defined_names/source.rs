@@ -56,7 +56,7 @@ impl crate::workbook::source::deferred::Change for super::Patch {
             current.defined_names(),
             self.after().defined_names(),
         )
-        .guard_source(package)
+        .guard_source(package, current.source_xml())
     }
 
     fn write(&self, package: &SourceBackedPackage, writer: &mut dyn Write) -> Result<()> {
@@ -180,7 +180,7 @@ impl Edit {
             return Err(invalid("defined-name authoring verification failed"));
         }
         crate::workbook::name_use::CatalogChange::new(self.effective_names()?, &names)
-            .guard_source(self.source.workbook().edit_package()?)?;
+            .guard_source(self.source.workbook().edit_package()?, before.source_xml())?;
         self.names = Some(names);
         Ok(true)
     }
