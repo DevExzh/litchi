@@ -13,6 +13,8 @@ use std::collections::BTreeSet;
 
 #[cfg(feature = "odp")]
 mod frames;
+#[cfg(feature = "odp")]
+pub(crate) use frames::matches_notes_slot;
 
 pub(crate) struct Rendering {
     #[cfg(feature = "odp")]
@@ -114,6 +116,12 @@ impl Rendering {
             }
             if n.has_tag_name((DRAWNS, "page")) {
                 self.frames.begin_page();
+            }
+            if n.has_tag_name((PRESENTATIONNS, "notes")) && parent((DRAWNS, "page")) {
+                if self.frames.notes(n).is_none() {
+                    self.uncertain.insert(Category::SpeakerNotes);
+                }
+                return;
             }
             if (n.has_tag_name((DRAWNS, "frame")) || n.has_tag_name((DRAWNS, "custom-shape")))
                 && parent((DRAWNS, "page"))

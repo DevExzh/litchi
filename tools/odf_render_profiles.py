@@ -67,6 +67,7 @@ def accepted(folder):
     yield bill(folder, "regional", margin="1.5cm", hidden=True, second=True), ("xls", "xlsx", "xlsb")
 
     for name, options in [
+        ("notes", dict(notes=note_frame())),
         ("title", dict(outline=False, shape=None)),
         ("paragraph", dict(points=12, shape=None)),
         ("rect", dict(points=14, end=True)),
@@ -82,6 +83,9 @@ def refused(folder):
                title="Start Range", amount="1"), ("xls",)
     yield bill(folder, "biff-margin"), ("xls",)
     yield bill(folder, "binary-a4", paper="a4"), ("xlsb",)
+    yield deck(folder, "shifted-note", notes=note_frame("1cm")), ("pptx",)
+    yield deck(folder, "bulleted", bullet=True), ("pptx",)
+    yield deck(folder, "simple-table", table=True), ("pptx",)
     yield deck(folder, "leading", line="100%"), ("pptx",)
     yield deck(folder, "missing-paint", fill=None), ("pptx",)
     yield deck(folder, "ellipse", shape="ellipse"), ("pptx",)
@@ -93,7 +97,7 @@ def refused(folder):
 
 def deck(folder, name, *, title="Budget", text="Sales outlook", points=18, foreground="#213769",
          background="#ffffff", position="2.54cm", line=None, picture=False, shape="rectangle",
-         outline=True, end=False, notes="", fill="solid"):
+         outline=True, end=False, notes="", fill="solid", bullet=False, table=False):
     """A title and body with separate paragraph, character and graphic styles."""
     styles = ('<style:style style:name="Page" style:family="drawing-page">'
               f'<style:drawing-page-properties draw:fill="solid" draw:fill-color="{background}"/>'
@@ -116,7 +120,18 @@ def deck(folder, name, *, title="Budget", text="Sales outlook", points=18, foreg
 
     items = block("title", title, position)
     if outline:
-        items += block("outline", text, "7.62cm")
+        body = block("outline", text, "7.62cm")
+        if bullet:
+            styles += ('<text:list-style style:name="B"><text:list-level-style-bullet '
+                       'text:level="1" text:bullet-char="•"/></text:list-style>')
+            body = body.replace("<text:p ", '<text:list text:style-name="B"><text:list-item><text:p ')
+            body = body.replace("</text:p>", "</text:p></text:list-item></text:list>")
+        items += body
+    if table:
+        items += ('<draw:frame svg:x="11cm" svg:y="11cm" svg:width="6cm" svg:height="2cm">'
+                  '<table:table table:name="Grid"><table:table-column/><table:table-row>'
+                  '<table:table-cell><text:p>Item</text:p></table:table-cell>'
+                  '</table:table-row></table:table></draw:frame>')
     if shape:
         paint = f'draw:fill="{fill}" draw:fill-color="#4488aa"' if fill else ""
         styles += ('<style:style style:name="Ink" style:family="graphic">'
@@ -135,3 +150,10 @@ def deck(folder, name, *, title="Budget", text="Sales outlook", points=18, foreg
     if end:
         pages += odf.page(block("title", "Summary", position), "Summary", attrs)
     return odf.package(folder / (name + ".odp"), pages, styles, media)
+
+def note_frame(x="1.905cm"):
+    return ('<presentation:notes><draw:frame presentation:class="notes" '
+            f'presentation:style-name="Box" svg:x="{x}" svg:y="12.065cm" '
+            'svg:width="15.239cm" svg:height="11.429cm"><draw:text-box>'
+            '<text:p text:style-name="P"><text:span text:style-name="F">Details</text:span>'
+            '</text:p></draw:text-box></draw:frame></presentation:notes>')

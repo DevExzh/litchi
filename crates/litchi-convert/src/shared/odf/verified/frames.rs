@@ -14,6 +14,7 @@ pub(super) struct Frames {
     text: BTreeMap<String, u16>,
     title: bool,
     body: bool,
+    has_notes: bool,
 }
 
 const CLASS: (&str, &str) = (PRESENTATIONNS, "class");
@@ -40,6 +41,7 @@ impl Frames {
     pub(super) fn begin_page(&mut self) {
         self.title = false;
         self.body = false;
+        self.has_notes = false;
     }
 
     pub(super) fn style(&mut self, n: Node<'_, '_>) -> Option<()> {
@@ -157,6 +159,43 @@ impl Frames {
         if y % 254 != 0 || !self.presentation.contains(n.attribute(STYLE)?) {
             return None;
         }
+        let text = self.paragraph(n, w, h)?;
+        match n.attribute(CLASS)? {
+            "title" if !self.title && n.parent_element()?.attribute((DRAWNS, "name"))? == text => {
+                self.title = true
+            },
+            "outline" if !self.body => self.body = true,
+            _ => return None,
+        }
+        Some(())
+    }
+
+    pub(super) fn notes(&mut self, n: Node<'_, '_>) -> Option<()> {
+        if self.has_notes || !fields(n, &[]) {
+            return None;
+        }
+        let f = child(n, (DRAWNS, "frame"))?;
+        if !fields(
+            f,
+            &[
+                (SVGNS, "x"),
+                (SVGNS, "y"),
+                (SVGNS, "width"),
+                (SVGNS, "height"),
+                STYLE,
+                CLASS,
+            ],
+        ) || !matches_notes_slot(f)
+            || !self.presentation.contains(f.attribute(STYLE)?)
+        {
+            return None;
+        }
+        self.paragraph(f, 15239, 11429)?;
+        self.has_notes = true;
+        Some(())
+    }
+
+    fn paragraph<'a>(&self, n: Node<'a, 'a>, w: i64, h: i64) -> Option<&'a str> {
         let b = child(n, (DRAWNS, "text-box"))?;
         let p = child(b, (TEXTNS, "p"))?;
         let run = child(p, (TEXTNS, "span"))?;
@@ -174,14 +213,16 @@ impl Frames {
         {
             return None;
         }
-        match n.attribute(CLASS)? {
-            // PowerPoint derives the visible slide name from title text.
-            "title" if !self.title && n.parent_element()?.attribute((DRAWNS, "name"))? == text => {
-                self.title = true
-            },
-            "outline" if !self.body => self.body = true,
-            _ => return None,
-        }
-        Some(())
+        Some(text)
     }
+}
+
+/// These are the currently emitted notes placeholder's inclusive bounds
+/// on a stock PowerPoint notes master, in hundredths of a millimetre.
+pub(crate) fn matches_notes_slot(n: Node<'_, '_>) -> bool {
+    n.attribute(CLASS) == Some("notes")
+        && units(n, "x") == Some(1905)
+        && units(n, "y") == Some(12065)
+        && units(n, "width") == Some(15239)
+        && units(n, "height") == Some(11429)
 }

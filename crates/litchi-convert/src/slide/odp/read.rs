@@ -248,6 +248,14 @@ pub(in crate::slide) fn read(
                     && let Some(t) = child(drawing, DRAWNS, "text-box")
                 {
                     drawing.consumed();
+                    if target == FileFormat::Pptx
+                        && deck.notes_master.is_none()
+                        && crate::shared::odf::verified::matches_notes_slot(drawing.raw)
+                    {
+                        for key in ["x", "y", "width", "height"] {
+                            drawing.accept((SVGNS, key));
+                        }
+                    }
                     b.paragraphs.extend(text::read(t, &styles)?.paragraphs);
                     continue;
                 }
