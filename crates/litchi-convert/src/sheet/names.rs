@@ -124,14 +124,14 @@ pub(super) fn check_consumers(
                 .as_ref()
                 .is_some_and(|formula| affected(&formula.expr))
             {
-                recorder.degraded(
-                    Category::Formulas,
+                lost_formula(
+                    recorder,
                     Location::Cell {
                         sheet,
                         row: cell.row,
                         column: cell.column,
                     },
-                    Reason::CachedValueOnly,
+                    &cell.value,
                 )?;
                 cell.formula = None;
             }
@@ -188,4 +188,17 @@ fn missing_external(node: &Expr, links: &[Option<litchi_xls::writer::book::Exter
         .and_then(|index| links.get(index))
         .and_then(Option::as_ref)
         .is_some_and(|link| link.supports(first.as_deref(), last.as_deref(), name))
+}
+
+/// Count a saved value only when the source actually supplied one.
+pub(super) fn lost_formula(
+    recorder: &mut Recorder<'_>,
+    location: Location,
+    cache: &crate::sheet::model::Value,
+) -> Result<()> {
+    if matches!(cache, crate::sheet::model::Value::Blank) {
+        recorder.dropped(Category::Formulas, location, Reason::FormulaNotTranslatable)
+    } else {
+        recorder.degraded(Category::Formulas, location, Reason::CachedValueOnly)
+    }
 }

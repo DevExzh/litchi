@@ -457,15 +457,7 @@ pub(crate) fn write(
                         },
                     }
                 } else {
-                    if matches!(cell.value, Value::Blank) {
-                        recorder.dropped(
-                            Category::Formulas,
-                            location,
-                            Reason::FormulaNotTranslatable,
-                        )?;
-                    } else {
-                        recorder.degraded(Category::Formulas, location, Reason::CachedValueOnly)?;
-                    }
+                    crate::sheet::names::lost_formula(recorder, location, &cell.value)?;
                     target.set_cell(cell.row, cell.column, plain);
                 }
             } else if !matches!(cell.value, Value::Blank) {

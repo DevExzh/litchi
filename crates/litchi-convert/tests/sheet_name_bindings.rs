@@ -1386,3 +1386,38 @@ fn external_local_alias_keeps_its_sheet_and_ordinal() {
     let name = &pkg.workbook_ref().defined_names()[0];
     assert!(name.reference.contains("[1]Sales"), "{name:?}");
 }
+
+#[test]
+fn cached_value_findings_require_a_real_result() {
+    use litchi_convert::{Reason, Severity};
+    let mut book = alias_book("37");
+    book.names[0].function = true;
+    let data = edit_part(&xlsx_bytes(&book), "/xl/worksheets/sheet1.xml", |bytes| {
+        let raw = String::from_utf8(std::mem::take(bytes)).unwrap();
+        *bytes = raw
+            .replace("<v>37</v>", "")
+            .replace("<v>41</v>", "<v>0</v>")
+            .into_bytes();
+    });
+    for target in [FileFormat::Xlsb, FileFormat::Xls] {
+        let output = convert(&data, target, &Options::new()).unwrap();
+        let findings = output.report.findings();
+        let cell = |column| {
+            findings
+                .iter()
+                .find(|f| {
+                    f.category == Category::Formulas
+                        && f.location
+                            == Location::Cell {
+                                sheet: 0,
+                                row: 0,
+                                column,
+                            }
+                })
+                .unwrap()
+        };
+        assert_eq!(cell(0).severity, Severity::Dropped);
+        assert_eq!(cell(0).reason, Reason::FormulaNotTranslatable);
+        assert_eq!(cell(1).reason, Reason::CachedValueOnly);
+    }
+}
