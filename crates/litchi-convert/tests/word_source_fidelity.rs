@@ -1116,3 +1116,13 @@ fn positioned_fields_retain_the_story_paragraph_alignment() {
         }
     }
 }
+
+#[test]
+fn implicit_rtl_odt_alignment_resolves_to_physical_left() {
+    let input = odt(
+        r#"<o:automatic-styles><s:style s:name="Leaf" s:family="paragraph"><s:paragraph-properties s:writing-mode="rl-tb"/></s:style></o:automatic-styles>"#,
+        r#"<t:p t:style-name="Leaf">פרי</t:p>"#,
+    );
+    let result = xml(&input, "/word/document.xml");
+    assert!(result.contains(r#"<w:jc w:val="right""#), "{result}");
+}

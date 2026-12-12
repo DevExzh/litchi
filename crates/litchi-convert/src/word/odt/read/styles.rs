@@ -100,7 +100,14 @@ fn resolve(p: &mut ParaProps, side: Option<&str>, rtl: bool) {
         Some("right") => Some(Alignment::Right),
         _ => None,
     };
-    direction::resolve(p, rtl, physical, direction::Source::Odt);
+    direction::resolve(
+        p,
+        rtl,
+        physical,
+        direction::Source::Odt {
+            implicit: side.is_none(),
+        },
+    );
 }
 
 impl<'a> Catalog<'a> {

@@ -3,7 +3,7 @@ use super::model::{Alignment, ParaProps};
 
 pub(super) enum Source {
     #[cfg(feature = "odt")]
-    Odt,
+    Odt { implicit: bool },
     #[cfg(feature = "rtf")]
     Rtf {
         start: Option<i32>,
@@ -30,7 +30,12 @@ pub(super) fn resolve(p: &mut ParaProps, rtl: bool, physical: Option<Alignment>,
             p.indent_right = end.or(p.indent_right);
         },
         #[cfg(feature = "odt")]
-        Source::Odt => {
+        Source::Odt { implicit } => {
+            // The source defaults to physical left. Word's implicit start
+            // places a bidi paragraph on the opposite side.
+            if implicit && rtl {
+                p.alignment = Some(Alignment::Right);
+            }
             // ODF tab positions are relative to the paragraph indent.
             let origin = p.indent_left.unwrap_or_default();
             for stop in &mut p.tabs {
