@@ -4,8 +4,22 @@ use super::*;
 use litchi_sheet::formula::{CellRef, Function, Reference, SheetScope, text};
 use std::collections::{HashMap, HashSet};
 
-pub(super) fn resolve(book: &mut Workbook, rec: &mut Recorder<'_>) -> Result<()> {
+pub(super) fn resolve(
+    book: &mut Workbook,
+    cell_destinations: bool,
+    rec: &mut Recorder<'_>,
+) -> Result<()> {
     let renames = sheet_names(book, rec)?;
+    let bind_cells = cell_destinations || !renames.is_empty();
+    if !bind_cells
+        && book.names.is_empty()
+        && book
+            .sheets
+            .iter()
+            .all(|sheet| sheet.conditional_formats.is_empty() && sheet.hyperlinks.is_empty())
+    {
+        return Ok(());
+    }
     let names: HashSet<_> = book
         .names
         .iter()
@@ -20,7 +34,7 @@ pub(super) fn resolve(book: &mut Workbook, rec: &mut Recorder<'_>) -> Result<()>
         .map(|s| (s.name.clone(), s.name.clone()))
         .collect();
     tabs.extend(renames.clone());
-    rewrite_references(book, &renames, &tabs, &names, rec)?;
+    rewrite_references(book, bind_cells, &renames, &tabs, &names, rec)?;
     for (i, sheet) in book.sheets.iter_mut().enumerate() {
         for mut link in std::mem::take(&mut sheet.hyperlinks) {
             if let Some(fragment) = link.location.as_mut() {
@@ -131,6 +145,7 @@ fn sheet_names(book: &mut Workbook, rec: &mut Recorder<'_>) -> Result<HashMap<St
 
 fn rewrite_references(
     book: &mut Workbook,
+    bind_cells: bool,
     renames: &HashMap<String, String>,
     tabs: &HashMap<String, String>,
     names: &HashSet<(NameScope, String)>,
@@ -225,17 +240,19 @@ fn rewrite_references(
     }
     for (i, sheet) in book.sheets.iter_mut().enumerate() {
         let scope = NameScope::Sheet(i);
-        for cell in &mut sheet.cells {
-            if let Some(f) = &mut cell.formula {
-                rewrite(
-                    &mut f.expr,
-                    scope,
-                    Location::Cell {
-                        sheet: i,
-                        row: cell.row,
-                        column: cell.column,
-                    },
-                )?;
+        if bind_cells {
+            for cell in &mut sheet.cells {
+                if let Some(f) = &mut cell.formula {
+                    rewrite(
+                        &mut f.expr,
+                        scope,
+                        Location::Cell {
+                            sheet: i,
+                            row: cell.row,
+                            column: cell.column,
+                        },
+                    )?;
+                }
             }
         }
         for cf in &mut sheet.conditional_formats {

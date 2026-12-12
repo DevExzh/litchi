@@ -1804,3 +1804,24 @@ fn deleted_references_and_translated_error_constants_require_findings() {
         );
     }
 }
+
+#[test]
+fn last_formula_in_a_repeat_follows_the_same_reference_and_link_rules() {
+    let (book, report) = workbook(
+        r##"<table:table table:name="S"><table:table-row><table:table-cell table:number-columns-repeated="3" table:formula="of:=HYPERLINK(&quot;#'Q1 Plan'.A1&quot;;[.A2])" office:value-type="string" office:string-value="Open"/></table:table-row></table:table><table:table table:name="Q1 Plan"/>"##,
+    );
+    let text = book.sheets[0]
+        .cells
+        .iter()
+        .map(|cell| litchi_sheet::formula::text::print(&cell.formula.as_ref().unwrap().expr))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        text,
+        [
+            r##"HYPERLINK("#'Q1 Plan'!A1",A2)"##,
+            r##"HYPERLINK("#'Q1 Plan'!A1",B2)"##,
+            r##"HYPERLINK("#'Q1 Plan'!A1",C2)"##
+        ]
+    );
+    assert_eq!(report.findings_in(Category::Hyperlinks).count(), 0);
+}

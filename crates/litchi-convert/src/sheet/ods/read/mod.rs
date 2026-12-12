@@ -100,6 +100,7 @@ pub(in crate::sheet) fn read_for_target(
     formats.named_styles(common.iter().chain([&doc]), &mut book, target, rec)?;
     let mut retained = 0u64;
     let mut ambiguous_outline = None;
+    let mut cell_destinations = false;
     // Row properties stay runs until every sheet has been counted.
     let mut row_runs = Vec::<(usize, u32, u32, RowInfo)>::new();
     let mut row_bytes = 0u64;
@@ -251,6 +252,7 @@ pub(in crate::sheet) fn read_for_target(
                 }));
         let mut row_records = 0u64;
         let mut grid = Grid {
+            cell_destinations: &mut cell_destinations,
             conditional_columns,
             inline_columns,
             book: &mut book,
@@ -473,7 +475,7 @@ pub(in crate::sheet) fn read_for_target(
     crate::shared::odf::read::auxiliary(&pkg, FORMAT, target, rec, |d, r| {
         views::read(d, &mut book, target, r)
     })?;
-    links::resolve(&mut book, rec)?;
+    links::resolve(&mut book, cell_destinations, rec)?;
     Ok(book)
 }
 
@@ -912,6 +914,7 @@ struct Grid<'a, 'src, 'opts> {
     rec: &'a mut Recorder<'opts>,
     index: usize,
     retained: &'a mut u64,
+    cell_destinations: &'a mut bool,
     conditional_columns: Vec<(u32, u32, Node<'src, 'src>)>,
     inline_columns: bool,
     hidden_default: bool,
@@ -1257,7 +1260,7 @@ impl Grid<'_, '_, '_> {
             .copied((TABLENS, "formula"))
             .map(formula::parse)
             .transpose();
-        let formula = match formula {
+        let mut formula = match formula {
             Ok(v) => v,
             Err(e) => {
                 self.rec.degraded(Category::Formulas, loc, e)?;
@@ -1270,11 +1273,20 @@ impl Grid<'_, '_, '_> {
             self.rec
                 .degraded(Category::Formulas, loc, Reason::Approximated)?;
         }
+        let mut contains_time = false;
         if let Some(expr) = &formula {
+            // Collect facts once per source expression. Repeated rows and
+            // columns shift coordinates but retain the same function calls.
             let mut error_result = false;
-            expr.walk(&mut |node| {
-                error_result |= matches!(node,Expr::Error(_)) ||
-                    matches!(node,Expr::Reference(reference) if reference.target == Target::Error);
+            expr.walk(&mut |node| match node {
+                Expr::Error(_) => error_result = true,
+                Expr::Reference(reference) => error_result |= reference.target == Target::Error,
+                Expr::Call(litchi_sheet::formula::Function::Named(name), _) => {
+                    contains_time |= temporal_format(node).is_some();
+                    *self.cell_destinations |=
+                        matches!(name.as_str(), "ADDRESS" | "INDIRECT" | "HYPERLINK");
+                },
+                _ => {},
             });
             if error_result {
                 // The formats have different error vocabularies. Even a
@@ -1311,7 +1323,7 @@ impl Grid<'_, '_, '_> {
             } else {
                 // Date subtraction may be a duration and a numeric offset can
                 // change a clock into a date. General is unsafe for either.
-                expr.walk(&mut |part| uncertain_display |= temporal_format(part).is_some());
+                uncertain_display = contains_time;
                 0
             }
         } else {
@@ -1493,8 +1505,14 @@ impl Grid<'_, '_, '_> {
                     .degraded(Category::NumberFormats, loc, Reason::Approximated)?;
                 uncertain_display = false;
             }
-            let formula = formula.as_ref().map(|expr| {
-                let mut expr = expr.clone();
+            // Only additional copies need allocation. Consume the original
+            // on the last column, including the common single-cell case.
+            let expression = if column == range.last_column {
+                formula.take()
+            } else {
+                formula.clone()
+            };
+            let formula = expression.map(|mut expr| {
                 shift(&mut expr, 0, column - c);
                 Box::new(Formula {
                     expr,
