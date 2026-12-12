@@ -5,13 +5,13 @@ use crate::hyperlinks::Hyperlink;
 use crate::merged_cells::MergedCell;
 use crate::package::cell::CellHeader;
 use crate::package::data_validation::{Settings, Validation};
-use crate::package::formula::{Context, Group, ParsedFormula};
+use crate::package::formula::{Group, ParsedFormula};
 use crate::package::records::Stream;
 use crate::package::shared_strings::SharedString;
 use crate::package::web_extension_bindings::Binding;
 use crate::sheet::{AutoFilter, ColumnInfo, RowInfo, SheetProtection, StrongProtection};
 use litchi_core::sheet::CellValue;
-use std::io::{Read, Seek};
+use std::io::Read;
 use std::sync::Arc;
 
 pub(super) struct ParsedFormulaCell {
@@ -41,18 +41,18 @@ impl Dimensions {
 /// XLSB cells reader
 pub struct CellsReader<'a, RS>
 where
-    RS: Read + Seek,
+    RS: Read,
 {
     pub(super) iter: Stream<RS>,
     pub(super) shared_strings: &'a [SharedString],
-    pub(super) formula_context: &'a Context,
+    pub(super) formula_context: &'a dyn super::FormulaContext,
     pub(super) cell_xf_count: usize,
     pub(super) raw_limits: crate::raw::Limits,
     pub(super) dimensions: Dimensions,
     pub(super) current_row: u32,
     pub(super) last_row: Option<u32>,
     pub(super) buf: Vec<u8>,
-    pub(super) pending_record: Option<(crate::raw::Kind, Vec<u8>)>,
+    pub(crate) scenarios: Option<crate::package::scenarios::Manager>,
     pub(super) formula_groups: Vec<Arc<Group>>,
     /// Merged cells found in the worksheet
     pub merged_cells: Vec<MergedCell>,

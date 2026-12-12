@@ -13,6 +13,58 @@ use crate::raw::{Record, Records, kind};
 
 const MAX_MANAGER_RECORDS: usize = MAX_SCENARIOS * (MAX_CHANGED_CELLS + 2) + MAX_UNKNOWN_RECORDS;
 
+/// Capture only Scenario Manager records, even when a collection straddles
+/// inflater windows or occurs outside the ordinary feature tail. The same
+/// balanced-block and payload parser serves the streaming and edit paths.
+#[derive(Default)]
+pub(crate) struct Collection {
+    bytes: Vec<u8>,
+    inside: bool,
+    records: usize,
+}
+
+impl Collection {
+    #[inline]
+    pub(crate) fn observe(&mut self, record: Record<'_>, limits: crate::raw::Limits) -> Result<()> {
+        if self.inside || matches!(record.kind(), kind::BEGIN_SCEN_MAN | kind::END_SCEN_MAN) {
+            self.append(record, limits)?;
+        }
+        Ok(())
+    }
+
+    fn append(&mut self, record: Record<'_>, limits: crate::raw::Limits) -> Result<()> {
+        match record.kind() {
+            kind::BEGIN_SCEN_MAN => self.inside = true,
+            kind::END_SCEN_MAN => self.inside = false,
+            _ => {
+                if self.records >= MAX_MANAGER_RECORDS {
+                    return Err(Error::Unrecognized {
+                        typ: "Scenario Manager collection",
+                        val: "record count exceeds",
+                    });
+                }
+                self.records += 1;
+            },
+        }
+        self.bytes
+            .try_reserve(record.len() + 6)
+            .map_err(|source| Error::Allocation {
+                resource: "worksheet scenario collection",
+                source,
+            })?;
+        crate::raw::Encoder::new(&mut self.bytes, limits)
+            .write_record(record.kind(), record.payload())?;
+        Ok(())
+    }
+
+    pub(crate) fn finish(&self, limits: crate::raw::Limits) -> Result<Option<Manager>> {
+        if self.bytes.is_empty() {
+            return Ok(None);
+        }
+        parse_worksheet(&self.bytes, limits)
+    }
+}
+
 struct Block<'a> {
     begin: usize,
     header: &'a [u8],

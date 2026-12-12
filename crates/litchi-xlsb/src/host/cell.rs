@@ -289,6 +289,16 @@ impl Cell {
         self.formula_resolution_status
     }
 
+    pub(crate) fn into_cached_value(self) -> Box<CellValue> {
+        match self.value {
+            CellValue::Formula {
+                cached_value: Some(value),
+                ..
+            } => value,
+            value => Box::new(value),
+        }
+    }
+
     /// Source-stored cached result for a formula, never an evaluated result.
     pub fn cached_value(&self) -> Option<&CellValue> {
         self.formula_resolution_status?;

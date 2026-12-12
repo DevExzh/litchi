@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 use std::fmt;
-use std::io::{self, Cursor, Read, Write};
+use std::io::{self, Read, Write};
 use std::ops::ControlFlow;
 use std::sync::{Arc, Mutex};
 
@@ -18,11 +18,12 @@ use once_cell::sync::OnceCell;
 use super::cache::{Limits as WorksheetCacheLimits, Stats, WorksheetCache};
 use super::catalog::{Kind, State};
 use super::model::Workbook;
-use crate::binary_index::WorksheetData;
 use crate::external_link::{ExternalLinkLimits, Link};
 use crate::leniency::{Leniency, Tolerance, ToleranceReport};
+use crate::package::cells_reader::{CellSink, CellsReader, FormulaContext};
 use crate::package::error::{Error, Result};
 use crate::package::formula::{Context, Definition, ExternalBook};
+use crate::package::records::Stream;
 use crate::package::shared_strings::SharedString;
 use crate::package::styles_table::StylesTable;
 use crate::package::table::Table;
@@ -71,6 +72,8 @@ struct SheetMetadata {
     state: State,
     /// The compact worksheet repair report survives semantic-cache eviction.
     tolerance: OnceCell<ToleranceReport>,
+    /// A complete scalar walk supersedes partial feature and indexed reads.
+    sequential_tolerance: OnceCell<Box<ToleranceReport>>,
     /// Repairs from the scalar-only indexed projection. A later successful
     /// full worksheet read supersedes this report in the aggregate accessor.
     cached_value_tolerance: OnceCell<ToleranceReport>,
@@ -273,11 +276,9 @@ impl SourceBackedIndexedWorksheet {
         F: FnMut(crate::binary_index::CellOffset, CellValue) -> ControlFlow<B>,
     {
         let _ = preflight_package(&self.inner.package)?;
-        let result = self.inner.scan_values(
-            WorksheetData::Pinned(self.worksheet.as_bytes()),
-            self.limits,
-            visit,
-        );
+        let result = self
+            .inner
+            .scan_values(self.worksheet.as_bytes(), self.limits, visit);
         postflight_package(&self.inner.package)?;
         result
     }
@@ -286,7 +287,7 @@ impl SourceBackedIndexedWorksheet {
 impl SourceInner {
     fn scan_values<B>(
         &self,
-        worksheet: WorksheetData<'_>,
+        worksheet: &[u8],
         limits: crate::binary_index::Limits,
         mut visit: impl FnMut(crate::binary_index::CellOffset, CellValue) -> ControlFlow<B>,
     ) -> Result<(ControlFlow<B>, ToleranceReport)> {
@@ -620,6 +621,7 @@ impl SourceBackedWorkbook {
                     state,
                     tolerance: OnceCell::new(),
                     cached_value_tolerance: OnceCell::new(),
+                    sequential_tolerance: OnceCell::new(),
                     pane_tolerance: OnceCell::new(),
                     build: Mutex::new(()),
                     first_batch: OnceCell::new(),
@@ -717,6 +719,7 @@ impl SourceBackedWorkbook {
                 state,
                 tolerance: OnceCell::new(),
                 cached_value_tolerance: OnceCell::new(),
+                sequential_tolerance: OnceCell::new(),
                 pane_tolerance: OnceCell::new(),
                 build: Mutex::new(()),
                 first_batch: OnceCell::new(),
@@ -808,8 +811,8 @@ impl SourceBackedWorkbook {
     /// Worksheet streams are parsed lazily. Their compact reports are
     /// retained beside the worksheet catalog, so cache eviction and a later
     /// materialization do not append the same report twice. A scalar-only
-    /// indexed fallback has a parallel report slot; a successful full read
-    /// takes precedence for that worksheet. A failed or cancelled read
+    /// indexed fallback and a completed sequential scan have separate slots.
+    /// A successful full read takes precedence for that worksheet. A failed or cancelled read
     /// publishes neither its semantic value nor its report. The accessor does
     /// not parse source parts. Its source and execution fences run before and
     /// after the report snapshot, so callers cannot observe a report from a
@@ -821,6 +824,8 @@ impl SourceBackedWorkbook {
         for sheet in &self.inner.sheets {
             if let Some(full) = sheet.tolerance.get() {
                 report.append(full);
+            } else if let Some(sequential) = sheet.sequential_tolerance.get() {
+                report.append(sequential);
             } else {
                 if let Some(cached) = sheet.cached_value_tolerance.get() {
                     report.append(cached);
@@ -1407,8 +1412,9 @@ impl SourceBackedWorksheet {
     /// byte, record, cell and string limits. This scan needs no binary index.
     /// Numbers are raw serial values and formulas return their stored results.
     /// The scan checks worksheet framing, row headers, cached cell layouts,
-    /// formula stream lengths and shared or array formula placement. It does
-    /// not resolve or evaluate cell formulas. As in a grid query through XFD,
+    /// formula streams, shared or array formula placement, and worksheet
+    /// features. It uses stored results without evaluating formulas.
+    /// As in a grid query through XFD,
     /// cells with zero-based columns above 16,383 are omitted after decoding.
     /// Rows are buffered individually to match the grid's ordering and
     /// last-value semantics for repeated coordinates. Returning
@@ -1420,8 +1426,9 @@ impl SourceBackedWorksheet {
     /// # Errors
     ///
     /// Returns an error for a non-worksheet, malformed worksheet records,
-    /// invalid row order or row numbers, an unreadable cached value, a
-    /// misplaced formula definition, a limit violation or a source failure.
+    /// invalid row order or row numbers, an unreadable cached value, an
+    /// invalid formula or related comments part, an unsupported worksheet
+    /// feature, a limit violation or a source failure.
     pub fn visit_cached_values<B>(
         &self,
         visit: impl FnMut(crate::binary_index::CellOffset, CellValue) -> ControlFlow<B>,
@@ -1447,24 +1454,15 @@ impl SourceBackedWorksheet {
                 limits.source_bytes,
                 crate::binary_index::LimitKind::WorksheetBytes.into(),
             )?;
-            // Keep the original managed reservation and work accounting.
-            let data;
-            let worksheet = if self.inner.package.execution_context().is_some() {
-                data = part.data()?;
-                WorksheetData::Pinned(data.as_bytes())
-            } else {
-                WorksheetData::Stream(part)
-            };
-            self.inner.visit_sheet_values(
-                worksheet,
-                self.metadata().workbook_position,
-                limits,
-                visit,
-            )
+            self.walk_selected(&part, Some(limits), &mut values::Values::new(visit))
         })();
         postflight_package(&self.inner.package)?;
         let (flow, report) = result?;
-        self.inner.lock_tolerance().append(&report);
+        if flow.is_continue() {
+            self.metadata()
+                .sequential_tolerance
+                .get_or_init(|| Box::new(report));
+        }
         Ok(flow)
     }
 
@@ -1856,27 +1854,100 @@ impl SourceBackedWorksheet {
     }
 
     fn parse_materialized(&self, partname: PackURI) -> Result<Worksheet> {
-        let inputs = self.materialization_inputs(partname)?;
-        let mut worksheet = Workbook::read_worksheet(
-            Cursor::new(inputs.data.as_bytes()),
-            inputs.name,
-            inputs.shared_strings.as_slice(),
-            &inputs.formula_context,
-            inputs.workbook_position,
-            inputs.cell_xf_count,
-            self.inner.raw_limits,
-            self.inner.leniency,
-        )?;
-        worksheet.set_scenarios(crate::package::scenarios::parse_worksheet(
-            inputs.data.as_bytes(),
-            self.inner.raw_limits,
-        )?);
-        if let Some(partname) = inputs.comments_part {
-            for comment in self.read_comments(&partname, worksheet.tolerance_report_mut())? {
-                worksheet.add_comment(comment);
-            }
+        if self.inner.incomplete_formula_context {
+            return Err(Error::UnsupportedFeature(
+                "source-backed XLSB worksheet materialization requires deferred PivotTable formula owners",
+            ));
         }
+        let part = self.inner.package.part(&partname)?;
+        let mut worksheet = Worksheet::new(self.metadata().name.clone());
+        let (_, report) = self.walk_selected(&part, None, &mut worksheet)?;
+        worksheet.set_tolerance_report(report);
         Ok(worksheet)
+    }
+
+    /// A grid pins the worksheet in the package cache. An unmanaged scalar
+    /// read borrows a verified inflater. Both enter the same record walker,
+    /// including its feature, scenario and related-comment validation.
+    fn walk_selected<S: CellSink>(
+        &self,
+        part: &PartView<'_>,
+        scan_limits: Option<crate::binary_index::Limits>,
+        sink: &mut S,
+    ) -> Result<(ControlFlow<S::Break>, ToleranceReport)> {
+        let context = SheetContext {
+            sheet: self,
+            loaded: OnceCell::new(),
+        };
+        if scan_limits.is_none() {
+            // Complete materialization promises to check the workbook table
+            // catalog even on sheets without any formula-bearing records.
+            context.get()?;
+        }
+        let comments = Self::worksheet_relationships(part)?;
+        let strings = self.inner.shared_strings()?;
+        let xf_count = self.inner.styles()?.cell_xfs.len();
+        let raw = scan_limits.map_or(self.inner.raw_limits, |limits| limits.raw);
+        let mut decode = |input: &mut dyn Read| {
+            let stream = Stream::new(input, raw)
+                .source_backed(scan_limits.map_or(usize::MAX, |limits| limits.max_records));
+            let mut reader = CellsReader::new(
+                stream,
+                &strings,
+                &context,
+                xf_count,
+                raw,
+                self.inner.leniency,
+            )?;
+            let flow = reader.walk(
+                sink,
+                scan_limits.map_or(usize::MAX, |limits| limits.max_cells),
+            )?;
+            if flow.is_continue() {
+                if let Some(uri) = &comments {
+                    let entries = self.read_comments(uri, &mut reader.tolerance)?;
+                    if let Some(grid) = sink.worksheet() {
+                        for comment in entries {
+                            grid.add_comment(comment);
+                        }
+                    }
+                }
+                if let Some(grid) = sink.worksheet() {
+                    return Ok((flow, reader.publish(grid)));
+                }
+            }
+            Ok((flow, reader.tolerance))
+        };
+        if scan_limits.is_some() && self.inner.package.execution_context().is_none() {
+            part.with_verified_decoded_reader(|reader| decode(reader))
+                .map_err(|error| match error {
+                    litchi_opc::VerifiedDecodedReaderError::Opc { error, .. } => error.into(),
+                    litchi_opc::VerifiedDecodedReaderError::Callback(error) => error,
+                    _ => Error::InvalidFormat("worksheet archive verification failed"),
+                })
+        } else {
+            let data = part.data()?;
+            decode(&mut data.as_bytes())
+        }
+    }
+
+    fn worksheet_relationships(worksheet_part: &PartView<'_>) -> Result<Option<PackURI>> {
+        if worksheet_part.rels().iter().any(|relationship| {
+            relationship.reltype().contains("/slicer")
+                || relationship.reltype().contains("/timeline")
+        }) {
+            return Err(Error::UnsupportedFeature(
+                "source-backed XLSB worksheet materialization does not yet include slicer or timeline views",
+            ));
+        }
+        optional_related_part(
+            worksheet_part,
+            &[
+                relationship_type::COMMENTS,
+                relationship_type::STRICT_COMMENTS,
+            ],
+            "comments",
+        )
     }
 
     /// What reading the worksheet stream needs, with every refusal the
@@ -1892,22 +1963,7 @@ impl SourceBackedWorksheet {
         let external_books = self.inner.external_books()?;
         let tables = self.inner.tables()?;
         let worksheet_part = self.inner.package.part(&partname)?;
-        if worksheet_part.rels().iter().any(|relationship| {
-            relationship.reltype().contains("/slicer")
-                || relationship.reltype().contains("/timeline")
-        }) {
-            return Err(Error::UnsupportedFeature(
-                "source-backed XLSB worksheet materialization does not yet include slicer or timeline views",
-            ));
-        }
-        let comments_part = optional_related_part(
-            &worksheet_part,
-            &[
-                relationship_type::COMMENTS,
-                relationship_type::STRICT_COMMENTS,
-            ],
-            "comments",
-        )?;
+        let comments_part = Self::worksheet_relationships(&worksheet_part)?;
         let worksheet_data = worksheet_part.data()?;
         for record in Records::new(worksheet_data.as_bytes(), self.inner.raw_limits) {
             if record?.kind() == kind::BEGIN_SPARKLINE_GROUPS {
@@ -1964,6 +2020,26 @@ impl SourceBackedWorksheet {
             .ok_or(Error::UnsupportedFeature(
                 "selected XLSB sheet tab has no physical sheet part",
             ))
+    }
+}
+
+/// One deferred context for cell formulas, CF, DV and web bindings.
+struct SheetContext<'a> {
+    sheet: &'a SourceBackedWorksheet,
+    loaded: OnceCell<Context>,
+}
+
+impl FormulaContext for SheetContext<'_> {
+    fn get(&self) -> Result<&Context> {
+        self.loaded.get_or_try_init(|| {
+            let inner = &self.sheet.inner;
+            let mut context = inner
+                .formula_context
+                .for_sheet(self.sheet.metadata().workbook_position);
+            context.external_books = inner.external_books()?;
+            context.tables = inner.tables()?;
+            Ok(context)
+        })
     }
 }
 

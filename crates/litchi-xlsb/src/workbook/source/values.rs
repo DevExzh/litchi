@@ -1,53 +1,20 @@
-//! Row-major scalar projection of an XLSB worksheet, independent of the
-//! optional binary index. Only the grid resolves cell formula tokens.
+//! Row-major scalar storage for the shared worksheet record walker.
 
-use std::io::Cursor;
 use std::ops::ControlFlow;
 
-use super::{CellValue, Error, Result, SourceInner, Tolerance, ToleranceReport, WorksheetData};
-use crate::binary_index::{CellOffset, LimitKind, Limits, MAX_COLUMN_INDEX};
-use crate::package::cells_reader::{
-    CellContent, CellsReader, DataRecord, FormulaSite, GroupRole, Scalar, decode_cell,
-    orphan_definition, parse_row_info, shared_value,
-};
-use crate::package::records::Stream;
-use crate::raw::{self, kind};
-
-enum Phase {
-    Preamble,
-    Rows,
-    Features,
-    Finished,
-}
-
-/// The grid consumes worksheet views and feature collections from a
-/// contiguous stream. Retain only the sections outside the cell table.
-/// Even misplaced cell and group records need only their kind here.
-fn append_metadata(
-    bytes: &mut Vec<u8>,
-    record: raw::Record<'_>,
-    limits: raw::Limits,
-) -> Result<()> {
-    let data = match DataRecord::classify(record.kind()) {
-        DataRecord::Cell | DataRecord::Definition(_) | DataRecord::Row => &[][..],
-        DataRecord::Other | DataRecord::End => record.payload(),
-    };
-    // At most two kind bytes and four length bytes per BIFF12 record.
-    bytes
-        .try_reserve(6 + data.len())
-        .map_err(|source| Error::Allocation {
-            resource: "worksheet metadata records",
-            source,
-        })?;
-    raw::Encoder::new(bytes, limits).write_record(record.kind(), data)?;
-    Ok(())
-}
+use super::{CellValue, Error, Result};
+use crate::binary_index::{CellOffset, MAX_COLUMN_INDEX};
+use crate::package::cell::{Cell, CellHeader};
+use crate::package::cells_reader::{CellSink, Scalar, shared_value};
+use crate::package::shared_strings::SharedString;
+use crate::raw::Limits;
 
 /// Defer SST expansion until delivery. Repeated references to a long string
 /// must not multiply the memory held by a single row.
 enum Value {
     Scalar(Scalar),
     Shared(u32),
+    Cached(Box<CellValue>),
 }
 
 #[derive(Default)]
@@ -101,184 +68,61 @@ impl Row {
     }
 }
 
-impl SourceInner {
-    pub(super) fn visit_sheet_values<B>(
-        &self,
-        worksheet: WorksheetData<'_>,
-        sheet_index: usize,
-        limits: Limits,
-        mut visit: impl FnMut(CellOffset, CellValue) -> ControlFlow<B>,
-    ) -> Result<(ControlFlow<B>, ToleranceReport)> {
-        let mut report = ToleranceReport::default();
-        let mut strings = None;
-        let mut deliver = |offset, value| {
+pub(super) struct Values<F> {
+    row: Row,
+    visit: F,
+}
+
+impl<F> Values<F> {
+    pub(super) fn new(visit: F) -> Self {
+        Self {
+            row: Row::default(),
+            visit,
+        }
+    }
+}
+
+impl<B, F: FnMut(CellOffset, CellValue) -> ControlFlow<B>> CellSink for Values<F> {
+    type Break = B;
+    const KEEP_ROWS: bool = false;
+
+    #[inline(always)]
+    fn scalar(
+        &mut self,
+        at: CellOffset,
+        _header: CellHeader,
+        value: Scalar,
+    ) -> Result<ControlFlow<B>> {
+        self.row.push(at, Value::Scalar(value))?;
+        Ok(ControlFlow::Continue(()))
+    }
+
+    #[inline(always)]
+    fn shared(
+        &mut self,
+        at: CellOffset,
+        _header: CellHeader,
+        index: u32,
+        _strings: &[SharedString],
+        _limits: Limits,
+    ) -> Result<ControlFlow<B>> {
+        self.row.push(at, Value::Shared(index))?;
+        Ok(ControlFlow::Continue(()))
+    }
+
+    fn cell(&mut self, at: CellOffset, cell: Cell) -> Result<ControlFlow<B>> {
+        self.row.push(at, Value::Cached(cell.into_cached_value()))?;
+        Ok(ControlFlow::Continue(()))
+    }
+
+    fn finish_row(&mut self, strings: &[SharedString], limits: Limits) -> Result<ControlFlow<B>> {
+        self.row.flush(&mut |offset, value| {
             let value = match value {
                 Value::Scalar(value) => value.into(),
-                Value::Shared(index) => {
-                    let table = match &strings {
-                        Some(table) => table,
-                        None => strings.insert(self.shared_strings()?),
-                    };
-                    shared_value(table.as_slice(), index, limits.raw)?
-                },
+                Value::Shared(index) => shared_value(strings, index, limits)?,
+                Value::Cached(value) => *value,
             };
-            Ok(visit(offset, value))
-        };
-        let cell_xf_count = self.styles()?.cell_xfs.len();
-        let context = self.formula_context.for_sheet(sheet_index);
-        let mut phase = Phase::Preamble;
-        let mut metadata = Vec::new();
-        let mut reader = None;
-        let mut previous_row = None;
-        let mut formula: Option<FormulaSite> = None;
-        let mut ranges = Vec::new();
-        let mut current = Row::default();
-        let mut record_count = 0usize;
-        let mut cell_count = 0usize;
-        let flow = worksheet.visit(
-            limits,
-            #[inline(always)]
-            |record| {
-                record_count += 1;
-                if record_count > limits.max_records {
-                    if let ControlFlow::Break(value) = current.flush(&mut deliver)? {
-                        return Ok(ControlFlow::Break(value));
-                    }
-                    return Err(Error::limit(
-                        LimitKind::WorksheetRecords,
-                        record_count,
-                        limits.max_records,
-                    ));
-                }
-                let typ = record.kind();
-                let data = record.payload();
-                match phase {
-                    Phase::Preamble => {
-                        append_metadata(&mut metadata, record, limits.raw)?;
-                        if typ == kind::BEGIN_SHEET_DATA {
-                            let prefix = Cursor::new(std::mem::take(&mut metadata));
-                            let mut header = CellsReader::new(
-                                Stream::new(prefix, limits.raw),
-                                &[],
-                                &context,
-                                cell_xf_count,
-                                limits.raw,
-                                self.leniency,
-                            )?;
-                            report = std::mem::take(&mut header.tolerance);
-                            reader = Some(header);
-                            phase = Phase::Rows;
-                        }
-                        return Ok(ControlFlow::Continue(()));
-                    },
-                    Phase::Rows => {},
-                    Phase::Features => {
-                        append_metadata(&mut metadata, record, limits.raw)?;
-                        if typ == kind::END_SHEET {
-                            phase = Phase::Finished;
-                        }
-                        return Ok(ControlFlow::Continue(()));
-                    },
-                    Phase::Finished => return Ok(ControlFlow::Continue(())),
-                }
-                let next = DataRecord::classify(typ);
-                if let Some(site) = formula.take() {
-                    match site.follow(next, data, limits.raw, &ranges, |range| *range)? {
-                        GroupRole::Definition(frame) => {
-                            ranges.try_reserve(1).map_err(|source| Error::Allocation {
-                                resource: "worksheet formula ranges",
-                                source,
-                            })?;
-                            ranges.push(frame.range);
-                            return Ok(ControlFlow::Continue(()));
-                        },
-                        GroupRole::Member(_) | GroupRole::Standalone => {},
-                    }
-                }
-                match next {
-                    DataRecord::Row => {
-                        let info = parse_row_info(
-                            data,
-                            cell_xf_count,
-                            previous_row,
-                            Tolerance::recording(&mut report),
-                            false,
-                        )?;
-                        // Cells before the first header already belong to row zero.
-                        // Its explicit header continues that same row.
-                        if info.row != previous_row.unwrap_or(0)
-                            && let ControlFlow::Break(value) = current.flush(&mut deliver)?
-                        {
-                            return Ok(ControlFlow::Break(value));
-                        }
-                        previous_row = Some(info.row);
-                    },
-                    DataRecord::End => {
-                        if let ControlFlow::Break(value) = current.flush(&mut deliver)? {
-                            return Ok(ControlFlow::Break(value));
-                        }
-                        phase = Phase::Features;
-                    },
-                    DataRecord::Cell => {
-                        cell_count += 1;
-                        if cell_count > limits.max_cells {
-                            if let ControlFlow::Break(value) = current.flush(&mut deliver)? {
-                                return Ok(ControlFlow::Break(value));
-                            }
-                            return Err(Error::limit(
-                                LimitKind::WorksheetCells,
-                                cell_count,
-                                limits.max_cells,
-                            ));
-                        }
-                        let row = previous_row.unwrap_or(0);
-                        let (header, content) = decode_cell(
-                            typ,
-                            data,
-                            row,
-                            cell_xf_count,
-                            limits.raw,
-                            self.leniency,
-                            &mut report,
-                        )?;
-                        let offset = CellOffset {
-                            row,
-                            column: header.col,
-                            offset: u64::try_from(record.offset()).map_err(|_source| {
-                                Error::CapacityOverflow {
-                                    resource: "worksheet cell offset",
-                                }
-                            })?,
-                            record_kind: typ.get(),
-                        };
-                        let value = match content {
-                            CellContent::Scalar(value) => Value::Scalar(value),
-                            CellContent::Formula {
-                                cached_value,
-                                streams,
-                                ..
-                            } => {
-                                formula = Some(FormulaSite::new((row, header.col), &streams)?);
-                                Value::Scalar(cached_value)
-                            },
-                            CellContent::Shared(index) => Value::Shared(index),
-                            CellContent::Rich(rich) => Value::Scalar(Scalar::String(rich.text)),
-                        };
-                        current.push(offset, value)?;
-                    },
-                    DataRecord::Definition(_) => return Err(orphan_definition()),
-                    DataRecord::Other => {},
-                }
-                Ok(ControlFlow::Continue(()))
-            },
-        )?;
-        if flow.is_continue() {
-            let (Some(mut reader), Phase::Features | Phase::Finished) = (reader, phase) else {
-                return Err(Error::UnexpectedEndOfStream("BIFF12 record header"));
-            };
-            reader.read_feature_tail(Cursor::new(metadata))?;
-            report.append(&reader.tolerance);
-        }
-        Ok((flow, report))
+            Ok((self.visit)(offset, value))
+        })
     }
 }

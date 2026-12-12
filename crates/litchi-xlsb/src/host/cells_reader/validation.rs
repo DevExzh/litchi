@@ -22,7 +22,7 @@ use crate::raw::{Kind, kind};
 use crate::sheet::{AutoFilter, ColumnInfo, RowInfo, SheetProtection, StrongProtection};
 use litchi_core::binary;
 use std::collections::{HashMap, HashSet};
-use std::io::{Read, Seek};
+use std::io::Read;
 
 /// `BrtColInfo` flag bits MS-XLSB 2.4.323 defines: fHidden, fUserSet,
 /// fBestFit, fPhonetic, iOutLevel, and fCollapsed.
@@ -30,7 +30,7 @@ const COLUMN_INFO_DEFINED_FLAGS: u16 = 0x170F;
 
 impl<'a, RS> CellsReader<'a, RS>
 where
-    RS: Read + Seek,
+    RS: Read,
 {
     pub(super) fn parse_column_info(
         data: &[u8],
@@ -201,7 +201,7 @@ where
                     let rule = Validation::parse_classic_with(
                         &self.buf,
                         prelude.take_list()?,
-                        self.formula_context,
+                        self.formula_context.get()?,
                         self.raw_limits,
                         &mut Tolerance::recording(&mut self.tolerance),
                         location,
@@ -248,7 +248,7 @@ where
                     self.data_validations
                         .push(Validation::parse_extension14_with(
                             &self.buf,
-                            self.formula_context,
+                            self.formula_context.get()?,
                             self.raw_limits,
                             &mut Tolerance::recording(&mut self.tolerance),
                             location,
@@ -296,7 +296,7 @@ where
                     let mut rule = Rule::parse_with_tolerance(
                         &self.buf,
                         base,
-                        self.formula_context,
+                        self.formula_context.get()?,
                         self.raw_limits,
                         &mut Tolerance::recording(&mut self.tolerance),
                     )?;
@@ -355,7 +355,7 @@ where
                     let mut rule = Rule::parse_extension14_with_tolerance(
                         &self.buf,
                         base,
-                        self.formula_context,
+                        self.formula_context.get()?,
                         self.raw_limits,
                         &mut Tolerance::recording(&mut self.tolerance),
                     )?;
@@ -664,7 +664,7 @@ where
                 kind::CFVO if colors.is_empty() => cfvos.push(Value::parse_with_context(
                     &self.buf,
                     base,
-                    self.formula_context,
+                    self.formula_context.get()?,
                     self.raw_limits,
                 )?),
                 kind::COLOR => colors.push(Color::parse(&self.buf, self.raw_limits)?),
@@ -738,7 +738,7 @@ where
                     cfvos.push(Value::parse_extension14_with_context(
                         &self.buf,
                         base,
-                        self.formula_context,
+                        self.formula_context.get()?,
                         self.raw_limits,
                     )?)
                 },
@@ -772,7 +772,7 @@ where
                 kind::CFVO if color.is_none() => cfvos.push(Value::parse_with_context(
                     &self.buf,
                     base,
-                    self.formula_context,
+                    self.formula_context.get()?,
                     self.raw_limits,
                 )?),
                 kind::COLOR if color.is_none() => {
@@ -837,7 +837,7 @@ where
                     cfvos.push(Value::parse_extension14_with_context(
                         &self.buf,
                         base,
-                        self.formula_context,
+                        self.formula_context.get()?,
                         self.raw_limits,
                     )?)
                 },
@@ -934,7 +934,7 @@ where
                 kind::CFVO => cfvos.push(Value::parse_with_context(
                     &self.buf,
                     base,
-                    self.formula_context,
+                    self.formula_context.get()?,
                     self.raw_limits,
                 )?),
                 kind::END_ICON_SET if self.buf.is_empty() => break,
@@ -987,7 +987,7 @@ where
                     cfvos.push(Value::parse_extension14_with_context(
                         &self.buf,
                         base,
-                        self.formula_context,
+                        self.formula_context.get()?,
                         self.raw_limits,
                     )?)
                 },

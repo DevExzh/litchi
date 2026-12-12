@@ -6,7 +6,9 @@
 //! BIFF12 stream decoding and worksheet feature orchestration.
 
 use super::model::{CellsReader, Dimensions, ParsedFormulaCell};
+use super::{CellSink, FormulaContext};
 use super::{DataRecord, FormulaSite, GroupRole};
+use crate::binary_index::{CellOffset, LimitKind};
 use crate::conditional_formatting::{Formatting, parse_classic_header};
 use crate::hyperlinks::Hyperlink;
 use crate::leniency::{Leniency, Tolerance, ToleranceReport};
@@ -14,23 +16,23 @@ use crate::merged_cells::MergedCell;
 use crate::package::cell::Cell;
 use crate::package::data_validation::parse_collection_settings;
 use crate::package::error::{Error, Result};
-use crate::package::formula::Context;
 use crate::package::records::Stream;
 use crate::package::shared_strings::SharedString;
 use crate::package::web_extension_bindings::Binding;
 use crate::raw::kind;
 use std::collections::HashSet;
-use std::io::{Read, Seek};
+use std::io::Read;
+use std::ops::ControlFlow;
 use std::sync::Arc;
 
 impl<'a, RS> CellsReader<'a, RS>
 where
-    RS: Read + Seek,
+    RS: Read,
 {
     pub fn new(
         mut iter: Stream<RS>,
         shared_strings: &'a [SharedString],
-        formula_context: &'a Context,
+        formula_context: &'a dyn FormulaContext,
         cell_xf_count: usize,
         raw_limits: crate::raw::Limits,
         leniency: Leniency,
@@ -95,7 +97,7 @@ where
             current_row: 0,
             last_row: None,
             buf,
-            pending_record: None,
+            scenarios: None,
             formula_groups: Vec::new(),
             merged_cells: Vec::new(),
             hyperlinks: Vec::new(),
@@ -129,74 +131,96 @@ where
     /// and their unified nodes share with full materialization, so both
     /// number features identically.
     pub(crate) fn skip_to_features(&mut self) -> Result<()> {
-        loop {
-            self.buf.clear();
-            let typ = if let Some((typ, data)) = self.pending_record.take() {
-                self.buf = data;
-                typ
-            } else {
-                let typ = self.iter.read_type()?;
-                let _ = self.iter.fill_buffer(&mut self.buf)?;
-                typ
-            };
-            if typ == kind::END_SHEET_DATA {
-                return self.read_advanced_features();
-            }
-        }
+        while self.iter.next_record()?.kind != kind::END_SHEET_DATA {}
+        self.read_advanced_features()
     }
 
     pub fn next_cell(&mut self) -> Result<Option<Cell>> {
-        loop {
-            self.buf.clear();
-            let typ = if let Some((typ, data)) = self.pending_record.take() {
-                self.buf = data;
-                typ
-            } else {
-                let typ = self.iter.read_type()?;
-                let _ = self.iter.fill_buffer(&mut self.buf)?;
-                typ
-            };
+        Ok(self
+            .walk(&mut super::sink::NextCell, usize::MAX)?
+            .break_value())
+    }
 
+    /// The sole cell-table dispatch for full grids, cursors and scalar scans.
+    /// The same pull reader owns nested collections before and after the table.
+    pub(crate) fn walk<S: CellSink>(
+        &mut self,
+        sink: &mut S,
+        max_cells: usize,
+    ) -> Result<ControlFlow<S::Break>> {
+        let mut count = 0usize;
+        loop {
+            let record = self.iter.next_record()?;
+            let typ = record.kind;
+            let data = self.iter.payload(record);
             match DataRecord::classify(typ) {
                 DataRecord::End => {
-                    self.read_advanced_features()?;
-                    return Ok(None);
+                    let flow = sink.finish_row(self.shared_strings, self.raw_limits)?;
+                    if flow.is_continue() {
+                        self.read_advanced_features()?;
+                        self.scenarios = self.iter.finish()?;
+                    }
+                    return Ok(flow);
                 },
                 DataRecord::Row => {
                     let info = super::parse_row_info(
-                        &self.buf,
+                        data,
                         self.cell_xf_count,
                         self.last_row,
                         Tolerance::recording(&mut self.tolerance),
-                        true,
+                        S::KEEP_ROWS,
                     )?;
+                    // An initial explicit row zero continues the implicit row.
+                    if info.row != self.current_row
+                        && let ControlFlow::Break(value) =
+                            sink.finish_row(self.shared_strings, self.raw_limits)?
+                    {
+                        return Ok(ControlFlow::Break(value));
+                    }
                     self.current_row = info.row;
                     self.last_row = Some(info.row);
-                    self.row_infos.push(info);
+                    if S::KEEP_ROWS {
+                        self.row_infos.push(info);
+                    }
                 },
                 DataRecord::Definition(_) => return Err(super::orphan_definition()),
                 DataRecord::Cell => {
+                    count += 1;
+                    if count > max_cells {
+                        if let ControlFlow::Break(value) =
+                            sink.finish_row(self.shared_strings, self.raw_limits)?
+                        {
+                            return Ok(ControlFlow::Break(value));
+                        }
+                        return Err(Error::limit(LimitKind::WorksheetCells, count, max_cells));
+                    }
                     let row = self.current_row;
                     let (header, content) = super::decode_cell(
                         typ,
-                        &self.buf,
+                        data,
                         row,
                         self.cell_xf_count,
                         self.raw_limits,
                         self.leniency,
                         &mut self.tolerance,
                     )?;
-                    let cell = match content {
-                        super::CellContent::Scalar(value) => {
-                            Cell::new_styled(row, header, value.into())
-                        },
+                    let at = CellOffset {
+                        row,
+                        column: header.col,
+                        offset: u64::try_from(record.offset).map_err(|_source| {
+                            Error::CapacityOverflow {
+                                resource: "worksheet cell offset",
+                            }
+                        })?,
+                        record_kind: typ.get(),
+                    };
+                    let flow = match content {
+                        super::CellContent::Scalar(value) => sink.scalar(at, header, value)?,
                         super::CellContent::Shared(index) => {
-                            let value =
-                                super::shared_value(self.shared_strings, index, self.raw_limits)?;
-                            Cell::new_styled(row, header, value).with_string_index(index)
+                            sink.shared(at, header, index, self.shared_strings, self.raw_limits)?
                         },
                         super::CellContent::Rich(string) => {
-                            Cell::new_rich_string(row, header, string)
+                            sink.cell(at, Cell::new_rich_string(row, header, string))?
                         },
                         super::CellContent::Formula {
                             cached_value,
@@ -210,14 +234,41 @@ where
                                 formula: streams.into_owned(),
                                 flags,
                             };
-                            self.resolve_formula_record(parsed, site)?
+                            sink.cell(at, self.resolve_formula_record(parsed, site)?)?
                         },
                     };
-                    return Ok(Some(cell));
+                    if flow.is_break() {
+                        return Ok(flow);
+                    }
                 },
                 DataRecord::Other => {},
             }
         }
+    }
+
+    pub(crate) fn publish(self, worksheet: &mut crate::sheet::Worksheet) -> ToleranceReport {
+        worksheet.set_scenarios(self.scenarios);
+        // Transfer advanced features from reader to worksheet
+        for merged in self.merged_cells {
+            worksheet.add_merged_cell(merged);
+        }
+        for hyperlink in self.hyperlinks {
+            worksheet.add_hyperlink(hyperlink);
+        }
+        worksheet.set_column_infos(self.column_infos);
+        worksheet.set_row_infos(self.row_infos);
+        worksheet.set_auto_filter(self.auto_filter);
+        worksheet.set_sheet_protection(self.sheet_protection);
+        worksheet.set_strong_sheet_protection(self.strong_sheet_protection);
+        worksheet.set_data_validations(
+            self.data_validation_settings,
+            self.data_validation14_settings,
+            self.data_validations,
+        );
+        worksheet.set_conditional_formattings(self.conditional_formattings);
+        worksheet.set_web_extension_bindings(self.web_extension_bindings);
+        worksheet.set_views(self.views);
+        self.tolerance
     }
 
     fn resolve_formula_record(
@@ -225,12 +276,10 @@ where
         parsed: ParsedFormulaCell,
         site: FormulaSite,
     ) -> Result<Cell> {
-        let next_type = self.iter.read_type()?;
-        let mut next_data = Vec::new();
-        let _ = self.iter.fill_buffer(&mut next_data)?;
+        let next = self.iter.peek()?;
         let role = site.follow(
-            DataRecord::classify(next_type),
-            &next_data,
+            DataRecord::classify(next.kind),
+            self.iter.payload(next),
             self.raw_limits,
             &self.formula_groups,
             |group| group.range,
@@ -238,19 +287,13 @@ where
         let group = match role {
             GroupRole::Definition(frame) => {
                 let group = Arc::new(frame.into_owned());
+                self.iter.next_record()?;
                 self.formula_groups.push(Arc::clone(&group));
                 Some(group)
             },
-            GroupRole::Member(group) => {
-                self.pending_record = Some((next_type, next_data));
-                Some(group)
-            },
-            GroupRole::Standalone => {
-                self.pending_record = Some((next_type, next_data));
-                None
-            },
+            GroupRole::Member(group) => Some(group),
+            GroupRole::Standalone => None,
         };
-
         if let Some(group) = group {
             Ok(Cell::new_grouped_formula(
                 self.current_row,
@@ -259,7 +302,7 @@ where
                 parsed.formula,
                 parsed.flags,
                 group,
-                self.formula_context,
+                self.formula_context.get()?,
                 self.raw_limits,
             )?)
         } else {
@@ -269,17 +312,10 @@ where
                 parsed.cached_value,
                 parsed.formula,
                 parsed.flags,
-                self.formula_context,
+                self.formula_context.get()?,
                 self.raw_limits,
             )?)
         }
-    }
-
-    /// Resume the grid's feature parser after a streaming caller has
-    /// consumed the entire cell table, including BrtEndSheetData.
-    pub(crate) fn read_feature_tail(&mut self, tail: RS) -> Result<()> {
-        self.iter = Stream::new(tail, self.raw_limits);
-        self.read_advanced_features()
     }
 
     /// Read advanced features after sheet data
@@ -290,10 +326,8 @@ where
         loop {
             self.buf.clear();
 
-            // Try to read next record type
-            let typ = match self.iter.read_type() {
-                Ok(t) => t,
-                Err(_) => break, // End of stream
+            let Some(typ) = self.iter.try_read_type()? else {
+                break;
             };
 
             let _ = self.iter.fill_buffer(&mut self.buf)?;
@@ -443,9 +477,10 @@ where
                             val: "binding count exceeds 65,536",
                         });
                     }
+                    let context = self.formula_context.get()?;
                     let binding = Binding::parse_payload(
                         &self.buf,
-                        |index| self.formula_context.is_internal_single_sheet_xti(index),
+                        |index| context.is_internal_single_sheet_xti(index),
                         self.raw_limits,
                     )?;
                     if !app_refs.insert(binding.application_reference.clone()) {
