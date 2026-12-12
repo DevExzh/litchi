@@ -72,6 +72,15 @@ fidelity check. The report still includes losses found while reading the source
 and writing the target. A loss visible only in the generated output can go
 unreported, including under `ConversionOnLoss::Fail`.
 
+For ODS and ODP sources, strict conversion also requires a rendering match
+for the combination of source features and target format. The verified cases
+are deliberately narrow. They cover a single empty sheet with explicitly
+hidden rows and columns, and a single 25 cm by 18 cm slide with a solid
+background and no objects exported to PPTX. Populated sheets, slide objects
+and legacy PPT exports receive findings. Use the default policy to export
+these documents and inspect their reports. Disabling output verification
+does not disable this source check.
+
 For DOC to DOCX, this opt-out also skips re-reading the generated DOCX. A
 read-back error normally stops conversion, and the loss policy applies to
 findings about unreadable parts. Skipping the read-back can therefore return

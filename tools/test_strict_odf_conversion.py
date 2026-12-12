@@ -2,6 +2,8 @@
 
 Run with a Python interpreter with PyUNO installed, --cli pointing to the
 litchi executable and --office pointing to a LibreOffice program directory.
+The oracle needs pdfinfo and pdftoppm from Poppler. It also runs paired
+digest controls, positive render cases and generated strict regression cases.
 Tracked ODS and ODP inputs are always included. Additional files or directories
 can be supplied as positional arguments. Input directories are nonrecursive.
 """
@@ -9,6 +11,7 @@ can be supplied as positional arguments. Input directories are nonrecursive.
 import argparse
 import collections
 import ctypes
+import hashlib
 import json
 import math
 import os
@@ -30,69 +33,148 @@ def inputs(extra):
     return list(dict.fromkeys(p.resolve() for p in files if p.suffix.lower() in (".ods", ".odp")))
 
 
+def band_points(start, end, limit):
+    """Sample both boundaries, an interior point and the first outside position."""
+    return {i for i in (start, (start + end) // 2, end - 1, end) if 0 <= i < limit}
+
+
+class Grid(set):
+    def __init__(self):
+        super().__init__((c, r) for r in range(3) for c in range(4))
+        self.rows = set()
+        self.columns = set()
+
+
 def declared_grid(path):
-    """Include blank runs and their outside edges as well as content cells."""
+    """Include blank row and column bands even when no cell refers to them."""
     ns = "{urn:oasis:names:tc:opendocument:xmlns:table:1.0}"
     with zipfile.ZipFile(path) as package:
         xml = ElementTree.fromstring(package.read("content.xml"))
     result = []
     for table in xml.findall(".//{*}spreadsheet/" + ns + "table"):
-        points = {(c, r) for r in range(3) for c in range(4)}
+        grid = Grid()
+        col = 0
+        for band in table.iter(ns + "table-column"):
+            end = col + int(band.get(ns + "number-columns-repeated", 1))
+            for x in band_points(col, end, 16384):
+                grid.add((x, 0))
+                if x < end:
+                    grid.columns.add(x)
+            col = end
         row = 0
         for line in table.iter(ns + "table-row"):
             end_row = row + int(line.get(ns + "number-rows-repeated", 1))
+            rows = band_points(row, end_row, 1048576)
+            grid.rows.update(y for y in rows if y < end_row)
+            grid.update((0, y) for y in rows)
             col = 0
             for cell in line:
                 if cell.tag not in (ns + "table-cell", ns + "covered-table-cell"):
                     continue
                 end_col = col + int(cell.get(ns + "number-columns-repeated", 1))
-                for x in (col, end_col - 1, end_col):
-                    for y in (row, end_row - 1, end_row):
-                        if 0 <= x < 16384 and 0 <= y < 1048576:
-                            points.add((x, y))
+                grid.update((x, y) for x in band_points(col, end_col, 16384) for y in rows)
                 col = end_col
             row = end_row
-        result.append(points)
+        result.append(grid)
+    return result
+
+
+def attributes(obj, keys):
+    result = {}
+    for name in keys.split():
+        value = getattr(obj, name, None)
+        if value is not None:
+            result[name] = getattr(value, "value", value)
+    return result
+
+
+def typography(obj):
+    return attributes(obj, "CharFontName CharHeight CharWeight CharPosture CharColor "
+                      "CharUnderline CharStrikeout CharEscapement")
+
+
+def paragraphs(obj):
+    if not getattr(obj, "String", "") or not hasattr(obj, "createEnumeration"):
+        return []
+    return [[(run.String, typography(run), getattr(run, "HyperLinkURL", ""))
+             for run in paragraph] for paragraph in obj]
+
+
+def border_styles(cell):
+    edges = {}
+    for edge in ("Left", "Top", "Right", "Bottom"):
+        line = getattr(cell, edge + "Border2", None) or getattr(cell, edge + "Border", None)
+        if line and (line.OuterLineWidth or line.InnerLineWidth):
+            edges[edge] = attributes(line, "InnerLineWidth OuterLineWidth LineWidth LineStyle Color")
+    return edges
+
+
+def shape_digest(shape, names):
+    kind = shape.ShapeType
+    result = {"kind": kind, "bounds": [shape.Position.X, shape.Position.Y,
+                                       shape.Size.Width, shape.Size.Height]}
+    result.update(attributes(shape, "ZOrder RotateAngle CornerRadius FillStyle LineStyle"))
+    if result.get("FillStyle") != "NONE":
+        result.update(attributes(shape, "FillColor FillTransparence"))
+    if result.get("LineStyle") != "NONE":
+        result.update(attributes(shape, "LineColor LineWidth LineTransparence"))
+    text = getattr(shape, "String", "")
+    if text:
+        result.update(text=text, paragraphs=paragraphs(shape))
+        result.update(attributes(shape, "TextHorizontalAdjust TextVerticalAdjust"))
+    bookmark = getattr(shape, "Bookmark", "")
+    if bookmark:
+        if bookmark.startswith("#") and bookmark[1:] in names:
+            bookmark = names.index(bookmark[1:])
+        else:
+            match = re.fullmatch(r"(?:\.\./)?slides/slide(\d+)\.xml", bookmark)
+            if match:
+                bookmark = int(match[1]) - 1
+        result["jump"] = bookmark
+    if shape.supportsService("com.sun.star.drawing.GroupShape"):
+        result["children"] = [shape_digest(s, names) for s in shape]
+    elif kind.endswith("TableShape"):
+        table = shape.Model
+        result["widths"] = [c.Width for c in table.Columns]
+        result["heights"] = [r.Height for r in table.Rows]
+        result["cells"] = []
+        for row in range(table.Rows.Count):
+            cells = []
+            for col in range(table.Columns.Count):
+                cell = table.getCellByPosition(col, row)
+                item = attributes(cell, "String IsMerged RowSpan ColumnSpan FillColor BackColor")
+                item.update(paragraphs=paragraphs(cell), borders=border_styles(cell))
+                cells.append(item)
+            result["cells"].append(cells)
+    elif "GraphicObject" in kind:
+        graphic = getattr(shape, "Graphic", None)
+        result["graphic"] = bool(graphic)
+        if graphic:
+            result["pixels"] = [graphic.SizePixel.Width, graphic.SizePixel.Height]
+    elif "OLE2" in kind:
+        data = getattr(getattr(shape, "Model", None), "Data", None)
+        if data is not None and hasattr(data, "Data"):
+            result["chart"] = [list(row) for row in data.Data]
+    elif "Media" in kind:
+        result["media"] = bool(getattr(shape, "MediaURL", ""))
     return result
 
 
 def slide_digest(doc):
     names = [page.Name for page in doc.DrawPages]
-
-    def target(value):
-        if value.startswith("#") and value[1:] in names:
-            return names.index(value[1:])
-        match = re.fullmatch(r"(?:\.\./)?slides/slide(\d+)\.xml", value)
-        return int(match[1]) - 1 if match else value
-
-    def content(shapes):
-        for shape in shapes:
-            if shape.supportsService("com.sun.star.drawing.GroupShape"):
-                yield from content(shape)
-            elif shape.ShapeType == "com.sun.star.drawing.TableShape":
-                model = shape.Model
-                for row in range(model.Rows.Count):
-                    for col in range(model.Columns.Count):
-                        yield model.getCellByPosition(col, row).String
-            else:
-                text = getattr(shape, "String", "")
-                if text:
-                    yield text
-                bookmark = getattr(shape, "Bookmark", "")
-                if bookmark:
-                    yield {"jump": target(bookmark)}
-                if text and hasattr(shape, "createEnumeration"):
-                    for paragraph in shape:
-                        for run in paragraph:
-                            url = getattr(run, "HyperLinkURL", "")
-                            if url:
-                                yield {"link": target(url)}
-
-    # The notes body can be split across frames or joined with line breaks.
-    return [{"name": p.Name, "content": list(content(p)),
-             "notes": [line for item in content(p.NotesPage)
-                       for line in (item.split("\n") if isinstance(item, str) else [item])]}
-            for p in doc.DrawPages]
+    result = []
+    for page in doc.DrawPages:
+        item = attributes(page, "Name Visible Width Height IsBackgroundVisible")
+        background = page.Background or page.MasterPage.Background
+        if background and getattr(background, "FillStyle", None):
+            item["background"] = attributes(background, "FillStyle FillColor FillTransparence")
+        item["shapes"] = [shape_digest(s, names) for s in page]
+        item["master"] = [shape_digest(s, names) for s in page.MasterPage
+                          if not getattr(s, "IsEmptyPresentationObject", False)]
+        item["notes"] = [shape_digest(s, names) for s in page.NotesPage
+                         if getattr(s, "String", "") or "GraphicObject" in s.ShapeType]
+        result.append(item)
+    return result
 
 
 def destination(uri, names, sheets):
@@ -131,7 +213,8 @@ def book_digest(doc, grid, formatter):
     sheets = list(doc.Sheets.ElementNames)
     styles = doc.StyleFamilies.getByName("CellStyles")
     for i, sheet in enumerate(doc.Sheets):
-        points = set(grid[i]) if i < len(grid) else set()
+        declared = grid[i] if i < len(grid) else Grid()
+        points = set(declared)
         # VALUE, DATETIME, STRING and FORMULA, including cells beyond the source grid.
         for area in sheet.queryContentCells(1 | 2 | 4 | 16).getRangeAddresses():
             for row in range(area.StartRow, area.EndRow + 1):
@@ -152,7 +235,18 @@ def book_digest(doc, grid, formatter):
                       for f in cell.TextFields if hasattr(f, "URL")]
             formula = cell.Type.value == "FORMULA"
             kind = cell.FormulaResultType.value if formula else cell.Type.value
+            cursor = sheet.createCursorByRange(cell)
+            cursor.collapseToMergedArea()
+            area = cursor.RangeAddress
             cells[f"{col},{row}"] = {
+                "merge": [area.StartColumn, area.StartRow, area.EndColumn, area.EndRow],
+                "formula": cell.Formula if formula else None,
+                "format": doc.NumberFormats.getByKey(cell.NumberFormat).FormatString,
+                "borders": border_styles(cell),
+                "font": typography(cell) if kind != "EMPTY" else {},
+                "runs": paragraphs(cell) if kind == "TEXT" else [],
+                "alignment": attributes(cell, "HoriJustify VertJustify RotateAngle IsTextWrapped "
+                                        "ShrinkToFit") if kind != "EMPTY" else {},
                 "value": cell.Value if kind == "VALUE" else cell.String,
                 "kind": kind, "display": cell.String, "error": cell.Error,
                 "lock": (lock.IsLocked, lock.IsHidden, lock.IsFormulaHidden),
@@ -164,9 +258,37 @@ def book_digest(doc, grid, formatter):
             "rows": {str(j): (sheet.Rows[j].IsVisible, sheet.Rows[j].IsFiltered)
                      for j in sorted({row for _, row in points})},
             "columns": {str(j): sheet.Columns[j].IsVisible for j in sorted({col for col, _ in points})},
+            "heights": {str(j): sheet.Rows[j].Height for j in sorted(getattr(declared, "rows", ()))
+                        if sheet.Rows[j].IsVisible},
+            "widths": {str(j): sheet.Columns[j].Width for j in sorted(getattr(declared, "columns", ()))
+                       if sheet.Columns[j].IsVisible},
+            "objects": [shape_digest(s, []) for s in sheet.DrawPage],
+            "print": [(a.StartColumn, a.StartRow, a.EndColumn, a.EndRow) for a in sheet.PrintAreas],
             "cells": cells,
         })
     return result
+
+
+def render(doc, path, prop, uno):
+    """Hash actual raster output from every exported page, including hidden slides."""
+    pdf = path.with_suffix(".pdf")
+    spreadsheet = doc.supportsService("com.sun.star.sheet.SpreadsheetDocument")
+    options = uno.Any("[]com.sun.star.beans.PropertyValue", (prop("ExportHiddenSlides", True),))
+    doc.storeToURL(pdf.as_uri(), (prop("FilterName", "calc_pdf_Export" if spreadsheet
+                                     else "impress_pdf_Export"), prop("FilterData", options),
+                                 prop("Overwrite", True)))
+    summary = subprocess.check_output(["pdfinfo", pdf], text=True,
+                                      env={**os.environ, "LC_ALL": "C"}, timeout=120)
+    count = int(re.search(r"^Pages:\s+(\d+)", summary, re.M)[1])
+    assert count > 0
+    pages = []
+    for page in range(1, count + 1):
+        pixels = subprocess.check_output(["pdftoppm", "-singlefile", "-r", "90", "-f",
+                                          str(page), "-l", str(page), pdf], timeout=120)
+        assert pixels.startswith(b"P6") and len(pixels) > 32
+        pages.append(hashlib.sha256(pixels).hexdigest())
+    pdf.unlink()
+    return pages
 
 
 def snapshots(office, profile, jobs):
@@ -183,12 +305,13 @@ def snapshots(office, profile, jobs):
     ctx = uno.getComponentContext()
     desktop = ctx.ServiceManager.createInstanceWithContext("com.sun.star.frame.Desktop", ctx)
     formatter = ctx.ServiceManager.createInstanceWithContext("com.sun.star.util.NumberFormatter", ctx)
-    options = []
-    for key, value in [("Hidden", True), ("ReadOnly", True), ("MacroExecutionMode", 0),
-                       ("UpdateDocMode", 0), ("AsTemplate", False)]:
-        prop = PropertyValue()
-        prop.Name, prop.Value = key, value
-        options.append(prop)
+    def prop(key, value):
+        field = PropertyValue()
+        field.Name, field.Value = key, value
+        return field
+
+    options = (prop("Hidden", True), prop("ReadOnly", True), prop("MacroExecutionMode", 0),
+               prop("UpdateDocMode", 0), prop("AsTemplate", False))
     for source, targets in jobs:
         grid = declared_grid(source) if source.suffix.lower() == ".ods" else None
         for path in [source, *targets]:
@@ -197,7 +320,7 @@ def snapshots(office, profile, jobs):
                 raise AssertionError(f"Cannot reopen {path}")
             try:
                 digest = slide_digest(doc) if grid is None else book_digest(doc, grid, formatter)
-                yield digest
+                yield {"semantic": digest, "pages": render(doc, profile.parent / "print", prop, uno)}
             finally:
                 doc.close(True)
 
@@ -219,13 +342,29 @@ def differences(left, right, path=""):
         yield path, left, right
 
 
-def compare(cli, files, office, work):
+def paired_digests(pending, office, work):
+    for start in range(0, len(pending), 8):
+        jobs = pending[start:start + 8]
+        manifest = work / "batch.json"
+        manifest.write_text(json.dumps(jobs, default=str))
+        subprocess.run([sys.executable, __file__, "--snapshot", manifest, "--office", office],
+                       check=True, timeout=120)
+        data = iter(json.loads(manifest.read_text()))
+        for source, targets in jobs:
+            original = next(data)
+            for output in targets:
+                yield source, output, original, next(data)
+
+
+def compare(cli, files, office, work, group, required=None):
     counts = collections.Counter(inputs=len(files))
     pending = []
     seed = b"retain this file on refusal"
     for index, source in enumerate(files):
         targets = []
         formats = ("xls", "xlsx", "xlsb") if source.suffix.lower() == ".ods" else ("ppt", "pptx")
+        if required is not None:
+            formats = required[source]
         for fmt in formats:
             counts["requests"] += 1
             output = work / f"{index}.{fmt}"
@@ -247,25 +386,41 @@ def compare(cli, files, office, work):
         if targets:
             pending.append((source, targets))
 
-    for start in range(0, len(pending), 8):
-        jobs = pending[start:start + 8]
-        manifest = work / "batch.json"
-        manifest.write_text(json.dumps(jobs, default=str))
-        subprocess.run([sys.executable, __file__, "--snapshot", manifest, "--office", office],
-                       check=True, timeout=120)
-        data = iter(json.loads(manifest.read_text()))
-        for source, targets in jobs:
-            original = next(data)
-            for output in targets:
-                counts["reopened"] += 1
-                diff = list(differences(original, next(data)))
-                if diff:
-                    print(json.dumps([str(source), output.suffix, diff[:12]]), flush=True)
-                    counts["different"] += 1
-                else:
-                    counts["matched"] += 1
-    print(json.dumps(counts, sort_keys=True), flush=True)
-    assert counts["reopened"] and not counts["different"], counts
+    for source, output, original, reopened in paired_digests(pending, office, work):
+        counts["reopened"] += 1
+        diff = list(differences(original, reopened))
+        if diff:
+            print(json.dumps([str(source), output.suffix, diff[:12]]), flush=True)
+            counts["different"] += 1
+        else:
+            counts["matched"] += 1
+    print(json.dumps({"group": group, **counts}, sort_keys=True), flush=True)
+    assert not counts["different"], counts
+    if required is not None:
+        assert counts["matched"] == counts["requests"] > 0, counts
+    if group == "regressions":
+        # A malformed-input error must not count as a loss-policy refusal.
+        assert counts["inputs"] == 104
+        assert counts["loss"] + counts["matched"] == counts["requests"], counts
+
+
+def controls(cli, office, work):
+    if __package__:
+        from . import odf_render_samples as samples
+    else:
+        import odf_render_samples as samples
+
+    pairs = [(left, [right]) for left, right in samples.controls(work)]
+    assert len(pairs) == 18
+    changed = 0
+    for left, right, before, after in paired_digests(pairs, office, work):
+        assert next(differences(before["semantic"], after["semantic"]), None), (left, right)
+        changed += before["pages"] != after["pages"]
+    print(json.dumps({"group": "controls", "distinguished": len(pairs), "raster_changes": changed}))
+    # Guard against a policy that just refuses all inputs.
+    required = dict(samples.accepted(work))
+    compare(cli, list(required), office, work, "positive", required)
+    compare(cli, list(samples.regression_inputs(work)), office, work, "regressions")
 
 
 def main():
@@ -285,7 +440,8 @@ def main():
     if not args.cli:
         parser.error("supply --cli")
     with tempfile.TemporaryDirectory() as work:
-        compare(args.cli, inputs(args.extra), args.office, Path(work))
+        controls(args.cli, args.office, Path(work))
+        compare(args.cli, inputs(args.extra), args.office, Path(work), "corpus")
 
 
 if __name__ == "__main__":
