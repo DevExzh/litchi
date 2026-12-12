@@ -629,22 +629,16 @@ pub(crate) fn exact_bytes(shared: &SharedOleFile) -> Result<Vec<u8>> {
     bytes
         .try_reserve_exact(length)
         .map_err(|_| Error::AllocationFailed("PPT package output"))?;
-    bytes.resize(length, 0);
-    let mut offset = 0_u64;
-    while offset < u64::try_from(length).unwrap_or(u64::MAX) {
-        let remaining = u64::try_from(length).unwrap_or(u64::MAX) - offset;
-        let count = usize::try_from(remaining.min(64 * 1024)).unwrap_or(64 * 1024);
-        let offset_usize = usize::try_from(offset).map_err(|_| Error::Limit {
-            kind: super::SourceLimitKind::InputBytes,
-            observed: usize::MAX,
-            maximum: SourceLimits::MAX_INPUT_BYTES,
-        })?;
+    // Initialize each output slice immediately before the positional read.
+    // A separate zero-fill of the entire file evicts the first slices before
+    // the source fills them, particularly when saving large picture streams.
+    while bytes.len() < length {
+        let start = bytes.len();
+        let end = start + (length - start).min(64 * 1024);
+        bytes.resize(end, 0);
         source
-            .read_exact_at(offset, &mut bytes[offset_usize..offset_usize + count])
+            .read_exact_at(start as u64, &mut bytes[start..end])
             .map_err(|error| source_read_error(shared, expected, error))?;
-        offset = offset
-            .checked_add(u64::try_from(count).unwrap_or(u64::MAX))
-            .ok_or_else(|| Error::Io(io::Error::other("PPT source offset overflow")))?;
     }
     ensure_source_version(shared, expected)?;
     Ok(bytes)
