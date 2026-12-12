@@ -393,7 +393,7 @@ pub fn prepare_graph<'source>(
         formula_count: engine_formula_count,
         mirrored_ranges: source.mirrored_ranges,
     };
-    let preflight = Preflight::new(complete, remaining)?;
+    let preflight = Preflight::new(complete, remaining, source.execution_references)?;
     let retained_bytes = prepared_graph_retained(
         &final_hosts,
         &logical_hosts,
@@ -1386,6 +1386,7 @@ fn change_key(change: HostChange<'_>) -> Result<HostKey, Error> {
 }
 
 struct DecodedSource<'a> {
+    execution_references: usize,
     hosts: Vec<OwnedHost<'a>>,
     formula_count: u64,
     report: Report,
@@ -1410,6 +1411,9 @@ fn decode_source_hosts<'source>(
     )
     .map_err(|_error| Error::StrictDependency)?;
     add_decode_report(&mut report, tracker_report)?;
+    // Execution validates the original and patched engine, including
+    // a separate tracker decode on each side. Only the count changes.
+    let mut execution_references = checked_mul(report.references, 2)?;
     let formula_count = tracker.number_of_formulas().ok_or(Error::InvalidGraph)?;
     if graph
         .existing_formula_hosts
@@ -1438,6 +1442,21 @@ fn decode_source_hosts<'source>(
         )
         .map_err(|_error| Error::StrictDependency)?;
         add_decode_report(&mut report, decoded)?;
+        if owner.internal_owner == graph.table_owner {
+            // The selected owner is decoded once on input and twice on
+            // output (reference validation, then the final dependency facts).
+            // New tile links occur only in the two output visits.
+            let added = owner
+                .cell_tiles
+                .iter()
+                .filter(|tile| !tile.source_present)
+                .count();
+            let visits = checked_add(
+                checked_mul(decoded.references(), 3)?,
+                checked_mul(added, 2)?,
+            )?;
+            execution_references = checked_add(execution_references, visits)?;
+        }
         if snapshot.internal_formula_owner_id() != owner.internal_owner
             || snapshot.formula_owner_uid().lower() != owner.uid_lower
             || snapshot.formula_owner_uid().upper() != owner.uid_upper
@@ -1609,6 +1628,7 @@ fn decode_source_hosts<'source>(
         limits.max_references,
     )?;
     Ok(DecodedSource {
+        execution_references,
         hosts,
         formula_count,
         report,
@@ -3581,7 +3601,11 @@ impl<'a> RangeFact<'a> {
 }
 
 impl Preflight {
-    fn new(graph: CompleteGraph<'_, '_>, limits: Limits) -> Result<Self, Error> {
+    fn new(
+        graph: CompleteGraph<'_, '_>,
+        limits: Limits,
+        reference_upper: usize,
+    ) -> Result<Self, Error> {
         ensure_limit(LimitKind::Hosts, graph.hosts.len(), limits.max_hosts)?;
         ensure_limit(LimitKind::Messages, 1, limits.max_messages)?;
         if graph.owners.is_empty() {
@@ -3713,16 +3737,6 @@ impl Preflight {
         ensure_limit(LimitKind::Work, strict_upper, limits.max_work_bytes)?;
         let field_upper = checked_mul(checked_add(source_bytes, output_upper)?, 4)?;
         ensure_limit(LimitKind::Fields, field_upper, limits.max_fields)?;
-        // Each owner may gain one dependency tile (an owner without tiles,
-        // such as a created workbook's table owner, gets its first one), so
-        // the bound allows one more reference per owner.
-        let reference_upper = checked_add(
-            checked_mul(
-                checked_add(graph.owners.len(), checked_add(cell_tiles, range_tiles)?)?,
-                4,
-            )?,
-            graph.owners.len(),
-        )?;
         ensure_limit(
             LimitKind::References,
             reference_upper,
@@ -3786,10 +3800,15 @@ impl Preflight {
                             .try_fold(0usize, |tile_sum, tile| {
                                 checked_add(tile_sum, tile.message.object_references.len())
                             })?;
+                    let added = owner
+                        .cell_tiles
+                        .iter()
+                        .filter(|tile| !tile.source_present)
+                        .count();
                     checked_add(
                         sum,
                         checked_add(
-                            owner.message.object_references.len(),
+                            checked_add(owner.message.object_references.len(), added)?,
                             checked_add(cell_references, range_references)?,
                         )?,
                     )
@@ -4134,6 +4153,11 @@ mod tests {
         }
 
         let artifact = rewrite_graph(graph, generous_limits()).unwrap();
+        assert_eq!(artifact.report.references, requirements.references);
+        assert_eq!(
+            artifact.report.retained_elements,
+            requirements.retained_elements
+        );
         let engine_output = artifact.engine.payload.as_deref().unwrap();
         assert!(engine_output.ends_with(&[0x98, 0x06, 0x07]));
         let owner_output = artifact.owners[0].payload.as_deref().unwrap();
@@ -4223,10 +4247,26 @@ mod tests {
             }) if observed == requirements.output_bytes && maximum + 1 == observed
         ));
 
+        let mut exact = generous_limits();
+        exact.max_references = requirements.references;
         let artifact = prepare_graph(graph, generous_limits())
             .unwrap()
-            .execute(generous_limits())
+            .execute(exact)
             .unwrap();
+        assert_eq!(artifact.report.references, requirements.references);
+        assert_eq!(
+            artifact.report.retained_elements,
+            requirements.retained_elements
+        );
+        let below = Limits {
+            max_references: requirements.references - 1,
+            ..exact
+        };
+        assert!(
+            matches!(prepare_graph(graph, generous_limits()).unwrap().execute(below),
+            Err(Error::Limit { kind: LimitKind::References, observed, maximum })
+            if observed == requirements.references && maximum + 1 == observed)
+        );
         assert_eq!(artifact.owners[0].object_references, [202]);
         let owner_candidate = artifact.owners[0].payload.as_deref().unwrap();
         let tile_candidate = artifact.cell_tiles[0].payload.as_deref().unwrap();
