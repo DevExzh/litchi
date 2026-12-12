@@ -11,6 +11,9 @@
 #   GATE_OUT       result directory (default: $GATE_DIR/target/gate-results/<name>).
 #   CARGO_TARGET_DIR  build directory (default: $GATE_DIR/target); a directory
 #                  not named `target` gets a `target` subdirectory for the gate.
+#                  A relative path is taken from the caller's directory; a
+#                  symbolic link is refused. Only a target the gate created
+#                  (or the checkout's own) is ever pruned.
 #   GATE_EXTRA     extra clippy `-p` arguments for row 1.
 #   GATE_OFFLINE   set to 1 to forbid network access (CARGO_NET_OFFLINE).
 #   GATE_PY_VENV   virtual environment holding maturin, mypy and pyright for
@@ -31,6 +34,7 @@ set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 NAME=${1:?usage: run_gate.sh <name> [row ...] | --list}
 shift
+START_DIR=$PWD
 GATE_DIR=$(cd "${GATE_DIR:-$HERE/../..}" && pwd) || exit 2
 cd "$GATE_DIR" || exit 2
 
@@ -42,10 +46,18 @@ export PATH="$GATE_DIR/tools/gate/bin:$CARGO_HOME/bin:/usr/local/bin:/usr/bin:/b
 unset LITCHI_CAPPED RUSTC
 
 export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-8} RUST_TEST_THREADS=${RUST_TEST_THREADS:-8}
-# The headroom check prunes only a directory named `target`. A custom
-# CARGO_TARGET_DIR with another name gets a gate-owned `target` inside it.
-CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$GATE_DIR/target}
+# The headroom check prunes only a directory named `target` that carries the
+# gate's ownership marker. A custom CARGO_TARGET_DIR with another name gets a
+# `target` inside it. A relative path is taken from the caller's directory and
+# made absolute, so every row (some change directory) sees the same target.
+DEFAULT_TARGET=$GATE_DIR/target
+CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$DEFAULT_TARGET}
 [ "$(basename "$CARGO_TARGET_DIR")" = target ] || CARGO_TARGET_DIR=${CARGO_TARGET_DIR%/}/target
+CARGO_TARGET_DIR=$(cd "$START_DIR" && realpath -ms -- "$CARGO_TARGET_DIR") || exit 2
+if [ -L "$CARGO_TARGET_DIR" ]; then
+    echo "CARGO_TARGET_DIR $CARGO_TARGET_DIR is a symbolic link; point it at a real directory" >&2
+    exit 2
+fi
 export CARGO_TARGET_DIR CARGO_INCREMENTAL=0
 export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_TERM_COLOR=never
 [ "${GATE_OFFLINE:-}" = 1 ] && export CARGO_NET_OFFLINE=true
@@ -155,7 +167,11 @@ selected() {  # selected <index> <name>
 SELECT=("$@")
 G=${GATE_OUT:-$GATE_DIR/target/gate-results/$NAME}
 export GATE_RESULTS=$G
+# The gate owns the checkout's own target and any target it creates; a
+# pre-existing custom target without the marker is measured but never pruned.
+[ -d "$CARGO_TARGET_DIR" ] && [ "$CARGO_TARGET_DIR" != "$DEFAULT_TARGET" ] || owned=1
 mkdir -p "$TMPDIR" "$G" "$CARGO_TARGET_DIR"
+[ -n "${owned:-}" ] && : > "$CARGO_TARGET_DIR/.litchi-gate-owned"
 
 {
     echo "gate=$NAME dir=$GATE_DIR commit=$(git rev-parse HEAD) dirty=$(git status --porcelain | wc -l)"
