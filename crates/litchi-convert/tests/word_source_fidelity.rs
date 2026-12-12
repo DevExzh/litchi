@@ -1100,3 +1100,19 @@ fn tracked_blank_pages_and_section_adjacent_breaks_have_pagination_findings() {
         Category::ParagraphFormatting,
     );
 }
+
+#[test]
+fn positioned_fields_retain_the_story_paragraph_alignment() {
+    for story in ["header", "footer"] {
+        for (control, value) in [("qr", "right"), ("qc", "center")] {
+            let rtf = format!(
+                r"{{\rtf1\ansi {{\{story}\{control} {{\field{{\*\fldinst PAGE}}{{\fldrslt 1}}}}}}Story}}"
+            );
+            let result = xml(rtf.as_bytes(), &format!("/word/{story}1.xml"));
+            assert!(
+                result.contains(&format!(r#"<w:jc w:val="{value}""#)),
+                "{result}"
+            );
+        }
+    }
+}

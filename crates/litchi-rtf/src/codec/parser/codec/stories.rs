@@ -76,7 +76,11 @@ impl<'a> Parser<'a> {
             let origin = self.pos;
             match token {
                 Token::CloseBrace => {
-                    if !text_buffer.is_empty() {
+                    // A field or drawing can occupy the entire paragraph
+                    // without contributing any transport text.
+                    if !text_buffer.is_empty()
+                        || (!pending_paragraph_break && !self.current_hf_story_events.is_empty())
+                    {
                         if let Ok(text) = std::str::from_utf8(&text_buffer) {
                             self.close_header_footer_paragraph_source(Some(origin));
                             let state = self.current_state().ok().unwrap_or(&default_state);
