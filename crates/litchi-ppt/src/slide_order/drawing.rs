@@ -168,7 +168,7 @@ impl Transaction {
     }
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 struct Field<'a> {
     flags: u16,
     value: i32,
@@ -206,7 +206,10 @@ impl Fields<'_> {
         if text.is_empty() || text.contains('\0') || text.encode_utf16().count() > 32767 {
             return Err(invalid("a label needs 1 to 32767 UTF-16 units without NUL"));
         }
-        if self.0.get(&id.raw()).is_some_and(|f| f.flags != 0x8000) {
+        // [MS-ODRAW] 2.3.4.1–2.3.4.4 leave fBid undefined for these
+        // complex strings. Preserve the producer's bit on replacement.
+        let flags = self.0.get(&id.raw()).map_or(0x8000, |f| f.flags);
+        if flags & 0x8000 == 0 {
             return Err(unsupported("the shape label has an unexpected encoding"));
         }
         let mut data = wire::utf16(text);
@@ -214,7 +217,7 @@ impl Fields<'_> {
         self.0.insert(
             id.raw(),
             Field {
-                flags: 0x8000,
+                flags,
                 value: data.len() as i32,
                 data: Cow::Owned(data),
             },
@@ -319,7 +322,11 @@ fn rewrite(shape: &[u8], changes: &[DrawingChange], limits: Limits) -> Result<Ve
             let (record, _) = Record::parse(child, 0, limits).map_err(PackageError::from)?;
             let props = Props::parse(&record, limits).map_err(PackageError::from)?;
             if ty != RecordKind::Opt.raw() {
-                secondary.extend(props.iter().map(|p| p.raw_id()));
+                secondary.extend(
+                    props
+                        .iter()
+                        .map(|p| (p.raw_id(), p.raw_value(), p.is_complex())),
+                );
                 continue;
             }
             if opt.replace(child).is_some() || !props.duplicate_ids().is_empty() {
@@ -348,6 +355,7 @@ fn rewrite(shape: &[u8], changes: &[DrawingChange], limits: Limits) -> Result<Ve
         }
     }
     let sp = sp.ok_or_else(|| unsupported("missing OfficeArtFSP"))?;
+    let original = fields.0.clone();
     let mut preset = wire::record_instance(sp)?;
     for change in changes {
         if let DrawingChange::Preset(kind) = change {
@@ -363,7 +371,22 @@ fn rewrite(shape: &[u8], changes: &[DrawingChange], limits: Limits) -> Result<Ve
         }
         fields.apply(change)?;
     }
-    if secondary.iter().any(|id| fields.0.contains_key(id)) {
+    if secondary.into_iter().any(|(id, other, complex)| {
+        let Some(field) = fields.0.get(&id) else {
+            return false;
+        };
+        let old = original.get(&id);
+        if old == Some(field) {
+            return false;
+        }
+        // Composite properties use the high word as a per-bit ownership
+        // mask. Changing one flag leaves unrelated secondary flags intact.
+        if !complex && matches!(id, 0x007f | 0x01bf | 0x01ff | 0x03bf) {
+            let delta = (old.map_or(0, |f| f.value) ^ field.value) as u32;
+            return (delta | (delta >> 16)) & ((other as u32) >> 16) != 0;
+        }
+        true
+    }) {
         return Err(unsupported(
             "a secondary OfficeArt property table also owns this property",
         ));
@@ -398,4 +421,52 @@ fn rewrite(shape: &[u8], changes: &[DrawingChange], limits: Limits) -> Result<Ve
         }
     }
     Ok(wire::rebuild(shape, &data)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shape_with_fill_flags(other: u32) -> Vec<u8> {
+        let flags = |ty: RecordKind, value: u32| {
+            let mut payload = 0x01bfu16.to_le_bytes().to_vec();
+            payload.extend_from_slice(&value.to_le_bytes());
+            wire::encode(ty.raw(), 3, 1, &payload).unwrap()
+        };
+        wire::container(
+            RecordKind::SpContainer.raw(),
+            0,
+            &[
+                wire::encode(RecordKind::Sp.raw(), 2, 1, &[0; 8]).unwrap(),
+                flags(RecordKind::Opt, 0x0010_0000),
+                flags(RecordKind::TertiaryOpt, other),
+            ],
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn only_competing_boolean_bits_block_the_change() {
+        let paint = DrawingChange::Fill(Some([2, 4, 6]));
+        let change = std::slice::from_ref(&paint);
+        let different = shape_with_fill_flags(0x0060_0000);
+        let result = rewrite(&different, change, Limits::default()).unwrap();
+        assert_eq!(
+            wire::child_list(&different).unwrap().last(),
+            wire::child_list(&result).unwrap().last()
+        );
+        let competing = shape_with_fill_flags(0x0010_0000);
+        assert!(matches!(
+            rewrite(&competing, change, Limits::default()),
+            Err(Error::Refused(Refusal::UnsupportedElement { .. }))
+        ));
+        assert!(
+            rewrite(
+                &competing,
+                &[DrawingChange::Name("Fresh".into())],
+                Limits::default()
+            )
+            .is_ok()
+        );
+    }
 }
