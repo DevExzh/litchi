@@ -91,11 +91,12 @@ fn calamine_values(bytes: Vec<u8>) -> Result<Vec<Values>> {
     Ok(result)
 }
 
-fn generate(count: u32, path: &str) -> Result<()> {
+fn generate(count: u32, path: &str, single_sheet: bool) -> Result<()> {
+    let capacity = if single_sheet { count.max(1) } else { 100_000 };
     let mut book = Builder::new();
-    for start in (0..count).step_by(100_000) {
-        let mut sheet = Worksheet::new(format!("Data{}", start / 100_000 + 1));
-        for index in 0..(count - start).min(100_000) {
+    for start in (0..count).step_by(usize::try_from(capacity)?) {
+        let mut sheet = Worksheet::new(format!("Data{}", start / capacity + 1));
+        for index in 0..(count - start).min(capacity) {
             let row = index / 20;
             let col = index % 20;
             match col {
@@ -113,12 +114,15 @@ fn generate(count: u32, path: &str) -> Result<()> {
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if let [op, count, path] = args.as_slice()
-        && op == "generate"
+        && matches!(op.as_str(), "generate" | "generate-single")
     {
-        return generate(count.parse()?, path);
+        return generate(count.parse()?, path, op == "generate-single");
     }
     let [op, path] = args.as_slice() else {
-        return Err("usage: matched_xlsb generate COUNT FILE | check|litchi|calamine FILE".into());
+        return Err(
+            "usage: matched_xlsb generate|generate-single COUNT FILE | check|litchi|calamine FILE"
+                .into(),
+        );
     };
     let bytes = std::fs::read(path)?;
     let sheets = match op.as_str() {

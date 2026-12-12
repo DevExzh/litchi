@@ -49,6 +49,17 @@ bench="${CARGO_TARGET_DIR:-target}/release/matched_xlsb"
 /usr/bin/time -v "$bench" calamine book.xlsb
 ```
 
+The `generate` command puts up to 100,000 cells on each worksheet.
+Use `generate-single` to measure the same workload on one worksheet,
+including its row headers and other structural records.
+
+```sh
+"$bench" generate-single 1000000 single.xlsb
+"$bench" check single.xlsb
+/usr/bin/time -v "$bench" litchi single.xlsb
+/usr/bin/time -v "$bench" calamine single.xlsb
+```
+
 Use the tracked 18-sheet chart workbook to measure package opening and
 relationship processing when there are few cells per sheet.
 
