@@ -694,9 +694,8 @@ fn admit_run(
             .prepare(Operation::Set, value, |setter, scalar| {
                 match (setter, scalar) {
                     (RunSetter::Font, Some(Scalar::Text(name))) => {
-                        let fonts = file.reader()?.fonts()?;
+                        let fonts = file.reader()?.base_fonts()?;
                         let mut matching = fonts
-                            .base
                             .iter()
                             .flat_map(|base| base.fonts.iter())
                             .enumerate()

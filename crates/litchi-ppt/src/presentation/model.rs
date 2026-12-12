@@ -986,6 +986,18 @@ impl Presentation {
         self.fonts_with_limits(crate::font::Limits::default())
     }
 
+    /// Read the base font table used by binary character runs. This only
+    /// visits the live Environment, independently of extension font tables.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for ambiguous or malformed base fonts or exceeded limits.
+    pub fn base_fonts(&self) -> Result<Option<crate::font::FontCollection>> {
+        let mut limits = crate::font::Limits::default();
+        limits.records = limits.records.constrained_by(self.inner.source_limits);
+        Ok(crate::font::FontCollections::parse_base(self.live_document_ref()?, limits)?.0)
+    }
+
     /// Parse live font owners with explicit composed record/font limits.
     ///
     /// # Errors

@@ -828,8 +828,13 @@ pub(super) fn fonts(
     if format.font_ref().is_none() && format.old_east_asian_font_ref().is_none() {
         return Ok((None, None));
     }
-    let fonts = file.reader()?.fonts()?;
-    let name = |index| fonts.get_base(index).map(|f| f.name.clone());
+    let fonts = file.reader()?.base_fonts()?;
+    let name = |index| {
+        fonts
+            .as_ref()
+            .and_then(|base| base.get(index))
+            .map(|f| f.name.clone())
+    };
     Ok((
         format.font_ref().and_then(name),
         format.old_east_asian_font_ref().and_then(name),

@@ -1229,3 +1229,85 @@ fn slide_properties_update_existing_notes_and_effect_speed() {
         assert_eq!(text(&source, "/slide[1]/notes"), "Before");
     });
 }
+
+#[test]
+fn preset_geometry_and_connector_strokes_preserve_the_other_shape() {
+    use litchi_ops::props::wire_entries;
+    let mut writer = litchi_ppt::writer::Builder::new();
+    let slide = writer.add_slide().unwrap();
+    writer.add_rectangle(slide, 20, 20, 200, 180).unwrap();
+    writer.add_connector(slide, 30, 40, 120, 130).unwrap();
+    let mut output = std::io::Cursor::new(Vec::new());
+    litchi_ppt::raw::encode(&mut writer, &mut output).unwrap();
+    each_owner(&output.into_inner(), |source| {
+        let shape = "/slide[1]/shape[1]";
+        let connector = "/slide[1]/connector[1]";
+        let changes = [
+            "geometry=ellipse",
+            "fill=none",
+            "hidden=true",
+            "line=001122",
+            "lineCap=flat",
+            "cmpd=dbl",
+            "lineOpacity=50",
+        ];
+        let stroke = [
+            "headEnd=oval",
+            "tailEnd=triangle",
+            "lineWidth=2pt",
+            "lineJoin=round",
+            "color=889900",
+            "lineDash=lgDash",
+            "flipH=true",
+        ];
+        let edited = source.set(shape, wire_entries(&changes[..])).unwrap();
+        let edited = reopen(&edited.set(connector, wire_entries(&stroke[..])).unwrap());
+        for (path, fields) in [(shape, &changes[..]), (connector, &stroke[..])] {
+            for value in fields {
+                let (key, want) = value.split_once('=').unwrap();
+                let got = prop(&edited, path, key).unwrap_or_else(|| panic!("{path} {key}"));
+                if key != "lineWidth" {
+                    assert_eq!(got.trim_start_matches('#'), want, "{key}");
+                }
+            }
+            assert_eq!(
+                edited
+                    .set(path, wire_entries(fields))
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                edited.to_bytes().unwrap()
+            );
+        }
+        assert!(
+            source
+                .set(shape, wire_entries(&["geometry=custom", "fill=123456"][..]))
+                .is_err()
+        );
+        assert_eq!(prop(&source, shape, "geometry").as_deref(), Some("rect"));
+    });
+}
+
+#[test]
+fn inserting_an_outline_style_preserves_later_slide_references() {
+    use litchi_ops::props::wire_entries;
+    let source = eager(&fixture("poi/test-data/slideshow/basic_test_ppt_file.ppt"));
+    let path = "/slide[1]/shape[1]";
+    let later = "/slide[2]/shape[1]";
+    let change = ["align=right", "spaceAfter=6pt"];
+    let edited = reopen(&source.set(path, wire_entries(&change[..])).unwrap());
+    assert_eq!(prop(&edited, path, "align").as_deref(), Some("right"));
+    assert_eq!(text(&edited, later), text(&source, later));
+    assert_eq!(
+        prop(&edited, "/slide[2]", "slideNumber"),
+        prop(&source, "/slide[2]", "slideNumber")
+    );
+    assert_eq!(
+        edited
+            .set(path, wire_entries(&change[..]))
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        edited.to_bytes().unwrap()
+    );
+}

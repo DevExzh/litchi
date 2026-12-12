@@ -727,9 +727,9 @@ impl Transaction {
         let persist_id = self.document.slides()?[target.slide().get()].persist_id();
         let presentation = self.working_presentation()?;
         if style.font.is_some() || style.east_asian_font.is_some() {
-            let fonts = presentation.fonts()?;
+            let fonts = presentation.base_fonts()?;
             for index in [style.font, style.east_asian_font].into_iter().flatten() {
-                if fonts.get_base(index).is_none() {
+                if fonts.as_ref().and_then(|base| base.get(index)).is_none() {
                     return Err(invalid(
                         "the requested font is absent from this presentation",
                     ));

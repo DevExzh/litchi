@@ -108,6 +108,26 @@ pub(crate) fn owner_record(snapshot: &Snapshot, owner: Owner) -> Result<Vec<u8>>
     }
 }
 
+/// A newly inserted outline StyleTextPropAtom shifts later child indexes.
+/// Compare every non-style child, including the exact SlidePersistAtoms,
+/// their order, flags, text counts and text payloads.
+fn same_outline_content(before: &Snapshot, after: &Snapshot) -> bool {
+    fn list(snapshot: &Snapshot) -> Option<&crate::Record> {
+        let doc = &snapshot.document;
+        doc.record()
+            .children
+            .get(doc.structure().slide_list_child_index()?)
+    }
+    let (Some(a), Some(b)) = (list(before), list(after)) else {
+        return false;
+    };
+    let keep = |r: &&crate::Record| r.record_type != crate::RecordType::StyleTextPropAtom;
+    a.children
+        .iter()
+        .filter(keep)
+        .eq(b.children.iter().filter(keep))
+}
+
 /// Publish `rewrites` over `snapshot` in one append-only user edit.
 ///
 /// Every rewrite's `before` must be the owner's current exact record. The
@@ -132,7 +152,9 @@ pub(crate) fn publish(snapshot: &Snapshot, rewrites: &[Rewrite]) -> Result<Snaps
     let bytes = editor.finish()?;
     crate::font::validate_unrelated_streams(snapshot.bytes(), &bytes)?;
     let published = Snapshot::from_bytes_with_options(bytes, snapshot.open_options())?;
-    if published.document.slides() != snapshot.document.slides() {
+    if published.document.slides() != snapshot.document.slides()
+        && !same_outline_content(snapshot, &published)
+    {
         return Err(PackageError::Corrupted(
             "PPT element publication changed the slide list".into(),
         )
