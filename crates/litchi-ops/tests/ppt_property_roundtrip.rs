@@ -79,6 +79,29 @@ fn unicode_run_replacement_keeps_the_next_runs_font() {
     same(&file, node, &change);
 }
 
+#[test]
+fn invalid_character_style_does_not_publish_a_run_replacement() {
+    use litchi_core::Position;
+    use litchi_ppt::text_edit::{Target, TextStyle};
+    let original = open(SHAPES).to_bytes().unwrap();
+    let package = litchi_ppt::Package::from_bytes(&original).unwrap();
+    let mut edit = package.edit().unwrap();
+    let target = Target::new(Position::new(0), Position::new(2));
+    let invalid = TextStyle {
+        baseline: Some(101),
+        ..TextStyle::default()
+    };
+    assert!(matches!(
+        edit.replace_run(target, 0..9, "RectanglePlus", &invalid),
+        Err(litchi_ppt::package::edit::Error::Native(
+            litchi_ppt::slide_order::Error::Refused(_)
+        ))
+    ));
+    let commit = edit.commit().unwrap();
+    assert!(commit.patch().is_noop());
+    assert_eq!(commit.package().to_bytes().unwrap(), original);
+}
+
 fn anchor(file: &File) -> [i32; 4] {
     let bytes = file.to_bytes().unwrap();
     let package = litchi_ppt::Package::from_bytes(&bytes).unwrap();
@@ -166,17 +189,29 @@ fn rotated_frames_preserve_dimensions_and_refuse_inexact_centres() {
 
 #[test]
 fn outline_click_publication_keeps_text_and_slide_order() {
+    let identities = |file: &File| {
+        let package = litchi_ppt::Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+        let reader = package.presentation().unwrap();
+        (0..reader.slide_count())
+            .map(|n| {
+                let slide = reader.slide_at(n).unwrap().unwrap();
+                (slide.slide_id(), slide.persist_id())
+            })
+            .collect::<Vec<_>>()
+    };
     let path = "/slide[1]/shape[1]/paragraph[1]/run[1]";
     let change = ["link=https://example.org/start"];
     for name in [BASIC, PREFS, LINKS] {
         let source = open(name);
         let file = set(&source, path, &change);
         assert_eq!(file.text().unwrap(), source.text().unwrap());
+        assert_eq!(identities(&file), identities(&source));
         assert_eq!(props(&file, path)["link"], "https://example.org/start");
         same(&file, path, &change);
         let cleared = set(&file, path, &["link=none"]);
         assert!(!props(&cleared, path).contains_key("link"));
         assert_eq!(cleared.text().unwrap(), source.text().unwrap());
+        assert_eq!(identities(&cleared), identities(&source));
     }
 }
 #[test]
@@ -383,6 +418,8 @@ fn every_displayed_writable_property_round_trips_without_an_edit() {
         CONNECTORS,
         VISUAL,
         "poi/test-data/slideshow/54880_chinese.ppt",
+        "poi/test-data/slideshow/WithComments.ppt",
+        "poi/test-data/slideshow/testPPT_oleWorkbook.ppt",
     ] {
         let source = open(name);
         let original = source.to_bytes().unwrap();
@@ -449,7 +486,7 @@ fn every_displayed_writable_property_round_trips_without_an_edit() {
             }
         }
     }
-    assert!(checked > 550);
+    assert!(checked >= 7500);
     assert!(
         failures.is_empty(),
         "{} of {checked} displayed properties failed:\n{}",
