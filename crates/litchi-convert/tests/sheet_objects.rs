@@ -484,7 +484,7 @@ fn the_biff_target_reports_each_unwritten_visual_rule_at_its_range() {
 }
 
 #[test]
-fn multiple_chart_sheets_have_one_document_loss_for_a_non_chart_target() {
+fn chart_losses_identify_each_object_for_a_non_chart_target() {
     let input = std::fs::read(fixture("ole/xls/WithThreeCharts.xls")).unwrap();
     let result = convert(&input, FileFormat::Xlsb, &Options::new()).unwrap();
     let charts: Vec<_> = result
@@ -493,8 +493,14 @@ fn multiple_chart_sheets_have_one_document_loss_for_a_non_chart_target() {
         .iter()
         .filter(|f| f.category == Category::Charts)
         .collect();
-    assert_eq!(charts.len(), 1);
-    assert_eq!(charts[0].location, litchi_convert::Location::Document);
+    assert_eq!(charts.len(), 3);
+    let locations: std::collections::BTreeSet<_> = charts.iter().map(|f| f.location).collect();
+    assert_eq!(locations.len(), 3);
+    assert!(
+        locations
+            .iter()
+            .all(|l| matches!(l, litchi_convert::Location::SheetObject { .. }))
+    );
 }
 
 #[test]
@@ -984,5 +990,111 @@ fn disjoint_validation_and_conditional_formulas_use_individual_wrap_origins() {
         ] {
             assert!(sheet.contains(&expected), "{expected} in {sheet}");
         }
+    }
+}
+
+#[test]
+fn chart_namex_preserves_a_live_workbook_series_under_a_local_shadow() {
+    let source = std::fs::read(fixture("ole/xls/SimpleChart.xls")).unwrap();
+    let package = litchi_xls::Package::from_bytes(&source).unwrap();
+    let ordinal = package.reader_ref().unwrap().defined_name_records().len() as u32 + 1;
+    let mut edit = package.edit_sheet_features().unwrap();
+    edit.add_defined_name("GrowthRate", "Sheet1!$B$1:$B$25", None)
+        .unwrap();
+    edit.add_defined_name("GrowthRate", "Sheet1!$A$1:$A$25", Some(0))
+        .unwrap();
+    let bytes = edit.commit().unwrap().into_package().to_bytes().unwrap();
+    let input = edited_records(&bytes, |kind, body| {
+        if kind == 0x1051 && body[0] == 1 {
+            assert_eq!(body.len(), 19);
+            body[8] = 0x39; // Internal PtgNameX using the existing XTI.
+            body[11..15].copy_from_slice(&ordinal.to_le_bytes());
+            body[15..19].copy_from_slice(&[0x19, 0x40, 0, 0]); // PtgAttrSpace
+        }
+    });
+    let out = convert(&input, FileFormat::Xlsx, &Options::new()).unwrap();
+    let package = open(&out.output);
+    assert!(xml(&package, "/xl/charts/chart1.xml").contains("<c:f>GrowthRate</c:f>"));
+}
+
+#[test]
+fn xlsb_indexed_builtin_uses_its_declared_scope_on_export() {
+    use litchi_core::sheet::CellValue;
+    use litchi_xlsb::{
+        builder::{Builder, Worksheet},
+        formula::ParsedFormula,
+        named_ranges::Definition,
+    };
+    let mut book = Builder::new();
+    for (scope, value) in [(None, 13), (Some(0), 6)] {
+        book.add_builtin_named_range(
+            Definition::new("Criteria".into(), scope).with_formula(vec![0x1e, value, 0]),
+        );
+    }
+    let mut sheet = Worksheet::new("First".to_owned());
+    sheet.set_cell_formula_binary(
+        0,
+        0,
+        CellValue::Float(13.),
+        ParsedFormula {
+            rgce: vec![0x43, 1, 0, 0, 0],
+            rgcb: vec![],
+        },
+        false,
+        0,
+    );
+    book.add_worksheet(sheet);
+    book.add_worksheet(Worksheet::new("Other".to_owned()));
+    let input = book.build().unwrap().to_bytes().unwrap();
+    let out = convert(
+        &input,
+        FileFormat::Xlsx,
+        &Options::new().on_loss(litchi_convert::OnLoss::Fail),
+    )
+    .unwrap();
+    let package = open(&out.output);
+    assert!(xml(&package, "/xl/worksheets/sheet1.xml").contains("<f>Other!_Workbook_Name1</f>"));
+    assert!(
+        xml(&package, "/xl/workbook.xml").contains("hidden=\"1\">_xlnm.Criteria</definedName>")
+    );
+}
+
+#[test]
+fn xlsb_inline_choices_reach_the_classic_validation_operand() {
+    use litchi_xlsx::authoring as x;
+    let mut sheet = x::Sheet::new("Choices");
+    let choices = ["Yes,No", "001", "ab\rcd,xx"];
+    for (row, list) in choices.iter().enumerate() {
+        sheet.validations.push(x::Validation {
+            ranges: vec![x::Range::new(row as u32, 0, row as u32, 0)],
+            kind: x::DvKind::List,
+            formula1: Some(litchi_sheet::formula::Expr::Text((*list).into())),
+            ..Default::default()
+        });
+    }
+    let mut book = x::Workbook::default();
+    book.sheets.push(sheet);
+    let input = x::write(&book, &x::Options::default()).unwrap();
+    let strict = Options::new().on_loss(litchi_convert::OnLoss::Fail);
+    let binary = convert(&input, FileFormat::Xlsb, &strict).unwrap();
+    let package = litchi_xlsb::Package::from_bytes(&binary.output).unwrap();
+    let workbook = package.workbook().unwrap();
+    let sheet = workbook.worksheet(0).unwrap();
+    assert_eq!(sheet.data_validations().len(), choices.len());
+    for (validation, list) in sheet.data_validations().iter().zip(choices) {
+        let operand = &validation.formula1_binary.as_ref().unwrap().rgce;
+        assert_eq!(operand[0], 0x17);
+        assert_eq!(
+            operand[3..],
+            list.encode_utf16()
+                .flat_map(u16::to_le_bytes)
+                .collect::<Vec<_>>()
+        );
+    }
+    let roundtrip = convert(&binary.output, FileFormat::Xlsx, &strict).unwrap();
+    let out = open(&roundtrip.output);
+    let worksheet = xml(&out, "/xl/worksheets/sheet1.xml");
+    for list in ["Yes,No", "001", "ab&#13;cd,xx"] {
+        assert!(worksheet.contains(list), "{worksheet}");
     }
 }

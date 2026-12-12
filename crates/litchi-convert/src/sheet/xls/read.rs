@@ -13,9 +13,9 @@ use crate::report::{Category, Location, Reason, Recorder};
 use crate::sheet::formula::biff8::{self, DecodeContext, DecodeError, NameTarget};
 use crate::sheet::formula::{Function, NameRef, SheetScope, functions, text};
 use crate::sheet::model::{
-    Alignment, Border, BuiltinName, Cell, CellStyle, Color, ColumnInfo, DefinedName, ExternalBook,
-    Fill, Font, Formula, FormulaKind, HAlign, Line, LineStyle, NameScope, Pane, Pattern, Range,
-    RichText, RowInfo, Run, Script, Sheet, SheetKind, SheetView, Styles, Underline, VAlign, Value,
+    Alignment, Border, Cell, CellStyle, Color, ColumnInfo, DefinedName, ExternalBook, Fill, Font,
+    Formula, FormulaKind, HAlign, Line, LineStyle, NameScope, Pane, Pattern, Range, RichText,
+    RowInfo, Run, Script, Sheet, SheetKind, SheetView, Styles, Underline, VAlign, Value,
     Visibility, Workbook, Xf,
 };
 use litchi_core::FileFormat;
@@ -28,12 +28,18 @@ fn sheet_kind_finding(kind: SheetKind, target: FileFormat, has_grid: bool) -> bo
     kind != SheetKind::Worksheet && (target == FileFormat::Ods || !has_grid)
 }
 
+pub(crate) struct ReadWorkbook {
+    pub(crate) workbook: Workbook,
+    pub(crate) objects: litchi_xlsx::authoring::ObjectParts,
+    pub(crate) indexed_operands: Vec<(usize, String)>,
+}
+
 /// Reads `package` into a workbook.
 pub(crate) fn read(
     package: &Package,
     target: FileFormat,
     recorder: &mut Recorder<'_>,
-) -> Result<(Workbook, litchi_xlsx::authoring::ObjectParts)> {
+) -> Result<ReadWorkbook> {
     let reader = package
         .reader_ref()
         .map_err(|error| Error::read(FileFormat::Xls, error))?;
@@ -41,7 +47,8 @@ pub(crate) fn read(
     let mut parts = litchi_xlsx::authoring::ObjectParts::default();
     let tabs = reader.sheets();
     let sheet_names: Vec<String> = tabs.iter().map(|tab| tab.name().to_owned()).collect();
-    let context = Context::new(reader, &sheet_names, target);
+    let mut context = Context::new(reader, &sheet_names, target);
+    let indexed_operands = read_names(reader, &mut context, &mut workbook, recorder)?;
 
     workbook.date1904 = matches!(reader.date_system(), litchi_xls::DateSystem::Excel1904);
     if let Some(window) = reader.workbook_view().primary_window() {
@@ -121,14 +128,13 @@ pub(crate) fn read(
     if workbook.active_sheet >= workbook.sheets.len() {
         workbook.active_sheet = 0;
     }
-    read_names(reader, &context, &mut workbook, recorder)?;
     use litchi_xls::sheet_features::FeatureSet as F;
     let features_reader = tabs
         .iter()
         .any(|t| t.parsed_worksheet_index().is_some())
         .then(|| package.sheet_feature_reader().ok())
         .flatten();
-    let mut unconverted_charts = false;
+    let mut omitted_ods_charts = false;
     let mut images = super::drawings::Images::default();
     let digit = super::drawings::digit_width(&workbook.styles);
     for (index, tab) in tabs.iter().enumerate() {
@@ -141,7 +147,7 @@ pub(crate) fn read(
             .parsed_worksheet_index()
             .and_then(|i| reader.xls_worksheet(i).ok());
         let mut formats = worksheet
-            .filter(|_| target == FileFormat::Xlsx)
+            .filter(|_| matches!(target, FileFormat::Xlsx | FileFormat::Xlsb))
             .map(|ws| ws.visual_rules_with_context(reader, &context))
             .unwrap_or_default();
         let mut features = litchi_xls::sheet_features::Features::default();
@@ -150,7 +156,9 @@ pub(crate) fn read(
             && let Ok(records) = reader_view.worksheet(index)
         {
             has_chart |= records.has_chart();
-            let selection = if target == FileFormat::Xlsx {
+            let selection = if target == FileFormat::Xlsb {
+                F::NOTES | F::HYPERLINKS | F::AUTO_FILTER | F::PAGE_BREAKS | F::DRAWINGS
+            } else if target == FileFormat::Xlsx {
                 F::NOTES | F::HYPERLINKS | F::AUTO_FILTER | F::PAGE_BREAKS
             } else {
                 F::ALL
@@ -176,10 +184,12 @@ pub(crate) fn read(
                         Reason::NotYetSupported,
                     )?;
                 }
-                formats = std::mem::take(&mut features.formats)
-                    .into_iter()
-                    .map(|f| (f, Default::default()))
-                    .collect();
+                if target != FileFormat::Xlsb {
+                    formats = std::mem::take(&mut features.formats)
+                        .into_iter()
+                        .map(|f| (f, Default::default()))
+                        .collect();
+                }
             }
         }
         read_features(
@@ -187,8 +197,19 @@ pub(crate) fn read(
         )?;
         if has_chart {
             if target == FileFormat::Xlsx {
-                let charts =
-                    super::charts::read(package, index, &workbook, &anchors, &context, recorder)?;
+                let chart_names = OperandContext {
+                    book: &context,
+                    surface: litchi_sheet::names::NameUse::Chart,
+                    dependencies: None,
+                };
+                let charts = super::charts::read(
+                    package,
+                    index,
+                    &workbook,
+                    &anchors,
+                    &chart_names,
+                    recorder,
+                )?;
                 if chart_sheet && charts.is_empty() {
                     recorder.dropped(
                         Category::SheetKinds,
@@ -197,8 +218,22 @@ pub(crate) fn read(
                     )?;
                 }
                 objects.extend(charts);
+            } else if target == FileFormat::Ods {
+                omitted_ods_charts = true;
             } else {
-                unconverted_charts = true;
+                let count = package
+                    .sheet_charts_with_details(index)
+                    .map_or(1, |v| v.len().max(1));
+                for ordinal in 0..count {
+                    recorder.dropped(
+                        Category::Charts,
+                        Location::SheetObject {
+                            sheet: index,
+                            index: ordinal,
+                        },
+                        Reason::NotYetSupported,
+                    )?;
+                }
             }
         }
         objects.sort_by_key(|(order, _)| *order);
@@ -206,7 +241,7 @@ pub(crate) fn read(
             parts.add_drawing(index, drawing);
         }
     }
-    if unconverted_charts {
+    if omitted_ods_charts {
         recorder.dropped(
             Category::Charts,
             Location::Document,
@@ -250,7 +285,11 @@ pub(crate) fn read(
         }
     }
     workbook.external_books = context.books.clone();
-    Ok((workbook, parts))
+    Ok(ReadWorkbook {
+        workbook,
+        objects: parts,
+        indexed_operands,
+    })
 }
 
 fn unreadable_vba(error: litchi_xls::package::Error, recorder: &mut Recorder<'_>) -> Result<()> {
@@ -297,28 +336,14 @@ struct Xti {
     last: i16,
 }
 
-#[derive(Clone, Copy)]
-enum Binding {
-    Workbook,
-    Worksheet(usize),
-    /// A hidden name on a sheet where the workbook spelling is unambiguous.
-    Alias(usize),
-    Unavailable,
-}
-
-struct IndexedName {
-    declaration: String,
-    reference: String,
-    binding: Binding,
-}
-
 /// Resolves sheet, name and external references of the source workbook.
 struct Context {
     sheet_names: Vec<String>,
     sup_books: Vec<SupBook>,
     xti: Vec<Xti>,
     /// Defined names by one-based NAME index.
-    names: Vec<IndexedName>,
+    names: litchi_sheet::names::NameProjection,
+
     qualify_names: bool,
     extern_names: Vec<Vec<String>>,
     /// The model external book (one-based) of each external SUPBOOK.
@@ -332,7 +357,8 @@ impl Context {
             sheet_names: sheet_names.to_vec(),
             sup_books: Vec::new(),
             xti: Vec::new(),
-            names: indexed_names(reader, target),
+            names: indexed_names(reader, sheet_names, target),
+
             qualify_names: matches!(target, FileFormat::Xlsx | FileFormat::Xlsb),
             extern_names: Vec::new(),
             book_of: Vec::new(),
@@ -397,16 +423,16 @@ impl Context {
         context
     }
 
-    fn indexed_name(&self, index: u16, qualify: bool) -> Option<NameTarget> {
-        let name = self.names.get(usize::from(index).checked_sub(1)?)?;
-        let scope = match name.binding {
-            Binding::Unavailable => return None,
-            Binding::Alias(sheet) | Binding::Worksheet(sheet) if qualify => {
-                SheetScope::Sheet(self.sheet_names.get(sheet)?.clone())
-            },
-            _ => SheetScope::Local,
-        };
-        Some(name_target(&name.reference, scope))
+    fn indexed_name(
+        &self,
+        index: u16,
+        qualify: bool,
+        surface: litchi_sheet::names::NameUse,
+    ) -> Option<NameTarget> {
+        let name = self
+            .names
+            .reference(usize::from(index).checked_sub(1)?, surface, qualify)?;
+        Some(name_target(&name.name, name.scope))
     }
 
     fn sheet_name(&self, index: i16) -> Option<String> {
@@ -417,162 +443,32 @@ impl Context {
     }
 }
 
-/// BIFF selects a name by index. SpreadsheetML resolves a spelling in the
-/// caller's scope. Place a live alias on a worksheet without a local shadow
-/// so its formula still follows edits to the original workbook definition.
-fn indexed_names(reader: &Reader, target: FileFormat) -> Vec<IndexedName> {
-    let names = reader.defined_name_records();
-    let excel = matches!(target, FileFormat::Xlsx | FileFormat::Xlsb);
-    let mut indexed: Vec<_> = converted_names(names, target)
-        .into_iter()
-        .zip(names)
-        .map(|(declaration, name)| {
-            let reference = if excel && matches!(name.kind, litchi_xls::DefinedNameKind::BuiltIn(_))
-            {
-                format!("_xlnm.{declaration}")
-            } else {
-                declaration.clone()
-            };
-            let binding = match name.scope {
-                litchi_xls::NameScope::Workbook => Binding::Workbook,
-                litchi_xls::NameScope::Worksheet(index) => Binding::Worksheet(index),
-            };
-            IndexedName {
-                declaration,
-                reference,
-                binding,
-            }
-        })
-        .collect();
-    if !excel {
-        return indexed;
+fn indexed_names(
+    reader: &Reader,
+    sheets: &[String],
+    target: FileFormat,
+) -> litchi_sheet::names::NameProjection {
+    let mut table = litchi_sheet::names::NameTable::default();
+    for (i, name) in reader.defined_name_records().iter().enumerate() {
+        let b = name.binding(i);
+        table.push(b.scope, b.builtin, b.spelling);
     }
-    let mut taken: std::collections::HashSet<_> =
-        indexed.iter().map(|n| n.reference.to_lowercase()).collect();
-    let mut locals = HashMap::<String, std::collections::HashSet<usize>>::new();
-    for n in &indexed {
-        if let Binding::Worksheet(sheet) = n.binding {
-            locals
-                .entry(n.reference.to_lowercase())
-                .or_default()
-                .insert(sheet);
-        }
-    }
-    let sheets: Vec<_> = reader
+    let grids: Vec<_> = reader
         .sheets()
         .iter()
         .enumerate()
         .filter_map(|(i, s)| s.parsed_worksheet_index().map(|_| i))
         .collect();
-    let mut ordinal = 0;
-    for (n, source) in indexed.iter_mut().zip(names) {
-        if !matches!(n.binding, Binding::Workbook) {
-            continue;
-        }
-        let Some(shadows) = locals.get(&n.reference.to_lowercase()) else {
-            continue;
-        };
-        let free_sheet = sheets.iter().find(|i| !shadows.contains(i));
-        if free_sheet.is_none() && matches!(source.kind, litchi_xls::DefinedNameKind::BuiltIn(_)) {
-            // Renaming a built-in changes its Excel identity. Its consumers
-            // must report the untranslatable binding.
-            n.binding = Binding::Unavailable;
-            continue;
-        }
-        loop {
-            ordinal += 1;
-            let spelling = format!("_Workbook_Name{ordinal}");
-            if taken.insert(spelling.to_lowercase()) {
-                n.reference = spelling;
-                break;
-            }
-        }
-        if let Some(&sheet) = free_sheet {
-            n.binding = Binding::Alias(sheet);
-        } else {
-            // Every worksheet shadows this user name. Give the original
-            // workbook definition a unique spelling and report its rename.
-            n.declaration.clone_from(&n.reference);
-        }
-    }
-    indexed
-}
-
-/// Resolve target spellings by BIFF name index before decoding formulas.
-fn converted_names(names: &[litchi_xls::DefinedName], target: FileFormat) -> Vec<String> {
-    let mut taken: std::collections::HashSet<String> = names
-        .iter()
-        .map(|name| display_name(name).to_lowercase())
-        .collect();
-    let mut next = 1_usize;
-    names
-        .iter()
-        .map(|name| {
-            if is_empty_user_name(name) {
-                loop {
-                    let candidate = format!("_EmptyName{next}");
-                    next += 1;
-                    if taken.insert(candidate.to_lowercase()) {
-                        return candidate;
-                    }
-                }
-            }
-            // A user Lbl and a built-in Lbl are distinct even when the user
-            // wrote the spelling reserved for the built-in by the target.
-            // Both target writers use the _xlnm. spelling for built-ins.
-            if matches!(target, FileFormat::Xlsx | FileFormat::Xlsb)
-                && matches!(name.kind, litchi_xls::DefinedNameKind::User)
-                && let Some((prefix, bare)) = name.name.split_once('.')
-                && prefix.eq_ignore_ascii_case("_xlnm")
-                && BuiltinName::ALL
-                    .iter()
-                    .any(|builtin| builtin.name().eq_ignore_ascii_case(bare))
-            {
-                let stem = format!("_User_{bare}");
-                let mut candidate = stem.clone();
-                let mut suffix = 2;
-                while !taken.insert(candidate.to_lowercase()) {
-                    candidate = format!("{stem}_{suffix}");
-                    suffix += 1;
-                }
-                return candidate;
-            }
-            display_name(name)
-        })
-        .collect()
-}
-
-fn is_empty_user_name(name: &litchi_xls::DefinedName) -> bool {
-    matches!(name.kind, litchi_xls::DefinedNameKind::User) && name.name.is_empty()
-}
-
-fn display_name(name: &litchi_xls::DefinedName) -> String {
-    match name.kind {
-        litchi_xls::DefinedNameKind::BuiltIn(builtin) => {
-            builtin_from_leaf(builtin).name().to_owned()
+    litchi_sheet::names::NameProjection::new(
+        table,
+        sheets.to_vec(),
+        &grids,
+        match target {
+            FileFormat::Xlsb => litchi_sheet::names::NameOutput::Xlsb,
+            FileFormat::Xlsx => litchi_sheet::names::NameOutput::SpreadsheetMl,
+            _ => litchi_sheet::names::NameOutput::Native,
         },
-        litchi_xls::DefinedNameKind::User => name.name.clone(),
-    }
-}
-
-fn builtin_from_leaf(builtin: litchi_xls::BuiltInName) -> BuiltinName {
-    use litchi_xls::BuiltInName as B;
-    match builtin {
-        B::ConsolidateArea => BuiltinName::ConsolidateArea,
-        B::AutoOpen => BuiltinName::AutoOpen,
-        B::AutoClose => BuiltinName::AutoClose,
-        B::Extract => BuiltinName::Extract,
-        B::Database => BuiltinName::Database,
-        B::Criteria => BuiltinName::Criteria,
-        B::PrintArea => BuiltinName::PrintArea,
-        B::PrintTitles => BuiltinName::PrintTitles,
-        B::Recorder => BuiltinName::Recorder,
-        B::DataForm => BuiltinName::DataForm,
-        B::AutoActivate => BuiltinName::AutoActivate,
-        B::AutoDeactivate => BuiltinName::AutoDeactivate,
-        B::SheetTitle => BuiltinName::SheetTitle,
-        B::FilterDatabase => BuiltinName::FilterDatabase,
-    }
+    )
 }
 
 /// Decodes an encoded BIFF8 virtual path ([MS-XLS] 2.5.277) into a file
@@ -649,14 +545,29 @@ impl DecodeContext for Context {
     }
 
     fn name(&self, index: u16) -> Option<NameTarget> {
-        self.indexed_name(index, self.qualify_names)
+        self.indexed_name(
+            index,
+            self.qualify_names,
+            litchi_sheet::names::NameUse::Formula,
+        )
     }
 
     fn extern_name(&self, ixti: u16, index: u16) -> Option<NameTarget> {
+        self.external_operand(ixti, index, litchi_sheet::names::NameUse::Formula)
+    }
+}
+
+impl Context {
+    fn external_operand(
+        &self,
+        ixti: u16,
+        index: u16,
+        surface: litchi_sheet::names::NameUse,
+    ) -> Option<NameTarget> {
         let xti = self.xti.get(usize::from(ixti))?;
         let sup_book = usize::from(xti.sup_book);
         match self.sup_books.get(sup_book)? {
-            SupBook::Internal => self.indexed_name(index, true),
+            SupBook::Internal => self.indexed_name(index, true, surface),
             SupBook::AddIn => {
                 let name = self
                     .extern_names
@@ -686,6 +597,41 @@ impl DecodeContext for Context {
 
 /// A name operand: a function name when it carries the future-function
 /// prefix, a defined name otherwise.
+struct OperandContext<'a> {
+    book: &'a Context,
+    surface: litchi_sheet::names::NameUse,
+    dependencies: Option<&'a std::cell::RefCell<Vec<usize>>>,
+}
+impl OperandContext<'_> {
+    fn record(&self, index: u16) {
+        if let (Some(deps), Some(i)) = (self.dependencies, index.checked_sub(1)) {
+            deps.borrow_mut().push(usize::from(i));
+        }
+    }
+}
+impl DecodeContext for OperandContext<'_> {
+    fn scope(&self, ixti: u16) -> Option<SheetScope> {
+        self.book.scope(ixti)
+    }
+    fn name(&self, index: u16) -> Option<NameTarget> {
+        self.record(index);
+        self.book
+            .indexed_name(index, self.book.qualify_names, self.surface)
+    }
+    fn extern_name(&self, ixti: u16, index: u16) -> Option<NameTarget> {
+        if self
+            .book
+            .xti
+            .get(usize::from(ixti))
+            .and_then(|xti| self.book.sup_books.get(usize::from(xti.sup_book)))
+            .is_some_and(|s| matches!(s, SupBook::Internal))
+        {
+            self.record(index);
+        }
+        self.book.external_operand(ixti, index, self.surface)
+    }
+}
+
 fn name_target(name: &str, scope: SheetScope) -> NameTarget {
     if name.starts_with("_xlfn.") {
         NameTarget::Function(function_name(name))
@@ -1055,7 +1001,7 @@ fn read_sheet(
     strings: &mut Vec<RichText>,
     recorder: &mut Recorder<'_>,
 ) -> Result<()> {
-    if target == FileFormat::Xlsx {
+    if matches!(target, FileFormat::Xlsx | FileFormat::Xlsb) {
         read_validations(worksheet, context, sheet_index, sheet, recorder)?;
     }
     for cell in worksheet.stored_cells() {
@@ -1376,21 +1322,24 @@ fn unindexed_formula(source: &str) -> Option<crate::sheet::formula::Expr> {
 
 fn read_names(
     reader: &Reader,
-    context: &Context,
+    context: &mut Context,
     workbook: &mut Workbook,
     recorder: &mut Recorder<'_>,
-) -> Result<()> {
-    for (index, name) in reader.defined_name_records().iter().enumerate() {
-        let scope = match name.scope {
-            litchi_xls::NameScope::Workbook => NameScope::Workbook,
-            litchi_xls::NameScope::Worksheet(sheet) => NameScope::Sheet(sheet),
-        };
-        let builtin = match name.kind {
-            litchi_xls::DefinedNameKind::BuiltIn(builtin) => Some(builtin_from_leaf(builtin)),
-            litchi_xls::DefinedNameKind::User => None,
-        };
-        let indexed = &context.names[index];
-        let display = indexed.declaration.clone();
+) -> Result<Vec<(usize, String)>> {
+    let mut indexed_operands = Vec::new();
+    let names = reader.defined_name_records();
+    let mut dependencies = vec![Vec::new(); names.len()];
+    let mut definitions = Vec::new();
+    let mut missing = Vec::new();
+    for (index, name) in names.iter().enumerate() {
+        let binding = context
+            .names
+            .table()
+            .indexed(index)
+            .expect("one binding per Lbl");
+        let scope = binding.scope;
+        let builtin = binding.builtin;
+        let display = binding.spelling.clone();
         // A hidden procedure with a #NAME? body binds a formula token. A
         // workbook definition with the same prefix still belongs in the model.
         if name.hidden
@@ -1405,10 +1354,16 @@ fn read_names(
         {
             continue;
         }
+        let refs = std::cell::RefCell::new(Vec::new());
+        let operands = OperandContext {
+            book: context,
+            surface: litchi_sheet::names::NameUse::Formula,
+            dependencies: Some(&refs),
+        };
         let formula = if name.formula_tokens.is_empty() {
             None
         } else {
-            biff8::decode(&name.formula_tokens, &name.formula_extra, (0, 0), context)
+            biff8::decode(&name.formula_tokens, &name.formula_extra, (0, 0), &operands)
                 .ok()
                 .or_else(|| {
                     name.formula
@@ -1417,20 +1372,9 @@ fn read_names(
                         .map(text::clean_rendered)
                 })
         };
-        if formula.is_none() && !name.formula_tokens.is_empty() {
-            recorder.dropped(
-                Category::DefinedNames,
-                Location::DefinedName { index },
-                Reason::UnreadableSource,
-            )?;
-            continue;
-        }
-        if matches!(name.kind, litchi_xls::DefinedNameKind::User) && display != name.name {
-            recorder.degraded(
-                Category::DefinedNames,
-                Location::DefinedName { index },
-                Reason::Approximated,
-            )?;
+        dependencies[index] = refs.into_inner();
+        if formula.is_none() {
+            missing.push(index);
         }
         let definition = DefinedName {
             name: display,
@@ -1441,28 +1385,37 @@ fn read_names(
             comment: name.comment.clone(),
             formula,
         };
-        if let Binding::Alias(sheet) = indexed.binding {
-            let name = builtin.map_or_else(
-                || definition.name.clone(),
-                |b| format!("_xlnm.{}", b.name()),
-            );
-            workbook.names.push(DefinedName {
-                name: indexed.reference.clone(),
-                builtin: None,
-                scope: NameScope::Sheet(sheet),
-                hidden: true,
-                function: false,
-                comment: None,
-                formula: Some(crate::sheet::formula::Expr::Name(NameRef {
-                    scope: SheetScope::Local,
-                    name,
-                })),
-            });
-        }
-        workbook.names.push(definition);
+        definitions.push((index, definition));
     }
-    let _ = Function::Named(String::new());
-    Ok(())
+    let unavailable = litchi_sheet::names::unavailable_names(&dependencies, missing);
+    for index in &unavailable {
+        context.names.omit(*index);
+    }
+    for (index, definition) in definitions {
+        if unavailable.contains(&index) {
+            recorder.dropped(
+                Category::DefinedNames,
+                Location::DefinedName { index },
+                Reason::FormulaNotTranslatable,
+            )?;
+            continue;
+        }
+        let projected = context
+            .names
+            .declaration(index)
+            .expect("known name ordinal");
+        if let Some(operand) = projected.indexed_operand() {
+            indexed_operands.push((workbook.names.len(), operand.to_owned()));
+        }
+        super::super::names::publish(
+            workbook,
+            &context.names.table().entries()[index],
+            projected,
+            definition,
+            recorder,
+        )?;
+    }
+    Ok(indexed_operands)
 }
 
 fn area(area: &litchi_xls::sheet_features::Area) -> Range {
@@ -1492,7 +1445,7 @@ fn read_validations(
     use litchi_xls::{
         DataValidationErrorStyle as S, DataValidationKind as K, DataValidationOperator as O,
     };
-    for rule in worksheet.data_validations() {
+    for (ordinal, rule) in worksheet.data_validations().iter().enumerate() {
         let mut ranges: Vec<_> = rule
             .ranges()
             .iter()
@@ -1536,7 +1489,10 @@ fn read_validations(
             ) else {
                 recorder.dropped(
                     Category::DataValidation,
-                    Location::Sheet { sheet: sheet_index },
+                    Location::SheetObject {
+                        sheet: sheet_index,
+                        index: ordinal,
+                    },
                     Reason::FormulaNotTranslatable,
                 )?;
                 continue;
@@ -1549,7 +1505,10 @@ fn read_validations(
                 if list.contains(',') {
                     recorder.dropped(
                         Category::DataValidation,
-                        Location::Sheet { sheet: sheet_index },
+                        Location::SheetObject {
+                            sheet: sheet_index,
+                            index: ordinal,
+                        },
                         Reason::NotRepresentable,
                     )?;
                     continue;
@@ -1677,7 +1636,11 @@ fn read_features(
             formula2: rendered(validation.formula2.as_deref()),
         });
     }
-    for (format, details) in formats {
+    for (ordinal, (format, details)) in formats.into_iter().enumerate() {
+        let location = Location::SheetObject {
+            sheet: index,
+            index: ordinal,
+        };
         let Some(rule) = format.rule else {
             let reason = if target == FileFormat::Xlsx {
                 Reason::FormulaNotTranslatable

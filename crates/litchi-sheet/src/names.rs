@@ -1,0 +1,552 @@
+//! Workbook name tables. Binary formulas select a declaration by ordinal;
+//! formula text selects the same declaration by spelling and lexical scope.
+use crate::formula::{NameRef, SheetScope};
+use std::collections::{HashMap, HashSet};
+/// The scope of a defined name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NameScope {
+    Workbook,
+    /// A sheet, by zero-based tab index.
+    Sheet(usize),
+}
+
+/// A built-in defined name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BuiltinName {
+    ConsolidateArea,
+    AutoOpen,
+    AutoClose,
+    Extract,
+    Database,
+    Criteria,
+    PrintArea,
+    PrintTitles,
+    Recorder,
+    DataForm,
+    AutoActivate,
+    AutoDeactivate,
+    SheetTitle,
+    FilterDatabase,
+}
+
+impl BuiltinName {
+    pub const ALL: [Self; 14] = [
+        Self::ConsolidateArea,
+        Self::AutoOpen,
+        Self::AutoClose,
+        Self::Extract,
+        Self::Database,
+        Self::Criteria,
+        Self::PrintArea,
+        Self::PrintTitles,
+        Self::Recorder,
+        Self::DataForm,
+        Self::AutoActivate,
+        Self::AutoDeactivate,
+        Self::SheetTitle,
+        Self::FilterDatabase,
+    ];
+
+    /// The bare name, as BIFF8 shows it and SpreadsheetML prefixes with
+    /// `_xlnm.`.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::ConsolidateArea => "Consolidate_Area",
+            Self::AutoOpen => "Auto_Open",
+            Self::AutoClose => "Auto_Close",
+            Self::Extract => "Extract",
+            Self::Database => "Database",
+            Self::Criteria => "Criteria",
+            Self::PrintArea => "Print_Area",
+            Self::PrintTitles => "Print_Titles",
+            Self::Recorder => "Recorder",
+            Self::DataForm => "Data_Form",
+            Self::AutoActivate => "Auto_Activate",
+            Self::AutoDeactivate => "Auto_Deactivate",
+            Self::SheetTitle => "Sheet_Title",
+            Self::FilterDatabase => "_FilterDatabase",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        let bare = name.strip_prefix("_xlnm.").unwrap_or(name);
+        Self::ALL
+            .into_iter()
+            .find(|builtin| builtin.name().eq_ignore_ascii_case(bare))
+    }
+}
+
+impl NameScope {
+    pub fn from_sheet(sheet: Option<usize>) -> Self {
+        sheet.map_or(Self::Workbook, Self::Sheet)
+    }
+
+    /// SpreadsheetML evaluates a workbook definition's unqualified operands
+    /// from the first sheet. A sheet-scoped definition uses its own sheet.
+    pub fn formula_sheet(self) -> usize {
+        match self {
+            Self::Workbook => 0,
+            Self::Sheet(i) => i,
+        }
+    }
+}
+
+/// One declaration. Ordinals and sheet indices are zero-based in this model.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NameBinding {
+    pub ordinal: usize,
+    pub scope: NameScope,
+    pub builtin: Option<BuiltinName>,
+    pub spelling: String,
+}
+
+impl NameBinding {
+    pub fn new(
+        ordinal: usize,
+        scope: NameScope,
+        builtin: Option<BuiltinName>,
+        spelling: String,
+    ) -> Self {
+        Self {
+            ordinal,
+            scope,
+            builtin,
+            spelling,
+        }
+    }
+
+    pub fn from_xml(ordinal: usize, scope: NameScope, spelling: &str) -> Self {
+        let builtin = spelling
+            .split_once('.')
+            .filter(|(prefix, _)| prefix.eq_ignore_ascii_case("_xlnm"))
+            .and_then(|(_, bare)| BuiltinName::from_name(bare));
+        Self::new(
+            ordinal,
+            scope,
+            builtin,
+            builtin.map_or_else(|| spelling.to_owned(), |b| b.name().to_owned()),
+        )
+    }
+
+    pub fn formula_spelling(&self) -> String {
+        self.builtin
+            .map_or_else(|| self.spelling.clone(), |b| format!("_xlnm.{}", b.name()))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum NameKey {
+    User(String),
+    Builtin(BuiltinName),
+}
+
+/// An ordered table and its scope-sensitive, case-insensitive text index.
+/// Duplicate spellings in the same scope cannot be resolved by text.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NameTable {
+    entries: Vec<NameBinding>,
+    by_scope: HashMap<NameScope, HashMap<NameKey, Option<usize>>>,
+}
+
+impl NameTable {
+    pub fn push(
+        &mut self,
+        scope: NameScope,
+        builtin: Option<BuiltinName>,
+        spelling: String,
+    ) -> usize {
+        let ordinal = self.entries.len();
+        let entry = NameBinding::new(ordinal, scope, builtin, spelling);
+        self.by_scope
+            .entry(scope)
+            .or_default()
+            .entry(builtin.map_or_else(
+                || NameKey::User(entry.spelling.to_lowercase()),
+                NameKey::Builtin,
+            ))
+            .and_modify(|v| *v = None)
+            .or_insert(Some(ordinal));
+        self.entries.push(entry);
+        ordinal
+    }
+
+    pub fn entries(&self) -> &[NameBinding] {
+        &self.entries
+    }
+    pub fn indexed(&self, ordinal: usize) -> Option<&NameBinding> {
+        self.entries.get(ordinal)
+    }
+
+    /// Register an operand spelling for an already indexed declaration. Binary
+    /// converters reserve these spellings before rendering any source formula.
+    /// No declaration is added and subsequent ordinals retain their positions.
+    pub fn bind_indexed_operand(&mut self, spelling: &str, ordinal: usize) -> bool {
+        if self.indexed(ordinal).is_none() {
+            return false;
+        }
+        let names = self.by_scope.entry(NameScope::Workbook).or_default();
+        if let std::collections::hash_map::Entry::Vacant(slot) =
+            names.entry(NameKey::User(spelling.to_lowercase()))
+        {
+            slot.insert(Some(ordinal));
+            return true;
+        }
+        false
+    }
+
+    pub fn lookup(
+        &self,
+        spelling: &str,
+        scope: NameScope,
+        allow_global: bool,
+    ) -> Option<&NameBinding> {
+        let builtin = spelling
+            .split_once('.')
+            .filter(|(prefix, _)| prefix.eq_ignore_ascii_case("_xlnm"))
+            .and_then(|(_, bare)| BuiltinName::from_name(bare));
+        let key = builtin.map_or_else(|| NameKey::User(spelling.to_lowercase()), NameKey::Builtin);
+        self.find(scope, allow_global, &key, None)
+    }
+
+    /// PtgName is interoperable for a workbook declaration. Excel-compatible
+    /// readers can evaluate the same ordinal naming a sheet-local BrtName as
+    /// #NAME?, even on the declaring tab. Keep the declaration, and report
+    /// each consumer of that operand or an alias that depends on it.
+    pub fn unavailable_xlsb_operands(
+        &self,
+        dependencies: &[Vec<usize>],
+        missing: impl IntoIterator<Item = usize>,
+    ) -> HashSet<usize> {
+        unavailable_names(
+            dependencies,
+            missing.into_iter().chain(
+                self.entries
+                    .iter()
+                    .filter(|b| matches!(b.scope, NameScope::Sheet(_)))
+                    .map(|b| b.ordinal),
+            ),
+        )
+    }
+
+    /// BIFF8 authoring accepts the stored Lbl spelling. A user Lbl can
+    /// literally be named _xlnm.Print_Area alongside the built-in Print_Area.
+    pub fn lookup_biff(
+        &self,
+        spelling: &str,
+        scope: NameScope,
+        allow_global: bool,
+    ) -> Option<&NameBinding> {
+        self.find(
+            scope,
+            allow_global,
+            &NameKey::User(spelling.to_lowercase()),
+            BuiltinName::from_name(spelling).map(NameKey::Builtin),
+        )
+    }
+    fn find(
+        &self,
+        scope: NameScope,
+        allow_global: bool,
+        key: &NameKey,
+        fallback: Option<NameKey>,
+    ) -> Option<&NameBinding> {
+        let find = |s| {
+            self.by_scope.get(&s).and_then(|names| {
+                names
+                    .get(key)
+                    .or_else(|| fallback.as_ref().and_then(|k| names.get(k)))
+            })
+        };
+        let ordinal = find(scope).or_else(|| {
+            if allow_global {
+                find(NameScope::Workbook)
+            } else {
+                None
+            }
+        })?;
+        self.indexed((*ordinal)?)
+    }
+}
+
+/// How an indexed reference is published as formula text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NameUse {
+    Formula,
+    Chart,
+}
+
+#[derive(Debug, Clone)]
+pub struct ProjectedName {
+    pub declaration: String,
+    reference: String,
+    indexed_operand: bool,
+    pub alias_sheet: Option<usize>,
+    unavailable: bool,
+    omitted: bool,
+}
+impl ProjectedName {
+    /// A compiler-only spelling for this declaration's exact target ordinal.
+    pub fn indexed_operand(&self) -> Option<&str> {
+        self.indexed_operand.then_some(&self.reference)
+    }
+
+    pub fn alias_name(&self) -> Option<&str> {
+        self.alias_sheet.map(|_| self.reference.as_str())
+    }
+}
+
+/// Representation used when publishing an indexed source name operand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NameOutput {
+    /// Keep native spellings for another text format.
+    Native,
+    /// Use a live worksheet alias when a workbook name is shadowed.
+    SpreadsheetMl,
+    /// Compile a shadowed workbook reference directly to its binary ordinal.
+    Xlsb,
+}
+
+/// SpreadsheetML spelling of each original ordinal and any live alias
+/// needed to address a shadowed workbook declaration from worksheet cells.
+#[derive(Debug, Clone, Default)]
+pub struct NameProjection {
+    table: NameTable,
+    sheets: Vec<String>,
+    projected: Vec<ProjectedName>,
+}
+
+impl NameProjection {
+    pub fn new(table: NameTable, sheets: Vec<String>, grids: &[usize], output: NameOutput) -> Self {
+        let excel = output != NameOutput::Native;
+        let mut taken: HashSet<_> = table
+            .entries
+            .iter()
+            .flat_map(|b| {
+                [
+                    b.spelling.to_lowercase(),
+                    b.formula_spelling().to_lowercase(),
+                ]
+            })
+            .collect();
+        let mut empty = 0;
+        let mut projected = Vec::with_capacity(table.entries.len());
+        for b in &table.entries {
+            let mut declaration = b.spelling.clone();
+            if b.builtin.is_none() && declaration.is_empty() {
+                loop {
+                    empty += 1;
+                    declaration = format!("_EmptyName{empty}");
+                    if taken.insert(declaration.to_lowercase()) {
+                        break;
+                    }
+                }
+            } else if excel
+                && b.builtin.is_none()
+                && let Some((prefix, bare)) = b.spelling.split_once('.')
+                && prefix.eq_ignore_ascii_case("_xlnm")
+                && BuiltinName::from_name(bare).is_some()
+            {
+                let stem = format!("_User_{bare}");
+                declaration.clone_from(&stem);
+                let mut suffix = 1;
+                while !taken.insert(declaration.to_lowercase()) {
+                    suffix += 1;
+                    declaration = format!("{stem}_{suffix}");
+                }
+            }
+            if excel && b.builtin.is_none() && !is_valid(&declaration) {
+                let mut safe = String::from("_");
+                safe.extend(declaration.chars().map(|c| {
+                    if c.is_alphanumeric() || matches!(c, '_' | '.' | '\\' | '?') {
+                        c
+                    } else {
+                        '_'
+                    }
+                }));
+                while !taken.insert(safe.to_lowercase()) {
+                    safe.push('_');
+                }
+                declaration = safe;
+            }
+            let reference = if excel && b.builtin.is_some() {
+                b.formula_spelling()
+            } else {
+                declaration.clone()
+            };
+            projected.push(ProjectedName {
+                declaration,
+                reference,
+                alias_sheet: None,
+                indexed_operand: false,
+                unavailable: false,
+                omitted: false,
+            });
+        }
+        if excel {
+            let mut shadows: HashMap<String, HashSet<usize>> = HashMap::new();
+            for (b, p) in table.entries.iter().zip(&projected) {
+                if let NameScope::Sheet(sheet) = b.scope {
+                    shadows
+                        .entry(p.reference.to_lowercase())
+                        .or_default()
+                        .insert(sheet);
+                }
+            }
+            let mut next = 0;
+            for (b, p) in table.entries.iter().zip(&mut projected) {
+                if b.scope != NameScope::Workbook {
+                    continue;
+                }
+                let Some(local) = shadows.get(&p.reference.to_lowercase()) else {
+                    continue;
+                };
+                if output == NameOutput::Xlsb {
+                    p.indexed_operand = true;
+                } else {
+                    p.alias_sheet = grids.iter().copied().find(|i| !local.contains(i));
+                    if p.alias_sheet.is_none() && b.builtin.is_some() {
+                        p.unavailable = true;
+                        continue;
+                    }
+                }
+                loop {
+                    next += 1;
+                    p.reference = format!("_Workbook_Name{next}");
+                    if taken.insert(p.reference.to_lowercase()) {
+                        break;
+                    }
+                }
+                if p.alias_sheet.is_none() && !p.indexed_operand {
+                    p.declaration.clone_from(&p.reference);
+                }
+            }
+        }
+        Self {
+            table,
+            sheets,
+            projected,
+        }
+    }
+    pub fn table(&self) -> &NameTable {
+        &self.table
+    }
+
+    pub fn declaration(&self, ordinal: usize) -> Option<&ProjectedName> {
+        self.projected.get(ordinal)
+    }
+
+    pub fn reference(&self, ordinal: usize, surface: NameUse, qualify: bool) -> Option<NameRef> {
+        let b = self.table.indexed(ordinal)?;
+        let p = self.declaration(ordinal)?;
+        if p.omitted {
+            return None;
+        }
+        if surface == NameUse::Chart {
+            // Chart series use workbook names. A worksheet alias is parsed
+            // as a cell-range reference by chart readers.
+            if b.scope != NameScope::Workbook {
+                return None;
+            }
+            return Some(NameRef {
+                scope: SheetScope::Local,
+                name: b
+                    .builtin
+                    .map_or_else(|| p.declaration.clone(), |_| b.formula_spelling()),
+            });
+        }
+        if p.unavailable {
+            return None;
+        }
+        let scope = p.alias_sheet.map(NameScope::Sheet).unwrap_or(b.scope);
+        let scope = match scope {
+            NameScope::Sheet(i) if qualify => SheetScope::Sheet(self.sheets.get(i)?.clone()),
+            _ => SheetScope::Local,
+        };
+        Some(NameRef {
+            scope,
+            name: p.reference.clone(),
+        })
+    }
+
+    /// Suppress references to a definition whose body cannot be published.
+    pub fn omit(&mut self, ordinal: usize) {
+        if let Some(p) = self.projected.get_mut(ordinal) {
+            p.omitted = true;
+        }
+    }
+}
+
+/// Ordinals whose values depend on an unavailable declaration. Forward
+/// references and cycles are allowed. Each edge is visited at most once.
+pub fn unavailable_names(
+    dependencies: &[Vec<usize>],
+    initially: impl IntoIterator<Item = usize>,
+) -> HashSet<usize> {
+    let mut unavailable: HashSet<_> = initially.into_iter().collect();
+    let mut dependents = vec![Vec::new(); dependencies.len()];
+    for (owner, refs) in dependencies.iter().enumerate() {
+        for &index in refs {
+            if let Some(users) = dependents.get_mut(index) {
+                users.push(owner);
+            } else {
+                unavailable.insert(owner);
+            }
+        }
+    }
+    let mut pending = unavailable.iter().copied().collect::<Vec<_>>();
+    while let Some(i) = pending.pop() {
+        if let Some(users) = dependents.get(i) {
+            for &user in users {
+                if unavailable.insert(user) {
+                    pending.push(user);
+                }
+            }
+        }
+    }
+    unavailable
+}
+
+/// Whether `name` is a valid SpreadsheetML defined name: a letter,
+/// underscore or backslash, then letters, digits, `_`, `.`, `\` or `?`,
+/// and no reading as a cell reference, an R1C1 reference or a boolean.
+fn is_valid(name: &str) -> bool {
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if !(first.is_alphabetic() || first == '_' || first == '\\') {
+        return false;
+    }
+    if !chars.all(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '\\' | '?')) {
+        return false;
+    }
+    let upper = name.to_ascii_uppercase();
+    if matches!(upper.as_str(), "TRUE" | "FALSE" | "R" | "C") {
+        return false;
+    }
+    if crate::formula::text::parse_range(name).is_some() {
+        return false;
+    }
+    let r1c1 = upper
+        .strip_prefix('R')
+        .is_some_and(|rest| rest.chars().all(|c| c.is_ascii_digit() || c == 'C'))
+        || upper
+            .strip_prefix('C')
+            .is_some_and(|rest| rest.chars().all(|c| c.is_ascii_digit()));
+    !r1c1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_follow_the_grammar() {
+        for valid in ["Total", "_x", "Sales.2024", "\\path", "Tax_Rate"] {
+            assert!(is_valid(valid), "{valid}");
+        }
+        for invalid in ["A1", "TAX2024", "R1C1", "R", "1abc", "my name", "TRUE", ""] {
+            assert!(!is_valid(invalid), "{invalid}");
+        }
+    }
+}

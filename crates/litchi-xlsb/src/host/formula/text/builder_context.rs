@@ -6,7 +6,7 @@ use std::cell::RefCell;
 
 use super::super::{ParsedFormula, Result};
 use super::compiler::Compiler;
-use super::model::{CompilationContext, DefinedName};
+use super::model::CompilationContext;
 
 /// The worksheet names and defined names a builder workbook will hold.
 ///
@@ -16,7 +16,7 @@ use super::model::{CompilationContext, DefinedName};
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BuilderContext {
     worksheet_names: Vec<String>,
-    defined_names: Vec<DefinedName>,
+    defined_names: litchi_sheet::names::NameTable,
 }
 
 impl BuilderContext {
@@ -25,17 +25,36 @@ impl BuilderContext {
     pub fn new(worksheet_names: Vec<String>) -> Self {
         Self {
             worksheet_names,
-            defined_names: Vec::new(),
+            defined_names: Default::default(),
         }
     }
 
     /// Declares a defined name in the order the builder receives it;
     /// `sheet` is the zero-based sheet of a sheet-scoped name.
     pub fn add_defined_name(&mut self, name: impl Into<String>, sheet: Option<u32>) {
-        self.defined_names.push(DefinedName {
-            name: name.into(),
-            sheet_id: sheet,
-        });
+        let binding = litchi_sheet::names::NameBinding::from_xml(
+            self.defined_names.entries().len(),
+            litchi_sheet::names::NameScope::from_sheet(sheet.map(|i| i as usize)),
+            &name.into(),
+        );
+        self.add_name_binding(binding);
+    }
+
+    /// Add the next declaration with its native built-in identity.
+    pub fn add_name_binding(&mut self, binding: litchi_sheet::names::NameBinding) {
+        self.defined_names
+            .push(binding.scope, binding.builtin, binding.spelling);
+    }
+
+    /// Give an indexed declaration a compiler-only spelling. This lets an
+    /// indexed source formula select a shadowed workbook name on any sheet.
+    pub fn bind_indexed_operand(&mut self, spelling: &str, ordinal: usize) -> bool {
+        self.defined_names.bind_indexed_operand(spelling, ordinal)
+    }
+
+    /// Indexed declarations used by both dependency analysis and token compilation.
+    pub fn name_bindings(&self) -> &litchi_sheet::names::NameTable {
+        &self.defined_names
     }
 
     /// Compiles a cell formula as the builder compiles it on sheet
@@ -48,6 +67,17 @@ impl BuilderContext {
     /// sheet-span reference whose external-sheet entry the builder assigns
     /// only while building.
     pub fn compile(&self, formula: &str, current_sheet: u32) -> Result<ParsedFormula> {
+        self.compile_at(formula, current_sheet, None)
+    }
+
+    /// Compile an expression using the same name table for cell formulas
+    /// and rule operands anchored at the first validation or CF range.
+    pub fn compile_at(
+        &self,
+        formula: &str,
+        current_sheet: u32,
+        origin: Option<(u32, u32)>,
+    ) -> Result<ParsedFormula> {
         let ranges = RefCell::new(Vec::new());
         let context = CompilationContext {
             worksheet_names: &self.worksheet_names,
@@ -59,7 +89,10 @@ impl BuilderContext {
             sheet_ranges: &ranges,
             current_sheet,
         };
-        let parsed = Compiler::compile_with_context(formula, &context)?;
+        let parsed = match origin {
+            Some((row, col)) => Compiler::compile_shared_with_context(formula, row, col, &context)?,
+            None => Compiler::compile_with_context(formula, &context)?,
+        };
         if !ranges.borrow().is_empty() {
             return Err(crate::package::error::Error::UnsupportedFeature(
                 "sheet-span references in builder-context formulas",

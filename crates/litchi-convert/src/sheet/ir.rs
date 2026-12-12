@@ -19,6 +19,7 @@ use crate::options::Options;
 use crate::report::{Converted, Recorder};
 
 struct Model {
+    indexed_operands: Vec<(usize, String)>,
     objects: litchi_xlsx::authoring::ObjectParts,
     workbook: Workbook,
     // SpreadsheetML ISO dates occupy string slots in the authoring model.
@@ -29,6 +30,7 @@ struct Model {
 impl From<Workbook> for Model {
     fn from(workbook: Workbook) -> Self {
         Self {
+            indexed_operands: Vec::new(),
             objects: Default::default(),
             workbook,
             #[cfg(feature = "ods")]
@@ -94,10 +96,11 @@ fn read(
             if target == FileFormat::Ods {
                 super::ods::source::xls(&package, recorder)?;
             }
-            let (workbook, objects) = xls::read::read(&package, target, recorder)?;
+            let input = xls::read::read(&package, target, recorder)?;
             Ok(Model {
-                objects,
-                ..Model::from(workbook)
+                indexed_operands: input.indexed_operands,
+                objects: input.objects,
+                ..Model::from(input.workbook)
             })
         },
         FileFormat::Xlsx => {
@@ -114,12 +117,13 @@ fn read(
                 })?;
                 super::ods::source::opc(&package.into_plain_opc(), source, &workbook, recorder)?;
                 return Ok(Model {
+                    indexed_operands: Vec::new(),
                     objects: Default::default(),
                     workbook,
                     iso_dates,
                 });
             }
-            xlsx::read::read(&package, recorder).map(Model::from)
+            xlsx::read::read(&package, target, recorder).map(Model::from)
         },
         FileFormat::Xlsb => {
             let package = litchi_xlsb::Package::from_bytes_with_options(
@@ -172,7 +176,7 @@ fn write(
             )
         }),
         FileFormat::Xlsb => {
-            let package = xlsb::write::write(&workbook, &mut recorder)?;
+            let package = xlsb::write::write(&workbook, &model.indexed_operands, &mut recorder)?;
             recorder.finish(package).try_map(|output| {
                 write_limited(
                     options,

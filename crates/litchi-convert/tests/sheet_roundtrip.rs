@@ -993,7 +993,7 @@ fn xls_unresolved_validation_threshold_drops_the_rule_and_strictly_refuses() {
     ole.write_to(&mut bytes).unwrap();
     let expected = litchi_convert::Finding::dropped(
         Category::DataValidation,
-        litchi_convert::Location::Sheet { sheet: 0 },
+        litchi_convert::Location::SheetObject { sheet: 0, index: 0 },
         Reason::FormulaNotTranslatable,
     );
     let converted = convert(bytes.get_ref(), FileFormat::Xlsx, &Options::new()).unwrap();

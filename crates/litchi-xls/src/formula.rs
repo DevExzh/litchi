@@ -63,14 +63,8 @@ pub(crate) struct FormulaContext {
     sup_books: Vec<SupBookKind>,
     extern_sheets: Vec<ExternSheetRef>,
     sheet_names: Vec<String>,
-    defined_names: Vec<Option<FormulaDefinedName>>,
+    defined_names: Vec<Option<litchi_sheet::names::NameBinding>>,
     external_names: Vec<Vec<String>>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct FormulaDefinedName {
-    name: String,
-    sheet_index: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -132,12 +126,9 @@ impl FormulaContext {
 
     pub(crate) fn set_scoped_defined_names(
         &mut self,
-        defined_names: Vec<Option<(String, Option<usize>)>>,
+        names: Vec<Option<litchi_sheet::names::NameBinding>>,
     ) {
-        self.defined_names = defined_names
-            .into_iter()
-            .map(|name| name.map(|(name, sheet_index)| FormulaDefinedName { name, sheet_index }))
-            .collect();
+        self.defined_names = names;
     }
 
     pub(crate) fn set_external_links(&mut self, links: &Links) {
@@ -161,7 +152,7 @@ impl FormulaContext {
 
     fn defined_name(&self, one_based_index: u32) -> Option<&str> {
         let index = usize::try_from(one_based_index.checked_sub(1)?).ok()?;
-        Some(self.defined_names.get(index)?.as_ref()?.name.as_str())
+        Some(self.defined_names.get(index)?.as_ref()?.spelling.as_str())
     }
 
     fn name_x(&self, extern_sheet: u16, one_based_index: u16) -> Option<String> {
@@ -178,12 +169,14 @@ impl FormulaContext {
             return None;
         }
         let name = self.defined_names.get(name_index)?.as_ref()?;
-        match name.sheet_index {
-            Some(sheet_index) => {
+        match name.scope {
+            litchi_sheet::names::NameScope::Sheet(sheet_index) => {
                 let sheet_name = escape_formula_name(self.sheet_names.get(sheet_index)?)?;
-                render_text(format_args!("'{sheet_name}'!{}", name.name)).ok()
+                render_text(format_args!("'{sheet_name}'!{}", name.spelling)).ok()
             },
-            None => render_text(format_args!("{}", name.name)).ok(),
+            litchi_sheet::names::NameScope::Workbook => {
+                render_text(format_args!("{}", name.spelling)).ok()
+            },
         }
     }
 
@@ -1523,7 +1516,15 @@ mod tests {
     #[test]
     fn renders_one_based_internal_name_without_expanding_it() {
         let mut context = FormulaContext::default();
-        context.set_scoped_defined_names(vec![None, Some(("TaxRate".to_string(), None))]);
+        context.set_scoped_defined_names(vec![
+            None,
+            Some(litchi_sheet::names::NameBinding::new(
+                1,
+                litchi_sheet::names::NameScope::Workbook,
+                None,
+                "TaxRate".into(),
+            )),
+        ]);
         assert_eq!(
             render_formula(&[0x23, 2, 0, 0, 0], Some(&context)).as_deref(),
             Some("=TaxRate")
@@ -1639,7 +1640,12 @@ mod tests {
             .add_extern_sheet(&[1, 0, 0, 0, 0xfe, 0xff, 0xfe, 0xff])
             .unwrap();
         internal.set_sheet_names(vec!["Data One".to_string()]);
-        internal.set_scoped_defined_names(vec![Some(("LocalRate".to_string(), Some(0)))]);
+        internal.set_scoped_defined_names(vec![Some(litchi_sheet::names::NameBinding::new(
+            0,
+            litchi_sheet::names::NameScope::Sheet(0),
+            None,
+            "LocalRate".into(),
+        ))]);
         assert_eq!(
             render_formula(&[0x39, 0, 0, 1, 0, 0, 0], Some(&internal)).as_deref(),
             Some("='Data One'!LocalRate")

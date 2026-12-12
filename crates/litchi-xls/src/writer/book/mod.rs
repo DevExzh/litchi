@@ -426,6 +426,7 @@ struct Links<'a> {
     xti: Vec<(u16, i16, i16)>,
     /// NAME records: the book's names first, then `_xlfn.` function names.
     names: Vec<NameRecord>,
+    bindings: litchi_sheet::names::NameTable,
     /// The sheet whose formula is being encoded.
     current_sheet: Option<usize>,
 }
@@ -548,25 +549,13 @@ impl EncodeContext for Links<'_> {
     fn name(&mut self, name: &NameRef) -> Option<NameToken> {
         match &name.scope {
             SheetScope::Local => {
-                let scoped = self.current_sheet.and_then(|sheet| {
-                    self.names.iter().position(|record| {
-                        record.scope == Some(sheet) && record.name.eq_ignore_ascii_case(&name.name)
-                    })
-                });
-                let global = || {
-                    self.names.iter().position(|record| {
-                        record.scope.is_none() && record.name.eq_ignore_ascii_case(&name.name)
-                    })
-                };
-                let index = scoped.or_else(global)?;
+                let scope = litchi_sheet::names::NameScope::from_sheet(self.current_sheet);
+                let index = self.bindings.lookup_biff(&name.name, scope, true)?.ordinal;
                 Some(NameToken::Name(u16_of(index + 1)))
             },
             SheetScope::Sheet(sheet) => {
-                let sheet_index = self.book.sheet_index(sheet)?;
-                let index = self.names.iter().position(|record| {
-                    record.scope == Some(sheet_index)
-                        && record.name.eq_ignore_ascii_case(&name.name)
-                })?;
+                let scope = litchi_sheet::names::NameScope::Sheet(self.book.sheet_index(sheet)?);
+                let index = self.bindings.lookup_biff(&name.name, scope, false)?.ordinal;
                 let ixti = self.ixti(&name.scope)?;
                 Some(NameToken::NameX(ixti, u16_of(index + 1)))
             },
@@ -596,12 +585,8 @@ impl EncodeContext for Links<'_> {
             Function::Named(name) => name.clone(),
             Function::Custom(name) if name.scope == SheetScope::Local => {
                 // A user-defined function: a workbook name when one exists.
-                if let Some(index) = self
-                    .names
-                    .iter()
-                    .position(|record| record.name.eq_ignore_ascii_case(&name.name))
-                {
-                    return Some(NameToken::Name(u16_of(index + 1)));
+                if let Some(binding) = self.name(name) {
+                    return Some(binding);
                 }
                 return self.add_in(&name.name);
             },
@@ -624,6 +609,11 @@ impl EncodeContext for Links<'_> {
             .iter()
             .position(|record| record.scope.is_none() && record.name == future)
             .unwrap_or_else(|| {
+                self.bindings.push(
+                    litchi_sheet::names::NameScope::Workbook,
+                    None,
+                    future.clone(),
+                );
                 self.names.push(NameRecord {
                     name: future,
                     builtin: None,
@@ -825,6 +815,7 @@ impl<'a> Writer<'a> {
                 books: Vec::new(),
                 xti: Vec::new(),
                 names: Vec::new(),
+                bindings: Default::default(),
                 current_sheet: None,
             },
             formulas: Vec::new(),
@@ -949,6 +940,14 @@ impl<'a> Writer<'a> {
         // Every name gets a NAME record first, so formulas can refer to
         // names defined later in the list.
         for name in &self.book.names {
+            let scope = match name.scope {
+                NameScope::Workbook => litchi_sheet::names::NameScope::Workbook,
+                NameScope::Sheet(i) => litchi_sheet::names::NameScope::Sheet(i),
+            };
+            let builtin = name
+                .builtin
+                .and_then(|b| litchi_sheet::names::BuiltinName::from_name(b.canonical_name()));
+            self.links.bindings.push(scope, builtin, name.name.clone());
             self.links.names.push(NameRecord {
                 name: name.name.clone(),
                 builtin: name.builtin.map(|builtin| builtin as u8),

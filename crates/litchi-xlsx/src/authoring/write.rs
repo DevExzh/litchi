@@ -500,15 +500,13 @@ fn workbook_xml(
     let names: Vec<_> = workbook
         .names
         .iter()
-        .filter_map(|name| name.formula.as_ref().map(|formula| (name, formula)))
+        .enumerate()
+        .filter_map(|(i, name)| name.formula.as_ref().map(|formula| (i, name, formula)))
         .collect();
     if !names.is_empty() {
         xml.push_str("<definedNames>");
-        for (name, formula) in names {
-            let display = match name.builtin {
-                Some(builtin) => format!("_xlnm.{}", builtin.name()),
-                None => name.name.clone(),
-            };
+        for (ordinal, name, formula) in names {
+            let display = name.binding(ordinal).formula_spelling();
             let _ = write!(xml, "<definedName name=\"{}\"", escape(&display));
             if let NameScope::Sheet(sheet) = name.scope {
                 let _ = write!(xml, " localSheetId=\"{sheet}\"");

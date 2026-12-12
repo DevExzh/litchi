@@ -102,9 +102,9 @@ fn xls_xlsx_output(
     options: &Options,
 ) -> Result<Converted<(Vec<u8>, litchi_xlsx::Package)>> {
     let mut recorder = Recorder::new(options);
-    let (workbook, objects) = xls::read::read(source, FileFormat::Xlsx, &mut recorder)?;
-    let pivots = xls::pivots::read(source, &workbook, &mut recorder)?;
-    write_and_open_xlsx(workbook, pivots, objects, recorder)
+    let input = xls::read::read(source, FileFormat::Xlsx, &mut recorder)?;
+    let pivots = xls::pivots::read(source, &input.workbook, &mut recorder)?;
+    write_and_open_xlsx(input.workbook, pivots, input.objects, recorder)
 }
 
 /// Converts an XLS workbook into an XLSB package.
@@ -118,9 +118,8 @@ pub fn xls_to_xlsb(
     options: &Options,
 ) -> Result<Converted<litchi_xlsb::Package>> {
     let mut recorder = Recorder::new(options);
-    let (mut workbook, _) = xls::read::read(source, FileFormat::Xlsb, &mut recorder)?;
-    names::sanitize(&mut workbook, &mut recorder)?;
-    let package = xlsb::write::write(&workbook, &mut recorder)?;
+    let input = xls::read::read(source, FileFormat::Xlsb, &mut recorder)?;
+    let package = xlsb::write::write(&input.workbook, &input.indexed_operands, &mut recorder)?;
     Ok(recorder.finish(package))
 }
 
@@ -135,7 +134,7 @@ pub fn xlsx_to_xls(
     options: &Options,
 ) -> Result<Converted<litchi_xls::Package>> {
     let mut recorder = Recorder::new(options);
-    let workbook = xlsx::read::read(source, &mut recorder)?;
+    let workbook = xlsx::read::read(source, FileFormat::Xls, &mut recorder)?;
     finish_xls(workbook, recorder)
 }
 
@@ -165,8 +164,8 @@ pub fn xlsx_to_xlsb(
     options: &Options,
 ) -> Result<Converted<litchi_xlsb::Package>> {
     let mut recorder = Recorder::new(options);
-    let workbook = xlsx::read::read(source, &mut recorder)?;
-    let package = xlsb::write::write(&workbook, &mut recorder)?;
+    let workbook = xlsx::read::read(source, FileFormat::Xlsb, &mut recorder)?;
+    let package = xlsb::write::write(&workbook, &[], &mut recorder)?;
     Ok(recorder.finish(package))
 }
 

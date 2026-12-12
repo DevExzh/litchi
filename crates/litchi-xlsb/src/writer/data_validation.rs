@@ -174,6 +174,20 @@ fn write_list_override<W: Write>(
 }
 
 /// Serialize a single [`Validation`] into the `BrtDVal` binary payload.
+impl Validation {
+    /// Check the complete binary encoding before staging a validation.
+    pub fn validate_for_write(&self, limits: crate::raw::Limits) -> Result<()> {
+        let mut writer = Encoder::new(std::io::sink(), limits);
+        write_data_validations(
+            &mut writer,
+            std::slice::from_ref(self),
+            Settings::default(),
+            Settings::default(),
+            limits,
+        )
+    }
+}
+
 fn serialize_data_validation(dv: &Validation, limits: crate::raw::Limits) -> Result<Vec<u8>> {
     let mut buf = Vec::with_capacity(128);
 

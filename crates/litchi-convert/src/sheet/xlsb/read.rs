@@ -90,6 +90,10 @@ pub(crate) fn read(
     let source = package
         .workbook()
         .map_err(|error| Error::read(FileFormat::Xlsb, error))?;
+    let projection = matches!(target, FileFormat::Xls | FileFormat::Xlsx)
+        .then(|| source.spreadsheetml_formulas())
+        .transpose()
+        .map_err(|e| Error::read(FileFormat::Xlsb, e))?;
     let mut workbook = Workbook {
         date1904: source.is_1904_date_system(),
         active_sheet: source.active_catalog_position().unwrap_or(0),
@@ -188,9 +192,13 @@ pub(crate) fn read(
             },
             _ => SheetKind::Worksheet,
         };
-        let grid = tab
-            .worksheet_position()
-            .and_then(|_| source.grid(index).ok().flatten());
+        let grid = tab.worksheet_position().and_then(|_| {
+            projection
+                .as_ref()
+                .map_or_else(|| source.grid(index), |p| p.grid(index))
+                .ok()
+                .flatten()
+        });
         let Some(grid) = grid else {
             if target == FileFormat::Ods
                 && let Some(position) = tab.worksheet_position()
@@ -430,15 +438,19 @@ pub(crate) fn read(
             });
         }
         let location = Location::Sheet { sheet: index };
-        if !worksheet.data_validations().is_empty() {
-            recorder.dropped(Category::DataValidation, location, Reason::NotYetSupported)?;
-        }
-        if !worksheet.conditional_formattings().is_empty() {
-            recorder.dropped(
-                Category::ConditionalFormatting,
-                location,
-                Reason::NotYetSupported,
-            )?;
+        if projection.is_some() {
+            super::rules::read(worksheet, index, &mut sheet, recorder)?;
+        } else {
+            if !worksheet.data_validations().is_empty() {
+                recorder.dropped(Category::DataValidation, location, Reason::NotYetSupported)?;
+            }
+            if !worksheet.conditional_formattings().is_empty() {
+                recorder.dropped(
+                    Category::ConditionalFormatting,
+                    location,
+                    Reason::NotYetSupported,
+                )?;
+            }
         }
         if worksheet.auto_filter().is_some() {
             recorder.dropped(Category::AutoFilters, location, Reason::NotYetSupported)?;
@@ -448,10 +460,28 @@ pub(crate) fn read(
         }
         workbook.sheets.push(sheet);
     }
-    let entries = source
-        .defined_name_entries()
-        .map_err(|error| Error::read(FileFormat::Xlsb, error))?;
-    for (index, entry) in entries.into_iter().enumerate() {
+    let native_entries;
+    let entries = if let Some(p) = &projection {
+        for drawing in source.sheet_drawings() {
+            for index in 0..drawing.charts.len() {
+                recorder.dropped(
+                    Category::Charts,
+                    Location::SheetObject {
+                        sheet: drawing.sheet_index,
+                        index,
+                    },
+                    Reason::NotYetSupported,
+                )?;
+            }
+        }
+        p.definitions()
+    } else {
+        native_entries = source
+            .defined_name_entries()
+            .map_err(|error| Error::read(FileFormat::Xlsb, error))?;
+        &native_entries
+    };
+    for (index, entry) in entries.iter().enumerate() {
         if entry.formula_binding {
             continue;
         }
@@ -468,20 +498,31 @@ pub(crate) fn read(
             )?;
             continue;
         }
-        let builtin = if entry.built_in || entry.name.starts_with("_xlnm.") {
-            BuiltinName::from_name(&entry.name)
-        } else {
-            None
-        };
-        workbook.names.push(DefinedName {
-            name: builtin.map_or(entry.name, |builtin| builtin.name().to_owned()),
+        let builtin = entry
+            .built_in
+            .then(|| BuiltinName::from_name(&entry.name))
+            .flatten();
+        let definition = DefinedName {
+            name: builtin.map_or_else(|| entry.name.clone(), |b| b.name().to_owned()),
             builtin,
             scope: entry.scope.map_or(NameScope::Workbook, NameScope::Sheet),
             hidden: entry.hidden,
             function: false,
-            comment: None,
+            comment: entry.comment.clone(),
             formula,
-        });
+        };
+        if let Some(p) = &projection {
+            let plan = p.projection();
+            super::super::names::publish(
+                &mut workbook,
+                &plan.table().entries()[index],
+                plan.declaration(index).expect("known BrtName ordinal"),
+                definition,
+                recorder,
+            )?;
+        } else {
+            workbook.names.push(definition);
+        }
     }
     Ok(workbook)
 }

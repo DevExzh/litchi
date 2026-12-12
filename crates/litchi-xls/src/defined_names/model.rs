@@ -62,6 +62,24 @@ pub struct NamePublish {
 }
 
 impl DefinedName {
+    /// Workbook identity of this Lbl, using its zero-based record ordinal.
+    pub fn binding(&self, ordinal: usize) -> litchi_sheet::names::NameBinding {
+        use litchi_sheet::names::{BuiltinName, NameBinding, NameScope as Scope};
+        let scope = match self.scope {
+            NameScope::Workbook => Scope::Workbook,
+            NameScope::Worksheet(i) => Scope::Sheet(i),
+        };
+        let builtin = match self.kind {
+            DefinedNameKind::BuiltIn(id) => BuiltinName::from_name(id.canonical_name()),
+            DefinedNameKind::User => None,
+        };
+        NameBinding::new(
+            ordinal,
+            scope,
+            builtin,
+            builtin.map_or_else(|| self.name.clone(), |b| b.name().into()),
+        )
+    }
     #[must_use]
     pub fn is_macro(&self) -> bool {
         self.function || self.vba_procedure || self.procedure

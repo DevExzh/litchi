@@ -55,7 +55,7 @@ pub(in crate::workbook) struct ParsedWorkbookInfo {
     pub(in crate::workbook) external_sheets: Vec<ExternalSheet>,
     pub(in crate::workbook) external_link_rel_ids: Vec<String>,
     pub(in crate::workbook) defined_names: Vec<String>,
-    pub(in crate::workbook) builtin_name_indices: Vec<usize>,
+    pub(in crate::workbook) name_bindings: litchi_sheet::names::NameTable,
     pub(in crate::workbook) is_1904: bool,
     pub(in crate::workbook) calc: Option<Props>,
 }
@@ -300,9 +300,16 @@ impl Workbook {
                             "BrtName has invalid sheet scope",
                         ));
                     }
-                    if flags & 0x20 != 0 {
-                        info.builtin_name_indices.push(defined_names.len());
-                    }
+                    let builtin = (flags & 0x20 != 0)
+                        .then(|| litchi_sheet::names::BuiltinName::from_name(&named_range.name))
+                        .flatten();
+                    info.name_bindings.push(
+                        litchi_sheet::names::NameScope::from_sheet(
+                            named_range.sheet_id.map(|i| i as usize),
+                        ),
+                        builtin,
+                        named_range.name.clone(),
+                    );
                     defined_names.push(named_range.name);
                 },
                 _ => {

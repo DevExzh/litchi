@@ -331,6 +331,8 @@ pub enum Location {
         /// The zero-based column.
         column: u32,
     },
+    /// A worksheet object of the finding's category, in source order.
+    SheetObject { sheet: usize, index: usize },
     /// A defined name, by index in the workbook's name table.
     DefinedName {
         /// The name index.
@@ -549,6 +551,8 @@ pub enum Reason {
     EquationConversionFailed,
     /// A formula uses syntax the target grammar cannot express.
     FormulaNotTranslatable,
+    /// Spreadsheet applications disagree on the origin of a relative BrtDVal operand.
+    XlsbValidationOrigin,
     /// A formula calls a function the target does not know.
     FunctionNotAvailable,
     /// A formula refers to a structure (table, external book, sheet) the

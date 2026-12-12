@@ -3,18 +3,11 @@
 use super::super::{Definition, ExternalBook, ExternalSheet, SupportingLink};
 use std::cell::RefCell;
 
-/// A defined name visible to the XLSB formula text compiler.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct DefinedName {
-    pub(crate) name: String,
-    pub(crate) sheet_id: Option<u32>,
-}
-
 /// Workbook metadata used to compile context-dependent formula operands.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CompilationContext<'a> {
     pub(crate) worksheet_names: &'a [String],
-    pub(crate) defined_names: &'a [DefinedName],
+    pub(crate) defined_names: &'a litchi_sheet::names::NameTable,
     pub(crate) tables: &'a [Definition],
     pub(crate) supporting_links: &'a [SupportingLink],
     pub(crate) external_sheets: &'a [ExternalSheet],

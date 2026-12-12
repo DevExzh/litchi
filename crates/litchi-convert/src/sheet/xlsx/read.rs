@@ -15,10 +15,9 @@ use crate::error::{Error, Result};
 use crate::report::{Category, Location, Reason, Recorder};
 use crate::sheet::formula::{ErrorValue, text};
 use crate::sheet::model::{
-    Alignment, Border, BuiltinName, Cell, Color, ColumnInfo, DefinedName, Fill, Font, Formula,
-    FormulaKind, HAlign, Line, LineStyle, NameScope, Pane, Pattern, Range, RichText, RowInfo, Run,
-    Script, Sheet, SheetKind, SheetView, Styles, Underline, VAlign, Value, Visibility, Workbook,
-    Xf,
+    Alignment, Border, Cell, Color, ColumnInfo, DefinedName, Fill, Font, Formula, FormulaKind,
+    HAlign, Line, LineStyle, Pane, Pattern, Range, RichText, RowInfo, Run, Script, Sheet,
+    SheetKind, SheetView, Styles, Underline, VAlign, Value, Visibility, Workbook, Xf,
 };
 
 // Only worksheet members already read for their grids can own these
@@ -109,8 +108,12 @@ fn audit_extensions(package: &Package, recorder: &mut Recorder<'_>) -> Result<()
 }
 
 /// Reads `package` into a workbook.
-pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Workbook> {
-    read_workbook(package, recorder, StyleReader::default(), |_| {})
+pub(crate) fn read(
+    package: &Package,
+    target: FileFormat,
+    recorder: &mut Recorder<'_>,
+) -> Result<Workbook> {
+    read_workbook(package, target, recorder, |_| {})
 }
 
 /// ODS needs both the effective cell format and the original type of ISO date strings.
@@ -120,22 +123,18 @@ pub(in crate::sheet) fn read_for_ods(
     recorder: &mut Recorder<'_>,
     record_date: impl FnMut(u32),
 ) -> Result<Workbook> {
-    read_workbook(
-        package,
-        recorder,
-        StyleReader {
-            resolve_defaults: true,
-        },
-        record_date,
-    )
+    read_workbook(package, FileFormat::Ods, recorder, record_date)
 }
 
 fn read_workbook(
     package: &Package,
+    target: FileFormat,
     recorder: &mut Recorder<'_>,
-    mut styles: StyleReader,
     mut record_date: impl FnMut(u32),
 ) -> Result<Workbook> {
+    let mut styles = StyleReader {
+        resolve_defaults: target == FileFormat::Ods,
+    };
     let source = package.workbook();
     let mut workbook = Workbook {
         date1904: source.date_system() == litchi_xlsx::DateSystem::Excel1904,
@@ -222,8 +221,22 @@ fn read_workbook(
     audit_extensions(package, recorder)?;
     for index in 0..workbook.sheets.len() {
         let location = Location::Sheet { sheet: index };
-        if package.chart_count(index).unwrap_or(0) > 0 {
-            recorder.dropped(Category::Charts, location, Reason::NotYetSupported)?;
+        let charts = package.chart_count(index).unwrap_or(0);
+        if target == FileFormat::Ods {
+            if charts != 0 {
+                recorder.dropped(Category::Charts, location, Reason::NotYetSupported)?;
+            }
+        } else {
+            for ordinal in 0..charts {
+                recorder.dropped(
+                    Category::Charts,
+                    Location::SheetObject {
+                        sheet: index,
+                        index: ordinal,
+                    },
+                    Reason::NotYetSupported,
+                )?;
+            }
         }
         if !package
             .drawing_elements(index)
@@ -962,10 +975,7 @@ fn read_names(
     recorder: &mut Recorder<'_>,
 ) -> Result<()> {
     for (index, name) in source.defined_names().iter().enumerate() {
-        let builtin = name
-            .name
-            .strip_prefix("_xlnm.")
-            .and_then(BuiltinName::from_name);
+        let binding = name.binding(index);
         let formula = text::parse(&name.reference).ok();
         if formula.is_none() {
             recorder.dropped(
@@ -973,14 +983,11 @@ fn read_names(
                 Location::DefinedName { index },
                 Reason::UnreadableSource,
             )?;
-            continue;
         }
         workbook.names.push(DefinedName {
-            name: builtin.map_or_else(|| name.name.clone(), |builtin| builtin.name().to_owned()),
-            builtin,
-            scope: name.local_sheet_id.map_or(NameScope::Workbook, |sheet| {
-                NameScope::Sheet(sheet as usize)
-            }),
+            name: binding.spelling,
+            builtin: binding.builtin,
+            scope: binding.scope,
             hidden: name.hidden,
             function: name.function,
             comment: name.comment.clone(),
@@ -1088,8 +1095,14 @@ fn read_features(
     use crate::sheet::model::{CfRule, CompareOp, ConditionalFormat, DvKind, Validation};
     use litchi_xlsx::conditional_formatting::{DifferentialRef, Kind};
     let location = Location::Sheet { sheet: index };
+    let mut dv_index = 0;
     for collection in worksheet.data_validations().unwrap_or_default() {
         for validation in collection.validations() {
+            let location = Location::SheetObject {
+                sheet: index,
+                index: dv_index,
+            };
+            dv_index += 1;
             let formula1 = match validation.formula1() {
                 Some(litchi_xlsx::data_validation::ListSource::Formula(formula)) => {
                     text::parse(formula.as_str()).ok()
@@ -1099,7 +1112,12 @@ fn read_features(
                 },
                 None => None,
             };
-            if validation.formula1().is_some() && formula1.is_none() {
+            let formula2 = validation
+                .formula2()
+                .and_then(|f| text::parse(f.as_str()).ok());
+            if (validation.formula1().is_some() && formula1.is_none())
+                || (validation.formula2().is_some() && formula2.is_none())
+            {
                 recorder.dropped(
                     Category::DataValidation,
                     location,
@@ -1134,9 +1152,7 @@ fn read_features(
                 error_title: validation.error_title().map(str::to_owned),
                 error: validation.error().map(str::to_owned),
                 formula1,
-                formula2: validation
-                    .formula2()
-                    .and_then(|formula| text::parse(formula.as_str()).ok()),
+                formula2,
             });
         }
     }
@@ -1151,9 +1167,15 @@ fn read_features(
             Vec::new()
         },
     };
+    let mut cf_index = 0;
     for formatting in formattings {
         let ranges = ranges_of(formatting.ranges.iter().map(|range| range.as_str()));
         for rule in &formatting.rules {
+            let location = Location::SheetObject {
+                sheet: index,
+                index: cf_index,
+            };
+            cf_index += 1;
             if matches!(
                 rule.rule_type,
                 Some(Kind::ColorScale | Kind::DataBar | Kind::IconSet)

@@ -60,8 +60,8 @@ xls	xlsb	excel-connections	6780	524683f7bed24f9a
 xls	xlsb	excel-date1904-breaks	6352	ea2c58cb432c0a64
 xls	xlsb	excel-encrypted	error	cannot read the Xls source
 xls	xlsb	excel-form-controls	5785	66a8bb0f0cc7a2da
-xls	xlsb	excel-formula-owners	7835	6d8120c39a1de1e6
-xls	xlsb	excel-interaction-print	6837	92fc0af1ec28e33e
+xls	xlsb	excel-formula-owners	7844	82ecb76053db7687
+xls	xlsb	excel-interaction-print	7090	48f3ef22537eaaba
 xls	xlsb	excel-legacy-sheets	6333	260690d8ec28157e
 xls	xlsb	excel-links-objects	6092	8610e220bccdef4d
 xls	xlsb	excel-metadata	9824	79b2d592ce132512
@@ -93,7 +93,7 @@ xlsb	xls	excel-date1904-breaks	5632	eec51cb65f0fa313
 xlsb	xls	excel-encrypted	error	the source is encrypted and requires a password or decryption support
 xlsb	xls	excel-form-controls	4608	561ca157cb219500
 xlsb	xls	excel-formula-owners	11776	d0340e91570c184a
-xlsb	xls	excel-interaction-print	6656	4e9b2e67acfffa70
+xlsb	xls	excel-interaction-print	10240	464764af698a8f90
 xlsb	xls	excel-legacy-sheets	4096	83bc6232b4788c1d
 xlsb	xls	excel-links-objects	4608	0325e67ff548087b
 xlsb	xls	excel-metadata	11264	4d13f3e58ee2238c
@@ -109,7 +109,7 @@ xlsb	xlsx	excel-date1904-breaks	4440	c5848c15b531354a
 xlsb	xlsx	excel-encrypted	error	the source is encrypted and requires a password or decryption support
 xlsb	xlsx	excel-form-controls	3826	2ae8ec057dfa6d65
 xlsb	xlsx	excel-formula-owners	5509	4526bd7f2b97eaf6
-xlsb	xlsx	excel-interaction-print	6098	8757a3910ea88b35
+xlsb	xlsx	excel-interaction-print	6398	86e41ad122962bdf
 xlsb	xlsx	excel-legacy-sheets	4043	5f8c8222ce998a48
 xlsb	xlsx	excel-links-objects	5374	e1ed0f1b5507da3b
 xlsb	xlsx	excel-metadata	7670	661e0c928b6fa4ee
@@ -139,8 +139,8 @@ xlsx	xlsb	excel-connections	6825	2fe824549e402afc
 xlsx	xlsb	excel-date1904-breaks	6352	5020bf217572f8c3
 xlsx	xlsb	excel-encrypted	error	the source is encrypted and requires a password or decryption support
 xlsx	xlsb	excel-form-controls	5784	b8c95d56d98db178
-xlsx	xlsb	excel-formula-owners	7821	0a9e30ee18cf5024
-xlsx	xlsb	excel-interaction-print	6803	37c5fb1830cb9671
+xlsx	xlsb	excel-formula-owners	7830	2c5a4b5bca2aa979
+xlsx	xlsb	excel-interaction-print	7046	5446fb0876e197be
 xlsx	xlsb	excel-links-objects	6092	241105b1c562c444
 xlsx	xlsb	excel-metadata	9825	ae45279ff29e6de7
 xlsx	xlsb	excel-pivot-controls	8965	a8a85e900103b04d

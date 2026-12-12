@@ -996,13 +996,7 @@ impl Sheet {
     }
 }
 
-/// The scope of a defined name.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum NameScope {
-    Workbook,
-    /// A sheet, by index into [`Workbook::sheets`].
-    Sheet(usize),
-}
+pub use litchi_sheet::names::{BuiltinName, NameScope};
 
 /// A defined name.
 #[derive(Debug, Clone, PartialEq)]
@@ -1020,69 +1014,10 @@ pub struct DefinedName {
     pub formula: Option<Expr>,
 }
 
-/// A built-in defined name.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum BuiltinName {
-    ConsolidateArea,
-    AutoOpen,
-    AutoClose,
-    Extract,
-    Database,
-    Criteria,
-    PrintArea,
-    PrintTitles,
-    Recorder,
-    DataForm,
-    AutoActivate,
-    AutoDeactivate,
-    SheetTitle,
-    FilterDatabase,
-}
-
-impl BuiltinName {
-    pub const ALL: [Self; 14] = [
-        Self::ConsolidateArea,
-        Self::AutoOpen,
-        Self::AutoClose,
-        Self::Extract,
-        Self::Database,
-        Self::Criteria,
-        Self::PrintArea,
-        Self::PrintTitles,
-        Self::Recorder,
-        Self::DataForm,
-        Self::AutoActivate,
-        Self::AutoDeactivate,
-        Self::SheetTitle,
-        Self::FilterDatabase,
-    ];
-
-    /// The bare name, as BIFF8 shows it and SpreadsheetML prefixes with
-    /// `_xlnm.`.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::ConsolidateArea => "Consolidate_Area",
-            Self::AutoOpen => "Auto_Open",
-            Self::AutoClose => "Auto_Close",
-            Self::Extract => "Extract",
-            Self::Database => "Database",
-            Self::Criteria => "Criteria",
-            Self::PrintArea => "Print_Area",
-            Self::PrintTitles => "Print_Titles",
-            Self::Recorder => "Recorder",
-            Self::DataForm => "Data_Form",
-            Self::AutoActivate => "Auto_Activate",
-            Self::AutoDeactivate => "Auto_Deactivate",
-            Self::SheetTitle => "Sheet_Title",
-            Self::FilterDatabase => "_FilterDatabase",
-        }
-    }
-
-    pub fn from_name(name: &str) -> Option<Self> {
-        let bare = name.strip_prefix("_xlnm.").unwrap_or(name);
-        Self::ALL
-            .into_iter()
-            .find(|builtin| builtin.name().eq_ignore_ascii_case(bare))
+impl DefinedName {
+    /// Identity of this declaration at its position in the workbook name table.
+    pub fn binding(&self, ordinal: usize) -> litchi_sheet::names::NameBinding {
+        litchi_sheet::names::NameBinding::new(ordinal, self.scope, self.builtin, self.name.clone())
     }
 }
 

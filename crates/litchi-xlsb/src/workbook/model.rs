@@ -90,7 +90,94 @@ impl std::fmt::Debug for Workbook {
     }
 }
 
+/// A workbook's indexed formulas expressed in SpreadsheetML name scopes.
+/// The native worksheet cache continues to serve the original catalog.
+pub struct SpreadsheetMlFormulas<'a> {
+    workbook: &'a Workbook,
+    context: Context,
+    projection: Arc<litchi_sheet::names::NameProjection>,
+    entries: Vec<crate::named_ranges::Entry>,
+}
+
+impl SpreadsheetMlFormulas<'_> {
+    pub fn projection(&self) -> &litchi_sheet::names::NameProjection {
+        &self.projection
+    }
+    pub fn definitions(&self) -> &[crate::named_ranges::Entry] {
+        &self.entries
+    }
+    pub fn grid(&self, catalog_position: usize) -> crate::package::error::Result<Option<Grid>> {
+        let Some(index) = self
+            .workbook
+            .worksheet_for_catalog_position(catalog_position)
+        else {
+            return Ok(None);
+        };
+        self.workbook
+            .parse_worksheet_with_context(index, catalog_position, &self.context)
+            .map(|sheet| Some(Grid::from_arc(Arc::new(sheet))))
+    }
+}
+
 impl Workbook {
+    /// Project BrtName operands by ordinal before rendering any worksheet.
+    pub fn spreadsheetml_formulas(
+        &self,
+    ) -> crate::package::error::Result<SpreadsheetMlFormulas<'_>> {
+        let mut projection = Arc::new(litchi_sheet::names::NameProjection::new(
+            (*self.formula_context.name_bindings).clone(),
+            self.formula_context.worksheet_names.to_vec(),
+            &self.worksheet_positions,
+            litchi_sheet::names::NameOutput::SpreadsheetMl,
+        ));
+        let mut context = self.formula_context.clone();
+        context.name_projection = Some(Arc::clone(&projection));
+        let part = self.package.main_document_part()?;
+        let mut entries =
+            crate::named_ranges::read_entries(part.blob(), &context, self.raw_limits)?;
+        let dependencies = entries
+            .iter_mut()
+            .map(|e| std::mem::take(&mut e.dependencies))
+            .collect::<Vec<_>>();
+        let missing: std::collections::HashSet<_> = entries
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| {
+                !e.formula_binding
+                    && (e
+                        .formula
+                        .as_deref()
+                        .and_then(|f| litchi_sheet::formula::text::parse(f).ok())
+                        .is_none()
+                        || (e.built_in
+                            && litchi_sheet::names::BuiltinName::from_name(&e.name).is_none()))
+            })
+            .map(|(i, _)| i)
+            .collect();
+        let absent = projection
+            .table()
+            .unavailable_xlsb_operands(&dependencies, missing.iter().copied());
+        if !absent.is_empty() {
+            context.name_projection = None;
+            let plan = Arc::make_mut(&mut projection);
+            for &index in &absent {
+                plan.omit(index);
+                if missing.contains(&index)
+                    || dependencies[index].iter().any(|d| absent.contains(d))
+                {
+                    entries[index].formula = None;
+                }
+            }
+            context.name_projection = Some(Arc::clone(&projection));
+        }
+        Ok(SpreadsheetMlFormulas {
+            workbook: self,
+            context,
+            projection,
+            entries,
+        })
+    }
+
     pub(crate) fn cached_worksheet(
         &self,
         index: usize,

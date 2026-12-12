@@ -1,0 +1,314 @@
+//! Classic worksheet rules use the same name ordinals as cells, with the
+//! first range supplying the origin for relative cell references.
+use super::write::compile_names;
+use crate::error::Result;
+use crate::report::{Category, Location, Reason, Recorder};
+use crate::sheet::formula::{Expr, Target, text};
+use crate::sheet::model::{
+    CfRule, CompareOp, ConditionalFormat, DvKind, Dxf, Range, Sheet, Validation,
+};
+use litchi_xlsb::package::formula::text::BuilderContext;
+use litchi_xlsb::{
+    conditional_formatting as cf, data_validation as dv, formula::ParsedFormula, raw::Limits,
+};
+use std::collections::HashSet;
+
+fn ranges<'a>(refs: impl Iterator<Item = &'a str>) -> Option<Vec<Range>> {
+    let out = refs.map(Range::parse).collect::<Option<Vec<_>>>()?;
+    (!out.is_empty()).then_some(out)
+}
+
+/// Some XLSB readers render BrtDVal operands relative to A1 even when the
+/// validation starts elsewhere. Preserve the first-range offsets for readers
+/// that honor them and identify rules whose two interpretations can differ.
+fn report_validation_origin(
+    v: &Validation,
+    sheet: usize,
+    index: usize,
+    rec: &mut Recorder<'_>,
+) -> Result<()> {
+    let Some(base) = v.ranges.first() else {
+        return Ok(());
+    };
+    let mut affected = false;
+    for expr in v.formula1.iter().chain(&v.formula2) {
+        expr.walk(&mut |node| {
+            let Expr::Reference(reference) = node else {
+                return;
+            };
+            let (first, last, rows, cols) = match reference.target {
+                Target::Cell(c) => (c, c, true, true),
+                Target::Area(a, b) => (a, b, true, true),
+                Target::Columns(a, b) => (a, b, false, true),
+                Target::Rows(a, b) => (a, b, true, false),
+                Target::Error => return,
+            };
+            affected |= (rows && base.first_row != 0 && !(first.row_absolute && last.row_absolute))
+                || (cols
+                    && base.first_column != 0
+                    && !(first.column_absolute && last.column_absolute));
+        });
+    }
+    if affected {
+        rec.degraded(
+            Category::DataValidation,
+            Location::SheetObject { sheet, index },
+            Reason::XlsbValidationOrigin,
+        )?;
+    }
+    Ok(())
+}
+
+fn validation_of(v: &dv::Validation) -> Option<Validation> {
+    if v.ime_mode != 0 {
+        return None;
+    }
+    let parse = |formula: Option<&str>, binary: bool| -> Option<Option<Expr>> {
+        match formula {
+            Some(s) => text::parse(s).ok().map(Some),
+            None if binary => None,
+            None => Some(None),
+        }
+    };
+    let mut first = if let Some(list) = &v.list_formula {
+        if list.contains('"') {
+            return None;
+        }
+        Some(Expr::Text(list.clone()))
+    } else {
+        parse(v.formula1.as_deref(), v.formula1_binary.is_some())?
+    };
+    if v.string_list
+        && let Some(Expr::Text(list)) = &mut first
+        && list.contains('\0')
+    {
+        if list.contains(',') {
+            return None;
+        }
+        *list = list.replace('\0', ",");
+    }
+    Some(Validation {
+        ranges: ranges(v.cell_ranges.split_whitespace())?,
+        kind: DvKind::from_code(v.validation_type),
+        operator: CompareOp::from_code(v.operator),
+        error_style: v.error_style,
+        allow_blank: v.allow_blank,
+        show_dropdown: v.show_dropdown,
+        show_input: v.show_input_message,
+        show_error: v.show_error_message,
+        prompt_title: v.input_title.clone(),
+        prompt: v.input_text.clone(),
+        error_title: v.error_title.clone(),
+        error: v.error_text.clone(),
+        formula1: first,
+        formula2: parse(v.formula2.as_deref(), v.formula2_binary.is_some())?,
+    })
+}
+
+fn conditional_of(group: &cf::Formatting, rule: &cf::Rule) -> Option<ConditionalFormat> {
+    if group.pivot_only
+        || rule.dxf_id.is_some()
+        || rule.extension14.is_some()
+        || rule.classic_extension_guid.is_some()
+    {
+        return None;
+    }
+    let mut formulas = rule
+        .formula_texts
+        .iter()
+        .map(|s| text::parse(s).ok())
+        .collect::<Option<Vec<_>>>()?;
+    if formulas.len() != rule.formulas.len() {
+        return None;
+    }
+    let value = match rule.rule_type {
+        cf::RuleType::Expression if formulas.len() == 1 && rule.template == 1 => {
+            CfRule::Expression(formulas.remove(0))
+        },
+        cf::RuleType::CellIs if rule.template == 0 && !formulas.is_empty() => CfRule::CellIs {
+            operator: CompareOp::from_code(rule.operator?.checked_sub(1)?),
+            formulas,
+        },
+        _ => return None,
+    };
+    Some(ConditionalFormat {
+        ranges: ranges(group.ranges.iter().map(String::as_str))?,
+        rule: value,
+        style: Dxf::default(),
+        stop_if_true: rule.stop_if_true,
+    })
+}
+
+pub(super) fn read(
+    source: &litchi_xlsb::sheet::Worksheet,
+    sheet: usize,
+    target: &mut Sheet,
+    rec: &mut Recorder<'_>,
+) -> Result<()> {
+    for (index, v) in source.data_validations().iter().enumerate() {
+        if let Some(v) = validation_of(v) {
+            report_validation_origin(&v, sheet, index, rec)?;
+            target.validations.push(v);
+        } else {
+            rec.dropped(
+                Category::DataValidation,
+                Location::SheetObject { sheet, index },
+                Reason::NotRepresentable,
+            )?;
+        }
+    }
+    let mut rules = Vec::new();
+    for g in source.conditional_formattings() {
+        for v in &g.rules {
+            rules.push((g, v));
+        }
+    }
+    rules.sort_by_key(|(_, v)| v.priority);
+    for (index, (g, v)) in rules.into_iter().enumerate() {
+        if let Some(v) = conditional_of(g, v) {
+            target.conditional_formats.push(v);
+        } else {
+            rec.dropped(
+                Category::ConditionalFormatting,
+                Location::SheetObject { sheet, index },
+                Reason::NotRepresentable,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn validation_binary(
+    v: &Validation,
+    compile: impl Fn(&Expr, Range) -> Option<ParsedFormula>,
+) -> Option<dv::Validation> {
+    let first = *v.ranges.first()?;
+    let mut out = dv::Validation::new(
+        v.kind as u8,
+        v.ranges
+            .iter()
+            .map(Range::text)
+            .collect::<Vec<_>>()
+            .join(" "),
+    );
+    out.operator = v.operator as u8;
+    out.allow_blank = v.allow_blank;
+    out.show_dropdown = v.show_dropdown;
+    out.show_input_message = v.show_input;
+    out.show_error_message = v.show_error;
+    out.error_style = v.error_style;
+    out.input_title.clone_from(&v.prompt_title);
+    out.input_text.clone_from(&v.prompt);
+    out.error_title.clone_from(&v.error_title);
+    out.error_text.clone_from(&v.error);
+    out.string_list = false;
+    if let Some(f) = &v.formula1 {
+        if let (DvKind::List, Expr::Text(list)) = (v.kind, f) {
+            if list.contains(['"', '\0']) {
+                return None;
+            }
+            out.string_list = true;
+            // Readers that ignore BrtDValList evaluate the classic operand.
+            // Quote it so even a single numeric-looking item stays a string.
+            out.formula1 = Some(text::print(f));
+        } else {
+            out.formula1_binary = Some(compile(f, first)?);
+        }
+    }
+    if let Some(f) = &v.formula2 {
+        out.formula2_binary = Some(compile(f, first)?);
+    }
+    out.validate_for_write(Limits::DEFAULT).ok()?;
+    Some(out)
+}
+
+pub(super) fn write(
+    source: &Sheet,
+    sheet: usize,
+    context: &BuilderContext,
+    unavailable: &HashSet<usize>,
+    target: &mut litchi_xlsb::builder::Worksheet,
+    rec: &mut Recorder<'_>,
+) -> Result<()> {
+    let compile = |f: &Expr, base: Range| {
+        compile_names(
+            context,
+            &super::write::xlsb_text(f),
+            sheet as u32,
+            Some((base.first_row, base.first_column)),
+        )
+        .filter(|(_, refs)| !refs.iter().any(|i| unavailable.contains(i)))
+        .map(|(p, _)| p)
+    };
+    let mut count = 0;
+    for (index, v) in source.validations.iter().enumerate() {
+        if count < 65534
+            && let Some(out) = validation_binary(v, compile)
+        {
+            report_validation_origin(v, sheet, index, rec)?;
+            target.add_data_validation(out);
+            count += 1;
+            rec.converted(Category::DataValidation, 1);
+        } else {
+            rec.dropped(
+                Category::DataValidation,
+                Location::SheetObject { sheet, index },
+                Reason::NotRepresentable,
+            )?;
+        }
+    }
+    let mut groups = Vec::<cf::Formatting>::new();
+    let mut slots = std::collections::BTreeMap::new();
+    for (index, v) in source.conditional_formats.iter().enumerate() {
+        let location = Location::SheetObject { sheet, index };
+        let parsed = (|| {
+            if v.style != Dxf::default() {
+                return None;
+            }
+            let base = *v.ranges.first()?;
+            let priority = u32::try_from(index + 1).ok()?;
+            let (mut rule, formulas) = match &v.rule {
+                CfRule::Expression(expr) => (
+                    cf::Rule::new(cf::RuleType::Expression, priority),
+                    std::slice::from_ref(expr),
+                ),
+                CfRule::CellIs { operator, formulas } => {
+                    let mut rule = cf::Rule::new(cf::RuleType::CellIs, priority);
+                    rule.operator = Some(*operator as u8 + 1);
+                    rule.parameter = u32::from(rule.operator?);
+                    (rule, formulas.as_slice())
+                },
+                _ => return None,
+            };
+            rule.stop_if_true = v.stop_if_true;
+            for expr in formulas {
+                let p = compile(expr, base)?;
+                rule.formulas.push(p.rgce);
+                rule.formula_extras.push(p.rgcb);
+            }
+            let mut out = cf::Formatting::new(v.ranges.iter().map(Range::text).collect());
+            out.rules.push(rule);
+            let mut sink = litchi_xlsb::raw::Encoder::new(std::io::sink(), Limits::DEFAULT);
+            cf::write_conditional_formattings(&mut sink, std::slice::from_ref(&out)).ok()?;
+            Some(out)
+        })();
+        if let Some(mut out) = parsed {
+            let slot = *slots.entry(v.ranges.as_slice()).or_insert_with(|| {
+                groups.push(cf::Formatting::new(out.ranges.clone()));
+                groups.len() - 1
+            });
+            groups[slot].rules.append(&mut out.rules);
+            rec.converted(Category::ConditionalFormatting, 1);
+        } else {
+            rec.dropped(
+                Category::ConditionalFormatting,
+                location,
+                Reason::NotRepresentable,
+            )?;
+        }
+    }
+    for g in groups {
+        target.add_conditional_formatting(g);
+    }
+    Ok(())
+}

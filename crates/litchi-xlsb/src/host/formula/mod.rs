@@ -37,7 +37,7 @@ pub use model::ExternalSheet;
 pub use pivot::{Aggregation, Item, Name, Scope, View};
 pub use resolution::{Context, ExternalBook, SupportingLink};
 pub use table::Definition;
-pub(crate) use text::{CompilationContext, DefinedName, excel_name_eq};
+pub(crate) use text::{CompilationContext, excel_name_eq};
 
 #[cfg(test)]
 use crate::external_link::Link;
@@ -198,16 +198,18 @@ mod tests {
             "O'Brien Data".to_string(),
             "Summary".to_string(),
         ];
-        let defined_names = vec![
-            DefinedName {
-                name: "Rate".to_string(),
-                sheet_id: None,
-            },
-            DefinedName {
-                name: "Rate".to_string(),
-                sheet_id: Some(1),
-            },
-        ];
+        let mut defined_names = litchi_sheet::names::NameTable::default();
+        defined_names.push(
+            litchi_sheet::names::NameScope::from_sheet(None),
+            None,
+            "Rate".to_string(),
+        );
+        defined_names.push(
+            litchi_sheet::names::NameScope::from_sheet(Some(1)),
+            None,
+            "Rate".to_string(),
+        );
+
         let sheet_ranges = std::cell::RefCell::new(Vec::new());
         let context = CompilationContext {
             worksheet_names: &worksheet_names,
@@ -259,10 +261,13 @@ mod tests {
     fn text_compiler_classifies_context_dependencies_without_silent_fallback() {
         let worksheet_names = vec!["Data".to_string()];
         let tables = vec![Definition::try_new(7, 0, "Sales", vec!["Item".to_string()]).unwrap()];
-        let defined_names = vec![DefinedName {
-            name: "Rate".to_string(),
-            sheet_id: None,
-        }];
+        let mut defined_names = litchi_sheet::names::NameTable::default();
+        defined_names.push(
+            litchi_sheet::names::NameScope::from_sheet(None),
+            None,
+            "Rate".to_string(),
+        );
+
         let supporting_links = Vec::new();
         let external_sheets = Vec::new();
         let external_books = Vec::new();
@@ -305,7 +310,7 @@ mod tests {
         ));
 
         let missing_name_context = CompilationContext {
-            defined_names: &[],
+            defined_names: &litchi_sheet::names::NameTable::default(),
             ..context
         };
         assert!(matches!(
@@ -336,16 +341,18 @@ mod tests {
             Err(Error::UnresolvedDependency(_))
         ));
 
-        let ambiguous_names = vec![
-            DefinedName {
-                name: "Rate".to_string(),
-                sheet_id: None,
-            },
-            DefinedName {
-                name: "rate".to_string(),
-                sheet_id: None,
-            },
-        ];
+        let mut ambiguous_names = litchi_sheet::names::NameTable::default();
+        ambiguous_names.push(
+            litchi_sheet::names::NameScope::from_sheet(None),
+            None,
+            "Rate".to_string(),
+        );
+        ambiguous_names.push(
+            litchi_sheet::names::NameScope::from_sheet(None),
+            None,
+            "rate".to_string(),
+        );
+
         let ambiguous_name_context = CompilationContext {
             defined_names: &ambiguous_names,
             ..context
@@ -389,7 +396,7 @@ mod tests {
         ));
 
         let worksheet_names = Vec::new();
-        let defined_names = Vec::new();
+        let defined_names = litchi_sheet::names::NameTable::default();
         let tables = Vec::new();
         let external_books = vec![ExternalBook {
             metadata: Link::workbook("Book.xlsx", vec!["Data Sheet".to_string()], Vec::new())
@@ -698,7 +705,8 @@ mod tests {
             .into(),
             external_books: Vec::new().into(),
             defined_names: vec!["Rate".to_string()].into(),
-            builtin_name_indices: Vec::new().into(),
+            name_bindings: Default::default(),
+            name_projection: None,
             tables: Vec::new().into(),
             pivot_views: Vec::new().into(),
             pivot_name_scopes: Vec::new().into(),
@@ -743,7 +751,8 @@ mod tests {
             external_sheets: Vec::new().into(),
             external_books: Vec::new().into(),
             defined_names: Vec::new().into(),
-            builtin_name_indices: Vec::new().into(),
+            name_bindings: Default::default(),
+            name_projection: None,
             tables: Vec::new().into(),
             pivot_views: Vec::new().into(),
             pivot_name_scopes: Vec::new().into(),
@@ -812,7 +821,8 @@ mod tests {
             .into(),
             external_books: Vec::new().into(),
             defined_names: Vec::new().into(),
-            builtin_name_indices: Vec::new().into(),
+            name_bindings: Default::default(),
+            name_projection: None,
             tables: Vec::new().into(),
             pivot_views: Vec::new().into(),
             pivot_name_scopes: Vec::new().into(),
@@ -850,7 +860,8 @@ mod tests {
             }]
             .into(),
             defined_names: Vec::new().into(),
-            builtin_name_indices: Vec::new().into(),
+            name_bindings: Default::default(),
+            name_projection: None,
             tables: Vec::new().into(),
             pivot_views: Vec::new().into(),
             pivot_name_scopes: Vec::new().into(),
@@ -1258,7 +1269,8 @@ mod tests {
             .into(),
             external_books: Vec::new().into(),
             defined_names: Vec::new().into(),
-            builtin_name_indices: Vec::new().into(),
+            name_bindings: Default::default(),
+            name_projection: None,
             tables: vec![
                 Definition::try_new(
                     7,
@@ -1338,7 +1350,8 @@ mod tests {
             }]
             .into(),
             defined_names: Vec::new().into(),
-            builtin_name_indices: Vec::new().into(),
+            name_bindings: Default::default(),
+            name_projection: None,
             tables: Vec::new().into(),
             pivot_views: Vec::new().into(),
             pivot_name_scopes: Vec::new().into(),
@@ -1505,7 +1518,7 @@ mod structured_reference_compiler_tests {
     fn compiles_parses_and_stringifies_resident_and_nonresident_structured_references() {
         let worksheet_names = vec!["Data".to_string()];
         let tables = tables();
-        let defined_names = Vec::new();
+        let defined_names = litchi_sheet::names::NameTable::default();
         let supporting_links = vec![
             SupportingLink::ExternalWorkbook(0),
             SupportingLink::SelfWorkbook,
@@ -1548,7 +1561,8 @@ mod structured_reference_compiler_tests {
             external_sheets: external_sheets.clone().into(),
             external_books: external_books.clone().into(),
             defined_names: Vec::new().into(),
-            builtin_name_indices: Vec::new().into(),
+            name_bindings: Default::default(),
+            name_projection: None,
             tables: tables.clone().into(),
             pivot_views: Vec::new().into(),
             pivot_name_scopes: Vec::new().into(),
@@ -1583,7 +1597,7 @@ mod structured_reference_compiler_tests {
     #[test]
     fn structured_reference_compiler_rejects_ambiguous_missing_and_unrepresentable_inputs() {
         let worksheet_names = vec!["Data".to_string(), "Other".to_string()];
-        let defined_names = Vec::new();
+        let defined_names = litchi_sheet::names::NameTable::default();
         let supporting_links = Vec::new();
         let external_sheets = Vec::new();
         let external_books = Vec::new();
@@ -1685,7 +1699,8 @@ mod pivot_name_resolution_tests {
             external_sheets: Vec::new().into(),
             external_books: Vec::new().into(),
             defined_names: Vec::new().into(),
-            builtin_name_indices: Vec::new().into(),
+            name_bindings: Default::default(),
+            name_projection: None,
             tables: Vec::new().into(),
             pivot_views: vec![View::try_new(7, 1, "Sales Pivot".to_string()).unwrap()].into(),
             pivot_name_scopes: vec![scope()].into(),

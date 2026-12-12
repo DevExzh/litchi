@@ -24,8 +24,17 @@ impl Context {
             .ok_or(Error::UnresolvedDependency(
                 "PtgName index exceeds workbook names",
             ))?;
-        if self.builtin_name_indices.binary_search(&index).is_ok() {
-            Ok(format!("_xlnm.{raw}"))
+        if let Some(plan) = &self.name_projection {
+            let reference = plan
+                .reference(index, litchi_sheet::names::NameUse::Formula, true)
+                .ok_or(Error::UnresolvedDependency(
+                    "name cannot be expressed in the target scope",
+                ))?;
+            Ok(litchi_sheet::formula::text::print(
+                &litchi_sheet::formula::Expr::Name(reference),
+            ))
+        } else if let Some(binding) = self.name_bindings.indexed(index) {
+            Ok(binding.formula_spelling())
         } else {
             Ok(raw.clone())
         }
