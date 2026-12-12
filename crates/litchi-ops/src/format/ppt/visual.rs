@@ -210,7 +210,7 @@ impl ParagraphStyle {
         let (font, east_asian) = super::super::elements::fonts(file, &shared)?;
         let style = shared.paragraph;
         use litchi_ppt::text_run::ParagraphAlignment as A;
-        let local = body.paragraph_style_at(offset).map(|(_, pf)| pf);
+        let (margin, indent) = body.indentation(file.reader()?, slide, index);
         let align = style.alignment.map(|a| match a {
             A::Left => "left",
             A::Center => "center",
@@ -274,9 +274,8 @@ impl ParagraphStyle {
             spacing: [style.line, style.before, style.after],
             list,
             align,
-            indent: local
-                .and_then(|pf| Some(i32::from(pf.indent()?) - i32::from(pf.left_margin()?))),
-            margin: local.and_then(|pf| pf.left_margin()),
+            indent,
+            margin,
             level: style.level,
         })
     }

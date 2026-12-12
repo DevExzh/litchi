@@ -409,6 +409,8 @@ const SHAPE_PROPS: &[PropSpec] = &[
     PARAGRAPH_FORMAT[2],
     PARAGRAPH_FORMAT[3],
     PARAGRAPH_FORMAT[4],
+    PARAGRAPH_FORMAT[7],
+    PARAGRAPH_FORMAT[8],
     RUN_PROPS[6],
     RUN_PROPS[7],
     HYPERLINK_PROPS[0],
@@ -450,6 +452,8 @@ const PLACEHOLDER_PROPS: &[PropSpec] = &[
     PARAGRAPH_FORMAT[2],
     PARAGRAPH_FORMAT[3],
     PARAGRAPH_FORMAT[4],
+    PARAGRAPH_FORMAT[7],
+    PARAGRAPH_FORMAT[8],
     RUN_PROPS[6],
     RUN_PROPS[7],
     HYPERLINK_PROPS[0],
@@ -771,6 +775,8 @@ const PARAGRAPH_FORMAT: &[PropSpec] = &[
     PropSpec::new("spaceAfter", ValueType::Text),
     PropSpec::new("list", ValueType::Text),
     PropSpec::new("level", ValueType::Int),
+    length("indent", LengthSpec::POSITION),
+    length("marginLeft", LengthSpec::POSITION),
 ];
 
 const fn paragraph_entries() -> [crate::registry::Entry<()>; PARAGRAPH_FORMAT.len()] {
@@ -781,6 +787,19 @@ const fn paragraph_entries() -> [crate::registry::Entry<()>; PARAGRAPH_FORMAT.le
         entries[i].access = crate::registry::Access::Set(());
         if same_name(PARAGRAPH_FORMAT[i].name, "level") {
             entries[i].constraint = crate::registry::Constraint::Int { min: 0, max: 4 };
+        } else if same_name(PARAGRAPH_FORMAT[i].name, "marginLeft")
+            || same_name(PARAGRAPH_FORMAT[i].name, "indent")
+        {
+            use crate::value::Length;
+            let extent = i16::MAX as i64 * 914_400 / 576;
+            entries[i].constraint = crate::registry::Constraint::Length {
+                min: Length::from_emu(if same_name(PARAGRAPH_FORMAT[i].name, "indent") {
+                    -extent
+                } else {
+                    0
+                }),
+                max: Length::from_emu(extent),
+            };
         }
 
         i += 1;
@@ -1752,14 +1771,11 @@ const fn cell_entries() -> [crate::registry::Entry<ShapeSetter>; CELL_WRITE_COUN
     let mut entries = shape_write_entries(CELL_PROPS, Kind::Cell);
     let mut index = 0;
     while index < CELL_PROPS.len() {
-        if !same_name(CELL_PROPS[index].name, "colspan")
+        if same_name(CELL_PROPS[index].name, "textDirection") {
+            entries[index] = crate::registry::Entry::read(CELL_PROPS[index]);
+        } else if !same_name(CELL_PROPS[index].name, "colspan")
             && !same_name(CELL_PROPS[index].name, "rowspan")
         {
-            if same_name(CELL_PROPS[index].name, "textDirection") {
-                entries[index] = crate::registry::Entry::read(CELL_PROPS[index]);
-                index += 1;
-                continue;
-            }
             entries[index].access = crate::registry::Access::Set(ShapeSetter::Drawing);
             entries[index].constraint = drawing_constraint(CELL_PROPS[index].name);
         }

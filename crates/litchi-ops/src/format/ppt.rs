@@ -113,6 +113,16 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
     GapSpec {
         subject: Subject::OperationWire {
             verb: "set",
+            element: "paragraph",
+            context: "shared-text-ruler",
+        },
+        code: Code::UnsupportedCapability,
+        follow_up: "Set marginLeft and indent on the containing shape to update all paragraphs",
+        reason: "A PPT text ruler stores one margin and first-line position per level. A paragraph cannot change offsets shared with unselected paragraphs. Both the margin and the resulting first-line position must fit nonnegative native coordinates.",
+    },
+    GapSpec {
+        subject: Subject::OperationWire {
+            verb: "set",
             element: "presentation",
             context: "print-options-creation",
         },

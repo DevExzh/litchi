@@ -149,6 +149,12 @@ struct NotesPlan {
 
 #[derive(Debug, Clone)]
 enum Plan {
+    Ruler {
+        target: NativeTarget,
+        paragraph: Option<Position>,
+        margin: Option<i16>,
+        indent: Option<i16>,
+    },
     Preferences(litchi_ppt::slide_order::Preferences),
     Dimensions(litchi_ppt::DocumentDimensions),
     Shape(ShapePlan),
@@ -281,6 +287,8 @@ pub(crate) fn set_with_snapshot_budget<'p, 'v>(
     let mut staged = 0usize;
     for (mask, nodes) in groups {
         let requested = pending.subset(mask);
+        let requested = ruler_plans(&nodes, &requested, &mut plans, &mut staged, limits)?;
+
         let formatting = elements::body_formats(&nodes, &requested, limits)?;
         let ordinary = if let Some((rest, extra)) = formatting {
             staged = staged.saturating_add(
@@ -1023,6 +1031,72 @@ fn append_node<'f>(
     seen.insert(identity);
     nodes.push(node);
     Ok(())
+}
+
+/// Ruler offsets are shared by a paragraph level. Keep the ordinary text
+/// formatting span separate so it can never emit master-only PF masks.
+fn ruler_plans<'a>(
+    nodes: &[Node<'_>],
+    requested: &'a Props<'_>,
+    plans: &mut Vec<Plan>,
+    staged: &mut usize,
+    limits: &SemanticLimits,
+) -> Result<Props<'a>> {
+    let mut other = Props::new();
+    let mut margin = None;
+    let mut indent = None;
+    for (key, value) in requested.iter() {
+        if !key.eq_ignore_ascii_case("marginLeft") && !key.eq_ignore_ascii_case("indent") {
+            other.push(key.reborrow(), value.reborrow());
+            continue;
+        }
+        if nodes.iter().any(|node| {
+            !matches!(
+                node.property_kind(),
+                Kind::Shape | Kind::Placeholder | Kind::Paragraph
+            )
+        }) {
+            return Err(unsupported_target(
+                "a text ruler requires a shape or paragraph",
+            ));
+        }
+        let (_, entry) = super::spec::PARAGRAPH_FORMAT_TABLE.resolve(key.as_str())?;
+        entry.prepare(Operation::Set, value, |(), scalar| {
+            let Some(Scalar::Length(len)) = scalar else {
+                return Err(invalid_geometry("a ruler offset requires a length"));
+            };
+            let n = i16::try_from(master_from_emu(len.emu(), entry.spec.name)?)
+                .map_err(|_| invalid_geometry("ruler offset exceeds signed master units"))?;
+            let slot = if entry.spec.name == "indent" {
+                &mut indent
+            } else {
+                &mut margin
+            };
+            if slot.replace(n).is_some() {
+                return Err(invalid_geometry("duplicate ruler offset"));
+            }
+            Ok(())
+        })?;
+    }
+    if indent.is_some() || margin.is_some() {
+        if other.iter().any(|(k, _)| k.eq_ignore_ascii_case("text")) {
+            return Err(invalid_geometry("set text and ruler offsets separately"));
+        }
+        *staged = staged.saturating_add(nodes.len().saturating_mul(size_of::<Plan>()));
+        bound(LimitKind::StagedBytes, *staged, limits.max_staged_bytes())?;
+        for node in nodes {
+            let target = node
+                .native_shape_target()
+                .ok_or_else(|| unsupported_target("ruler edits need a direct slide shape"))?;
+            plans.push(Plan::Ruler {
+                target,
+                paragraph: node.paragraph_index().map(Position::new),
+                margin,
+                indent,
+            });
+        }
+    }
+    Ok(other)
 }
 
 fn dimension_plan(
@@ -1869,7 +1943,7 @@ fn stage_plans(
                     + usize::from(plan.advance.is_some())
                     + usize::from(plan.visual.is_some())
             },
-            Plan::Notes(_) | Plan::Dimensions(_) | Plan::Preferences(_) => 1,
+            Plan::Notes(_) | Plan::Dimensions(_) | Plan::Preferences(_) | Plan::Ruler { .. } => 1,
         })
         .sum::<usize>()
         .saturating_add(spans.len());
@@ -1953,6 +2027,14 @@ fn stage_plans(
                         .map_err(native_edit_error)?;
                 }
             },
+            Plan::Ruler {
+                target,
+                paragraph,
+                margin,
+                indent,
+            } => edit
+                .set_text_indentation(target, paragraph, margin, indent)
+                .map_err(native_edit_error)?,
             Plan::Preferences(prefs) => edit.set_preferences(prefs).map_err(native_edit_error)?,
             Plan::Dimensions(size) => edit.set_slide_dimensions(size).map_err(native_edit_error)?,
             Plan::Slide(plan) => {

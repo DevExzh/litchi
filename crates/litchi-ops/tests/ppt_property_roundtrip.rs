@@ -769,3 +769,46 @@ fn changing_slide_show_settings_retains_ignored_producer_bits() {
         same(&changed, "/", &[command]);
     }
 }
+
+#[test]
+fn text_ruler_keeps_relative_indent_and_refuses_unselected_paragraphs() {
+    let para = "/slide[1]/shape[3]/paragraph[1]";
+    let changed = set(&open(SHAPES), para, &["marginLeft=18pt", "indent=-6pt"]);
+    for p in [para, RECT] {
+        assert_eq!(props(&changed, p)["marginLeft"], "18pt");
+        assert_eq!(props(&changed, p)["indent"], "-6pt");
+        same(&changed, p, &["indent=-6pt", "marginLeft=18pt"]);
+    }
+    let moved = set(&changed, RECT, &["marginLeft=36pt"]);
+    assert_eq!(props(&moved, para)["indent"], "-6pt");
+    assert_eq!(props(&moved, para)["marginLeft"], "1.27cm");
+    let many = set(&open(SHAPES), RECT, &["text=First\rSecond"]);
+    let original = many.to_bytes().unwrap();
+    let failure = many
+        .set(para, wire_entries(&["marginLeft=24pt"][..]))
+        .unwrap_err();
+    assert_eq!(failure.code(), Code::UnsupportedCapability);
+    assert_eq!(many.to_bytes().unwrap(), original);
+    let both = set(&many, RECT, &["marginLeft=24pt", "indent=3pt"]);
+    assert_eq!(props(&both, para)["indent"], "3pt");
+    assert_eq!(
+        props(&both, "/slide[1]/shape[3]/paragraph[2]")["marginLeft"],
+        "24pt"
+    );
+    assert!(
+        many.set(RECT, wire_entries(&["marginLeft=-1pt"][..]))
+            .is_err()
+    );
+}
+
+#[test]
+fn outline_ruler_is_owned_by_the_shape() {
+    let f = open(BASIC);
+    let path = "/slide[1]/shape[1]";
+    let values = ["indent=6pt", "marginLeft=12pt"];
+    let changed = set(&f, path, &values);
+    assert_eq!(props(&changed, path)["marginLeft"], "12pt");
+    assert_eq!(props(&changed, path)["indent"], "6pt");
+    assert_eq!(f.text().unwrap(), changed.text().unwrap());
+    same(&changed, path, &values);
+}
