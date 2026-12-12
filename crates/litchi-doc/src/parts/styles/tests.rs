@@ -1287,3 +1287,60 @@ fn foreign_sprms_in_a_character_set_are_dropped_and_recorded() {
     let sheet = parse(&normal_and_font(slots)).unwrap();
     assert!(sheet.resolve_character_style_sprms(15).is_err());
 }
+
+#[test]
+fn style_toggles_follow_ancestors_before_direct_run_modifiers() {
+    use crate::parts::chp::CharacterProperties;
+    use crate::parts::paragraph_extractor::cascade_character_properties;
+
+    let mut slots = vec![None; 19];
+    slots[0] = Some(std_record(0, 1, NIL_STYLE, 0, "Normal", &[&[], &[]]));
+    slots[10] = Some(std_record(65, 2, NIL_STYLE, 10, "Font", &[&[]]));
+    slots[15] = Some(std_record(0x0ffe, 1, 0, 0, "Base", &[&[], &[0x35, 8, 1]]));
+    slots[16] = Some(std_record(
+        0x0ffe,
+        1,
+        15,
+        0,
+        "Child",
+        &[&[], &[0x35, 8, 0x81]],
+    ));
+    slots[17] = Some(std_record(0x0ffe, 2, 10, 17, "Emphasis", &[&[0x36, 8, 1]]));
+    slots[18] = Some(std_record(
+        0x0ffe,
+        2,
+        17,
+        18,
+        "Upright",
+        &[&[0x36, 8, 0x81]],
+    ));
+    let styles = parse(&stylesheet(slots)).unwrap();
+    let (_, _, paragraph) = styles.resolve_paragraph_style_sprms(16).unwrap();
+    let (_, character) = styles.resolve_character_style_sprms(18).unwrap();
+    assert_eq!(
+        CharacterProperties::from_sprm(&paragraph).unwrap().is_bold,
+        Some(false)
+    );
+    assert_eq!(
+        CharacterProperties::from_sprm(&character)
+            .unwrap()
+            .is_italic,
+        Some(false)
+    );
+
+    let resolve = |direct: &[u8]| {
+        cascade_character_properties(
+            Some(&styles),
+            &paragraph,
+            &CharacterProperties::default(),
+            direct,
+        )
+        .unwrap()
+    };
+    let inherited = resolve(&[0x30, 0x4a, 18, 0]);
+    assert_eq!(inherited.is_bold, Some(false));
+    assert_eq!(inherited.is_italic, Some(false));
+    // A direct literal between the style and toggle is not a new style.
+    let toggled = resolve(&[0x30, 0x4a, 18, 0, 0x36, 8, 1, 0x36, 8, 0x81]);
+    assert_eq!(toggled.is_italic, Some(true));
+}

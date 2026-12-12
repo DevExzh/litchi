@@ -61,7 +61,9 @@ pub(crate) struct CharacterSource {
 #[derive(Default)]
 pub(crate) struct CharacterLayer<'a> {
     pub(crate) paragraph: Option<(&'a CharacterProperties, CharacterSource)>,
-    pub(crate) toggles: FormatChecks,
+    /// Flattened parent-first style lists use the preceding inherited
+    /// value. Direct run lists instead have a fixed style baseline.
+    pub(crate) toggles: Option<FormatChecks>,
     pub(crate) direct: FormatChecks,
 }
 

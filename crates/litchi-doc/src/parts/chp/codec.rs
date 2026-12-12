@@ -13,7 +13,7 @@ use crate::sprm_operations::{SPRM_C_CNF, get_sprm_operation, get_sprm_type};
 impl CharacterLayer<'_> {
     pub(crate) fn select_style(&mut self, style: &CharacterProperties) {
         self.direct = FormatChecks::empty();
-        self.toggles = Self::toggle_values(style);
+        self.toggles = Some(Self::toggle_values(style));
     }
 
     fn toggle_values(style: &CharacterProperties) -> FormatChecks {
@@ -90,14 +90,21 @@ impl CharacterLayer<'_> {
         &mut self,
         source: &mut CharacterSource,
         property: FormatChecks,
+        inherited: Option<bool>,
         operand: u8,
     ) -> bool {
         self.assign(source, property);
-        source.relative.set(property, operand > 1);
+        source
+            .relative
+            .set(property, self.toggles.is_some() && operand > 1);
         if !matches!(operand, 0 | 1 | 0x80 | 0x81) {
             source.ordered.insert(property);
         }
-        CharacterProperties::get_toggle_value(operand, Some(self.toggles.contains(property)))
+        let baseline = self
+            .toggles
+            .map(|style| style.contains(property))
+            .or(inherited);
+        CharacterProperties::get_toggle_value(operand, baseline)
     }
 }
 
@@ -209,7 +216,8 @@ impl CharacterProperties {
         grpprl: &[u8],
         tolerance: &mut ToleranceReport,
     ) -> Result<Self> {
-        Self::decode_chpx(grpprl, tolerance).map(|(properties, _, _)| properties)
+        Self::decode_layer(grpprl, tolerance, CharacterLayer::default())
+            .map(|(properties, _, _)| properties)
     }
 
     /// Decode the run and retain its source details and any style selection.
@@ -217,8 +225,19 @@ impl CharacterProperties {
         grpprl: &[u8],
         tolerance: &mut ToleranceReport,
     ) -> Result<(Self, CharacterSource, bool)> {
+        let layer = CharacterLayer {
+            toggles: Some(FormatChecks::empty()),
+            ..Default::default()
+        };
+        Self::decode_layer(grpprl, tolerance, layer)
+    }
+
+    pub(crate) fn decode_layer(
+        grpprl: &[u8],
+        tolerance: &mut ToleranceReport,
+        mut layer: CharacterLayer<'_>,
+    ) -> Result<(Self, CharacterSource, bool)> {
         let mut source = CharacterSource::default();
-        let mut layer = CharacterLayer::default();
         let mut selects_style = false;
         let mut chp = Self::default();
         let sprms = Grpprl::parse(grpprl)?;
@@ -236,7 +255,6 @@ impl CharacterProperties {
     // Both a character style switch and sprmCPlain leave revision, field
     // and object information intact (MS-DOC 2.6.1).
     pub(crate) fn preserve_style_state(&mut self, previous: &Self) {
-        self.symbol = previous.symbol;
         self.properties_preserved_for_revision = previous.properties_preserved_for_revision;
         self.preserved_properties_for_revision
             .clone_from(&previous.preserved_properties_for_revision);
@@ -300,6 +318,7 @@ impl CharacterProperties {
             .map(|(p, s)| (p.clone(), s))
             .unwrap_or_default();
         reset.preserve_style_state(self);
+        reset.symbol = self.symbol;
         // Retain checks only for earlier direct assignments that the reset
         // hides. A later assignment can discharge its own check.
         inherited.ordered |= layer.reset_checks(self, *source) | source.ordered;
@@ -482,13 +501,14 @@ impl CharacterProperties {
             // Operation 0x35: sprmCFBold - Bold
             0x35 => {
                 if let Some(val) = sprm.operand_byte() {
-                    chp.is_bold = Some(layer.toggle(source, FormatChecks::BOLD, val));
+                    chp.is_bold = Some(layer.toggle(source, FormatChecks::BOLD, chp.is_bold, val));
                 }
             },
             // Operation 0x36: sprmCFItalic - Italic
             0x36 => {
                 if let Some(val) = sprm.operand_byte() {
-                    chp.is_italic = Some(layer.toggle(source, FormatChecks::ITALIC, val));
+                    chp.is_italic =
+                        Some(layer.toggle(source, FormatChecks::ITALIC, chp.is_italic, val));
                 }
             },
             // Operation 0x37: sprmCFStrike - Strikethrough
@@ -524,7 +544,8 @@ impl CharacterProperties {
             // Operation 0x3C: sprmCFVanish - Hidden
             0x3C => {
                 if let Some(val) = sprm.operand_byte() {
-                    chp.is_vanish = Some(layer.toggle(source, FormatChecks::HIDDEN, val));
+                    chp.is_vanish =
+                        Some(layer.toggle(source, FormatChecks::HIDDEN, chp.is_vanish, val));
                 }
             },
             // Operation 0x3D: sprmCFtcDefault - Default font
@@ -731,8 +752,12 @@ impl CharacterProperties {
             // Operation 0x53: sprmCFDStrike - Double strikethrough
             0x53 => {
                 if let Some(val) = sprm.operand_byte() {
-                    chp.is_double_strikethrough =
-                        Some(layer.toggle(source, FormatChecks::DOUBLE_STRIKE, val));
+                    chp.is_double_strikethrough = Some(layer.toggle(
+                        source,
+                        FormatChecks::DOUBLE_STRIKE,
+                        chp.is_double_strikethrough,
+                        val,
+                    ));
                 }
             },
             // Operation 0x54: sprmCFImprint - Imprint

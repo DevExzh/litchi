@@ -1034,10 +1034,12 @@ pub(crate) fn cascade_character_properties_with_table(
     // repair in the document report; this lazy cascade applies the same
     // repairs without recording them a second time.
     let mut repairs = crate::leniency::ToleranceReport::default();
-    let (mut paragraph_baseline, mut baseline_source, _) =
-        CharacterProperties::decode_chpx(table_style_chpx, &mut repairs)?;
+    let (mut paragraph_baseline, mut baseline_source, _) = CharacterProperties::decode_layer(
+        table_style_chpx,
+        &mut repairs,
+        CharacterLayer::default(),
+    )?;
     let mut inherited = CharacterLayer::default();
-    inherited.select_style(&paragraph_baseline);
     for sprm in Grpprl::parse(paragraph_style_chpx)?.iter() {
         CharacterProperties::apply_sprm(
             &mut paragraph_baseline,
@@ -1047,7 +1049,6 @@ pub(crate) fn cascade_character_properties_with_table(
             &mut repairs,
         )?;
     }
-    baseline_source.relative = FormatChecks::empty();
     let mut layer = CharacterLayer {
         paragraph: Some((&paragraph_baseline, baseline_source)),
         ..Default::default()
@@ -1074,7 +1075,6 @@ pub(crate) fn cascade_character_properties_with_table(
             let mut styled = paragraph_baseline.clone();
             *source = baseline_source;
             let mut character_style = CharacterLayer::default();
-            character_style.select_style(&paragraph_baseline);
             for style_sprm in Grpprl::parse(&style_chpx)?.iter() {
                 CharacterProperties::apply_sprm(
                     &mut styled,
@@ -1087,7 +1087,6 @@ pub(crate) fn cascade_character_properties_with_table(
             styled.style_index = Some(requested);
             styled.preserve_style_state(&current);
             layer.select_style(&styled);
-            source.relative = FormatChecks::empty();
             layer.direct.insert(FormatChecks::STYLE);
             current = styled;
         } else {
