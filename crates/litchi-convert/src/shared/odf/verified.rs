@@ -18,7 +18,8 @@ pub(crate) struct Rendering {
     pages: usize,
     layouts: usize,
     masters: usize,
-    background: Option<String>,
+    backgrounds: BTreeSet<String>,
+    names: BTreeSet<String>,
     master: Option<String>,
     layout: Option<String>,
     columns: u32,
@@ -35,7 +36,8 @@ impl Rendering {
             pages: 0,
             layouts: 0,
             masters: 0,
-            background: None,
+            backgrounds: BTreeSet::new(),
+            names: BTreeSet::new(),
             master: None,
             layout: None,
             columns: 0,
@@ -134,8 +136,13 @@ impl Rendering {
             // Empty, hidden grid bands. A visible column would expose the
             // differing default widths and font metrics of the Excel readers.
             (Some(TABLENS), "table") if calc && parent(OFFICENS, "spreadsheet") => {
+                if self.pages > 0 && self.rows == 0 {
+                    self.uncertain.insert(Category::Dimensions);
+                }
+                self.rows = 0;
+                self.columns = 0;
                 self.pages += 1;
-                if !n.attribute((TABLENS, "name")).is_some_and(simple_name) {
+                if !unique(&mut self.names, n.attribute((TABLENS, "name"))) {
                     return Err(Category::SheetViews);
                 }
                 if !n
@@ -216,8 +223,7 @@ impl Rendering {
                 if impress && content && parent(OFFICENS, "automatic-styles") =>
             {
                 if n.attribute((STYLENS, "family")) != Some("drawing-page")
-                    || self.background.is_some()
-                    || !bind(&mut self.background, n.attribute((STYLENS, "name")))
+                    || !unique(&mut self.backgrounds, n.attribute((STYLENS, "name")))
                     || !one_child(n, STYLENS, "drawing-page-properties")
                 {
                     return Err(Category::Styles);
@@ -236,7 +242,7 @@ impl Rendering {
             },
             (Some(DRAWNS), "page") if impress && parent(OFFICENS, "presentation") => {
                 self.pages += 1;
-                if !n.attribute((DRAWNS, "name")).is_some_and(simple_name) {
+                if !unique(&mut self.names, n.attribute((DRAWNS, "name"))) {
                     self.uncertain.insert(Category::SlideShows);
                 }
                 if !bind(&mut self.master, n.attribute((DRAWNS, "master-page-name"))) {
@@ -244,8 +250,9 @@ impl Rendering {
                 }
                 // An implicit canvas can acquire a solid white master fill
                 // even when an empty page happens to print identically.
-                if self.background.is_none()
-                    || self.background.as_deref() != n.attribute((DRAWNS, "style-name"))
+                if !n
+                    .attribute((DRAWNS, "style-name"))
+                    .is_some_and(|name| self.backgrounds.contains(name))
                 {
                     self.uncertain.insert(Category::Backgrounds);
                 }
@@ -308,10 +315,10 @@ impl Rendering {
             return Ok(());
         }
         if self.source == FileFormat::Odp
-            && (self.masters != 1 || self.layouts != 1 || self.pages != 1)
+            && (self.masters != 1 || self.layouts != 1 || self.pages == 0)
         {
             self.uncertain.insert(Category::MastersLayouts);
-        } else if self.source == FileFormat::Ods && (self.pages != 1 || self.rows == 0) {
+        } else if self.source == FileFormat::Ods && (self.pages == 0 || self.rows == 0) {
             self.uncertain.insert(Category::SheetViews);
         }
         for feature in self.uncertain {
@@ -340,4 +347,10 @@ fn bind(slot: &mut Option<String>, name: Option<&str>) -> bool {
         return false;
     };
     slot.get_or_insert_with(|| name.to_owned()) == name
+}
+
+/// Bound the number of visible tabs or pages independently of source repeats.
+/// Reusing a label can cause a target reader to generate a different name.
+fn unique(names: &mut BTreeSet<String>, name: Option<&str>) -> bool {
+    names.len() < 32 && name.is_some_and(|s| simple_name(s) && names.insert(s.to_owned()))
 }

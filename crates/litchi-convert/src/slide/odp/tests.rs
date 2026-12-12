@@ -1129,3 +1129,25 @@ fn mapped_text_frames_still_require_a_verified_rendering() {
             .is_some()
     );
 }
+
+#[test]
+fn strict_pages_bind_each_background_and_master_independently() {
+    use crate::shared::odf::package::{Kind, StylesXml, sample_with_styles};
+    let styles = StylesXml {
+        automatic_styles:r#"<style:page-layout style:name="L"><style:page-layout-properties fo:page-width="25cm" fo:page-height="18cm"/></style:page-layout>"#.into(),
+        master_styles:r#"<style:master-page style:name="M" style:page-layout-name="L"/>"#.into(),
+        ..Default::default()
+    };
+    let auto = r##"<style:style style:name="Blue" style:family="drawing-page"><style:drawing-page-properties draw:fill="solid" draw:fill-color="#1455aa"/></style:style>"##;
+    let pages = r#"<draw:page draw:name="First" draw:master-page-name="M" draw:style-name="Blue"/><draw:page draw:name="Last" draw:master-page-name="M" draw:style-name="Blue"/>"#;
+    let options = Options::new().on_loss(crate::OnLoss::Fail);
+    for (from, to, success) in [
+        ("Last", "Last", true),
+        ("Last", "First", false),
+        ("Blue", "Other", false),
+    ] {
+        let bytes = sample_with_styles(Kind::Presentation, auto, &pages.replace(from, to), &styles);
+        let result = convert(&bytes, FileFormat::Pptx, &options);
+        assert_eq!(result.is_ok(), success, "{:?}", result.err());
+    }
+}

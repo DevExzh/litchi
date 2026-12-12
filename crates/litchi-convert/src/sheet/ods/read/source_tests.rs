@@ -2045,3 +2045,18 @@ fn repeated_explicit_blank_formats_use_the_expansion_budget() {
         read_for_target(&input, FileFormat::Xlsb, None, &mut Recorder::new(&options)).unwrap_err();
     assert!(format!("{err:?}").contains("ContentBytes"));
 }
+
+#[test]
+fn strict_hidden_grids_reset_declared_bands_between_sheets() {
+    let grid = r#"<table:table table:name="One"><table:table-column table:visibility="collapse"/><table:table-row table:visibility="collapse"><table:table-cell/></table:table-row></table:table>"#;
+    let strict = Options::new().on_loss(crate::OnLoss::Fail);
+    for target in [FileFormat::Xls, FileFormat::Xlsx, FileFormat::Xlsb] {
+        let second = grid.replace("One", "Two");
+        convert(&ods(&format!("{grid}{second}")), target, &strict).unwrap();
+        let visible = second.replacen("collapse", "visible", 1);
+        assert!(matches!(
+            convert(&ods(&format!("{grid}{visible}")), target, &strict),
+            Err(Error::LossRefused { .. })
+        ));
+    }
+}

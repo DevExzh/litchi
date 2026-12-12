@@ -294,6 +294,16 @@ pub(crate) fn write_empty(
 /// hostile nesting some tests need.
 #[cfg(test)]
 pub(crate) fn sample(kind: Kind, automatic_styles: &str, body: &str) -> Vec<u8> {
+    sample_with_styles(kind, automatic_styles, body, &StylesXml::default())
+}
+
+#[cfg(test)]
+pub(crate) fn sample_with_styles(
+    kind: Kind,
+    automatic_styles: &str,
+    body: &str,
+    styles: &StylesXml,
+) -> Vec<u8> {
     fn crc32(bytes: &[u8]) -> u32 {
         !bytes.iter().fold(!0u32, |crc, &b| {
             (0..8).fold(crc ^ u32::from(b), |c, _| {
@@ -311,7 +321,7 @@ pub(crate) fn sample(kind: Kind, automatic_styles: &str, body: &str) -> Vec<u8> 
             "content.xml",
             content_xml(kind, "", automatic_styles, body).into_bytes(),
         ),
-        ("styles.xml", StylesXml::default().to_xml().into_bytes()),
+        ("styles.xml", styles.to_xml().into_bytes()),
         ("META-INF/manifest.xml", manifest.into_bytes()),
     ];
     let mut out = Vec::new();

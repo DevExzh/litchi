@@ -134,12 +134,20 @@ def accepted(folder):
     for count in [1, 3]:
         grid = sheet(row(EMPTY, repeat=count, hidden=True), columns=cols(count, hidden=True))
         yield package(folder / f"hidden-{count}.ods", grid), ("xls", "xlsx", "xlsb")
+    pair = "".join(sheet(row(EMPTY, hidden=True), key, cols(2, hidden=True))
+                   for key in ("East", "West"))
+    yield package(folder / "two-sheets.ods", pair), ("xls", "xlsx", "xlsb")
     for color in ["2255aa", "ce6718", "ffffff"]:
         styles = ('<style:style style:name="PageColor" style:family="drawing-page">'
                   '<style:drawing-page-properties draw:fill="solid" '
                   f'draw:fill-color="#{color}"/></style:style>')
         yield package(folder / f"solid-{color}.odp", page("", attrs=' draw:style-name="PageColor"'),
                       styles), ("pptx",)
+
+
+    pages = "".join(page("", name, ' draw:style-name="PageColor"')
+                    for name in ("Intro", "Summary"))
+    yield package(folder / "two-slides.odp", pages, styles), ("pptx",)
 
 
 def controls(folder):
