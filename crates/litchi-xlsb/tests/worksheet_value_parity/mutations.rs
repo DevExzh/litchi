@@ -255,3 +255,258 @@ fn insert_duplicate_truncate_extend_and_reorder_every_worksheet_kind() {
         "missing worksheet mutations for {pending:?}"
     );
 }
+
+#[test]
+fn table_formulas_in_conditional_formatting_and_validation() {
+    // PtgList on the fourth column of table 1, followed by a one-argument SUM.
+    let column = [0x18, 0x19, 0, 0, 1, 0, 1, 0, 0, 0, 3, 0, 0, 0];
+    let sum = [&column[..], &[0x42, 1, 4, 0]].concat();
+    let all = [0x18, 0x19, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0];
+    for tokens in [&column[..], &sum, &all] {
+        let mut entries = native(TABLE);
+        let at = index(&entries, kind::BEGIN_CF_RULE);
+        let field = &mut entries[at].1;
+        field[30..34].copy_from_slice(&u32::try_from(tokens.len()).unwrap().to_le_bytes());
+        field.truncate(46);
+        field.extend_from_slice(&formula(tokens, &[])[2..]);
+        check_entries(TABLE, &entries).unwrap();
+    }
+    for tokens in [[&sum[..], &[0x1e, 0, 0, 0x0d]].concat(), vec![0x1e, 1, 0]] {
+        let mut entries = native(TABLE);
+        let at = index(&entries, kind::BEGIN_COND_FORMATTING);
+        let mut rule = [7u32, 1, 1, 4, 8, 8]
+            .into_iter()
+            .flat_map(u32::to_le_bytes)
+            .collect::<Vec<_>>();
+        rule.extend([255; 16]);
+        rule.extend_from_slice(&formula(&tokens, &[])[2..]);
+        rule.extend([0; 8]);
+        entries.splice(
+            at..at,
+            [
+                (
+                    kind::BEGIN_D_VALS,
+                    [vec![0; 14], 1u32.to_le_bytes().to_vec()].concat(),
+                ),
+                (kind::D_VAL, rule),
+                (kind::END_D_VALS, vec![]),
+            ],
+        );
+        check_entries(TABLE, &entries).unwrap();
+    }
+}
+
+#[test]
+fn scenario_collections_anywhere_in_the_worksheet() {
+    let good = scenario(0);
+    let start = good[0].clone();
+    let end = good[4].clone();
+    let empty = vec![start.clone(), end.clone()];
+    let mut missing_cell = good.clone();
+    missing_cell.remove(2);
+    let mut missing_child_end = good.clone();
+    missing_child_end.remove(3);
+    for block in [&good, &empty] {
+        check_entries(SAMPLE, &after(&encoded(block))).unwrap();
+    }
+    for block in [
+        scenario(1),
+        missing_cell,
+        missing_child_end,
+        vec![start.clone(), (kind::END_SCEN_MAN, vec![1])],
+        vec![(kind::BEGIN_SCEN_MAN, vec![]), end.clone()],
+        vec![start.clone()],
+        vec![end.clone()],
+        [empty.clone(), empty].concat(),
+        vec![start.clone(), start.clone(), end.clone(), end.clone()],
+    ] {
+        assert!(check_entries(SAMPLE, &after(&encoded(&block))).is_err());
+    }
+    for (pos, entry) in [(11, end.clone()), (native(SAMPLE).len(), end), (8, start)] {
+        let mut entries = native(SAMPLE);
+        entries.insert(pos, entry);
+        assert!(check_entries(SAMPLE, &entries).is_err());
+    }
+    // Retain a scenario across several input windows and hit the same
+    // reserved-bit check even when the malformed cell follows a long record.
+    for flags in [0, 1] {
+        let mut block = scenario(flags);
+        block.insert(2, (kind::CELL_META, vec![0; 70_000]));
+        let data = encoded(&after(&encoded(&block)));
+        for deflate in [false, true] {
+            let result = compare(&package(&data, deflate, false));
+            assert_eq!(result.is_ok(), flags == 0);
+        }
+    }
+}
+
+#[test]
+fn duplicate_sheet_markers_and_nested_ends_follow_the_enclosing_collection() {
+    let entries = native(SAMPLE);
+    for pos in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 22, 40, 41, 45] {
+        let mut changed = entries.clone();
+        changed.insert(pos, (kind::BEGIN_SHEET_DATA, vec![]));
+        check_entries(SAMPLE, &changed).unwrap();
+    }
+    let start = index(&entries, kind::BEGIN_SHEET_DATA);
+    let mut changed = entries;
+    changed[start].1.push(1);
+    check_entries(SAMPLE, &changed).unwrap();
+    changed.remove(start);
+    assert!(check_entries(SAMPLE, &changed).is_err());
+    for (begin, payload, end) in [
+        (kind::BEGIN_A_FILTER, vec![0; 16], kind::END_A_FILTER),
+        (
+            kind::BEGIN_MERGE_CELLS,
+            1u32.to_le_bytes().to_vec(),
+            kind::END_MERGE_CELLS,
+        ),
+    ] {
+        let extra = encoded(&[(begin, payload), (kind::END_SHEET, vec![]), (end, vec![])]);
+        check_entries(SAMPLE, &after(&extra)).unwrap();
+    }
+    for invalid in [
+        vec![
+            (kind::BEGIN_A_FILTER, vec![0; 16]),
+            (kind::BEGIN_A_FILTER, vec![0; 16]),
+            (kind::END_A_FILTER, vec![]),
+        ],
+        vec![
+            (kind::BEGIN_A_FILTER, vec![0; 16]),
+            (kind::END_A_FILTER, vec![1]),
+        ],
+        vec![
+            (kind::BEGIN_SPARKLINE_GROUPS, vec![]),
+            (kind::END_SPARKLINE_GROUPS, vec![]),
+        ],
+    ] {
+        assert!(check_entries(SAMPLE, &after(&encoded(&invalid))).is_err());
+    }
+}
+
+#[test]
+fn malformed_formula_tokens_and_ancillary_bytes() {
+    for (tokens, extra) in [
+        (&[0x1e, 1, 0][..], &[0x99][..]),
+        (&[0x1e, 1], &[]),
+        (&[0x1e, 1, 0, 0x1e, 1, 0], &[]),
+        (&[], b"abc"),
+    ] {
+        let value = cell(
+            kind::FMLA_STRING,
+            2,
+            &[wide("cached"), formula(tokens, extra)].concat(),
+        );
+        assert!(matches!(
+            check(&with_body(&[row(2), rk(1, 23), value].concat())),
+            Err(PackageError::InvalidFormula(_))
+        ));
+    }
+}
+
+#[test]
+fn related_comments_and_inline_records() {
+    let name = "xl/comments1.bin";
+    let comments = part(DV, name);
+    let entries = split(&comments);
+    let mut failures = 0;
+    for at in 0..entries.len() {
+        let mut changed = entries.clone();
+        let data = &mut changed[at].1;
+        if data.is_empty() {
+            data.push(0x58);
+        } else {
+            data.pop();
+        }
+        let bytes = replace_part(DV, name, &encoded(&changed), false, false);
+        if compare(&bytes).is_err() {
+            failures += 1;
+        }
+    }
+    assert!(failures > 0);
+    let native_sheet = native(DV);
+    let link = record(
+        kind::H_LINK,
+        &native_sheet[index(&native_sheet, kind::H_LINK)].1,
+    );
+    for extra in [
+        comments.clone(),
+        [
+            record(kind::BEGIN_COMMENT, &[1]),
+            record(kind::COMMENT_TEXT, &[1]),
+            record(kind::END_COMMENT, &[]),
+        ]
+        .concat(),
+        [link.clone(), comments, link].concat(),
+        record(
+            kind::H_LINK,
+            &[
+                vec![0; 16],
+                wide(""),
+                wide(&"A".repeat(32765)),
+                wide(""),
+                wide(""),
+            ]
+            .concat(),
+        ),
+    ] {
+        check_entries(SAMPLE, &after(&extra)).unwrap();
+    }
+}
+
+#[test]
+fn validation_lists_and_conditional_extensions() {
+    let entries = native(DV);
+    let at = index(&entries, kind::D_VAL);
+    let ac = entries[index(&entries, kind::AC_BEGIN)].clone();
+    let list = (kind::D_VAL_LIST, wide("a,b"));
+    for block in [
+        vec![(kind::D_VAL_LIST, vec![1])],
+        vec![list.clone()],
+        vec![ac, list.clone(), (kind::AC_END, vec![])],
+        vec![list.clone(), list],
+    ] {
+        let mut changed = entries.clone();
+        changed.splice(at..at, block);
+        let _ = check_entries(DV, &changed);
+    }
+    let cf = native(CF);
+    let start = index(&cf, kind::BEGIN_DATABAR14) + 1;
+    let end = index(&cf, kind::END_DATABAR14);
+    for typ in [kind::BEGIN_COLOR_SCALE14, kind::BEGIN_ICON_SET14] {
+        for inner in [
+            vec![],
+            cf[start..end].to_vec(),
+            vec![(kind::COLOR14, vec![1])],
+            vec![(kind::CF_ICON, vec![1])],
+        ] {
+            let _ = check_entries(CF, &extension_rules(typ, inner));
+        }
+    }
+    let mut alternate = cf;
+    let at = index(&alternate, kind::CF_RULE_EXT);
+    alternate.splice(at..at, [(kind::AC_BEGIN, vec![]), (kind::AC_END, vec![])]);
+    let _ = check_entries(CF, &alternate);
+}
+
+#[test]
+fn truncate_each_native_view_and_feature_layout() {
+    let known = recognized();
+    for input in [DV, CF, TABLE] {
+        let entries = native(input);
+        let mut seen = BTreeSet::new();
+        for (pos, (typ, _)) in entries.iter().enumerate() {
+            if !known.contains(typ) || !seen.insert(*typ) {
+                continue;
+            }
+            let mut changed = entries.clone();
+            let bytes = &mut changed[pos].1;
+            if bytes.is_empty() {
+                bytes.push(0x58);
+            } else {
+                bytes.pop();
+            }
+            let _ = check_entries(input, &changed);
+        }
+    }
+}
