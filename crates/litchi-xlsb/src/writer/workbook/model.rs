@@ -70,15 +70,24 @@ pub struct Builder {
 pub(super) struct WriterName {
     pub(super) definition: Definition,
     pub(super) built_in: bool,
+    pub(super) comment: Option<String>,
 }
 
 impl WriterName {
-    pub(super) fn formula_name(&self) -> std::borrow::Cow<'_, str> {
-        if self.built_in {
-            format!("_xlnm.{}", self.definition.name).into()
-        } else {
-            self.definition.name.as_str().into()
-        }
+    pub(super) fn binding(&self, ordinal: usize) -> litchi_sheet::names::NameBinding {
+        use litchi_sheet::names::{BuiltinName, NameBinding, NameScope};
+        let name = &self.definition;
+        let mut binding = NameBinding::new(
+            ordinal,
+            NameScope::from_sheet(name.sheet_id.map(|s| s as usize)),
+            self.built_in
+                .then(|| BuiltinName::from_name(&name.name))
+                .flatten(),
+            name.name.clone(),
+        );
+        binding.hidden = name.hidden;
+        binding.kind.function = name.function;
+        binding
     }
 }
 
@@ -241,18 +250,28 @@ impl Builder {
 
     /// Add a named range (defined name) to the workbook.
     pub fn add_named_range(&mut self, named_range: Definition) {
-        self.named_ranges.push(WriterName {
-            definition: named_range,
-            built_in: false,
-        });
+        self.add_name_with_comment(named_range, false, None);
     }
 
     /// Adds a built-in BrtName, such as a sheet's print area. Supply its bare
     /// BIFF name (e.g. `Print_Area`); formulas use the `_xlnm.` spelling.
     pub fn add_builtin_named_range(&mut self, named_range: Definition) {
+        self.add_name_with_comment(named_range, true, None);
+    }
+
+    /// Add a user or built-in name with its optional BrtName comment.
+    /// Built-ins use their bare BIFF spelling. Comments are limited to
+    /// 255 UTF-16 code units.
+    pub fn add_name_with_comment(
+        &mut self,
+        definition: Definition,
+        built_in: bool,
+        comment: Option<String>,
+    ) {
         self.named_ranges.push(WriterName {
-            definition: named_range,
-            built_in: true,
+            definition,
+            built_in,
+            comment,
         });
     }
 
@@ -456,6 +475,7 @@ impl Builder {
         for chart_sheet in &self.chart_sheets {
             chart_sheet.validate()?;
         }
+        let mut bindings = litchi_sheet::names::NameTable::default();
         for (index, entry) in self.named_ranges.iter().enumerate() {
             let named_range = &entry.definition;
             if named_range.function {
@@ -478,10 +498,18 @@ impl Builder {
                     "defined name has invalid sheet scope",
                 ));
             }
-            if self.named_ranges[..index].iter().any(|existing| {
-                existing.definition.sheet_id == named_range.sheet_id
-                    && excel_name_eq(&existing.formula_name(), &entry.formula_name())
-            }) {
+            if entry
+                .comment
+                .as_deref()
+                .is_some_and(|c| c.encode_utf16().count() > 255)
+            {
+                return Err(Error::InvalidFormula(
+                    "BrtName comment exceeds 255 UTF-16 units",
+                ));
+            }
+            let binding = entry.binding(index);
+            bindings.push_binding(binding);
+            if !bindings.unique(index) {
                 return Err(Error::InvalidFormula("duplicate defined name in scope"));
             }
         }

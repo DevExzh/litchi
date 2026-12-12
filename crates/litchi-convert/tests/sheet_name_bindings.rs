@@ -1128,3 +1128,25 @@ fn rule_priorities_override_xml_order_across_groups() {
     );
     assert!(rules.iter().all(|r| r.stop_if_true));
 }
+
+#[test]
+fn binary_defined_name_comments_roundtrip_with_scope_and_builtin_identity() {
+    let mut book = alias_book("37");
+    let comment = "Tax factor €";
+    book.names[0].comment = Some(comment.into());
+    let mut builtin = declaration("Print_Titles", xml::NameScope::Sheet(0), "East!$1:$2");
+    builtin.builtin = Some(xml::BuiltinName::PrintTitles);
+    builtin.comment = Some("Header rows".into());
+    book.names.push(builtin);
+    let binary = strict_export(&xlsx_bytes(&book), FileFormat::Xlsb);
+    let pkg = litchi_xlsb::Package::from_bytes(&binary).unwrap();
+    let defs = pkg.workbook().unwrap().defined_name_entries().unwrap();
+    assert_eq!(defs[0].comment.as_deref(), Some(comment));
+    assert_eq!(defs[2].comment.as_deref(), Some("Header rows"));
+    assert!(defs[2].built_in);
+    let back = strict_export(&binary, FileFormat::Xlsx);
+    let pkg = litchi_xlsx::Package::from_bytes(&back).unwrap();
+    let defs = pkg.workbook_ref().defined_names();
+    assert_eq!(defs[0].comment.as_deref(), Some(comment));
+    assert_eq!(defs[2].comment.as_deref(), Some("Header rows"));
+}

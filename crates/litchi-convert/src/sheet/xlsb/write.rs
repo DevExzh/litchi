@@ -391,11 +391,26 @@ pub(crate) fn write(
             litchi_xlsb::named_ranges::Definition::new(binding.spelling.clone(), scope)
                 .with_formula(tokens)
                 .with_hidden(name.hidden);
-        if binding.builtin.is_some() {
-            builder.add_builtin_named_range(definition);
-        } else {
-            builder.add_named_range(definition);
+        let mut comment = name.comment.as_deref();
+        if let Some(s) = comment
+            && s.encode_utf16().count() > 255
+        {
+            recorder.degraded(
+                Category::DefinedNames,
+                Location::DefinedName { index },
+                Reason::ExceedsTargetLimit {
+                    limit: crate::report::TargetLimit::TextLength,
+                    value: s.encode_utf16().count() as u64,
+                    maximum: 255,
+                },
+            )?;
+            comment = None;
         }
+        builder.add_name_with_comment(
+            definition,
+            binding.builtin.is_some(),
+            comment.map(str::to_owned),
+        );
     }
     let mut styled: Vec<Vec<(u32, u32, u32)>> = Vec::new();
     for (sheet_index, sheet) in workbook.sheets.iter().enumerate() {

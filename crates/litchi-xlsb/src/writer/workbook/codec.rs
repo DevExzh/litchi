@@ -67,7 +67,11 @@ impl Builder {
             for byte in parsed_formula.to_bytes(temp_writer.limits())? {
                 temp_writer.write_u8(byte)?;
             }
-            temp_writer.write_u32(u32::MAX)?; // NULL comment
+            if let Some(comment) = &entry.comment {
+                temp_writer.write_wide_string(comment)?;
+            } else {
+                temp_writer.write_u32(u32::MAX)?;
+            }
 
             writer.write_record(kind::NAME, &data)?;
         }

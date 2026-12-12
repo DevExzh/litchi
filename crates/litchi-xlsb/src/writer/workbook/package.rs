@@ -460,17 +460,8 @@ impl Builder {
             })
             .collect::<std::collections::HashMap<_, _>>();
         let mut defined_names = litchi_sheet::names::NameTable::default();
-        for record in &self.named_ranges {
-            let name = &record.definition;
-            let builtin = record
-                .built_in
-                .then(|| litchi_sheet::names::BuiltinName::from_name(&name.name))
-                .flatten();
-            defined_names.push(
-                litchi_sheet::names::NameScope::from_sheet(name.sheet_id.map(|i| i as usize)),
-                builtin,
-                name.name.clone(),
-            );
+        for (index, record) in self.named_ranges.iter().enumerate() {
+            defined_names.push_binding(record.binding(index));
         }
         let formula_sheet_ranges = std::cell::RefCell::new(Vec::new());
         // Compile every context-dependent formula before serializing any
