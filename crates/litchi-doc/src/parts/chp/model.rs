@@ -115,6 +115,8 @@ pub(crate) struct CharacterLayer<'a> {
     pub(crate) toggles: Option<FormatChecks>,
     pub(crate) direct: FormatChecks,
     pub(crate) office: super::OfficeToggles,
+    /// A reset or repeated toggle can change the inline text projection.
+    pub(crate) project_inline: bool,
 }
 
 /// Character Properties structure.

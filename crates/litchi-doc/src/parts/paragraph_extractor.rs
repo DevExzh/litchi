@@ -79,9 +79,8 @@ pub(crate) struct SharedRun {
     pub(crate) text: String,
     pub(crate) properties: Arc<CharacterProperties>,
     pub(crate) source: RunSources,
-    // The public run address follows the original reset semantics. The
-    // editor still needs the paragraph baseline and revision metadata.
-    boundary: Option<Box<CharacterProperties>>,
+    /// Inline presentation used for both run boundaries and text export.
+    pub(crate) inline: Option<Arc<CharacterProperties>>,
     pub(crate) range: CpRange,
 }
 
@@ -813,7 +812,20 @@ impl<'a> ParagraphExtractor<'a> {
                     &mut runs,
                     SharedRun {
                         text: run_text,
-                        boundary: run.plain_boundary(&format.properties)?,
+                        inline: if run.project_inline {
+                            let projected = resolve_character_group(
+                                self.stylesheet,
+                                table_style_chpx,
+                                &paragraph_style_chpx,
+                                &run.properties,
+                                &run.direct_grpprl,
+                                &mut CharacterSource::default(),
+                                true,
+                            )?;
+                            (projected != *format.properties).then(|| Arc::new(projected))
+                        } else {
+                            None
+                        },
                         properties: format.properties,
                         source: RunSources::One(format.source),
                         range: CpRange {
@@ -844,7 +856,7 @@ impl<'a> ParagraphExtractor<'a> {
                     text: para_text,
                     properties: Arc::new(properties),
                     source: RunSources::One(source),
-                    boundary: None,
+                    inline: None,
                     range,
                 });
             }
@@ -857,8 +869,8 @@ impl<'a> ParagraphExtractor<'a> {
     /// revision and object metadata.
     fn push_run(runs: &mut Vec<SharedRun>, run: SharedRun) {
         if let Some(previous) = runs.last_mut()
-            && previous.boundary.as_deref().unwrap_or(&previous.properties)
-                == run.boundary.as_deref().unwrap_or(&run.properties)
+            && previous.inline.as_ref().unwrap_or(&previous.properties)
+                == run.inline.as_ref().unwrap_or(&run.properties)
         {
             for &span in run.source.spans() {
                 previous.source.append(span);
@@ -872,31 +884,6 @@ impl<'a> ParagraphExtractor<'a> {
 }
 
 impl CharacterFormat {
-    /// A plain reset historically started a fresh CHP for run grouping,
-    /// retaining only the special-character bit. Its resolved paragraph
-    /// defaults and retained revision IDs must not erase an existing address.
-    fn plain_boundary(
-        &self,
-        resolved: &CharacterProperties,
-    ) -> Result<Option<Box<CharacterProperties>>> {
-        use crate::sprm_operations::SPRM_C_PLAIN;
-        if !self.direct_grpprl.contains(&(SPRM_C_PLAIN as u8)) {
-            return Ok(None);
-        }
-        let mut suffix = None;
-        for sprm in Grpprl::parse(&self.direct_grpprl)?.iter() {
-            match sprm.opcode {
-                SPRM_C_PLAIN => suffix = Some(sprm.offset + sprm.size),
-                SPRM_C_ISTD => suffix = None,
-                _ => {},
-            }
-        }
-        let Some(start) = suffix else { return Ok(None) };
-        let mut boundary = CharacterProperties::from_sprm(&self.direct_grpprl[start..])?;
-        boundary.is_spec = resolved.is_spec;
-        Ok(Some(Box::new(boundary)))
-    }
-
     fn cascaded(
         &self,
         stylesheet: Option<&StyleSheet>,
@@ -1061,7 +1048,34 @@ pub(crate) fn cascade_character_properties_with_table(
     direct_grpprl: &[u8],
     source: &mut CharacterSource,
 ) -> Result<CharacterProperties> {
-    if stylesheet.is_none() && table_style_chpx.is_empty() && paragraph_style_chpx.is_empty() {
+    resolve_character_group(
+        stylesheet,
+        table_style_chpx,
+        paragraph_style_chpx,
+        direct_properties,
+        direct_grpprl,
+        source,
+        false,
+    )
+}
+
+// Inline text has always applied toggles in order and started a fresh
+// character record at sprmCPlain. Preserve that projection for addressing
+// and Markdown, separately from the style-relative values used for edits.
+fn resolve_character_group(
+    stylesheet: Option<&StyleSheet>,
+    table_style_chpx: &[u8],
+    paragraph_style_chpx: &[u8],
+    direct_properties: &CharacterProperties,
+    direct_grpprl: &[u8],
+    source: &mut CharacterSource,
+    inline: bool,
+) -> Result<CharacterProperties> {
+    if !inline
+        && stylesheet.is_none()
+        && table_style_chpx.is_empty()
+        && paragraph_style_chpx.is_empty()
+    {
         return Ok(direct_properties.clone());
     }
     // These style and CHPX bytes were already decoded at open by the
@@ -1086,7 +1100,11 @@ pub(crate) fn cascade_character_properties_with_table(
         office: OfficeToggles::run(inherited.office),
         ..Default::default()
     };
-    layer.select_style(&paragraph_baseline);
+    if inline {
+        layer.paragraph = None;
+    } else {
+        layer.select_style(&paragraph_baseline);
+    }
     let mut current = paragraph_baseline.clone();
     *source = baseline_source;
     let sprms = Grpprl::parse(direct_grpprl)?;
@@ -1122,9 +1140,16 @@ pub(crate) fn cascade_character_properties_with_table(
             layer.office.select(character_style.office);
             styled.style_index = Some(requested);
             styled.preserve_style_state(&mut current);
-            layer.select_style(&styled);
+            if !inline {
+                layer.select_style(&styled);
+            }
             layer.direct.insert(FormatChecks::STYLE);
             current = styled;
+        } else if inline && sprm.opcode == crate::sprm_operations::SPRM_C_PLAIN {
+            current = CharacterProperties {
+                is_spec: current.is_spec,
+                ..Default::default()
+            };
         } else {
             CharacterProperties::apply_sprm(&mut current, source, &mut layer, &sprm, &mut repairs)?;
         }
@@ -1179,7 +1204,7 @@ mod tests {
             text: text.to_string(),
             properties: Arc::new(properties.clone()),
             source: RunSources::default(),
-            boundary: None,
+            inline: None,
             range: CpRange::new(start, start + text.len() as u32).unwrap(),
         };
         let consolidate = |source: Vec<SharedRun>| {

@@ -97,6 +97,7 @@ impl CharacterLayer<'_> {
         inherited: Option<bool>,
         operand: u8,
     ) -> bool {
+        self.project_inline |= operand > 1 && self.direct.contains(property);
         self.assign(source, property);
         self.office.apply(property, operand);
         source
@@ -226,7 +227,7 @@ impl CharacterProperties {
     pub(crate) fn decode_chpx(
         grpprl: &[u8],
         tolerance: &mut ToleranceReport,
-    ) -> Result<(Self, CharacterSource, bool)> {
+    ) -> Result<(Self, CharacterSource, bool, bool)> {
         let mut layer = CharacterLayer {
             toggles: Some(FormatChecks::empty()),
             office: super::OfficeToggles::run(Default::default()),
@@ -235,7 +236,7 @@ impl CharacterProperties {
         let (properties, mut source, selects_style) =
             Self::decode_layer(grpprl, tolerance, &mut layer)?;
         layer.finish(&properties, &mut source);
-        Ok((properties, source, selects_style))
+        Ok((properties, source, selects_style, layer.project_inline))
     }
 
     pub(crate) fn decode_layer(
@@ -294,6 +295,7 @@ impl CharacterProperties {
     // off value in the inherited style is not an earlier run assignment.
     #[cold]
     fn reset_to_default(&mut self, source: &mut CharacterSource, layer: &mut CharacterLayer<'_>) {
+        layer.project_inline = true;
         let affected = FormatChecks::BOLD
             | FormatChecks::ITALIC
             | FormatChecks::HIDDEN
@@ -318,6 +320,7 @@ impl CharacterProperties {
 
     #[cold]
     fn reset_to_plain(&mut self, source: &mut CharacterSource, layer: &mut CharacterLayer<'_>) {
+        layer.project_inline = true;
         let (mut reset, mut inherited) = layer
             .paragraph
             .map(|(p, s)| (p.clone(), s))

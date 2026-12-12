@@ -222,6 +222,7 @@ impl Document {
             let mut converted =
                 self.convert_run(run.text, run.properties, run.range.start(), object_name)?;
             converted.source = run.source;
+            converted.inline = run.inline;
             converted.set_cp_range(run.range);
             run_objects.push(converted);
         }

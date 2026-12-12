@@ -42,6 +42,7 @@ pub(crate) struct CharacterFormat {
     pub(crate) source: CharacterSource,
     /// A successfully decoded group without a character-style switch.
     pub(crate) direct_only: bool,
+    pub(crate) project_inline: bool,
     /// One paragraph-style cascade shared by runs with the same direct CHPX.
     pub(crate) styled: OnceLock<(Arc<[u8]>, ResolvedCharacterFormat)>,
     pub(crate) direct_grpprl: Vec<u8>,
@@ -215,11 +216,17 @@ impl ChpBinTable {
         // Use the complete SPRM parser from CharacterProperties
         // This ensures all flags (is_spec, is_obj, is_data, etc.) are set correctly
         let mut run_repairs = ToleranceReport::default();
-        let (properties, source, clean, direct_only) =
+        let (properties, source, clean, direct_only, project_inline) =
             match CharacterProperties::decode_chpx(&direct, &mut run_repairs) {
-                Ok((properties, source, selects_style)) => {
+                Ok((properties, source, selects_style, project_inline)) => {
                     tolerance.append(&run_repairs);
-                    (properties, source, run_repairs.is_clean(), !selects_style)
+                    (
+                        properties,
+                        source,
+                        run_repairs.is_clean(),
+                        !selects_style,
+                        project_inline,
+                    )
                 },
                 Err(_) => {
                     tolerance.record(
@@ -231,6 +238,7 @@ impl ChpBinTable {
                         CharacterSource::default(),
                         false,
                         false,
+                        false,
                     )
                 },
             };
@@ -239,6 +247,7 @@ impl ChpBinTable {
                 properties: Arc::new(properties),
                 source,
                 direct_only,
+                project_inline,
                 styled: OnceLock::new(),
                 direct_grpprl: direct,
             },

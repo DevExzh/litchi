@@ -1,6 +1,7 @@
 //! A compact table of CHPX instructions. Each row supplies paragraph,
 //! parent character style, child character style, direct modifiers, then
-//! expected native and LibreOffice values in bold/italic/hidden/dstrike order.
+//! expected native and LibreOffice values in bold/italic/hidden/dstrike
+//! order and the Markdown emphasis delimiter (a dash means none).
 use super::{CHECKS, CHILD, KEYS, PLAIN, RUN, STYLE, document, toggle, values};
 use litchi_core::Position;
 use litchi_doc::body_text::{CharacterProperty, TextTarget};
@@ -50,7 +51,7 @@ fn flags(s: &str) -> [bool; 4] {
 fn matrix(data: &str, count: usize) {
     assert_eq!(data.lines().count(), count);
     for (number, row) in data.lines().enumerate() {
-        let [para, parent, child, direct, native, office]: [&str; 6] = row
+        let [para, parent, child, direct, native, office, _delimiter]: [&str; 7] = row
             .split_whitespace()
             .collect::<Vec<_>>()
             .try_into()
@@ -133,4 +134,49 @@ fn resets_do_not_disqualify_a_matching_value() {
 #[test]
 fn ordered_style_and_revision_operands() {
     matrix(include_str!("ordered.cases"), 480);
+}
+
+#[test]
+#[cfg(feature = "markdown")]
+fn markdown_uses_the_original_inline_emphasis() {
+    use litchi_ops::markdown::ToMarkdown;
+    for data in [
+        include_str!("strike.cases"),
+        include_str!("reset.cases"),
+        include_str!("ordered.cases"),
+    ] {
+        for row in data.lines() {
+            let [para, parent, child, direct, _, _, delimiter]: [&str; 7] = row
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .try_into()
+                .unwrap();
+            let bytes = document(
+                &modifiers(para),
+                &modifiers(parent),
+                &modifiers(child),
+                &modifiers(direct),
+            );
+            let file = open_bytes(bytes).unwrap();
+            let text = file
+                .get(RUN)
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .unwrap()
+                .into_owned();
+            assert_eq!(
+                text,
+                "This is a fairly simple word document, over two pages, with headers and footers."
+            );
+            let markup = if delimiter == "-" { "" } else { delimiter };
+            let markdown = file.to_markdown().unwrap();
+            assert_eq!(
+                markdown.lines().next().unwrap(),
+                format!("{markup}{text}{markup}"),
+                "{row}"
+            );
+        }
+    }
 }

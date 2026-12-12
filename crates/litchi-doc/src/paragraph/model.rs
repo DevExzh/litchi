@@ -174,6 +174,20 @@ impl Paragraph {
         Ok(self.runs.clone())
     }
 
+    /// Clone the runs with the sequential character formatting used by
+    /// inline text exporters. Style-relative edit checks still use the
+    /// resolved formatting of the original paragraph.
+    #[must_use]
+    pub fn inline_runs(&self) -> Vec<Run> {
+        let mut runs = self.runs.clone();
+        for run in &mut runs {
+            if let Some(inline) = run.inline.take() {
+                run.properties = inline;
+            }
+        }
+        runs
+    }
+
     /// Borrow the paragraph's runs in document order.
     pub fn iter_runs(&self) -> std::slice::Iter<'_, Run> {
         self.runs.iter()
@@ -419,6 +433,7 @@ pub struct Run {
     /// Character formatting properties
     properties: Arc<CharacterProperties>,
     pub(crate) source: RunSources,
+    pub(crate) inline: Option<Arc<CharacterProperties>>,
     /// The LaTeX of the embedded MTEF equation this run shows.
     mtef_equation_latex: Option<Arc<str>>,
     /// Embedded image (metadata only, data loaded lazily via `Document::image_data`)
@@ -442,6 +457,7 @@ impl Run {
             text,
             properties: properties.into(),
             source: RunSources::default(),
+            inline: None,
             mtef_equation_latex: None,
             image: None,
             insertion_revision: None,
@@ -462,6 +478,7 @@ impl Run {
             text,
             properties: properties.into(),
             source: RunSources::default(),
+            inline: None,
             mtef_equation_latex: Some(latex),
             image: None,
             insertion_revision: None,
@@ -482,6 +499,7 @@ impl Run {
             text,
             properties: properties.into(),
             source: RunSources::default(),
+            inline: None,
             mtef_equation_latex: None,
             image: Some(image),
             insertion_revision: None,
