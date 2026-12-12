@@ -226,7 +226,11 @@ impl Rendering {
                 if !bind(&mut self.master, n.attribute((DRAWNS, "master-page-name"))) {
                     self.uncertain.insert(Category::MastersLayouts);
                 }
-                if self.background.as_deref() != n.attribute((DRAWNS, "style-name")) {
+                // An implicit canvas can acquire a solid white master fill
+                // even when an empty page happens to print identically.
+                if self.background.is_none()
+                    || self.background.as_deref() != n.attribute((DRAWNS, "style-name"))
+                {
                     self.uncertain.insert(Category::Backgrounds);
                 }
             },
