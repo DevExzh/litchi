@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - XLS cell edits support `protection.locked` and `protection.hidden`. Changing one flag preserves the other. Formatting a blank coordinate uses its row or column format when present. Protection edits refuse an unresolved parent style. Combine both flags in one native format edit.
+- Binary PowerPoint edits can resize the slide canvas, mirror shapes and pictures, and flip text placeholders vertically. PPT-to-PPTX conversion preserves the original embedded Microsoft Graph object and its picture preview when a plot cannot be written as a native chart.
 - DOCX section nodes expose page setup. Floating shapes, picture placement and crop, embedded OLE descriptors, and content-control type and lock are available through the unified API.
 - DOCX revision nodes expose IDs and can accept or reject main-story text, paragraph marks, rows, cells, numbering with recoverable history, previous formatting and paired inline moves. Review works with Track Changes enabled and honors enforced document protection.
 - DOCX edits support paragraph borders and shading, content-control locks, text in empty paragraphs, and individual runs in smart tags, insertions and custom XML.
@@ -311,6 +312,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - XLS reads retain long runs of formatting-only blanks in packed form and reuse the text of repeated numeric literals in shared formulas. Editing validation metadata preserves the active formula operands byte for byte. Visual thresholds require absolute references.
 - XLS-to-XLSX conversion resolves indexed names in cell, conditional-format and validation formulas. A sheet-local alias keeps references to a shadowed workbook name live. If every worksheet shadows the spelling, conversion reports the required user-name change or an untranslatable built-in reference. Conditional rules sharing a range retain their priorities, and relative rule references follow the output ranges. Conversion reports validation lists with commas inside an item.
 - XLSB conversion writes native built-in print areas and retains built-in names in formulas converted back to XLSX. A cell formula that depends on an unsupported sheet-local binding, directly or through a defined name, produces a loss finding and keeps its cached value when available. Both Excel conversion routes report renamed user names.
+- PPT opens and text reads reuse parsed records. Presentations can borrow a contiguous document stream from sealed input when the retained buffer capacity is at most twice the document size. Retained in-memory PPT files share one deferred picture load across concurrent image queries. Native callers can opt in with `litchi_ppt::OpenOptions::defer_pictures`.
 - Separate source-backed DOCX paragraph appends share unchanged XML and paragraph indexes. Atomic edits group consecutive appends, removals and moves. Native DOC edits reuse paragraph positions across text changes and appends.
 - Format detection and opening skip the flat OpenDocument XML probe on inputs with ZIP, compound-file or RTF signatures.
 

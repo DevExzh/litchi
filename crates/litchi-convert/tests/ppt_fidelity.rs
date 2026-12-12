@@ -410,6 +410,58 @@ fn geometric_text_keeps_its_drawingml_text_warp_and_unicode_content() {
 }
 
 #[test]
+fn a_graph_without_a_native_chart_mapping_keeps_its_embedding_and_preview() {
+    use litchi_ppt::embedded::object::{ExternalObject, ObjectSubtype};
+
+    let input = include_bytes!("../../../test-data/poi/test-data/slideshow/42520.ppt");
+    let source = litchi_ppt::Package::from_bytes(input).unwrap();
+    let presentation = source.presentation().unwrap();
+    let graph = presentation
+        .ole_objects()
+        .unwrap()
+        .unwrap()
+        .objects
+        .into_iter()
+        .find_map(|obj| match obj {
+            ExternalObject::Object(d) if d.object.subtype == ObjectSubtype::Graph => Some(d),
+            _ => None,
+        })
+        .unwrap();
+    let expected = presentation
+        .ole_storage(graph.object.persist_id)
+        .unwrap()
+        .unwrap()
+        .decompressed_bytes(presentation.source_limits().max_entry_bytes())
+        .unwrap();
+    let converted = convert(input, FileFormat::Pptx, &Options::new()).unwrap();
+    assert_eq!(converted.report.converted(Category::Charts), 1);
+    assert_eq!(converted.report.findings_in(Category::Charts).count(), 0);
+    let pkg = litchi_pptx::Package::from_bytes(&converted.output).unwrap();
+    let opc = pkg.opc().unwrap();
+    for slide in pkg.presentation().unwrap().slides().unwrap() {
+        let part = slide.part().part();
+        for rel in part.rels().iter().filter(|r| r.reltype() == rt::OLE_OBJECT) {
+            let embedding = opc.get_part(&rel.target_partname().unwrap()).unwrap();
+            if embedding.blob() == expected {
+                let xml = std::str::from_utf8(part.blob()).unwrap();
+                let frame = xml
+                    .split_once(&format!(r#"<p:oleObj r:id="{}""#, rel.r_id()))
+                    .unwrap()
+                    .1
+                    .split_once("</p:oleObj>")
+                    .unwrap()
+                    .0;
+                assert!(frame.contains(graph.program_id.as_deref().unwrap()));
+                assert!(frame.contains("<p:embed/>"));
+                assert!(frame.contains("<a:blip r:embed="));
+                return;
+            }
+        }
+    }
+    panic!("the PPTX slide must reference the original Graph compound file");
+}
+
+#[test]
 fn an_unreadable_graph_uses_its_frame_preview_and_a_chart_finding() {
     use litchi_ppt::embedded::{
         object::{ExternalObject, ObjectSubtype},

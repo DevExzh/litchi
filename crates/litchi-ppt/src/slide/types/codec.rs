@@ -609,37 +609,29 @@ impl Slide<'_> {
         }
     }
 
-    /// Extract all text from slide and its shapes.
-    pub(super) fn extract_all_text(&self) -> Result<String> {
-        let mut text_parts = Vec::new();
-
-        // 1. Extract text from direct slide records (TextCharsAtom, etc.)
-        // Note: record.extract_text() already recursively processes all children
-        let record_text = self.record.extract_text()?;
-        let record_trimmed = record_text.trim();
-        if !record_trimmed.is_empty() {
-            text_parts.push(record_trimmed.to_string());
-        }
-
-        // 2. Extract text from Escher/PPDrawing (shapes, text boxes), with
-        // outline references resolved into the slide-list text they select.
-        // This is separate from regular record text extraction.
-        if let Some(ppdrawing) = self.record.find_child(RecordType::PPDrawing) {
-            let escher_text = crate::odraw::text_from_slide_drawing(
-                &ppdrawing.data,
-                self.outline_text_bodies,
-                self.source_limits,
-            )?;
-            let escher_trimmed = escher_text.trim();
-            if !escher_trimmed.is_empty() {
-                text_parts.push(escher_trimmed.to_string());
+    /// Decode a slide directly from its admitted record and directory text.
+    pub(crate) fn record_text(
+        record: &crate::Record,
+        outline: &[crate::OutlineTextBody],
+        list_text: &str,
+        limits: crate::SourceLimits,
+    ) -> Result<String> {
+        let record_text = record.extract_text()?;
+        let mut text = record_text.trim().to_owned();
+        if let Some(drawing) = record.find_child(RecordType::PPDrawing) {
+            let drawing_text =
+                crate::odraw::text_from_slide_drawing(&drawing.data, outline, limits)?;
+            let trimmed = drawing_text.trim();
+            if !trimmed.is_empty() {
+                if !text.is_empty() {
+                    text.push('\n');
+                }
+                text.push_str(trimmed);
             }
         }
-
-        Ok(if text_parts.is_empty() {
-            String::new()
-        } else {
-            text_parts.join("\n")
-        })
+        if text.is_empty() {
+            text.push_str(list_text);
+        }
+        Ok(text)
     }
 }

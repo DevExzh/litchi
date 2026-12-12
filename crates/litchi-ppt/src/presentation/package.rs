@@ -1,5 +1,4 @@
 use super::model::{LazyPictures, Presentation, PresentationData};
-#[cfg(not(feature = "encryption"))]
 use crate::current_user::CurrentUser;
 #[cfg(feature = "encryption")]
 use crate::encryption::{decrypt_pictures, decrypt_powerpoint_document};
@@ -7,6 +6,7 @@ use crate::package::{Error, OpenOptions, Result};
 use crate::parsers::RecordParser;
 #[cfg(feature = "encryption")]
 use crate::persist::PersistMapping;
+use crate::records::DocumentStream;
 use crate::slide::SlideDirectory;
 use litchi_cfb::{OleFile, SharedOleFile};
 use litchi_ole_common::property_set::{PropertySetReader as _, SharedPropertySetReader};
@@ -50,6 +50,36 @@ const CURRENT_USER_PATHS: [&[&[&str]]; 2] = [
 /// Per `DOCUMENT_PATHS` entry, the Pictures candidates.
 const PICTURES_PATHS: [&[&[&str]]; 2] = [&[&["PP97_DUALSTORAGE", "Pictures"]], &[&["Pictures"]]];
 
+/// Projection parsed before its owned CFB is sealed. The retained image
+/// descriptor can use that same CFB index once ownership has transferred.
+pub(crate) struct ParsedOlePresentation {
+    data: PresentationData,
+    deferred_pictures: Option<(&'static [&'static str], usize)>,
+}
+
+impl ParsedOlePresentation {
+    pub(crate) fn seal(mut self, shared: &Arc<SharedOleFile>) -> Presentation {
+        if let Some((path, length)) = self.deferred_pictures {
+            self.data.pictures_source = Some(LazyPictures::new(
+                Arc::clone(shared),
+                path,
+                length,
+                self.data.source_limits,
+                #[cfg(feature = "encryption")]
+                None,
+            ));
+        }
+        Presentation::from_data(self.data)
+    }
+}
+
+/// A record can outlive both the presentation and package. Share their full
+/// CFB allocation only if this keeps at most twice the logical document size
+/// alive. Image-dominated files retain their smaller document allocation.
+fn share_document(stream_len: u64, buffer_capacity: usize) -> bool {
+    stream_len >= buffer_capacity.div_ceil(2) as u64
+}
+
 impl Presentation {
     /// Create a new Presentation from an OLE file with password-to-open options.
     pub(crate) fn from_ole_with_options<R: Read + Seek>(
@@ -57,6 +87,65 @@ impl Presentation {
         options: OpenOptions<'_>,
         source_limits: crate::SourceLimits,
     ) -> Result<Self> {
+        let parsed = Self::read_ole(ole, options, source_limits, false)?;
+        Ok(Self::from_data(parsed.data))
+    }
+
+    /// A clear CurrentUser and a 28-byte live UserEditAtom have no encryption
+    /// session ([MS-PPT] 2.3.2 and 2.3.3). Recognize that common case before
+    /// sealing the owned reader. Other layouts use the ordinary parser so
+    /// it can hand the original reader back when a password is required.
+    pub(crate) fn has_plain_root_edit(
+        ole: &mut OleFile<std::io::Cursor<Vec<u8>>>,
+        limits: crate::SourceLimits,
+    ) -> bool {
+        if ole.exists(DOCUMENT_PATHS[0])
+            || !ole
+                .stream_len(ROOT_DOCUMENT)
+                .is_ok_and(|len| share_document(len, ole.get_ref().get_ref().capacity()))
+        {
+            return false;
+        }
+        let mut current = [0; 28];
+        if ole
+            .read_stream_range(&["Current User"], 0, &mut current)
+            .is_err()
+        {
+            return false;
+        }
+        let Ok(user) = CurrentUser::parse(&current, &limits) else {
+            return false;
+        };
+        let mut header = [0; 8];
+        !user.is_encrypted()
+            && ole
+                .read_stream_range(
+                    ROOT_DOCUMENT,
+                    u64::from(user.current_edit_offset()),
+                    &mut header,
+                )
+                .is_ok()
+            && header == [0, 0, 0xf5, 0x0f, 28, 0, 0, 0]
+    }
+
+    pub(crate) fn read_owned_ole(
+        ole: &mut OleFile<std::io::Cursor<Vec<u8>>>,
+        options: OpenOptions<'_>,
+    ) -> Result<ParsedOlePresentation> {
+        Self::read_ole(
+            ole,
+            options,
+            options.source_limits_value(),
+            options.defer_pictures,
+        )
+    }
+
+    fn read_ole<R: Read + Seek>(
+        ole: &mut OleFile<R>,
+        options: OpenOptions<'_>,
+        source_limits: crate::SourceLimits,
+        defer_pictures: bool,
+    ) -> Result<ParsedOlePresentation> {
         // Resolve and charge every declared stream before materializing any
         // payload. This covers metadata and opaque streams that are reachable
         // through the package's raw-property APIs as well as native streams.
@@ -107,9 +196,11 @@ impl Presentation {
         }
 
         #[cfg(feature = "encryption")]
-        let mut powerpoint_document = ole.open_stream(DOCUMENT_PATHS[document.0])?;
+        let mut powerpoint_document =
+            DocumentStream::Owned(ole.open_stream(DOCUMENT_PATHS[document.0])?);
         #[cfg(not(feature = "encryption"))]
-        let powerpoint_document = ole.open_stream(DOCUMENT_PATHS[document.0])?;
+        let powerpoint_document =
+            DocumentStream::Owned(ole.open_stream(DOCUMENT_PATHS[document.0])?);
         let current_user_data = current_user
             .map(|(index, _)| ole.open_stream(CURRENT_USER_PATHS[document.0][index]))
             .transpose()?;
@@ -210,25 +301,35 @@ impl Presentation {
         )?;
         let slide_directory = SlideDirectory::build_from_head(
             &powerpoint_document,
+            &parser,
             head_user_edit,
             &persist_mapping,
             source_limits,
             &mut tolerance,
         )?;
 
-        // Try to read Pictures stream for image extraction
-        let pictures_data = if let Some((index, _)) = pictures {
-            #[cfg(feature = "encryption")]
-            {
-                let mut stream = ole.open_stream(PICTURES_PATHS[document.0][index])?;
-                if let Some(encryption) = &encrypted {
+        #[cfg(feature = "encryption")]
+        let defer_pictures = defer_pictures && encrypted.is_none();
+        let mut deferred_pictures = None;
+        let pictures_data = if let Some((index, length)) = pictures {
+            let path = PICTURES_PATHS[document.0][index];
+            if defer_pictures {
+                // The CFB owner checked the allocation chains during open.
+                // Preserve the eager refusal for a damaged Pictures chain.
+                ole.check_stream_readable(path)?;
+                deferred_pictures = Some((path, length));
+                None
+            } else {
+                let stream = ole.open_stream(path)?;
+                #[cfg(feature = "encryption")]
+                let stream = if let Some(encryption) = &encrypted {
+                    let mut stream = stream;
                     decrypt_pictures(&mut stream, &encryption.crypto, source_limits)?;
-                }
+                    stream
+                } else {
+                    stream
+                };
                 Some(stream)
-            }
-            #[cfg(not(feature = "encryption"))]
-            {
-                Some(ole.open_stream(PICTURES_PATHS[document.0][index])?)
             }
         } else {
             None
@@ -239,23 +340,26 @@ impl Presentation {
 
         #[cfg(feature = "encryption")]
         let encryption_profile = encrypted.as_ref().map(|value| value.profile);
-        Ok(Self::from_data(PresentationData {
-            powerpoint_document,
-            parser,
-            persist_mapping,
-            slide_directory,
-            pictures_data,
-            pictures_source: None,
-            source_limits,
-            #[cfg(feature = "vba-inspection")]
-            vba_project_limits: options.vba_project_limits_value(),
-            tolerance,
-            source: None,
-            #[cfg(feature = "encryption")]
-            encryption: encryption_profile,
-            shape_memo: crate::slide::ShapeMemo::default(),
-            equation_memo: crate::equation::Memo::default(),
-        }))
+        Ok(ParsedOlePresentation {
+            deferred_pictures,
+            data: PresentationData {
+                powerpoint_document,
+                parser,
+                persist_mapping,
+                slide_directory,
+                pictures_data,
+                pictures_source: None,
+                source_limits,
+                #[cfg(feature = "vba-inspection")]
+                vba_project_limits: options.vba_project_limits_value(),
+                tolerance,
+                source: None,
+                #[cfg(feature = "encryption")]
+                encryption: encryption_profile,
+                shape_memo: crate::slide::ShapeMemo::default(),
+                equation_memo: crate::equation::Memo::default(),
+            },
+        })
     }
 
     /// Build a presentation from one validated positional CFB index.
@@ -333,10 +437,20 @@ impl Presentation {
             });
         }
 
+        let span = if shared
+            .owned_buffer_capacity()
+            .is_some_and(|capacity| share_document(document.1 as u64, capacity))
+        {
+            shared.contiguous_stream(document.0)?
+        } else {
+            None
+        };
+        let powerpoint_document = match span {
+            Some(span) => DocumentStream::Contiguous(span),
+            None => DocumentStream::Owned(shared.open_stream(document.0)?),
+        };
         #[cfg(feature = "encryption")]
-        let mut powerpoint_document = shared.open_stream(document.0)?;
-        #[cfg(not(feature = "encryption"))]
-        let powerpoint_document = shared.open_stream(document.0)?;
+        let mut powerpoint_document = powerpoint_document;
         let current_user_data = current_user
             .map(|(path, _)| shared.open_stream(path))
             .transpose()?;
@@ -434,6 +548,7 @@ impl Presentation {
         )?;
         let slide_directory = SlideDirectory::build_from_head(
             &powerpoint_document,
+            &parser,
             head_user_edit,
             &persist_mapping,
             source_limits,
@@ -444,6 +559,11 @@ impl Presentation {
         let encryption_profile = encrypted.as_ref().map(|value| value.profile);
         #[cfg(feature = "encryption")]
         let pictures_crypto = encrypted.map(|value| value.crypto);
+        if shared.is_owned_immutable()
+            && let Some((path, _)) = pictures
+        {
+            shared.check_stream_readable(path)?;
+        }
         let pictures_source = pictures.map(|(path, length)| {
             LazyPictures::new(
                 Arc::clone(&shared),

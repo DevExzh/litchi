@@ -527,12 +527,12 @@ impl Slide<'_> {
     pub fn text(&self) -> Result<&str> {
         self.text_cache
             .get_or_try_init(|| {
-                let text = self.extract_all_text()?;
-                if text.is_empty() {
-                    Ok(self.slide_list_text.clone())
-                } else {
-                    Ok(text)
-                }
+                Self::record_text(
+                    &self.record,
+                    self.outline_text_bodies,
+                    &self.slide_list_text,
+                    self.source_limits,
+                )
             })
             .map(String::as_str)
     }

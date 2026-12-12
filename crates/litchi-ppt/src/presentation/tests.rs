@@ -15,6 +15,105 @@ fn record_bytes(version: u16, instance: u16, record_type: RecordType, data: &[u8
     bytes
 }
 
+#[test]
+fn deferred_owned_pictures_outlive_the_package_and_match_the_eager_stream() {
+    let bytes = include_bytes!("../../../../test-data/ole/ppt/ppt_with_png.ppt");
+    let eager = crate::Package::from_bytes(bytes)
+        .unwrap()
+        .presentation()
+        .unwrap();
+    let lazy = crate::Package::from_bytes_with_options(
+        bytes,
+        crate::OpenOptions::new().defer_pictures(true),
+    )
+    .unwrap()
+    .presentation()
+    .unwrap();
+    assert!(eager.inner.pictures_data.is_some());
+    assert!(lazy.inner.pictures_data.is_none());
+    assert!(matches!(
+        lazy.inner.powerpoint_document.as_ref(),
+        crate::records::DocumentStream::Owned(_)
+    ));
+    assert!(lazy.has_pictures());
+    assert_eq!(lazy.text().unwrap(), eager.text().unwrap());
+    let expected = eager.images().unwrap();
+    let first = lazy.images().unwrap();
+    let again = lazy.images().unwrap();
+    assert!(!expected.is_empty());
+    assert_eq!(first.len(), expected.len());
+    for ((first, again), expected) in first.iter().zip(again.iter()).zip(expected.iter()) {
+        assert_eq!(first.data().unwrap(), expected.data().unwrap());
+        assert!(std::ptr::eq(first.data().unwrap(), again.data().unwrap()));
+    }
+}
+
+#[test]
+fn retained_plain_input_shares_the_contiguous_document_with_records() {
+    let bytes = include_bytes!("../../../../test-data/ole/ppt/graph-freeform.ppt");
+    let package = crate::Package::from_bytes_with_options(
+        bytes,
+        crate::OpenOptions::new().defer_pictures(true),
+    )
+    .unwrap();
+    let span = package
+        .shared_ole_file()
+        .contiguous_stream(&["PowerPoint Document"])
+        .unwrap()
+        .unwrap();
+    let presentation = package.presentation().unwrap();
+    assert_eq!(
+        presentation.document_stream().as_ptr(),
+        span.as_ref().as_ptr()
+    );
+    let offset = presentation.slide_directory().document_offset();
+    let root = presentation.live_document_ref().unwrap();
+    assert_eq!(
+        root.data.as_slice().as_ptr(),
+        span.as_ref()[offset + 8..].as_ptr()
+    );
+    drop(package);
+    assert_eq!(
+        presentation.text().unwrap(),
+        crate::Package::from_bytes(bytes)
+            .unwrap()
+            .presentation()
+            .unwrap()
+            .text()
+            .unwrap()
+    );
+}
+
+#[test]
+fn detached_record_releases_an_overallocated_sealed_input() {
+    use litchi_cfb::{SharedOleFile, SharedOleFileLimits};
+    use litchi_core::SourceVersion;
+    use std::sync::Arc;
+
+    let bytes = include_bytes!("../../../../test-data/ole/ppt/graph-freeform.ppt");
+    let mut buffer = Vec::with_capacity(32 * 1024 * 1024);
+    buffer.extend_from_slice(bytes);
+    let buffer = Arc::new(buffer);
+    let weak = Arc::downgrade(&buffer);
+    let ole = SharedOleFile::open_owned_vec(
+        buffer,
+        SourceVersion::new(1, 0),
+        SharedOleFileLimits::default(),
+    )
+    .unwrap();
+    let package = crate::SourceBackedPackage::from_shared_if_powerpoint(ole)
+        .unwrap()
+        .unwrap();
+    let presentation = package.presentation().unwrap();
+    let record = presentation.live_document_ref().unwrap().data.clone();
+    let expected = record.as_slice().to_vec();
+    drop(presentation);
+    drop(package);
+    assert!(weak.upgrade().is_none());
+    assert!(!record.is_empty());
+    assert_eq!(record.as_slice(), expected);
+}
+
 #[cfg(feature = "vba-inspection")]
 fn presentation_with_vba_storage() -> Presentation {
     let mut atom_data = Vec::new();
@@ -42,7 +141,7 @@ fn presentation_with_vba_storage() -> Presentation {
     #[cfg(feature = "encryption")]
     let encryption = None;
     Presentation::from_data(PresentationData {
-        powerpoint_document: std::sync::Arc::new(powerpoint_document),
+        powerpoint_document: std::sync::Arc::new(powerpoint_document.into()),
         parser,
         persist_mapping,
         slide_directory: SlideDirectory::new_for_test(0),
@@ -68,7 +167,7 @@ fn lazy_live_document_reuses_presentation_source_limits() {
     #[cfg(feature = "encryption")]
     let encryption = None;
     let presentation = Presentation::from_data(PresentationData {
-        powerpoint_document: std::sync::Arc::new(powerpoint_document),
+        powerpoint_document: std::sync::Arc::new(powerpoint_document.into()),
         parser: RecordParser::new(),
         persist_mapping,
         slide_directory: SlideDirectory::new_for_test(0),
@@ -351,7 +450,7 @@ fn editing_a_shared_slide_payload_leaves_the_document_stream_intact() {
         let Ok(mut slide) = shared_factory(&presentation).parse_slide(persist_id) else {
             continue;
         };
-        let stream = presentation.inner.powerpoint_document.as_ref().clone();
+        let stream = presentation.inner.powerpoint_document.to_vec();
         let sibling = slide
             .record
             .children
@@ -359,7 +458,7 @@ fn editing_a_shared_slide_payload_leaves_the_document_stream_intact() {
             .map(|child| child.data.to_vec());
         slide.record.data.to_mut()[0] ^= 0xFF;
         assert_eq!(
-            presentation.inner.powerpoint_document.as_ref(),
+            presentation.inner.powerpoint_document.as_slice(),
             &stream,
             "{relative}: editing a borrowed payload must not reach the stream"
         );
@@ -397,7 +496,7 @@ fn slide_selection_reads_notes_from_the_index_built_at_open() {
         "These are the notes on page two, again lacking formatting",
     ];
 
-    let mut document = presentation.inner.powerpoint_document.as_ref().clone();
+    let mut document = presentation.inner.powerpoint_document.to_vec();
     let offset = presentation.inner.slide_directory.document_offset();
     document[offset + 2..offset + 4].copy_from_slice(&0xffffu16.to_le_bytes());
     let factory = SlideFactory::new(
@@ -567,7 +666,7 @@ fn presentation_with_view_history(live_children: Vec<Vec<u8>>) -> Presentation {
     let mut persist_mapping = PersistMapping::new();
     persist_mapping.add_mapping(1, offset as u32);
     Presentation::from_data(PresentationData {
-        powerpoint_document: std::sync::Arc::new(bytes),
+        powerpoint_document: std::sync::Arc::new(bytes.into()),
         parser,
         persist_mapping,
         slide_directory: SlideDirectory::new_for_test(offset),
@@ -722,7 +821,7 @@ fn presentation_with_superseded_document(stale: &[u8], live: &[u8]) -> Presentat
     let mut persist_mapping = PersistMapping::new();
     persist_mapping.add_mapping(1, u32::try_from(offset).unwrap());
     Presentation::from_data(PresentationData {
-        powerpoint_document: std::sync::Arc::new(bytes),
+        powerpoint_document: std::sync::Arc::new(bytes.into()),
         parser,
         persist_mapping,
         slide_directory: SlideDirectory::new_for_test(offset),
