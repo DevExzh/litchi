@@ -190,7 +190,7 @@ fn selected_references(xml: &[u8], from: usize, require_complete: bool) -> Resul
 fn scan_grid(
     xml: &[u8],
     table_len: usize,
-    mut selected: Option<&mut Vec<Reference>>,
+    selected: Option<&mut Vec<Reference>>,
     require_complete: bool,
 ) -> Result<References> {
     let semantic = litchi_ooxml_common::mce::process_markup_compatibility(
@@ -198,11 +198,7 @@ fn scan_grid(
         &Default::default(),
         &Default::default(),
     )?;
-    let mut reader = NsReader::from_reader(semantic.xml.as_ref());
-    let mut depth = 0usize;
-    let mut path = 0usize;
-    let names: [&[u8]; 5] = [b"worksheet", b"sheetData", b"row", b"c", b"v"];
-    let mut result = References::default();
+    let mut result = visit_grid(semantic.xml.as_ref(), table_len, selected, |_, _| Ok(()))?;
     // A different consumer may select the discarded cells. Keep new text
     // inline when their dependencies cannot be proved from this projection.
     if semantic.report.alternate_content_count != 0 || semantic.report.ignored_elements != 0 {
@@ -211,9 +207,88 @@ fn scan_grid(
         }
         result.first_missing = Some(table_len);
     }
+    Ok(result)
+}
+
+/// Relocate only the shared-string values in the supplied interval. Splice
+/// into the physical XML so other cells, namespace prefixes and row metadata
+/// keep their exact spelling. A projected grid must give the same references.
+pub(crate) fn relocate(
+    xml: &[u8],
+    range: std::ops::Range<usize>,
+    start: usize,
+    limits: &litchi_opc::SourceLimits,
+) -> Result<Option<Vec<u8>>> {
+    let mut output = Vec::new();
+    let mut copied = 0;
+    let shift = |index: usize| {
+        start
+            .checked_add(index - range.start)
+            .ok_or_else(|| invalid("shared-string relocation overflow"))
+    };
+    visit_grid(xml, range.start, None, |index, span| {
+        if range.contains(&index) {
+            let new = shift(index)?;
+            let bytes = &xml[copied..span.start];
+            output
+                .try_reserve(bytes.len().saturating_add(20))
+                .map_err(|e| allocation("relocated worksheet", e))?;
+            output.extend_from_slice(bytes);
+            write!(output, "{new}").expect("write to Vec");
+            crate::raw::check_source_bytes(output.len(), limits)?;
+            copied = span.end;
+        }
+        Ok(())
+    })?;
+    if copied == 0 {
+        if append_references(xml, range.start)?
+            .iter()
+            .any(|r| range.contains(&r.index))
+        {
+            return Err(invalid(
+                "cannot relocate a projected shared-string reference",
+            ));
+        }
+        return Ok(None);
+    }
+    crate::raw::check_source_bytes(output.len().saturating_add(xml.len() - copied), limits)?;
+    output
+        .try_reserve(xml.len() - copied)
+        .map_err(|e| allocation("relocated worksheet", e))?;
+    output.extend_from_slice(&xml[copied..]);
+
+    let floor = range.start.min(start);
+    let mut expected = append_references(xml, floor)?;
+    for reference in &mut expected {
+        if range.contains(&reference.index) {
+            reference.index = shift(reference.index)?;
+        }
+    }
+    expected.sort_unstable();
+    if expected != append_references(&output, floor)? {
+        return Err(invalid(
+            "relocated worksheet failed shared-string verification",
+        ));
+    }
+    Ok(Some(output))
+}
+
+fn visit_grid(
+    xml: &[u8],
+    table_len: usize,
+    mut selected: Option<&mut Vec<Reference>>,
+    mut visit: impl FnMut(usize, std::ops::Range<usize>) -> Result<()>,
+) -> Result<References> {
+    let mut reader = NsReader::from_reader(xml);
+    let mut depth = 0usize;
+    let mut path = 0usize;
+    let names: [&[u8]; 5] = [b"worksheet", b"sheetData", b"row", b"c", b"v"];
+    let mut result = References::default();
+    let mut start = 0;
     let mut value = String::new();
     let (mut row, mut column) = (0u32, 0u32);
     loop {
+        let event_start = xml.len() - reader.get_ref().len();
         let decoder = reader.decoder();
         let (ns, event) = reader
             .read_resolved_event()
@@ -268,6 +343,7 @@ fn scan_grid(
                             == Some("s");
                     if shared {
                         if depth == 4 {
+                            start = xml.len() - reader.get_ref().len();
                             value.clear();
                         }
                         if matches!(event, Event::Start(_)) {
@@ -300,6 +376,7 @@ fn scan_grid(
                     if index < table_len {
                         result.count += 1;
                     } else {
+                        visit(index, start..event_start)?;
                         if let Some(refs) = selected.as_deref_mut() {
                             refs.try_reserve(1)
                                 .map_err(|e| allocation("worksheet string references", e))?;
@@ -664,6 +741,31 @@ mod tests {
             Some(&1)
         );
     }
+    #[test]
+    fn relocate_changes_only_shared_values_in_the_grid() {
+        let xml = format!(
+            r#"<x:worksheet xmlns:x="{NS}"><x:sheetData><x:row>
+            <x:c t="s"><x:v>8</x:v></x:c><x:c><x:v>9</x:v></x:c>
+            <x:c t="s"><x:v>&#57;</x:v></x:c><x:c t="s"><x:v><![CDATA[10]]></x:v></x:c>
+            <x:c t="s"><x:v>11</x:v></x:c></x:row></x:sheetData>
+            <x:extLst><x:c t="s"><x:v>9</x:v></x:c></x:extLst></x:worksheet>"#
+        );
+        let moved = relocate(
+            xml.as_bytes(),
+            9..11,
+            12,
+            &litchi_opc::SourceLimits::default(),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            moved,
+            xml.replace("&#57;", "12")
+                .replace("<![CDATA[10]]>", "13")
+                .as_bytes()
+        );
+    }
+
     #[test]
     fn reference_census_counts_resolved_values_in_the_grid() {
         let xml = format!(

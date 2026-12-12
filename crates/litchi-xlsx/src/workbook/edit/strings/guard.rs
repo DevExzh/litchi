@@ -1,11 +1,12 @@
 //! Dependencies of a physical worksheet delta on the workbook vocabulary.
 
-use super::{
-    PartChange, Result, SharedStrings, Text, Workbook, WorksheetKind, allocation, codec, has_grid,
-};
+use super::{Result, SharedStrings, Text, Workbook, WorksheetKind, allocation, codec, has_grid};
 use crate::Error;
+use crate::cell::SharedStringKey;
 use crate::raw::strings::edit::{self, Reference};
+use crate::workbook::edit::{Change, GraphAction, Patch, State};
 use std::collections::BTreeMap;
+use std::ops::Range;
 use std::sync::Arc;
 
 /// Both immutable endpoints already belong to the patch. Select only the
@@ -49,7 +50,7 @@ impl Guard {
         expected: &Workbook,
         target: &Workbook,
         recipient: &Workbook,
-        parts: &mut Box<[PartChange]>,
+        patch: &mut Patch,
     ) -> Result<()> {
         if Arc::ptr_eq(&expected.inner, &recipient.inner) {
             return Ok(());
@@ -73,20 +74,26 @@ impl Guard {
             .shared_strings()
             .map_err(|_| conflict())?
             .unwrap_or_default();
+        let after = target.inner.shared_strings()?.unwrap_or_default();
+        let append = before.len()..after.len();
+        // New slots are outputs of the patch. Only existing items and
+        // dangling inputs are preconditions on the recipient's vocabulary.
         if !same {
             if self
                 .indexes
                 .iter()
-                .any(|&i| before.get(i) != current.get(i))
+                .any(|&i| !append.contains(&i) && before.get(i) != current.get(i))
             {
                 return Err(conflict());
             }
-            if let (Some(left), Some(right)) =
-                (&source.shared_strings_uri, &actual.shared_strings_uri)
+            let existing = &self.indexes[..self.indexes.partition_point(|&i| i < before.len())];
+            if !existing.is_empty()
+                && let (Some(left), Some(right)) =
+                    (&source.shared_strings_uri, &actual.shared_strings_uri)
                 && !edit::matching_items(
                     source.package.get_part(left)?.blob(),
                     actual.package.get_part(right)?.blob(),
-                    &self.indexes,
+                    existing,
                 )
                 .map_err(|_| conflict())?
             {
@@ -97,28 +104,31 @@ impl Guard {
             return Ok(());
         };
         let uri = actual.shared_strings_uri.as_ref().ok_or_else(conflict)?;
-        let after = target.inner.shared_strings()?.ok_or_else(conflict)?;
+        let mut keep_tail = false;
         if self.appended {
-            let boundary = before.len().min(after.len());
-            let original = high_references(expected, boundary).map_err(|_| conflict())?;
-            let received = high_references(recipient, boundary).map_err(|_| conflict())?;
-            if original != received
-                || original
-                    .values()
-                    .flatten()
-                    .any(|r| (r.index < before.len()) != (r.index < current.len()))
-            {
-                return Err(conflict());
-            }
-            if current.len() != before.len() {
-                if after.len() > before.len() || current.len() < before.len() {
-                    // New entries must occupy exactly the slots encoded by the patch.
+            if after.len() > before.len() {
+                // Disjoint appends are free to occupy the old slots, but an
+                // append must never give meaning to a dangling reference.
+                let original = high_references(expected, before.len()).map_err(|_| conflict())?;
+                let received = high_references(recipient, current.len()).map_err(|_| conflict())?;
+                let end = current
+                    .len()
+                    .checked_add(append.len())
+                    .ok_or_else(conflict)?;
+                if original != received || received.values().flatten().any(|r| r.index < end) {
                     return Err(conflict());
                 }
-                // A later append can leave an unreferenced tail. Undo the
-                // cell changes without renumbering the recipient's items.
-                // The returned patch and its inverse now only reuse items.
-                self.appended = false;
+                if current.len() != before.len() {
+                    self.relocate(patch, target, recipient, append, current.len())
+                        .map_err(|_| conflict())?;
+                }
+            } else {
+                // Truncate only the original suffix with its exact consumers.
+                // Otherwise undo just the worksheet edits and their counts.
+                keep_tail = current.len() != before.len()
+                    || high_references(expected, after.len()).map_err(|_| conflict())?
+                        != high_references(recipient, after.len()).map_err(|_| conflict())?;
+                self.appended = !keep_tail;
             }
         }
 
@@ -129,7 +139,7 @@ impl Guard {
             .census(uri, current.len())
             .map_err(|_| conflict())?;
         let count = census.references.count;
-        if same && count == old {
+        if same && count == old && !keep_tail {
             return Ok(());
         }
         let next = if new >= old {
@@ -139,7 +149,7 @@ impl Guard {
         }
         .ok_or_else(conflict)?;
         self.counts = Some((count, next));
-        let mut rebased = std::mem::take(parts).into_vec();
+        let mut rebased = std::mem::take(&mut patch.parts).into_vec();
         rebased.retain(|part| Some(&part.uri) != source.shared_strings_uri.as_ref());
         if self.appended || next != count || !census.hints_match {
             let limits = actual.package.read_limits();
@@ -157,14 +167,78 @@ impl Guard {
                 }
                 let mut values = Vec::new();
                 values
-                    .try_reserve_exact(after.len())
+                    .try_reserve_exact(current.len().saturating_add(after.len() - before.len()))
                     .map_err(|e| allocation("replayed shared-string table", e))?;
                 values.extend_from_slice(current);
                 values.extend_from_slice(&after[before.len()..]);
                 publish(xml, &values, current.len())
             })?;
         }
-        *parts = rebased.into_boxed_slice();
+        patch.parts = rebased.into_boxed_slice();
+        Ok(())
+    }
+
+    /// Rebind both the serialized references and the private keys of the
+    /// returned patch, so inverse, redo and durable snapshots agree.
+    fn relocate(
+        &mut self,
+        patch: &mut Patch,
+        target: &Workbook,
+        recipient: &Workbook,
+        range: Range<usize>,
+        start: usize,
+    ) -> Result<()> {
+        let grid = |uri: &litchi_opc::PackURI| {
+            target
+                .inner
+                .sheets
+                .iter()
+                .any(|sheet| &sheet.part_uri == uri && has_grid(sheet.kind))
+        };
+        let limits = recipient.inner.package.read_limits();
+        for change in &mut patch.parts {
+            if grid(&change.uri)
+                && let Some(xml) = edit::relocate(&change.after, range.clone(), start, &limits)?
+            {
+                if change.after_source.is_some() {
+                    return Err(super::invalid("cannot relocate a source-checked worksheet"));
+                }
+                change.after = Arc::new(xml);
+            }
+        }
+        for change in &mut patch.graph {
+            if change.action == GraphAction::Add
+                && grid(change.part.partname())
+                && let Some(xml) =
+                    edit::relocate(change.part.blob(), range.clone(), start, &limits)?
+            {
+                change.part.set_blob(xml);
+            }
+        }
+        let shift = |i| start + (i - range.start);
+        for change in &mut patch.changes {
+            if let Change::Cell {
+                after:
+                    State::Cell {
+                        shared_string: Some(key),
+                        ..
+                    },
+                ..
+            } = change
+                && range.contains(&key.raw())
+            {
+                *key = SharedStringKey::new(
+                    shift(key.raw()),
+                    Arc::clone(&target.inner.shared_string_lineage),
+                );
+            }
+        }
+        for index in &mut self.indexes {
+            if range.contains(index) {
+                *index = shift(*index);
+            }
+        }
+        self.indexes.sort_unstable();
         Ok(())
     }
 }

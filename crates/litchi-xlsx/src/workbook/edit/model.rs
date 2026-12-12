@@ -3109,14 +3109,15 @@ impl Patch {
             guard.validate(workbook)?;
         }
         let mut patch = self.clone();
-        if let Some(guard) = &mut patch.string_guard {
-            guard.rebase(self.source()?, self.target()?, workbook, &mut patch.parts)?;
+        if let Some(mut guard) = patch.string_guard.take() {
+            guard.rebase(self.source()?, self.target()?, workbook, &mut patch)?;
+            patch.string_guard = Some(guard);
         }
         if patch.parts.is_empty()
             && self.relationships.is_empty()
             && self.content_types.is_none()
             && self.svg_parts.is_empty()
-            && self.graph.is_empty()
+            && patch.graph.is_empty()
             && self.web.is_none()
             && self.svg_read_guards.is_empty()
             && self.svg_final_guards.is_empty()
@@ -3197,7 +3198,7 @@ impl Patch {
         for change in &self.relationships {
             change.apply(&mut package)?;
         }
-        for change in &self.graph {
+        for change in &patch.graph {
             change.validate(&package)?;
             change.apply(&mut package)?;
         }

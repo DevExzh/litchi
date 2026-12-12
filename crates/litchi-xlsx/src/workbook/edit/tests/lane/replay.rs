@@ -86,7 +86,7 @@ fn append_replay_cannot_resolve_a_dangling_index_on_another_sheet() {
 }
 
 #[test]
-fn inverse_rejects_a_later_reuse_even_when_the_reference_count_is_unchanged() {
+fn inverse_preserves_a_later_reuse_even_when_the_reference_count_is_unchanged() {
     let original = book();
     let append = set(&original, "Sheet1", "B1", "Published");
     let branch = set(append.package(), "Other", "A1", "Published");
@@ -94,8 +94,13 @@ fn inverse_rejects_a_later_reuse_even_when_the_reference_count_is_unchanged() {
     let reopened = Package::from_bytes(&branch.package().to_bytes().unwrap()).unwrap();
     for endpoint in [branch.package(), &reopened] {
         check_text(endpoint, "Other", "A1", "Published");
-        assert_conflict(endpoint, &inverse);
-        check_text(endpoint, "Other", "A1", "Published");
+        let undo = endpoint.apply(&inverse).unwrap();
+        check_text(undo.package(), "Other", "A1", "Published");
+        let redo = undo.package().apply(&undo.patch().inverse()).unwrap();
+        assert_eq!(
+            redo.package().to_bytes().unwrap(),
+            endpoint.to_bytes().unwrap()
+        );
     }
     let restored = append.package().apply(&inverse).unwrap();
     assert_eq!(
@@ -231,7 +236,7 @@ fn indexed_numeric_edit_does_not_depend_on_an_unchanged_neighbor() {
 }
 
 #[test]
-fn replayed_append_guards_its_inverse_against_new_consumers() {
+fn replayed_append_keeps_consumers_created_before_undo() {
     let original = book();
     let append = set(&original, "Sheet1", "B1", "Published");
     let disjoint = set(&original, "Other", "A1", "Last").into_package();
@@ -250,8 +255,10 @@ fn replayed_append_guards_its_inverse_against_new_consumers() {
         disjoint.to_bytes().unwrap()
     );
     let consumer = set(replay.package(), "Other", "A1", "Published");
-    assert_conflict(consumer.package(), &inverse);
-    check_text(consumer.package(), "Other", "A1", "Published");
+    let restored = consumer.package().apply(&inverse).unwrap();
+    check_text(restored.package(), "Other", "A1", "Published");
+    let items = restored.package().inner.shared_strings().unwrap().unwrap();
+    assert_eq!(items[4].as_str(), "Published");
 }
 
 #[test]
@@ -422,11 +429,26 @@ fn append_guard_distinguishes_equal_minima_at_different_coordinates() {
 }
 
 #[test]
-fn undo_keeps_an_independent_unreferenced_tail_at_its_original_index() {
+fn undo_keeps_an_independent_tail_at_its_original_index() {
     let original = book();
     let append = set(&original, "Sheet1", "B1", "NewLabel");
     let used = set(append.package(), "Other", "B1", "Later");
-    assert_conflict(used.package(), &append.patch().inverse());
+    let retained = used.package().apply(&append.patch().inverse()).unwrap();
+    check_text(retained.package(), "Other", "B1", "Later");
+    let table = retained
+        .package()
+        .inner
+        .shared_strings_uri
+        .as_ref()
+        .unwrap();
+    let xml = retained
+        .package()
+        .inner
+        .package
+        .get_part(table)
+        .unwrap()
+        .blob();
+    assert!(crate::raw::strings::edit::counts_match(xml, 4202, 6).unwrap());
     let unused = set(used.package(), "Other", "B1", "Sales");
     let undo = unused.package().apply(&append.patch().inverse()).unwrap();
     check_text(undo.package(), "Other", "B1", "Sales");
@@ -436,5 +458,65 @@ fn undo_keeps_an_independent_unreferenced_tail_at_its_original_index() {
     assert_eq!(
         redo.package().to_bytes().unwrap(),
         unused.package().to_bytes().unwrap()
+    );
+}
+
+#[test]
+fn replay_moves_only_the_new_slots_in_a_multi_sheet_patch() {
+    let original = book();
+    let mut tx = original.edit().unwrap();
+    tx.sheet("Sheet1")
+        .unwrap()
+        .unwrap()
+        .set("A2", "Spare")
+        .unwrap()
+        .set("B1", "First")
+        .unwrap()
+        .set("B2", "Second")
+        .unwrap()
+        .set("B3", 4)
+        .unwrap();
+    tx.add("Third")
+        .unwrap()
+        .set("D1", "Second")
+        .unwrap()
+        .set("E1", "First")
+        .unwrap();
+    let patch = tx.commit().unwrap();
+    let sibling = set(&original, "Other", "B1", "Sibling");
+    let replay = sibling.package().apply(patch.patch()).unwrap();
+    let saved = Package::from_bytes(&replay.package().to_bytes().unwrap()).unwrap();
+    for (sheet, at, label) in [
+        ("Sheet1", "A2", "Spare"),
+        ("Sheet1", "B1", "First"),
+        ("Sheet1", "B2", "Second"),
+        ("Third", "D1", "Second"),
+        ("Third", "E1", "First"),
+        ("Other", "B1", "Sibling"),
+    ] {
+        check_text(&saved, sheet, at, label);
+    }
+    let items = saved.inner.shared_strings().unwrap().unwrap();
+    assert_eq!(items[4].as_str(), "Sibling");
+    assert_eq!(items.len(), 7);
+    for (_, _, new) in replay
+        .patch()
+        .changes()
+        .iter()
+        .filter_map(crate::workbook::Change::cell)
+    {
+        if let crate::workbook::State::Cell {
+            content: Cell::Value(Value::Text(text)),
+            shared_string: Some(key),
+            ..
+        } = new
+        {
+            assert_eq!(&items[key.raw()], text);
+        }
+    }
+    let undo = saved.apply(&replay.patch().inverse()).unwrap();
+    assert_eq!(
+        undo.package().to_bytes().unwrap(),
+        sibling.package().to_bytes().unwrap()
     );
 }
