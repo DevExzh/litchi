@@ -34,6 +34,14 @@ def cell_text(file: File, path: PathArg) -> str | None:
 
 
 class ImportTests(unittest.TestCase):
+    def test_numbers_table_and_origin_in_import_help(self) -> None:
+        help_text = File.import_csv.__doc__ or ""
+        self.assertIn("/sheet[1]/table[1]/B2", help_text)
+        self.assertIn("fit", help_text)
+        file = L.create(FileFormat.Numbers)
+        commit = file.import_csv("/sheet[1]/table[1]/B2", "Item,Price\nWidget,19.99")
+        self.assertEqual(cell_text(commit.file, "/sheet[1]/table[1]/C3"), "19.99")
+
     def test_typed_import_into_every_workbook_format(self) -> None:
         for kind in WORKBOOKS:
             with self.subTest(kind=kind):
