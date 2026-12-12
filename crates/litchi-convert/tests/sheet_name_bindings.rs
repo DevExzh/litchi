@@ -1363,3 +1363,26 @@ fn native_calls_do_not_bind_to_same_spelled_function_declarations() {
         );
     }
 }
+
+#[test]
+fn external_local_alias_keeps_its_sheet_and_ordinal() {
+    let mut book = alias_book("'[1]Sales'!Outside");
+    book.external_books.push(xml::ExternalBook {
+        target: "source-data.xlsx".into(),
+        sheets: vec!["Data".into(), "Sales".into()],
+        names: vec!["Outside".into()],
+    });
+    let input = edit_part(
+        &xlsx_bytes(&book),
+        "/xl/externalLinks/externalLink1.xml",
+        |bytes| {
+            let source = String::from_utf8(std::mem::take(bytes)).unwrap();
+            *bytes=source.replace("name=\"Outside\"/>",r#"name="Outside" refersTo="Data!$C$1"/><definedName name="Outside" sheetId="1" refersTo="Sales!$C$1"/>"#)
+        .replace("</externalBook>",r#"<sheetDataSet><sheetData sheetId="0"><row r="1"><cell r="C1" t="n"><v>37</v></cell></row></sheetData><sheetData sheetId="1"><row r="1"><cell r="C1" t="n"><v>49</v></cell></row></sheetData></sheetDataSet></externalBook>"#).into_bytes();
+        },
+    );
+    let out = strict_export(&strict_export(&input, FileFormat::Xls), FileFormat::Xlsx);
+    let pkg = litchi_xlsx::Package::from_bytes(&out).unwrap();
+    let name = &pkg.workbook_ref().defined_names()[0];
+    assert!(name.reference.contains("[1]Sales"), "{name:?}");
+}

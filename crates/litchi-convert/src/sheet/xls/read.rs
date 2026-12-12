@@ -388,7 +388,7 @@ struct Context {
     filter_definitions: HashMap<usize, usize>,
     filter_uses: std::cell::RefCell<std::collections::BTreeSet<usize>>,
     qualify_names: bool,
-    extern_names: Vec<Vec<String>>,
+    extern_names: Vec<litchi_sheet::names::NameTable>,
     /// The model external book (one-based) of each external SUPBOOK.
     book_of: Vec<Option<u32>>,
     books: Vec<ExternalBook>,
@@ -436,7 +436,8 @@ impl Context {
                 last: reference.last_sheet_index(),
             })
             .collect();
-        context.extern_names = vec![Vec::new(); context.sup_books.len()];
+        context.extern_names =
+            vec![litchi_sheet::names::NameTable::default(); context.sup_books.len()];
         for name in links.external_names() {
             let text = match name.body() {
                 NameBody::ExternalDefinedName { name, .. }
@@ -448,7 +449,13 @@ impl Context {
                 .extern_names
                 .get_mut(usize::from(name.supporting_book_index()))
             {
-                names.push(text);
+                let local = match name.body() {
+                    NameBody::ExternalDefinedName { sheet_index, .. } => {
+                        sheet_index.map(usize::from)
+                    },
+                    _ => None,
+                };
+                names.push(NameScope::from_sheet(local), None, text);
             }
         }
         for (index, sup_book) in context.sup_books.iter().enumerate() {
@@ -456,7 +463,11 @@ impl Context {
                 context.books.push(ExternalBook {
                     target: decode_virtual_path(path),
                     sheets: sheets.clone(),
-                    names: context.extern_names.get(index).cloned().unwrap_or_default(),
+                    names: context.extern_names[index]
+                        .entries()
+                        .iter()
+                        .map(|b| b.spelling.clone())
+                        .collect(),
                 });
                 context
                     .book_of
@@ -618,22 +629,29 @@ impl Context {
                 let name = self
                     .extern_names
                     .get(sup_book)?
-                    .get(usize::from(index).checked_sub(1)?)?;
-                Some(NameTarget::Function(function_name(name)))
+                    .indexed(usize::from(index).checked_sub(1)?)?;
+                Some(NameTarget::Function(function_name(&name.spelling)))
             },
-            SupBook::External { .. } => {
+            SupBook::External { sheets, .. } => {
                 let name = self
                     .extern_names
                     .get(sup_book)?
-                    .get(usize::from(index).checked_sub(1)?)?;
+                    .indexed(usize::from(index).checked_sub(1)?)?;
+                if !self.extern_names[sup_book].unique(name.ordinal) {
+                    return None;
+                }
+                let first = match name.scope {
+                    NameScope::Sheet(tab) => Some(sheets.get(tab)?.clone()),
+                    NameScope::Workbook => None,
+                };
                 let book = (*self.book_of.get(sup_book)?)?;
                 Some(NameTarget::Defined(NameRef {
                     scope: SheetScope::External {
                         book,
-                        first: None,
+                        first,
                         last: None,
                     },
-                    name: name.clone(),
+                    name: name.spelling.clone(),
                 }))
             },
             SupBook::Other => None,
