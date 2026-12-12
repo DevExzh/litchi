@@ -101,6 +101,7 @@ pub(in crate::sheet) fn read_for_target(
     let mut retained = 0u64;
     let mut ambiguous_outline = None;
     let mut cell_destinations = false;
+    let mut has_formulas = false;
     // Row properties stay runs until every sheet has been counted.
     let mut row_runs = Vec::<(usize, u32, u32, RowInfo)>::new();
     let mut row_bytes = 0u64;
@@ -265,6 +266,7 @@ pub(in crate::sheet) fn read_for_target(
         let mut row_records = 0u64;
         let mut grid = Grid {
             cell_destinations: &mut cell_destinations,
+            has_formulas: &mut has_formulas,
             conditional_columns,
             inline_columns,
             book: &mut book,
@@ -488,6 +490,11 @@ pub(in crate::sheet) fn read_for_target(
         d.finish("styles.xml", FORMAT, Some(&formats.styles), rec)?;
     }
     let mut rendering = crate::shared::odf::verified::Rendering::new(FORMAT, target);
+    rendering.grid(
+        book.sheets.iter().any(|s| !s.cells.is_empty()),
+        has_formulas,
+        book.sheets.iter().any(|s| !s.merges.is_empty()),
+    );
     rendering.part("content.xml", &doc);
     if let Some(d) = &common {
         rendering.part("styles.xml", d);
@@ -968,6 +975,7 @@ struct Grid<'a, 'src, 'opts> {
     index: usize,
     retained: &'a mut u64,
     cell_destinations: &'a mut bool,
+    has_formulas: &'a mut bool,
     conditional_columns: Vec<(u32, u32, Node<'src, 'src>)>,
     inline_columns: bool,
     hidden_default: bool,
@@ -1341,6 +1349,7 @@ impl Grid<'_, '_, '_> {
         }
         let mut contains_time = false;
         if let Some(expr) = &formula {
+            *self.has_formulas = true;
             // Collect facts once per source expression. Repeated rows and
             // columns shift coordinates but retain the same function calls.
             let mut error_result = false;

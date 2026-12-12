@@ -44,6 +44,22 @@ impl Rendering {
         }
     }
 
+    /// Accumulate the materialized features before checking layout. A
+    /// visible row can be rejected as a unit without a second pass over
+    /// the cells, including ones inside a large repeated run.
+    #[cfg(feature = "ods")]
+    pub(crate) fn grid(&mut self, populated: bool, formulas: bool, merges: bool) {
+        for (present, category) in [
+            (populated, Category::Cells),
+            (formulas, Category::Formulas),
+            (merges, Category::Merges),
+        ] {
+            if present {
+                self.uncertain.insert(category);
+            }
+        }
+    }
+
     pub(crate) fn part(&mut self, part: &'static str, doc: &Document<'_>) {
         if self.source != self.target {
             self.odf(part, doc.root().raw);
@@ -144,7 +160,7 @@ impl Rendering {
                 self.rows = self.rows.saturating_add(repeat(n, "number-rows-repeated"));
                 self.cells = 0;
                 if self.rows > 256 || n.attribute((TABLENS, "visibility")) != Some("collapse") {
-                    self.uncertain.insert(Category::Dimensions);
+                    return Err(Category::Dimensions);
                 }
             },
             (Some(TABLENS), "table-cell") if calc && parent(TABLENS, "table-row") => {
