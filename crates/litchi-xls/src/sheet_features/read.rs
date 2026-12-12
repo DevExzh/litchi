@@ -1017,14 +1017,31 @@ impl crate::Worksheet {
         }
         let mut sources = Vec::new();
         let mut ordinal = 0_u16;
+        let explicit: std::collections::HashSet<_> = self
+            .conditional_formattings12()
+            .iter()
+            .flat_map(|group| group.rules().iter().map(|r| r.priority()))
+            .chain(extensions.iter().map(|ext| {
+                ext.future_rule()
+                    .map_or_else(|| ext.priority(), |r| r.priority())
+            }))
+            .collect();
         for group in self.conditional_formattings() {
             for (index, rule) in group.rules().iter().enumerate() {
-                ordinal = ordinal.saturating_add(1);
                 let extension = extensions.iter().find(|ext| {
                     ext.identifier() == group.identifier()
                         && ext.legacy_rule_index().map(usize::from) == Some(index)
                 });
-                let priority = extension.map_or(ordinal, crate::ConditionalExtension::priority);
+                let priority = extension.map_or_else(
+                    || {
+                        ordinal = ordinal.saturating_add(1);
+                        while ordinal < u16::MAX && explicit.contains(&ordinal) {
+                            ordinal += 1;
+                        }
+                        ordinal
+                    },
+                    crate::ConditionalExtension::priority,
+                );
                 sources.push((group.ranges(), Source::Classic(rule, priority, extension)));
             }
             for rule in extensions

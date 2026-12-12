@@ -739,7 +739,10 @@ impl Edit {
         let (_, layout) = self.sheet(sheet)?;
         let identifier = self.next_format_identifier(&layout);
         let priority = self.next_priority(&layout);
-        let bytes = format.encode(identifier, priority)?;
+        // Once an explicit priority exists, later classic rules would
+        // otherwise reuse positions already occupied by CF12 rules.
+        let explicit = layout.tail().any(|(_, r)| matches!(r.kind, CF12 | CF_EX));
+        let bytes = format.encode(identifier, priority, explicit)?;
         let position = self.format_units(&layout).len();
         let at = layout.formats_insert();
         self.insert(&layout, at, &bytes)?;
@@ -781,7 +784,7 @@ impl Edit {
         } else {
             self.next_priority(&layout)
         };
-        let bytes = format.encode(identifier, priority)?;
+        let bytes = format.encode(identifier, priority, future)?;
         self.replace(&layout, first, end, &bytes)
     }
 
@@ -1532,7 +1535,7 @@ impl Threshold {
 }
 
 impl Format {
-    fn encode(&self, identifier: u16, priority: u16) -> Result<Vec<u8>> {
+    fn encode(&self, identifier: u16, priority: u16, explicit: bool) -> Result<Vec<u8>> {
         let invalid = |_| {
             refused(
                 RefusalKind::InvalidValue,
@@ -1540,7 +1543,7 @@ impl Format {
             )
         };
         match &self.rule {
-            FormatRule::CellIs { operator, formulas } if !self.stop_if_true => {
+            FormatRule::CellIs { operator, formulas } if !self.stop_if_true && !explicit => {
                 encode::classic_format(
                     &self.ranges,
                     identifier,
@@ -1551,7 +1554,7 @@ impl Format {
                 )
                 .map_err(invalid)
             },
-            FormatRule::Expression(formula) if !self.stop_if_true => {
+            FormatRule::Expression(formula) if !self.stop_if_true && !explicit => {
                 encode::classic_format(&self.ranges, identifier, 2, 0, [formula, &[]], &self.style)
                     .map_err(invalid)
             },

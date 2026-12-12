@@ -1544,3 +1544,44 @@ fn chart_values_and_categories_bind_workbook_names_even_when_hidden() {
         );
     }
 }
+
+#[test]
+fn mixed_stop_rules_use_one_worksheet_priority_order() {
+    for mask in 1..7 {
+        let mut book = xml::Workbook::default();
+        let mut sheet = xml::Sheet::new("East");
+        for (i, col) in [1, 2, 1].into_iter().enumerate() {
+            sheet.conditional_formats.push(xml::ConditionalFormat {
+                ranges: vec![xml::Range::new(1, col, 1, col)],
+                rule: xml::CfRule::Expression(text::parse(&format!("A1>{i}")).unwrap()),
+                style: Default::default(),
+                stop_if_true: mask & (1 << i) != 0,
+            });
+        }
+        book.sheets.push(sheet);
+        let out = strict_export(
+            &strict_export(&xlsx_bytes(&book), FileFormat::Xls),
+            FileFormat::Xlsx,
+        );
+        let pkg = litchi_xlsx::Package::from_bytes(&out).unwrap();
+        let mut rules = pkg
+            .workbook_ref()
+            .sheets()
+            .next()
+            .unwrap()
+            .conditional_formattings()
+            .unwrap()
+            .into_iter()
+            .flat_map(|g| g.rules)
+            .collect::<Vec<_>>();
+        rules.sort_by_key(|r| r.priority);
+        assert_eq!(rules.len(), 3);
+        for (i, rule) in rules.iter().enumerate() {
+            assert!(
+                rule.formulas[0].contains(&format!(">{i}")),
+                "{mask} {rules:?}"
+            );
+            assert_eq!(rule.stop_if_true, mask & (1 << i) != 0);
+        }
+    }
+}
