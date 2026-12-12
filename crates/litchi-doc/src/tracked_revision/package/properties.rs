@@ -30,6 +30,44 @@ pub(crate) struct BookmarkRange {
 }
 
 impl RevisionEditor {
+    /// A matching literal must also survive every subsequent modifier.
+    /// Check the staged CHPX for each range, including modifiers of other
+    /// properties that can occupy the same display slot.
+    pub(crate) fn has_direct_character_value(
+        &self,
+        start: u32,
+        end: u32,
+        opcodes: &[u16],
+        direct: &[u8],
+    ) -> Result<bool> {
+        use crate::parts::chp::{CharacterProperties, FormatChecks};
+        use crate::sprm_operations as op;
+
+        let toggle = match opcodes {
+            [op::SPRM_C_F_BOLD] => Some(FormatChecks::BOLD),
+            [op::SPRM_C_F_ITALIC] => Some(FormatChecks::ITALIC),
+            [op::SPRM_C_F_VANISH] => Some(FormatChecks::HIDDEN),
+            [op::SPRM_C_F_D_STRIKE] => Some(FormatChecks::DOUBLE_STRIKE),
+            _ => None,
+        };
+        for group in self.character_groups(start, end)? {
+            if super::select_sprms(group, opcodes)? != direct {
+                return Ok(false);
+            }
+            if let Some(property) = toggle {
+                // select_sprms already proved there is one literal after
+                // the last style, reset and active revision wall. It
+                // therefore supplies its own value regardless of ancestry.
+                let (_, source, _) =
+                    CharacterProperties::decode_chpx(group, &mut Default::default())?;
+                if source.ordered.contains(property) {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    }
+
     /// The document's stylesheet, parsed from the current table stream.
     pub(crate) fn stylesheet(&self) -> Result<StyleSheet> {
         let fib = FileInformationBlock::parse(&self.word)?;

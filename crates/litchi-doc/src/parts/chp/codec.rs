@@ -16,6 +16,10 @@ impl CharacterLayer<'_> {
         self.toggles = Some(Self::toggle_values(style));
     }
 
+    pub(crate) fn finish(&self, properties: &CharacterProperties, source: &mut CharacterSource) {
+        source.ordered |= self.office.disputed(Self::toggle_values(properties));
+    }
+
     fn toggle_values(style: &CharacterProperties) -> FormatChecks {
         let mut toggles = FormatChecks::empty();
         toggles.set(FormatChecks::BOLD, style.is_bold == Some(true));
@@ -94,6 +98,7 @@ impl CharacterLayer<'_> {
         operand: u8,
     ) -> bool {
         self.assign(source, property);
+        self.office.apply(property, operand);
         source
             .relative
             .set(property, self.toggles.is_some() && operand > 1);
@@ -216,7 +221,7 @@ impl CharacterProperties {
         grpprl: &[u8],
         tolerance: &mut ToleranceReport,
     ) -> Result<Self> {
-        Self::decode_layer(grpprl, tolerance, CharacterLayer::default())
+        Self::decode_layer(grpprl, tolerance, &mut CharacterLayer::default())
             .map(|(properties, _, _)| properties)
     }
 
@@ -225,17 +230,21 @@ impl CharacterProperties {
         grpprl: &[u8],
         tolerance: &mut ToleranceReport,
     ) -> Result<(Self, CharacterSource, bool)> {
-        let layer = CharacterLayer {
+        let mut layer = CharacterLayer {
             toggles: Some(FormatChecks::empty()),
+            office: super::OfficeToggles::run(Default::default()),
             ..Default::default()
         };
-        Self::decode_layer(grpprl, tolerance, layer)
+        let (properties, mut source, selects_style) =
+            Self::decode_layer(grpprl, tolerance, &mut layer)?;
+        layer.finish(&properties, &mut source);
+        Ok((properties, source, selects_style))
     }
 
     pub(crate) fn decode_layer(
         grpprl: &[u8],
         tolerance: &mut ToleranceReport,
-        mut layer: CharacterLayer<'_>,
+        layer: &mut CharacterLayer<'_>,
     ) -> Result<(Self, CharacterSource, bool)> {
         let mut source = CharacterSource::default();
         let mut selects_style = false;
@@ -245,7 +254,7 @@ impl CharacterProperties {
         for sprm in sprms.iter() {
             if get_sprm_type(sprm.opcode) == 2 {
                 selects_style |= sprm.opcode == crate::sprm_operations::SPRM_C_ISTD;
-                Self::apply_sprm(&mut chp, &mut source, &mut layer, &sprm, tolerance)?;
+                Self::apply_sprm(&mut chp, &mut source, layer, &sprm, tolerance)?;
             }
         }
 
@@ -489,6 +498,7 @@ impl CharacterProperties {
             },
             // Operation 0x31: sprmCIstdPermute - Style permutation
             0x31 => {
+                layer.office.unsupported();
                 source.ordered = FormatChecks::all();
                 // Style permutation for fast saves
             },
@@ -513,6 +523,9 @@ impl CharacterProperties {
             },
             // Operation 0x37: sprmCFStrike - Strikethrough
             0x37 => {
+                // Single and double strike share one display slot in
+                // LibreOffice. Even a single-strike off clears double strike.
+                layer.office.apply(FormatChecks::DOUBLE_STRIKE, 0);
                 if let Some(val) = sprm.operand_byte() {
                     chp.is_strikethrough = Some(Self::get_toggle_value(val, chp.is_strikethrough));
                 }
@@ -663,6 +676,7 @@ impl CharacterProperties {
             },
             // Operation 0x47: sprmCMajority - Majority formatting
             0x47 => {
+                layer.office.unsupported();
                 source.ordered = FormatChecks::all();
                 // Complex majority formatting - not commonly used
             },
@@ -700,6 +714,7 @@ impl CharacterProperties {
             },
             // Operation 0x4C: sprmCMajority50 - Majority formatting (Word 6.0)
             0x4C => {
+                layer.office.unsupported();
                 source.ordered = FormatChecks::all();
                 // Complex majority formatting
             },
@@ -906,7 +921,8 @@ impl CharacterProperties {
             },
             // Default: Unknown or unsupported SPRM
             _ => {
-                // Silently ignore unknown SPRMs
+                // Preserve unknown bytes and require an explicit toggle.
+                layer.office.unsupported();
             },
         }
         Ok(())

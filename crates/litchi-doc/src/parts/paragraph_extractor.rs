@@ -14,7 +14,9 @@
 //! properties of the following part.
 
 use super::super::package::Result;
-use super::chp::{CharacterLayer, CharacterProperties, CharacterSource, FormatChecks};
+use super::chp::{
+    CharacterLayer, CharacterProperties, CharacterSource, FormatChecks, OfficeToggles,
+};
 use super::chp_bin_table::{CharacterFormat, ChpBinTable, ResolvedCharacterFormat};
 use super::pap::ParagraphProperties;
 #[cfg(test)]
@@ -1034,12 +1036,9 @@ pub(crate) fn cascade_character_properties_with_table(
     // repair in the document report; this lazy cascade applies the same
     // repairs without recording them a second time.
     let mut repairs = crate::leniency::ToleranceReport::default();
-    let (mut paragraph_baseline, mut baseline_source, _) = CharacterProperties::decode_layer(
-        table_style_chpx,
-        &mut repairs,
-        CharacterLayer::default(),
-    )?;
     let mut inherited = CharacterLayer::default();
+    let (mut paragraph_baseline, mut baseline_source, _) =
+        CharacterProperties::decode_layer(table_style_chpx, &mut repairs, &mut inherited)?;
     for sprm in Grpprl::parse(paragraph_style_chpx)?.iter() {
         CharacterProperties::apply_sprm(
             &mut paragraph_baseline,
@@ -1051,6 +1050,7 @@ pub(crate) fn cascade_character_properties_with_table(
     }
     let mut layer = CharacterLayer {
         paragraph: Some((&paragraph_baseline, baseline_source)),
+        office: OfficeToggles::run(inherited.office),
         ..Default::default()
     };
     layer.select_style(&paragraph_baseline);
@@ -1067,10 +1067,9 @@ pub(crate) fn cascade_character_properties_with_table(
                     "sprmCIstd is missing its style index".to_string(),
                 )
             })?;
-            let style_chpx = stylesheet
+            let (resolved, style_chpx) = stylesheet
                 .map(|styles| styles.resolve_character_style_sprms(requested))
                 .transpose()?
-                .map(|(_, character)| character)
                 .unwrap_or_default();
             let mut styled = paragraph_baseline.clone();
             *source = baseline_source;
@@ -1084,6 +1083,10 @@ pub(crate) fn cascade_character_properties_with_table(
                     &mut repairs,
                 )?;
             }
+            if resolved.is_none() {
+                character_style.office.unsupported();
+            }
+            layer.office.select(character_style.office);
             styled.style_index = Some(requested);
             styled.preserve_style_state(&current);
             layer.select_style(&styled);
@@ -1093,6 +1096,7 @@ pub(crate) fn cascade_character_properties_with_table(
             CharacterProperties::apply_sprm(&mut current, source, &mut layer, &sprm, &mut repairs)?;
         }
     }
+    layer.finish(&current, source);
     Ok(current)
 }
 

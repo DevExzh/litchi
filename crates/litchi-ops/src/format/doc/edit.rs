@@ -267,7 +267,7 @@ pub(super) fn paragraph_toggle(
     };
     let target = Target::of(node, true)?;
     // Coalesced Boolean edits can undo literal values only.
-    if target.relative_toggle(&format).is_some() {
+    if target.byte_patch_toggle(&format).is_some() {
         return Ok(None);
     }
     let holds = target.holds(&format);
@@ -578,19 +578,22 @@ impl Target {
         })
     }
 
-    fn relative_toggle(&self, format: &Format) -> Option<(CharacterProperty, bool)> {
+    fn byte_patch_toggle(&self, format: &Format) -> Option<(CharacterProperty, bool)> {
         let (flag, property, value) = match format {
             Format::Bold(v) => (FormatChecks::BOLD, CharacterProperty::Bold, *v),
             Format::Italic(v) => (FormatChecks::ITALIC, CharacterProperty::Italic, *v),
             _ => return None,
         };
-        let relative = match self {
-            Self::Paragraph { runs, .. } => runs
-                .iter()
-                .any(|(r, _)| r.relative_toggles().contains(flag)),
-            Self::Run { run, .. } => run.relative_toggles().contains(flag),
+        // The Boolean patch compares only the previous literal. The native
+        // byte-patch path also verifies the rest of the modifier sequence.
+        let needs_patch = |run: &litchi_doc::Run| {
+            (run.relative_toggles() | run.ordered_format_checks()).contains(flag)
         };
-        relative.then_some((property, value))
+        let required = match self {
+            Self::Paragraph { runs, .. } => runs.iter().any(|(r, _)| needs_patch(r)),
+            Self::Run { run, .. } => needs_patch(run),
+        };
+        required.then_some((property, value))
     }
 
     /// Whether every run of the target already reads as `format`.
@@ -869,7 +872,7 @@ impl Doc {
                     ));
                 }
                 for format in &assignment.formats {
-                    if let Some((property, enabled)) = target.relative_toggle(format)
+                    if let Some((property, enabled)) = target.byte_patch_toggle(format)
                         && (changed_style || !target.holds(format))
                     {
                         changes.push(NativeFormatting::Toggle(
@@ -902,7 +905,7 @@ impl Doc {
                         .any(|f| matches!(f, Format::Style(_)) && !target.holds(f));
                 for format in &assignment.formats {
                     if matches!(format, Format::Style(_))
-                        || target.relative_toggle(format).is_some()
+                        || target.byte_patch_toggle(format).is_some()
                         || !style_changes_formatting && target.holds(format)
                     {
                         continue;

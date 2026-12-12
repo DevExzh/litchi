@@ -65,6 +65,7 @@ pub(crate) struct CharacterLayer<'a> {
     /// value. Direct run lists instead have a fixed style baseline.
     pub(crate) toggles: Option<FormatChecks>,
     pub(crate) direct: FormatChecks,
+    pub(crate) office: super::OfficeToggles,
 }
 
 /// Character Properties structure.

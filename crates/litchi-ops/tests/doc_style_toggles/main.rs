@@ -4,6 +4,8 @@
 use litchi_ops::{File, Key, open_bytes, props};
 use std::path::PathBuf;
 
+mod agreement;
+
 const RUN: &str = "/body/p[1]/r[1]";
 const KEYS: [&str; 4] = ["bold", "italic", "hidden", "dstrike"];
 const OPCODES: [u16; 4] = [0x0835, 0x0836, 0x083c, 0x2a53];
@@ -30,6 +32,11 @@ fn styled_run(style: Option<usize>, character: bool, modifiers: &[u8]) -> Vec<u8
     }
     bytes[offset..offset + len].copy_from_slice(&group);
 
+    replace_run_group(&mut bytes, &[modifiers, &[0x43, 0x4a, 32, 0]].concat());
+    bytes
+}
+
+fn replace_run_group(bytes: &mut [u8], modifiers: &[u8]) {
     // Redirect only the first run of the CHPX FKP into its unused middle.
     let page = &mut bytes[3584..4096];
     assert_eq!(page[511], 33);
@@ -37,7 +44,6 @@ fn styled_run(style: Option<usize>, character: bool, modifiers: &[u8]) -> Vec<u8
     assert_eq!(page[slot], 6);
     let mut direct = page[slot + 1..slot + 7].to_vec();
     direct.extend(modifiers);
-    direct.extend([0x43, 0x4a, 32, 0]);
     let start = 170;
     assert!(
         page[136..169]
@@ -47,7 +53,6 @@ fn styled_run(style: Option<usize>, character: bool, modifiers: &[u8]) -> Vec<u8
     page[136] = (start / 2) as u8;
     page[start] = direct.len() as u8;
     page[start + 1..][..direct.len()].copy_from_slice(&direct);
-    bytes
 }
 
 fn values(file: &File) -> [bool; 4] {

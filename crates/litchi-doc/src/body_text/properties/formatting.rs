@@ -137,11 +137,11 @@ impl Edit {
         // emitted by the writer for a fresh Word 97 document.
         let mut direct = opcodes[0].to_le_bytes().to_vec();
         direct.extend_from_slice(operand);
-        let before = self
+        if self
             .editor
-            .uniform_character_sprms(span.start_cp, span.end_cp, opcodes)
-            .map_err(Error::Invalid)?;
-        if before.as_deref() == Some(direct.as_slice()) {
+            .has_direct_character_value(span.start_cp, span.end_cp, opcodes, &direct)
+            .map_err(Error::Invalid)?
+        {
             return Ok(false);
         }
         self.ensure_operation_capacity()?;
