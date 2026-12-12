@@ -5,6 +5,8 @@
 //! in a [`Report`](crate::Report) through the crate's recorder.
 
 mod bridge;
+#[cfg(any(feature = "rtf", feature = "odt"))]
+mod direction;
 mod from_doc;
 #[cfg(feature = "odt")]
 mod odt;

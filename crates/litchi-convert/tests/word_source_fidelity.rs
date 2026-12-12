@@ -822,3 +822,37 @@ fn a_header_does_not_switch_binary_page_numbers_to_roman() {
         litchi_doc::parts::numbering::NumberFormat::Arabic
     );
 }
+
+#[test]
+fn physical_rtf_alignment_is_resolved_with_the_final_direction() {
+    for (side, expect) in [("ql", "right"), ("qr", "left")] {
+        for controls in [format!(r"\rtlpar\{side}"), format!(r"\{side}\rtlpar")] {
+            let rtf = format!(r"{{\rtf1\ansi {controls} \u1508?\u1512?\u1497?}}");
+            let result = xml(rtf.as_bytes(), "/word/document.xml");
+            assert!(
+                result.contains(&format!(r#"<w:jc w:val="{expect}""#)),
+                "{result}"
+            );
+        }
+    }
+}
+
+#[test]
+fn rtl_logical_indents_and_tab_stops_stay_in_word_coordinates() {
+    let source = br"{\rtf1\rtlpar\qr\lin720\rin1440\tx1200\tqr\tx2000 First\tab Second}";
+    let result = xml(source, "/word/document.xml");
+    for expected in [
+        r#"w:left="720""#,
+        r#"w:right="1440""#,
+        r#"w:pos="1200""#,
+        r#"w:pos="2000""#,
+    ] {
+        assert!(result.contains(expected), "{result}");
+    }
+    let styles = r#"<o:automatic-styles xmlns:f="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><s:style s:name="P" s:family="paragraph"><s:paragraph-properties f:margin-left="0.5in" s:writing-mode="rl-tb"><s:tab-stops><s:tab-stop s:position="1in" s:type="right"/></s:tab-stops></s:paragraph-properties></s:style></o:automatic-styles>"#;
+    let output = xml(
+        &odt(styles, r#"<t:p t:style-name="P">A<t:tab/>B</t:p>"#),
+        "/word/document.xml",
+    );
+    assert!(output.contains(r#"w:pos="2160""#), "{output}");
+}

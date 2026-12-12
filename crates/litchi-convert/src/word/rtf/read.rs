@@ -779,6 +779,10 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
                 .minus(&doc.defaults.paragraph),
             ..Default::default()
         };
+        if paragraph.props.bidi == Some(true) && paragraph.props.alignment.is_none() {
+            // An explicit logical start must survive a different style's alignment.
+            paragraph.props.alignment = Some(Alignment::Left);
+        }
         budget.charge(retained::para_heap(&paragraph.props))?;
         let mut separated = false;
         // The paragraph-end sentinel visits events at the end of the last run,

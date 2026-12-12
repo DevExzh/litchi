@@ -1,6 +1,7 @@
 //! Named and automatic styles. Automatic styles are local to their XML part.
 
 use super::*;
+use crate::word::direction;
 use crate::word::to_doc::{overlay_paragraph, overlay_run};
 use litchi_core::RGBColor;
 
@@ -93,22 +94,13 @@ fn alignment_name(n: Element<'_>) -> Option<&str> {
     child(n, STYLENS, "paragraph-properties")?.attribute((FONS, "text-align"))
 }
 
-// Word interprets left/right relative to paragraph direction. ODF start/end
-// are logical, but an explicit physical side must stay fixed in RTL text.
-fn physical_side(name: Option<&str>, rtl: bool) -> Option<Alignment> {
-    match name? {
-        "right" => Some(if rtl {
-            Alignment::Left
-        } else {
-            Alignment::Right
-        }),
-        "left" => Some(if rtl {
-            Alignment::Right
-        } else {
-            Alignment::Left
-        }),
+fn resolve(p: &mut ParaProps, side: Option<&str>, rtl: bool) {
+    let physical = match side {
+        Some("left") => Some(Alignment::Left),
+        Some("right") => Some(Alignment::Right),
         _ => None,
-    }
+    };
+    direction::resolve(p, rtl, physical, direction::Source::Odt);
 }
 
 impl<'a> Catalog<'a> {
@@ -164,9 +156,7 @@ impl<'a> Catalog<'a> {
                 if family == "paragraph" {
                     self.default_bidi = para.bidi.unwrap_or(false);
                     self.default_alignment = alignment_name(n);
-                    if let Some(side) = physical_side(self.default_alignment, self.default_bidi) {
-                        para.alignment = Some(side);
-                    }
+                    resolve(&mut para, self.default_alignment, self.default_bidi);
                 }
                 overlay_run(&mut doc.defaults.run, &run);
                 overlay_paragraph(&mut doc.defaults.paragraph, &para);
@@ -277,12 +267,11 @@ impl<'a> Catalog<'a> {
                 side = side.or_else(|| alignment_name(self.named[i]));
                 parent = doc.styles[i].based_on;
             }
-            if let Some(side) = physical_side(
+            resolve(
+                &mut doc.styles[index].paragraph,
                 side.or(self.default_alignment),
                 rtl.unwrap_or(self.default_bidi),
-            ) {
-                doc.styles[index].paragraph.alignment = Some(side);
-            }
+            );
         }
         for node in std::mem::take(&mut self.relative_sizes) {
             self.resolve_sizes(node, doc, rec)?;
@@ -457,11 +446,8 @@ impl<'a> Catalog<'a> {
                 overlay_paragraph(para, &e.para);
             }
         }
-        if family == "paragraph"
-            && chain[0].is_some_and(|e| e.index.is_none())
-            && let Some(side) = physical_side(side, rtl)
-        {
-            para.alignment = Some(side);
+        if family == "paragraph" && chain[0].is_some_and(|e| e.index.is_none()) {
+            resolve(para, side, rtl);
         }
         true
     }

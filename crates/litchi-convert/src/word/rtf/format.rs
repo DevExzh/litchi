@@ -1,3 +1,4 @@
+use crate::word::direction;
 use crate::word::model::*;
 use litchi_core::RGBColor;
 use litchi_rtf::raw as r;
@@ -105,12 +106,7 @@ impl Styles {
 
     pub(super) fn paragraph(&self, p: &r::Paragraph) -> ParaProps {
         let logical = &p.logical_indentation;
-        let (left, right) = if p.direction == Some(r::TextDirection::RightToLeft) {
-            (logical.end, logical.start)
-        } else {
-            (logical.start, logical.end)
-        };
-        ParaProps {
+        let mut props = ParaProps {
             style: p
                 .paragraph_style
                 .and_then(|id| self.paragraphs.get(&id).copied()),
@@ -120,8 +116,8 @@ impl Styles {
                 r::Alignment::Center => Alignment::Center,
                 r::Alignment::Justify => Alignment::Justify,
             }),
-            indent_left: Some(left.unwrap_or(p.indentation.left)),
-            indent_right: Some(right.unwrap_or(p.indentation.right)),
+            indent_left: Some(p.indentation.left),
+            indent_right: Some(p.indentation.right),
             indent_first_line: Some(p.indentation.first_line),
             indent_first_line_chars: logical.first_line_character_units,
             indent_left_chars: logical.left_character_units,
@@ -184,7 +180,19 @@ impl Styles {
                 })
                 .collect(),
             ..Default::default()
-        }
+        };
+        let side = props.alignment;
+        let rtl = props.bidi.unwrap_or(false);
+        direction::resolve(
+            &mut props,
+            rtl,
+            side,
+            direction::Source::Rtf {
+                start: logical.start,
+                end: logical.end,
+            },
+        );
+        props
     }
 }
 
