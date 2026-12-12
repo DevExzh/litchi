@@ -357,3 +357,17 @@ fn a_dual_format_presentation_gains_no_equation() {
         assert_eq!(file.to_bytes().unwrap(), source);
     }
 }
+
+#[cfg(feature = "equation")]
+#[test]
+fn equivalent_equation_input_keeps_the_storage_and_preview() {
+    let omml = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:r><m:t>q</m:t></m:r></m:oMath>"#;
+    for file in owners(FIXTURE) {
+        for (key, value) in [("latex", "x+z"), ("omml", omml)] {
+            let assignment = || props! { litchi_ops::Key::wire(key) => value };
+            let first = reopen(&file.set(EQUATION, assignment()).unwrap());
+            let second = first.set(EQUATION, assignment()).unwrap();
+            assert!(first.to_bytes().unwrap() == second.to_bytes().unwrap());
+        }
+    }
+}
