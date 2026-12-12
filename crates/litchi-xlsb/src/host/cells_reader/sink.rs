@@ -8,20 +8,9 @@ use crate::binary_index::CellOffset;
 use crate::formula::{FormulaStreams, Group, ParsedFormula};
 use crate::package::cell::{Cell, CellHeader, CheckedFormula};
 use crate::package::error::Result;
-use crate::package::formula::Context;
 use crate::package::shared_strings::SharedString;
 use crate::raw::Limits;
 use std::sync::Arc;
-
-pub(crate) trait FormulaContext {
-    fn get(&self) -> Result<&Context>;
-}
-
-impl FormulaContext for Context {
-    fn get(&self) -> Result<&Context> {
-        Ok(self)
-    }
-}
 
 /// Formula storage survives lookahead only when a sink needs the wire bytes.
 pub(crate) trait CellSink {

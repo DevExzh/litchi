@@ -5,8 +5,8 @@
 
 //! BIFF12 stream decoding and worksheet feature orchestration.
 
+use super::CellSink;
 use super::model::{CellsReader, Dimensions};
-use super::{CellSink, FormulaContext};
 use super::{DataRecord, FormulaSite, GroupRole};
 use crate::binary_index::{CellOffset, LimitKind};
 use crate::conditional_formatting::{Formatting, parse_classic_header};
@@ -16,7 +16,7 @@ use crate::merged_cells::MergedCell;
 use crate::package::cell::{Cell, CheckedFormula};
 use crate::package::data_validation::parse_collection_settings;
 use crate::package::error::{Error, Result};
-use crate::package::formula::Group;
+use crate::package::formula::{Context, Group};
 use crate::package::records::Stream;
 use crate::package::shared_strings::SharedString;
 use crate::package::web_extension_bindings::Binding;
@@ -33,7 +33,7 @@ where
     pub fn new(
         mut iter: Stream<RS>,
         shared_strings: &'a [SharedString],
-        formula_context: &'a dyn FormulaContext,
+        formula_context: &'a Context,
         cell_xf_count: usize,
         raw_limits: crate::raw::Limits,
         leniency: Leniency,
@@ -237,7 +237,7 @@ where
                                     tokens,
                                     extra,
                                     None,
-                                    self.formula_context.get()?,
+                                    self.formula_context,
                                     self.raw_limits,
                                 ))
                             };
@@ -248,7 +248,7 @@ where
                                     group,
                                     row,
                                     header.col,
-                                    self.formula_context.get()?,
+                                    self.formula_context,
                                     self.raw_limits,
                                 )?
                             } else {
@@ -473,7 +473,7 @@ where
                             val: "binding count exceeds 65,536",
                         });
                     }
-                    let context = self.formula_context.get()?;
+                    let context = self.formula_context;
                     let binding = Binding::parse_payload(
                         &self.buf,
                         |index| context.is_internal_single_sheet_xti(index),

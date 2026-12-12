@@ -20,7 +20,7 @@ use super::catalog::{Kind, State};
 use super::model::Workbook;
 use crate::external_link::{ExternalLinkLimits, Link};
 use crate::leniency::{Leniency, Tolerance, ToleranceReport};
-use crate::package::cells_reader::{CellSink, CellsReader, FormulaContext};
+use crate::package::cells_reader::{CellSink, CellsReader};
 use crate::package::error::{Error, Result};
 use crate::package::formula::{Context, Definition, ExternalBook};
 use crate::package::records::Stream;
@@ -136,7 +136,6 @@ struct MaterializationInputs {
     name: String,
     shared_strings: Arc<Vec<SharedString>>,
     formula_context: Context,
-    workbook_position: usize,
     cell_xf_count: usize,
     comments_part: Option<PackURI>,
 }
@@ -1872,20 +1871,7 @@ impl SourceBackedWorksheet {
         scan_limits: Option<crate::binary_index::Limits>,
         sink: &mut S,
     ) -> Result<(ControlFlow<S::Break>, ToleranceReport)> {
-        if self.inner.incomplete_formula_context {
-            return Err(Error::UnsupportedFeature(
-                "source-backed XLSB worksheet materialization requires deferred PivotTable formula owners",
-            ));
-        }
-        let context = SheetContext {
-            sheet: self,
-            loaded: OnceCell::new(),
-        };
-        if scan_limits.is_none() {
-            // Complete materialization promises to check the workbook table
-            // catalog even on sheets without any formula-bearing records.
-            context.get()?;
-        }
+        let context = self.worksheet_context()?;
         let comments = Self::worksheet_relationships(part)?;
         let strings = self.inner.shared_strings()?;
         let xf_count = self.inner.styles()?.cell_xfs.len();
@@ -1952,18 +1938,28 @@ impl SourceBackedWorksheet {
         )
     }
 
-    /// What reading the worksheet stream needs, with every refusal the
-    /// materialization raises before it reads the stream (shared with the
-    /// cell cursor).
-    fn materialization_inputs(&self, partname: PackURI) -> Result<MaterializationInputs> {
+    /// Validate workbook dependencies before reading any worksheet records.
+    /// The owner caches the admitted tables and external books across sheets.
+    fn worksheet_context(&self) -> Result<Context> {
         if self.inner.incomplete_formula_context {
             return Err(Error::UnsupportedFeature(
                 "source-backed XLSB worksheet materialization requires deferred PivotTable formula owners",
             ));
         }
-        let metadata = self.metadata();
-        let external_books = self.inner.external_books()?;
-        let tables = self.inner.tables()?;
+        let mut context = self
+            .inner
+            .formula_context
+            .for_sheet(self.metadata().workbook_position);
+        context.external_books = self.inner.external_books()?;
+        context.tables = self.inner.tables()?;
+        Ok(context)
+    }
+
+    /// What reading the worksheet stream needs, with every refusal the
+    /// materialization raises before it reads the stream (shared with the
+    /// cell cursor).
+    fn materialization_inputs(&self, partname: PackURI) -> Result<MaterializationInputs> {
+        let formula_context = self.worksheet_context()?;
         let worksheet_part = self.inner.package.part(&partname)?;
         let comments_part = Self::worksheet_relationships(&worksheet_part)?;
         let worksheet_data = worksheet_part.data()?;
@@ -1976,15 +1972,11 @@ impl SourceBackedWorksheet {
         }
         let shared_strings = self.inner.shared_strings()?;
         let styles = self.inner.styles()?;
-        let mut formula_context = self.inner.formula_context.clone();
-        formula_context.external_books = external_books;
-        formula_context.tables = Arc::clone(&tables);
         Ok(MaterializationInputs {
             data: worksheet_data,
-            name: metadata.name.clone(),
+            name: self.metadata().name.clone(),
             shared_strings,
             formula_context,
-            workbook_position: metadata.workbook_position,
             cell_xf_count: styles.cell_xfs.len(),
             comments_part,
         })
@@ -2022,26 +2014,6 @@ impl SourceBackedWorksheet {
             .ok_or(Error::UnsupportedFeature(
                 "selected XLSB sheet tab has no physical sheet part",
             ))
-    }
-}
-
-/// One deferred context for cell formulas, CF, DV and web bindings.
-struct SheetContext<'a> {
-    sheet: &'a SourceBackedWorksheet,
-    loaded: OnceCell<Context>,
-}
-
-impl FormulaContext for SheetContext<'_> {
-    fn get(&self) -> Result<&Context> {
-        self.loaded.get_or_try_init(|| {
-            let inner = &self.sheet.inner;
-            let mut context = inner
-                .formula_context
-                .for_sheet(self.sheet.metadata().workbook_position);
-            context.external_books = inner.external_books()?;
-            context.tables = inner.tables()?;
-            Ok(context)
-        })
     }
 }
 

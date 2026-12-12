@@ -4,7 +4,7 @@ use crate::conditional_formatting::Formatting;
 use crate::hyperlinks::Hyperlink;
 use crate::merged_cells::MergedCell;
 use crate::package::data_validation::{Settings, Validation};
-use crate::package::formula::Group;
+use crate::package::formula::{Context, Group};
 use crate::package::records::Stream;
 use crate::package::shared_strings::SharedString;
 use crate::package::web_extension_bindings::Binding;
@@ -36,7 +36,7 @@ where
 {
     pub(super) iter: Stream<RS>,
     pub(super) shared_strings: &'a [SharedString],
-    pub(super) formula_context: &'a dyn super::FormulaContext,
+    pub(super) formula_context: &'a Context,
     pub(super) cell_xf_count: usize,
     pub(super) raw_limits: crate::raw::Limits,
     pub(super) dimensions: Dimensions,

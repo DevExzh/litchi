@@ -22,5 +22,5 @@ pub(crate) use model::CellsReader;
 )]
 pub(crate) use model::Dimensions;
 pub(crate) use payload::{CellContent, Scalar, decode_cell, shared_value};
-pub(crate) use sink::{CellSink, FormulaContext};
+pub(crate) use sink::CellSink;
 pub(crate) use validation::{parse_dimensions, parse_row_info};

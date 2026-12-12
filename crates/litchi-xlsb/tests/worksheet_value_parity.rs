@@ -14,6 +14,8 @@ use std::ops::ControlFlow;
 
 #[path = "worksheet_value_parity/boundaries.rs"]
 mod boundaries;
+#[path = "worksheet_value_parity/dependencies.rs"]
+mod dependencies;
 #[path = "worksheet_value_parity/groups.rs"]
 mod groups;
 #[path = "worksheet_value_parity/mutations.rs"]
