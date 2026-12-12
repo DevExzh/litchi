@@ -277,6 +277,25 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
         formatting.font_ref = primary;
     }
     doc.defaults.run = styles.run(&formatting, raw);
+    let lang = raw.language_defaults();
+    doc.defaults.run.language.latin = doc
+        .defaults
+        .run
+        .language
+        .latin
+        .or(lang.primary.map(|id| id.value()));
+    doc.defaults.run.language.east_asia = doc
+        .defaults
+        .run
+        .language
+        .east_asia
+        .or(lang.east_asian.map(|id| id.value()));
+    doc.defaults.run.language.bidi = doc
+        .defaults
+        .run
+        .language
+        .bidi
+        .or(lang.complex_script.map(|id| id.value()));
     let font = |id: Option<u16>| raw.font_table().get(id?).map(|f| f.name.to_string());
     if let Some(c) = default.character() {
         if let Some(name) = font(c.low_ansi_font) {
@@ -1789,6 +1808,9 @@ fn audit_run(f: &r::Formatting, rec: &mut Recorder<'_>) -> Result<()> {
         ..f.associated
     };
     if unmapped_associated != Default::default()
+        || (f.language_no_proof.is_some() && f.language_no_proof != f.language)
+        || (f.east_asian_language_no_proof.is_some()
+            && f.east_asian_language_no_proof != f.east_asian_language)
         || f.underline == r::UnderlineStyle::Hairline
         || (f.background_color.is_some() && f.highlight_color.is_some())
         || differs!(
@@ -1801,8 +1823,6 @@ fn audit_run(f: &r::Formatting, rec: &mut Recorder<'_>) -> Result<()> {
             character_shading,
             character_grid,
             character_type,
-            language_no_proof,
-            east_asian_language_no_proof,
             insert_rsid,
             delete_rsid,
             char_style_rsid
@@ -1814,22 +1834,26 @@ fn audit_run(f: &r::Formatting, rec: &mut Recorder<'_>) -> Result<()> {
 }
 fn audit_paragraph(p: &r::Paragraph, rec: &mut Recorder<'_>) -> Result<()> {
     let para = r::Paragraph::default();
-    if differs!(
-        p,
-        para,
-        logical_indentation,
-        spacing_policy,
-        borders,
-        shading,
-        frame,
-        drop_cap,
-        revision,
-        legacy_numbering,
-        side_by_side,
-        no_auto_tab_indent,
-        line_breaking,
-        paragraph_rsid
-    ) {
+    if p.spacing_policy.list_before.is_some()
+        || p.spacing_policy.list_after.is_some()
+        || !p.spacing_policy.snap_to_line_grid
+        || p.line_breaking.adjust_right_indent
+        || p.line_breaking.wrapping != Default::default()
+        || p.line_breaking.font_alignment != Default::default()
+        || differs!(
+            p,
+            para,
+            borders,
+            shading,
+            frame,
+            drop_cap,
+            revision,
+            legacy_numbering,
+            side_by_side,
+            no_auto_tab_indent,
+            paragraph_rsid
+        )
+    {
         unsupported(rec, Category::ParagraphFormatting)?;
     }
     Ok(())

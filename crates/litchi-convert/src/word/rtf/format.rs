@@ -104,6 +104,12 @@ impl Styles {
     }
 
     pub(super) fn paragraph(&self, p: &r::Paragraph) -> ParaProps {
+        let logical = &p.logical_indentation;
+        let (left, right) = if p.direction == Some(r::TextDirection::RightToLeft) {
+            (logical.end, logical.start)
+        } else {
+            (logical.start, logical.end)
+        };
         ParaProps {
             style: p
                 .paragraph_style
@@ -114,9 +120,19 @@ impl Styles {
                 r::Alignment::Center => Alignment::Center,
                 r::Alignment::Justify => Alignment::Justify,
             }),
-            indent_left: Some(p.indentation.left),
-            indent_right: Some(p.indentation.right),
+            indent_left: Some(left.unwrap_or(p.indentation.left)),
+            indent_right: Some(right.unwrap_or(p.indentation.right)),
             indent_first_line: Some(p.indentation.first_line),
+            indent_first_line_chars: logical.first_line_character_units,
+            indent_left_chars: logical.left_character_units,
+            indent_right_chars: logical.right_character_units,
+            mirror_indents: logical.mirrored.then_some(true),
+            space_before_auto: p.spacing_policy.automatic_before.then_some(true),
+            space_after_auto: p.spacing_policy.automatic_after.then_some(true),
+            contextual_spacing: p.spacing_policy.contextual_spacing.then_some(true),
+            auto_space_east_asian_latin: p.line_breaking.auto_space_alphabetic.then_some(true),
+            auto_space_east_asian_numbers: p.line_breaking.auto_space_numbers.then_some(true),
+            suppress_auto_hyphens: p.line_breaking.automatic_hyphenation.then_some(false),
             space_before: u16::try_from(p.spacing.before).ok(),
             space_after: u16::try_from(p.spacing.after).ok(),
             line_spacing: u16::try_from(p.spacing.line.unsigned_abs())

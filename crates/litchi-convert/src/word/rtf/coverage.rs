@@ -201,7 +201,16 @@ impl Tracker {
                 if f.story == Story::Body
                     && matches!(
                         name,
-                        "ansi" | "mac" | "pc" | "pca" | "ansicpg" | "deff" | "deftab"
+                        "ansi"
+                            | "mac"
+                            | "pc"
+                            | "pca"
+                            | "ansicpg"
+                            | "deff"
+                            | "deftab"
+                            | "deflang"
+                            | "adeflang"
+                            | "deflangfe"
                     ) =>
             {
                 true
@@ -470,6 +479,20 @@ fn paragraph_control(name: &str) -> bool {
             | "qc"
             | "qj"
             | "li"
+            | "lin"
+            | "rin"
+            | "cufi"
+            | "culi"
+            | "curi"
+            | "indmirror"
+            | "sbauto"
+            | "saauto"
+            | "contextualspace"
+            | "aspalpha"
+            | "aspnum"
+            | "hyphpar"
+            | "wrapdefault"
+            | "faauto"
             | "ri"
             | "fi"
             | "sb"

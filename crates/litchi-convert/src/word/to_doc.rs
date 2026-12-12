@@ -665,6 +665,21 @@ impl Writer<'_, '_, '_> {
     ) -> Result<(Vec<ParagraphItem>, ParagraphFormatting)> {
         let location = Location::Paragraph { story, index };
         let props = self.effective_paragraph(&paragraph.props);
+        if [
+            props.indent_first_line_chars,
+            props.indent_left_chars,
+            props.indent_right_chars,
+        ]
+        .into_iter()
+        .flatten()
+        .any(|n| i16::try_from(n).is_err())
+        {
+            self.loss_once(
+                Category::ParagraphFormatting,
+                location,
+                Reason::NotRepresentable,
+            )?;
+        }
         let formatting = self.paragraph_formatting(&props, &paragraph.props);
         if props.tabs.len() > MAX_TABS {
             self.loss_once(
@@ -1839,6 +1854,13 @@ impl Writer<'_, '_, '_> {
                 | Alignment::JustifyHigh => 3,
                 Alignment::Distribute | Alignment::ThaiDistribute => 4,
             }),
+            left_indent_chars: props.indent_left_chars.and_then(|n| i16::try_from(n).ok()),
+            right_indent_chars: props.indent_right_chars.and_then(|n| i16::try_from(n).ok()),
+            first_line_indent_chars: props
+                .indent_first_line_chars
+                .and_then(|n| i16::try_from(n).ok()),
+            auto_space_east_asian_latin: props.auto_space_east_asian_latin,
+            auto_space_east_asian_numbers: props.auto_space_east_asian_numbers,
             left_indent: props.indent_left,
             right_indent: props.indent_right,
             first_line_indent: props.indent_first_line,

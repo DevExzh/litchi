@@ -49,7 +49,7 @@ fn rounded_u16(value: f64) -> Option<(u16, bool)> {
     })
 }
 
-fn rgb(value: &str) -> Option<RGBColor> {
+pub(super) fn rgb(value: &str) -> Option<RGBColor> {
     value
         .is_ascii()
         .then(|| RGBColor::from_hex(value).ok())
@@ -103,7 +103,11 @@ impl<'a> Catalog<'a> {
         for c in n.children().filter(Element::is_element) {
             match tag(c) {
                 (STYLENS, "text-properties") => self.run_props(c, &mut run, rec)?,
-                (STYLENS, "paragraph-properties") => paragraph_props(c, &mut para, rec, budget)?,
+                (STYLENS, "paragraph-properties") => {
+                    let tab = (family == "paragraph" && n.has_tag_name((STYLENS, "default-style")))
+                        .then_some(&mut doc.settings.default_tab_stop);
+                    paragraph_props(c, &mut para, rec, budget, tab)?;
+                },
                 (
                     STYLENS,
                     "table-properties"
@@ -510,6 +514,38 @@ impl<'a> Catalog<'a> {
                 },
                 (FONS, "letter-spacing") => p.spacing = twips(v).and_then(|x| x.try_into().ok()),
                 (STYLENS, "text-scale") => p.scale = v.trim_end_matches('%').parse().ok(),
+                (
+                    STYLENS,
+                    "language-asian" | "country-asian" | "language-complex" | "country-complex",
+                ) => {
+                    let (lang, country, slot) = if a.name().ends_with("-asian") {
+                        ("language-asian", "country-asian", &mut p.language.east_asia)
+                    } else {
+                        ("language-complex", "country-complex", &mut p.language.bidi)
+                    };
+                    if let Some(language) = n.attribute((STYLENS, lang)) {
+                        let tag = n
+                            .attribute((STYLENS, country))
+                            .filter(|v| *v != "none")
+                            .map_or_else(|| language.to_owned(), |c| format!("{language}-{c}"));
+                        *slot = language_id(&tag);
+                        if slot.is_none() && language != "none" {
+                            rec.degraded(
+                                Category::CharacterFormatting,
+                                Location::Document,
+                                Reason::NotRepresentable,
+                            )?;
+                        }
+                    } else if v != "none" {
+                        rec.degraded(
+                            Category::CharacterFormatting,
+                            Location::Document,
+                            Reason::NotRepresentable,
+                        )?;
+                    }
+                },
+                (STYLENS, "font-size-asian" | "font-weight-asian" | "font-style-asian")
+                    if n.attribute((FONS, a.name().trim_end_matches("-asian"))) == Some(v) => {},
                 (FONS, "language" | "country") => {
                     if let Some(lang) = n.attribute((FONS, "language")) {
                         let tag = n
@@ -541,6 +577,7 @@ fn paragraph_props(
     p: &mut ParaProps,
     rec: &mut Recorder<'_>,
     budget: &mut Budget,
+    mut default_tab: Option<&mut Option<u16>>,
 ) -> Result<()> {
     for a in n.properties() {
         let v = a.value();
@@ -561,6 +598,19 @@ fn paragraph_props(
             )?;
         }
         match key {
+            (STYLENS, "tab-stop-distance") => {
+                if let Some(slot) = default_tab.as_deref_mut()
+                    && let Some(value) = unsigned().filter(|v| *v > 0)
+                {
+                    *slot = Some(value);
+                } else {
+                    rec.degraded(
+                        Category::ParagraphFormatting,
+                        Location::Document,
+                        Reason::NotRepresentable,
+                    )?;
+                }
+            },
             (FONS, "text-align") => {
                 p.alignment = Some(match v {
                     "right" | "end" => Alignment::Right,

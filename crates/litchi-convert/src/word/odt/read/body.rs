@@ -378,6 +378,17 @@ impl<'a> Reader<'a, '_, '_> {
                         |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
                     let code = match name {
                         "a" => {
+                            if let Some(name) = n.attribute((TEXTNS, "style-name"))
+                                && !self.styles.apply(
+                                    n,
+                                    "text",
+                                    name,
+                                    &mut props,
+                                    &mut ParaProps::default(),
+                                )
+                            {
+                                self.loss(Category::Styles)?;
+                            }
                             n.attribute((XLINKNS, "href"))
                                 .map(|url| match url.strip_prefix('#') {
                                     Some(anchor) => format!("HYPERLINK \\l {}", quoted(anchor)),
@@ -483,6 +494,19 @@ impl<'a> Reader<'a, '_, '_> {
             (NoteKind::Footnote, Story::Footnote, &mut self.doc.footnotes)
         };
         let index = notes.len();
+        // An unlabelled numeric citation is the generated marker, recreated
+        // from the note ordinal by the Word writer.
+        if let Some(citation) = n
+            .children()
+            .find(|c| c.has_tag_name((TEXTNS, "note-citation")))
+            && citation.raw.attribute((TEXTNS, "label")).is_none()
+            && citation
+                .raw
+                .text()
+                .is_some_and(|s| s == (index + 1).to_string())
+        {
+            citation.text();
+        }
         self.budget.reserve(notes, 1)?;
         notes.push(Note { blocks: Vec::new() });
         let previous = std::mem::take(&mut self.nested_note_refs);

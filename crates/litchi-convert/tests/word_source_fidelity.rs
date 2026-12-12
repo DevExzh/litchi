@@ -267,3 +267,61 @@ fn unvisited_source_items_cannot_pass_strict_conversion() {
         ));
     }
 }
+
+#[test]
+fn common_rtf_controls_reach_the_output_instead_of_producing_a_loss() {
+    let input =
+        br"{\rtf1\ansi\deflang1033\pard\lin720\rin360\sbauto1\contextualspace Hello\emdash World}";
+    let converted = convert(input, F::Docx, &Options::new().on_loss(OnLoss::Fail)).unwrap();
+    let pkg = Package::from_bytes(&converted.output).unwrap();
+    let model = litchi_docx::compose::read(&pkg).unwrap().0;
+    assert_eq!(model.defaults.run.language.latin, Some(1033));
+    let litchi_docx::compose::Block::Paragraph(p) = &model.body[0] else {
+        panic!()
+    };
+    assert_eq!(p.props.indent_left, Some(720));
+    assert_eq!(p.props.indent_right, Some(360));
+    assert_eq!(p.props.space_before_auto, Some(true));
+    assert_eq!(p.props.contextual_spacing, Some(true));
+    assert!(
+        pkg.document()
+            .unwrap()
+            .text()
+            .unwrap()
+            .contains("Hello—World")
+    );
+}
+
+#[test]
+fn odt_tab_interval_and_script_languages_survive_in_docx() {
+    let styles = r#"<o:styles><s:default-style s:family="paragraph"><s:paragraph-properties s:tab-stop-distance="0.5in"/><s:text-properties s:language-asian="ja" s:country-asian="JP" s:language-complex="ar" s:country-complex="SA"/></s:default-style></o:styles>"#;
+    let converted = convert(
+        &odt(styles, "<t:p>Text</t:p>"),
+        F::Docx,
+        &Options::new().on_loss(OnLoss::Fail),
+    )
+    .unwrap();
+    let pkg = Package::from_bytes(&converted.output).unwrap();
+    let model = litchi_docx::compose::read(&pkg).unwrap().0;
+    assert_eq!(model.settings.default_tab_stop, Some(720));
+    assert_eq!(model.defaults.run.language.east_asia, Some(0x411));
+    assert_eq!(model.defaults.run.language.bidi, Some(0x401));
+}
+
+#[test]
+fn nested_groups_restore_the_control_owner_and_binary_payloads_are_not_controls() {
+    let input =
+        br"{\rtf1\ansi {\header Header}Body{\field{\*\fldinst AUTHOR}{\fldrslt Plain}}\b Bold}";
+    let out = convert(input, F::Docx, &Options::new().on_loss(OnLoss::Fail)).unwrap();
+    assert!(!out.output.is_empty());
+    let mut names = Vec::new();
+    let input = br"{\rtf1\ansi\bin7 \future\par}";
+    let _pkg =
+        litchi_rtf::Package::from_bytes_with_control_visitor(input, Default::default(), |t| {
+            if let litchi_rtf::read::SourceToken::Word { name, .. } = t {
+                names.push(name.to_owned());
+            }
+        })
+        .unwrap();
+    assert_eq!(names, ["rtf", "ansi", "bin", "par"]);
+}

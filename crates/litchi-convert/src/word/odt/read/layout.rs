@@ -124,11 +124,28 @@ impl<'a> Reader<'a, '_, '_> {
                     _ => LevelAlignment::Left,
                 };
                 if let Some(a) = child(p, STYLENS, "list-level-label-alignment") {
+                    if p.raw
+                        .attribute((TEXTNS, "list-level-position-and-space-mode"))
+                        == Some("label-alignment")
+                    {
+                        p.attribute((TEXTNS, "list-level-position-and-space-mode"));
+                    }
                     l.suffix = match a.attribute((TEXTNS, "label-followed-by")) {
                         Some("space") => LevelSuffix::Space,
                         Some("nothing") => LevelSuffix::Nothing,
                         _ => LevelSuffix::Tab,
                     };
+                    if let Some(position) = a
+                        .attribute((TEXTNS, "list-tab-stop-position"))
+                        .and_then(twips)
+                    {
+                        self.budget.reserve(&mut l.paragraph.tabs, 1)?;
+                        l.paragraph.tabs.push(TabStop {
+                            position,
+                            alignment: TabAlignment::Left,
+                            leader: TabLeader::None,
+                        });
+                    }
                     l.paragraph.indent_left = a.attribute((FONS, "margin-left")).and_then(twips);
                     l.paragraph.indent_first_line =
                         a.attribute((FONS, "text-indent")).and_then(twips);
@@ -282,10 +299,16 @@ impl<'a> Reader<'a, '_, '_> {
                 headers: Default::default(),
                 footers: Default::default(),
             };
+            if let Some(page) = master {
+                page.consume();
+            }
             let layout = master
                 .and_then(|m| m.attribute((STYLENS, "page-layout-name")))
                 .and_then(|name| self.layouts.get(name))
                 .copied();
+            if let Some(page) = layout {
+                page.consume();
+            }
             if let Some(p) = layout.and_then(|l| child(l, STYLENS, "page-layout-properties")) {
                 let len = |ns, attr| p.attribute((ns, attr)).and_then(twips);
                 let props = &mut s.props;
@@ -294,6 +317,12 @@ impl<'a> Reader<'a, '_, '_> {
                 }
                 if let Some(v) = len(FONS, "page-height") {
                     props.page_height = v.max(1) as u32;
+                }
+                if let Some(gutter) = len(LOEXTNS, "margin-gutter") {
+                    props.gutter = gutter.max(0) as u32;
+                    if gutter < 0 {
+                        self.loss(Category::Sections)?;
+                    }
                 }
                 let margin = len(FONS, "margin");
                 if let Some(v) = len(FONS, "margin-left").or(margin) {

@@ -110,13 +110,13 @@ pub(in crate::word) fn read(bytes: &[u8], rec: &mut Recorder<'_>) -> Result<Docu
                 rec.dropped(category, Location::Document, Reason::NotRepresentable)?;
             }
         }
-        let metadata = source.metadata().map_err(read_error)?;
+        let mut metadata = source.metadata().map_err(read_error)?;
         for name in ["meta.xml", "settings.xml"] {
             if let Some(bytes) = part(name)? {
                 let dom = parse(
                     std::str::from_utf8(&bytes).map_err(|_| invalid("invalid UTF-8 in ODT XML"))?,
                 )?;
-                fidelity::auxiliary(dom.root_element(), &metadata, rec)?;
+                fidelity::auxiliary(dom.root_element(), &mut metadata, rec)?;
                 dom.finish(rec)?;
             }
         }
@@ -186,7 +186,7 @@ fn lower<'a>(
         .charge(retained::metadata_bytes(&reader.doc.metadata))?;
     for dom in styles.into_iter().chain(std::iter::once(content)) {
         reader.budget.charge(dom.bytes())?;
-        fidelity::auxiliary(dom.root_element(), &reader.doc.metadata, reader.rec)?;
+        fidelity::auxiliary(dom.root_element(), &mut reader.doc.metadata, reader.rec)?;
         reader.index(dom.root_element().consume())?;
     }
     reader.styles.link(&mut reader.doc, reader.rec)?;

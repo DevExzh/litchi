@@ -27,30 +27,51 @@ pub(super) fn irrelevant_element(n: Raw<'_, '_>) -> bool {
 }
 
 pub(super) fn irrelevant_attribute(n: Raw<'_, '_>, a: Attribute<'_, '_>) -> bool {
-    match (key(n), a.namespace(), a.name(), a.value()) {
+    matches!(
+        (key(n), a.namespace(), a.name(), a.value()),
         (
             (
                 OFFICENS,
-                "document" | "document-content" | "document-styles" | "document-meta"
-                | "document-settings",
+                "document"
+                    | "document-content"
+                    | "document-styles"
+                    | "document-meta"
+                    | "document-settings",
             ),
             Some(OFFICENS),
             "version",
             _,
-        ) => true,
-        (
+        ) | (
             (OFFICENS, "document"),
             Some(OFFICENS),
             "mimetype",
             "application/vnd.oasis.opendocument.text"
-            | "application/vnd.oasis.opendocument.text-template",
-        ) => true,
-        ((DRAWNS, "image" | "object") | (TEXTNS, "a"), Some(XLINKNS), "type", "simple") => true,
-        ((DRAWNS, "image" | "object"), Some(XLINKNS), "show", "embed")
-        | ((DRAWNS, "image" | "object"), Some(XLINKNS), "actuate", "onLoad") => true,
-        ((TABLENS, "table-cell"), Some(OFFICENS), "value-type", "string") => true,
-        _ => false,
-    }
+                | "application/vnd.oasis.opendocument.text-template",
+        ) | (
+            (DRAWNS, "image" | "object") | (TEXTNS, "a"),
+            Some(XLINKNS),
+            "type",
+            "simple"
+        ) | ((DRAWNS, "image" | "object"), Some(XLINKNS), "show", "embed")
+            | (
+                (DRAWNS, "image" | "object"),
+                Some(XLINKNS),
+                "actuate",
+                "onLoad"
+            )
+            | (
+                (TABLENS, "table-cell"),
+                Some(OFFICENS),
+                "value-type",
+                "string"
+            )
+            | (
+                (TEXTNS, "page-number"),
+                Some(TEXTNS),
+                "select-page",
+                "current"
+            )
+    )
 }
 
 // Looking up an enum with a fallback does not consume an unrecognized value.
@@ -65,6 +86,92 @@ pub(super) fn mapped_value(n: Raw<'_, '_>, a: Attribute<'_, '_>) -> bool {
         ((STYLENS, "graphic-properties"), Some(STYLENS), "vertical-rel") => {
             matches!(a.value(), "page" | "page-content" | "line" | "paragraph")
         },
+        (
+            (STYLENS, "paragraph-properties" | "page-layout-properties"),
+            Some(STYLENS),
+            "writing-mode",
+        ) => matches!(a.value(), "lr-tb" | "rl-tb"),
+        ((STYLENS, "paragraph-properties"), Some(FONS), "text-align") => matches!(
+            a.value(),
+            "left" | "right" | "start" | "end" | "center" | "justify"
+        ),
+        ((STYLENS, "table-properties"), Some(TABLENS), "align") => {
+            matches!(a.value(), "left" | "right" | "center")
+        },
+        ((STYLENS, "table-cell-properties"), Some(STYLENS), "vertical-align") => {
+            matches!(a.value(), "middle" | "top" | "bottom")
+        },
+        ((STYLENS, "tab-stop"), Some(STYLENS), "type") => {
+            matches!(a.value(), "left" | "right" | "center" | "char")
+        },
+        ((STYLENS, "tab-stop"), Some(STYLENS), "leader-style") => {
+            matches!(a.value(), "none" | "dotted" | "dash" | "solid")
+        },
+        ((STYLENS, "text-properties"), Some(FONS), "color") => styles::rgb(a.value()).is_some(),
+        ((STYLENS, "text-properties"), Some(FONS), "letter-spacing") => twips(a.value())
+            .and_then(|n| i16::try_from(n).ok())
+            .is_some(),
+        ((STYLENS, "text-properties"), Some(STYLENS), "text-scale") => a
+            .value()
+            .strip_suffix('%')
+            .and_then(|v| v.parse::<u16>().ok())
+            .is_some(),
+        ((STYLENS, "text-properties"), Some(STYLENS), "text-underline-style") => matches!(
+            a.value(),
+            "none" | "solid" | "dotted" | "dash" | "dot-dash" | "dot-dot-dash" | "wave"
+        ),
+        ((STYLENS, "text-properties"), Some(STYLENS), "text-line-through-style") => {
+            matches!(a.value(), "none" | "solid")
+        },
+        ((STYLENS, "text-properties"), Some(TEXTNS), "display") => {
+            matches!(a.value(), "none" | "true")
+        },
+        (
+            (STYLENS, "table-cell-properties" | "paragraph-properties"),
+            Some(FONS),
+            "border" | "border-top" | "border-bottom" | "border-left" | "border-right",
+        ) => a.value() == "none" || styles::border(a.value()).is_some(),
+        (
+            (STYLENS, "table-cell-properties" | "paragraph-properties" | "text-properties"),
+            Some(FONS),
+            "background-color",
+        ) => a.value() == "transparent" || styles::shade(a.value()).is_some(),
+        (
+            (
+                STYLENS,
+                "table-row-properties"
+                | "table-column-properties"
+                | "table-properties"
+                | "page-layout-properties"
+                | "table-cell-properties"
+                | "columns"
+                | "list-level-label-alignment"
+                | "tab-stop"
+                | "header-footer-properties",
+            ),
+            Some(FONS | STYLENS | TEXTNS | LOEXTNS),
+            "margin"
+            | "margin-left"
+            | "margin-right"
+            | "margin-top"
+            | "margin-bottom"
+            | "width"
+            | "column-width"
+            | "row-height"
+            | "min-row-height"
+            | "page-width"
+            | "page-height"
+            | "margin-gutter"
+            | "padding"
+            | "padding-left"
+            | "padding-right"
+            | "padding-top"
+            | "padding-bottom"
+            | "position"
+            | "column-gap"
+            | "min-height"
+            | "list-tab-stop-position",
+        ) => twips(a.value()).is_some(),
         ((TEXTNS, "note"), Some(TEXTNS), "note-class") => {
             matches!(a.value(), "footnote" | "endnote")
         },
@@ -90,6 +197,7 @@ fn qualified(ns: Option<&str>, local: &str) -> String {
         XLINKNS => "xlink",
         XMLNS => "xml",
         MATHNS => "math",
+        LOEXTNS => "loext",
         v => v,
     };
     let name: String = local.chars().take(96).collect();
@@ -158,7 +266,7 @@ pub(super) fn measures(n: Element<'_>, rec: &mut Recorder<'_>) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn auxiliary(root: Element<'_>, m: &Metadata, rec: &mut Recorder<'_>) -> Result<()> {
+pub(super) fn auxiliary(root: Element<'_>, m: &mut Metadata, rec: &mut Recorder<'_>) -> Result<()> {
     if let Some(meta) = child(root, OFFICENS, "meta") {
         for n in meta.children().filter(Element::is_element) {
             let value = n.raw.text().unwrap_or("");
@@ -179,6 +287,24 @@ pub(super) fn auxiliary(root: Element<'_>, m: &Metadata, rec: &mut Recorder<'_>)
                     m.modified.is_some()
                         && m.modified == litchi_core::metadata::Timestamp::parse(value).ok()
                 },
+                (METANS, "print-date") => {
+                    m.last_printed.is_some()
+                        && m.last_printed == litchi_core::metadata::Timestamp::parse(value).ok()
+                },
+                (METANS, "editing-duration") => {
+                    if let Ok(time) = litchi_odf_common::datatype::Duration::decode(value)
+                        && time.num_seconds() >= 0
+                        && let Ok(minutes) = u32::try_from(time.num_minutes())
+                    {
+                        m.editing_time_minutes = Some(minutes);
+                        if time.num_seconds() % 60 != 0 || time.subsec_nanos() != 0 {
+                            rec.degraded(Category::Metadata, Location::Document, Reason::Rounded)?;
+                        }
+                        true
+                    } else {
+                        false
+                    }
+                },
                 (METANS, "editing-cycles") => m.revision.as_deref() == Some(value),
                 (METANS, "template") => {
                     if m.template.as_deref() == n.raw.attribute((XLINKNS, "href")) {
@@ -188,10 +314,24 @@ pub(super) fn auxiliary(root: Element<'_>, m: &Metadata, rec: &mut Recorder<'_>)
                 },
                 (METANS, "document-statistic") => {
                     n.consume();
+                    if let Some(non_space) = n
+                        .raw
+                        .attribute((METANS, "non-whitespace-character-count"))
+                        .and_then(|v| v.parse::<u32>().ok())
+                        && let Some(total) = m.character_count
+                        && total >= non_space
+                    {
+                        n.attribute((METANS, "non-whitespace-character-count"));
+                        m.character_count_with_spaces = Some(total);
+                        m.character_count = Some(non_space);
+                    }
                     for (name, count) in [
                         ("page-count", m.page_count),
                         ("word-count", m.word_count),
-                        ("character-count", m.character_count),
+                        (
+                            "character-count",
+                            m.character_count_with_spaces.or(m.character_count),
+                        ),
                     ] {
                         if let Some(count) = count
                             && n.raw
@@ -236,6 +376,12 @@ pub(super) fn auxiliary(root: Element<'_>, m: &Metadata, rec: &mut Recorder<'_>)
                         n.raw.attribute((CONFIGNS, "name")),
                         Some(
                             "ViewId"
+                                | "VisibleRight"
+                                | "VisibleBottom"
+                                | "ZoomFactor"
+                                | "ZoomType"
+                                | "ViewLayoutBookMode"
+                                | "ViewLayoutColumns"
                                 | "ViewAreaTop"
                                 | "ViewAreaLeft"
                                 | "ViewAreaWidth"
