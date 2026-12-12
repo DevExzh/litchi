@@ -6179,3 +6179,30 @@ fn shape_transfer_ignores_foreign_connection_and_identity_names() -> Result<()> 
     }
     Ok(())
 }
+
+#[test]
+fn shape_transfer_refuses_inherited_compatibility_before_mutation() -> Result<()> {
+    for (directives, child) in [
+        ("", "<v:feature/>"),
+        (r#"m:ProcessContent="v:wrapper""#, "<v:wrapper/>"),
+    ] {
+        let mut source = opened_plain_slide_package()?;
+        rewrite_slide_xml(&mut source, 0, |xml| {
+            xml.replace("<p:spTree>", &format!(r#"<p:spTree xmlns:m="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:v="urn:vendor" m:Ignorable="v" {directives}>"#))
+               .replacen("<p:sp>", r#"<p:sp v:flag="yes">"#, 1)
+               .replacen("<p:spPr>", &format!("{child}<p:spPr>"), 1)
+        })?;
+        let source = source.opened_presentation()?;
+        let mut destination = opened_plain_slide_package()?;
+        rewrite_slide_xml(&mut destination, 0, |xml| {
+            xml.replace("<p:spTree>", r#"<p:spTree xmlns:v="urn:destination">"#)
+        })?;
+        let mut edit = destination.edit()?;
+        assert_refused_kind!(
+            edit.transfer_shape(&source, 0usize, 0usize, 0usize),
+            litchi_core::edit::RefusalKind::UnsupportedContent
+        );
+        assert!(edit.commit()?.patch().is_noop());
+    }
+    Ok(())
+}

@@ -2256,6 +2256,47 @@ pub(crate) fn strip_appended_text_boxes_with_limits(
     Ok(Some(stripped))
 }
 
+/// Namespace declarations travel with a self-contained subtree. Compatibility
+/// directives on its ancestors do not, and prefix lists can change meaning
+/// when a descendant rebinds one of their prefixes.
+pub(super) fn check_transfer_scope(xml: &[u8], start: usize) -> Result<()> {
+    let mut reader = NsReader::from_reader(xml);
+    let origin = ReaderOrigin::of(xml);
+    while position(&reader, origin)? < start {
+        match reader
+            .read_event()
+            .map_err(|error| Error::Xml(error.to_string()))?
+        {
+            Event::Start(element) => {
+                for attribute in element.checked_attributes() {
+                    let key = attribute
+                        .map_err(|error| Error::Xml(error.to_string()))?
+                        .key;
+                    let (namespace, name) = reader.resolver().resolve_attribute(key);
+                    if matches!(name.as_ref(), b"Ignorable" | b"ProcessContent")
+                        && matches!(namespace, ResolveResult::Bound(Namespace(ns)) if ns == litchi_ooxml_common::mce::NAMESPACE.as_bytes())
+                    {
+                        reader
+                            .read_to_end(element.name())
+                            .map_err(|error| Error::Xml(error.to_string()))?;
+                        if position(&reader, origin)? > start {
+                            return Err(Error::refused(
+                                litchi_core::edit::RefusalKind::UnsupportedContent,
+                                "transfer_shape",
+                                "the selected shape inherits markup-compatibility directives from its source",
+                            ));
+                        }
+                        break;
+                    }
+                }
+            },
+            Event::Eof => return Err(invalid("transferred shape is outside its slide")),
+            _ => {},
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn remap_shape_fragment(
     source: &[u8],
     root_source_id: u32,

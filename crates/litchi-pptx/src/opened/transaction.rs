@@ -1480,7 +1480,8 @@ impl Edit {
     /// including grouped children and their dependency relationships. Unknown
     /// shape kinds and unresolved endpoint identities remain explicit refusal
     /// boundaries. The slides must use the same PresentationML conformance.
-    /// Each copied subtree retains its inherited namespace bindings.
+    /// Each copied subtree retains its inherited namespace bindings. A transfer
+    /// that depends on inherited markup-compatibility directives is refused.
     ///
     /// # Errors
     ///
@@ -1556,6 +1557,9 @@ impl Edit {
                 &source_scene,
                 root,
             )?;
+            if source_scene.is_rewritten() {
+                super::xml::check_transfer_scope(source_owner.blob(), span.start)?;
+            }
             let fragment = litchi_ooxml_common::mce::self_contained_fragment(
                 source_owner.blob(),
                 span.start,
