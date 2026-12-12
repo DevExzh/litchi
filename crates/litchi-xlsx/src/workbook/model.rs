@@ -102,6 +102,10 @@ impl Visibility {
     }
 }
 
+// Keep larger semantic grids cold in newly published snapshots.
+pub(super) const MAX_VALIDATED_STORE_HANDOFF_CELLS: usize = 4_096;
+pub(super) const MAX_VALIDATED_STORE_HANDOFF_BYTES: usize = 1_048_576;
+
 #[derive(Debug)]
 pub(super) struct SheetData {
     pub(super) position: usize,
@@ -111,6 +115,7 @@ pub(super) struct SheetData {
     pub(super) visibility: Visibility,
     pub(super) part_uri: PackURI,
     pub(super) cells: OnceLock<Store>,
+    pub(super) scalar_rows: OnceLock<Option<Box<raw::worksheet::scalar::RowIndex>>>,
     pub(super) web_bindings: OnceCell<crate::web::Bindings>,
     /// Exact-source page-break projection identity and bounded cache handle.
     pub(super) page_breaks: Arc<PageBreakProjection>,
@@ -120,6 +125,34 @@ pub(super) struct SheetData {
     )]
     pub(super) native_id: u32,
     pub(super) relationship_id: String,
+}
+
+impl SheetData {
+    pub(super) fn scalar_index(
+        &self,
+        xml: &[u8],
+        owner: &Inner,
+    ) -> Option<&raw::worksheet::scalar::RowIndex> {
+        self.scalar_rows
+            .get_or_init(|| {
+                raw::worksheet::scalar::RowIndex::build_checked(xml, |max, style| {
+                    max.is_none_or(|max| {
+                        owner
+                            .shared_strings()
+                            .ok()
+                            .flatten()
+                            .is_some_and(|table| max < table.len())
+                            && owner
+                                .shared_strings_tolerance
+                                .get()
+                                .is_some_and(ToleranceReport::is_clean)
+                    }) && style.is_none_or(|key| owner.require_style(key).is_ok())
+                })
+                .filter(|index| index.cells() > MAX_VALIDATED_STORE_HANDOFF_CELLS)
+                .map(Box::new)
+            })
+            .as_deref()
+    }
 }
 
 const PAGE_BREAK_CACHE_MAX_ENTRIES: usize = 64;
@@ -394,6 +427,12 @@ fn same_relationships(left: &Relationships, right: &Relationships) -> bool {
         })
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(super) struct StringCensus {
+    pub(super) references: raw::strings::edit::References,
+    pub(super) hints_match: bool,
+}
+
 #[derive(Debug)]
 pub(crate) struct Inner {
     pub(super) package: OpcPackage,
@@ -404,6 +443,8 @@ pub(crate) struct Inner {
     pub(super) workbook_uri: PackURI,
     pub(super) shared_strings_uri: Option<PackURI>,
     pub(super) shared_strings: OnceLock<Box<[Text]>>,
+    pub(super) plain_shared_strings: OnceCell<HashMap<Text, usize>>,
+    pub(super) string_references: OnceCell<StringCensus>,
     /// Repairs made while the shared-string table was parsed; published
     /// before the table itself (see `crate::leniency`).
     pub(super) shared_strings_tolerance: OnceLock<ToleranceReport>,
@@ -687,6 +728,7 @@ impl Workbook {
                     visibility: codec::visibility(sheet.visibility),
                     part_uri,
                     cells: OnceLock::new(),
+                    scalar_rows: OnceLock::new(),
                     web_bindings: OnceCell::new(),
                     page_breaks,
                     native_id: sheet.sheet_id,
@@ -723,6 +765,8 @@ impl Workbook {
                 workbook_uri,
                 shared_strings_uri,
                 shared_strings: OnceLock::new(),
+                plain_shared_strings: OnceCell::new(),
+                string_references: OnceCell::new(),
                 shared_strings_tolerance: OnceLock::new(),
                 rich_shared_strings: OnceLock::new(),
                 shared_string_lineage,
@@ -1638,7 +1682,7 @@ impl Worksheet {
     /// cells for large merged ranges.
     pub fn cell<'a>(&self, at: impl Into<At<'a>>) -> Result<crate::cell::View<'_>> {
         let address = at.into().resolve()?;
-        Ok(self.store()?.view(address))
+        Ok(self.store_for_cell(address)?.view(address))
     }
 
     /// Exact local style state for a stored cell.
@@ -1687,7 +1731,8 @@ impl Worksheet {
     /// shared-string part.
     pub fn has_rich_text<'a>(&self, at: impl Into<At<'a>>) -> Result<bool> {
         let address = at.into().resolve()?;
-        let Some(entry) = self.store()?.entry(address) else {
+        let mut row = None;
+        let Some(entry) = self.store_for_edit(address, &mut row)?.entry(address) else {
             return Ok(false);
         };
         if entry.inline_rich {
@@ -1958,6 +2003,86 @@ impl Worksheet {
             return Ok(&crate::leniency::CLEAN);
         }
         Ok(self.store()?.tolerance_report())
+    }
+
+    /// Whether a direct cell lookup can reuse this promoted worksheet's
+    /// validated scalar rows. The unified setter uses this proof only after
+    /// promotion from the same source. Other worksheet markup keeps the
+    /// source reader's dependency checks, repair reporting and error order.
+    #[doc(hidden)]
+    pub fn has_independent_scalar_rows(&self) -> Result<bool> {
+        if self.data.kind != WorksheetKind::Worksheet {
+            return Ok(false);
+        }
+        let part = self.owner.package.get_part(&self.data.part_uri)?;
+        if part.blob().len() < 16 * 1024 {
+            return Ok(false);
+        }
+        Ok(self.data.scalar_index(part.blob(), &self.owner).is_some())
+    }
+
+    /// Read one owned coordinate without requiring an index-backed worksheet
+    /// to retain the grid for the lifetime of a borrowed cell.
+    pub fn owned_cell<'a>(&self, at: impl Into<At<'a>>) -> Result<crate::SourceCellView> {
+        let address = at.into().resolve()?;
+        let mut row = None;
+        Ok(
+            match self.store_for_edit(address, &mut row)?.view(address) {
+                crate::cell::View::Missing => crate::SourceCellView::Missing,
+                crate::cell::View::Covered(r) => crate::SourceCellView::Covered(r),
+                crate::cell::View::Stored(cell) => crate::SourceCellView::Stored(cell.clone()),
+            },
+        )
+    }
+
+    pub(super) fn store_for_edit<'a>(
+        &'a self,
+        address: litchi_sheet::Cell,
+        row: &'a mut Option<Store>,
+    ) -> Result<&'a Store> {
+        if let Some(store) = self.data.cells.get() {
+            return Ok(store);
+        }
+        let part = self.owner.package.get_part(&self.data.part_uri)?;
+        if part.blob().len() >= 16 * 1024
+            && let Some(index) = self.data.scalar_index(part.blob(), &self.owner)
+        {
+            if let Some(store) = index.row_store(
+                part.blob(),
+                address.row(),
+                MAX_VALIDATED_STORE_HANDOFF_BYTES,
+                || self.owner.shared_strings(),
+            ) {
+                return Ok(store);
+            }
+            if let Some(store) = index.read_row(
+                part.blob(),
+                address.row(),
+                MAX_VALIDATED_STORE_HANDOFF_BYTES,
+                || self.owner.shared_strings(),
+            ) {
+                return Ok(row.insert(store));
+            }
+        }
+        self.store()
+    }
+
+    pub(super) fn store_for_cell(&self, address: litchi_sheet::Cell) -> Result<&Store> {
+        if let Some(store) = self.data.cells.get() {
+            return Ok(store);
+        }
+        if let Some(Some(index)) = self.data.scalar_rows.get() {
+            let part = self.owner.package.get_part(&self.data.part_uri)?;
+            if let Some(store) = index.row_store(
+                part.blob(),
+                address.row(),
+                MAX_VALIDATED_STORE_HANDOFF_BYTES,
+                || self.owner.shared_strings(),
+            ) {
+                return Ok(store);
+            }
+        }
+        self.store()
     }
 
     pub(super) fn store(&self) -> Result<&Store> {

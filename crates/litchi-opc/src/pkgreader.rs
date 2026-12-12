@@ -2488,7 +2488,20 @@ fn inspect_relationship_element(
             return Ok(opened);
         },
     };
-    if ids.contains(&id) {
+    // For the usual short manifest the already retained relationship IDs
+    // fit in a short linear lookup. Promote once for larger manifests.
+    const INLINE_IDS: usize = 8;
+    if relationships.len() == INLINE_IDS && ids.is_empty() {
+        ids.try_reserve(INLINE_IDS)
+            .map_err(|source| allocation("OPC relationship IDs", source))?;
+        ids.extend(relationships.iter().map(|rel| rel.r_id.clone()));
+    }
+    let duplicate = if relationships.len() < INLINE_IDS {
+        relationships.iter().any(|rel| rel.r_id == id)
+    } else {
+        ids.contains(&id)
+    };
+    if duplicate {
         // ECMA-376 Part 2 §6.5.3.4 makes Id uniqueness a producer rule with no
         // consumer directive. Keep the first relationship — LibreOffice
         // resolves by first match — and record the dropped duplicate. It is
@@ -2502,9 +2515,11 @@ fn inspect_relationship_element(
         );
         return Ok(opened);
     }
-    ids.try_reserve(1)
-        .map_err(|source| allocation("OPC relationship IDs", source))?;
-    ids.insert(id.clone());
+    if relationships.len() >= INLINE_IDS {
+        ids.try_reserve(1)
+            .map_err(|source| allocation("OPC relationship IDs", source))?;
+        ids.insert(id.clone());
+    }
     let target_mode = match target_mode_attribute {
         None => TargetMode::Internal,
         Some(value) => {

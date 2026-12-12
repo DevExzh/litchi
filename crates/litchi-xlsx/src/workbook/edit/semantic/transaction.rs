@@ -3,6 +3,7 @@
 mod conflicts;
 mod guard;
 mod order;
+mod scalar;
 mod snapshot;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, btree_map::Entry};
@@ -16,7 +17,9 @@ use litchi_sheet::{
     Area, At, Cell as Address, Column as ColumnIndex, ColumnAt, Rect, Row as RowIndex, RowAt,
 };
 
-use super::super::super::model::ValidatedWorksheetStore;
+use super::super::super::model::{
+    MAX_VALIDATED_STORE_HANDOFF_BYTES, MAX_VALIDATED_STORE_HANDOFF_CELLS, ValidatedWorksheetStore,
+};
 use super::super::super::{Selector, Visibility, Workbook, Worksheet, WorksheetKind};
 use crate::Style;
 use crate::cell::{Cell, Content};
@@ -81,8 +84,6 @@ const MAX_STYLE_CELL_XFS: usize = 65_430;
 const BORDER_STAGED_COPY_HEADROOM: usize = 3;
 const BORDER_STAGED_NODE_BYTES: usize = 64;
 const MAX_CELL_DEPENDENCY_SCAN: usize = 1_048_576;
-const MAX_VALIDATED_STORE_HANDOFF_CELLS: usize = 4_096;
-const MAX_VALIDATED_STORE_HANDOFF_BYTES: usize = 1_048_576;
 
 /// The post-write readback that verifies one changed worksheet.
 #[derive(Debug)]
@@ -3287,9 +3288,9 @@ impl Edit {
                 .base
                 .sheet(position)?
                 .ok_or_else(|| invalid("worksheet effect target disappeared"))?;
-            let store = source.store()?;
             for address in addresses {
-                let stored = store.entry(address);
+                let mut row = None;
+                let stored = source.store_for_edit(address, &mut row)?.entry(address);
                 let source_cell = stored.map(|value| &value.cell);
                 let source_style = stored.and_then(|value| value.style);
                 let source_format = source_style
@@ -4004,7 +4005,7 @@ impl Edit {
             active: requested_active,
             order: requested_order,
             mut sheets,
-            added,
+            mut added,
             removed: _,
             cross_workbook_scalar,
             svg_lifecycle: svg_intents,
@@ -4029,6 +4030,7 @@ impl Edit {
             Vec::new();
         let mut relationship_changes = Vec::new();
         let mut validated_worksheet_stores = Vec::new();
+        let mut indexed_worksheets = Vec::new();
         let mut needs_recalculation = false;
         let mut drawing_graph = Vec::new();
         let mut svg_parts = Vec::new();
@@ -4291,12 +4293,35 @@ impl Edit {
             });
         }
 
+        let mut strings = super::super::strings::SharedStrings::new(&base);
+        for actions in sheets.values_mut() {
+            strings.lower(actions)?;
+        }
+        for sheet in &mut added {
+            strings.lower(&mut sheet.actions)?;
+        }
         for (position, requested) in sheets {
             let drawing = drawings.remove(&position);
             let data =
                 base.inner.sheets.get(position).cloned().ok_or_else(|| {
                     invalid(format!("edited sheet position {position} disappeared"))
                 })?;
+            if !styles_part_changed
+                && drawing.is_none()
+                && requested.len() == requested.cells.len()
+                && let Some(edit) = scalar::replace(&base, &data, &requested.cells, &strings)?
+            {
+                strings.adjust(edit.before_references, edit.index.shared_references)?;
+                needs_recalculation |= edit.recalculate;
+                indexed_worksheets.push((
+                    edit.part.uri.clone(),
+                    Arc::clone(&edit.part.after),
+                    edit.index,
+                ));
+                changes.extend(edit.changes);
+                parts.push(edit.part);
+                continue;
+            }
             let SheetActions {
                 rename: _,
                 visibility: _,
@@ -4796,7 +4821,7 @@ impl Edit {
             // narrowed readbacks each fall back rather than refuse.
             let mut sparse_verified = false;
             let parsed = if requires_store_verification {
-                let strings = || base.inner.shared_strings();
+                let strings = || strings.strings();
                 match reduced_readback_store(
                     &after,
                     &compacted,
@@ -4993,6 +5018,12 @@ impl Edit {
                     Change::Hyperlink { .. } => {},
                 }
             }
+            if has_merge_removes
+                || !merge_projection.changes.is_empty()
+                || (changed_cells != 0 && !strings.adjust_cells(&changes[change_start..])?)
+            {
+                strings.worksheet(Some(&before), Some(&after))?;
+            }
             let after = Arc::new(after);
             // Only a complete readback describes the published worksheet; a
             // reduced one is used exclusively above the handoff bounds.
@@ -5046,6 +5077,7 @@ impl Edit {
             active_added,
             &mut changes,
             &mut needs_recalculation,
+            || strings.strings(),
         )?;
 
         if final_active != current_target {
@@ -5178,9 +5210,8 @@ impl Edit {
                 )? {
                     created_sheet.graph.part.set_blob(after);
                 }
-                let parsed = raw::worksheet::parse(created_sheet.graph.part.blob(), || {
-                    base.inner.shared_strings()
-                })?;
+                let parsed =
+                    raw::worksheet::parse(created_sheet.graph.part.blob(), || strings.strings())?;
                 if let Some(style_count) = projected_style_count {
                     validate_store_style_count(&parsed, style_count)?;
                 } else {
@@ -5652,6 +5683,10 @@ impl Edit {
             });
         }
 
+        for sheet in &created {
+            strings.worksheet(None, Some(sheet.graph.part.blob()))?;
+        }
+        let (shared_reference_count, string_guard) = strings.publish(&mut parts, &changes)?;
         let mut graph = Vec::new();
         graph
             .try_reserve(
@@ -5821,6 +5856,12 @@ impl Edit {
             )?;
         }
         let workbook = Workbook::from_package_with_styles(package, Some(&base))?;
+        // Edits can remove the lowest unresolved reference. Recount that
+        // exceptional case on demand in the new immutable snapshot.
+        if let Some(count) = shared_reference_count.filter(|c| c.references.first_missing.is_none())
+        {
+            let _ = workbook.inner.string_references.set(count);
+        }
         if needs_recalculation {
             let metadata = workbook.calculation_metadata()?;
             let properties = metadata.properties().ok_or_else(|| {
@@ -5845,6 +5886,17 @@ impl Edit {
             codec::validate_web_integrity(&workbook)?;
         }
         workbook.adopt_validated_worksheet_stores(&base, validated_worksheet_stores)?;
+        for (uri, bytes, index) in indexed_worksheets {
+            if let Some(sheet) = workbook
+                .inner
+                .sheets
+                .iter()
+                .find(|sheet| sheet.part_uri == uri)
+                && Arc::ptr_eq(&bytes, &workbook.inner.package.get_part(&uri)?.blob_arc())
+            {
+                let _ = sheet.scalar_rows.set(Some(Box::new(index)));
+            }
+        }
         let svg_read_guards = if has_svg_lifecycle {
             svg_plan::read_guards(&base, &workbook, &svg_intents)?
         } else {
@@ -5859,7 +5911,7 @@ impl Edit {
         // semantic endpoints before publishing the patch so target states do
         // not retain keys owned by the source snapshot.
         for change in &mut changes {
-            change.rebind_style(&workbook);
+            change.rebind_keys(&base, &workbook);
         }
         // A paired control edit depends on its complete owner graph, including
         // incoming edges. Pin this bounded profile to the validated immutable
@@ -5878,6 +5930,7 @@ impl Edit {
                 graph: graph.into_boxed_slice(),
                 web: web_patch,
                 style_guard,
+                string_guard,
                 source: Some(base),
                 target: Some(workbook),
                 authority,

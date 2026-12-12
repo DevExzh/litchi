@@ -427,9 +427,7 @@ impl Xlsx {
         } else {
             self.editor_with_snapshot_limit(limits.max_snapshot_bytes())?
         };
-        // Promote/admit the native owner before resolving cell state and
-        // cloning rich/style payloads in `PreparedCells`.
-        let cells = PreparedCells::new(self, &target, &props, limits)?;
+        let cells = PreparedCells::new(self, &target, &props, limits, Some(&source))?;
         let mut edit = edit_with_snapshot_limit(&source, limits.max_snapshot_bytes())?;
         cells.apply(&mut edit)?;
         let native = edit.commit().map_err(native_error)?;
@@ -474,7 +472,7 @@ impl Xlsx {
         let cells = if props.is_empty() {
             None
         } else {
-            Some(PreparedCells::new(self, target, props, limits)?)
+            Some(PreparedCells::new(self, target, props, limits, None)?)
         };
         let mut edit = edit_with_snapshot_limit(&source, limits.max_snapshot_bytes())?;
         if let Some(cells) = &cells {
@@ -501,10 +499,11 @@ impl PreparedCells {
         target: &TargetArg<'_>,
         props: &Props<'_>,
         limits: &SemanticLimits,
+        editor: Option<&xlsx::Package>,
     ) -> Result<Self> {
         let operation = admit_properties_with_limits(props, limits)?;
         let per_target = per_target_charge(&operation, limits)?;
-        let targets = admit_targets(file, target, per_target, limits)?;
+        let targets = admit_targets(file, target, per_target, limits, editor)?;
         let charge = targets.len().saturating_mul(per_target);
         let fill_changes = prepare_fill_changes(file, &targets, &operation)?;
         let border_change = prepare_border_change(file, &targets, &operation)?;
@@ -539,13 +538,23 @@ fn admit_targets(
     target: &TargetArg<'_>,
     per_target_charge: usize,
     limits: &SemanticLimits,
+    editor: Option<&xlsx::Package>,
 ) -> Result<Vec<CellTarget>> {
     // Resolve only the syntactic A1 range before constructing `Nav`.  The
     // normal range resolver pins a worksheet grid for the returned node; a
     // caller-selected staged-byte limit must reject a huge direct range
     // before that read-side allocation occurs.
     preflight_direct_range(target, per_target_charge, limits)?;
-    let nav = Nav::new(file);
+    // Only independent scalar rows can resolve the same direct lookup on
+    // the already admitted editor. Keep the original source fence below.
+    let promoted = editor
+        .filter(|source| {
+            matches!(file.0.owner, super::XlsxOwner::Source(_))
+                && file.signature() == super::Signature::Unsigned
+                && direct_scalar_sheet(source, target)
+        })
+        .map(|source| file.adopt_workbook(source.clone()));
+    let nav = Nav::new(promoted.as_ref().unwrap_or(file));
     let mut targets = Vec::new();
     let mut seen = HashSet::new();
     let mut matched = false;
@@ -587,6 +596,38 @@ fn admit_targets(
         .with_format(FileFormat::Xlsx));
     }
     Ok(targets)
+}
+
+// A declined probe leaves lookup and its errors with the original source.
+fn direct_scalar_sheet(package: &xlsx::Package, target: &TargetArg<'_>) -> bool {
+    let Some(path) = target.path() else {
+        return false;
+    };
+    let [sheet, cell] = path.path().steps() else {
+        return false;
+    };
+    if cell.cell_ref().is_none() {
+        return false;
+    }
+    let candidate = if sheet.name().eq_ignore_ascii_case("sheet") {
+        match sheet.index() {
+            Some(position) => package.workbook_ref().sheet(position.get()),
+            None if sheet.predicates().is_empty() => package.workbook_ref().sheet(0usize),
+            None => return false,
+        }
+    } else if sheet.predicates().is_empty()
+        && crate::path::vocabulary::WORKBOOK
+            .canonical(sheet.name())
+            .is_none()
+    {
+        package.workbook_ref().sheet(sheet.name())
+    } else {
+        return false;
+    };
+    candidate
+        .ok()
+        .flatten()
+        .is_some_and(|sheet| sheet.has_independent_scalar_rows().unwrap_or(false))
 }
 
 fn preflight_direct_range(

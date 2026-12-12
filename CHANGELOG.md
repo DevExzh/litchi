@@ -312,6 +312,12 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Changed
 
 - Rasterizing an SVG that contains only shapes now skips system font loading.
+- XLSX opens and reads small workbooks faster and applies sparse cell edits across rows with Excel view and layout metadata. XLSB cell edits copy less data.
+- XLSX sparse edits preserve validated cell styles. Text stays inline when appending a shared string could resolve a dangling reference. Effective shared-string edits correct stale counts using resolved cell values.
+- In-memory XLSX patches support replay and out-of-order undo of independent edits on different sheets, including edits that add new shared strings. Restoring a worksheet keeps unresolved cells empty. Replay and undo return `PatchConflict` if a required input string differs or an append would resolve a dangling reference.
+- Repeated DOCX text extraction uses bounded ZIP reads for larger in-memory documents.
+- ODT Markdown checks hyperlink, footnote and image placement together. XLSX-to-XLS conversion uses less peak memory.
+- Improved DOC Markdown extraction, PPT slide text extraction, RTF control-word parsing, XLS formula reads with repeated numeric operands and ODF manifest and worksheet parsing.
 - PPT opens and text reads reuse parsed records. Presentations can borrow a contiguous document stream from sealed input when the retained buffer capacity is at most twice the document size. Retained in-memory PPT files share one deferred picture load across concurrent image queries. Native callers can opt in with `litchi_ppt::OpenOptions::defer_pictures`.
 - Separate source-backed DOCX paragraph appends share unchanged XML and paragraph indexes. Atomic edits group consecutive appends, removals and moves. Native DOC edits reuse paragraph positions across text changes and appends.
 - Format detection and opening skip the flat OpenDocument XML probe on inputs with ZIP, compound-file or RTF signatures.

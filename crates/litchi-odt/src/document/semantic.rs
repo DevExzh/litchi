@@ -1031,6 +1031,7 @@ impl Document {
         self.images_in_parts(
             self.state.content.xml_content(),
             self.state.styles.as_ref().map(Styles::xml_content),
+            None,
         )
     }
 
@@ -1038,9 +1039,10 @@ impl Document {
         &self,
         content: &str,
         styles: Option<&str>,
+        observer: Option<&mut litchi_odf_common::media::ContentObserver<'_>>,
     ) -> Result<Vec<crate::Image>> {
         let package = self.state.package.package()?;
-        crate::media::scan_package(content, styles, &package)
+        litchi_odf_common::media::scan_package_with_observer(content, styles, &package, observer)
     }
 
     /// Inspect classic forms without executing bindings, events, or external resources.

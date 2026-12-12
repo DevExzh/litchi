@@ -223,7 +223,8 @@ pub use content_metadata::{
     TextMeta,
 };
 pub use document::{
-    Document, SourceBackedDocument, SourceBackedDocumentCatalog, TextBlockCatalogEntry, TextContent,
+    Document, PlacementFeature, SourceBackedDocument, SourceBackedDocumentCatalog,
+    TextBlockCatalogEntry, TextContent,
 };
 #[allow(unused_imports)]
 pub use dynamic_text::{

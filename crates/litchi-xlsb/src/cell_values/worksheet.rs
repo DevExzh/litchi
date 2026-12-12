@@ -727,23 +727,16 @@ impl Snapshot {
     /// its exact, composable [`Patch`].
     #[must_use]
     pub fn draft(&self) -> Draft {
-        let mut index = BTreeMap::new();
-        for (entry_index, entry) in self.entries.iter().enumerate() {
-            index
-                .entry(entry.cell.reference)
-                .and_modify(|state| *state = CellIndex::Duplicate)
-                .or_insert(CellIndex::Unique(entry_index));
-        }
-        Draft {
-            source: Arc::clone(&self.source),
-            entries: self.entries.clone(),
-            metadata: None,
-            inserted: BTreeMap::new(),
-            removed: BTreeSet::new(),
-            index,
-            limits: self.limits,
-            leniency: self.leniency,
-        }
+        Draft::from_entries(
+            Arc::clone(&self.source),
+            self.entries.clone(),
+            self.limits,
+            self.leniency,
+        )
+    }
+
+    pub(crate) fn into_draft(self) -> Draft {
+        Draft::from_entries(self.source, self.entries, self.limits, self.leniency)
     }
 
     /// Exact worksheet bytes guarded by commits and patches.
@@ -839,12 +832,43 @@ pub struct Draft {
     metadata: Option<SourceMetadata>,
     inserted: BTreeMap<Reference, StoredCell>,
     removed: BTreeSet<Reference>,
-    index: BTreeMap<Reference, CellIndex>,
+    // Sorted, unique input is already its own binary-search index.
+    unordered_index: Option<BTreeMap<Reference, CellIndex>>,
     limits: Limits,
     leniency: Leniency,
 }
 
 impl Draft {
+    fn from_entries(
+        source: Arc<[u8]>,
+        entries: Vec<Entry>,
+        limits: Limits,
+        leniency: Leniency,
+    ) -> Self {
+        let unordered_index = (!entries
+            .windows(2)
+            .all(|pair| pair[0].cell.reference < pair[1].cell.reference))
+        .then(|| {
+            let mut index = BTreeMap::new();
+            for (pos, entry) in entries.iter().enumerate() {
+                index
+                    .entry(entry.cell.reference)
+                    .and_modify(|state| *state = CellIndex::Duplicate)
+                    .or_insert(CellIndex::Unique(pos));
+            }
+            index
+        });
+        Self {
+            source,
+            entries,
+            metadata: None,
+            inserted: BTreeMap::new(),
+            removed: BTreeSet::new(),
+            unordered_index,
+            limits,
+            leniency,
+        }
+    }
     /// Resource policy retained by this detached edit.
     pub(crate) const fn limits(&self) -> Limits {
         self.limits
@@ -981,7 +1005,13 @@ impl Draft {
     }
 
     fn indexed_index(&self, reference: Reference) -> Result<Option<usize>> {
-        match self.index.get(&reference) {
+        let Some(index) = &self.unordered_index else {
+            return Ok(self
+                .entries
+                .binary_search_by_key(&reference, |entry| entry.cell.reference)
+                .ok());
+        };
+        match index.get(&reference) {
             None => Ok(None),
             Some(CellIndex::Unique(index)) => Ok(Some(*index)),
             Some(CellIndex::Duplicate) => Err(Error::refused(

@@ -58,3 +58,5 @@ pub use model::{
 
 pub use package::FieldParser;
 pub(crate) use package::parse_note_body_contents;
+
+pub(crate) use codec::NoteBodies;
