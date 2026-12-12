@@ -953,3 +953,46 @@ fn replacing_an_encoded_picture_uses_the_decoded_id_and_only_splices_its_span() 
         }
     }
 }
+
+fn assert_read_edit(bytes: &[u8], path: &str, key: &str, desired: &str) {
+    for file in owners(bytes) {
+        let original = value(&file, path, key).unwrap_or_else(|| panic!("missing {path}.{key}"));
+        let same = file
+            .set(path, props! {Key::wire(key)=>original.as_str()})
+            .unwrap();
+        assert!(
+            same.to_bytes().unwrap() == bytes,
+            "{path}.{key} should be unchanged"
+        );
+        let changed = file.set(path, props! {Key::wire(key)=>desired}).unwrap();
+        let opened = open_bytes(changed.to_bytes().unwrap()).unwrap();
+        assert_eq!(value(&opened, path, key).as_deref(), Some(desired));
+    }
+}
+
+#[test]
+fn chart_percentages_support_both_spellings_and_references() {
+    let source = fixture("microsoft-office/powerpoint/powerpoint-visual-objects.pptx");
+    for token in ["100", "100%", "&#x31;00&#37;", " +00100.0000% "] {
+        for (name, parent) in [
+            ("lblOffset", ""),
+            ("hPercent", "view3D"),
+            ("depthPercent", "view3D"),
+            ("thickness", "floor"),
+        ] {
+            let bytes = edit_part(&source, "/ppt/charts/chart1.xml", |s| {
+                let element = format!(r#"<c:{name} val="{token}"/>"#);
+                if parent.is_empty() {
+                    replace(s, r#"<c:lblOffset val="100"/>"#, &element)
+                } else {
+                    replace(
+                        s,
+                        "<c:plotArea>",
+                        &format!("<c:{parent}>{element}</c:{parent}><c:plotArea>"),
+                    )
+                }
+            });
+            assert_read_edit(&bytes, "/slide[4]/chart[1]", "name", "Updated chart");
+        }
+    }
+}
