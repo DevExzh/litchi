@@ -1612,19 +1612,31 @@ fn build_anchor(node: &Node<'_>, geometry: &[Option<i64>; 4]) -> Result<Option<A
         invalid_geometry("PPT height is outside native range").with_property_wire("height")
     })?;
 
-    if let (Ok(left), Ok(top), Ok(right), Ok(bottom)) = (
+    let anchor = if let (Ok(l), Ok(t), Ok(r), Ok(b)) = (
         i16::try_from(left),
         i16::try_from(top),
         i16::try_from(right),
         i16::try_from(bottom),
     ) {
-        return Anchor::small(left, top, right, bottom)
-            .map(Some)
-            .map_err(native_anchor_error);
+        Anchor::small(l, t, r, b)
+    } else {
+        Anchor::full(left, top, right, bottom)
     }
-    Anchor::full(left, top, right, bottom)
+    .map_err(native_anchor_error)?;
+    let angle = if let (Some(shape), Some(index)) = (node.shape(), node.slide_position()) {
+        let slide = node
+            .file()
+            .reader()?
+            .slide_at(index)?
+            .ok_or_else(|| unsupported_target("the slide is missing"))?;
+        super::node::visual::ShapeStyle::read(&slide, shape.id())?.rotation
+    } else {
+        0
+    };
+    anchor
+        .for_rotation(0, angle)
         .map(Some)
-        .map_err(native_anchor_error)
+        .map_err(|_| unsupported_target("the rotated frame cannot represent this centre exactly"))
 }
 
 pub(super) fn master_from_emu(value: i64, property: &'static str) -> Result<i64> {
@@ -1772,16 +1784,16 @@ fn stage_plans(
                     edit.set_shape_text(plan.target, text)
                         .map_err(native_edit_error)?;
                 }
+                if let Some(anchor) = plan.anchor {
+                    edit.set_shape_anchor(plan.target, anchor)
+                        .map_err(native_edit_error)?;
+                }
                 if !plan.drawing.is_empty() {
                     edit.set_drawing(plan.target, None, &plan.drawing)
                         .map_err(native_edit_error)?;
                 }
                 if plan.flips != [None; 2] {
                     edit.set_shape_flip(plan.target, plan.flips[0], plan.flips[1])
-                        .map_err(native_edit_error)?;
-                }
-                if let Some(anchor) = plan.anchor {
-                    edit.set_shape_anchor(plan.target, anchor)
                         .map_err(native_edit_error)?;
                 }
             },

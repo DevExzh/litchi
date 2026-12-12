@@ -79,22 +79,26 @@ fn unicode_run_replacement_keeps_the_next_runs_font() {
     same(&file, node, &change);
 }
 
-fn anchor(file: &File, _path: &str) -> [i32; 4] {
+fn anchor(file: &File) -> [i32; 4] {
     let bytes = file.to_bytes().unwrap();
     let package = litchi_ppt::Package::from_bytes(&bytes).unwrap();
     let presentation = package.presentation().unwrap();
     let slide = presentation.slide_at(0).unwrap().unwrap();
-    let auto = slide.shapes().unwrap()[2].as_autoshape().unwrap();
-    use litchi_ppt::shapes::shape::Shape;
-    let p = auto.properties();
-    [p.x, p.y, p.width, p.height]
+    let drawing = slide.officeart_drawing().unwrap().unwrap();
+    let id = slide.shapes().unwrap()[2].id();
+    let shape = drawing.shapes().iter().find(|s| s.id() == id).unwrap();
+    let p = litchi_ppt::odraw::anchor(shape).unwrap().unwrap();
+    [p.left(), p.top(), p.width(), p.height()]
 }
 #[test]
 fn rotation_swaps_the_wire_anchor_only_on_quadrant_changes() {
     let mut file = open(SHAPES);
-    let [x, y, w, h] = anchor(&file, RECT);
+    let original = props(&file, RECT);
+    let [x, y, w, h] = anchor(&file);
     assert_ne!(w, h);
     for (degrees, swap) in [
+        (44, false),
+        (45, true),
         (90, true),
         (120, true),
         (135, false),
@@ -105,16 +109,61 @@ fn rotation_swaps_the_wire_anchor_only_on_quadrant_changes() {
     ] {
         let command = format!("rotation={degrees}");
         file = set(&file, RECT, &[&command]);
-        let actual = anchor(&file, RECT);
+        let actual = anchor(&file);
         let expected = if swap {
             [x + (w - h) / 2, y + (h - w) / 2, h, w]
         } else {
             [x, y, w, h]
         };
         assert_eq!(actual, expected, "rotation {degrees}");
+        let current = props(&file, RECT);
+        for key in ["x", "y", "width", "height"] {
+            assert_eq!(current[key], original[key], "{key} at {degrees}");
+        }
         same(&file, RECT, &[&command]);
     }
 }
+#[test]
+fn rotated_frames_preserve_dimensions_and_refuse_inexact_centres() {
+    for (name, path) in [
+        (PNG, "/slide[1]/picture[1]"),
+        (CONNECTORS, "/slide[1]/connector[1]"),
+        (VISUAL, "/slide[5]/group[1]"),
+    ] {
+        let file = open(name);
+        let old = props(&file, path);
+        let rotated = set(&file, path, &["rotation=90"]);
+        let new = props(&rotated, path);
+        for key in ["x", "y", "width", "height"] {
+            assert_eq!(new[key], old[key]);
+        }
+        same(&rotated, path, &["rotation=90"]);
+    }
+
+    let file = open(SHAPES);
+    let resized = set(&file, RECT, &["rotation=90", "width=90pt", "height=30pt"]);
+    assert_eq!(&anchor(&resized)[2..], &[240, 720]);
+    same(
+        &resized,
+        RECT,
+        &["width=90pt", "height=30pt", "rotation=90"],
+    );
+    let original = file.to_bytes().unwrap();
+    let request = [
+        "name=Changed",
+        "width=90.125pt",
+        "height=30pt",
+        "rotation=90",
+    ];
+    assert_eq!(
+        file.set(RECT, wire_entries(&request[..]))
+            .unwrap_err()
+            .code(),
+        Code::UnsupportedCapability
+    );
+    assert_eq!(file.to_bytes().unwrap(), original);
+}
+
 #[test]
 fn outline_click_publication_keeps_text_and_slide_order() {
     let path = "/slide[1]/shape[1]/paragraph[1]/run[1]";

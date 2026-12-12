@@ -273,6 +273,34 @@ pub fn anchor(shape: &Shape<'_>) -> Result<Option<Anchor>> {
     Anchor::new(parsed.left(), parsed.top(), parsed.right(), parsed.bottom()).map(Some)
 }
 
+/// Resolve a top-level client anchor to its unrotated size for the shape
+/// projection. Group members already use the group's own coordinate space.
+pub(crate) fn logical_anchor(shape: &Shape<'_>) -> Result<Option<Anchor>> {
+    let raw = anchor(shape)?;
+    let Some(angle) = shape.props().get_int(litchi_odraw::prop::Id::Rotation) else {
+        return Ok(raw);
+    };
+    if shape.anchor().is_some() {
+        return Ok(raw);
+    }
+    let Some(a) = raw else {
+        return Ok(None);
+    };
+    let client = crate::Anchor::full(a.left(), a.top(), a.right(), a.bottom())?;
+    // A producer may have rounded its centre. Keep the original coordinates
+    // readable in that case; a quadrant change is refused by the writer.
+    let Ok(logical) = client.for_rotation(angle, 0) else {
+        return Ok(raw);
+    };
+    Anchor::new(
+        logical.left(),
+        logical.top(),
+        logical.right(),
+        logical.bottom(),
+    )
+    .map(Some)
+}
+
 /// Extract all PPT textbox text from an `OfficeArt` drawing.
 ///
 /// Each `ClientTextbox` contributes the text records it holds inline. A

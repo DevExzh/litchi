@@ -319,7 +319,7 @@ impl Slide<'_> {
         use litchi_odraw::shape::Kind;
 
         let shape_id = escher_shape.id();
-        let anchor = crate::odraw::anchor(escher_shape)?;
+        let anchor = crate::odraw::logical_anchor(escher_shape)?;
         let metadata_start = report.defects().len();
         let powerpoint12_shape_metadata =
             crate::odraw::powerpoint12_shape_metadata(escher_shape, Some(report))?;

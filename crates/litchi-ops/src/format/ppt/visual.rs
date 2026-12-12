@@ -16,6 +16,7 @@ pub(in crate::format::ppt) fn preset(name: &str) -> Option<u16> {
 
 #[derive(Default)]
 pub(in crate::format::ppt) struct ShapeStyle {
+    pub(in crate::format::ppt) rotation: i32,
     direct: Vec<(&'static str, Value<'static>)>,
     fill: Option<String>,
     line: Option<String>,
@@ -44,6 +45,7 @@ impl ShapeStyle {
                 .map(|id| props.get_int(id));
                 return Ok(Self {
                     direct: super::super::styles::read(props),
+                    rotation: props.get_int(Id::Rotation).unwrap_or(0),
                     geometry: Some(shape.native_kind().raw()),
                     flip_h: shape.flags().contains(odraw::Flags::FLIP_H),
                     flip_v: shape.flags().contains(odraw::Flags::FLIP_V),

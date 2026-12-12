@@ -410,6 +410,33 @@ fn rewrite(shape: &[u8], changes: &[DrawingChange], limits: Limits) -> Result<Ve
             return Err(invalid("opposite crop edges must leave visible image area"));
         }
     }
+    let old_angle = original.get(&Id::Rotation.raw()).map_or(0, |f| f.value);
+    let new_angle = fields.get(Id::Rotation)?.unwrap_or(0);
+    let mut rotated = None;
+    if old_angle != new_angle {
+        for child in wire::children(shape)? {
+            let child = child?;
+            let ty = wire::record_type(child)?;
+            if ty == RecordKind::ChildAnchor.raw() {
+                return Err(unsupported(
+                    "rotation in a parent group's coordinate space is ambiguous",
+                ));
+            }
+            if ty == RecordKind::ClientAnchor.raw() {
+                if rotated.is_some() {
+                    return Err(unsupported("rotation requires a unique client anchor"));
+                }
+                let anchor = crate::Anchor::parse(child, &crate::client_anchor::Limits::default())?;
+                let adjusted = anchor.for_rotation(old_angle, new_angle).map_err(|_| {
+                    unsupported("rotation cannot keep the centre at whole native coordinates")
+                })?;
+                rotated = Some(adjusted.to_bytes());
+            }
+        }
+        if rotated.is_none() {
+            return Err(unsupported("rotation requires an explicit client anchor"));
+        }
+    }
     let table = fields.encode()?;
     let mut data = Vec::with_capacity(shape.len());
     for child in wire::children(shape)? {
@@ -420,6 +447,10 @@ fn rewrite(shape: &[u8], changes: &[DrawingChange], limits: Limits) -> Result<Ve
             if opt.is_none() && !fields.0.is_empty() {
                 data.extend_from_slice(&table);
             }
+        } else if wire::record_type(child)? == RecordKind::ClientAnchor.raw()
+            && let Some(anchor) = &rotated
+        {
+            data.extend_from_slice(anchor);
         } else if Some(child) == opt {
             data.extend_from_slice(&table);
         } else {
