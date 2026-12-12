@@ -108,7 +108,8 @@ impl Edit {
         );
         let result = (|| {
             let path = target.into_path()?;
-            let table = import::parse(source, options, &self.limits)?;
+            let table =
+                import::parse_for_format(source, options, &self.limits, self.current.format())?;
             if index >= self.limits.max_operations() {
                 return Err(Error::Limit {
                     kind: LimitKind::Operations,

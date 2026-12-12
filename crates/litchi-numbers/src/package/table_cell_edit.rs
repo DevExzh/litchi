@@ -3262,6 +3262,13 @@ fn commit_existing_scalar_tiles(
             &mut budget,
             path,
         )?;
+        verify_semantic_changes(
+            &publication.outcome.package,
+            sheet_position,
+            table_position,
+            &changes,
+            path,
+        )?;
         let changed_cells = changes.len();
         for change in changes {
             let (_position, input) = change.into_parts();
@@ -3548,15 +3555,13 @@ fn commit_existing_scalar_tiles(
         budget.cancel_authorization();
         return Err(error);
     }
-    if !formula_publication {
-        verify_semantic_changes(
-            &outcome.package,
-            sheet_position,
-            table_position,
-            &changes,
-            path,
-        )?;
-    }
+    verify_semantic_changes(
+        &outcome.package,
+        sheet_position,
+        table_position,
+        &changes,
+        path,
+    )?;
     let changed_cells = changes.len();
     for change in changes {
         let (_position, input) = change.into_parts();
@@ -6302,6 +6307,16 @@ fn map_rewrite_error(
             kind: crate::package::table_cells::LimitKind::PeakScratchBytes,
             amount,
         },
+        rewrite::RewriteError::CandidateLimit {
+            kind,
+            observed,
+            maximum,
+        } => Error::Limit {
+            kind,
+            observed,
+            maximum,
+            path,
+        },
         rewrite::RewriteError::Limit => Error::Limit {
             kind: crate::package::table_cells::LimitKind::TransactionWork,
             observed: u64::MAX,
@@ -6524,17 +6539,11 @@ fn verify_semantic_changes(
         TableSelector::index(table_position),
     )?;
     for change in changes {
-        let valid = match change.input_ref() {
-            Some(input) => match selected.table.view(change.position()) {
-                View::Stored(value) => input.matches_value(value),
-                View::Missing | View::Covered => false,
-            },
-            None => matches!(
-                selected.table.view(change.position()),
-                View::Missing | View::Stored(crate::cell::Value::Empty)
-            ),
-        };
-        if !valid {
+        // Formula hosts use the dependency and cache proofs. Every scalar
+        // and clear in the same publication must match the reopened table.
+        if !matches!(change.input_ref(), Some(Input::Formula { .. }))
+            && !semantic_change_is_noop(selected.table, change)
+        {
             return Err(Error::Verification { path });
         }
     }

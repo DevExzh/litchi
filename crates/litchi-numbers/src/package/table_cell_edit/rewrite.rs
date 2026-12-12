@@ -577,10 +577,17 @@ pub(super) enum RewriteError {
     UnsupportedSource,
     InvalidSource,
     Limit,
-    Allocation { amount: usize },
+    Allocation {
+        amount: usize,
+    },
     Verification,
     Precharge,
     Candidate,
+    CandidateLimit {
+        kind: crate::package::table_cells::LimitKind,
+        observed: u64,
+        maximum: u64,
+    },
 }
 
 impl fmt::Display for RewriteError {
@@ -593,6 +600,7 @@ impl fmt::Display for RewriteError {
             Self::Verification => "the focused Numbers rewrite failed verification",
             Self::Precharge => "the focused Numbers rewrite publication was not authorized",
             Self::Candidate => "the focused Numbers rewrite could not reopen its candidate",
+            Self::CandidateLimit { .. } => "the rewritten Numbers package exceeded a read limit",
         })
     }
 }
@@ -768,7 +776,7 @@ pub(super) fn rewrite_with_evidence_authorization(
     )?;
     let package = source
         .reopen_candidate(output.into())
-        .map_err(|_error| RewriteError::Candidate)?;
+        .map_err(map_candidate_error)?;
     Ok(RewriteOutcome {
         package,
         touched_components: components.len(),
@@ -882,7 +890,7 @@ pub(super) fn rewrite_staged_with_evidence_authorization(
     )?;
     let package = source
         .reopen_candidate(output.into())
-        .map_err(|_error| RewriteError::Candidate)?;
+        .map_err(map_candidate_error)?;
     let touched_components = components.len();
     Ok(RewriteOutcome {
         package,
@@ -2749,6 +2757,45 @@ fn checked_add_u64(left: u64, right: u64) -> Result<u64, RewriteError> {
 
 fn as_u64(value: usize) -> Result<u64, RewriteError> {
     u64::try_from(value).map_err(|_error| RewriteError::InvalidSource)
+}
+
+fn map_candidate_error(error: crate::Error) -> RewriteError {
+    use crate::SemanticLimitKind;
+    use crate::package::table_cells::LimitKind;
+    use crate::workbook::{ReadError, ReadLimitKind};
+
+    // The document reader combines formula work and other payload work.
+    // Keep the finer transaction category while the original error is available.
+    let formula_work = matches!(
+        error,
+        crate::Error::SemanticLimit {
+            kind: SemanticLimitKind::FormulaWork | SemanticLimitKind::FormulaRenderWork,
+            ..
+        }
+    );
+    match crate::workbook::map_package_read_error(error) {
+        ReadError::Limit {
+            kind,
+            observed,
+            maximum,
+        } => RewriteError::CandidateLimit {
+            kind: match kind {
+                _ if formula_work => LimitKind::FormulaWork,
+                ReadLimitKind::Cells | ReadLimitKind::Sheets | ReadLimitKind::Tables => {
+                    LimitKind::RetainedElements
+                },
+                ReadLimitKind::TextBytes => LimitKind::OwnedValueBytes,
+                ReadLimitKind::PayloadBytes => LimitKind::WireBytes,
+                ReadLimitKind::PayloadFields => LimitKind::WireFields,
+                ReadLimitKind::InputBytes => LimitKind::OutputBytes,
+                _ => LimitKind::ReopenWork,
+            },
+            observed,
+            maximum,
+        },
+        ReadError::Allocation { amount } => RewriteError::Allocation { amount },
+        _ => RewriteError::Candidate,
+    }
 }
 
 fn map_archive_error(error: litchi_iwa_archive::Error) -> RewriteError {

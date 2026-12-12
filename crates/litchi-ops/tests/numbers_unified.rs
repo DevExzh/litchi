@@ -1724,3 +1724,160 @@ fn csv_batch_and_transaction_validate_the_target_before_publication() {
     );
     assert_eq!(file.to_bytes().unwrap(), before);
 }
+
+#[test]
+fn decimal_imports_and_setters_round_trip_through_native_cells() {
+    use litchi_ops::import::Options as Import;
+    let table = "/sheet[1]/table[1]";
+    let path = "/sheet[1]/table[1]/A1";
+    let file = create(FileFormat::Numbers).unwrap();
+    let amounts = (1..=100).map(|i| i as f64 / 100.0).chain([
+        19.99,
+        1234.56,
+        -17.95,
+        0.1 + 0.2,
+        1.23e-240,
+        -1.23e240,
+        f64::MAX,
+        f64::MIN_POSITIVE,
+        f64::from_bits(1),
+        -0.0,
+        0.0,
+    ]);
+    for amount in amounts {
+        let csv = format!("{amount:?}");
+        let mixed = format!("{csv},=1+1");
+        let plain = file.import(table, csv.as_bytes(), &Import::csv()).unwrap();
+        let with_formula = file
+            .import(table, mixed.as_bytes(), &Import::csv().formulas(true))
+            .unwrap();
+        let set = file
+            .set(path, props! { litchi_ops::Key::wire("value") => amount })
+            .unwrap();
+        for result in [plain.file(), with_formula.file(), &set] {
+            let next = reopen(result);
+            let shown = next
+                .get(path)
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .unwrap()
+                .into_owned();
+            assert_eq!(
+                shown.parse::<f64>().unwrap().to_bits(),
+                amount.to_bits(),
+                "{csv}"
+            );
+            let package = leaf(&next);
+            let cell = package
+                .table(0usize, 0usize)
+                .unwrap()
+                .unwrap()
+                .get(litchi_numbers::At::new(0, 0));
+            let Some(litchi_numbers::cell::Value::Number(value)) = cell else {
+                panic!("missing number for {csv}")
+            };
+            assert_eq!(value.get().to_bits(), amount.to_bits(), "{csv}");
+        }
+    }
+    let dependent = file
+        .import(table, b"0.3,=A1+1", &Import::csv().formulas(true))
+        .unwrap();
+    assert_eq!(
+        prop(&reopen(dependent.file()), path, "value").as_deref(),
+        Some("0.3")
+    );
+    let zero = file.import(table, b"0", &Import::csv()).unwrap();
+    let negative = zero.file().import(table, b"-0", &Import::csv()).unwrap();
+    assert_eq!(
+        prop(&reopen(negative.file()), path, "value").as_deref(),
+        Some("-0")
+    );
+    let prices = file
+        .import(table, b"Item,Price\nWidget,19.99", &Import::csv())
+        .unwrap();
+    assert_eq!(
+        prop(&reopen(prices.file()), "/sheet[1]/table[1]/B2", "value").as_deref(),
+        Some("19.99")
+    );
+}
+
+#[test]
+fn formula_import_consumes_exactly_one_prefix() {
+    use litchi_ops::import::Options as Import;
+    let path = "/sheet[1]/table[1]/B2";
+    let file = create(FileFormat::Numbers).unwrap();
+    let before = file.to_bytes().unwrap();
+    for text in ["==1+2", "= =1+2", "==", "="] {
+        let direct = file
+            .set(path, props! { litchi_ops::Key::wire("formula") => text })
+            .unwrap_err();
+        let error = file
+            .import(path, text.as_bytes(), &Import::csv().formulas(true))
+            .unwrap_err();
+        assert_eq!(error.code(), direct.code(), "{text}");
+        let literal = file.import(path, text.as_bytes(), &Import::csv()).unwrap();
+        assert_eq!(
+            prop(&reopen(literal.file()), path, "value").as_deref(),
+            Some(text)
+        );
+    }
+    let valid = file
+        .import(path, b"=1+2", &Import::csv().formulas(true))
+        .unwrap();
+    assert_eq!(
+        prop(&reopen(valid.file()), path, "type").as_deref(),
+        Some("formula")
+    );
+    assert_eq!(file.to_bytes().unwrap(), before);
+}
+
+#[test]
+fn import_reopen_preserves_formula_work_limit_and_original_workbook() {
+    use litchi_numbers::table::cells::{Error as CellError, LimitKind as CellLimit};
+    use litchi_ops::format::iwork::LeafError;
+    use litchi_ops::import::Options as Import;
+    let mut file = create(FileFormat::Numbers).unwrap();
+    for _ in 0..2 {
+        file = file
+            .add(
+                "/sheet[1]",
+                NewNode::wire("table")
+                    .prop(litchi_ops::Key::wire("rowCount"), 1000)
+                    .prop(litchi_ops::Key::wire("columnCount"), 100),
+            )
+            .unwrap()
+            .file;
+    }
+    let csv = |offset: usize| {
+        (0..650)
+            .map(|row| {
+                (1..=100)
+                    .map(|col| (offset + row * 100 + col).to_string())
+                    .collect::<Vec<_>>()
+                    .join(",")
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let first = file
+        .import("/sheet[1]/table[2]", csv(0).as_bytes(), &Import::csv())
+        .unwrap()
+        .into_file();
+    let before = first.to_bytes().unwrap();
+    let err = first
+        .import(
+            "/sheet[1]/table[3]",
+            csv(100_000).as_bytes(),
+            &Import::csv(),
+        )
+        .unwrap_err();
+    assert_eq!(err.code(), Code::LimitExceeded);
+    assert!(
+        matches!(err.leaf(),Source::Iwork(LeafError::NumbersCells(CellError::Limit {
+        kind: CellLimit::FormulaWork, observed, maximum, ..
+    })) if observed > maximum && *maximum == 16_000_000)
+    );
+    assert_eq!(first.to_bytes().unwrap(), before);
+}

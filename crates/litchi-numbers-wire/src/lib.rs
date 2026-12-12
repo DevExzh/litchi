@@ -393,6 +393,12 @@ struct EncodedScalar {
     length: usize,
 }
 
+// Numbers displays the sign of zero. Numeric equality alone would
+// discard a requested sign change as a no-op.
+fn number_matches(actual: Option<CachedScalar>, expected: FiniteF64) -> bool {
+    matches!(actual, Some(CachedScalar::Number(value)) if value.get().to_bits() == expected.get().to_bits())
+}
+
 fn encoded_cache_matches(value: ScalarValue, encoded: &EncodedScalar) -> Result<bool> {
     let decoded = cached_scalar_from(
         encoded.cell_type,
@@ -402,7 +408,7 @@ fn encoded_cache_matches(value: ScalarValue, encoded: &EncodedScalar) -> Result<
     );
     Ok(match value {
         ScalarValue::String(_) => encoded.cell_type == CELL_TYPE_TEXT,
-        ScalarValue::Number(value) => decoded == Some(CachedScalar::Number(value)),
+        ScalarValue::Number(value) => number_matches(decoded, value),
         ScalarValue::Boolean(value) => decoded == Some(CachedScalar::Boolean(value)),
         ScalarValue::Date(value) => decoded == Some(CachedScalar::Date(value)),
         ScalarValue::Duration(value) => decoded == Some(CachedScalar::Duration(value)),
@@ -2399,7 +2405,7 @@ impl<'a> BncCellView<'a> {
             },
             ScalarValue::Number(value) => {
                 self.stored_value() == StoredValue::Number
-                    && self.cached_scalar == Some(CachedScalar::Number(value))
+                    && number_matches(self.cached_scalar, value)
             },
             ScalarValue::Boolean(value) => {
                 self.stored_value() == StoredValue::Boolean
@@ -2496,8 +2502,11 @@ impl<'a> BncCellView<'a> {
     #[must_use]
     pub fn formula_cache_equals(&self, expected: CachedScalar) -> bool {
         matches!(self.stored_value(), StoredValue::Formula(_))
-            && matches!(expected, CachedScalar::Number(_) | CachedScalar::Boolean(_))
-            && self.cached_scalar == Some(expected)
+            && match expected {
+                CachedScalar::Number(value) => number_matches(self.cached_scalar, value),
+                CachedScalar::Boolean(_) => self.cached_scalar == Some(expected),
+                _ => false,
+            }
     }
 
     /// Return whether this cell carries exactly the requested formula key and
@@ -2884,7 +2893,7 @@ impl<'a> BncCellView<'a> {
             ScalarValue::String(identifier) => {
                 self.prefix[1] == CELL_TYPE_TEXT && self.u32_field(STRING_FLAG) == Some(identifier)
             },
-            ScalarValue::Number(value) => self.cached_scalar == Some(CachedScalar::Number(value)),
+            ScalarValue::Number(value) => number_matches(self.cached_scalar, value),
             ScalarValue::Boolean(value) => self.cached_scalar == Some(CachedScalar::Boolean(value)),
             ScalarValue::Date(value) => self.cached_scalar == Some(CachedScalar::Date(value)),
             ScalarValue::Duration(value) => {
@@ -3143,22 +3152,48 @@ pub fn read_decimal128_le(data: &[u8]) -> Result<f64> {
 }
 
 fn decode_decimal128_le(data: &[u8]) -> Result<FiniteF64> {
-    if data.len() != 16 {
+    let bits = u128::from_le_bytes(data.try_into().map_err(|_| {
+        Error::ParseError("Expected a sixteen-byte Numbers decimal128 field".to_owned())
+    })?);
+    let coefficient = bits & ((1_u128 << DECIMAL128_COEFFICIENT_BITS) - 1);
+    let biased = ((bits >> DECIMAL128_COEFFICIENT_BITS) & 0x3fff) as i32;
+    if biased >= 0x3000 || coefficient >= 10_u128.pow(34) {
         return Err(Error::ParseError(
-            "Expected a sixteen-byte Numbers decimal128 field".to_owned(),
+            "Invalid or non-finite Numbers decimal128 field".to_owned(),
         ));
     }
-    let exponent = (u16::from(data[15] & 0x7f) << 7) | u16::from(data[14] >> 1);
-    let mut coefficient = f64::from(data[14] & 1);
-    for byte in data[..14].iter().rev() {
-        coefficient = coefficient * 256.0 + f64::from(*byte);
-    }
-    let signed_coefficient = if data[15] & 0x80 != 0 {
-        -coefficient
+    let exponent = biased - DECIMAL128_EXPONENT_BIAS;
+    // A binary64 operation rounds only once when both operands are exact.
+    // Divide by an exact integer power for fractional amounts. Multiplying
+    // by a rounded reciprocal can move even ordinary prices by one ULP.
+    let magnitude = if coefficient <= (1_u128 << 53) && (-19..=19).contains(&exponent) {
+        let coefficient = coefficient as f64;
+        let scale = 10_u64.pow(exponent.unsigned_abs()) as f64;
+        if exponent < 0 {
+            coefficient / scale
+        } else {
+            coefficient * scale
+        }
     } else {
-        coefficient
+        // Keep all decimal digits until the standard library rounds to
+        // binary64. The buffer fits 34 digits, 'e', a sign and four digits.
+        use std::io::Write as _;
+        let mut buffer = [0_u8; 40];
+        let mut out = std::io::Cursor::new(&mut buffer[..]);
+        write!(out, "{coefficient}e{exponent}").map_err(|_| {
+            Error::ParseError("Numbers decimal128 spelling exceeds its bound".to_owned())
+        })?;
+        let len = out.position() as usize;
+        std::str::from_utf8(&buffer[..len])
+            .ok()
+            .and_then(|s| s.parse::<f64>().ok())
+            .ok_or_else(|| Error::ParseError("Invalid Numbers decimal128 spelling".to_owned()))?
     };
-    let value = signed_coefficient * 10f64.powi(i32::from(exponent) - DECIMAL128_EXPONENT_BIAS);
+    let value = if bits >> DECIMAL128_SIGN_BIT != 0 {
+        -magnitude
+    } else {
+        magnitude
+    };
     FiniteF64::new(value).map_err(|_error| {
         Error::ParseError("Numbers BNC decimal128 field must decode to a finite value".to_owned())
     })
@@ -3272,6 +3307,40 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn decimal128_rounds_once_and_preserves_signed_zero() {
+        let amounts = (1..=100).map(|i| i as f64 / 100.0).chain([
+            -0.0,
+            0.0,
+            19.99,
+            123.45,
+            1234.56,
+            -9.99,
+            0.1 + 0.2,
+            1e-308,
+            f64::from_bits(1),
+            f64::MIN_POSITIVE,
+            1.2345678901234567e200,
+            f64::MAX,
+        ]);
+        for value in amounts {
+            let bytes = decimal128_le(value).unwrap();
+            assert_eq!(
+                read_decimal128_le(&bytes).unwrap().to_bits(),
+                value.to_bits(),
+                "{value}"
+            );
+        }
+        // External producers may use the full 34 significant digits.
+        let coefficient = 1_000_000_000_000_000_111_022_302_462_515_655_u128;
+        let encoded = coefficient
+            | (((DECIMAL128_EXPONENT_BIAS - 33) as u128) << DECIMAL128_COEFFICIENT_BITS);
+        assert_eq!(
+            read_decimal128_le(&encoded.to_le_bytes()).unwrap(),
+            1.0 + f64::EPSILON
+        );
+    }
+
     const TEST_LIMITS: Limits = Limits::DEFAULT;
 
     fn finite(value: f64) -> FiniteF64 {
@@ -3355,6 +3424,25 @@ mod tests {
         assert_eq!(reparsed.style_identifier(), Some(23));
         assert_eq!(reparsed.comment_identifier(), Some(29));
         assert_eq!(reparsed.formula_error_identifier(), None);
+    }
+
+    #[test]
+    fn stored_numbers_and_formula_caches_distinguish_signed_zero() {
+        let mut cell = BncCell::minimal();
+        cell.set_number(0.0).unwrap();
+        let bytes = cell.encode(&TEST_LIMITS).unwrap();
+        let view = BncCellView::parse(&bytes, &TEST_LIMITS).unwrap();
+        let negative = ScalarValue::Number(finite(-0.0));
+        assert!(!view.scalar_equals(negative));
+        let formula = view.rewrite_formula(1, negative, &TEST_LIMITS).unwrap();
+        let cached = BncCellView::parse(&formula, &TEST_LIMITS).unwrap();
+        assert!(cached.formula_cache_equals(CachedScalar::Number(finite(-0.0))));
+        assert!(!cached.formula_cache_equals(CachedScalar::Number(finite(0.0))));
+        assert!(
+            !cached
+                .formula_value_equals(1, ScalarValue::Number(finite(0.0)))
+                .unwrap()
+        );
     }
 
     #[test]

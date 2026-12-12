@@ -915,7 +915,7 @@ fn validate_sheets(sheets: &[Sheet], limits: SemanticLimits) -> Result<()> {
     Ok(())
 }
 
-fn map_package_read_error(error: crate::Error) -> ReadError {
+pub(crate) fn map_package_read_error(error: crate::Error) -> ReadError {
     match error {
         crate::Error::Io(error) => ReadError::Io {
             kind: io_kind(error.kind()),

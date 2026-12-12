@@ -172,8 +172,10 @@ impl Input {
     pub(crate) fn matches_value(&self, value: &Value) -> bool {
         match (self, value) {
             (Self::Text(left), Value::Text(right)) => left == right,
-            (Self::Number(left), Value::Number(right))
-            | (Self::Date(left), Value::Date(right))
+            (Self::Number(left), Value::Number(right)) => {
+                left.get().to_bits() == right.get().to_bits()
+            },
+            (Self::Date(left), Value::Date(right))
             | (Self::Duration(left), Value::Duration(right)) => left == right,
             (Self::Boolean(left), Value::Boolean(right)) => left == right,
             (Self::Formula { .. }, _) => false,

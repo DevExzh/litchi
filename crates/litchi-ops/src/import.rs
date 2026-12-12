@@ -516,7 +516,7 @@ pub(crate) enum Value {
         time: bool,
         text: Range<usize>,
     },
-    /// A formula without its leading `=`.
+    /// Formula text. The Numbers parser consumes its own leading `=`.
     Formula(Range<usize>),
 }
 
@@ -606,6 +606,16 @@ pub(crate) fn serial(days: i64, seconds: f64, date1904: bool) -> Option<f64> {
 
 /// Decode, parse and infer `source` under `options`, charging `limits`.
 pub(crate) fn parse(source: &[u8], options: &Options, limits: &SemanticLimits) -> Result<Table> {
+    parse_for_format(source, options, limits, None)
+}
+
+pub(crate) fn parse_for_format(
+    source: &[u8],
+    options: &Options,
+    limits: &SemanticLimits,
+    format: Option<litchi_core::FileFormat>,
+) -> Result<Table> {
+    let numbers_table = format == Some(litchi_core::FileFormat::Numbers);
     let quote = match options.quote {
         Some(quote) => Some(ascii(quote, OptionKind::Quote)?),
         None => None,
@@ -656,7 +666,14 @@ pub(crate) fn parse(source: &[u8], options: &Options, limits: &SemanticLimits) -
         let mut column = 0u32;
         loop {
             let field = parser.field().map_err(leaf)?;
-            let value = infer(field, record, column, options, &mut table.text)?;
+            let value = infer(
+                field,
+                record,
+                column,
+                options,
+                numbers_table,
+                &mut table.text,
+            )?;
             if table.fields.len() >= limits.max_expanded_targets() {
                 return Err(limit(
                     LimitKind::ExpandedTargets,
@@ -744,6 +761,7 @@ fn infer(
     record: u32,
     column: u32,
     options: &Options,
+    numbers_table: bool,
     arena: &mut String,
 ) -> Result<Value> {
     if field.is_empty() {
@@ -769,12 +787,18 @@ fn infer(
     }
     if options.formulas
         && let Some(formula) = field.strip_prefix('=')
-        && !formula.is_empty()
+        && (numbers_table || !formula.is_empty())
     {
-        return Ok(Value::Formula(store(formula)?));
+        // Numbers accepts the same expression as its direct setter. Keep
+        // the prefix so a second '=' cannot be consumed as the first.
+        return Ok(Value::Formula(store(if numbers_table {
+            field
+        } else {
+            formula
+        })?));
     }
     if options.numbers
-        && let Some(value) = number(field)
+        && let Some(value) = number(field, numbers_table)
     {
         let lexical = if canonical_number(field) {
             store(field)?
@@ -805,9 +829,9 @@ fn infer(
 }
 
 /// The number grammar: `[+-]? (digits ('.' digits*)? | '.' digits)
-/// ([eE] [+-]? digits)?`, finite, and normal or zero (a subnormal value has
-/// no exact BIFF form and stays text). Negative zero reads as zero.
-fn number(field: &str) -> Option<f64> {
+/// ([eE] [+-]? digits)?`. Numbers decimal128 also preserves signed zero
+/// and subnormals, which have no exact BIFF representation.
+fn number(field: &str, numbers_table: bool) -> Option<f64> {
     let bytes = field.as_bytes();
     let mut index = usize::from(matches!(bytes.first(), Some(b'+' | b'-')));
     let integer = digits(bytes, &mut index);
@@ -832,6 +856,9 @@ fn number(field: &str) -> Option<f64> {
         return None;
     }
     let value: f64 = field.parse().ok()?;
+    if numbers_table {
+        return value.is_finite().then_some(value);
+    }
     if !value.is_finite() || !(value.is_normal() || value == 0.0) {
         return None;
     }
