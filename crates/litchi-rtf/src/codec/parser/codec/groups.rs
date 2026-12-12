@@ -249,10 +249,18 @@ impl<'a> Parser<'a> {
         {
             if matches!(
                 self.tokens.get(self.pos),
-                Some(Token::Control(ControlWord::Field))
+                Some(Token::Control(
+                    ControlWord::Field
+                        | ControlWord::Picture
+                        | ControlWord::Footnote
+                        | ControlWord::Endnote
+                        | ControlWord::Shape(_)
+                        | ControlWord::ShapeGroup(_)
+                        | ControlWord::Object
+                ))
             ) {
                 return Err(crate::Error::UnsupportedContent(
-                    "field in tracked revision text",
+                    "field, note or drawing in tracked revision text",
                 ));
             }
             return Err(crate::Error::MalformedDocument(

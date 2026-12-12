@@ -735,3 +735,24 @@ fn explicit_paragraph_border_sides_override_shorthand_in_either_order() {
     }
     assert_eq!(outputs[0], outputs[1]);
 }
+
+#[test]
+fn tracked_notes_and_pictures_are_typed_unsupported_content() {
+    for change in [r"\revised\revauth0", r"\deleted\revauthdel0"] {
+        for object in [
+            r"{\footnote Citation}",
+            r"{\footnote\ftnalt End}",
+            r"{\pict\pngblip 00}",
+        ] {
+            let data = format!(
+                r"{{\rtf1\ansi{{\*\revtbl {{Lee;}}}}Start{{{change} Before{object}After}}End}}"
+            );
+            let result = litchi_rtf::Package::from_bytes(data.as_bytes());
+            assert!(
+                matches!(result, Err(litchi_rtf::Error::UnsupportedContent(_))),
+                "{data} {:?}",
+                result.err()
+            );
+        }
+    }
+}
