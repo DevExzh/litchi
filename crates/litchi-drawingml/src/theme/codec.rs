@@ -254,6 +254,21 @@ pub fn replace_scheme(
     let source_namespace = theme_root_namespace(xml, limits)?;
     let replacement_stats =
         validate_replacement_fragment(replacement, local, source_namespace, limits)?;
+    // An edit to a different typeface may carry opaque script bindings
+    // through the fragment. Do not admit a new, invalid code that way.
+    if !replacement_stats.unrecognized_scripts.is_empty() {
+        let source = read(xml, limits)?;
+        let faces = [source.fonts.major(), source.fonts.minor()];
+        for (face, index, code) in &replacement_stats.unrecognized_scripts {
+            if faces[*face]
+                .scripts
+                .get(*index)
+                .is_none_or(|script| script.code.as_str() != code)
+            {
+                return Err(invalid("replacement script code is invalid"));
+            }
+        }
+    }
     let source_stats = source_stats(xml, &range, limits)?;
     let result_nodes = source_stats
         .nodes
@@ -1097,7 +1112,7 @@ fn open(
                         attr(element, b"typeface", decoder, limits)?.unwrap_or_default();
                 },
                 b"font" => face.scripts.push(super::model::Script {
-                    code: ScriptCode::new(
+                    code: ScriptCode::from_source(
                         attr(element, b"script", decoder, limits)?.unwrap_or_default(),
                     )?,
                     typeface: attr(element, b"typeface", decoder, limits)?
@@ -1397,8 +1412,9 @@ fn replacement_root_namespace_range(
 /// output allocation. The source scheme checker validates the existing
 /// modeled scheme; this pass applies the caller's generic XML/resource
 /// policy to arbitrary replacement markup while retaining opaque children.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Debug, Default)]
 struct XmlStats {
+    unrecognized_scripts: Vec<(usize, usize, String)>,
     nodes: usize,
     max_depth: usize,
 }
@@ -1425,6 +1441,7 @@ struct ReplacementSemantics {
     font_faces: [bool; 2],
     font_face_fields: [[bool; 3]; 2],
     font_script_counts: [usize; 2],
+    unrecognized_scripts: Vec<(usize, usize, String)>,
 }
 
 fn replacement_slot_index(local: &[u8]) -> Option<usize> {
@@ -1522,7 +1539,13 @@ fn replacement_semantic_open(
                 }
                 let code = attr(element, b"script", decoder, limits)?
                     .ok_or_else(|| invalid("replacement script face lacks script"))?;
-                ScriptCode::new(code).map_err(|_| invalid("replacement script code is invalid"))?;
+                if ScriptCode::new(code.as_str()).is_err() {
+                    semantics.unrecognized_scripts.push((
+                        face_index,
+                        semantics.font_script_counts[face_index],
+                        code,
+                    ));
+                }
                 let typeface = attr(element, b"typeface", decoder, limits)?
                     .ok_or_else(|| invalid("replacement script face lacks typeface"))?;
                 super::model::validate_label("script typeface", &typeface)?;
@@ -1917,7 +1940,11 @@ fn validate_replacement_fragment(
             return Err(invalid("theme replacement is unterminated"));
         },
     }
-    Ok(XmlStats { nodes, max_depth })
+    Ok(XmlStats {
+        nodes,
+        max_depth,
+        unrecognized_scripts: semantics.unrecognized_scripts,
+    })
 }
 
 /// Where the source statistics pass is relative to the theme part's root.

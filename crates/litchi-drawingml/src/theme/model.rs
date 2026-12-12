@@ -8,7 +8,8 @@ pub(crate) const MAX_SCRIPT_COUNT: usize = 64;
 const MAX_SCRIPT_CHARS: usize = 16;
 const MAX_UNKNOWN_SYSTEM_TOKEN_CHARS: usize = 256;
 
-/// A validated DrawingML script code used by a theme font face.
+/// A script binding from a theme font face. New bindings use alphanumeric
+/// codes. Existing theme parts can contain unrecognized string values.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ScriptCode(String);
 
@@ -27,6 +28,11 @@ impl ScriptCode {
         {
             return Err(invalid("theme script code is invalid"));
         }
+        Ok(Self(value))
+    }
+
+    pub(super) fn from_source(value: String) -> Result<Self> {
+        validate_label("theme script", &value)?;
         Ok(Self(value))
     }
 
@@ -568,8 +574,7 @@ pub(crate) fn validate_fonts(value: &FontSet) -> Result<()> {
             return Err(invalid(format!("{kind} font has too many script entries")));
         }
         for script in &face.scripts {
-            ScriptCode::new(script.code.as_str())
-                .map_err(|_| invalid(format!("invalid {kind} script code")))?;
+            validate_label("theme script", script.code.as_str())?;
             validate_label("script typeface", &script.typeface)?;
         }
     }

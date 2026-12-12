@@ -1126,3 +1126,48 @@ fn signed_picture_crop_and_full_line_reduction_domain_round_trip() {
         Code::InvalidValue
     );
 }
+
+#[test]
+fn unrecognized_supplemental_font_scripts_survive_unrelated_edits() {
+    let theme = "/ppt/theme/theme1.xml";
+    assert!(
+        litchi_drawingml::theme::Face::new("Example")
+            .script(" Jpan ", "Other")
+            .is_err()
+    );
+    for script in [" Jpan ", "&#32;Jp&#97;n ", "uncatalogued-script"] {
+        let bytes = edit_part(&fixture(SHAPES), theme, |s| {
+            replace(s, r#"script="Jpan""#, &format!(r#"script="{script}""#))
+        });
+        for file in owners(&bytes) {
+            let color = file
+                .set("/", props! {Key::wire("theme.color.accent1")=>"112233"})
+                .unwrap();
+            let after = color
+                .set("/theme", props! {Key::wire("headingFont")=>"Example"})
+                .unwrap()
+                .to_bytes()
+                .unwrap();
+            let reopened = open_bytes(after.clone()).unwrap();
+            assert_eq!(
+                value(&reopened, "/theme", "headingFont").as_deref(),
+                Some("Example")
+            );
+            assert_eq!(
+                value(&reopened, "/theme", "accent1").as_deref(),
+                Some("#112233")
+            );
+            let pkg = litchi_opc::OpcPackage::from_bytes(&after, Default::default()).unwrap();
+            let part = pkg
+                .get_part(&litchi_opc::PackURI::new(theme).unwrap())
+                .unwrap();
+            let xml = std::str::from_utf8(part.blob()).unwrap();
+            let expected = if script.starts_with('&') {
+                " Jpan "
+            } else {
+                script
+            };
+            assert!(xml.contains(&format!(r#"script="{expected}""#)));
+        }
+    }
+}
