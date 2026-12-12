@@ -810,3 +810,15 @@ fn field_results_keep_character_formatting_in_every_story() {
         }
     }
 }
+
+#[test]
+fn a_header_does_not_switch_binary_page_numbers_to_roman() {
+    let data = br"{\rtf1\ansi {\header Page {\field{\*\fldinst PAGE}{\fldrslt 1}}}One\sect Two}";
+    let output = convert(data, F::Doc, &Options::new()).unwrap();
+    let package = litchi_doc::Package::from_bytes(&output.output).unwrap();
+    let doc = package.document();
+    assert_eq!(
+        doc.sections()[0].page_numbering.number_format,
+        litchi_doc::parts::numbering::NumberFormat::Arabic
+    );
+}
