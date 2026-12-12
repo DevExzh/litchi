@@ -690,3 +690,28 @@ fn ending_an_insertion_inside_a_span_releases_following_text_and_fields() {
         }
     }
 }
+
+#[test]
+fn binary_word_nested_fields_publish_only_the_cached_result() {
+    for story in ["", r"\header ", r"\footer "] {
+        let rtf = format!(
+            r#"{{\rtf1\ansi {{{story}A{{\field{{\*\fldinst AUTHOR}}{{\fldrslt X{{\field{{\*\fldinst HYPERLINK "https://example.org/private"}}{{\fldrslt Click}}}}Y}}}}B}}Main}}"#
+        );
+        loss(rtf.as_bytes(), F::Doc, Category::Fields);
+        let output = convert(rtf.as_bytes(), F::Doc, &Options::new())
+            .unwrap()
+            .output;
+        for instruction in ["HYPERLINK", "example.org/private"] {
+            let utf16 = instruction
+                .encode_utf16()
+                .flat_map(u16::to_le_bytes)
+                .collect::<Vec<_>>();
+            assert!(!output.windows(utf16.len()).any(|w| w == utf16));
+            assert!(
+                !output
+                    .windows(instruction.len())
+                    .any(|w| w == instruction.as_bytes())
+            );
+        }
+    }
+}

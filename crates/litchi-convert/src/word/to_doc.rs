@@ -710,8 +710,27 @@ impl Writer<'_, '_, '_> {
             .cp
             .saturating_add(paragraph_output_length(paragraph).max(1));
         let mut reference_ordinal = 0u32;
-        let count = paragraph.inlines.len();
+        let mut field_depth = 0usize;
         for (position, inline) in paragraph.inlines.iter().enumerate() {
+            // Nested result fields are not indexed by the DOC field table.
+            // Keep their cached result, never their instructions as text.
+            match inline {
+                Inline::FieldBegin(_) => {
+                    field_depth += 1;
+                    if field_depth > 1 {
+                        self.loss_once(Category::Fields, location, Reason::CachedValueOnly)?;
+                        continue;
+                    }
+                },
+                Inline::FieldCode { .. } | Inline::FieldSeparator(_) if field_depth > 1 => continue,
+                Inline::FieldEnd(_) => {
+                    field_depth = field_depth.saturating_sub(1);
+                    if field_depth > 0 {
+                        continue;
+                    }
+                },
+                _ => {},
+            }
             let at_end = paragraph.inlines[position + 1..].iter().all(|rest| {
                 !matches!(
                     rest,
@@ -722,7 +741,6 @@ impl Writer<'_, '_, '_> {
                         | Inline::TextBox { .. }
                 )
             });
-            let _ = count;
             let (text, run, special) = match inline {
                 Inline::Text { text, props } => (text.clone(), props, false),
                 Inline::Tab(props) => ("\t".to_owned(), props, false),
