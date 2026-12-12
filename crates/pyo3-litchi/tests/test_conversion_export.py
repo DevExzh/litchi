@@ -38,6 +38,15 @@ class ConversionExportTests(unittest.TestCase):
             with self.assertRaises(L.LitchiError):
                 source.convert_to(target, on_loss=L.OnLoss.Fail, verify_output=False)
 
+    def test_rtf_unicode_fallback_visibility(self) -> None:
+        source = L.open_bytes(br"{\rtf1\ansi {\uc1 A\u233\v HiddenText}Visible}")
+        for target in (L.FileFormat.Doc, L.FileFormat.Docx):
+            result = source.convert_to(target)
+            self.assertIn(L.ReasonKind.AmbiguousUnicodeFallback,
+                          [f.reason.kind for f in result.report.findings])
+            with self.assertRaises(L.LitchiError):
+                source.convert_to(target, on_loss=L.OnLoss.Fail)
+
     def test_spreadsheet_finding_vocabulary(self) -> None:
         def findings(path: str, target: L.FileFormat) -> list[L.ConversionFinding]:
             return L.open(fixture(path)).convert_to(target).report.findings

@@ -6,7 +6,7 @@ use crate::report::{Category, Location, Reason, Recorder};
 use litchi_rtf::read::SourceToken;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-enum Story {
+pub(in crate::word) enum Story {
     #[default]
     Body,
     Header,
@@ -15,10 +15,11 @@ enum Story {
     Comment,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-enum Destination {
+pub(in crate::word) enum Destination {
     #[default]
     Text,
     Fonts,
+    Generator,
     FontDetail,
     LatentStyles,
     LatentException,
@@ -44,12 +45,14 @@ enum Destination {
     Unknown,
 }
 #[derive(Clone, Copy, Default)]
-struct Frame {
-    story: Story,
-    dest: Destination,
-    cell: bool,
-    deleted: bool,
-    inserted: bool,
+pub(in crate::word) struct Frame {
+    pub(in crate::word) no_fallback: bool,
+    pub(in crate::word) selected_font: Option<u16>,
+    pub(in crate::word) story: Story,
+    pub(in crate::word) dest: Destination,
+    pub(in crate::word) cell: bool,
+    pub(in crate::word) deleted: bool,
+    pub(in crate::word) inserted: bool,
     changed_text: bool,
     hidden: bool,
     first: bool,
@@ -70,40 +73,24 @@ pub(super) fn open(
 ) -> Result<litchi_rtf::Package> {
     let options = open_options(rec.options())?;
     let mut tracker = Tracker::default();
-    let unverified = rendering.outside_rtf_core(bytes);
+    rendering.start_rtf(bytes);
     let mut status = Ok(());
     let pkg = litchi_rtf::Package::from_bytes_with_control_visitor(bytes, options, |item| {
         if status.is_ok() {
-            rendering.explicit_kerning |= matches!(
-                item,
-                SourceToken::Word {
-                    name: "kerning",
-                    ..
-                }
-            );
             status = tracker.visit(item, rec);
-            if unverified && let SourceToken::Word { name, .. } = item {
-                let category = match tracker.category() {
-                    Category::Other => match name {
-                        "rtf" | "ansi" => return,
-                        "deff" | "f" => Category::Fonts,
-                        "uc" | "u" | "plain" => Category::CharacterFormatting,
-                        "par" | "line" | "pard" | "page" => Category::ParagraphFormatting,
-                        "field" | "fldinst" | "fldrslt" => Category::Fields,
-                        _ if run_control(name) => Category::CharacterFormatting,
-                        _ if paragraph_control(name) => Category::ParagraphFormatting,
-                        _ if section_control(name) => Category::Sections,
-                        _ if table_control(name) => Category::Tables,
-                        _ => Category::Other,
-                    },
-                    feature => feature,
-                };
-                rendering.rtf_feature(category);
-            }
+            rendering.rtf_token(item, &mut tracker.state, tracker.stack.len());
         }
     })
     .map_err(|e| Error::read(FileFormat::Rtf, e))?;
     status?;
+    if pkg.has_unicode_fallback_control() {
+        rec.degraded(
+            Category::CharacterFormatting,
+            Location::Document,
+            Reason::AmbiguousUnicodeFallback,
+        )?;
+    }
+    rendering.resources(&pkg);
     Ok(pkg)
 }
 
@@ -209,6 +196,7 @@ impl Tracker {
         let body = f.story == Story::Body && f.dest == D::Text && !f.cell && !f.deleted;
         let next = match (f.dest, name) {
             (D::Text, "rtf") if self.stack.len() == 1 && arg == Some("1") => D::Text,
+            (D::Text, "generator") if body && self.stack.len() == 2 && f.starred => D::Generator,
             (D::Text, "fonttbl") if body => D::Fonts,
             (D::Fonts, "falt" | "panose") => D::FontDetail,
             (D::Text, "latentstyles") if body => D::LatentStyles,
@@ -307,6 +295,15 @@ impl Tracker {
                             | "deflang"
                             | "adeflang"
                             | "deflangfe"
+                    ) =>
+            {
+                true
+            },
+            D::Text
+                if self.stack.len() == 1
+                    && matches!(
+                        (name, arg),
+                        ("viewkind", Some("4")) | ("nouicompat", None) | ("cbpat", Some("0"))
                     ) =>
             {
                 true

@@ -1,6 +1,6 @@
 //! Rich Text Format adapters for the Word composition model.
 
-mod coverage;
+pub(super) mod coverage;
 mod format;
 mod picture;
 pub(super) mod read;

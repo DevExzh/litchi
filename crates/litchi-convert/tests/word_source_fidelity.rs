@@ -14,7 +14,8 @@ fn loss(input: &[u8], target: F, category: Category) {
     let converted = convert(input, target, &Options::new()).unwrap();
     assert!(
         converted.report.findings_in(category).next().is_some(),
-        "{target:?} {category:?}"
+        "{target:?} {category:?} {:?}",
+        String::from_utf8_lossy(&input[..input.len().min(180)])
     );
     assert!(matches!(
         convert(input, target, &Options::new().on_loss(OnLoss::Fail)),
@@ -1293,7 +1294,7 @@ fn rtf_control_delimiters_do_not_consume_visible_whitespace() {
             br"{\rtf1\ansi  Berry}".as_slice(),
             br"{\rtf1\ansi \qr  Berry}",
             br"{\rtf1\ansi \qr Berry }",
-            br"{\rtf1\ansi \qr\b Berry}",
+            br"{\rtf1\ansi \qr{\qc Berry}}",
         ] {
             loss(input, target, Category::ParagraphFormatting);
         }
@@ -1309,7 +1310,7 @@ fn rendered_word_contracts_distinguish_decoding_from_layout() {
             .replace("o:", "office:")
             .replace("xmlns:o=", "xmlns:office=")
     );
-    let wide = odt("", &format!("<t:p>{}</t:p>", "Apple ".repeat(90)));
+    let wide = odt("", &format!("<t:p>{}</t:p>", "Apple ".repeat(800)));
     for target in [F::Docx, F::Doc] {
         for accepted in [br"{\rtf1\ansi Apple}".as_slice(), simple.as_bytes()] {
             let clean = convert(accepted, target, &Options::new().on_loss(OnLoss::Fail)).unwrap();
@@ -1554,4 +1555,76 @@ fn source_pair_kerning_is_explicit_in_word_defaults() {
     }
     let setting = xml(br"{\rtf1\ansi\kerning24 Word}", "/word/document.xml");
     assert!(setting.contains(r#"<w:kern w:val="24""#));
+}
+
+#[test]
+fn unicode_fallback_controls_have_a_distinct_permissive_warning() {
+    use litchi_convert::Reason;
+    for control in [r"\v", r"\b", r"\page", r"\emdash"] {
+        let input = format!(r"{{\rtf1\ansi {{\uc1 A\u233{control} HiddenText}}Visible}}");
+        for target in [F::Docx, F::Doc] {
+            let result = convert(input.as_bytes(), target, &Options::new()).unwrap();
+            assert!(
+                result
+                    .report
+                    .findings_in(Category::CharacterFormatting)
+                    .any(|f| f.reason == Reason::AmbiguousUnicodeFallback)
+            );
+            assert!(matches!(
+                convert(
+                    input.as_bytes(),
+                    target,
+                    &Options::new().on_loss(OnLoss::Fail)
+                ),
+                Err(Error::LossRefused { .. })
+            ));
+        }
+    }
+    for input in [
+        br"{\rtf1\ansi {\uc2 A\u233?\v HiddenText}Visible}".as_slice(),
+        br"{\rtf1\ansi {\header\uc2 A\u233?\b Text}Body}",
+        br"{\rtf1\ansi Body{\footnote\uc2 A\u233?\i Text}}",
+    ] {
+        let source = litchi_rtf::Package::from_bytes(input).unwrap();
+        assert!(source.has_unicode_fallback_control());
+        let result = convert(input, F::Docx, &Options::new()).unwrap();
+        assert!(
+            result
+                .report
+                .findings()
+                .iter()
+                .any(|f| f.reason == Reason::AmbiguousUnicodeFallback)
+        );
+    }
+    for input in [
+        br"{\rtf1\ansi\uc1 Caf\u233? noir}".as_slice(),
+        br"{\rtf1\ansi\uc0 Caf\u233  noir}",
+    ] {
+        for target in [F::Docx, F::Doc] {
+            let result = convert(input, target, &Options::new().on_loss(OnLoss::Fail)).unwrap();
+            assert!(result.report.findings().is_empty());
+        }
+    }
+}
+
+#[test]
+fn explicit_rtf_text_contexts_publish_in_strict_mode() {
+    for input in [
+        r"{\rtf1\ansi Dear Taylor,\par This is a longer paragraph with punctuation. Word, April and May.\par Regular text.}",
+        r"{\rtf1\ansi\b1 Bold\b0  and \i1 italic\i0 .\par\pard\qc Center}",
+        r"{\rtf1\ansi\deff0{\fonttbl{\f0\fnil\fcharset0 Arial;}}\pard\f0\fs22 Typed\par Second}",
+        r"{\rtf1\ansi {\colortbl;\red200\green0\blue0;}\cf1 Red\cf0  default}",
+        r"{\rtf1\ansi\pard\li720\ri360\fi180\sa120 Text.\par\pard\tx1440 First\tab Last}",
+        r"{\rtf1\ansi\paperw12240\paperh15840\margl1440\margr1440\margt1440\margb1440 Letter}",
+        r"{\rtf1\ansi \trowd\cellx2400\cellx4800\pard\intbl One\cell Two\cell\row}",
+    ] {
+        for target in [F::Docx, F::Doc] {
+            let result = convert(
+                input.as_bytes(),
+                target,
+                &Options::new().on_loss(OnLoss::Fail),
+            );
+            assert!(result.is_ok(), "{input} {target:?} {:?}", result.err());
+        }
+    }
 }

@@ -284,6 +284,7 @@ class ReasonKind(enum.Enum):
     NotYetSupported = "not_yet_supported"
     Approximated = "approximated"
     UnverifiedRendering = "unverified_rendering"
+    AmbiguousUnicodeFallback = "ambiguous_unicode_fallback"
     PaletteMapped = "palette_mapped"
     Rounded = "rounded"
     ExceedsTargetLimit = "exceeds_target_limit"
