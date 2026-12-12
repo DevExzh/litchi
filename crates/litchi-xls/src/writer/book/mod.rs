@@ -284,6 +284,7 @@ pub(crate) fn write_with_property_streams(
         Writer::new(book, None, &[]),
         options,
         property_streams_override,
+        &mut Vec::new(),
     )
 }
 
@@ -295,20 +296,35 @@ pub fn write_projected(
     indexed_operands: &[(usize, String)],
     links: &[Option<ExternalLink>],
 ) -> Result<Written, WriteError> {
-    publish(
+    write_projected_with_rule_indices(book, indexed_operands, links).map(|(written, _)| written)
+}
+
+/// Like [`write_projected`], also returning the zero-based input rule index
+/// for each [`Finding::FeatureFormulaNotEncoded`], in finding order.
+/// Validation and conditional-format positions are counted separately per sheet.
+pub fn write_projected_with_rule_indices(
+    book: &Book,
+    indexed_operands: &[(usize, String)],
+    links: &[Option<ExternalLink>],
+) -> Result<(Written, Vec<usize>), WriteError> {
+    let mut indices = Vec::new();
+    let written = publish(
         Writer::new(book, Some(indexed_operands), links),
         crate::OpenOptions::default(),
         None,
-    )
+        &mut indices,
+    )?;
+    Ok((written, indices))
 }
 
 fn publish(
     mut writer: Writer<'_>,
     options: crate::OpenOptions<'_>,
     property_streams_override: Option<Vec<(&'static str, Vec<u8>)>>,
+    indices: &mut Vec<usize>,
 ) -> Result<Written, WriteError> {
     let book = writer.book;
-    let features = writer.features();
+    let features = writer.features(indices);
     let stream = writer.workbook_stream();
     let mut ole = litchi_cfb::writer::OleWriter::new();
     ole.create_stream_owned(&["Workbook"], stream)
@@ -460,6 +476,9 @@ struct Links<'a> {
     syntax: litchi_sheet::names::NameSyntax,
     /// The sheet whose formula is being encoded.
     current_sheet: Option<usize>,
+    // Collect the exact resolved ordinals while encoding each NAME once.
+    dependencies: Option<Vec<usize>>,
+    unavailable: std::collections::HashSet<usize>,
 }
 
 struct NameRecord {
@@ -591,6 +610,12 @@ impl EncodeContext for Links<'_> {
                     |sheet| self.book.sheet_index(sheet),
                     self.syntax,
                 )?;
+                if self.unavailable.contains(&binding.ordinal) {
+                    return None;
+                }
+                if let Some(deps) = &mut self.dependencies {
+                    deps.push(binding.ordinal);
+                }
                 let index = u16::try_from(binding.ordinal + 1).ok()?;
                 // The NAME ordinal already selects the exact local scope.
                 // Internal PtgNameX can fail on forward references in NAME bodies.
@@ -623,8 +648,17 @@ impl EncodeContext for Links<'_> {
             Function::Named(name) => name.clone(),
             Function::Custom(name) if name.scope == SheetScope::Local => {
                 // A user-defined function: a workbook name when one exists.
-                if let Some(binding) = self.name(name) {
-                    return Some(binding);
+                if self
+                    .bindings
+                    .resolve(
+                        name,
+                        litchi_sheet::names::NameScope::from_sheet(self.current_sheet),
+                        |s| self.book.sheet_index(s),
+                        self.syntax,
+                    )
+                    .is_some()
+                {
+                    return self.name(name);
                 }
                 return self.add_in(&name.name);
             },
@@ -865,6 +899,8 @@ impl<'a> Writer<'a> {
                     litchi_sheet::names::NameSyntax::Biff
                 },
                 current_sheet: None,
+                dependencies: None,
+                unavailable: Default::default(),
             },
             formulas: Vec::new(),
             xfs: XfLayout {
@@ -1016,21 +1052,47 @@ impl<'a> Writer<'a> {
         for (ordinal, operand) in indexed_operands {
             self.links.bindings.bind_indexed_operand(operand, *ordinal);
         }
+        let mut dependencies = Vec::with_capacity(self.book.names.len());
+        let mut failed = Vec::new();
         for (index, name) in self.book.names.iter().enumerate() {
-            let Some(formula) = &name.formula else {
-                continue;
-            };
+            self.links.dependencies = Some(Vec::new());
             self.links.current_sheet =
                 Some(self.links.bindings.entries()[index].scope.formula_sheet());
-            match formula_expr::encode(&normalized(formula), Root::Name, &mut self.links) {
+            let encoded = name
+                .formula
+                .as_ref()
+                .ok_or(EncodeError::Reference)
+                .and_then(|formula| {
+                    formula_expr::encode(&normalized(formula), Root::Name, &mut self.links)
+                });
+            dependencies.push(self.links.dependencies.take().unwrap_or_default());
+            match encoded {
                 Ok(tokens) => self.links.names[index].tokens = tokens,
                 Err(error) => {
                     self.findings.push(Finding::NameNotEncoded { index, error });
-                    self.links.names[index].tokens = Encoded {
-                        rgce: vec![0x1C, ErrorValue::Ref.code()],
-                        extra: Vec::new(),
-                    };
+                    failed.push(index);
                 },
+            }
+        }
+        if failed.is_empty() {
+            return;
+        }
+        self.links.unavailable =
+            litchi_sheet::names::unavailable_names(&dependencies, failed.iter().copied());
+        // Keep ordinals stable while preventing a live alias from resolving
+        // to an error. All consumers subsequently take the cache/loss path.
+        for (index, record) in self.links.names.iter_mut().enumerate() {
+            if self.links.unavailable.contains(&index) {
+                if failed.binary_search(&index).is_err() {
+                    self.findings.push(Finding::NameNotEncoded {
+                        index,
+                        error: EncodeError::Reference,
+                    });
+                }
+                record.tokens = Encoded {
+                    rgce: vec![0x1c, ErrorValue::Ref.code()],
+                    extra: Vec::new(),
+                };
             }
         }
     }
@@ -1091,13 +1153,13 @@ impl<'a> Writer<'a> {
     }
 
     /// Encodes the validations and conditional formats of every sheet.
-    fn features(&mut self) -> Vec<SheetFeatures> {
+    fn features(&mut self, indices: &mut Vec<usize>) -> Vec<SheetFeatures> {
         let book = self.book;
         let mut out = Vec::new();
         for (index, sheet) in book.sheets.iter().enumerate() {
             let mut features = SheetFeatures::default();
             self.links.current_sheet = Some(index);
-            for validation in &sheet.validations {
+            for (rule_index, validation) in sheet.validations.iter().enumerate() {
                 let list = validation.kind == ValidationKind::List
                     && matches!(validation.formula1, Some(Expr::Text(_)));
                 let root = if validation.kind == ValidationKind::List {
@@ -1117,6 +1179,7 @@ impl<'a> Writer<'a> {
                 let formulas = encode(&validation.formula1)
                     .and_then(|first| encode(&validation.formula2).map(|second| (first, second)));
                 let Ok((formula1, formula2)) = formulas else {
+                    indices.push(rule_index);
                     self.findings.push(Finding::FeatureFormulaNotEncoded {
                         item: Item::Validation,
                         sheet: index,
@@ -1141,7 +1204,7 @@ impl<'a> Writer<'a> {
                     error: validation.error.clone(),
                 });
             }
-            for format in &sheet.conditional_formats {
+            for (rule_index, format) in sheet.conditional_formats.iter().enumerate() {
                 let rule = match &format.rule {
                     FormatRule::CellIs { operator, formulas } => {
                         let first = formulas
@@ -1171,6 +1234,7 @@ impl<'a> Writer<'a> {
                     }),
                 };
                 let Some(rule) = rule else {
+                    indices.push(rule_index);
                     self.findings.push(Finding::FeatureFormulaNotEncoded {
                         item: Item::ConditionalFormat,
                         sheet: index,

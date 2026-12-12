@@ -18,10 +18,22 @@ pub(crate) fn write(
     recorder: &mut Recorder<'_>,
 ) -> Result<Vec<u8>> {
     let book = translate_book(workbook, recorder)?;
-    let written =
-        leaf::write_projected(&book, indexed_operands, external_links).map_err(map_write_error)?;
+    let (written, indices) =
+        leaf::write_projected_with_rule_indices(&book, indexed_operands, external_links)
+            .map_err(map_write_error)?;
+    let mut indices = indices.into_iter();
     for finding in written.findings {
-        map_finding(finding, recorder)?;
+        if let leaf::Finding::FeatureFormulaNotEncoded { sheet, item } = finding
+            && let Some(index) = indices.next()
+        {
+            recorder.dropped(
+                category_for_item(item),
+                Location::SheetObject { sheet, index },
+                Reason::FormulaNotTranslatable,
+            )?;
+        } else {
+            map_finding(finding, recorder)?;
+        }
     }
     write_limited(
         recorder.options(),

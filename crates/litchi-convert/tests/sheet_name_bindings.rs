@@ -1628,3 +1628,16 @@ fn unavailable_rule_locations_follow_source_order_before_sorting() {
         );
     }
 }
+
+#[test]
+fn biff_encoding_failures_invalidate_alias_chains_cells_and_rules() {
+    for formula in ["East!$C$70000+37", "East!$IW$1+37"] {
+        let mut book = alias_book(formula);
+        for forward in [false, true] {
+            if forward {
+                book.names.reverse();
+            }
+            assert_unavailable_consumers(&xlsx_bytes(&book), FileFormat::Xls);
+        }
+    }
+}
