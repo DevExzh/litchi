@@ -69,6 +69,10 @@ def accepted(folder):
     for name, options in [
         ("notes", dict(notes=note_frame())),
         ("title", dict(outline=False, shape=None)),
+        ("wide", dict(title="Annual Budget", page_size=("28cm", "15.75cm"), end=True)),
+        ("classic", dict(title="Annual Budget", page_size=("28cm", "21cm"))),
+        ("letter-slide", dict(title="Annual Budget", page_size=("25.4cm", "19.05cm"))),
+        ("large-wide", dict(title="Annual Budget", page_size=("33.867cm", "19.05cm"))),
         ("paragraph", dict(points=12, shape=None)),
         ("rect", dict(points=14, end=True)),
         ("photo", dict(picture=True, points=10, background="#fff5ee")),
@@ -86,6 +90,7 @@ def refused(folder):
     yield deck(folder, "shifted-note", notes=note_frame("1cm")), ("pptx",)
     yield deck(folder, "bulleted", bullet=True), ("pptx",)
     yield deck(folder, "simple-table", table=True), ("pptx",)
+    yield deck(folder, "portrait", page_size=("19cm", "25cm")), ("pptx",)
     yield deck(folder, "leading", line="100%"), ("pptx",)
     yield deck(folder, "missing-paint", fill=None), ("pptx",)
     yield deck(folder, "ellipse", shape="ellipse"), ("pptx",)
@@ -98,7 +103,8 @@ def refused(folder):
 
 def deck(folder, name, *, title="Budget", text="Sales outlook", points=18, foreground="#213769",
          background="#ffffff", position="2.54cm", line=None, picture=False, shape="rectangle",
-         outline=True, end=False, notes="", fill="solid", bullet=False, table=False):
+         outline=True, end=False, notes="", fill="solid", bullet=False, table=False,
+         page_size=("25cm", "18cm")):
     """A title and body with separate paragraph, character and graphic styles."""
     styles = ('<style:style style:name="Page" style:family="drawing-page">'
               f'<style:drawing-page-properties draw:fill="solid" draw:fill-color="{background}"/>'
@@ -150,7 +156,8 @@ def deck(folder, name, *, title="Budget", text="Sales outlook", points=18, foreg
     pages = odf.page(items + notes, title, attrs)
     if end:
         pages += odf.page(block("title", "Summary", position), "Summary", attrs)
-    return odf.package(folder / (name + ".odp"), pages, styles, media)
+    master = odf.MASTER.replace("25cm", page_size[0]).replace("18cm", page_size[1])
+    return odf.package(folder / (name + ".odp"), pages, styles, media, master=master)
 
 def note_frame(x="1.905cm"):
     return ('<presentation:notes><draw:frame presentation:class="notes" '

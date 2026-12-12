@@ -127,7 +127,7 @@ impl Frames {
             units(n, "width")?,
             units(n, "height")?,
         );
-        if w < 100 || h < 100 || x < 0 || y < 0 || x + w > 25000 || y + h > 18000 {
+        if w < 100 || h < 100 || x < 0 || y < 0 || x + w > 25000 || y + h > 15750 {
             return None;
         }
         if n.has_tag_name((DRAWNS, "custom-shape")) {

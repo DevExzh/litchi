@@ -265,9 +265,15 @@ impl Rendering {
             (Some(STYLENS), "page-layout-properties")
                 if impress && parent(STYLENS, "page-layout") =>
             {
-                if n.attribute((FONS, "page-width")) != Some("25cm")
-                    || n.attribute((FONS, "page-height")) != Some("18cm")
-                {
+                if !matches!(
+                    (
+                        n.attribute((FONS, "page-width")),
+                        n.attribute((FONS, "page-height"))
+                    ),
+                    (Some("25cm"), Some("18cm"))
+                        | (Some("28cm"), Some("21cm" | "15.75cm"))
+                        | (Some("25.4cm" | "33.867cm"), Some("19.05cm"))
+                ) {
                     return Err(Category::SlideSize);
                 }
             },
@@ -303,7 +309,11 @@ impl Rendering {
             },
             (Some(DRAWNS), "page") if impress && parent(OFFICENS, "presentation") => {
                 self.pages += 1;
-                if !unique(&mut self.names, n.attribute((DRAWNS, "name"))) {
+                if self.pages > 32
+                    || !n
+                        .attribute((DRAWNS, "name"))
+                        .is_some_and(|name| label(name) && self.names.insert(name.to_owned()))
+                {
                     self.uncertain.insert(Category::SlideShows);
                 }
                 if !bind(&mut self.master, n.attribute((DRAWNS, "master-page-name"))) {
@@ -356,7 +366,8 @@ impl Rendering {
                 .value()
                 .parse::<u32>()
                 .is_ok_and(|v| (1..=256).contains(&v)),
-            (Some(DRAWNS), "page", Some(DRAWNS), "name" | "master-page-name" | "style-name")
+            (Some(DRAWNS), "page", Some(DRAWNS), "name") => label(a.value()),
+            (Some(DRAWNS), "page", Some(DRAWNS), "master-page-name" | "style-name")
             | (Some(STYLENS), "master-page", Some(STYLENS), "name" | "page-layout-name")
             | (Some(STYLENS), "style" | "page-layout", Some(STYLENS), "name") => {
                 simple_name(a.value())
@@ -396,6 +407,10 @@ impl Rendering {
         }
         Ok(())
     }
+}
+
+fn label(s: &str) -> bool {
+    simple_name(s) || (plain(s, 31) && s.bytes().all(|b| b.is_ascii_alphabetic() || b == b' '))
 }
 
 fn simple_name(s: &str) -> bool {
