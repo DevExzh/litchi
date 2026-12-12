@@ -49,6 +49,7 @@ struct Frame {
     dest: Destination,
     cell: bool,
     deleted: bool,
+    hidden: bool,
     first: bool,
     starred: bool,
 }
@@ -96,6 +97,11 @@ impl Tracker {
             SourceToken::Word { name, argument } => {
                 let first = std::mem::take(&mut self.state.first);
                 if first && self.enter(name, argument) {
+                    // A field is a separate inline, even when it has no
+                    // adjacent text run from which to recover visibility.
+                    if self.state.dest == Destination::Field && self.state.hidden {
+                        self.unmapped("v", rec)?;
+                    }
                     return Ok(());
                 }
                 if first {
@@ -228,7 +234,14 @@ impl Tracker {
                 f.cell = false;
                 true
             },
-            D::Text if name == "plain" => true,
+            D::Text if name == "plain" => {
+                f.hidden = false;
+                true
+            },
+            D::Text if name == "v" => {
+                f.hidden = arg != Some("0");
+                !f.cell && f.story != Story::Comment
+            },
             D::Text if matches!(name, "deleted" | "revised") && f.story == Story::Body => {
                 f.deleted = name == "deleted" && arg != Some("0");
                 true

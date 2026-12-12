@@ -412,3 +412,25 @@ fn a_large_font_catalog_preserves_text_and_fits_the_native_docx_limit() {
         Err(Error::LossRefused { .. })
     ));
 }
+
+#[test]
+fn hidden_field_occurrences_cannot_expose_text_in_strict_output() {
+    for instruction in ["AUTHOR", r#"HYPERLINK "https://example.org""#] {
+        let field = format!(r"{{\field{{\*\fldinst {instruction}}}{{\fldrslt Private}}}}");
+        for prefix in ["", r"\header ", r"\footer "] {
+            let input = format!(r"{{\rtf1\ansi {{{prefix}A{{\v{field}}}Z}}Body}}");
+            for target in [F::Docx, F::Doc] {
+                loss(input.as_bytes(), target, Category::Fields);
+            }
+        }
+        for reset in [r"\v0", r"\plain"] {
+            let input = format!(r"{{\rtf1\ansi A{{\v{reset}{field}}}Z}}");
+            convert(
+                input.as_bytes(),
+                F::Docx,
+                &Options::new().on_loss(OnLoss::Fail),
+            )
+            .unwrap();
+        }
+    }
+}
