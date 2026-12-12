@@ -802,7 +802,9 @@ impl CharacterStyle {
 
     pub(super) fn value(&self, key: &str) -> Option<Value<'static>> {
         match key {
-            "baseline" => self.baseline.map(|v| Value::Int(i64::from(v))),
+            "baseline" => self
+                .baseline
+                .map(|v| Value::Text(Cow::Owned(format!("{v}%")))),
             "superscript" => self.baseline.map(|v| Value::Bool(v > 0)),
             "subscript" => self.baseline.map(|v| Value::Bool(v < 0)),
             "bold" => self.bold.map(Value::Bool),

@@ -80,7 +80,14 @@ impl ShapeStyle {
             "cropTop" => Value::number(self.crop?[1]),
             "cropRight" => Value::number(self.crop?[2]),
             "cropBottom" => Value::number(self.crop?[3]),
-            "margin" => self.value("padding"),
+            "margin" => self
+                .direct
+                .iter()
+                .find(|(key, _)| *key == "padding")
+                .and_then(|(_, v)| match v {
+                    Value::Length(l) => Some(Value::Text(Cow::Owned(format!("{}emu", l.emu())))),
+                    _ => None,
+                }),
             _ => self
                 .direct
                 .iter()

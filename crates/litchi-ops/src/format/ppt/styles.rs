@@ -37,19 +37,12 @@ pub(super) static COMPOUND: Tokens = Tokens::new(
 );
 pub(super) static VERTICAL: Tokens = Tokens::new(
     "vertical alignment",
-    &["top", "middle", "bottom"],
-    &[("center", 1)],
+    &["top", "center", "bottom"],
+    &[("middle", 1)],
 );
 pub(super) static FLOW: Tokens = Tokens::new(
     "text direction",
-    &[
-        "horz",
-        "vert",
-        "vert270",
-        "wordArtVert",
-        "eaVert",
-        "mongolianVert",
-    ],
+    &["horizontal", "vertical90", "vertical270"],
     &[],
 );
 
@@ -131,7 +124,28 @@ pub(super) fn admit(changes: &mut Vec<Change>, key: &str, value: Option<Scalar<'
         ("geometry", crate::value::Scalar::Text(s)) => {
             Preset(super::node::visual::preset(s).ok_or_else(invalid)?)
         },
-        ("padding" | "margin", crate::value::Scalar::Length(len)) => {
+        ("margin", crate::value::Scalar::Text(s)) => {
+            let len = Length::parse(s).map_err(|_| invalid())?;
+            return admit(changes, "padding", Some(crate::value::Scalar::Length(len)));
+        },
+        ("valign", crate::value::Scalar::Text(s)) => {
+            return admit(
+                changes,
+                key,
+                Some(crate::value::Scalar::Token(
+                    VERTICAL.parse(s).map_err(|_| invalid())?,
+                )),
+            );
+        },
+        ("opacity", crate::value::Scalar::Text(s)) => {
+            let n = crate::value::parse_number(s.strip_suffix('%').unwrap_or(s))
+                .map_err(|_| invalid())?;
+            if !(0.0..=100.0).contains(&n) {
+                return Err(invalid());
+            }
+            Scalar(Id::FillOpacity, fixed(n, 100.0)?)
+        },
+        ("padding", crate::value::Scalar::Length(len)) => {
             for id in INSETS {
                 push(
                     changes,
@@ -207,6 +221,12 @@ pub(super) fn read(props: &Props<'_>) -> Vec<(&'static str, Value<'static>)> {
         let v = match unit {
             Token(tokens) => tokens.values().get(n as usize).map(|t| Value::Token(t)),
             Unit::Length => Some(Value::Length(Length::from_emu(i64::from(n)))),
+            Fixed(scale) if *id == Id::FillOpacity => {
+                Some(Value::Text(std::borrow::Cow::Owned(format!(
+                    "{}%",
+                    crate::format::presentation_values::decimal(f64::from(n) * scale / 65536.0, 4)
+                ))))
+            },
             Fixed(scale) => Value::number(f64::from(n) * scale / 65536.0),
             Unit::Wrap => Some(Value::Bool(n != 2)),
         };

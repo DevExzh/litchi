@@ -720,7 +720,14 @@ fn admit_run(
                     },
                     (RunSetter::Baseline, Some(value)) => {
                         let n = match value {
-                            Scalar::Int(n) if (-100..=100).contains(&n) => n as i16,
+                            Scalar::Text(s) => crate::value::parse_integer(
+                                s.strip_suffix('%').unwrap_or(s),
+                            )
+                            .ok()
+                            .filter(|n| (-100..=100).contains(n))
+                            .ok_or_else(|| {
+                                invalid("baseline is an integral percentage between -100 and 100")
+                            })? as i16,
                             Scalar::Bool(false) => 0,
                             Scalar::Bool(true) if entry.spec.name == "subscript" => -25,
                             Scalar::Bool(true) => 30,

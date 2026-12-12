@@ -904,9 +904,9 @@ fn direct_shape_properties_round_trip_and_refuse_ambiguous_edits() {
             ("lineDash", "dash"),
             ("lineJoin", "round"),
             ("rotation", "15"),
-            ("opacity", "75"),
+            ("opacity", "75%"),
             ("wrap", "true"),
-            ("valign", "middle"),
+            ("valign", "center"),
         ] {
             assert_eq!(prop(&edited, path, key).as_deref(), Some(want), "{key}");
         }
@@ -1041,11 +1041,11 @@ fn paragraph_formats_keep_neighbors_and_support_cells_and_runs() {
             ("bold", "true"),
             ("fill", "#FFFF00"),
             ("align", "right"),
-            ("baseline", "10"),
+            ("baseline", "10%"),
         ] {
             assert_eq!(prop(&edited, cell, key).as_deref(), Some(want), "{key}");
         }
-        assert_eq!(prop(&edited, run, "baseline").as_deref(), Some("30"));
+        assert_eq!(prop(&edited, run, "baseline").as_deref(), Some("30%"));
         assert_eq!(text(&edited, shape), text(&file, shape));
         assert!(change(&edited).patch().is_noop());
         for assignment in [
