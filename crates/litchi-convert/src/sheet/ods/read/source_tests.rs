@@ -1729,3 +1729,29 @@ fn a_column_fill_stops_after_declared_blank_cells() {
     assert_eq!(sheet.cells.len(), 1);
     assert_ne!(book.styles.cell_xfs[sheet.cells[0].xf as usize].fill, 0);
 }
+
+#[test]
+fn a_full_height_column_default_requires_every_row_to_reach_the_band() {
+    let styles = r#"<style:style style:name="Open" style:family="table-cell"><style:table-cell-properties style:cell-protect="none"/></style:style>"#;
+    for width in [1, 2] {
+        let input = sample(
+            Kind::Spreadsheet,
+            styles,
+            &format!(
+                r#"<table:table table:name="S" table:protected="true"><table:table-column table:default-cell-style-name="Open" table:number-columns-repeated="2"/><table:table-row><table:table-cell table:number-columns-repeated="{width}"/></table:table-row><table:table-row table:number-rows-repeated="1048575"><table:table-cell table:number-columns-repeated="2"/></table:table-row></table:table>"#
+            ),
+        );
+        let opts = Options::new();
+        let mut rec = Recorder::new(&opts);
+        let book = read(&input, &mut rec).unwrap();
+        assert_eq!(book.sheets[0].columns[0].xf.is_some(), width == 2);
+        assert_eq!(
+            rec.finish(())
+                .report
+                .findings_in(Category::Protection)
+                .next()
+                .is_some(),
+            width == 1
+        );
+    }
+}

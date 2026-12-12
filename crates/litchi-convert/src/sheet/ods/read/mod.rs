@@ -226,10 +226,29 @@ pub(in crate::sheet) fn read_for_target(
         }
         // A Calc default applies only through the declared cells. A whole
         // Excel column can otherwise unlock new rows on a protected sheet.
-        let inline_columns = sheet
+        // A column XF is exact when every row declares the whole styled
+        // band, even on a grid represented by only a few repeat records.
+        let styled_end = sheet
             .columns
             .iter()
-            .any(|band| band.xf.is_some_and(|id| id != 0));
+            .rev()
+            .find(|band| band.xf.is_some_and(|id| id != 0))
+            .map_or(0, |band| band.last + 1);
+        let inline_columns = styled_end != 0
+            && (!full
+                || members(table, "table-row").any(|n| {
+                    let mut width = 0u32;
+                    for cell in n.children().filter(|c| {
+                        c.has_tag_name((TABLENS, "table-cell"))
+                            || c.has_tag_name((TABLENS, "covered-table-cell"))
+                    }) {
+                        width = width.saturating_add(repeat(cell, "number-columns-repeated"));
+                        if width >= styled_end {
+                            return false;
+                        }
+                    }
+                    true
+                }));
         let mut row_records = 0u64;
         let mut grid = Grid {
             conditional_columns,
@@ -931,7 +950,7 @@ impl Grid<'_, '_, '_> {
         // ones. An Excel row XF would also affect every undeclared column.
         let mut inline = false;
         let mut output_xf = xf;
-        if self.inline_columns || xf.is_some_and(|id| id != 0) {
+        if self.inline_columns || xf.is_some_and(|id| id != 0 || sheet.protection.protected) {
             let width = cells().fold(0_u32, |width, c| {
                 width.saturating_add(repeat(c, "number-columns-repeated"))
             });
@@ -953,7 +972,9 @@ impl Grid<'_, '_, '_> {
                         .degraded(Category::Protection, loc, Reason::Approximated)?;
                 }
             }
-            if self.inline_columns || width <= litchi_sheet::formula::MAX_COLUMN {
+            if self.inline_columns
+                || (xf.is_some_and(|id| id != 0) && width <= litchi_sheet::formula::MAX_COLUMN)
+            {
                 let copies = u64::from(width) * u64::from(last.saturating_sub(row));
                 if copies.saturating_mul(size_of::<Cell>() as u64)
                     <= crate::shared::odf::read::MAX_EXPANDED_SPACES
