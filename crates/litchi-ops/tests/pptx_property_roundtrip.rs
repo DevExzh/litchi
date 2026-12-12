@@ -1593,7 +1593,7 @@ fn assert_exact_set_and_batch(bytes: &[u8], path: &str, key: &str) {
     use litchi_ops::{BatchItem, BatchMode, ItemResult};
     for file in owners(bytes) {
         let reported = value(&file, path, key).unwrap_or_else(|| panic!("missing {path}.{key}"));
-        let props = props! {Key::wire(key)=>reported.as_str()};
+        let props = litchi_ops::Props::new().with(Key::wire(key), reported.as_str());
         let direct = file
             .set(path, props.clone())
             .unwrap_or_else(|e| panic!("{path}.{key}={reported:?}: {e}"));
