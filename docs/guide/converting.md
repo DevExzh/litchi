@@ -41,14 +41,15 @@ Use `ConversionOnLoss::Fail` when a conversion must stop at the first degradatio
 Unsupported family pairs, disabled conversion features, protected inputs and
 resource-limit failures return typed errors before publication.
 
-For ODT and RTF imports into DOC or DOCX, strict mode also checks how
-features interact. It supports ordinary multi-paragraph text, including
-Latin, Greek and Cyrillic, selected explicit fonts and sizes, emphasis,
-color, alignment, spacing, indents and tabs. Simple grids, single-level
-lists, page breaks and inline PNG images have narrower conditions that
-depend on the target. For example, a centered paragraph with a tab can
-require a rendering warning in DOC. A verified rendering still needs to
-preserve nonvisual content such as comments and document properties.
+For ODT and RTF imports into DOC or DOCX, strict mode checks the effective
+formatting of the paragraph, its mark and each run together. It supports
+multiple paragraphs of ordinary text, including Latin, Greek and Cyrillic.
+Supported formatting depends on its context and the destination. For
+example, indenting a paragraph with tabs can change where the text starts.
+List labels must use plain formatting and one numbering instance. Styled
+table cells, unverified inline image sizes and visible local hyperlink
+results in binary DOC require findings. Strict mode also checks nonvisual
+content such as comments and document properties.
 
 The default policy returns an `UnverifiedRendering` finding for combinations
 outside the verified contexts. Check for `AmbiguousUnicodeFallback` before
