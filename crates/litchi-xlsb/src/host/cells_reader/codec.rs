@@ -5,7 +5,7 @@
 
 //! BIFF12 stream decoding and worksheet feature orchestration.
 
-use super::model::{CellsReader, Dimensions, ParsedFormulaCell};
+use super::model::{CellsReader, Dimensions};
 use super::{CellSink, FormulaContext};
 use super::{DataRecord, FormulaSite, GroupRole};
 use crate::binary_index::{CellOffset, LimitKind};
@@ -13,9 +13,10 @@ use crate::conditional_formatting::{Formatting, parse_classic_header};
 use crate::hyperlinks::Hyperlink;
 use crate::leniency::{Leniency, Tolerance, ToleranceReport};
 use crate::merged_cells::MergedCell;
-use crate::package::cell::Cell;
+use crate::package::cell::{Cell, CheckedFormula};
 use crate::package::data_validation::parse_collection_settings;
 use crate::package::error::{Error, Result};
+use crate::package::formula::Group;
 use crate::package::records::Stream;
 use crate::package::shared_strings::SharedString;
 use crate::package::web_extension_bindings::Binding;
@@ -219,22 +220,42 @@ where
                         super::CellContent::Shared(index) => {
                             sink.shared(at, header, index, self.shared_strings, self.raw_limits)?
                         },
-                        super::CellContent::Rich(string) => {
-                            sink.cell(at, Cell::new_rich_string(row, header, string))?
-                        },
+                        super::CellContent::Rich(string) => sink.rich(at, header, string)?,
                         super::CellContent::Formula {
                             cached_value,
                             streams,
                             flags,
                         } => {
                             let site = FormulaSite::new((row, header.col), &streams)?;
-                            let parsed = ParsedFormulaCell {
-                                header,
-                                cached_value: cached_value.into(),
-                                formula: streams.into_owned(),
-                                flags,
+                            // Validate while the borrowed record is live, but report
+                            // placement errors first. Only a grid stores formula bytes.
+                            let standalone = if streams.is_placeholder() {
+                                None
+                            } else {
+                                let (tokens, extra) = streams.parts();
+                                Some(CheckedFormula::check(
+                                    tokens,
+                                    extra,
+                                    None,
+                                    self.formula_context.get()?,
+                                    self.raw_limits,
+                                ))
                             };
-                            sink.cell(at, self.resolve_formula_record(parsed, site)?)?
+                            let original = S::retain(streams);
+                            let group = self.follow_formula(site)?;
+                            let checked = if let Some(group) = group.as_ref() {
+                                CheckedFormula::group(
+                                    group,
+                                    row,
+                                    header.col,
+                                    self.formula_context.get()?,
+                                    self.raw_limits,
+                                )?
+                            } else {
+                                standalone
+                                    .ok_or(Error::InvalidFormula("missing formula definition"))??
+                            };
+                            sink.formula(at, header, cached_value, original, flags, group, checked)?
                         },
                     };
                     if flow.is_break() {
@@ -271,11 +292,7 @@ where
         self.tolerance
     }
 
-    fn resolve_formula_record(
-        &mut self,
-        parsed: ParsedFormulaCell,
-        site: FormulaSite,
-    ) -> Result<Cell> {
+    fn follow_formula(&mut self, site: FormulaSite) -> Result<Option<Arc<Group>>> {
         let next = self.iter.peek()?;
         let role = site.follow(
             DataRecord::classify(next.kind),
@@ -294,28 +311,7 @@ where
             GroupRole::Member(group) => Some(group),
             GroupRole::Standalone => None,
         };
-        if let Some(group) = group {
-            Ok(Cell::new_grouped_formula(
-                self.current_row,
-                parsed.header,
-                parsed.cached_value,
-                parsed.formula,
-                parsed.flags,
-                group,
-                self.formula_context.get()?,
-                self.raw_limits,
-            )?)
-        } else {
-            Ok(Cell::new_formula_binary(
-                self.current_row,
-                parsed.header,
-                parsed.cached_value,
-                parsed.formula,
-                parsed.flags,
-                self.formula_context.get()?,
-                self.raw_limits,
-            )?)
-        }
+        Ok(group)
     }
 
     /// Read advanced features after sheet data

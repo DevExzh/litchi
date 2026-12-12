@@ -129,6 +129,10 @@ impl<'a> FormulaStreams<'a> {
         Ok(Some((row, col)))
     }
 
+    pub(crate) fn parts(&self) -> (&'a [u8], &'a [u8]) {
+        (self.tokens, self.ancillary)
+    }
+
     pub(crate) fn into_owned(self) -> ParsedFormula {
         ParsedFormula {
             rgce: self.tokens.to_vec(),

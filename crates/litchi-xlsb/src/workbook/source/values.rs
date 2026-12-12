@@ -4,17 +4,18 @@ use std::ops::ControlFlow;
 
 use super::{CellValue, Error, Result};
 use crate::binary_index::{CellOffset, MAX_COLUMN_INDEX};
-use crate::package::cell::{Cell, CellHeader};
+use crate::formula::{FormulaStreams, Group};
+use crate::package::cell::{CellHeader, CheckedFormula};
 use crate::package::cells_reader::{CellSink, Scalar, shared_value};
 use crate::package::shared_strings::SharedString;
 use crate::raw::Limits;
+use std::sync::Arc;
 
 /// Defer SST expansion until delivery. Repeated references to a long string
 /// must not multiply the memory held by a single row.
 enum Value {
     Scalar(Scalar),
     Shared(u32),
-    Cached(Box<CellValue>),
 }
 
 #[derive(Default)]
@@ -84,6 +85,7 @@ impl<F> Values<F> {
 
 impl<B, F: FnMut(CellOffset, CellValue) -> ControlFlow<B>> CellSink for Values<F> {
     type Break = B;
+    type Formula = ();
     const KEEP_ROWS: bool = false;
 
     #[inline(always)]
@@ -110,9 +112,28 @@ impl<B, F: FnMut(CellOffset, CellValue) -> ControlFlow<B>> CellSink for Values<F
         Ok(ControlFlow::Continue(()))
     }
 
-    fn cell(&mut self, at: CellOffset, cell: Cell) -> Result<ControlFlow<B>> {
-        self.row.push(at, Value::Cached(cell.into_cached_value()))?;
-        Ok(ControlFlow::Continue(()))
+    fn rich(
+        &mut self,
+        at: CellOffset,
+        header: CellHeader,
+        value: SharedString,
+    ) -> Result<ControlFlow<B>> {
+        self.scalar(at, header, Scalar::String(value.text))
+    }
+
+    fn retain(_streams: FormulaStreams<'_>) {}
+
+    fn formula(
+        &mut self,
+        at: CellOffset,
+        header: CellHeader,
+        cached: Scalar,
+        _original: (),
+        _flags: u16,
+        _group: Option<Arc<Group>>,
+        _checked: CheckedFormula,
+    ) -> Result<ControlFlow<B>> {
+        self.scalar(at, header, cached)
     }
 
     fn finish_row(&mut self, strings: &[SharedString], limits: Limits) -> Result<ControlFlow<B>> {
@@ -120,7 +141,6 @@ impl<B, F: FnMut(CellOffset, CellValue) -> ControlFlow<B>> CellSink for Values<F
             let value = match value {
                 Value::Scalar(value) => value.into(),
                 Value::Shared(index) => shared_value(strings, index, limits)?,
-                Value::Cached(value) => *value,
             };
             Ok((self.visit)(offset, value))
         })

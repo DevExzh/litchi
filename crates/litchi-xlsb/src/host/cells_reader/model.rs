@@ -3,23 +3,14 @@
 use crate::conditional_formatting::Formatting;
 use crate::hyperlinks::Hyperlink;
 use crate::merged_cells::MergedCell;
-use crate::package::cell::CellHeader;
 use crate::package::data_validation::{Settings, Validation};
-use crate::package::formula::{Group, ParsedFormula};
+use crate::package::formula::Group;
 use crate::package::records::Stream;
 use crate::package::shared_strings::SharedString;
 use crate::package::web_extension_bindings::Binding;
 use crate::sheet::{AutoFilter, ColumnInfo, RowInfo, SheetProtection, StrongProtection};
-use litchi_core::sheet::CellValue;
 use std::io::Read;
 use std::sync::Arc;
-
-pub(super) struct ParsedFormulaCell {
-    pub(super) header: CellHeader,
-    pub(super) cached_value: CellValue,
-    pub(super) formula: ParsedFormula,
-    pub(super) flags: u16,
-}
 
 /// Dimensions of a worksheet
 #[derive(Debug, Clone, Copy)]

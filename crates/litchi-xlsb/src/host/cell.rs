@@ -76,6 +76,57 @@ pub struct Cell {
     formula_flags: u16,
 }
 
+/// The result of checking one expression, independent of cell storage.
+pub(crate) enum CheckedFormula {
+    Resolved(String),
+    Opaque(FormulaOpacityReason),
+}
+
+impl CheckedFormula {
+    pub(crate) fn check(
+        tokens: &[u8],
+        extra: &[u8],
+        base: Option<(u32, u32)>,
+        context: &Context,
+        limits: crate::raw::Limits,
+    ) -> Result<Self> {
+        let mut parser = match base {
+            Some((row, col)) => Parser::with_base_cell_and_extra(tokens, extra, row, col, limits),
+            None => Parser::with_extra(tokens, extra, limits),
+        };
+        let expression = parser
+            .parse()
+            .and_then(|tokens| Compiler::try_tokens_to_string_with_resolution(&tokens, context));
+        match expression.map_err(Error::from) {
+            Ok(text) => Ok(Self::Resolved(text)),
+            Err(Error::UnsupportedFeature(_)) => {
+                Ok(Self::Opaque(FormulaOpacityReason::Unsupported))
+            },
+            Err(Error::UnresolvedDependency(_)) => {
+                Ok(Self::Opaque(FormulaOpacityReason::Unresolved))
+            },
+            Err(error) => Err(error),
+        }
+    }
+
+    pub(crate) fn group(
+        group: &Group,
+        row: u32,
+        col: u32,
+        context: &Context,
+        limits: crate::raw::Limits,
+    ) -> Result<Self> {
+        let base = (group.kind == GroupKind::Shared).then_some((row, col));
+        Self::check(
+            &group.formula.rgce,
+            &group.formula.rgcb,
+            base,
+            context,
+            limits,
+        )
+    }
+}
+
 impl Cell {
     /// Zero-based row in the native BIFF grid.
     /// Generic [`litchi_core::sheet::Cell`] reads use one-based positions.
@@ -143,120 +194,86 @@ impl Cell {
         }
     }
 
-    /// Create a formula cell while preserving the exact XLSB token and
-    /// ancillary streams.
-    pub(crate) fn new_formula_binary(
+    pub(crate) fn checked_formula(
         row: u32,
         header: CellHeader,
         cached_value: CellValue,
         formula: ParsedFormula,
         formula_flags: u16,
-        formula_context: &Context,
-        raw_limits: crate::raw::Limits,
-    ) -> Result<Self> {
-        let resolution = Parser::with_extra(&formula.rgce, &formula.rgcb, raw_limits)
-            .parse()
-            .map_err(Error::from)
-            .and_then(|tokens| {
-                Compiler::try_tokens_to_string_with_resolution(&tokens, formula_context)
-                    .map_err(Error::from)
-            });
-        let (value, formula_resolution_status) = match resolution {
-            Ok(formula_text) => (
-                CellValue::Formula {
-                    formula: formula_text,
-                    cached_value: Some(Box::new(cached_value)),
-                    is_array: false,
-                    array_range: None,
-                },
-                FormulaResolutionStatus::Resolved,
-            ),
-            Err(Error::UnsupportedFeature(_)) => (
-                cached_value,
-                FormulaResolutionStatus::Opaque(FormulaOpacityReason::Unsupported),
-            ),
-            Err(Error::UnresolvedDependency(_)) => (
-                cached_value,
-                FormulaResolutionStatus::Opaque(FormulaOpacityReason::Unresolved),
-            ),
-            Err(error) => return Err(error),
+        group: Option<Arc<Group>>,
+        checked: CheckedFormula,
+    ) -> Self {
+        let (value, status) = match checked {
+            CheckedFormula::Resolved(text) => {
+                let array_range = group
+                    .as_ref()
+                    .filter(|group| group.kind == GroupKind::Array)
+                    .map(|group| group.range.to_a1());
+                (
+                    CellValue::Formula {
+                        formula: text,
+                        cached_value: Some(Box::new(cached_value)),
+                        is_array: array_range.is_some(),
+                        array_range,
+                    },
+                    FormulaResolutionStatus::Resolved,
+                )
+            },
+            CheckedFormula::Opaque(reason) => {
+                (cached_value, FormulaResolutionStatus::Opaque(reason))
+            },
         };
-
-        Ok(Self {
+        Self {
             value,
             row,
             col: header.col,
             style_id: header.style_id,
             show_phonetic: header.show_phonetic,
-            formula_resolution_status: Some(formula_resolution_status),
+            formula_resolution_status: Some(status),
             formula: Some(Box::new(FormulaSource::Binary(formula))),
             rich_string: None,
-            formula_group: None,
+            formula_group: group,
             formula_flags,
-        })
+        }
     }
 
-    pub(crate) fn new_grouped_formula(
+    #[cfg(test)]
+    fn new_formula_binary(
         row: u32,
         header: CellHeader,
-        cached_value: CellValue,
-        placeholder: ParsedFormula,
-        formula_flags: u16,
-        group: Arc<Group>,
-        formula_context: &Context,
-        raw_limits: crate::raw::Limits,
+        cached: CellValue,
+        formula: ParsedFormula,
+        flags: u16,
+        context: &Context,
+        limits: crate::raw::Limits,
     ) -> Result<Self> {
-        let resolution = match group.kind {
-            GroupKind::Array => {
-                Parser::with_extra(&group.formula.rgce, &group.formula.rgcb, raw_limits).parse()
-            },
-            GroupKind::Shared => Parser::with_base_cell_and_extra(
-                &group.formula.rgce,
-                &group.formula.rgcb,
-                row,
-                header.col,
-                raw_limits,
-            )
-            .parse(),
-        }
-        .map_err(Error::from)
-        .and_then(|tokens| {
-            Compiler::try_tokens_to_string_with_resolution(&tokens, formula_context)
-                .map_err(Error::from)
-        });
-        let is_array = group.kind == GroupKind::Array;
-        let (value, formula_resolution_status) = match resolution {
-            Ok(formula_text) => (
-                CellValue::Formula {
-                    formula: formula_text,
-                    cached_value: Some(Box::new(cached_value)),
-                    is_array,
-                    array_range: is_array.then(|| group.range.to_a1()),
-                },
-                FormulaResolutionStatus::Resolved,
-            ),
-            Err(Error::UnsupportedFeature(_)) => (
-                cached_value,
-                FormulaResolutionStatus::Opaque(FormulaOpacityReason::Unsupported),
-            ),
-            Err(Error::UnresolvedDependency(_)) => (
-                cached_value,
-                FormulaResolutionStatus::Opaque(FormulaOpacityReason::Unresolved),
-            ),
-            Err(error) => return Err(error),
-        };
-        Ok(Self {
-            value,
+        let checked = CheckedFormula::check(&formula.rgce, &formula.rgcb, None, context, limits)?;
+        Ok(Self::checked_formula(
+            row, header, cached, formula, flags, None, checked,
+        ))
+    }
+
+    #[cfg(test)]
+    fn new_grouped_formula(
+        row: u32,
+        header: CellHeader,
+        cached: CellValue,
+        formula: ParsedFormula,
+        flags: u16,
+        group: Arc<Group>,
+        context: &Context,
+        limits: crate::raw::Limits,
+    ) -> Result<Self> {
+        let checked = CheckedFormula::group(&group, row, header.col, context, limits)?;
+        Ok(Self::checked_formula(
             row,
-            col: header.col,
-            style_id: header.style_id,
-            show_phonetic: header.show_phonetic,
-            formula_resolution_status: Some(formula_resolution_status),
-            formula: Some(Box::new(FormulaSource::Binary(placeholder))),
-            rich_string: None,
-            formula_group: Some(group),
-            formula_flags,
-        })
+            header,
+            cached,
+            formula,
+            flags,
+            Some(group),
+            checked,
+        ))
     }
 
     fn binary_formula(&self) -> Option<&ParsedFormula> {
@@ -287,16 +304,6 @@ impl Cell {
     /// Formula resolution state, or `None` for a non-formula cell.
     pub fn formula_resolution_status(&self) -> Option<FormulaResolutionStatus> {
         self.formula_resolution_status
-    }
-
-    pub(crate) fn into_cached_value(self) -> Box<CellValue> {
-        match self.value {
-            CellValue::Formula {
-                cached_value: Some(value),
-                ..
-            } => value,
-            value => Box::new(value),
-        }
     }
 
     /// Source-stored cached result for a formula, never an evaluated result.
