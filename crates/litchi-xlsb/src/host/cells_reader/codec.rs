@@ -156,7 +156,7 @@ where
             let data = self.iter.payload(record);
             match DataRecord::classify(typ) {
                 DataRecord::End => {
-                    let flow = sink.finish_row(self.shared_strings, self.raw_limits)?;
+                    let flow = sink.finish_row(self.shared_strings)?;
                     if flow.is_continue() {
                         self.read_advanced_features()?;
                         self.scenarios = self.iter.finish()?;
@@ -173,8 +173,7 @@ where
                     )?;
                     // An initial explicit row zero continues the implicit row.
                     if info.row != self.current_row
-                        && let ControlFlow::Break(value) =
-                            sink.finish_row(self.shared_strings, self.raw_limits)?
+                        && let ControlFlow::Break(value) = sink.finish_row(self.shared_strings)?
                     {
                         return Ok(ControlFlow::Break(value));
                     }
@@ -188,11 +187,8 @@ where
                 DataRecord::Cell => {
                     count += 1;
                     if count > max_cells {
-                        if let ControlFlow::Break(value) =
-                            sink.finish_row(self.shared_strings, self.raw_limits)?
-                        {
-                            return Ok(ControlFlow::Break(value));
-                        }
+                        // A later record can still replace a value in this row.
+                        // Only a validated row boundary can finalize it.
                         return Err(Error::limit(LimitKind::WorksheetCells, count, max_cells));
                     }
                     let row = self.current_row;
@@ -218,7 +214,12 @@ where
                     let flow = match content {
                         super::CellContent::Scalar(value) => sink.scalar(at, header, value)?,
                         super::CellContent::Shared(index) => {
-                            sink.shared(at, header, index, self.shared_strings, self.raw_limits)?
+                            super::payload::check_shared_units(
+                                self.shared_strings,
+                                index,
+                                self.raw_limits,
+                            )?;
+                            sink.shared(at, header, index, self.shared_strings)?
                         },
                         super::CellContent::Rich(string) => sink.rich(at, header, string)?,
                         super::CellContent::Formula {

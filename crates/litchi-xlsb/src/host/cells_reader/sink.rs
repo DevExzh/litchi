@@ -9,7 +9,6 @@ use crate::formula::{FormulaStreams, Group, ParsedFormula};
 use crate::package::cell::{Cell, CellHeader, CheckedFormula};
 use crate::package::error::Result;
 use crate::package::shared_strings::SharedString;
-use crate::raw::Limits;
 use std::sync::Arc;
 
 /// Formula storage survives lookahead only when a sink needs the wire bytes.
@@ -30,7 +29,6 @@ pub(crate) trait CellSink {
         header: CellHeader,
         index: u32,
         strings: &[SharedString],
-        limits: Limits,
     ) -> Result<ControlFlow<Self::Break>>;
     fn rich(
         &mut self,
@@ -50,11 +48,7 @@ pub(crate) trait CellSink {
         checked: CheckedFormula,
     ) -> Result<ControlFlow<Self::Break>>;
 
-    fn finish_row(
-        &mut self,
-        _strings: &[SharedString],
-        _limits: Limits,
-    ) -> Result<ControlFlow<Self::Break>> {
+    fn finish_row(&mut self, _strings: &[SharedString]) -> Result<ControlFlow<Self::Break>> {
         Ok(ControlFlow::Continue(()))
     }
 
@@ -91,9 +85,8 @@ impl<T: FullCells> CellSink for T {
         header: CellHeader,
         index: u32,
         strings: &[SharedString],
-        limits: Limits,
     ) -> Result<ControlFlow<Self::Break>> {
-        let value = shared_value(strings, index, limits)?;
+        let value = shared_value(strings, index)?;
         self.cell(
             at,
             Cell::new_styled(at.row, header, value).with_string_index(index),

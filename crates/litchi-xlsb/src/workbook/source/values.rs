@@ -8,7 +8,6 @@ use crate::formula::{FormulaStreams, Group};
 use crate::package::cell::{CellHeader, CheckedFormula};
 use crate::package::cells_reader::{CellSink, Scalar, shared_value};
 use crate::package::shared_strings::SharedString;
-use crate::raw::Limits;
 use std::sync::Arc;
 
 /// Defer SST expansion until delivery. Repeated references to a long string
@@ -106,7 +105,6 @@ impl<B, F: FnMut(CellOffset, CellValue) -> ControlFlow<B>> CellSink for Values<F
         _header: CellHeader,
         index: u32,
         _strings: &[SharedString],
-        _limits: Limits,
     ) -> Result<ControlFlow<B>> {
         self.row.push(at, Value::Shared(index))?;
         Ok(ControlFlow::Continue(()))
@@ -136,11 +134,11 @@ impl<B, F: FnMut(CellOffset, CellValue) -> ControlFlow<B>> CellSink for Values<F
         self.scalar(at, header, cached)
     }
 
-    fn finish_row(&mut self, strings: &[SharedString], limits: Limits) -> Result<ControlFlow<B>> {
+    fn finish_row(&mut self, strings: &[SharedString]) -> Result<ControlFlow<B>> {
         self.row.flush(&mut |offset, value| {
             let value = match value {
                 Value::Scalar(value) => value.into(),
-                Value::Shared(index) => shared_value(strings, index, limits)?,
+                Value::Shared(index) => shared_value(strings, index)?,
             };
             Ok((self.visit)(offset, value))
         })

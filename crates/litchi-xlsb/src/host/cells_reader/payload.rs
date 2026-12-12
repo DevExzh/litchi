@@ -61,13 +61,17 @@ fn require(data: &[u8], expected: usize) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn shared_value(
+/// Check the scan's string budget before buffering the index. Deferring
+/// this check until delivery would let a break on an earlier cell hide it.
+#[inline]
+pub(super) fn check_shared_units(
     strings: &[SharedString],
     index: u32,
     limits: Limits,
-) -> Result<CellValue> {
+) -> Result<()> {
     let Some(string) = strings.get(index as usize) else {
-        return Ok(CellValue::Error("Invalid SST index".to_owned()));
+        // Missing entries project to an error value.
+        return Ok(());
     };
     // UTF-8 length bounds the UTF-16 count from above.
     if string.text.len() > limits.string_units() {
@@ -80,6 +84,13 @@ pub(crate) fn shared_value(
             ));
         }
     }
+    Ok(())
+}
+
+pub(crate) fn shared_value(strings: &[SharedString], index: u32) -> Result<CellValue> {
+    let Some(string) = strings.get(index as usize) else {
+        return Ok(CellValue::Error("Invalid SST index".to_owned()));
+    };
     let mut text = String::new();
     text.try_reserve_exact(string.text.len())
         .map_err(|source| Error::Allocation {

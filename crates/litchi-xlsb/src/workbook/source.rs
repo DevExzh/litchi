@@ -1417,8 +1417,9 @@ impl SourceBackedWorksheet {
     /// features. It uses stored results without evaluating formulas.
     /// As in a grid query through XFD,
     /// cells with zero-based columns above 16,383 are omitted after decoding.
-    /// Rows are buffered individually to match the grid's ordering and
-    /// last-value semantics for repeated coordinates. Returning
+    /// The visitor receives cells only from completed rows, in column order
+    /// with the last value at each coordinate. If a limit or malformed record
+    /// interrupts a row, none of its cells are delivered. Returning
     /// `ControlFlow::Break` stops delivery. The archive reader still checks
     /// the entire member. A callback can run before a later record, ZIP
     /// integrity or source freshness error. Use the collected results only
