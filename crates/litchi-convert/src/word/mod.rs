@@ -237,7 +237,7 @@ fn audit_compose_shape(
     #[cfg(test)]
     OUTPUT_READS.with(|reads| reads.set(reads.get() + 1));
     let (target, notices) =
-        litchi_docx::compose::read_with_limits(package, &recorder.options().equation_limits)
+        litchi_docx::compose::read_for_verification(package, &recorder.options().equation_limits)
             .map_err(|error| Error::read(FileFormat::Docx, error))?;
     bridge::record(&notices, recorder)?;
     for (story, text) in stories.into_iter().zip(expected) {
@@ -1016,6 +1016,72 @@ mod tests {
         let unchecked = strict.verify_output(false);
         audit_compose_shape(source, &empty_output, &mut Recorder::new(&unchecked)).unwrap();
         assert_eq!(OUTPUT_READS.with(std::cell::Cell::get), 2);
+    }
+
+    #[test]
+    fn output_verification_keeps_picture_indices_kinds_and_missing_part_notices() {
+        use model::{Block, ImageData, ImageKind, Inline, Paragraph, Picture};
+
+        let mut source = model::Document::default();
+        for (kind, bytes) in [
+            (ImageKind::Png, b"\x89PNG\r\n\x1a\n".as_slice()),
+            (ImageKind::Jpeg, &[0xff, 0xd8, 0xff]),
+            (ImageKind::Gif, b"GIF89a"),
+        ] {
+            source.images.push(ImageData {
+                kind,
+                bytes: bytes.to_vec(),
+            });
+        }
+        let pictures = [0, 1, 0, 2, 1].map(|image| {
+            Inline::Picture(Picture {
+                image,
+                width: 914_400,
+                height: 914_400,
+                floating: None,
+                description: None,
+                props: Default::default(),
+            })
+        });
+        source.body.push(Block::Paragraph(Paragraph {
+            inlines: pictures.into(),
+            ..Default::default()
+        }));
+        let written = model::write(&source).unwrap();
+        let mut opc = written.package.opc_package().clone();
+        assert!(opc.remove_part(&litchi_opc::PackURI::new("/word/media/image2.jpeg").unwrap()));
+        let package = litchi_docx::Package::from_opc_package(opc).unwrap();
+        let limits = litchi_equation::Limits::DEFAULT;
+        let (owned, notices) = model::read_with_limits(&package, &limits).unwrap();
+        let (checked, findings) = model::read_for_verification(&package, &limits).unwrap();
+        assert_eq!(checked.body, owned.body);
+        let indices: Vec<_> = inlines(&checked)
+            .into_iter()
+            .filter_map(|item| match item {
+                Inline::Picture(picture) => Some(picture.image),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(indices, [0, 0, 1]);
+        assert_eq!(checked.images.len(), 2);
+        for (index, original) in [0, 2].into_iter().enumerate() {
+            assert_eq!(owned.images[index], source.images[original]);
+            assert_eq!(checked.images[index].kind, owned.images[index].kind);
+            assert_eq!(checked.images[index].bytes.capacity(), 0);
+        }
+        assert_eq!(findings, notices);
+        assert_eq!(findings.len(), 2);
+        assert!(
+            findings
+                .iter()
+                .all(|n| n.aspect == model::Aspect::Images && n.cause == model::Cause::Unreadable)
+        );
+        let strict = Options::new().on_loss(crate::OnLoss::Fail);
+        assert!(matches!(
+            audit_compose_shape(source, &package, &mut Recorder::new(&strict)),
+            Err(Error::LossRefused { finding })
+                if finding.category == Category::Images && finding.reason == Reason::UnreadableSource
+        ));
     }
 
     #[test]

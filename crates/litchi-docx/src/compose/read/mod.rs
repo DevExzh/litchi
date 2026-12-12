@@ -33,9 +33,7 @@ use crate::compose::vocab;
 /// Never fails for a readable package: unreadable parts and constructs the
 /// model cannot hold are listed as notices.
 pub fn read(package: &crate::Package) -> Result<(Document, Vec<Notice>)> {
-    let mut recorder = Recorder::default();
-    let document = read_document(package, &mut recorder, default_equation_limits())?;
-    Ok((document, recorder.notices))
+    read_document(package, default_equation_limits(), Images::Owned)
 }
 
 /// Reads a DOCX package with explicit equation conversion bounds.
@@ -44,9 +42,24 @@ pub fn read_with_limits(
     package: &crate::Package,
     equation_limits: &litchi_equation::Limits,
 ) -> Result<(Document, Vec<Notice>)> {
-    let mut recorder = Recorder::default();
-    let document = read_document(package, &mut recorder, *equation_limits)?;
-    Ok((document, recorder.notices))
+    read_document(package, *equation_limits, Images::Owned)
+}
+
+/// Reads the written stories for conversion verification. Picture indices,
+/// kinds and notices come from the actual package parts. The returned model
+/// omits image payloads, so use [`read_with_limits`] for further conversion.
+#[cfg(feature = "equation")]
+pub fn read_for_verification(
+    package: &crate::Package,
+    equation_limits: &litchi_equation::Limits,
+) -> Result<(Document, Vec<Notice>)> {
+    read_document(package, *equation_limits, Images::Inspect)
+}
+
+enum Images {
+    Owned,
+    #[cfg(feature = "equation")]
+    Inspect,
 }
 
 #[cfg(feature = "equation")]
@@ -67,9 +80,9 @@ const fn default_equation_limits() -> EquationLimits {
 
 fn read_document(
     package: &crate::Package,
-    recorder: &mut Recorder,
     equation_limits: EquationLimits,
-) -> Result<Document> {
+    image_mode: Images,
+) -> Result<(Document, Vec<Notice>)> {
     #[cfg(not(feature = "equation"))]
     let _equation_limits = equation_limits;
     let opc = package.opc_package();
@@ -77,15 +90,17 @@ fn read_document(
         .main_document_part()
         .map(|part| part.partname().to_string())
         .unwrap_or_else(|_| "/word/document.xml".to_owned());
+    let mut recorder = Recorder::default();
     let mut reader = Reader {
         opc,
-        recorder,
+        recorder: &mut recorder,
         model: Document::default(),
         ids: Ids {
             styles: HashMap::new(),
             lists: HashMap::new(),
         },
         images: HashMap::new(),
+        image_mode,
         footnotes: HashMap::new(),
         endnotes: HashMap::new(),
         comments: HashMap::new(),
@@ -131,7 +146,7 @@ fn read_document(
             .recorder
             .dropped(Aspect::Macros, Place::Document, Cause::NotSupported)?;
     }
-    Ok(reader.model)
+    Ok((reader.model, recorder.notices))
 }
 
 struct Reader<'p, 'r> {
@@ -141,6 +156,7 @@ struct Reader<'p, 'r> {
     ids: Ids,
     /// Image part name to model image index (`None` when unreadable).
     images: HashMap<String, Option<usize>>,
+    image_mode: Images,
     footnotes: HashMap<i64, usize>,
     endnotes: HashMap<i64, usize>,
     comments: HashMap<i64, usize>,
@@ -159,7 +175,7 @@ struct Context<'a> {
     revision: Option<&'a Revision>,
 }
 
-impl Reader<'_, '_> {
+impl<'p> Reader<'p, '_> {
     /// The parts `part` relates to, by relationship type suffix
     /// (`styles`, `numbering`, ...).
     fn related_parts(&self, part: &str) -> HashMap<String, String> {
@@ -199,14 +215,14 @@ impl Reader<'_, '_> {
         Some((relationship.target_partname().ok()?.to_string(), false))
     }
 
-    fn part_bytes(&self, name: &str) -> Option<Vec<u8>> {
+    fn part_bytes(&self, name: &str) -> Option<&'p [u8]> {
         let uri = PackURI::new(name).ok()?;
         let part = self.opc.get_part(&uri).ok()?;
-        Some(part.blob().to_vec())
+        Some(part.blob())
     }
 
     fn part_tree(&mut self, name: &str) -> Option<Node> {
-        self.part_bytes(name).and_then(|bytes| dom::parse(&bytes))
+        self.part_bytes(name).and_then(dom::parse)
     }
 
     fn location(&mut self, story: StoryKind) -> Place {
@@ -980,10 +996,15 @@ impl Reader<'_, '_> {
             return *index;
         }
         let index = self.part_bytes(&target).map(|bytes| {
-            let mut kind = sniff(&bytes);
+            let mut kind = sniff(bytes);
             if kind == ImageKind::Other && target.to_ascii_lowercase().ends_with(".pict") {
                 kind = ImageKind::Pict;
             }
+            let bytes = match self.image_mode {
+                Images::Owned => bytes.to_vec(),
+                #[cfg(feature = "equation")]
+                Images::Inspect => Vec::new(),
+            };
             self.model.images.push(ImageData { bytes, kind });
             self.model.images.len() - 1
         });
