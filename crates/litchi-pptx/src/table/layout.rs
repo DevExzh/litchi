@@ -17,7 +17,7 @@ pub struct Layout {
     pub rows: usize,
     /// Number of direct cells in the first row.
     pub first_row_cells: usize,
-    /// Direct grid column widths in EMU.
+    /// Direct grid column widths in EMU. Empty if any width is absent or invalid.
     pub widths: Vec<i64>,
     /// Common height of all rows, when explicitly present and uniform.
     pub uniform_height: Option<i64>,
@@ -54,6 +54,7 @@ fn include<T: Copy + Eq>(uniform: &mut Option<Option<T>>, sample: Option<T>) {
 struct Projection {
     layout: Layout,
     seen_grid: bool,
+    incomplete_widths: bool,
     style: String,
     heights: Option<Option<i64>>,
     row_cells: usize,
@@ -90,9 +91,16 @@ impl Projection {
                 Grid
             },
             (Some(Grid), b"gridCol") => {
-                let width = decoded_attribute(tag, b"w", grid_coordinate)?
-                    .ok_or_else(|| invalid("a grid column has no width"))??;
-                self.layout.widths.push(width);
+                // Keep the vector positional. Never shift later columns into
+                // the slot of an absent or malformed width.
+                match decoded_attribute(tag, b"w", grid_coordinate)? {
+                    Some(Ok(width)) if !self.incomplete_widths => self.layout.widths.push(width),
+                    Some(Ok(_)) => {},
+                    _ => {
+                        self.layout.widths.clear();
+                        self.incomplete_widths = true;
+                    },
+                }
                 Column
             },
             (Some(Table), b"tr") => {
@@ -109,7 +117,7 @@ impl Projection {
                         super::shape::MAX_ROWS,
                     ));
                 }
-                let height = decoded_attribute(tag, b"h", grid_coordinate)?.transpose()?;
+                let height = decoded_attribute(tag, b"h", grid_coordinate)?.and_then(Result::ok);
                 include(&mut self.heights, height);
                 Row
             },

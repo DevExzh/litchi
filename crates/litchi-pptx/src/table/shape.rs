@@ -245,7 +245,8 @@ impl<'a> Table<'a> {
     ///
     /// # Errors
     ///
-    /// Returns an error for malformed local table properties or dimensions.
+    /// Returns an error for malformed table XML or an exceeded limit.
+    /// An unusable grid dimension omits only its aggregate descriptor.
     pub fn layout(self) -> Result<super::Layout> {
         super::layout::read(
             self.xml()?,

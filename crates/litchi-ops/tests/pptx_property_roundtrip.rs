@@ -1171,3 +1171,42 @@ fn unrecognized_supplemental_font_scripts_survive_unrelated_edits() {
         }
     }
 }
+
+#[test]
+fn malformed_grid_dimensions_are_local_to_the_affected_descriptor() {
+    for (attr, old, missing, sibling) in [
+        ("w", "1574800", "colWidths", "rowHeight"),
+        ("h", "609600", "rowHeight", "colWidths"),
+    ] {
+        for invalid in [
+            "garbage",
+            "",
+            "9999999999999999999999999999999",
+            "27273042316901",
+        ] {
+            let bytes = edit_part(&fixture(SHAPES), SLIDE, |s| {
+                replace(
+                    s,
+                    &format!(r#"{attr}="{old}""#),
+                    &format!(r#"{attr}="{invalid}""#),
+                )
+            });
+            for file in owners(&bytes) {
+                assert_eq!(value(&file, TABLE, "name").as_deref(), Some("Table 2"));
+                assert_eq!(value(&file, TABLE, "cols").as_deref(), Some("3"));
+                assert_eq!(value(&file, TABLE, "rows").as_deref(), Some("2"));
+                assert_eq!(value(&file, TABLE, missing), None);
+                assert!(value(&file, TABLE, sibling).is_some());
+                let after = file
+                    .set(TABLE, props! {Key::wire("name")=>"Edited table"})
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap();
+                assert_eq!(
+                    value(&open_bytes(after).unwrap(), TABLE, "name").as_deref(),
+                    Some("Edited table")
+                );
+            }
+        }
+    }
+}
