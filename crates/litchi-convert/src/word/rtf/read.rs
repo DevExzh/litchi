@@ -617,6 +617,15 @@ pub(super) fn lower(
             unsupported(rec, Category::Comments)?;
         }
     }
+    // Several notes can force the text onto a different page when a
+    // consumer synthesizes spacing for the footnote area.
+    if source.notes().len() > 1 {
+        rec.degraded(
+            Category::FootnotesEndnotes,
+            Location::Document,
+            Reason::Approximated,
+        )?;
+    }
     for (note_index, note) in source.notes().iter().enumerate() {
         let (kind, notes) = if note.is_footnote {
             (NoteKind::Footnote, &mut doc.footnotes)

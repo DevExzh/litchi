@@ -134,6 +134,18 @@ impl Tracker {
                         _ => {},
                     }
                 }
+                if self.state.dest == Destination::Styles
+                    && matches!(
+                        name,
+                        "tldot" | "tlmdot" | "tlhyph" | "tlul" | "tlth" | "tleq"
+                    )
+                {
+                    rec.degraded(
+                        Category::ParagraphFormatting,
+                        Location::Document,
+                        Reason::Approximated,
+                    )?;
+                }
                 let first = std::mem::take(&mut self.state.first);
                 if first && self.enter(name, argument) {
                     // Fields and note references are separate inlines with no

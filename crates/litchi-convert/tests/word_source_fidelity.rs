@@ -1215,3 +1215,12 @@ fn narrow_grid_cells_do_not_inherit_word_padding() {
         loss(source, F::Docx, Category::Tables);
     }
 }
+
+#[test]
+fn inherited_tab_leaders_and_dense_notes_report_layout_approximations() {
+    let tabs =
+        br"{\rtf1\ansi {\stylesheet{\s0 Normal;}{\s1\tqr\tldot\tx1440 Invoice;}}\s1 Item\tab 10}";
+    loss(tabs, F::Docx, Category::ParagraphFormatting);
+    let notes = format!(r"{{\rtf1\ansi {}}}", r"X{\footnote Citation}".repeat(40));
+    loss(notes.as_bytes(), F::Docx, Category::FootnotesEndnotes);
+}

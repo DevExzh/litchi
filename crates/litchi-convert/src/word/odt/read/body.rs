@@ -528,6 +528,20 @@ impl<'a> Reader<'a, '_, '_> {
         let mut blocks = self.substory(body, story)?;
         let nested = std::mem::replace(&mut self.nested_note_refs, previous);
         if let Some(Block::Paragraph(p)) = blocks.first_mut() {
+            if matches!(p.inlines.first(), Some(Inline::FieldBegin(_))) {
+                // A numeric field directly after the citation can be read
+                // as another digit of the note number.
+                self.budget.reserve(&mut p.inlines, 1)?;
+                self.charge(1)?;
+                p.inlines.insert(
+                    0,
+                    Inline::Text {
+                        text: " ".to_owned(),
+                        props: RunProps::default(),
+                    },
+                );
+                self.loss(Category::FootnotesEndnotes)?;
+            }
             self.budget.reserve(&mut p.inlines, 1)?;
             self.charge(retained::run_heap(props))?;
             p.inlines.insert(
