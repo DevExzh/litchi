@@ -446,3 +446,15 @@ fn deleted_breaks_require_a_revision_finding() {
         }
     }
 }
+
+#[test]
+fn binary_word_reports_inline_page_breaks_that_may_not_paginate() {
+    let input = br"{\rtf1\ansi Apple\page Berry\page Cherry}";
+    loss(input, F::Doc, Category::ParagraphFormatting);
+    assert_eq!(
+        xml(input, "/word/document.xml")
+            .matches("w:type=\"page\"")
+            .count(),
+        2
+    );
+}

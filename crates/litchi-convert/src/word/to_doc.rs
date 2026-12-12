@@ -717,7 +717,16 @@ impl Writer<'_, '_, '_> {
                 Inline::Break { kind, props } => (
                     match kind {
                         BreakKind::Line => "\u{b}",
-                        BreakKind::Page => "\u{c}",
+                        BreakKind::Page => {
+                            // An inline form feed without a DOC paragraph
+                            // boundary is not reliably paginated by readers.
+                            self.loss_once(
+                                Category::ParagraphFormatting,
+                                location,
+                                Reason::NotRepresentable,
+                            )?;
+                            "\u{c}"
+                        },
                         BreakKind::Column => "\u{e}",
                     }
                     .to_owned(),
