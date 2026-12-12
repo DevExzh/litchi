@@ -441,10 +441,10 @@ enum SupBook {
     External {
         book: u32,
         sheets: Vec<String>,
-        names: Vec<String>,
+        names: litchi_sheet::names::NameTable,
     },
     AddIn {
-        names: Vec<String>,
+        names: litchi_sheet::names::NameTable,
     },
 }
 
@@ -525,22 +525,27 @@ impl Links<'_> {
         Some(self.book_index(SupBook::External {
             book,
             sheets: external.sheets.clone(),
-            names: external.names.clone(),
+            names: litchi_sheet::names::NameTable::biff_catalog(
+                external.names.iter().enumerate().map(|(i, n)| {
+                    litchi_sheet::names::NameBinding::new(
+                        i,
+                        litchi_sheet::names::NameScope::Workbook,
+                        None,
+                        n.clone(),
+                    )
+                }),
+            ),
         }))
     }
 
     fn add_in(&mut self, name: &str) -> Option<NameToken> {
-        let book = self.book_index(SupBook::AddIn { names: Vec::new() });
+        let book = self.book_index(SupBook::AddIn {
+            names: Default::default(),
+        });
         let Some(SupBook::AddIn { names }) = self.books.get_mut(usize::from(book)) else {
             return None;
         };
-        let index = names
-            .iter()
-            .position(|held| held == name)
-            .unwrap_or_else(|| {
-                names.push(name.to_owned());
-                names.len() - 1
-            });
+        let index = names.intern_user(name)?;
         let ixti = self.xti((book, -2, -2));
         Some(NameToken::NameX(ixti, u16_of(index + 1)))
     }
@@ -607,13 +612,7 @@ impl EncodeContext for Links<'_> {
                 else {
                     return None;
                 };
-                let index = names
-                    .iter()
-                    .position(|held| *held == name.name)
-                    .unwrap_or_else(|| {
-                        names.push(name.name.clone());
-                        names.len() - 1
-                    });
+                let index = names.intern_user(&name.name)?;
                 let ixti = self.xti((book_index, -2, -2));
                 Some(NameToken::NameX(ixti, u16_of(index + 1)))
             },
@@ -1653,10 +1652,10 @@ impl<'a> Writer<'a> {
         if self.links.books.is_empty() && self.links.xti.is_empty() {
             return;
         }
-        let external_names = |records: &mut Records, names: &[String]| {
-            for name in names {
+        let external_names = |records: &mut Records, names: &litchi_sheet::names::NameTable| {
+            for name in names.entries() {
                 let mut payload = vec![0, 0, 0, 0, 0, 0];
-                short_string(&mut payload, name);
+                short_string(&mut payload, &name.spelling);
                 payload.extend_from_slice(&[0x02, 0x00, 0x1C, 0x17]);
                 records.push(0x0023, &payload);
             }

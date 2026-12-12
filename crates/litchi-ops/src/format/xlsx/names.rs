@@ -136,19 +136,21 @@ impl Xlsx {
             )
             .with_format(FileFormat::Xlsx));
         }
-        let folded = name.name.to_lowercase();
-        if names.iter().enumerate().any(|(i, n)| {
-            i != index && n.local_sheet_id == name.local_sheet_id && n.name.to_lowercase() == folded
-        }) {
+        let identity = name.binding(index);
+        if names
+            .iter()
+            .enumerate()
+            .any(|(i, n)| i != index && n.binding(i).same_identity(&identity))
+        {
             return Err(Error::new(
                 Code::DuplicateName,
                 "a defined name already exists in this scope",
             )
             .with_format(FileFormat::Xlsx));
         }
-        let changing_identity = names.get(index).is_some_and(|old| {
-            old.name.to_lowercase() != folded || old.local_sheet_id != name.local_sheet_id
-        });
+        let changing_identity = names
+            .get(index)
+            .is_some_and(|old| !old.binding(index).same_identity(&identity));
         if let Some(old) = names.get_mut(index) {
             *old = name;
         } else {

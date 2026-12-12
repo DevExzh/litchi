@@ -133,6 +133,18 @@ impl NameBinding {
         )
     }
 
+    fn key(&self) -> NameKey {
+        self.builtin.map_or_else(
+            || NameKey::User(self.spelling.to_lowercase()),
+            NameKey::Builtin,
+        )
+    }
+
+    /// Compare declaration identities, independently of their position and body.
+    pub fn same_identity(&self, other: &Self) -> bool {
+        self.scope == other.scope && self.key() == other.key()
+    }
+
     pub fn formula_spelling(&self) -> String {
         self.builtin
             .map_or_else(|| self.spelling.clone(), |b| format!("_xlnm.{}", b.name()))
@@ -182,18 +194,54 @@ impl NameTable {
         let ordinal = self.entries.len();
         entry.ordinal = ordinal;
         let scope = entry.scope;
-        let builtin = entry.builtin;
         self.by_scope
             .entry(scope)
             .or_default()
-            .entry(builtin.map_or_else(
-                || NameKey::User(entry.spelling.to_lowercase()),
-                NameKey::Builtin,
-            ))
+            .entry(entry.key())
             .and_modify(|v| *v = None)
             .or_insert(Some(ordinal));
         self.entries.push(entry);
         ordinal
+    }
+
+    /// Build a read-only BIFF catalog. Legacy lookup uses the last declaration
+    /// for a duplicate spelling, while compilation requires a unique operand.
+    pub fn biff_catalog(bindings: impl IntoIterator<Item = NameBinding>) -> Self {
+        let mut table = Self::default();
+        for mut binding in bindings {
+            binding.ordinal = table.entries.len();
+            table
+                .by_scope
+                .entry(binding.scope)
+                .or_default()
+                .insert(binding.key(), Some(binding.ordinal));
+            table.entries.push(binding);
+        }
+        table
+    }
+
+    /// Append a new workbook operand if the unqualified name is not in this
+    /// directory yet. Preserve the original spelling and ordinal on reuse.
+    pub fn intern_user(&mut self, spelling: &str) -> Option<usize> {
+        let key = NameKey::User(spelling.to_lowercase());
+        if let Some(index) = self
+            .by_scope
+            .get(&NameScope::Workbook)
+            .and_then(|map| map.get(&key))
+        {
+            return *index;
+        }
+        Some(self.push(NameScope::Workbook, None, spelling.into()))
+    }
+
+    pub fn unique(&self, ordinal: usize) -> bool {
+        self.indexed(ordinal).is_some_and(|b| {
+            self.by_scope.get(&b.scope).and_then(|m| m.get(&b.key())) == Some(&Some(ordinal))
+        })
+    }
+
+    pub fn builtin(&self, builtin: BuiltinName, scope: NameScope) -> Option<&NameBinding> {
+        self.find(scope, false, &NameKey::Builtin(builtin), None)
     }
 
     pub fn entries(&self) -> &[NameBinding] {

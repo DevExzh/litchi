@@ -993,3 +993,39 @@ fn external_names_and_cells_propagate_through_aliases_to_caches_and_rules() {
         assert_unavailable_consumers(&xlsx_bytes(&book), FileFormat::Xls);
     }
 }
+
+#[test]
+fn dependency_checks_follow_workbook_alias_scope_and_worksheet_rule_operands() {
+    for builtin in [false, true] {
+        let case = Case {
+            shadow: 0,
+            builtin,
+            local: false,
+            nested: true,
+        };
+        let pkg = litchi_xlsx::Package::from_bytes(&case.xlsx()).unwrap();
+        let wb = pkg.workbook_ref();
+        assert_eq!(
+            wb.defined_name_dependency(1).unwrap().as_deref(),
+            Some("/namedrange[3]")
+        );
+        assert!(wb.defined_name_dependency(0).unwrap().is_none());
+    }
+    for surface in ["cf", "validation"] {
+        let mut book = xml::Workbook::default();
+        book.names
+            .push(declaration("Rate", xml::NameScope::Workbook, "13"));
+        let mut sheet = xml::Sheet::new("East");
+        add_rules(&mut sheet, "Rate");
+        if surface == "cf" {
+            sheet.validations.clear();
+        } else {
+            sheet.conditional_formats.clear();
+            sheet.validations[0].formula1 = Some(Expr::Number(2.));
+        }
+        book.sheets.push(sheet);
+        let pkg = litchi_xlsx::Package::from_bytes(&xlsx_bytes(&book)).unwrap();
+        let dep = pkg.workbook_ref().defined_name_dependency(0).unwrap();
+        assert_eq!(dep, Some(format!("/sheet[1]/{surface}[1]")));
+    }
+}
