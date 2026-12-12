@@ -941,7 +941,23 @@ pub(crate) fn write_ir(
             Ok(bytes)
         },
         FileFormat::Doc => {
-            let output = write_doc(document, recorder)?;
+            let (mut model, resources) = document;
+            // RTF producers may include dormant even headers. Binary Word
+            // would activate them merely by storing the even slots.
+            if source == FileFormat::Rtf && !model.settings.even_and_odd_headers {
+                for (index, section) in model.sections.iter_mut().enumerate() {
+                    for set in [&mut section.headers, &mut section.footers] {
+                        if set.even.take().is_some() {
+                            recorder.dropped(
+                                Category::HeadersFooters,
+                                Location::Section { index },
+                                Reason::NotRepresentable,
+                            )?;
+                        }
+                    }
+                }
+            }
+            let output = write_doc((model, resources), recorder)?;
             write_limited(
                 recorder.options(),
                 |sink| output.write_to(sink),

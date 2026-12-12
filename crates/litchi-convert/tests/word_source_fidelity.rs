@@ -622,3 +622,12 @@ fn hidden_note_references_cannot_appear_in_strict_output() {
         }
     }
 }
+
+#[test]
+fn dormant_even_rtf_headers_are_reported_before_binary_publication() {
+    let input = br"{\rtf1\ansi {\headerl OnlyEven}{\headerr OnlyOdd}Body}";
+    loss(input, F::Doc, Category::HeadersFooters);
+    let output = convert(input, F::Doc, &Options::new()).unwrap();
+    let readback = xml(&output.output, "/word/header1.xml");
+    assert!(readback.contains("OnlyOdd") && !readback.contains("OnlyEven"));
+}

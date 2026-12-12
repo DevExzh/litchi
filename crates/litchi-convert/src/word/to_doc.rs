@@ -1835,7 +1835,8 @@ impl Writer<'_, '_, '_> {
 
     fn headers_footers(&mut self) -> Result<()> {
         // The binary writer infers facing pages from occupied even slots.
-        // Do not expose otherwise inactive stories on alternate pages.
+        // Native DOCX conversion retains the stored stories and reports
+        // any resulting change in visibility.
         let alternating = self.model.settings.even_and_odd_headers;
         if alternating
             && !self
@@ -1865,7 +1866,6 @@ impl Writer<'_, '_, '_> {
                             location,
                             Reason::NotRepresentable,
                         )?;
-                        continue;
                     }
                     let blocks = self.header_blocks(blocks, story_for(header), location)?;
                     let kind = match (header, kind) {
