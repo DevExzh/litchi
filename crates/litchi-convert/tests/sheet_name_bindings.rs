@@ -1186,3 +1186,26 @@ fn forward_sheet_aliases_use_indexed_biff_names_at_every_depth() {
         }
     }
 }
+
+#[test]
+fn binary_name_comment_control_characters_survive_xml_normalization() {
+    let input = edit_part(
+        &xlsx_bytes(&alias_book("37")),
+        "/xl/workbook.xml",
+        |bytes| {
+            let raw = String::from_utf8(std::mem::take(bytes)).unwrap();
+            *bytes = raw
+                .replace(
+                    "name=\"Price\"",
+                    r#"name="Price" comment="A&#10;B&#9;C&#13;D""#,
+                )
+                .into_bytes();
+        },
+    );
+    let out = strict_export(&strict_export(&input, FileFormat::Xlsb), FileFormat::Xlsx);
+    let pkg = litchi_xlsx::Package::from_bytes(&out).unwrap();
+    assert_eq!(
+        pkg.workbook_ref().defined_names()[0].comment.as_deref(),
+        Some("A\nB\tC\rD")
+    );
+}
