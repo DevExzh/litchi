@@ -1052,3 +1052,30 @@ fn gradient_positions_distinguish_legacy_numbers_from_absent_tokens() {
         assert_eq!(stops[0].position(), expected, "{pos}");
     }
 }
+
+#[test]
+fn malformed_autofit_scalars_do_not_hide_the_shape_or_their_siblings() {
+    for (bad, sibling) in [
+        ("fontScale", "lnSpcReduction"),
+        ("lnSpcReduction", "fontScale"),
+    ] {
+        for value_text in ["garbage", "2147483648", "-2147483649", "NaN", ""] {
+            let bytes = edit_part(&fixture(SHAPES), SLIDE, |s| {
+                replace(
+                    s,
+                    "<a:spAutoFit/>",
+                    &format!(r#"<a:normAutofit {bad}="{value_text}" {sibling}="80000"/>"#),
+                )
+            });
+            for file in owners(&bytes) {
+                let after = file.set(SHAPE, props! {Key::wire("bold")=>"true"}).unwrap();
+                for f in [&file, &after] {
+                    assert_eq!(value(f, SHAPE, "name").as_deref(), Some("TextBox 3"));
+                    assert_eq!(value(f, SHAPE, "autoFit").as_deref(), Some("normal"));
+                    assert_eq!(value(f, SHAPE, bad), None);
+                    assert_eq!(value(f, SHAPE, sibling).as_deref(), Some("80%"));
+                }
+            }
+        }
+    }
+}

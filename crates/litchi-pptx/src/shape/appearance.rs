@@ -211,8 +211,17 @@ impl Appearance {
                         _ => Autofit::Normal,
                     }));
                     for (key, ctor) in AUTOFIT_SCALES {
-                        if let Some(v) = attr(&tag, key)? {
-                            result.attributes.push(ctor(percentage(&v)?));
+                        let bounds = if key == b"fontScale" {
+                            (1_000, 100_000)
+                        } else {
+                            (0, 13_200_000)
+                        };
+                        if let Some(v) = attr(&tag, key)?
+                            && litchi_drawingml::lexical::percentage_in(&v, bounds.0, bounds.1)
+                                .is_ok()
+                            && let Some(n) = litchi_drawingml::lexical::percent_value(&v)
+                        {
+                            result.attributes.push(ctor(n));
                         }
                     }
                     Part::Other
