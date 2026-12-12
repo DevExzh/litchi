@@ -1714,3 +1714,18 @@ fn automatic_conditional_destinations_are_not_assumed_to_be_named_styles() {
             .is_some()
     );
 }
+
+#[test]
+fn a_column_fill_stops_after_declared_blank_cells() {
+    let input = sample(
+        Kind::Spreadsheet,
+        r##"<style:style style:name="Blue" style:family="table-cell"><style:table-cell-properties fo:background-color="#0000ff"/></style:style>"##,
+        r#"<table:table table:name="S"><table:table-column table:default-cell-style-name="Blue"/><table:table-row><table:table-cell/></table:table-row></table:table>"#,
+    );
+    let options = Options::new();
+    let book = read(&input, &mut Recorder::new(&options)).unwrap();
+    let sheet = &book.sheets[0];
+    assert_eq!(sheet.columns[0].xf, None);
+    assert_eq!(sheet.cells.len(), 1);
+    assert_ne!(book.styles.cell_xfs[sheet.cells[0].xf as usize].fill, 0);
+}

@@ -226,11 +226,10 @@ pub(in crate::sheet) fn read_for_target(
         }
         // A Calc default applies only through the declared cells. A whole
         // Excel column can otherwise unlock new rows on a protected sheet.
-        let inline_columns = sheet.columns.iter().any(|band| {
-            band.xf.is_some_and(|id| {
-                id != 0 && (sheet.protection.protected || !book.styles.cell_xfs[id as usize].locked)
-            })
-        });
+        let inline_columns = sheet
+            .columns
+            .iter()
+            .any(|band| band.xf.is_some_and(|id| id != 0));
         let mut row_records = 0u64;
         let mut grid = Grid {
             conditional_columns,
@@ -1360,7 +1359,7 @@ impl Grid<'_, '_, '_> {
             }
         }
         let cells = u64::from(range.last_row - r + 1) * u64::from(range.last_column - c + 1);
-        if inline && matches!(value, Value::Blank) && formula.is_none() {
+        if inline && matches!(value, Value::Blank) && formula.is_none() && explicit != Some(0) {
             self.formats
                 .styles
                 .expansion
