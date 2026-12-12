@@ -1600,3 +1600,31 @@ fn ods_cannot_reinterpret_function_or_procedure_operands_as_values() {
         assert_unavailable_consumers(&source, FileFormat::Ods);
     }
 }
+
+#[test]
+fn unavailable_rule_locations_follow_source_order_before_sorting() {
+    let mut book = alias_book("37");
+    book.names[0].function = true;
+    let rules = &mut book.sheets[0].conditional_formats;
+    let mut good = rules[0].clone();
+    good.rule = xml::CfRule::Expression(text::parse("A1>2").unwrap());
+    rules.insert(0, good);
+    let input = edit_part(&xlsx_bytes(&book), "/xl/worksheets/sheet1.xml", |bytes| {
+        let raw = String::from_utf8(std::mem::take(bytes)).unwrap();
+        *bytes = raw.replace("priority=\"1\"", "priority=\"4\"").into_bytes();
+    });
+    for target in [FileFormat::Xls, FileFormat::Xlsb] {
+        let out = convert(&input, target, &Options::new()).unwrap();
+        let rules = out
+            .report
+            .findings()
+            .iter()
+            .filter(|f| f.category == Category::ConditionalFormatting)
+            .collect::<Vec<_>>();
+        assert_eq!(rules.len(), 1);
+        assert_eq!(
+            rules[0].location,
+            Location::SheetObject { sheet: 0, index: 1 }
+        );
+    }
+}

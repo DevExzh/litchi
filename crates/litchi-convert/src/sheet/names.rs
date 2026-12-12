@@ -137,6 +137,7 @@ pub(super) fn check_consumers(
             }
         }
         let mut validations = Vec::new();
+        let mut retained = Vec::new();
         for (index, v) in grid.validations.drain(..).enumerate() {
             if v.formula1.iter().chain(&v.formula2).any(affected) {
                 recorder.dropped(
@@ -145,11 +146,14 @@ pub(super) fn check_consumers(
                     Reason::FormulaNotTranslatable,
                 )?;
             } else {
+                retained.push(index);
                 validations.push(v);
             }
         }
+        recorder.project_rules(sheet, Category::DataValidation, retained);
         grid.validations = validations;
         let mut formats = Vec::new();
+        let mut retained = Vec::new();
         for (index, v) in grid.conditional_formats.drain(..).enumerate() {
             let lost = match &v.rule {
                 CfRule::Expression(expr) => affected(expr),
@@ -163,9 +167,11 @@ pub(super) fn check_consumers(
                     Reason::FormulaNotTranslatable,
                 )?;
             } else {
+                retained.push(index);
                 formats.push(v);
             }
         }
+        recorder.project_rules(sheet, Category::ConditionalFormatting, retained);
         grid.conditional_formats = formats;
     }
     Ok(())

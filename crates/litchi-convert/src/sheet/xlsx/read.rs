@@ -1148,6 +1148,7 @@ fn read_features(
     use litchi_xlsx::conditional_formatting::{DifferentialRef, Kind};
     let location = Location::Sheet { sheet: index };
     let mut dv_index = 0;
+    let mut validations = Vec::new();
     let collections = if rules.validations {
         match worksheet.data_validations() {
             Ok(collections) => collections,
@@ -1197,6 +1198,7 @@ fn read_features(
                 )?;
                 continue;
             }
+            validations.push(dv_index - 1);
             sheet.validations.push(Validation {
                 ranges: ranges_of(
                     validation
@@ -1322,6 +1324,7 @@ fn read_features(
             };
             projected.push((
                 rule.priority.unwrap_or(i32::MAX),
+                cf_index - 1,
                 ConditionalFormat {
                     ranges: ranges.clone(),
                     rule: model,
@@ -1333,8 +1336,14 @@ fn read_features(
     }
     // Priorities are worksheet-wide, even for rules stored in separate
     // range groups. Preserve document order only to break ties.
-    projected.sort_by_key(|(priority, _)| *priority);
-    sheet.conditional_formats = projected.into_iter().map(|(_, rule)| rule).collect();
+    projected.sort_by_key(|(priority, ..)| *priority);
+    recorder.project_rules(index, Category::DataValidation, validations);
+    recorder.project_rules(
+        index,
+        Category::ConditionalFormatting,
+        projected.iter().map(|(_, i, _)| *i).collect(),
+    );
+    sheet.conditional_formats = projected.into_iter().map(|(_, _, rule)| rule).collect();
     if rules.filters
         && let Some(filter) = worksheet.auto_filter()?
     {

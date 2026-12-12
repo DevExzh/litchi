@@ -145,9 +145,11 @@ pub(super) fn read(
     target: &mut Sheet,
     rec: &mut Recorder<'_>,
 ) -> Result<()> {
+    let mut validations = Vec::new();
     for (index, v) in source.data_validations().iter().enumerate() {
         if let Some(v) = validation_of(v) {
             report_validation_origin(&v, sheet, index, rec)?;
+            validations.push(index);
             target.validations.push(v);
         } else {
             rec.dropped(
@@ -160,12 +162,14 @@ pub(super) fn read(
     let mut rules = Vec::new();
     for g in source.conditional_formattings() {
         for v in &g.rules {
-            rules.push((g, v));
+            rules.push((rules.len(), g, v));
         }
     }
-    rules.sort_by_key(|(_, v)| v.priority);
-    for (index, (g, v)) in rules.into_iter().enumerate() {
+    rules.sort_by_key(|(_, _, v)| v.priority);
+    let mut formats = Vec::new();
+    for (index, g, v) in rules {
         if let Some(v) = conditional_of(g, v) {
+            formats.push(index);
             target.conditional_formats.push(v);
         } else {
             rec.dropped(
@@ -175,6 +179,8 @@ pub(super) fn read(
             )?;
         }
     }
+    rec.project_rules(sheet, Category::DataValidation, validations);
+    rec.project_rules(sheet, Category::ConditionalFormatting, formats);
     Ok(())
 }
 

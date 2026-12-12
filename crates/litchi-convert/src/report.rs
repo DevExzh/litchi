@@ -772,6 +772,10 @@ impl Report {
 /// fails under [`OnLoss::Fail`].
 #[derive(Debug)]
 pub(crate) struct Recorder<'options> {
+    // A writer sees retained rules in evaluation order. Diagnostics still
+    // identify the source document's rule positions.
+    #[cfg(feature = "sheet")]
+    rule_positions: std::collections::BTreeMap<(usize, Category), Vec<usize>>,
     options: &'options Options,
     report: Report,
     // Package relationships can provide a fallback finding when a sheet
@@ -821,6 +825,8 @@ impl<'options> Recorder<'options> {
         Self {
             options,
             report: Report::new(),
+            #[cfg(feature = "sheet")]
+            rule_positions: Default::default(),
             #[cfg(feature = "ods")]
             dropped_categories: None,
         }
@@ -855,12 +861,44 @@ impl<'options> Recorder<'options> {
         self.report.add_converted(category, count);
     }
 
+    /// Compose a filter or stable priority sort with prior projections.
+    #[cfg(feature = "sheet")]
+    pub(crate) fn project_rules(
+        &mut self,
+        sheet: usize,
+        category: Category,
+        mut indices: Vec<usize>,
+    ) {
+        if indices.iter().copied().eq(0..indices.len()) {
+            return;
+        }
+        if let Some(source) = self.rule_positions.get(&(sheet, category)) {
+            for index in &mut indices {
+                *index = source[*index];
+            }
+        }
+        self.rule_positions.insert((sheet, category), indices);
+    }
+
     /// Records a loss.
     ///
     /// # Errors
     ///
     /// [`Error::LossRefused`] under [`OnLoss::Fail`].
     pub(crate) fn loss(&mut self, finding: Finding) -> Result<()> {
+        #[cfg(feature = "sheet")]
+        let finding = {
+            let mut f = finding;
+            if let Location::SheetObject { sheet, index } = &mut f.location
+                && let Some(source) = self
+                    .rule_positions
+                    .get(&(*sheet, f.category))
+                    .and_then(|items| items.get(*index))
+            {
+                *index = *source;
+            }
+            f
+        };
         if self.options.on_loss == OnLoss::Fail {
             return Err(Error::LossRefused {
                 finding: Box::new(finding),
