@@ -67,6 +67,19 @@ pub fn scalar(value: &str) -> &str {
     value.trim_matches([' ', '\t', '\n', '\r'])
 }
 
+/// Read an XML Schema integer and narrow it only after resolving its sign.
+/// This admits negative zero for unsigned types and rejects negative values.
+///
+/// # Errors
+/// Returns an error for a malformed integer or a value outside the destination type.
+pub fn integer<T: TryFrom<i128>>(value: &str) -> Result<T> {
+    scalar(value)
+        .parse::<i128>()
+        .ok()
+        .and_then(|n| T::try_from(n).ok())
+        .ok_or_else(|| Error::Invalid("invalid or out-of-range XML integer".into()))
+}
+
 /// Parse either XML Schema spelling of each boolean value.
 pub fn boolean(value: &str) -> Option<bool> {
     match scalar(value) {
@@ -179,10 +192,9 @@ pub fn equivalent(element: &[u8], name: &[u8], left: &str, right: &str) -> bool 
         return true;
     }
     match kind {
-        Domain::Integer => left
-            .parse::<i64>()
+        Domain::Integer => integer::<i128>(left)
             .ok()
-            .zip(right.parse::<i64>().ok())
+            .zip(integer::<i128>(right).ok())
             .is_some_and(|(a, b)| a == b),
         Domain::Boolean => boolean(left)
             .zip(boolean(right))
@@ -210,6 +222,17 @@ pub fn equivalent(element: &[u8], name: &[u8], left: &str, right: &str) -> bool 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn integers_check_the_signed_value_before_narrowing() {
+        assert_eq!(integer::<u32>(" -000 ").unwrap(), 0);
+        assert_eq!(integer::<u8>("+00255").unwrap(), 255);
+        assert!(integer::<u8>("256").is_err());
+        assert!(integer::<u32>("-1").is_err());
+        assert!(integer::<u32>("+ 1").is_err());
+        assert!(integer::<i64>("1.0").is_err());
+        assert_eq!(integer::<u64>("18446744073709551615").unwrap(), u64::MAX);
+    }
 
     #[test]
     fn decoding_respects_the_attribute_type_and_xml_whitespace() {

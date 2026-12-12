@@ -64,9 +64,7 @@ impl Merge {
         let span = |name| -> crate::Result<u32> {
             match attribute(tag, name, tag.decoder())? {
                 None => Ok(1),
-                Some(v) => v
-                    .trim()
-                    .parse()
+                Some(v) => litchi_drawingml::lexical::integer(&v)
                     .map_err(|_| crate::Error::Invalid("invalid table cell span".into())),
             }
         };

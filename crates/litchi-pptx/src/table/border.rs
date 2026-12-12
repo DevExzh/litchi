@@ -87,7 +87,12 @@ pub(crate) struct Stroke {
 impl Stroke {
     pub(crate) fn start(tag: &quick_xml::events::BytesStart<'_>) -> crate::Result<Self> {
         Ok(Self {
-            width: super::decoded_attribute(tag, b"w", |s| s.trim().parse().ok())?.flatten(),
+            width: super::decoded_attribute(tag, b"w", |s| {
+                litchi_drawingml::lexical::integer::<u32>(s)
+                    .ok()
+                    .filter(|w| *w <= 20_116_800)
+            })?
+            .flatten(),
             dash: Some(PresetDash::Solid),
             color: None,
             hidden: false,

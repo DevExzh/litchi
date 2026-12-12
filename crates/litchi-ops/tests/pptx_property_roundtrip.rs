@@ -663,3 +663,38 @@ fn broadcast_values_cover_fields_breaks_and_empty_marks() {
     let sample = open_bytes(fixture("ooxml/pptx/sample.pptx")).unwrap();
     assert_eq!(value(&sample, "/slide[2]/shape[2]", "lang"), None);
 }
+
+#[test]
+fn signed_zero_and_padded_integers_survive_reapplication() {
+    for zero in ["-0", "+000", " &#45;0 "] {
+        let bytes = edit_part(&fixture(SHAPES), SLIDE, |xml| {
+            let xml = replace(
+                xml,
+                "<a:p><a:r>",
+                &format!(
+                    r#"<a:p><a:pPr lvl="{zero}"><a:spcBef><a:spcPts val="{zero}"/></a:spcBef></a:pPr><a:r>"#
+                ),
+            );
+            replace(
+                &xml,
+                "<a:tcPr/>",
+                &format!(
+                    r#"<a:tcPr><a:lnL w="{zero}"><a:solidFill><a:srgbClr val="aa4411"/></a:solidFill></a:lnL></a:tcPr>"#
+                ),
+            )
+        });
+        let file = open_bytes(bytes.clone()).unwrap();
+        for (path, key, expected) in [
+            ("/slide[1]/shape[1]/paragraph[1]", "level", "0"),
+            (SHAPE, "spaceBefore", "0pt"),
+            (CELL, "border.left", "0pt solid #AA4411"),
+        ] {
+            assert_eq!(
+                value(&file, path, key).as_deref(),
+                Some(expected),
+                "{key} on {zero}"
+            );
+            assert_reapply(&bytes, path, key);
+        }
+    }
+}

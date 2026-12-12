@@ -183,7 +183,10 @@ impl Appearance {
                     if let Some(v) = attr(&tag, b"wrap")?.and_then(|s| s.parse().ok()) {
                         props.push(Attribute::Wrap(v));
                     }
-                    if let Some(v) = attr(&tag, b"numCol")?.and_then(|s| s.parse().ok()) {
+                    if let Some(v) = attr(&tag, b"numCol")?
+                        .and_then(|s| litchi_drawingml::lexical::integer::<i64>(&s).ok())
+                        .filter(|n| (1..=16).contains(n))
+                    {
                         props.push(Attribute::Columns(v));
                     }
                     let mut sides = [91_440, 45_720, 91_440, 45_720].map(Coordinate32::emu);
@@ -236,7 +239,7 @@ impl Appearance {
                         }
                     }
                     result.line_width = attr(&tag, b"w")?
-                        .and_then(|value| value.parse::<i64>().ok())
+                        .and_then(|value| litchi_drawingml::lexical::integer::<i64>(&value).ok())
                         .filter(|width| (0..=20_116_800).contains(width));
                     Part::Line
                 },

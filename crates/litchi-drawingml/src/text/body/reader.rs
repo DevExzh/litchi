@@ -1475,12 +1475,20 @@ impl<'x> Builder<'x> {
                 },
                 b"panose" => font.panose = self.checked(parse_panose(decoded))?,
                 b"pitchFamily" => {
-                    font.pitch_family =
-                        self.checked(parse_value::<i8>(decoded, "font pitch family"))?;
+                    font.pitch_family = self.checked(bounded_integer(
+                        decoded,
+                        "font pitch family",
+                        i8::MIN,
+                        i8::MAX,
+                    ))?;
                 },
                 b"charset" => {
-                    font.charset =
-                        self.checked(parse_value::<i8>(decoded, "font character set"))?;
+                    font.charset = self.checked(bounded_integer(
+                        decoded,
+                        "font character set",
+                        i8::MIN,
+                        i8::MAX,
+                    ))?;
                 },
                 _ => {},
             }
@@ -1661,11 +1669,9 @@ fn token<T: FromStr>(value: &str, description: &str) -> Result<T> {
 /// `min..=max`.
 fn bounded_integer<T>(value: &str, description: &str, min: T, max: T) -> Result<T>
 where
-    T: FromStr + PartialOrd + Copy,
+    T: TryFrom<i128> + PartialOrd + Copy,
 {
-    value
-        .trim_matches(|character| matches!(character, ' ' | '\t' | '\n' | '\r'))
-        .parse::<T>()
+    crate::lexical::integer::<T>(value)
         .ok()
         .filter(|parsed| *parsed >= min && *parsed <= max)
         .ok_or_else(|| invalid(format!("invalid DrawingML {description}")))

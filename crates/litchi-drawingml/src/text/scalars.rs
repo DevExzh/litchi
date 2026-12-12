@@ -183,9 +183,7 @@ impl FromStr for Columns {
     type Err = ParseError;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
-        let parsed = value
-            .trim_matches(super::codec::xsd_whitespace)
-            .parse::<u32>()
+        let parsed = crate::lexical::integer::<u32>(value)
             .map_err(|_error| ParseError::InvalidNumber("DrawingML text column count"))?;
         Self::try_from(parsed)
     }
@@ -250,9 +248,7 @@ impl FromStr for TextSize {
     type Err = ParseError;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
-        let parsed = value
-            .trim_matches(super::codec::xsd_whitespace)
-            .parse::<u32>()
+        let parsed = crate::lexical::integer::<u32>(value)
             .map_err(|_error| ParseError::InvalidNumber("DrawingML text size"))?;
         Self::new(parsed)
     }
@@ -315,9 +311,7 @@ impl FromStr for TextPoint {
     type Err = ParseError;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
-        let parsed = value
-            .trim_matches(super::codec::xsd_whitespace)
-            .parse::<i32>()
+        let parsed = crate::lexical::integer::<i32>(value)
             .map_err(|_error| ParseError::InvalidNumber("DrawingML text point"))?;
         Self::new(parsed)
     }

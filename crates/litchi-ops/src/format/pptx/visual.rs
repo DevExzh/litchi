@@ -137,7 +137,7 @@ pub(super) fn cell_merge(xml: &[u8]) -> Result<[Option<i64>; 4]> {
     };
     let span = |key| -> Result<Option<i64>> {
         Ok(attr(&tag, key)?
-            .and_then(|v| v.trim().parse::<u32>().ok())
+            .and_then(|v| litchi_drawingml::lexical::integer::<u32>(&v).ok())
             .filter(|v| *v > 1)
             .map(i64::from))
     };
