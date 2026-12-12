@@ -475,3 +475,46 @@ fn facing_pages_is_independent_of_available_header_slots() {
         }
     }
 }
+
+#[test]
+fn embedded_equations_audit_each_mathml_occurrence() {
+    use litchi_odf_common::core::writer::PackageWriter;
+    for (attrs, expr, lost) in [
+        ("", "<mi>x</mi>", false),
+        (r#" alttext="Yield per hectare""#, "<mi>x</mi>", true),
+        ("", r#"<mi mathcolor="blue">x</mi>"#, true),
+        (
+            "",
+            r#"<semantics><mi>x</mi><annotation encoding="application/x-tex">x</annotation><annotation encoding="private">y</annotation></semantics>"#,
+            true,
+        ),
+    ] {
+        let mut pkg = PackageWriter::new(Default::default());
+        pkg.set_mimetype("application/vnd.oasis.opendocument.text")
+            .unwrap();
+        let input = odt(
+            "",
+            r#"<t:p><d:frame t:anchor-type="as-char"><d:object xmlns:x="http://www.w3.org/1999/xlink" x:href="./Formula"/></d:frame></t:p>"#,
+        );
+        let content = String::from_utf8(input)
+            .unwrap()
+            .replace("o:document", "o:document-content")
+            .replace(
+                r#" o:mimetype="application/vnd.oasis.opendocument.text""#,
+                "",
+            );
+        pkg.add_file("content.xml", content.as_bytes()).unwrap();
+        pkg.add_file(
+            "Formula/content.xml",
+            format!(r#"<math xmlns="http://www.w3.org/1998/Math/MathML"{attrs}>{expr}</math>"#)
+                .as_bytes(),
+        )
+        .unwrap();
+        let input = pkg.finish_to_bytes().unwrap();
+        if lost {
+            loss(&input, F::Docx, Category::Equations);
+        } else {
+            convert(&input, F::Docx, &Options::new().on_loss(OnLoss::Fail)).unwrap();
+        }
+    }
+}

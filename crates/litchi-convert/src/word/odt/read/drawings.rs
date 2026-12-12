@@ -74,9 +74,12 @@ impl<'a> Reader<'a, '_, '_> {
                 && let Ok(xml) = std::str::from_utf8(&bytes)
             {
                 let dom = parse(xml)?;
+                self.budget.charge(dom.bytes())?;
                 if let Some(math) = dom.descendants().find(|v| v.has_tag_name((MATHNS, "math"))) {
-                    return equation_frame(self, math, line);
+                    equation_frame(self, math, line)?;
+                    return dom.finish(self.rec);
                 }
+                dom.finish(self.rec)?;
             }
             self.loss(Category::EmbeddedObjects)?;
         }
@@ -209,13 +212,34 @@ impl<'a> Reader<'a, '_, '_> {
         line: &mut Line,
     ) -> Result<()> {
         n.consume();
+        // Equation conversion consumes presentation tokens, not arbitrary
+        // metadata, annotations or presentation attributes. Keep those
+        // occurrences visible to the same audit for inline and linked math.
+        for node in n.descendants().filter(Element::is_element) {
+            match tag(node) {
+                (MATHNS, "mi" | "mn" | "mo" | "mtext") => {
+                    node.consume().text();
+                },
+                (
+                    MATHNS,
+                    "semantics" | "mrow" | "mfrac" | "msqrt" | "mroot" | "msup" | "msub"
+                    | "msubsup" | "mover" | "munder" | "munderover" | "mtable" | "mtr" | "mtd",
+                ) => {
+                    node.consume();
+                },
+                _ => {},
+            }
+        }
         let latex = n
             .descendants()
             .find(|v| {
                 v.has_tag_name((MATHNS, "annotation"))
-                    && v.attribute("encoding") == Some("application/x-tex")
+                    && v.raw.attribute("encoding") == Some("application/x-tex")
             })
-            .and_then(|n| n.text())
+            .and_then(|n| {
+                n.attribute("encoding");
+                n.text()
+            })
             .map(str::to_owned)
             .or_else(|| {
                 let xml = n.document().input_text().get(n.range())?;

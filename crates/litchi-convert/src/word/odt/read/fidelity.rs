@@ -221,6 +221,7 @@ pub(super) fn unmapped(
         TEXTNS if matches!(local, "p" | "h" | "section") => Category::ParagraphFormatting,
         TEXTNS if local == "span" => Category::CharacterFormatting,
         TEXTNS => Category::Fields,
+        MATHNS => Category::Equations,
         TABLENS => Category::Tables,
         DRAWNS | SVGNS => Category::Shapes,
         CONFIGNS => Category::Settings,
