@@ -1294,15 +1294,26 @@ impl Grid<'_, '_, '_> {
             fallback
         };
         if matches!(self.target, FileFormat::Xls | FileFormat::Xlsb)
-            && matches!(value, Value::Bool(_))
-            && formula.is_some()
+            && formula.as_ref().is_some_and(|expr| {
+                matches!(value, Value::Bool(_))
+                    || matches!(expr,
+                    Expr::Call(litchi_sheet::formula::Function::Named(name),args)
+                        if name=="IF" && args.len()<3)
+            })
         {
             // The binary importers can display a recalculated logical result
             // as zero or one rather than its localized boolean label.
             self.rec
                 .degraded(Category::NumberFormats, loc, Reason::Approximated)?;
         }
-        let fallback = self.formats.clock_format(&mut self.book.styles, fallback);
+        let fallback = if fallback == 14 && n.attribute((OFFICENS, "date-value")).is_none() {
+            styles::format_id(&mut self.book.styles, "mm/dd/yy")
+        } else {
+            self.formats.clock_format(&mut self.book.styles, fallback)
+        };
+        // Some Calc engines include midnight for a date-only value,
+        // and display only minutes even when the source stores seconds.
+        let mut implicit_date = fallback == 14 && n.attribute((OFFICENS, "date-value")).is_some();
         let mut extra_precision = fallback >= 164
             && n.attribute((OFFICENS, "date-value"))
                 .and_then(|s| s.split_once('T'))
@@ -1445,7 +1456,10 @@ impl Grid<'_, '_, '_> {
             } else {
                 xf
             };
-            if extra_precision && self.book.styles.cell_xfs[xf as usize].number_format == fallback {
+            if (extra_precision || implicit_date)
+                && self.book.styles.cell_xfs[xf as usize].number_format == fallback
+            {
+                implicit_date = false;
                 self.rec
                     .degraded(Category::NumberFormats, loc, Reason::Approximated)?;
                 extra_precision = false;
@@ -1528,8 +1542,8 @@ fn temporal_format(expr: &Expr) -> Option<u16> {
         return None;
     };
     match name.as_str() {
-        "DATE" | "DATEVALUE" | "TODAY" | "EDATE" | "EOMONTH" | "WORKDAY" => Some(14),
-        "TIME" | "TIMEVALUE" => Some(19),
+        "DATE" | "TODAY" => Some(14),
+        "TIME" => Some(19),
         "NOW" => Some(22),
         _ => None,
     }

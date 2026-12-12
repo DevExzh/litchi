@@ -1474,7 +1474,12 @@ fn date_functions_and_clock_arithmetic_do_not_silently_display_serials() {
         if formula.contains('+') {
             assert!(report.findings_in(Category::NumberFormats).next().is_some());
         } else {
-            assert_eq!(book.styles.cell_xfs[cell.xf as usize].number_format, 14);
+            assert_eq!(
+                book.styles
+                    .number_format_code(book.styles.cell_xfs[cell.xf as usize].number_format)
+                    .as_deref(),
+                Some("mm/dd/yy")
+            );
         }
     }
 }
@@ -1752,6 +1757,29 @@ fn a_full_height_column_default_requires_every_row_to_reach_the_band() {
                 .next()
                 .is_some(),
             width == 1
+        );
+    }
+}
+
+#[test]
+fn numeric_datevalue_and_omitted_if_branches_keep_their_result_kind() {
+    let body = r#"<table:table table:name="S"><table:table-row><table:table-cell table:formula="of:=DATEVALUE(&quot;01/01/00&quot;)" office:value-type="float" office:value="36526"/><table:table-cell table:formula="of:=IF(0;1)" office:value-type="float" office:value="0"/></table:table-row></table:table>"#;
+    let (book, _) = workbook(body);
+    assert_eq!(
+        book.styles.cell_xfs[book.sheets[0].cells[0].xf as usize].number_format,
+        0
+    );
+    for target in [FileFormat::Xls, FileFormat::Xlsb] {
+        let report = convert(&ods(body), target, &Options::new()).unwrap().report;
+        assert!(
+            report
+                .findings_in(Category::NumberFormats)
+                .any(|f| f.location
+                    == Location::Cell {
+                        sheet: 0,
+                        row: 0,
+                        column: 1
+                    })
         );
     }
 }
