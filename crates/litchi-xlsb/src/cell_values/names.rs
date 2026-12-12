@@ -364,12 +364,16 @@ pub(crate) fn rewrite(
         }
         table.push_binding(binding);
     }
-    let identity = NameBinding::new(
-        0,
-        NameScope::from_sheet(scope),
-        builtin.then_some(BuiltinName::PrintArea),
-        name.to_owned(),
-    );
+    // Textual callers select a built-in explicitly with the SpreadsheetML
+    // prefix. A settings edit already supplies the Print_Area identity.
+    let scope = NameScope::from_sheet(scope);
+    let identity = if builtin {
+        NameBinding::new(0, scope, Some(BuiltinName::PrintArea), name.to_owned())
+    } else {
+        NameBinding::from_xml(0, scope, name)
+    };
+    let name = identity.spelling.as_str();
+    let builtin = identity.builtin.is_some();
     let existing = table.declaration(&identity);
     if existing.is_some_and(|entry| entry.kind.is_procedure())
         || (existing.is_none()
