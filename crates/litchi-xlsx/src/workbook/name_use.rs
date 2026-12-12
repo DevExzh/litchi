@@ -1,84 +1,268 @@
-//! Dependency checks for changes to a defined name's identity.
+//! Compare the bindings of unchanged formula text across a proposed catalog edit.
 
-use super::{Workbook, WorksheetKind, cell_search, worksheet};
+use super::{Workbook, cell_search};
 use crate::conditional_formatting::{Payload, Rule, ValueKind};
 use crate::data_validation::ListSource;
-use crate::error::{Result, invalid};
+use crate::error::{Result, invalid, malformed};
+use crate::raw::{self, DefinedName};
+use crate::source_payload::SourcePayload;
+use litchi_opc::{
+    OpcPackage, PackURI, Relationships, SourceBackedPackage,
+    constants::{content_type as ct, relationship_type as rt},
+};
 use litchi_sheet::formula::text::parse;
 use litchi_sheet::names::{NameScope, NameTable};
 
+pub(crate) fn table(names: &[DefinedName]) -> NameTable {
+    let mut table = NameTable::default();
+    for (i, name) in names.iter().enumerate() {
+        table.push_binding(name.binding(i));
+    }
+    table
+}
+
 impl Workbook {
-    /// Find the first cell, conditional rule, validation or defined name whose
-    /// formula uses this declaration. An unfamiliar formula containing the
-    /// spelling is treated conservatively.
+    /// Find the first worksheet, rule, chart or alias whose binding would
+    /// change if this declaration were removed.
     pub fn defined_name_dependency(&self, index: usize) -> Result<Option<String>> {
-        let names = self.defined_names();
-        let target = names
-            .get(index)
-            .ok_or_else(|| invalid("defined-name index outside the workbook"))?;
-        let mut bindings = NameTable::default();
-        for (i, name) in names.iter().enumerate() {
-            bindings.push_binding(name.binding(i));
+        let before = self.defined_names();
+        if index >= before.len() {
+            return Err(invalid("defined-name index outside the workbook"));
         }
-        let uses = |sheet: usize, formula: &str| {
-            if !mentions(formula, &target.name) {
-                return false;
+        let mut after = before.to_vec();
+        after.remove(index);
+        CatalogChange::new(before, &after).in_package(self.opc_package())
+    }
+}
+
+pub(crate) struct CatalogChange<'a> {
+    before: NameTable,
+    after: NameTable,
+    old: &'a [DefinedName],
+    new: &'a [DefinedName],
+}
+impl<'a> CatalogChange<'a> {
+    pub(crate) fn new(old: &'a [DefinedName], new: &'a [DefinedName]) -> Self {
+        Self {
+            before: table(old),
+            after: table(new),
+            old,
+            new,
+        }
+    }
+
+    fn needs_scan(&self) -> Result<bool> {
+        // Body edits and metadata changes do not alter the directory.
+        let mut changed = self.old.len() != self.new.len();
+        for entry in self.after.entries() {
+            let original = self.before.equivalent(entry, entry.scope);
+            if original.is_none()
+                && (entry.kind.is_procedure()
+                    || self
+                        .before
+                        .lookup(&entry.formula_spelling(), entry.scope, false)
+                        .is_some_and(|b| b.kind != entry.kind))
+            {
+                return Err(refused(
+                    "changing a defined name's procedure kind is unsupported",
+                ));
             }
-            let Ok(expr) = parse(formula) else {
-                return true;
-            };
-            let mut found = false;
-            expr.walk(&mut |node| {
-                let binding = bindings.node_binding(node, NameScope::Sheet(sheet), |s| {
-                    self.sheets()
-                        .position(|tab| tab.name().to_lowercase() == s.to_lowercase())
-                });
-                found |= binding.is_some_and(|binding| binding.ordinal == index);
-            });
-            found
+            changed |= original.is_none();
+        }
+        Ok(changed)
+    }
+
+    pub(crate) fn guard(&self, package: &OpcPackage) -> Result<()> {
+        if self.needs_scan()? {
+            check(self.in_package(package)?)?;
+        }
+        Ok(())
+    }
+
+    fn in_package(&self, package: &OpcPackage) -> Result<Option<String>> {
+        let book = package.main_document_part()?;
+        let catalog = raw::parse_catalog(book.blob(), &package.read_limits())?;
+        self.first_change(
+            &catalog.sheets,
+            book.rels(),
+            |uri| Ok(SourcePayload::Owned(package.get_part(uri)?.blob_arc())),
+            package
+                .iter_parts()
+                .filter(|p| is_chart(p.content_type()))
+                .map(|p| p.partname().clone()),
+        )
+    }
+
+    pub(crate) fn guard_source(&self, package: &SourceBackedPackage) -> Result<()> {
+        if !self.needs_scan()? {
+            return Ok(());
+        }
+        let book = package.main_document_part()?;
+        let catalog = raw::parse_catalog(book.data()?.as_bytes(), &package.read_limits())?;
+        check(
+            self.first_change(
+                &catalog.sheets,
+                book.rels(),
+                |uri| SourcePayload::from_part_data(package, package.part(uri)?.data()?),
+                package
+                    .iter_parts()
+                    .filter(|p| is_chart(p.content_type()))
+                    .map(|p| p.partname().clone()),
+            )?,
+        )
+    }
+
+    fn first_change(
+        &self,
+        tabs: &[raw::Sheet],
+        rels: &Relationships,
+        read: impl Fn(&PackURI) -> Result<SourcePayload>,
+        charts: impl Iterator<Item = PackURI>,
+    ) -> Result<Option<String>> {
+        let index = |name: &str| {
+            tabs.iter()
+                .position(|s| s.name.to_lowercase() == name.to_lowercase())
         };
-        for (i, sheet) in self.sheets().enumerate() {
-            if sheet.kind() != WorksheetKind::Worksheet {
+        let changed = |from: NameScope, to: NameScope, formula: &str| {
+            let Ok(expr) = parse(formula) else {
+                // An opaque formula may still contain an operand whose
+                // identity is being changed.
+                return self
+                    .old
+                    .iter()
+                    .chain(self.new)
+                    .any(|name| mentions(formula, &name.name));
+            };
+            let mut differs = false;
+            expr.walk(&mut |node| {
+                let a = self.before.node_binding(node, from, index);
+                let b = self.after.node_binding(node, to, index);
+                differs |= match (a, b) {
+                    (Some(a), Some(b)) => !a.same_identity(b) || a.kind != b.kind,
+                    (None, None) => false,
+                    _ => true,
+                };
+            });
+            differs
+        };
+        for (i, tab) in tabs.iter().enumerate() {
+            let rel = rels
+                .get(&tab.relationship_id)
+                .ok_or_else(|| invalid("missing worksheet relationship"))?;
+            if !matches!(rel.reltype(), rt::WORKSHEET | rt::STRICT_WORKSHEET) {
                 continue;
             }
-            let used = |f: &str| uses(i, f);
-            if let Some(address) = cell_search::first_formula(worksheet::xml(&sheet)?, used)? {
+            let payload = read(&rel.target_partname()?)?;
+            let xml = payload.as_bytes();
+            let scope = NameScope::Sheet(i);
+            let used = |f: &str| changed(scope, scope, f);
+            if let Some(address) = cell_search::first_formula(xml, used)? {
                 return Ok(Some(format!("/sheet[{}]/{address}", i + 1)));
             }
-            for (n, rule) in sheet
-                .conditional_formattings()?
-                .iter()
-                .flat_map(|group| &group.rules)
-                .enumerate()
+            for (n, rule) in
+                crate::conditional_formatting::parse_conditional_formattings(xml, usize::MAX)?
+                    .iter()
+                    .flat_map(|g| &g.rules)
+                    .enumerate()
             {
                 if rule_formulas(rule).any(used) {
                     return Ok(Some(format!("/sheet[{}]/cf[{}]", i + 1, n + 1)));
                 }
             }
-            for (n, validation) in sheet
-                .data_validations()?
+            for (n, v) in crate::data_validation::parse_data_validation_collections(xml)?
                 .iter()
-                .flat_map(|group| group.validations())
+                .flat_map(|g| g.validations())
                 .enumerate()
             {
-                if matches!(validation.formula1(),Some(ListSource::Formula(f)) if used(f.as_str()))
-                    || validation.formula2().is_some_and(|f| used(f.as_str()))
+                if matches!(v.formula1(),Some(ListSource::Formula(f)) if used(f.as_str()))
+                    || v.formula2().is_some_and(|f| used(f.as_str()))
                 {
                     return Ok(Some(format!("/sheet[{}]/validation[{}]", i + 1, n + 1)));
                 }
             }
         }
-        Ok(names
-            .iter()
-            .enumerate()
-            .find(|(i, name)| {
-                *i != index
-                    && uses(
-                        bindings.entries()[*i].scope.formula_sheet(),
-                        &name.reference,
-                    )
-            })
-            .map(|(i, _)| format!("/namedrange[{}]", i + 1)))
+        for uri in charts {
+            // Unqualified chart formulas use the workbook directory,
+            // independently of the sheet that owns the drawing.
+            if chart_changed(read(&uri)?.as_bytes(), |f| {
+                changed(NameScope::Workbook, NameScope::Workbook, f)
+            })? {
+                return Ok(Some(uri.to_string()));
+            }
+        }
+        for (i, name) in self.old.iter().enumerate() {
+            let entry = &self.before.entries()[i];
+            // Follow retained aliases across insertion, removal or reordering.
+            // A moved declaration also gets a new lexical formula sheet.
+            let dest = self.after.equivalent(entry, entry.scope).or_else(|| {
+                (self.old.len() == self.new.len())
+                    .then(|| self.after.indexed(i))
+                    .flatten()
+            });
+            let Some(dest) = dest else { continue };
+            if name.reference == self.new[dest.ordinal].reference
+                && changed(
+                    NameScope::Sheet(entry.scope.formula_sheet()),
+                    NameScope::Sheet(dest.scope.formula_sheet()),
+                    &name.reference,
+                )
+            {
+                return Ok(Some(format!("/namedrange[{}]", i + 1)));
+            }
+        }
+        Ok(None)
+    }
+}
+
+fn refused(reason: &'static str) -> crate::Error {
+    crate::Error::refused(
+        litchi_core::edit::RefusalKind::UnsupportedContent,
+        "replace_defined_names",
+        reason,
+    )
+}
+
+fn check(path: Option<String>) -> Result<()> {
+    if path.is_some() {
+        return Err(refused(
+            "the proposed name catalog changes an existing formula binding",
+        ));
+    }
+    Ok(())
+}
+
+fn is_chart(content_type: &str) -> bool {
+    matches!(
+        content_type,
+        ct::DML_CHART | "application/vnd.ms-office.chartex+xml"
+    )
+}
+
+fn chart_changed(xml: &[u8], used: impl Fn(&str) -> bool) -> Result<bool> {
+    use quick_xml::events::Event;
+    let mut reader = quick_xml::Reader::from_reader(xml);
+    let mut text = String::new();
+    let mut inside = false;
+    loop {
+        match reader.read_event().map_err(malformed)? {
+            Event::Start(e) if e.local_name().as_ref() == b"f" => {
+                inside = true;
+                text.clear();
+            },
+            Event::Text(e) if inside => text.push_str(&e.decode().map_err(malformed)?),
+            Event::CData(e) if inside => text.push_str(&e.decode().map_err(malformed)?),
+            Event::GeneralRef(e) if inside => {
+                text.push_str(&litchi_ooxml_common::xml::decode_xml_reference(&e)?)
+            },
+            Event::End(e) if inside && e.local_name().as_ref() == b"f" => {
+                if used(&text) {
+                    return Ok(true);
+                }
+                inside = false;
+            },
+            Event::Eof => return Ok(false),
+            _ => {},
+        }
     }
 }
 

@@ -1421,3 +1421,126 @@ fn cached_value_findings_require_a_real_result() {
         assert_eq!(cell(1).reason, Reason::CachedValueOnly);
     }
 }
+
+#[test]
+fn catalog_edits_cannot_capture_an_operand_by_add_rename_or_rescope() {
+    let mut book = alias_book("37");
+    book.sheets.push(xml::Sheet::new("West"));
+    for mutation in ["add", "rename", "scope", "kind"] {
+        let mut source = book.clone();
+        let other = if mutation == "scope" {
+            "Price"
+        } else {
+            "OtherPrice"
+        };
+        source
+            .names
+            .push(declaration(other, xml::NameScope::Sheet(1), "55"));
+        let pkg = litchi_xlsx::Package::from_bytes(&xlsx_bytes(&source)).unwrap();
+        let mut proposed = pkg.workbook_ref().defined_names().to_vec();
+        match mutation {
+            "add" => {
+                let mut local = proposed[0].clone();
+                local.local_sheet_id = Some(0);
+                proposed.push(local);
+            },
+            "rename" => {
+                proposed[2].name = "Price".into();
+                proposed[2].local_sheet_id = Some(0);
+            },
+            "scope" => proposed[2].local_sheet_id = Some(0),
+            _ => proposed[0].function = true,
+        }
+        let mut edit = pkg.edit_worksheet_settings(Default::default()).unwrap();
+        assert!(edit.replace_defined_names(&proposed).is_err(), "{mutation}");
+        let unchanged = edit.commit().unwrap().into_package();
+        assert_eq!(
+            unchanged.workbook_ref().defined_names(),
+            pkg.workbook_ref().defined_names()
+        );
+    }
+}
+
+#[test]
+fn self_book_qualifiers_retain_workbook_and_sheet_dependencies() {
+    for scope in [xml::NameScope::Workbook, xml::NameScope::Sheet(0)] {
+        for surface in ["cell", "alias", "rule"] {
+            let mut book = xml::Workbook::default();
+            book.names.push(declaration("TaxValue", scope, "22"));
+            let mut sheet = xml::Sheet::new("East");
+            let operand = "[0]!TaxValue";
+            match surface {
+                "alias" => book.names.push(declaration(
+                    "OtherValue",
+                    xml::NameScope::Workbook,
+                    "[0]!TaxValue+1",
+                )),
+                "cell" => sheet.cells.push(operand_cell(0, operand, 22.)),
+                _ => add_rules(&mut sheet, operand),
+            }
+            book.sheets.push(sheet);
+            let pkg = litchi_xlsx::Package::from_bytes(&xlsx_bytes(&book)).unwrap();
+            assert!(
+                pkg.workbook_ref()
+                    .defined_name_dependency(0)
+                    .unwrap()
+                    .is_some(),
+                "{scope:?} {surface}"
+            );
+        }
+    }
+}
+
+#[test]
+fn print_name_clears_and_catalog_replacements_are_atomic() {
+    for built in [xml::BuiltinName::PrintArea, xml::BuiltinName::PrintTitles] {
+        let mut book = xml::Workbook::default();
+        let mut name = declaration(built.name(), xml::NameScope::Sheet(0), "East!$A$1:$B$12");
+        name.builtin = Some(built);
+        book.names.push(name);
+        let mut sheet = xml::Sheet::new("East");
+        add_rules(&mut sheet, &format!("ROWS(_xlnm.{})", built.name()));
+        book.sheets.push(sheet);
+        let pkg = litchi_xlsx::Package::from_bytes(&xlsx_bytes(&book)).unwrap();
+        let mut edit = pkg.edit_worksheet_settings(Default::default()).unwrap();
+        if built == xml::BuiltinName::PrintArea {
+            assert!(edit.set_print_areas(0, &[]).is_err());
+        }
+        assert!(edit.replace_defined_names(&[]).is_err());
+        assert_eq!(
+            edit.commit()
+                .unwrap()
+                .into_package()
+                .workbook_ref()
+                .defined_names()
+                .len(),
+            1
+        );
+        let mut semantic = pkg.edit().unwrap();
+        assert!(semantic.clear_defined_names().is_err());
+    }
+}
+
+#[test]
+fn chart_values_and_categories_bind_workbook_names_even_when_hidden() {
+    let template = include_bytes!("../../../test-data/ooxml/xlsx/SimpleScatterChart.xlsx");
+    for (series, hidden) in [("Sheet1!$B$2:$B$3", 0), ("Sheet1!$A$2:$A$3", 1)] {
+        let bytes = edit_part(template, "/xl/workbook.xml", |data| {
+            let raw = String::from_utf8(std::mem::take(data)).unwrap();
+            *data=raw.replace("</sheets>",&format!(r#"</sheets><definedNames><definedName name="ChartData" hidden="{hidden}">{series}</definedName><definedName name="ChartData" localSheetId="0">13</definedName></definedNames>"#)).into_bytes();
+        });
+        let input = edit_part(&bytes, "/xl/charts/chart1.xml", |data| {
+            let raw = String::from_utf8(std::mem::take(data)).unwrap();
+            *data = raw.replace(series, "ChartData").into_bytes();
+        });
+        let pkg = litchi_xlsx::Package::from_bytes(&input).unwrap();
+        let wb = pkg.workbook_ref();
+        assert!(wb.defined_name_dependency(0).unwrap().is_some());
+        assert!(wb.defined_name_dependency(1).unwrap().is_none());
+        let mut edit = pkg.edit_worksheet_settings(Default::default()).unwrap();
+        assert!(
+            edit.replace_defined_names(&wb.defined_names()[1..])
+                .is_err()
+        );
+    }
+}

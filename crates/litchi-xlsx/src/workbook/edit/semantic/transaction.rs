@@ -2042,6 +2042,12 @@ impl Edit {
         if parsed.defined_names != names {
             return Err(invalid("defined-name authoring verification failed"));
         }
+        let before = self
+            .defined_names
+            .as_deref()
+            .unwrap_or_else(|| self.base.defined_names());
+        crate::workbook::name_use::CatalogChange::new(before, &names)
+            .guard(self.base.opc_package())?;
         self.defined_names = (names.as_slice() != self.base.inner.defined_names.as_ref())
             .then(|| names.into_boxed_slice());
         Ok(self)

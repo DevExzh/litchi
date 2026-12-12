@@ -1,7 +1,7 @@
 //! Guarded defined-name publication over an immutable positional source.
 //!
 //! [`SourceBackedWorkbook::edit_defined_names`] stages the workbook part without
-//! materializing any other part body; [`Edit::commit`] validates the
+//! materializing unrelated parts. Identity changes check worksheet and chart formulas. [`Edit::commit`] validates the
 //! edit and returns a [`Commit`] holding the new workbook, whose output is the
 //! byte-preserving splice the former stream publisher wrote (the workbook XML
 //! is the only replaced member; every other ZIP member is
@@ -52,7 +52,11 @@ impl crate::workbook::source::deferred::Change for super::Patch {
                 part: current.workbook_part_name().to_string(),
             });
         }
-        Ok(())
+        crate::workbook::name_use::CatalogChange::new(
+            current.defined_names(),
+            self.after().defined_names(),
+        )
+        .guard_source(package)
     }
 
     fn write(&self, package: &SourceBackedPackage, writer: &mut dyn Write) -> Result<()> {
@@ -94,7 +98,7 @@ impl crate::workbook::source::deferred::Change for super::Patch {
 
 impl SourceBackedWorkbook {
     /// Begin an isolated defined-name edit of the workbook part without
-    /// materializing any other part body.
+    /// materializing unrelated parts.
     ///
     /// # Errors
     ///
@@ -175,6 +179,8 @@ impl Edit {
         if raw::parse_catalog(&candidate, &before.limits)?.defined_names != names {
             return Err(invalid("defined-name authoring verification failed"));
         }
+        crate::workbook::name_use::CatalogChange::new(self.effective_names()?, &names)
+            .guard_source(self.source.workbook().edit_package()?)?;
         self.names = Some(names);
         Ok(true)
     }

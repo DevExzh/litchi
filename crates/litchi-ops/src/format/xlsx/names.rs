@@ -148,38 +148,31 @@ impl Xlsx {
             )
             .with_format(FileFormat::Xlsx));
         }
-        let changing_identity = names
-            .get(index)
-            .is_some_and(|old| !old.binding(index).same_identity(&identity));
         if let Some(old) = names.get_mut(index) {
             *old = name;
         } else {
             names.push(name);
         }
-        self.publish_names(&names, changing_identity.then_some(index), limits)
+        self.publish_names(&names, limits)
     }
 
-    fn publish_names(
-        &self,
-        names: &[DefinedName],
-        check_dependency: Option<usize>,
-        limits: &SemanticLimits,
-    ) -> Result<Commit> {
+    fn publish_names(&self, names: &[DefinedName], limits: &SemanticLimits) -> Result<Commit> {
         let base = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
-        if let Some(index) = check_dependency
-            && let Some(path) = base.workbook_ref().defined_name_dependency(index)?
-        {
-            return Err(Error::new(
-                Code::InvalidArgument,
-                format!("the defined name is used by the formula at {path}"),
-            )
-            .with_format(FileFormat::Xlsx));
-        }
         let mut edit = base.edit_worksheet_settings(super::feature_write::part_edit_options(
             &base,
             limits.max_snapshot_bytes(),
         ))?;
-        edit.replace_defined_names(names)?;
+        edit.replace_defined_names(names)
+            .map_err(|error| match error {
+                litchi_xlsx::Error::Refused(ref refusal)
+                    if refusal.operation() == "replace_defined_names" =>
+                {
+                    Error::from(error)
+                        .with_format(FileFormat::Xlsx)
+                        .caused_by_argument(Code::InvalidArgument)
+                },
+                other => Error::from(other),
+            })?;
         let commit = edit.commit()?;
         let size = commit.patch().retained_bytes();
         let changed = commit.diagnostics().changed();
@@ -253,6 +246,6 @@ impl Xlsx {
         }
         let mut names = super::node::defined_names(self).to_vec();
         names.remove(*index);
-        self.publish_names(&names, Some(*index), limits).map(Some)
+        self.publish_names(&names, limits).map(Some)
     }
 }
