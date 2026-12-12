@@ -14,7 +14,7 @@
 //! properties of the following part.
 
 use super::super::package::Result;
-use super::chp::{CharacterProperties, CharacterSource};
+use super::chp::{CharacterLayer, CharacterProperties, CharacterSource, FormatChecks};
 use super::chp_bin_table::{CharacterFormat, ChpBinTable, ResolvedCharacterFormat};
 use super::pap::ParagraphProperties;
 #[cfg(test)]
@@ -1036,14 +1036,23 @@ pub(crate) fn cascade_character_properties_with_table(
     let mut repairs = crate::leniency::ToleranceReport::default();
     let (mut paragraph_baseline, mut baseline_source, _) =
         CharacterProperties::decode_chpx(table_style_chpx, &mut repairs)?;
+    let mut inherited = CharacterLayer::default();
+    inherited.select_style(&paragraph_baseline);
     for sprm in Grpprl::parse(paragraph_style_chpx)?.iter() {
         CharacterProperties::apply_sprm(
             &mut paragraph_baseline,
             &mut baseline_source,
+            &mut inherited,
             &sprm,
             &mut repairs,
         )?;
     }
+    baseline_source.relative = FormatChecks::empty();
+    let mut layer = CharacterLayer {
+        paragraph: Some((&paragraph_baseline, baseline_source)),
+        ..Default::default()
+    };
+    layer.select_style(&paragraph_baseline);
     let mut current = paragraph_baseline.clone();
     *source = baseline_source;
     let sprms = Grpprl::parse(direct_grpprl)?;
@@ -1064,48 +1073,28 @@ pub(crate) fn cascade_character_properties_with_table(
                 .unwrap_or_default();
             let mut styled = paragraph_baseline.clone();
             *source = baseline_source;
+            let mut character_style = CharacterLayer::default();
+            character_style.select_style(&paragraph_baseline);
             for style_sprm in Grpprl::parse(&style_chpx)?.iter() {
-                CharacterProperties::apply_sprm(&mut styled, source, &style_sprm, &mut repairs)?;
+                CharacterProperties::apply_sprm(
+                    &mut styled,
+                    source,
+                    &mut character_style,
+                    &style_sprm,
+                    &mut repairs,
+                )?;
             }
             styled.style_index = Some(requested);
-            preserve_character_style_state(&current, &mut styled);
+            styled.preserve_style_state(&current);
+            layer.select_style(&styled);
+            source.relative = FormatChecks::empty();
+            layer.direct.insert(FormatChecks::STYLE);
             current = styled;
         } else {
-            CharacterProperties::apply_sprm(&mut current, source, &sprm, &mut repairs)?;
+            CharacterProperties::apply_sprm(&mut current, source, &mut layer, &sprm, &mut repairs)?;
         }
     }
     Ok(current)
-}
-
-fn preserve_character_style_state(
-    previous: &CharacterProperties,
-    styled: &mut CharacterProperties,
-) {
-    styled.is_revision_deleted = previous.is_revision_deleted;
-    styled.deletion_author_index = previous.deletion_author_index;
-    styled.deletion_timestamp = previous.deletion_timestamp;
-    styled.deletion_revision_id = previous.deletion_revision_id;
-    styled.deletion_revision_save_id = previous.deletion_revision_save_id;
-    styled.is_bidi = previous.is_bidi;
-    styled.is_complex_scripts = previous.is_complex_scripts;
-    styled.is_revision_inserted = previous.is_revision_inserted;
-    styled.revision_author_index = previous.revision_author_index;
-    styled.revision_timestamp = previous.revision_timestamp;
-    styled.revision_id = previous.revision_id;
-    styled.is_spec = previous.is_spec;
-    styled.is_data = previous.is_data;
-    styled.is_ole2 = previous.is_ole2;
-    styled.is_obj = previous.is_obj;
-    styled.pic_offset = previous.pic_offset;
-    styled.obj_offset = previous.obj_offset;
-    styled.has_formatting_revision = previous.has_formatting_revision;
-    styled.formatting_revision_author_index = previous.formatting_revision_author_index;
-    styled.formatting_revision_timestamp = previous.formatting_revision_timestamp;
-    styled.script_hint = previous.script_hint;
-    styled.highlight = previous.highlight;
-    styled.insertion_revision_save_id = previous.insertion_revision_save_id;
-    styled.formatting_revision_save_id = previous.formatting_revision_save_id;
-    styled.display_field_revision = previous.display_field_revision.clone();
 }
 
 #[cfg(test)]

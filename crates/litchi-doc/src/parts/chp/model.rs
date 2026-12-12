@@ -47,8 +47,20 @@ bitflags::bitflags! {
 pub(crate) struct CharacterSource {
     pub(crate) legacy_complex_script_language: bool,
     pub(crate) ordered: FormatChecks,
+    /// Nonliteral direct toggles require exact byte-patch undo.
+    pub(crate) relative: FormatChecks,
     /// Native KUL when the resolved style is only a visual approximation.
     pub(crate) unmodeled_underline: Option<u8>,
+}
+
+/// State for one sequence of character modifiers. The paragraph baseline
+/// survives character style selection and the direct mask starts empty at
+/// each inheritance boundary. Neither is retained on the resolved run.
+#[derive(Default)]
+pub(crate) struct CharacterLayer<'a> {
+    pub(crate) paragraph: Option<(&'a CharacterProperties, CharacterSource)>,
+    pub(crate) toggles: FormatChecks,
+    pub(crate) direct: FormatChecks,
 }
 
 /// Character Properties structure.

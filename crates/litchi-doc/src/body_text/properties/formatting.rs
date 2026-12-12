@@ -38,6 +38,16 @@ impl Edit {
             }
         }
         let changed = match assignment {
+            Assignment::Toggle(target, property, enabled) => {
+                use crate::body_text::CharacterProperty;
+                use crate::sprm_operations as op;
+                let opcode = match property {
+                    CharacterProperty::Bold => op::SPRM_C_F_BOLD,
+                    CharacterProperty::Italic => op::SPRM_C_F_ITALIC,
+                    CharacterProperty::Underline => op::SPRM_C_KUL,
+                };
+                self.set_direct_run_value(target, &[opcode], &[u8::from(enabled)])?
+            },
             Assignment::CharacterStyle(target, style) => {
                 return self.set_character_value(target, body_text::CharacterValue::Style(style));
             },
@@ -73,20 +83,6 @@ impl Edit {
         if matches!(value, RunValue::Spacing(v) if !(-31_680..=31_680).contains(&v)) {
             return Err(Error::Refused(Refusal::InvalidProperty));
         }
-        let span = body_text::resolve_character_target(&self.editor, target)?;
-        if span.start_cp == span.end_cp {
-            return Err(Error::Refused(Refusal::EmptyParagraph));
-        }
-        if let Some(dependency) = body_text::drawing_dependency(&span.text) {
-            return Err(Error::Refused(Refusal::DrawingDependency { dependency }));
-        }
-        if body_text::has_structural_content(&span.text) {
-            return Err(Error::Refused(Refusal::StructuralContent));
-        }
-        if text_revision_intersects(&self.editor, span.start_cp, span.end_cp)? {
-            return Err(Error::Refused(Refusal::TrackedText));
-        }
-
         let (opcodes, operand): (&[u16], Vec<u8>) = match value {
             RunValue::Underline(v) => (&[op::SPRM_C_KUL], vec![v.wire_code()]),
             RunValue::Highlight(v) => (&[op::SPRM_C_ICO_HIGHLIGHT], vec![v.wire_code()]),
@@ -107,23 +103,46 @@ impl Edit {
             RunValue::Hidden(v) => (&[op::SPRM_C_F_VANISH], vec![u8::from(v)]),
             RunValue::DoubleStrike(v) => (&[op::SPRM_C_F_D_STRIKE], vec![u8::from(v)]),
         };
-        // Replace historical synonyms too. The first opcode is the one
-        // emitted by the writer for a fresh Word 97 document.
-        let mut direct = opcodes[0].to_le_bytes().to_vec();
-        direct.extend_from_slice(&operand);
-        let before = self
-            .editor
-            .uniform_character_sprms(span.start_cp, span.end_cp, opcodes)
-            .map_err(Error::Invalid)?;
-        if before.as_deref() == Some(direct.as_slice()) {
-            return Ok(false);
-        }
         if let RunValue::LatinLanguage(id)
         | RunValue::EastAsianLanguage(id)
         | RunValue::ComplexScriptLanguage(id) = value
             && crate::formatting::language_tag(id).is_none()
         {
             return Err(Error::Refused(Refusal::InvalidProperty));
+        }
+        self.set_direct_run_value(target, opcodes, &operand)
+    }
+
+    fn set_direct_run_value(
+        &mut self,
+        target: TextTarget,
+        opcodes: &[u16],
+        operand: &[u8],
+    ) -> Result<bool> {
+        let span = body_text::resolve_character_target(&self.editor, target)?;
+        if span.start_cp == span.end_cp {
+            return Err(Error::Refused(Refusal::EmptyParagraph));
+        }
+        if let Some(dependency) = body_text::drawing_dependency(&span.text) {
+            return Err(Error::Refused(Refusal::DrawingDependency { dependency }));
+        }
+        if body_text::has_structural_content(&span.text) {
+            return Err(Error::Refused(Refusal::StructuralContent));
+        }
+        if text_revision_intersects(&self.editor, span.start_cp, span.end_cp)? {
+            return Err(Error::Refused(Refusal::TrackedText));
+        }
+
+        // Replace historical synonyms too. The first opcode is the one
+        // emitted by the writer for a fresh Word 97 document.
+        let mut direct = opcodes[0].to_le_bytes().to_vec();
+        direct.extend_from_slice(operand);
+        let before = self
+            .editor
+            .uniform_character_sprms(span.start_cp, span.end_cp, opcodes)
+            .map_err(Error::Invalid)?;
+        if before.as_deref() == Some(direct.as_slice()) {
+            return Ok(false);
         }
         self.ensure_operation_capacity()?;
         self.editor

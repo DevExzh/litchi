@@ -41,6 +41,9 @@ pub enum RunValue {
 pub enum Assignment {
     /// Set a source range's direct character formatting.
     Run(TextTarget, RunValue),
+    /// Replace a style-relative toggle with a literal value. An exact
+    /// byte patch retains the previous operand for undo.
+    Toggle(TextTarget, crate::body_text::CharacterProperty, bool),
     /// Select a character style before applying direct character formatting.
     CharacterStyle(TextTarget, u16),
     /// Apply a native paragraph style before other direct formatting.

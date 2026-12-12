@@ -2,7 +2,7 @@ use super::super::super::package::{Error as PackageError, Result};
 use super::super::tap::TableStyleCondition;
 use super::{
     CharacterBorder, CharacterBorderStyle, CharacterColor, CharacterConditionalFormatting,
-    CharacterPosition, CharacterProperties, CharacterScriptHint, CharacterShading,
+    CharacterLayer, CharacterPosition, CharacterProperties, CharacterScriptHint, CharacterShading,
     CharacterShadingPattern, CharacterSource, DisplayFieldRevisionProperties, FormatChecks,
     HighlightColor, HresiOperand, HyphenationMode, TextEffect, UnderlineStyle, VerticalPosition,
 };
@@ -10,32 +10,42 @@ use crate::leniency::{ChpDefect, ToleranceReport};
 use crate::sprm::{Grpprl, SprmRef};
 use crate::sprm_operations::{SPRM_C_CNF, get_sprm_operation, get_sprm_type};
 
-impl FormatChecks {
-    // A reset can hide an earlier matching override. An independent property
-    // with no such override may still use the effective-value shortcut.
-    fn overrides(chp: &CharacterProperties) -> Self {
-        let mut checks = Self::empty();
-        checks.set(Self::BOLD, chp.is_bold.is_some());
-        checks.set(Self::ITALIC, chp.is_italic.is_some());
-        checks.set(
-            Self::HIDDEN,
-            chp.is_vanish.is_some() || chp.is_hidden.is_some(),
+impl CharacterLayer<'_> {
+    pub(crate) fn select_style(&mut self, style: &CharacterProperties) {
+        self.direct = FormatChecks::empty();
+        self.toggles
+            .set(FormatChecks::BOLD, style.is_bold == Some(true));
+        self.toggles
+            .set(FormatChecks::ITALIC, style.is_italic == Some(true));
+        self.toggles.set(
+            FormatChecks::HIDDEN,
+            style.is_vanish.or(style.is_hidden) == Some(true),
         );
-        checks.set(Self::DOUBLE_STRIKE, chp.is_double_strikethrough.is_some());
-        checks.set(Self::UNDERLINE, chp.underline != UnderlineStyle::None);
-        checks.set(Self::HIGHLIGHT, chp.highlight.is_some());
-        checks.set(Self::SIZE, chp.font_size.is_some());
-        checks.set(Self::SPACING, chp.char_spacing.is_some());
-        checks.set(Self::COLOR, chp.color.is_some());
-        checks.set(Self::FONT, chp.font_index.is_some());
-        checks.set(Self::STYLE, chp.style_index.is_some());
-        checks.set(Self::LATIN_LANGUAGE, chp.language_id.is_some());
-        checks.set(Self::EAST_ASIAN_LANGUAGE, chp.language_id_fe.is_some());
-        checks.set(
-            Self::COMPLEX_SCRIPT_LANGUAGE,
-            chp.language_id_bidi.is_some(),
+        self.toggles.set(
+            FormatChecks::DOUBLE_STRIKE,
+            style.is_double_strikethrough == Some(true),
         );
-        checks
+    }
+
+    fn assign(&mut self, source: &mut CharacterSource, property: FormatChecks) {
+        self.direct.insert(property);
+        source.ordered.remove(property);
+    }
+
+    // MS-DOC ToggleOperand refers to the selected style, even when another
+    // modifier has already changed the run's visible value.
+    fn toggle(
+        &mut self,
+        source: &mut CharacterSource,
+        property: FormatChecks,
+        operand: u8,
+    ) -> bool {
+        self.assign(source, property);
+        source.relative.set(property, operand > 1);
+        if !matches!(operand, 0 | 1 | 0x80 | 0x81) {
+            source.ordered.insert(property);
+        }
+        CharacterProperties::get_toggle_value(operand, Some(self.toggles.contains(property)))
     }
 }
 
@@ -156,6 +166,7 @@ impl CharacterProperties {
         tolerance: &mut ToleranceReport,
     ) -> Result<(Self, CharacterSource, bool)> {
         let mut source = CharacterSource::default();
+        let mut layer = CharacterLayer::default();
         let mut selects_style = false;
         let mut chp = Self::default();
         let sprms = Grpprl::parse(grpprl)?;
@@ -163,47 +174,87 @@ impl CharacterProperties {
         for sprm in sprms.iter() {
             if get_sprm_type(sprm.opcode) == 2 {
                 selects_style |= sprm.opcode == crate::sprm_operations::SPRM_C_ISTD;
-                Self::apply_sprm(&mut chp, &mut source, &sprm, tolerance)?;
+                Self::apply_sprm(&mut chp, &mut source, &mut layer, &sprm, tolerance)?;
             }
         }
 
         Ok((chp, source, selects_style))
     }
 
-    // Keep the two uncommon reset operations out of the per-modifier decoder.
-    // sprmCDefault clears only the basic character effects.
-    #[cold]
-    fn reset_to_default(&mut self, source: &mut CharacterSource) {
-        source.ordered |= FormatChecks::overrides(self)
-            & (FormatChecks::BOLD
-                | FormatChecks::ITALIC
-                | FormatChecks::HIDDEN
-                | FormatChecks::UNDERLINE
-                | FormatChecks::COLOR);
-        self.is_bold = Some(false);
-        self.is_italic = Some(false);
-        self.is_outline = Some(false);
-        self.is_strikethrough = Some(false);
-        self.is_shadow = Some(false);
-        self.is_small_caps = Some(false);
-        self.is_all_caps = Some(false);
-        self.is_vanish = Some(false);
-        self.underline = UnderlineStyle::None;
-        source.unmodeled_underline = None;
-        self.color = None;
+    // Both a character style switch and sprmCPlain leave revision, field
+    // and object information intact (MS-DOC 2.6.1).
+    pub(crate) fn preserve_style_state(&mut self, previous: &Self) {
+        self.symbol = previous.symbol;
+        self.properties_preserved_for_revision = previous.properties_preserved_for_revision;
+        self.preserved_properties_for_revision
+            .clone_from(&previous.preserved_properties_for_revision);
+        self.is_revision_deleted = previous.is_revision_deleted;
+        self.deletion_author_index = previous.deletion_author_index;
+        self.deletion_timestamp = previous.deletion_timestamp;
+        self.deletion_revision_id = previous.deletion_revision_id;
+        self.deletion_revision_save_id = previous.deletion_revision_save_id;
+        self.is_bidi = previous.is_bidi;
+        self.is_complex_scripts = previous.is_complex_scripts;
+        self.is_revision_inserted = previous.is_revision_inserted;
+        self.revision_author_index = previous.revision_author_index;
+        self.revision_timestamp = previous.revision_timestamp;
+        self.revision_id = previous.revision_id;
+        self.is_spec = previous.is_spec;
+        self.is_data = previous.is_data;
+        self.is_ole2 = previous.is_ole2;
+        self.is_obj = previous.is_obj;
+        self.pic_offset = previous.pic_offset;
+        self.obj_offset = previous.obj_offset;
+        self.has_formatting_revision = previous.has_formatting_revision;
+        self.formatting_revision_author_index = previous.formatting_revision_author_index;
+        self.formatting_revision_timestamp = previous.formatting_revision_timestamp;
+        self.script_hint = previous.script_hint;
+        self.highlight = previous.highlight;
+        self.insertion_revision_save_id = previous.insertion_revision_save_id;
+        self.formatting_revision_save_id = previous.formatting_revision_save_id;
+        self.display_field_revision = previous.display_field_revision.clone();
     }
 
-    // sprmCPlain resets all character properties except fSpec.
+    // The legacy sprmCDefault resets only the basic effects. An explicit
+    // off value in the inherited style is not an earlier run assignment.
     #[cold]
-    fn reset_to_plain(&mut self, source: &mut CharacterSource) {
-        *source = CharacterSource {
-            ordered: source.ordered | FormatChecks::overrides(self),
-            ..Default::default()
-        };
-        *self = Self {
-            is_spec: self.is_spec,
-            ..Self::default()
-        };
+    fn reset_to_default(&mut self, source: &mut CharacterSource, layer: &mut CharacterLayer<'_>) {
+        let affected = FormatChecks::BOLD
+            | FormatChecks::ITALIC
+            | FormatChecks::HIDDEN
+            | FormatChecks::UNDERLINE
+            | FormatChecks::COLOR;
+        source.ordered |= layer.direct & affected;
+        layer.direct.remove(affected);
+        source.relative.remove(affected);
+        let baseline = layer.paragraph.map(|(p, _)| p);
+        self.is_bold = baseline.and_then(|p| p.is_bold).or(Some(false));
+        self.is_italic = baseline.and_then(|p| p.is_italic).or(Some(false));
+        self.is_outline = baseline.and_then(|p| p.is_outline).or(Some(false));
+        self.is_strikethrough = baseline.and_then(|p| p.is_strikethrough).or(Some(false));
+        self.is_shadow = baseline.and_then(|p| p.is_shadow).or(Some(false));
+        self.is_small_caps = baseline.and_then(|p| p.is_small_caps).or(Some(false));
+        self.is_all_caps = baseline.and_then(|p| p.is_all_caps).or(Some(false));
+        self.is_vanish = baseline.and_then(|p| p.is_vanish).or(Some(false));
+        self.underline = baseline.map_or(UnderlineStyle::None, |p| p.underline);
+        source.unmodeled_underline = layer.paragraph.and_then(|(_, s)| s.unmodeled_underline);
+        self.color = baseline.and_then(|p| p.color);
+    }
+
+    #[cold]
+    fn reset_to_plain(&mut self, source: &mut CharacterSource, layer: &mut CharacterLayer<'_>) {
+        let (mut reset, mut inherited) = layer
+            .paragraph
+            .map(|(p, s)| (p.clone(), s))
+            .unwrap_or_default();
+        reset.preserve_style_state(self);
+        // Retain checks only for earlier direct assignments that the reset
+        // hides. A later assignment can discharge its own check.
+        inherited.ordered |= layer.direct | source.ordered;
+        inherited.relative = FormatChecks::empty();
+        layer.direct = FormatChecks::empty();
+        *self = reset;
+        *source = inherited;
     }
 
     /// Apply a single SPRM operation to character properties.
@@ -219,6 +270,7 @@ impl CharacterProperties {
     pub(crate) fn apply_sprm(
         chp: &mut CharacterProperties,
         source: &mut CharacterSource,
+        layer: &mut CharacterLayer<'_>,
         sprm: &SprmRef<'_>,
         tolerance: &mut ToleranceReport,
     ) -> Result<()> {
@@ -300,7 +352,7 @@ impl CharacterProperties {
             // Operation 0x0C: sprmCIcoHighlight - Highlight color
             0x0C => {
                 if let Some(val) = sprm.operand_byte() {
-                    source.ordered.remove(FormatChecks::HIGHLIGHT);
+                    layer.assign(source, FormatChecks::HIGHLIGHT);
                     chp.highlight = match val {
                         0 => Some(HighlightColor::None),
                         1 => Some(HighlightColor::Black),
@@ -360,7 +412,7 @@ impl CharacterProperties {
             // Operation 0x30: sprmCIstd - Style index
             0x30 => {
                 if let Some(istd) = sprm.operand_word() {
-                    source.ordered.remove(FormatChecks::STYLE);
+                    layer.assign(source, FormatChecks::STYLE);
                     chp.style_index = Some(istd);
                 }
             },
@@ -369,8 +421,8 @@ impl CharacterProperties {
                 source.ordered = FormatChecks::all();
                 // Style permutation for fast saves
             },
-            0x32 => chp.reset_to_default(source),
-            0x33 => chp.reset_to_plain(source),
+            0x32 => chp.reset_to_default(source, layer),
+            0x33 => chp.reset_to_plain(source, layer),
             // Operation 0x34: sprmCKcd - Keyboard code
             0x34 => {
                 // Keyboard code - not commonly used
@@ -378,15 +430,13 @@ impl CharacterProperties {
             // Operation 0x35: sprmCFBold - Bold
             0x35 => {
                 if let Some(val) = sprm.operand_byte() {
-                    source.ordered.remove(FormatChecks::BOLD);
-                    chp.is_bold = Some(Self::get_toggle_value(val, chp.is_bold));
+                    chp.is_bold = Some(layer.toggle(source, FormatChecks::BOLD, val));
                 }
             },
             // Operation 0x36: sprmCFItalic - Italic
             0x36 => {
                 if let Some(val) = sprm.operand_byte() {
-                    source.ordered.remove(FormatChecks::ITALIC);
-                    chp.is_italic = Some(Self::get_toggle_value(val, chp.is_italic));
+                    chp.is_italic = Some(layer.toggle(source, FormatChecks::ITALIC, val));
                 }
             },
             // Operation 0x37: sprmCFStrike - Strikethrough
@@ -422,21 +472,20 @@ impl CharacterProperties {
             // Operation 0x3C: sprmCFVanish - Hidden
             0x3C => {
                 if let Some(val) = sprm.operand_byte() {
-                    source.ordered.remove(FormatChecks::HIDDEN);
-                    chp.is_vanish = Some(Self::get_toggle_value(val, chp.is_vanish));
+                    chp.is_vanish = Some(layer.toggle(source, FormatChecks::HIDDEN, val));
                 }
             },
             // Operation 0x3D: sprmCFtcDefault - Default font
             0x3D => {
                 if let Some(ftc) = sprm.operand_word() {
-                    source.ordered.remove(FormatChecks::FONT);
+                    layer.assign(source, FormatChecks::FONT);
                     chp.font_index = Some(ftc);
                 }
             },
             // Operation 0x3E: sprmCKul - Underline style
             0x3E => {
                 if let Some(val) = sprm.operand_byte() {
-                    source.ordered.remove(FormatChecks::UNDERLINE);
+                    layer.assign(source, FormatChecks::UNDERLINE);
                     let style = UnderlineStyle::from_wire(val);
                     source.unmodeled_underline = style.is_none().then_some(val);
                     chp.underline = style.unwrap_or(if val == 5 {
@@ -472,21 +521,21 @@ impl CharacterProperties {
             // Operation 0x40: sprmCDxaSpace - Character spacing
             0x40 => {
                 if let Some(val) = sprm.operand_i16() {
-                    source.ordered.remove(FormatChecks::SPACING);
+                    layer.assign(source, FormatChecks::SPACING);
                     chp.char_spacing = Some(val);
                 }
             },
             // Operation 0x41: sprmCLid - Language ID
             0x41 => {
                 if let Some(lid) = sprm.operand_word() {
-                    source.ordered.remove(FormatChecks::LATIN_LANGUAGE);
+                    layer.assign(source, FormatChecks::LATIN_LANGUAGE);
                     chp.language_id = Some(lid);
                 }
             },
             // Operation 0x42: sprmCIco - Text color index
             0x42 => {
                 if let Some(color_index) = sprm.operand_byte() {
-                    source.ordered.remove(FormatChecks::COLOR);
+                    layer.assign(source, FormatChecks::COLOR);
                     chp.color = match color_index {
                         0 => None,                   // Auto
                         1 => Some((0, 0, 0)),        // Black
@@ -512,7 +561,7 @@ impl CharacterProperties {
             // Operation 0x43: sprmCHps - Font size in half-points
             0x43 => {
                 if let Some(hps) = sprm.operand_word() {
-                    source.ordered.remove(FormatChecks::SIZE);
+                    layer.assign(source, FormatChecks::SIZE);
                     chp.font_size = Some(hps);
                 }
             },
@@ -603,7 +652,7 @@ impl CharacterProperties {
             // Operation 0x4F: sprmCRgFtc0 - Font for ASCII
             0x4F => {
                 if let Some(ftc) = sprm.operand_word() {
-                    source.ordered.remove(FormatChecks::FONT);
+                    layer.assign(source, FormatChecks::FONT);
                     chp.font_index = Some(ftc);
                 }
             },
@@ -628,9 +677,8 @@ impl CharacterProperties {
             // Operation 0x53: sprmCFDStrike - Double strikethrough
             0x53 => {
                 if let Some(val) = sprm.operand_byte() {
-                    source.ordered.remove(FormatChecks::DOUBLE_STRIKE);
                     chp.is_double_strikethrough =
-                        Some(Self::get_toggle_value(val, chp.is_double_strikethrough));
+                        Some(layer.toggle(source, FormatChecks::DOUBLE_STRIKE, val));
                 }
             },
             // Operation 0x54: sprmCFImprint - Imprint
@@ -688,7 +736,7 @@ impl CharacterProperties {
             0x5E => chp.font_index_bidi = sprm.operand_word(),
             // Operation 0x5F: sprmCLidBi - Complex-script language.
             0x5F => {
-                source.ordered.remove(FormatChecks::COMPLEX_SCRIPT_LANGUAGE);
+                layer.assign(source, FormatChecks::COMPLEX_SCRIPT_LANGUAGE);
                 chp.language_id_bidi = sprm.operand_word();
                 source.legacy_complex_script_language = sprm.opcode == 0x4a5f;
             },
@@ -704,12 +752,12 @@ impl CharacterProperties {
             0x66 => chp.shading = Self::parse_shading80(sprm.operand_bytes()),
             // Operations 0x6D and 0x73: legacy and current default language.
             0x6D | 0x73 => {
-                source.ordered.remove(FormatChecks::LATIN_LANGUAGE);
+                layer.assign(source, FormatChecks::LATIN_LANGUAGE);
                 chp.language_id = sprm.operand_word();
             },
             // Operations 0x6E and 0x74: legacy and current Far East language.
             0x6E | 0x74 => {
-                source.ordered.remove(FormatChecks::EAST_ASIAN_LANGUAGE);
+                layer.assign(source, FormatChecks::EAST_ASIAN_LANGUAGE);
                 chp.language_id_fe = sprm.operand_word();
             },
             // Operation 0x6F: sprmCIdctHint - Script bias.
@@ -721,7 +769,7 @@ impl CharacterProperties {
                     let r = (cv & 0xFF) as u8;
                     let g = ((cv >> 8) & 0xFF) as u8;
                     let b = ((cv >> 16) & 0xFF) as u8;
-                    source.ordered.remove(FormatChecks::COLOR);
+                    layer.assign(source, FormatChecks::COLOR);
                     chp.color = Some((r, g, b));
                 }
             },

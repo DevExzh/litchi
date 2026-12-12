@@ -641,6 +641,13 @@ impl Run {
         self.source.ordered
     }
 
+    /// Direct toggles whose original operand cannot be represented by a
+    /// simple on/off value in a reversible formatting change.
+    #[must_use]
+    pub fn relative_toggles(&self) -> FormatChecks {
+        self.source.relative
+    }
+
     /// Whether the stored order must be checked for this run's size.
     #[must_use]
     pub fn requires_ordered_size_check(&self) -> bool {

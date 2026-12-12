@@ -265,7 +265,12 @@ pub(super) fn paragraph_toggle(
     let Target::Paragraph { .. } = Target::of(node, false)? else {
         return Ok(None);
     };
-    let holds = Target::of(node, true)?.holds(&format);
+    let target = Target::of(node, true)?;
+    // Coalesced Boolean edits can undo literal values only.
+    if target.relative_toggle(&format).is_some() {
+        return Ok(None);
+    }
+    let holds = target.holds(&format);
     Ok(Some((property, enabled, holds)))
 }
 
@@ -573,6 +578,21 @@ impl Target {
         })
     }
 
+    fn relative_toggle(&self, format: &Format) -> Option<(CharacterProperty, bool)> {
+        let (flag, property, value) = match format {
+            Format::Bold(v) => (FormatChecks::BOLD, CharacterProperty::Bold, *v),
+            Format::Italic(v) => (FormatChecks::ITALIC, CharacterProperty::Italic, *v),
+            _ => return None,
+        };
+        let relative = match self {
+            Self::Paragraph { runs, .. } => runs
+                .iter()
+                .any(|(r, _)| r.relative_toggles().contains(flag)),
+            Self::Run { run, .. } => run.relative_toggles().contains(flag),
+        };
+        relative.then_some((property, value))
+    }
+
     /// Whether every run of the target already reads as `format`.
     fn holds(&self, format: &Format) -> bool {
         match self {
@@ -848,6 +868,17 @@ impl Doc {
                         level,
                     ));
                 }
+                for format in &assignment.formats {
+                    if let Some((property, enabled)) = target.relative_toggle(format)
+                        && (changed_style || !target.holds(format))
+                    {
+                        changes.push(NativeFormatting::Toggle(
+                            target.leaf(self)?,
+                            property,
+                            enabled,
+                        ));
+                    }
+                }
                 for &value in &assignment.run_values {
                     let holds = match target {
                         Target::Paragraph { runs, .. } => {
@@ -871,6 +902,7 @@ impl Doc {
                         .any(|f| matches!(f, Format::Style(_)) && !target.holds(f));
                 for format in &assignment.formats {
                     if matches!(format, Format::Style(_))
+                        || target.relative_toggle(format).is_some()
                         || !style_changes_formatting && target.holds(format)
                     {
                         continue;
