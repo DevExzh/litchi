@@ -1,0 +1,319 @@
+//! Native PPT property round trips on producer-authored files.
+#![cfg(feature = "ppt")]
+
+use litchi_core::FileFormat;
+use litchi_ops::{Code, File, props::wire_entries};
+use std::collections::BTreeMap;
+
+const RECT: &str = "/slide[1]/shape[3]";
+const RUN: &str = "/slide[1]/shape[3]/paragraph[1]/run[1]";
+const SHAPES: &str = "ole/ppt/text_shapes.ppt";
+const VISUAL: &str = "microsoft-office/powerpoint/powerpoint-visual-objects.ppt";
+const TEXT: &str = "microsoft-office/powerpoint/powerpoint-text-table.ppt";
+const ELEMENTS: &str = "unified-ops/acceptance-fixtures/elements.ppt";
+const AUDIO: &str = "poi/test-data/slideshow/sound.ppt";
+const VIDEO: &str = "unified-ops/acceptance-fixtures/video.ppt";
+const PREFS: &str = "poi/test-data/slideshow/41246-1.ppt";
+const BASIC: &str = "poi/test-data/slideshow/basic_test_ppt_file.ppt";
+const LINKS: &str = "poi/test-data/slideshow/WithLinks.ppt";
+const PNG: &str = "ole/ppt/ppt_with_png.ppt";
+const CONNECTORS: &str = "unified-ops/acceptance-fixtures/connectors.ppt";
+
+fn open(name: &str) -> File {
+    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data")
+        .join(name);
+    litchi_ops::open_bytes(std::fs::read(p).unwrap()).unwrap()
+}
+fn props(file: &File, path: &str) -> BTreeMap<String, String> {
+    file.get(path)
+        .unwrap()
+        .view()
+        .format()
+        .unwrap()
+        .map(|p| (p.key().to_owned(), p.value().to_string()))
+        .collect()
+}
+fn text(file: &File, path: &str) -> String {
+    file.get(path)
+        .unwrap()
+        .view()
+        .text()
+        .unwrap()
+        .unwrap()
+        .into_owned()
+}
+fn set(file: &File, path: &str, values: &[&str]) -> File {
+    let next = file.set(path, wire_entries(values)).unwrap();
+    litchi_ops::open_bytes(next.to_bytes().unwrap()).unwrap()
+}
+fn same(file: &File, path: &str, fields: &[&str]) {
+    let next = file.set(path, wire_entries(fields)).unwrap();
+    assert!(
+        next.to_bytes().unwrap() == file.to_bytes().unwrap(),
+        "{path} {fields:?}"
+    );
+}
+#[test]
+fn ansi_run_replacement_and_baseline_cover_the_added_characters() {
+    let change = ["text=RectanglePlus", "baseline=10%"];
+    let file = set(&open(SHAPES), RUN, &change);
+    assert_eq!(text(&file, RUN), "RectanglePlus");
+    assert_eq!(props(&file, RUN)["baseline"], "10%");
+    same(&file, RUN, &change);
+    assert_eq!(text(&file, RECT), "RectanglePlus");
+}
+#[test]
+fn unicode_run_replacement_keeps_the_next_runs_font() {
+    let node = "/slide[1]/shape[2]/paragraph[2]/run[2]";
+    let next = "/slide[1]/shape[2]/paragraph[2]/run[3]";
+    let source = open(TEXT);
+    let before = props(&source, next);
+    let change = ["text=中文 日本語 📊", "bold=true"];
+    let file = set(&source, node, &change);
+    assert_eq!(text(&file, node), "中文 日本語 📊");
+    assert_eq!(props(&file, node)["font.ea"], "游ゴシック");
+    assert_eq!(props(&file, node)["bold"], "true");
+    assert_eq!(text(&file, next), text(&source, next));
+    assert_eq!(props(&file, next), before);
+    same(&file, node, &change);
+}
+
+fn anchor(file: &File, _path: &str) -> [i32; 4] {
+    let bytes = file.to_bytes().unwrap();
+    let package = litchi_ppt::Package::from_bytes(&bytes).unwrap();
+    let presentation = package.presentation().unwrap();
+    let slide = presentation.slide_at(0).unwrap().unwrap();
+    let auto = slide.shapes().unwrap()[2].as_autoshape().unwrap();
+    use litchi_ppt::shapes::shape::Shape;
+    let p = auto.properties();
+    [p.x, p.y, p.width, p.height]
+}
+#[test]
+fn rotation_swaps_the_wire_anchor_only_on_quadrant_changes() {
+    let mut file = open(SHAPES);
+    let [x, y, w, h] = anchor(&file, RECT);
+    assert_ne!(w, h);
+    for (degrees, swap) in [
+        (90, true),
+        (120, true),
+        (135, false),
+        (225, true),
+        (315, false),
+        (-90, true),
+        (0, false),
+    ] {
+        let command = format!("rotation={degrees}");
+        file = set(&file, RECT, &[&command]);
+        let actual = anchor(&file, RECT);
+        let expected = if swap {
+            [x + (w - h) / 2, y + (h - w) / 2, h, w]
+        } else {
+            [x, y, w, h]
+        };
+        assert_eq!(actual, expected, "rotation {degrees}");
+        same(&file, RECT, &[&command]);
+    }
+}
+#[test]
+fn outline_click_publication_keeps_text_and_slide_order() {
+    let path = "/slide[1]/shape[1]/paragraph[1]/run[1]";
+    let change = ["link=https://example.org/start"];
+    for name in [BASIC, PREFS, LINKS] {
+        let source = open(name);
+        let file = set(&source, path, &change);
+        assert_eq!(file.text().unwrap(), source.text().unwrap());
+        assert_eq!(props(&file, path)["link"], "https://example.org/start");
+        same(&file, path, &change);
+        let cleared = set(&file, path, &["link=none"]);
+        assert!(!props(&cleared, path).contains_key("link"));
+        assert_eq!(cleared.text().unwrap(), source.text().unwrap());
+    }
+}
+#[test]
+fn microsoft_complex_labels_keep_their_bid_flags() {
+    for (path, key, want, id) in [
+        ("/slide[2]/picture[1]", "alt", "Fresh", 0xc381_u16),
+        ("/slide[5]/group[1]", "name", "Parts", 0xc380_u16),
+    ] {
+        let value = format!("{key}={want}");
+        let file = set(&open(VISUAL), path, &[&value]);
+        assert_eq!(props(&file, path)[key], want);
+        let descriptor = [id.to_le_bytes().as_slice(), &12u32.to_le_bytes()].concat();
+        assert!(file.to_bytes().unwrap().windows(6).any(|w| w == descriptor));
+        same(&file, path, &[&value]);
+    }
+}
+#[test]
+fn unrelated_tertiary_boolean_flags_do_not_block_a_rename() {
+    let path = "/slide[1]/shape[2]";
+    let source = open(SHAPES);
+    let file = set(&source, path, &["name=Fresh"]);
+    assert_eq!(props(&file, path)["name"], "Fresh");
+    assert_eq!(props(&source, path)["fill"], props(&file, path)["fill"]);
+    same(&file, path, &["name=Fresh"]);
+}
+#[test]
+fn baseline_switches_only_change_the_requested_sign() {
+    for (base, positive, negative) in [
+        ("baseline=15%", "superscript", "subscript"),
+        ("baseline=-40%", "subscript", "superscript"),
+    ] {
+        let f = set(&open(SHAPES), RUN, &[base]);
+        same(&f, RUN, &[&format!("{negative}=false")]);
+        same(&f, RUN, &[&format!("{positive}=true")]);
+        let cleared = set(&f, RUN, &[&format!("{positive}=false")]);
+        assert_eq!(props(&cleared, RUN)["baseline"], "0%");
+    }
+}
+#[test]
+fn defaults_and_scheme_colors_stay_implicit() {
+    let file = open(SHAPES);
+    for field in ["hidden=false", "rotation=0", "fill=#BBE0E3", "line=#000000"] {
+        same(&file, RECT, &[field]);
+    }
+    let changed = set(&file, RECT, &["fill=#BBE0E3", "name=New"]);
+    assert_eq!(props(&changed, RECT)["name"], "New");
+    assert_eq!(props(&changed, RECT)["fill"], "#BBE0E3");
+}
+#[test]
+fn importer_incompatible_labels_are_read_only() {
+    for (name, path, key) in [
+        (ELEMENTS, "/slide[1]/table[1]", "name"),
+        (ELEMENTS, "/slide[1]/table[1]", "alt"),
+        (AUDIO, "/slide[1]/audio[1]", "name"),
+        (AUDIO, "/slide[1]/media[1]", "name"),
+        (VIDEO, "/slide[1]/video[1]", "name"),
+    ] {
+        let file = open(name);
+        let bytes = file.to_bytes().unwrap();
+        assert_eq!(
+            file.set(
+                path,
+                wire_entries(&["x=20pt", &format!("{key}=Entries")][..])
+            )
+            .unwrap_err()
+            .code(),
+            Code::UnsupportedProperty
+        );
+        assert_eq!(file.to_bytes().unwrap(), bytes);
+    }
+}
+#[test]
+fn root_refusals_are_described_in_capabilities() {
+    let report =
+        serde_json::to_value(litchi_ops::capabilities::Capabilities::of(FileFormat::Ppt)).unwrap();
+    let gaps = report["gaps"].as_array().unwrap();
+    for context in ["print-options-creation", "metadata-and-preferences"] {
+        assert!(
+            gaps.iter()
+                .any(|g| g["element"] == "presentation" && g["context"] == context),
+            "{context}"
+        );
+    }
+    let file = open(PREFS);
+    for values in [
+        &["print.what=notes"][..],
+        &["title=Test", "firstSlideNum=7"][..],
+    ] {
+        assert_eq!(
+            file.set("/", wire_entries(values)).unwrap_err().code(),
+            Code::UnsupportedCapability
+        );
+    }
+}
+
+/// Generate assignments from the actual PPT schema and from the values displayed
+/// by the reader. Include mixed text, nested groups, aliases and scheme colors.
+#[test]
+fn every_displayed_writable_property_round_trips_without_an_edit() {
+    let schema = litchi_ops::schema(FileFormat::Ppt);
+    let mut failures = Vec::new();
+    let mut checked = 0usize;
+    for name in [
+        SHAPES,
+        BASIC,
+        TEXT,
+        PREFS,
+        LINKS,
+        ELEMENTS,
+        PNG,
+        AUDIO,
+        VIDEO,
+        CONNECTORS,
+        VISUAL,
+        "poi/test-data/slideshow/54880_chinese.ppt",
+    ] {
+        let source = open(name);
+        let original = source.to_bytes().unwrap();
+        for element in schema.elements().filter(|e| e.operations().set) {
+            let kind = element.name();
+            let paths = if kind == "presentation" {
+                vec!["/".to_string()]
+            } else {
+                source
+                    .query(kind)
+                    .unwrap()
+                    .map(|n| n.unwrap().path().to_string())
+                    .collect()
+            };
+            for path in paths {
+                let values = props(&source, &path);
+                let owner = if kind == "shape" && values.contains_key("placeholderType") {
+                    schema.element_named("placeholder").unwrap()
+                } else {
+                    schema.element_named(kind).unwrap()
+                };
+                for property in owner.properties().filter(|p| p.set()) {
+                    let k = property.name();
+                    let value = if let Some(v) = values.get(k) {
+                        v.clone()
+                    } else if k == "text" {
+                        let Some(v) = source
+                            .get(path.as_str())
+                            .unwrap()
+                            .view()
+                            .text()
+                            .unwrap()
+                            .map(|v| v.into_owned())
+                        else {
+                            continue;
+                        };
+                        v
+                    } else {
+                        continue;
+                    };
+                    checked += 1;
+                    let result = source.set(
+                        path.as_str(),
+                        litchi_ops::props! {litchi_ops::Key::wire(k)=>value.as_str()},
+                    );
+                    let why = match result {
+                        Ok(file) => {
+                            let bytes = file.to_bytes().unwrap();
+                            if bytes != original {
+                                Some("rewritten".into())
+                            } else if k == "text" && !values.contains_key(k) {
+                                (text(&file, &path) != value).then(|| "text changed".to_owned())
+                            } else {
+                                (props(&file, &path).get(k) != Some(&value))
+                                    .then(|| "reported value changed".to_owned())
+                            }
+                        },
+                        Err(err) => Some(err.to_string()),
+                    };
+                    if let Some(reason) = why {
+                        failures.push(format!("{name} {path} {k}={value:?} {reason}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(checked > 550);
+    assert!(
+        failures.is_empty(),
+        "{} of {checked} displayed properties failed:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
