@@ -249,14 +249,22 @@ fn normalize<'a>(element: &[u8], name: &[u8], value: Cow<'a, str>) -> Cow<'a, st
     }
 }
 
+/// Decode a string attribute, including XML references and line endings.
+/// Identifiers such as relationship IDs must retain their string value.
+///
+/// # Errors
+/// Returns an error for malformed character data or references.
+pub fn string<'a>(attr: &Attribute<'a>, decoder: Decoder) -> Result<Cow<'a, str>> {
+    attr.decoded_and_normalized_value(quick_xml::XmlVersion::Explicit1_0, decoder)
+        .map_err(|_| Error::Xml("malformed drawing attribute".into()))
+}
+
 /// Decode an attribute being visited by a bounded XML reader.
 ///
 /// # Errors
 /// Returns an error for malformed character data or references.
 pub fn decode<'a>(element: &[u8], attr: &Attribute<'a>, decoder: Decoder) -> Result<Cow<'a, str>> {
-    let value = attr
-        .decoded_and_normalized_value(quick_xml::XmlVersion::Explicit1_0, decoder)
-        .map_err(|_| Error::Xml("malformed DrawingML attribute".into()))?;
+    let value = string(attr, decoder)?;
     Ok(normalize(element, attr.key.as_ref(), value))
 }
 

@@ -849,3 +849,63 @@ fn string_attributes_keep_spaces_and_referenced_whitespace() {
         }
     }
 }
+
+const PICTURE: &str = "/slide[1]/picture[1]";
+
+fn owners(bytes: &[u8]) -> impl Iterator<Item = File> + '_ {
+    [litchi_ops::SourceMode::Auto, litchi_ops::SourceMode::Eager]
+        .into_iter()
+        .map(|mode| {
+            litchi_ops::open_bytes_with(
+                bytes.to_vec(),
+                &litchi_ops::OpenOptions::new().source_mode(mode),
+            )
+            .unwrap()
+        })
+}
+
+fn shared_image(first: &str, second: &str) -> Vec<u8> {
+    edit_part(&fixture(SHAPES), SLIDE, |s| {
+        let start = s.find("<p:pic>").unwrap();
+        let pic = &s[start..start + s[start..].find("</p:pic>").unwrap() + "</p:pic>".len()];
+        let other = pic
+            .replace("Picture 1", "Picture 2")
+            .replace("rId2", second);
+        let first = pic
+            .replace("id=\"2\"", "id=\"54\"")
+            .replace("rId2", first)
+            .replace("5105400", "250000");
+        replace(s, pic, &format!("{first}{other}"))
+    })
+}
+
+fn image_bytes(bytes: &[u8], id: &str) -> Vec<u8> {
+    let package = litchi_opc::OpcPackage::from_bytes(bytes, Default::default()).unwrap();
+    let slide = package
+        .get_part(&litchi_opc::PackURI::new(SLIDE).unwrap())
+        .unwrap();
+    let target = slide
+        .rels()
+        .get(id)
+        .expect("surviving picture needs its relationship")
+        .target_partname()
+        .unwrap();
+    package.get_part(&target).unwrap().blob().to_vec()
+}
+
+#[test]
+fn removing_a_shared_picture_preserves_the_decoded_relationship() {
+    let jpeg = image_bytes(&fixture(SHAPES), "rId2");
+    for spelling in ["rId2", "rId&#50;", "&#x72;Id2"] {
+        let bytes = shared_image("rId2", spelling);
+        for file in owners(&bytes) {
+            let after = file.remove(PICTURE).unwrap().to_bytes().unwrap();
+            assert!(image_bytes(&after, "rId2") == jpeg);
+            let reopened = open_bytes(after).unwrap();
+            assert_eq!(
+                value(&reopened, PICTURE, "name").as_deref(),
+                Some("Picture 2")
+            );
+        }
+    }
+}
