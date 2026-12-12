@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render every clean Word export in an input TSV and check every refusal.
+"""Render clean Word exports and check refusals for built-in and optional TSV inputs.
 
 The TSV needs source and ext columns. Source paths are relative to one of
 --root's directories, or the last three path components of tracked fixtures.
@@ -195,6 +195,22 @@ def rendering_contracts(directory):
         yield packed
 
 
+def context_cases(directory):
+    """Exercise source combinations that can change visibility and layout."""
+    fixtures = Path(__file__).resolve().parents[2] / "test-data/word/rendering/contexts.zip"
+    # One source has two top-level groups. A field in a tracked insertion
+    # can also be rejected as unsupported content by the native reader.
+    exceptions = {
+        "parameters/fallback-end.rtf": "corrupt_file",
+        "stories/revision-field.rtf": "unsupported_capability",
+    }
+    with ZipFile(fixtures) as package:
+        for name in package.namelist():
+            source = Path(package.extract(name, directory))
+            for target in ("docx", "doc"):
+                yield source, target, exceptions.get(name, "valid")
+
+
 def convert(cli, source, destination, strict=False):
     args = [cli, "--json", "convert"]
     if strict:
@@ -216,8 +232,10 @@ def check(case, args):
         if failed and strict.read_bytes() != sentinel:
             raise ValueError("strict refusal replaced an existing file")
         if rc:
-            if not failed or normal.exists() or previous in ("ok", "loss", "required"):
+            if not failed or normal.exists() or previous in ("ok", "loss", "required", "valid"):
                 raise ValueError(f"unexpected publication failure {report}")
+            if previous and report.get("code") != previous:
+                raise ValueError(f"input error changed from {previous} to {report}")
             if report.get("code") not in {
                 "limit_exceeded", "unsupported_capability", "unsupported_format",
                 "corrupt_file", "document_protected",
@@ -261,9 +279,11 @@ def main():
                 for target in ("docx", "doc")]
         verified = Counter(workers.map(attempt, core))
         print("Rendering contracts", dict(verified), flush=True)
+        contexts = Counter(workers.map(attempt, context_cases(Path(tmp).resolve())))
+        print("Source contexts", dict(contexts), flush=True)
         totals = Counter(workers.map(attempt, inputs))
     print(dict(totals))
-    return int(verified["rendered"] != len(core) or totals["failed"] > 0)
+    return int(verified["rendered"] != len(core) or contexts["failed"] or totals["failed"])
 
 
 if __name__ == "__main__":
