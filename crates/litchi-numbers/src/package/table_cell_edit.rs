@@ -4682,18 +4682,31 @@ fn prepare_narrow_formula_metadata<'source>(
             range_tiles: &range_sets[index],
         });
     }
-    let fact_count = authored.iter().try_fold(0usize, |count, formula| {
-        count
-            .checked_add(formula.precedents.len())
-            .and_then(|count| count.checked_add(formula.ranges.len()))
-            .ok_or(Error::InvalidSource { path })
-    })?;
-    let fact_bytes = fact_count
+    let (precedents, ranges) =
+        authored
+            .iter()
+            .try_fold((0usize, 0usize), |(cells, ranges), formula| {
+                Ok::<_, Error>((
+                    cells
+                        .checked_add(formula.precedents.len())
+                        .ok_or(Error::InvalidSource { path })?,
+                    ranges
+                        .checked_add(formula.ranges.len())
+                        .ok_or(Error::InvalidSource { path })?,
+                ))
+            })?;
+    let fact_bytes = precedents
         .checked_mul(size_of::<formula_metadata::Precedent>())
+        .and_then(|bytes| {
+            bytes.checked_add(ranges.checked_mul(size_of::<formula_metadata::Range>())?)
+        })
         .and_then(|bytes| {
             authored
                 .len()
-                .checked_mul(size_of::<Vec<formula_metadata::Precedent>>())
+                .checked_mul(
+                    size_of::<Vec<formula_metadata::Precedent>>()
+                        + size_of::<Vec<formula_metadata::Range>>(),
+                )
                 .and_then(|sets| bytes.checked_add(sets))
         })
         .and_then(|bytes| {
@@ -4708,9 +4721,16 @@ fn prepare_narrow_formula_metadata<'source>(
                 .and_then(|hosts| bytes.checked_add(hosts))
         })
         .ok_or(Error::InvalidSource { path })?;
+    // Two outer fact vectors, host keys and changes, plus one inner
+    // allocation per nonempty set of each kind.
     let fact_allocations = authored
-        .len()
-        .checked_add(3)
+        .iter()
+        .try_fold(4usize, |sum, formula| {
+            sum.checked_add(
+                usize::from(!formula.precedents.is_empty())
+                    + usize::from(!formula.ranges.is_empty()),
+            )
+        })
         .ok_or(Error::InvalidSource { path })?;
     budget.reserve_scratch(usize_u64(fact_bytes), usize_u64(fact_allocations))?;
     let mut precedent_sets = Vec::new();
@@ -4888,32 +4908,29 @@ fn prepare_narrow_formula_metadata<'source>(
             .and_then(|count| count.checked_add(range_upper))
             .ok_or(Error::InvalidSource { path })
     })?;
-    let precedent_upper = source_fact_upper
-        .checked_add(fact_count)
+    let range_upper = source_fact_upper
+        .checked_add(ranges)
         .ok_or(Error::InvalidSource { path })?;
-    if source_and_final_host_upper > limits.max_hosts
-        || precedent_upper > limits.max_precedents
-        || source_fact_upper > limits.max_ranges
-    {
-        return Err(Error::Limit {
-            path,
-            kind: crate::package::table_cells::LimitKind::FormulaWork,
-            observed: usize_u64(
-                source_and_final_host_upper
-                    .max(precedent_upper)
-                    .max(source_fact_upper),
-            ),
-            maximum: usize_u64(
-                limits
-                    .max_hosts
-                    .max(limits.max_precedents)
-                    .max(limits.max_ranges),
-            ),
-        });
+    let precedent_upper = source_fact_upper
+        .checked_add(precedents)
+        .ok_or(Error::InvalidSource { path })?;
+    for (observed, maximum) in [
+        (source_and_final_host_upper, limits.max_hosts),
+        (precedent_upper, limits.max_precedents),
+        (range_upper, limits.max_ranges),
+    ] {
+        if observed > maximum {
+            return Err(Error::Limit {
+                path,
+                kind: crate::package::table_cells::LimitKind::FormulaWork,
+                observed: usize_u64(observed),
+                maximum: usize_u64(maximum),
+            });
+        }
     }
     limits.max_hosts = source_and_final_host_upper;
     limits.max_precedents = precedent_upper;
-    limits.max_ranges = source_fact_upper;
+    limits.max_ranges = range_upper;
     let archive_reference_upper = engine
         .object_references
         .len()

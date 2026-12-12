@@ -1463,6 +1463,7 @@ fn decode_source_hosts<'source>(
         {
             return Err(Error::InvalidGraph);
         }
+        inline.check_decoded()?;
         attach_cell_raw(&mut inline.hosts, snapshot.cell_dependencies(), 1, limits)?;
         attach_inline_range_raw(&mut inline.hosts, snapshot.range_dependencies(), limits)?;
         // The selected owner may mirror its range records inline and in its
@@ -1483,6 +1484,9 @@ fn decode_source_hosts<'source>(
                 }
                 host.raw_range_records.clear();
             }
+            // The tiled facts below will supply these ranges. Drop the
+            // drained temporary hosts before admitting their tiled copies.
+            inline.hosts.retain(|host| host.has_cell_record);
             inline_ranges.sort_unstable();
         }
         let mut tiled_ranges = Vec::new();
@@ -1527,6 +1531,7 @@ fn decode_source_hosts<'source>(
             {
                 return Err(Error::InvalidGraph);
             }
+            facts.check_decoded()?;
             attach_cell_raw(&mut facts.hosts, Some(tile.message.payload), 4, limits)?;
             add_source_fact_counts(
                 &mut aggregate_precedents,
@@ -1739,6 +1744,7 @@ struct SourceFacts<'source, 'index> {
     cell_tile_object_id: Option<u64>,
     arrays: [Vec<u32>; 5],
     hosts: Vec<OwnedHost<'source>>,
+    range_hosts: usize,
     limits: Limits,
     invalid: bool,
     limit_resource: Option<LimitKind>,
@@ -1754,7 +1760,10 @@ impl<'source, 'index> SourceFacts<'source, 'index> {
         limits: Limits,
     ) -> Result<Self, Error> {
         let precedent_capacity = source_bytes.min(limits.max_precedents);
-        let host_capacity = (source_bytes / 2 + 1).min(limits.max_hosts);
+        // Inline range records occupy separate temporary hosts until
+        // coalescing, even if they all belong to a single formula.
+        let host_capacity =
+            (source_bytes / 2 + 1).min(checked_add(limits.max_hosts, limits.max_ranges)?);
         let mut arrays = core::array::from_fn(|_| Vec::new());
         for values in &mut arrays {
             reserve_exact_capacity(values, precedent_capacity)?;
@@ -1764,11 +1773,34 @@ impl<'source, 'index> SourceFacts<'source, 'index> {
             cell_tile_object_id,
             arrays,
             hosts: try_vec(host_capacity)?,
+            range_hosts: 0,
             limits,
             invalid: false,
             limit_resource: None,
             uid_index,
         })
+    }
+}
+
+impl SourceFacts<'_, '_> {
+    // Refuse incomplete decoded records before pairing them with raw fields.
+    fn check_decoded(&self) -> Result<(), Error> {
+        if let Some(kind) = self.limit_resource {
+            let maximum = match kind {
+                LimitKind::Hosts => self.limits.max_hosts,
+                LimitKind::Ranges => self.limits.max_ranges,
+                _ => self.limits.max_precedents,
+            };
+            return Err(Error::Limit {
+                kind,
+                observed: checked_add(maximum, 1)?,
+                maximum,
+            });
+        }
+        if self.invalid || !self.arrays.iter().all(Vec::is_empty) {
+            return Err(Error::InvalidGraph);
+        }
+        Ok(())
     }
 }
 
@@ -1827,7 +1859,7 @@ impl dependency::DependencyVisitor for SourceFacts<'_, '_> {
             self.invalid = true;
             return Ok(());
         }
-        if self.hosts.len() >= self.limits.max_hosts {
+        if self.hosts.len() - self.range_hosts >= self.limits.max_hosts {
             self.limit_resource = Some(LimitKind::Hosts);
             return Ok(());
         }
@@ -1883,10 +1915,11 @@ impl dependency::DependencyVisitor for SourceFacts<'_, '_> {
             bottom: range.bottom_right_row(),
             right: range.bottom_right_column(),
         });
-        if self.hosts.len() >= self.limits.max_hosts {
-            self.limit_resource = Some(LimitKind::Hosts);
+        if self.range_hosts >= self.limits.max_ranges {
+            self.limit_resource = Some(LimitKind::Ranges);
             return Ok(());
         }
+        self.range_hosts += 1;
         self.hosts.push(OwnedHost {
             key: HostKey {
                 owner: self.owner,
@@ -2008,21 +2041,6 @@ fn append_owned_hosts<'source>(
     source: SourceFacts<'source, '_>,
     limits: Limits,
 ) -> Result<(), Error> {
-    if let Some(resource) = source.limit_resource {
-        let maximum = if resource == LimitKind::Hosts {
-            limits.max_hosts
-        } else {
-            limits.max_precedents
-        };
-        return Err(Error::Limit {
-            kind: resource,
-            observed: maximum.checked_add(1).ok_or(Error::InvalidGraph)?,
-            maximum,
-        });
-    }
-    if source.invalid || !source.arrays.iter().all(Vec::is_empty) {
-        return Err(Error::InvalidGraph);
-    }
     ensure_limit(
         LimitKind::Hosts,
         checked_add(destination.len(), source.hosts.len())?,
@@ -3180,19 +3198,27 @@ fn encode_reference_list(ids: &[u64], limits: Limits) -> Result<Vec<u8>, Error> 
     encode_repeated_message(1, &references, limits.max_output_bytes)
 }
 
+fn cell_tile_header_len(
+    internal_owner: u32,
+    tile_column_begin: u32,
+    tile_row_begin: u32,
+) -> Result<usize, Error> {
+    checked_add(
+        varint_field_len(1, u64::from(internal_owner))?,
+        checked_add(
+            varint_field_len(2, u64::from(tile_column_begin))?,
+            varint_field_len(3, u64::from(tile_row_begin))?,
+        )?,
+    )
+}
+
 fn encode_empty_cell_tile(
     internal_owner: u32,
     tile_column_begin: u32,
     tile_row_begin: u32,
     limits: Limits,
 ) -> Result<Vec<u8>, Error> {
-    let size = checked_add(
-        varint_field_len(1, u64::from(internal_owner))?,
-        checked_add(
-            varint_field_len(2, u64::from(tile_column_begin))?,
-            varint_field_len(3, u64::from(tile_row_begin))?,
-        )?,
-    )?;
+    let size = cell_tile_header_len(internal_owner, tile_column_begin, tile_row_begin)?;
     ensure_limit(LimitKind::OutputBytes, size, limits.max_output_bytes)?;
     let mut output = try_vec_bytes(size)?;
     append_varint(&mut output, 1, u64::from(internal_owner));
@@ -3717,13 +3743,28 @@ impl Preflight {
         ensure_limit(LimitKind::Precedents, precedents, limits.max_precedents)?;
         ensure_limit(LimitKind::Ranges, ranges, limits.max_ranges)?;
 
-        let encoded_upper = checked_add(
+        // The engine count and the three owner envelopes can grow even
+        // for a graph of constants. Cell records and range facts may be
+        // emitted twice (inline and tiled). A constant has no dependency
+        // record, but it still needs a tile and the owner's link to it.
+        let mut encoded_upper = checked_add(
             64,
             checked_add(
                 checked_mul(graph.hosts.len(), 64)?,
                 checked_add(checked_mul(precedents, 40)?, checked_mul(ranges, 96)?)?,
             )?,
         )?;
+        for owner in graph.owners {
+            for tile in owner.cell_tiles.iter().filter(|tile| !tile.source_present) {
+                let envelope = cell_tile_header_len(
+                    owner.internal_owner,
+                    tile.tile_column_begin,
+                    tile.tile_row_begin,
+                )?;
+                let link = message_field_len(1, varint_field_len(1, tile.message.object_id)?)?;
+                encoded_upper = checked_add(encoded_upper, checked_add(envelope, link)?)?;
+            }
+        }
         let output_upper = checked_add(source_bytes, encoded_upper)?;
         ensure_limit(
             LimitKind::OutputBytes,
@@ -3935,6 +3976,8 @@ fn ensure_limit(kind: LimitKind, observed: usize, maximum: usize) -> Result<(), 
 
 #[cfg(test)]
 mod tests {
+    mod preflight;
+
     use litchi_iwa_protos::numbers_formula_codec::{
         self as formula, BinaryOperator, DecodeError, FormulaWriteCellReference,
         FormulaWriteContext, FormulaWriteDependencyLimits, FormulaWriteDependencyVisitor,
