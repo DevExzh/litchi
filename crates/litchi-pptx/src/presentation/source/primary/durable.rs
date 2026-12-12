@@ -484,6 +484,11 @@ pub(super) fn validate_pair_with_limits(
                 })
         })
         .transpose()?;
+    // A text or geometry proof can otherwise skip the identity scan entirely.
+    // Do not authorize replay against an undecodable declaration.
+    for xml in [before, after] {
+        crate::namespace::reader::referenced_declarations(xml)?;
+    }
     // Prove removals and the resulting group coordinates on the source XML.
     if shape_removals {
         if let Some(limits) = limits {

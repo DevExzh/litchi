@@ -10,11 +10,10 @@
 
 use std::sync::Arc;
 
-use crate::namespace::NsReader;
 use litchi_core::xml::ReaderOrigin;
 use quick_xml::XmlVersion;
 use quick_xml::events::Event;
-use quick_xml::reader::Reader;
+use quick_xml::reader::{NsReader, Reader};
 
 use litchi_opc::{AuthoredXmlFragment, PackURI, Part, SourceTopologyPlan, TargetMode};
 

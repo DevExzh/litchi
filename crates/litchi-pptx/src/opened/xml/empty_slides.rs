@@ -1,9 +1,9 @@
 //! Range-preserving expansion of an existing empty slide-ID list.
 use super::{Error, Result, clone_xml_name, invalid, is_presentation_namespace, position};
-use crate::namespace::NsReader;
 use litchi_core::xml::ReaderOrigin;
 use quick_xml::events::Event;
 use quick_xml::name::{Namespace, ResolveResult};
+use quick_xml::reader::NsReader;
 
 /// The caller already validated the complete slide-list grammar and proved
 /// that it contains no entries. Scan that same immutable input for its lexical

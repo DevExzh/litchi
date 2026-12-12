@@ -25,10 +25,10 @@ pub use smartart::SmartArtParts;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, OnceLock, Weak};
 
-use crate::namespace::NsReader;
 use litchi_opc::{BlobPart, OpcPackage, PackURI, Part, TargetMode};
 use quick_xml::events::Event;
 use quick_xml::name::{Namespace, ResolveResult};
+use quick_xml::reader::NsReader;
 
 pub use litchi_core::edit::Diagnostics;
 
@@ -1670,7 +1670,7 @@ impl Edit {
                 root.name().unwrap_or("Shape")
             );
             let fragment = if plain {
-                crate::namespace::self_contained_fragment(
+                litchi_ooxml_common::mce::self_contained_fragment(
                     source_owner.blob(),
                     span.start,
                     span.len(),
@@ -3448,22 +3448,44 @@ fn shape_id_floor(scene: &crate::shape::Scene<'_>, xml: &[u8]) -> Result<u32> {
 /// endpoints also reserve IDs even when their shapes are absent.
 fn max_shape_reference_id(xml: &[u8]) -> Result<Option<u32>> {
     let mut maximum = None;
-    let reference = visit_shape_ids(xml, |id| maximum = maximum.max(Some(id)))?;
+    let reference = visit_shape_ids(xml, |id| maximum = maximum.max(Some(id)), |_| {})?;
     Ok(maximum.max(reference))
 }
 
-/// Visit all PresentationML non-visual IDs and return the highest referenced
-/// ID. Historical patches used the scene maximum and the reference maximum
-/// for allocation, but must still prove that no other identity collides.
-pub(super) fn visit_shape_ids(xml: &[u8], mut non_visual: impl FnMut(u32)) -> Result<Option<u32>> {
+/// Include decoded identities and references without changing the lexical
+/// shape scene. Every literal OOXML namespace remains unchanged by decoding.
+pub(super) fn visit_shape_ids(
+    xml: &[u8],
+    non_visual: impl FnMut(u32),
+    reference: impl FnMut(u32),
+) -> Result<Option<u32>> {
+    scan_shape_ids(xml, true, non_visual, reference)
+}
+
+/// Earlier patches used the lexical scene plus only lexical references
+/// when choosing the next ID. The proof checks additional identities
+/// separately for collisions.
+pub(super) fn lexical_reference_max(xml: &[u8]) -> Result<Option<u32>> {
+    scan_shape_ids(xml, false, |_| {}, |_| {})
+}
+
+fn scan_shape_ids(
+    xml: &[u8],
+    decoded: bool,
+    mut non_visual: impl FnMut(u32),
+    mut reference: impl FnMut(u32),
+) -> Result<Option<u32>> {
     const P14: &[u8] = b"http://schemas.microsoft.com/office/powerpoint/2010/main";
     let mut reader = NsReader::from_reader(xml);
     reader.config_mut().trim_text(false);
     let mut maximum = None;
     loop {
-        let (namespace, event) = reader
-            .read_resolved_event()
-            .map_err(|error| Error::Xml(error.to_string()))?;
+        let event = if decoded {
+            crate::namespace::reader::identity_event(&mut reader)?
+        } else {
+            reader.read_event()?
+        };
+        let (namespace, event) = reader.resolver().resolve_event(event);
         let (Event::Start(element) | Event::Empty(element)) = event else {
             if matches!(event, Event::Eof) {
                 break;
@@ -3514,6 +3536,7 @@ pub(super) fn visit_shape_ids(xml: &[u8], mut non_visual: impl FnMut(u32)) -> Re
             if local.as_ref() == b"cNvPr" {
                 non_visual(value);
             } else {
+                reference(value);
                 maximum = maximum.max(Some(value));
             }
         }

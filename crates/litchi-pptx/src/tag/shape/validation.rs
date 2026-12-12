@@ -1,7 +1,6 @@
 use std::ops::Range;
 
 use super::codec::{anchor_id, scan_layout, selected_raw_span_with_limits};
-use crate::namespace::NsReader;
 use crate::tag::pml;
 use crate::{Error, Result};
 use litchi_core::xml::ReaderOrigin;
@@ -9,6 +8,7 @@ use litchi_ooxml_common::mce::{Capabilities, OffsetLimits, active_offsets};
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use litchi_opc::Part as OpcPart;
 use quick_xml::events::{BytesStart, Event};
+use quick_xml::reader::NsReader;
 
 pub(super) const P14: &str = "http://schemas.microsoft.com/office/powerpoint/2010/main";
 pub(super) const P15: &str = "http://schemas.microsoft.com/office/powerpoint/2012/main";

@@ -38,7 +38,6 @@ pub(crate) use package::{parse_time, validate_value_with_limits};
 
 use crate::Result;
 use crate::error::CodecLimitKind;
-use crate::namespace::NsReader;
 use crate::time::{Offset, ParseError as TimeParseError};
 use litchi_drawingml::coordinate::{Coordinate, Extent, ParseError as CoordinateParseError};
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
@@ -46,6 +45,7 @@ use litchi_opc::{BlobPart, OpcPackage, PackURI, Part};
 use quick_xml::XmlVersion;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, PrefixDeclaration, ResolveResult};
+use quick_xml::reader::NsReader;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 

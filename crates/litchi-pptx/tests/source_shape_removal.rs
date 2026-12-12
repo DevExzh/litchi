@@ -80,6 +80,10 @@ fn member(bytes: &[u8], name: &str) -> Vec<u8> {
 }
 
 fn rewrite_slide(bytes: &[u8], transform: impl FnOnce(Vec<u8>) -> Vec<u8>) -> Vec<u8> {
+    rewrite_member(bytes, SLIDE, transform)
+}
+
+fn rewrite_member(bytes: &[u8], part: &str, transform: impl FnOnce(Vec<u8>) -> Vec<u8>) -> Vec<u8> {
     let archive =
         ArchiveReader::new(bytes, soapberry_zip::office::ArchiveLimits::default()).unwrap();
     let names = archive.file_names().map(str::to_owned).collect::<Vec<_>>();
@@ -88,7 +92,7 @@ fn rewrite_slide(bytes: &[u8], transform: impl FnOnce(Vec<u8>) -> Vec<u8>) -> Ve
         StreamingArchiveWriter::new(soapberry_zip::office::StreamingArchiveLimits::default());
     for name in names {
         let payload = archive.read(&name).unwrap();
-        if name == SLIDE {
+        if name == part {
             writer
                 .write_stored(&name, &transform.take().unwrap()(payload))
                 .unwrap();
@@ -775,7 +779,7 @@ mod namespace_declarations {
 
     // Vary declarations without changing character data, relationship IDs or
     // embedded payloads. Default namespaces qualify elements only.
-    fn spelling(xml: &str, prefix: &str, uri: &str, alias: &str, escaped: &str) -> String {
+    fn spelling(xml: &str, prefix: &str, uri: &str, alias: &str) -> String {
         let ns = if alias.is_empty() {
             String::new()
         } else {
@@ -788,7 +792,7 @@ mod namespace_declarations {
         };
         xml.replace(
             &format!(r#"xmlns:{prefix}="{uri}""#),
-            &format!(r#"xmlns{ns}="{escaped}""#),
+            &format!(r#"xmlns{ns}="{uri}""#),
         )
         .replace(&format!("<{prefix}:"), &format!("<{name}"))
         .replace(&format!("</{prefix}:"), &format!("</{name}"))
@@ -825,98 +829,226 @@ mod namespace_declarations {
     }
 
     #[test]
-    fn tracked_slides_keep_identity_and_text_under_namespace_rewrites() {
+    fn tracked_slides_keep_identity_and_text_under_literal_prefix_rewrites() {
         for (bytes, next) in [(SAMPLE, 2051), (CONNECTORS, 10)] {
             let ids = shape_ids(bytes);
             let texts = source_texts(&open_source(bytes));
             for (prefix, uri) in [("p", PML), ("a", DML)] {
                 for alias in [prefix, "other", ""] {
-                    for spelling_of_i in ["i", "&#x69;", "&#105;"] {
-                        let encoded = uri.replace("/main", &format!("/ma{spelling_of_i}n"));
-                        let rewritten = rewrite_slide(bytes, |xml| {
-                            spelling(
-                                std::str::from_utf8(&xml).unwrap(),
-                                prefix,
-                                uri,
-                                alias,
-                                &encoded,
-                            )
+                    let rewritten = rewrite_slide(bytes, |xml| {
+                        spelling(std::str::from_utf8(&xml).unwrap(), prefix, uri, alias)
                             .into_bytes()
-                        });
-                        assert_eq!(shape_ids(&rewritten), ids);
-                        assert_eq!(source_texts(&open_source(&rewritten)), texts);
-                        add_twice(&rewritten, next);
-                    }
+                    });
+                    assert_eq!(shape_ids(&rewritten), ids);
+                    assert_eq!(source_texts(&open_source(&rewritten)), texts);
+                    add_twice(&rewritten, next);
                 }
             }
         }
     }
 
+    const OFFICE: &[u8] =
+        include_bytes!("../../../test-data/microsoft-office/powerpoint/powerpoint-text-table.pptx");
+
+    fn redeclare(part: &str, tag: &str, uri: &str) -> Vec<u8> {
+        rewrite_member(OFFICE, part, |data| {
+            let xml = std::str::from_utf8(&data).unwrap();
+            assert!(xml.contains(&format!("<{tag}>")));
+            xml.replace(&format!("<{tag}>"), &format!(r#"<{tag} xmlns:a="{uri}">"#))
+                .into_bytes()
+        })
+    }
+
     #[test]
-    fn aliased_non_visual_ids_and_tree_extensions_use_decoded_namespaces() {
-        let element = r#"<p:sp><p:nvSpPr><p:cNvPr id="5" name="Shape 5"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/></p:sp>"#;
-        let targets = [
-            element.replace("<p:cNvPr", "<z:cNvPr"),
-            element.replace("p:nvSpPr", "z:nvSpPr"),
-            element.replace("p:", "z:"),
-            element.replace("p:sp>", "z:sp>"),
-            format!(r#"<p:grpSp><p:nvGrpSpPr><p:cNvPr id="3" name="Group"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>{}</p:grpSp>"#,element.replace("<p:cNvPr","<z:cNvPr")),
-            r#"<p:pic><p:nvPicPr><z:cNvPr id="5" name="Photo"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr/></p:pic>"#.into(),
-            format!(r#"<p:grpSp><p:nvGrpSpPr><z:cNvPr id="5" name="Group"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>{}</p:grpSp>"#,element.replace(r#"id="5""#,r#"id="3""#)),
-            element.to_owned(),
-            element.replace(r#"id="5""#,r#"id="&#53;""#),
-            element.replace("<p:cNvPr",r#"<cNvPr xmlns="URI""#),
-            element.replace(r#"id="5""#,r#"id=" 05 ""#),
-        ];
-        for target in targets {
-            for uri in [PML.to_owned(), PML.replace("/main", "/ma&#x69;n")] {
-                let xml = format!(
-                    r#"<p:sld xmlns:p="{PML}" xmlns:a="{DML}" xmlns:z="{uri}"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="4" name="Group"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>{}{}<z:extLst/></p:spTree></p:cSld></p:sld>"#,
-                    element.replace(r#"id="5""#, r#"id="2""#),
-                    target.replace("URI", &uri)
-                );
-                let bytes = rewrite_slide(SAMPLE, |_| xml.into_bytes());
-                let output = add_twice(&bytes, 6);
-                let xml = std::str::from_utf8(&output).unwrap();
-                assert!(xml.contains("</p:sp><z:extLst/></p:spTree>"));
-            }
+    fn local_declarations_keep_notes_and_scene_text_lexical() {
+        for (uri, visible) in [
+            (DML.to_owned(), true),
+            (DML.replace("/main", "/ma&#x69;n"), false),
+        ] {
+            let bytes = redeclare("ppt/notesSlides/notesSlide1.xml", "p:txBody", &uri);
+            let source = open_source(&bytes);
+            let page = source
+                .presentation()
+                .unwrap()
+                .slide(Position::new(0))
+                .unwrap()
+                .notes()
+                .unwrap()
+                .unwrap();
+            let marker = |text: &str| text.contains("PPT_NOTES_001");
+            assert_eq!(page.text().is_some_and(marker), visible);
+            assert_eq!(
+                page.scene()
+                    .views()
+                    .any(|shape| shape.text().is_some_and(marker)),
+                visible
+            );
+            let package = Package::from_bytes(&bytes).unwrap();
+            let eager = package.presentation().unwrap();
+            let slide = eager.slide(0).unwrap().unwrap();
+            assert_eq!(
+                slide.notes().unwrap().unwrap().text().is_some_and(marker),
+                visible
+            );
         }
     }
 
     #[test]
-    fn transferred_shapes_resolve_inherited_prefixes_once() {
-        let transfer = |bytes: &[u8]| {
-            let source = Package::from_reader(std::io::Cursor::new(bytes.to_vec())).unwrap();
-            let destination = Package::from_reader(std::io::Cursor::new(SAMPLE.to_vec())).unwrap();
-            let mut edit = destination.edit().unwrap();
-            let id = edit
-                .transfer_shape(
-                    &source.opened_presentation().unwrap(),
-                    0usize,
-                    0usize,
-                    0usize,
-                )
+    fn local_declarations_keep_shape_and_cell_text_lexical() {
+        for (uri, visible) in [
+            (DML.to_owned(), true),
+            (DML.replace("/main", "/ma&#105;n"), false),
+        ] {
+            let bytes = redeclare("ppt/slides/slide3.xml", "a:t", &uri);
+            let source = open_source(&bytes);
+            let scene = source
+                .presentation()
+                .unwrap()
+                .slide(Position::new(2))
+                .unwrap()
+                .scene()
                 .unwrap();
-            let published = edit.commit().unwrap().into_package();
-            (id, member(&published.to_bytes().unwrap(), SLIDE))
-        };
-        for (prefix, uri) in [("p", PML), ("a", DML)] {
-            for alias in [prefix, "other", ""] {
-                let rewrite = |encoded: &str| {
-                    rewrite_slide(SAMPLE, |xml| {
-                        spelling(
-                            std::str::from_utf8(&xml).unwrap(),
-                            prefix,
-                            uri,
-                            alias,
-                            encoded,
-                        )
-                        .into_bytes()
-                    })
-                };
-                let plain = transfer(&rewrite(uri));
-                let escaped = transfer(&rewrite(&uri.replace("/main", "/ma&#105;n")));
-                assert_eq!(plain, escaped);
+            let title = scene
+                .iter()
+                .find(|h| h.view().text_body().unwrap().is_some())
+                .unwrap();
+            assert_eq!(
+                title
+                    .view()
+                    .text()
+                    .unwrap_or_default()
+                    .contains("Native table"),
+                visible
+            );
+            assert_eq!(
+                title
+                    .view()
+                    .text_body()
+                    .unwrap()
+                    .unwrap()
+                    .text()
+                    .contains("Native table"),
+                visible
+            );
+            let frame = scene
+                .iter()
+                .find(|h| matches!(h.view(), litchi_pptx::shape::Shape::Table(_)))
+                .unwrap();
+            let table = frame.table().unwrap();
+            let row = table.rows().unwrap()[0];
+            let cell = row.cells().unwrap()[0];
+            assert_eq!(cell.text().unwrap(), if visible { "Item" } else { "" });
+            assert_eq!(
+                cell.text_body().unwrap().unwrap().text(),
+                if visible { "Item" } else { "" }
+            );
+        }
+    }
+
+    #[test]
+    fn unused_undefined_binding_is_readable_but_refuses_id_allocation() {
+        let bytes = rewrite_slide(SAMPLE, |data| {
+            String::from_utf8(data)
+                .unwrap()
+                .replace(
+                    "<p:spTree>",
+                    r#"<p:spTree xmlns:unused="urn:&unresolved;">"#,
+                )
+                .into_bytes()
+        });
+        let source = open_source(&bytes);
+        assert_eq!(source_texts(&source), source_texts(&open_source(SAMPLE)));
+        let mut edit = source.edit().unwrap();
+        assert!(matches!(
+            edit.add_text_box(0, "New", (0, 0, 100, 100)),
+            Err(litchi_pptx::Error::Xml(_))
+        ));
+        assert_eq!(source.to_bytes().unwrap(), bytes);
+    }
+
+    #[test]
+    fn malformed_declarations_preserve_read_results_and_error_kinds() {
+        for value in ["urn:&unresolved;", "urn:&#x110000;", ""] {
+            for prefix in ["unused", "default", "p", "a", "r"] {
+                for part in [
+                    "ppt/presentation.xml",
+                    SLIDE,
+                    "ppt/notesSlides/notesSlide1.xml",
+                    "ppt/slideLayouts/slideLayout1.xml",
+                    "ppt/slideMasters/slideMaster1.xml",
+                ] {
+                    let bytes = rewrite_member(OFFICE, part, |data| {
+                        let mut xml = String::from_utf8(data).unwrap();
+                        let start = xml.find("<p:").unwrap();
+                        let end = start + xml[start..].find('>').unwrap();
+                        let attr = if prefix == "default" {
+                            "xmlns".to_string()
+                        } else {
+                            format!("xmlns:{prefix}")
+                        };
+                        let needle = format!(" {attr}=\"");
+                        if let Some(offset) = xml[start..end].find(&needle) {
+                            let begin = start + offset + needle.len();
+                            let finish = begin + xml[begin..].find('"').unwrap();
+                            xml.replace_range(begin..finish, value);
+                        } else {
+                            let pos = start + xml[start..].find(' ').unwrap();
+                            xml.insert_str(pos, &format!(r#" {attr}="{value}""#));
+                        }
+                        xml.into_bytes()
+                    });
+                    let result = SourcePackage::from_read_at(Arc::new(OwnedSource::new(bytes)))
+                        .and_then(|s| s.presentation());
+                    if part == "ppt/presentation.xml"
+                        && matches!(prefix, "p" | "r")
+                        && !value.is_empty()
+                    {
+                        assert!(matches!(
+                            result.and_then(|p| p.slide_count()),
+                            Err(litchi_pptx::Error::Invalid(_))
+                        ));
+                        continue;
+                    }
+                    let presentation = result.unwrap();
+                    assert_eq!(presentation.slide_count().unwrap(), 3);
+                    let slide = presentation.slide(Position::new(0)).unwrap();
+                    let scene = slide.scene();
+                    let notes = slide.notes();
+                    if part == SLIDE && !(prefix == "default" && value.is_empty()) {
+                        if prefix == "p" && !value.is_empty() {
+                            assert!(matches!(scene, Err(litchi_pptx::Error::Invalid(_))));
+                        } else {
+                            assert!(matches!(
+                                scene,
+                                Err(litchi_pptx::Error::MarkupCompatibility(_))
+                            ));
+                        }
+                        assert!(matches!(
+                            notes,
+                            Err(litchi_pptx::Error::MarkupCompatibility(_))
+                        ));
+                        continue;
+                    }
+                    assert_eq!(scene.unwrap().len(), 2);
+                    match (part, prefix, value) {
+                        ("ppt/notesSlides/notesSlide1.xml", "p", _)
+                        | ("ppt/notesSlides/notesSlide1.xml", "a", "")
+                        | ("ppt/presentation.xml", "p" | "a" | "r", "") => {
+                            assert!(matches!(notes, Err(litchi_pptx::Error::Invalid(_))));
+                        },
+                        ("ppt/notesSlides/notesSlide1.xml", "a", _) => {
+                            assert!(notes.unwrap().unwrap().text().is_none());
+                        },
+                        _ => assert!(
+                            notes
+                                .unwrap()
+                                .unwrap()
+                                .text()
+                                .unwrap()
+                                .contains("PPT_NOTES_001")
+                        ),
+                    }
+                }
             }
         }
     }

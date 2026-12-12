@@ -1,11 +1,11 @@
 //! Bounded planning for atomic whole-slide removal with the Parts the slide owns.
 
-use crate::namespace::NsReader;
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 use litchi_opc::{OpcPackage, PackURI, Part};
 use quick_xml::XmlVersion;
 use quick_xml::events::Event;
 use quick_xml::name::{Namespace, ResolveResult};
+use quick_xml::reader::NsReader;
 
 use super::copy_plan::{
     has_signature_infrastructure, reject_unknown_non_part_members, resolve_slide,

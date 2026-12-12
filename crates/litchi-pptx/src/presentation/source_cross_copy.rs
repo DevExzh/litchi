@@ -13,7 +13,6 @@ use std::fmt::Write as _;
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
 
-use crate::namespace::NsReader;
 use litchi_core::xml::ReaderOrigin;
 use litchi_core::{ExecutionContext, ExecutionError, Reservation, Resource, SourceVersion};
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
@@ -25,6 +24,7 @@ use litchi_opc::{
 use quick_xml::XmlVersion;
 use quick_xml::events::{BytesRef, Event};
 use quick_xml::name::{Namespace, ResolveResult};
+use quick_xml::reader::NsReader;
 use sha2::{Digest, Sha256};
 
 use super::source::{SourceBackedPresentation, SourceBackedPresentationEditor};
@@ -2703,9 +2703,7 @@ fn direct_embedded_images(
                         if attribute.key.prefix().is_none() && key == b"uri" && !uri_seen {
                             uri_seen = true;
                             chart_uri_matches =
-                                crate::namespace::decoded_uri(&attribute.value, reader.decoder())?
-                                    .as_bytes()
-                                    == expected_chart_namespace;
+                                attribute.value.as_ref() == expected_chart_namespace;
                         } else {
                             return refusal(
                                 SlideCopyRefusal::UnknownSemanticSurface,

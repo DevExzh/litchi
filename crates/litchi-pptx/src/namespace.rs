@@ -1,14 +1,14 @@
 //! `PresentationML` namespace and relationship decoding helpers.
 
-mod reader;
+pub(crate) mod reader;
 
-pub(crate) use reader::{NsReader, decoded_uri, inherited, push_bindings, self_contained_fragment};
-
-use crate::{Error, Result};
 use litchi_ooxml_common::xml::unqualified_attribute_value;
 use quick_xml::encoding::Decoder;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, NamespaceResolver, QName, ResolveResult};
+use quick_xml::reader::NsReader;
+
+use crate::{Error, Result};
 
 pub(crate) const PRESENTATIONML_NAMESPACE: &[u8] =
     b"http://schemas.openxmlformats.org/presentationml/2006/main";

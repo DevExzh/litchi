@@ -1,13 +1,13 @@
 //! Source-preserving insertion through native authoring and OPC metadata plans.
 use super::model::invalid;
 use super::{Patch, Snapshot};
-use crate::namespace::NsReader;
 use crate::{Error, Result};
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 use litchi_opc::{BlobPart, PackURI, Part, SourceLimits, TargetMode};
 use quick_xml::{
     events::Event,
     name::{Namespace, ResolveResult},
+    reader::NsReader,
 };
 
 fn refuse(reason: &'static str) -> Error {

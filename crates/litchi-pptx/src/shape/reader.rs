@@ -2,7 +2,6 @@
 
 use std::{borrow::Cow, ops::Range, str};
 
-use crate::namespace::NsReader;
 use litchi_core::xml::ReaderOrigin;
 use litchi_ooxml_common::mce::{Capabilities, process_markup_compatibility};
 use litchi_ooxml_common::relationships::{
@@ -16,6 +15,7 @@ use quick_xml::{
     XmlVersion,
     events::{BytesStart, Event},
     name::{Namespace, NamespaceResolver, ResolveResult},
+    reader::NsReader,
 };
 use thiserror::Error as ThisError;
 

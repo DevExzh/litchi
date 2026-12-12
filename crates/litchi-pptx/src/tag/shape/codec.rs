@@ -24,7 +24,6 @@ use super::validation::{
     preserved_anchor_uses, shape_mce_capabilities, shape_offset_limits, take_active, try_push,
     validate_owner_content_type, validate_staged_anchor, xml_error, xml_position,
 };
-use crate::namespace::NsReader;
 use crate::package::signature::{refuse_signed_change, settle_unsigned_change};
 use crate::tag::{
     CONTENT_TYPE, Conformance, Limits, List, Source, available_part_name,
@@ -38,6 +37,7 @@ use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use litchi_opc::{OpcPackage, PackURI, Part as OpcPart, XmlPart};
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
+use quick_xml::reader::NsReader;
 use std::ops::Range;
 
 const MAX_RELATIONSHIP_ID_BYTES: usize = 4_096;

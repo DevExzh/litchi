@@ -13,9 +13,9 @@ use litchi_ooxml_common::xml::{DRAWINGML_NAMESPACE, STRICT_DRAWINGML_NAMESPACE};
 use quick_xml::Reader;
 use quick_xml::encoding::Decoder;
 
-use crate::namespace::NsReader;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, NamespaceResolver, ResolveResult};
+use quick_xml::reader::NsReader;
 
 use super::model::{Slide, invalid};
 use crate::{Error, Result};
@@ -2019,9 +2019,12 @@ fn scan_shape_tree(xml: &[u8], before_extensions: bool) -> Result<(usize, usize,
     let mut insertion = None;
     loop {
         let start = position(&reader, origin)?;
-        let (namespace, event) = reader
-            .read_resolved_event()
-            .map_err(|error| Error::Xml(error.to_string()))?;
+        let (namespace, event) = if before_extensions {
+            let event = crate::namespace::reader::identity_event(&mut reader)?;
+            reader.resolver().resolve_event(event)
+        } else {
+            reader.read_resolved_event()?
+        };
         let pml_namespace = is_presentation_namespace(&namespace);
         if before_extensions
             && tree_depth == Some(depth)
@@ -2198,7 +2201,13 @@ pub(super) fn plain_transfer(
     selected: impl Iterator<Item = Range<usize>>,
     destination: &[u8],
 ) -> bool {
-    plain_markup(source, selected, false).unwrap_or(false)
+    matches!(
+        crate::namespace::reader::referenced_declarations(source),
+        Ok(false)
+    ) && matches!(
+        crate::namespace::reader::referenced_declarations(destination),
+        Ok(false)
+    ) && plain_markup(source, selected, false).unwrap_or(false)
         && plain_markup(destination, std::iter::once(0..destination.len()), true).unwrap_or(false)
 }
 

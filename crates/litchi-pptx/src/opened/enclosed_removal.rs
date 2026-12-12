@@ -11,9 +11,9 @@
 use std::collections::BTreeSet;
 use std::ops::Range;
 
-use crate::namespace::NsReader;
 use litchi_core::xml::ReaderOrigin;
 use quick_xml::events::Event;
+use quick_xml::reader::NsReader;
 
 use super::xml::{
     MAX_XML_DEPTH, is_presentation_namespace, position, shape_removal_plan_in, span_bytes,

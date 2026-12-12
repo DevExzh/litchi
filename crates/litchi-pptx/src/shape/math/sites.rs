@@ -11,10 +11,10 @@
 
 use std::ops::Range;
 
-use crate::namespace::NsReader;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
+use quick_xml::reader::NsReader;
 
 use super::{A14, MATH, MAX_DEPTH, MAX_NODES, MCE, PML, STRICT_PML, invalid};
 use crate::{Error, Result};

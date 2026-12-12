@@ -145,7 +145,7 @@ pub(crate) fn normalize_shape_removal_pair_with_limits(
     }
     ids.clear();
     let mut unique = true;
-    super::transaction::visit_shape_ids(complete, |id| unique &= ids.insert(id))?;
+    super::transaction::visit_shape_ids(complete, |id| unique &= ids.insert(id), |_| {})?;
     if !unique {
         return Ok(None);
     }
@@ -199,6 +199,19 @@ pub(crate) fn normalize_shape_removal_pair_with_limits(
         Ok(()) => {},
         Err(Error::Refused(_)) => return Ok(None),
         Err(error) => return Err(error),
+    }
+    // The inverse direction must not prove an unsafe deletion by ignoring
+    // an endpoint whose DrawingML binding contains an XML reference.
+    if crate::namespace::reader::referenced_declarations(candidate)? {
+        let mut dangling = false;
+        super::transaction::visit_shape_ids(
+            candidate,
+            |_| {},
+            |id| dangling |= removed_ids.contains(&id),
+        )?;
+        if dangling {
+            return Ok(None);
+        }
     }
     Ok(Some(if forward {
         NormalizedPair {
@@ -281,20 +294,38 @@ pub(super) fn strip_text_box_suffix(
     let stripped = strip_ranges(candidate, &[span])?;
     let retained = append_source.unwrap_or(&stripped);
     let mut floor = retained_max.max(1);
+    // A replacement can leave gaps, so compare actual IDs rather than
+    // the interval containing them. A decoded reference must not acquire
+    // a newly added target that the lexical reader could not see.
+    let added_id = |id| {
+        added
+            .binary_search_by_key(&Some(id), |shape| shape.id())
+            .is_ok()
+    };
+    let mut identities = BTreeSet::new();
     let mut collision = false;
-    let reference = super::transaction::visit_shape_ids(retained, |id| {
-        if legacy {
-            // The suffix is strictly increasing. A gap can contain the
-            // tree's own ID without any of the surviving boxes using it.
-            collision |= added
-                .binary_search_by_key(&Some(id), |shape| shape.id())
-                .is_ok();
-        } else {
-            floor = floor.max(id);
-        }
-    })?;
+    let mut referenced = false;
+    let decoded_max = super::transaction::visit_shape_ids(
+        retained,
+        |id| {
+            if legacy {
+                collision |= !identities.insert(id) || added_id(id);
+            } else {
+                floor = floor.max(id);
+            }
+        },
+        |id| referenced |= legacy && added_id(id),
+    )?;
+    if collision || referenced {
+        return Ok(None);
+    }
+    let reference = if legacy {
+        super::transaction::lexical_reference_max(retained)?
+    } else {
+        decoded_max
+    };
     floor = floor.max(reference.unwrap_or(1));
-    if collision || first_id <= floor || (consecutive && floor.checked_add(1) != Some(first_id)) {
+    if first_id <= floor || (consecutive && floor.checked_add(1) != Some(first_id)) {
         return Ok(None);
     }
     Ok(Some(stripped))

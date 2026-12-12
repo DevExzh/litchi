@@ -10,7 +10,6 @@
 use std::collections::HashSet;
 use std::ops::Range;
 
-use crate::namespace::NsReader;
 use litchi_core::Position;
 use litchi_core::xml::ReaderOrigin;
 use litchi_drawingml::coordinate::{Coordinate, Extent};
@@ -18,6 +17,7 @@ use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::XmlVersion;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
+use quick_xml::reader::NsReader;
 
 use crate::{Error, Result};
 

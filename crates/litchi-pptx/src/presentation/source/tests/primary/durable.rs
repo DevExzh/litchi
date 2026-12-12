@@ -782,3 +782,145 @@ fn historical_namespace_aliases_cannot_hide_collisions_or_misplaced_boxes() {
         }
     }
 }
+
+/// Recreate the historical length-prefixed payloads using the ID allocated
+/// from the lexical scene. Decode the two directions independently.
+fn check_legacy_addition(xml: &str, historical_id: u32, accepted: bool, fresh_id: u32) {
+    let bytes = with_first_slide(xml.as_bytes());
+    let source = fresh(bytes.clone());
+    let mut edit = source.edit().unwrap();
+    assert_eq!(
+        edit.add_text_box(0, "New", (0, 0, 100, 100)).unwrap(),
+        fresh_id
+    );
+    let commit = edit.commit().unwrap();
+    let forward = commit.patch().to_bytes().unwrap();
+    let inverse = commit.patch().inverse().to_bytes().unwrap();
+    let (before, after) = xmls(&forward);
+    let historical = std::str::from_utf8(after)
+        .unwrap()
+        .replace(
+            &format!(r#"id="{fresh_id}" name="Text Box {fresh_id}""#),
+            &format!(r#"id="{historical_id}" name="Text Box {historical_id}""#),
+        )
+        .replace("<a:t>New", r#"<a:t xml:space="preserve">New"#);
+    let add = Patch::from_bytes(&with_xmls(&forward, before, historical.as_bytes()));
+    let undo = Patch::from_bytes(&with_xmls(&inverse, historical.as_bytes(), before));
+    if !accepted {
+        assert!(add.is_err() && undo.is_err());
+        return;
+    }
+    let changed = source.apply(&add.unwrap()).unwrap().into_package();
+    let undo = undo.unwrap();
+    assert_eq!(
+        changed
+            .apply(&undo)
+            .unwrap()
+            .into_package()
+            .to_bytes()
+            .unwrap(),
+        bytes
+    );
+    let _ = fresh(changed.to_bytes().unwrap()).apply(&undo).unwrap();
+}
+
+#[test]
+fn legacy_mixed_identity_patches_use_the_lexical_scene_and_decoded_collisions() {
+    const PML: &str = "http://schemas.openxmlformats.org/presentationml/2006/main";
+    const DML: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
+    let element = r#"<p:sp><p:nvSpPr><p:cNvPr id="5" name="Shape 5"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/></p:sp>"#;
+    let group = |tag: &str, id: u32, child: &str| {
+        format!(
+            r#"<p:grpSp><p:nvGrpSpPr><{tag} id="{id}" name="Group"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>{child}</p:grpSp>"#
+        )
+    };
+    let picture = r#"<p:pic><p:nvPicPr><z:cNvPr id="5" name="Photo"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr/></p:pic>"#;
+    let uri = PML.replace("/main", "/ma&#x69;n");
+    let escaped = element.replace("<p:cNvPr", "<z:cNvPr");
+    let child = element.replace(r#"id="5""#, r#"id="3""#);
+    // Each case pairs the old XML with the ID chosen from its lexical
+    // scene. Only the two group cases collide with the tree's own ID 4.
+    for (target, id) in [
+        (escaped.clone(), 3),
+        (element.replace("p:nvSpPr", "z:nvSpPr"), 6),
+        (element.replace("p:", "z:"), 3),
+        (element.replace("p:sp>", "z:sp>"), 3),
+        (group("p:cNvPr", 3, &escaped), 4),
+        (picture.to_owned(), 3),
+        (group("z:cNvPr", 5, &child), 4),
+        (element.to_owned(), 6),
+        (element.replace(r#"id="5""#, r#"id="&#53;""#), 6),
+        (
+            element.replace("<p:cNvPr", &format!(r#"<cNvPr xmlns="{uri}""#)),
+            3,
+        ),
+        (element.replace(r#"id="5""#, r#"id=" 05 ""#), 3),
+    ] {
+        let xml = format!(
+            r#"<p:sld xmlns:p="{PML}" xmlns:a="{DML}" xmlns:z="{uri}"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="4" name="Group"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>{}{}</p:spTree></p:cSld></p:sld>"#,
+            element.replace(r#"id="5""#, r#"id="2""#),
+            target
+        );
+        check_legacy_addition(&xml, id, id != 4, 6);
+    }
+}
+
+fn connector(target: u32) -> String {
+    format!(
+        r#"<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="1" name="link"/><p:cNvCxnSpPr><d:stCxn xmlns:d="http://schemas.openxmlformats.org/drawingml/2006/ma&#105;n" id="{target}" idx="0"/></p:cNvCxnSpPr><p:nvPr/></p:nvCxnSpPr><p:spPr/></p:cxnSp>"#
+    )
+}
+
+#[test]
+fn legacy_connector_references_reserve_only_their_actual_decoded_target() {
+    let wire = wire(&fresh(fixture()), "changed");
+    let (before, _) = xmls(&wire);
+    for (id, accepted) in [(3, false), (91, true)] {
+        let xml = std::str::from_utf8(before)
+            .unwrap()
+            .replace("</p:spTree>", &format!("{}</p:spTree>", connector(id)));
+        check_legacy_addition(&xml, 3, accepted, id + 1);
+    }
+}
+
+#[test]
+fn legacy_removal_cannot_orphan_a_connector_hidden_by_a_namespace_reference() {
+    let encoded = wire(&fresh(fixture()), "changed");
+    let (slide, _) = xmls(&encoded);
+    let before = std::str::from_utf8(slide)
+        .unwrap()
+        .replace("</p:spTree>", &format!("{}</p:spTree>", connector(2)));
+    let mut after = before.clone();
+    let first = after.find("<p:sp>").unwrap();
+    let end = after.find("</p:sp>").unwrap() + "</p:sp>".len();
+    after.replace_range(first..end, "");
+    for (from, to) in [(&before, &after), (&after, &before)] {
+        let patch = [
+            b"LPSX0004".as_slice(),
+            &with_xmls(&encoded, from.as_bytes(), to.as_bytes()),
+        ]
+        .concat();
+        assert!(Patch::from_bytes(&patch).is_err());
+    }
+}
+
+#[test]
+fn undecodable_owner_namespace_refuses_durable_replay() {
+    let encoded = wire(&fresh(fixture()), "changed");
+    let (before, after) = xmls(&encoded);
+    let malformed = |part: &[u8]| {
+        std::str::from_utf8(part).unwrap().replace(
+            "<p:spTree>",
+            r#"<p:spTree xmlns:unused="urn:&unresolved;">"#,
+        )
+    };
+    let xml = malformed(before);
+    assert!(matches!(
+        Patch::from_bytes(&with_xmls(
+            &encoded,
+            xml.as_bytes(),
+            malformed(after).as_bytes()
+        )),
+        Err(Error::Xml(_))
+    ));
+}

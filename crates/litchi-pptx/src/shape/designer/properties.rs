@@ -13,12 +13,12 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use crate::namespace::NsReader;
 use litchi_core::xml::ReaderOrigin;
 use litchi_opc::constants::content_type as ct;
 use litchi_opc::{OpcPackage, PackURI};
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
+use quick_xml::reader::NsReader;
 
 use super::{DrawingProperties, Limits, P202_NAMESPACE, PROPERTIES_EXTENSION_URI};
 use crate::Result;

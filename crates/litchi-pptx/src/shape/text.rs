@@ -4,15 +4,16 @@
 //! they preserve the source bytes and allocate only the requested text result
 //! or the caller's selected ranges.
 
-use crate::namespace::NsReader;
 use crate::{Error, Result};
 use litchi_core::xml::ReaderOrigin;
+use litchi_ooxml_common::private::BindingTracker;
 use litchi_ooxml_common::xml::{
     DRAWINGML_NAMESPACE, STRICT_DRAWINGML_NAMESPACE, decode_xml_reference,
 };
 use quick_xml::XmlVersion;
 use quick_xml::events::Event;
 use quick_xml::name::{Namespace, QName, ResolveResult};
+use quick_xml::reader::Reader;
 
 /// Maximum nesting depth accepted by the `DrawingML` text and range scanners,
 /// matching the hardened slide element scanner.
@@ -50,7 +51,9 @@ fn is_drawingml_name(
 ///
 /// Returns an error if the input cannot be read or is malformed.
 pub fn extract(xml_bytes: &[u8], paragraph_separator: Option<char>) -> Result<String> {
-    let mut reader = NsReader::from_reader(xml_bytes);
+    let mut reader = Reader::from_reader(xml_bytes);
+    let mut tracker = BindingTracker::new();
+    let mut pending_pop = false;
     let mut result = String::with_capacity(xml_bytes.len() / 8);
     let mut fragment_prefix: Option<Option<Vec<u8>>> = None;
     let mut depth = 0usize;
@@ -61,9 +64,33 @@ pub fn extract(xml_bytes: &[u8], paragraph_separator: Option<char>) -> Result<St
     let mut seen_paragraph = false;
 
     loop {
-        let (namespace, event) = reader
-            .read_resolved_event()
+        if pending_pop {
+            tracker.pop();
+            pending_pop = false;
+        }
+        let event = reader
+            .read_event()
             .map_err(|error| Error::Xml(error.to_string()))?;
+        let namespace = match &event {
+            Event::Start(element) => {
+                tracker
+                    .push(element)
+                    .map_err(|error| Error::Xml(error.to_string()))?;
+                tracker.resolve_element(element.name()).0
+            },
+            Event::Empty(element) => {
+                tracker
+                    .push(element)
+                    .map_err(|error| Error::Xml(error.to_string()))?;
+                pending_pop = true;
+                tracker.resolve_element(element.name()).0
+            },
+            Event::End(element) => {
+                pending_pop = true;
+                tracker.resolve_element(element.name()).0
+            },
+            _ => ResolveResult::Unbound,
+        };
         if fragment_prefix.is_none()
             && let Event::Start(element) = &event
             && !matches!(namespace, ResolveResult::Bound(_))
@@ -212,20 +239,46 @@ pub fn scan_ranges(
         Other,
     }
 
-    let mut reader = NsReader::from_reader(xml_bytes);
+    let mut reader = Reader::from_reader(xml_bytes);
     let origin = ReaderOrigin::of(xml_bytes);
+    let mut tracker = BindingTracker::new();
+    let mut pending_pop = false;
     let mut fragment_prefix: Option<Option<Vec<u8>>> = None;
     let mut capture: Option<(usize, usize)> = None;
     let mut depth = 0usize;
     let mut nodes = 0usize;
     loop {
+        if pending_pop {
+            tracker.pop();
+            pending_pop = false;
+        }
         let event_start = origin
             .offset(reader.buffer_position())
             .ok_or_else(|| Error::Invalid("DrawingML offset does not fit usize".to_string()))?;
         let event = {
-            let (namespace, event) = reader
-                .read_resolved_event()
+            let event = reader
+                .read_event()
                 .map_err(|error| Error::Xml(error.to_string()))?;
+            let namespace = match &event {
+                Event::Start(element) => {
+                    tracker
+                        .push(element)
+                        .map_err(|error| Error::Xml(error.to_string()))?;
+                    tracker.resolve_element(element.name()).0
+                },
+                Event::Empty(element) => {
+                    tracker
+                        .push(element)
+                        .map_err(|error| Error::Xml(error.to_string()))?;
+                    pending_pop = true;
+                    tracker.resolve_element(element.name()).0
+                },
+                Event::End(element) => {
+                    pending_pop = true;
+                    tracker.resolve_element(element.name()).0
+                },
+                _ => ResolveResult::Unbound,
+            };
             if fragment_prefix.is_none()
                 && let Event::Start(element) = &event
                 && !matches!(namespace, ResolveResult::Bound(_))

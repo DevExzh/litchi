@@ -6233,3 +6233,27 @@ fn plain_transfer_ignores_directive_names_in_text_comments_and_unused_bindings()
     );
     Ok(())
 }
+
+#[test]
+fn transferred_namespace_references_select_original_route_even_on_unselected_siblings() -> Result<()>
+{
+    for referenced_source in [true, false] {
+        let mut source = opened_plain_slide_package()?;
+        let mut destination = opened_plain_slide_package()?;
+        rewrite_slide_xml(&mut destination, 0, |xml| {
+            xml.replacen(r#"<p:cNvPr id="1""#, r#"<p:cNvPr id="40""#, 1)
+        })?;
+        let owner = if referenced_source {
+            &mut source
+        } else {
+            &mut destination
+        };
+        rewrite_slide_xml(owner, 0, |xml| {
+            xml.replace("</p:spTree>", r#"<p:sp xmlns:q="urn:&#97;"><p:nvSpPr><p:cNvPr id="3" name="Sibling"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/></p:sp></p:spTree>"#)
+        })?;
+        let mut edit = destination.edit()?;
+        let id = edit.transfer_shape(&source.opened_presentation()?, 0usize, 0usize, 0usize)?;
+        assert_eq!(id, if referenced_source { 3 } else { 4 });
+    }
+    Ok(())
+}
