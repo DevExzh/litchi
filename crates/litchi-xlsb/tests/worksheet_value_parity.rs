@@ -89,8 +89,15 @@ fn with_cells(cells: &[u8]) -> Vec<u8> {
 
 type Values = Vec<(u32, u32, CellValue)>;
 
-fn read(bytes: &[u8], stream: bool) -> Result<(Values, ToleranceReport), PackageError> {
-    let book = SourceBackedWorkbook::from_reader(Cursor::new(bytes.to_vec()))?;
+fn read(
+    bytes: &[u8],
+    stream: bool,
+    limits: Limits,
+) -> Result<(Values, ToleranceReport), PackageError> {
+    let book = SourceBackedWorkbook::from_reader_with_options(
+        Cursor::new(bytes.to_vec()),
+        litchi_xlsb::OpenOptions::new().raw_limits(limits),
+    )?;
     let sheet = book.worksheet_by_index(0)?.unwrap();
     let mut values = Vec::new();
     if stream {
@@ -118,8 +125,13 @@ fn extensions(report: &ToleranceReport) -> Vec<(u16, u32)> {
 
 #[track_caller]
 fn compare(bytes: &[u8]) -> Result<Vec<(u16, u32)>, PackageError> {
-    let grid = read(bytes, false);
-    let stream = read(bytes, true);
+    compare_with_limits(bytes, Limits::DEFAULT)
+}
+
+#[track_caller]
+fn compare_with_limits(bytes: &[u8], limits: Limits) -> Result<Vec<(u16, u32)>, PackageError> {
+    let grid = read(bytes, false, limits);
+    let stream = read(bytes, true, limits);
     match (grid, stream) {
         (Ok((expected, grid_report)), Ok((actual, stream_report))) => {
             assert_eq!(expected.len(), actual.len());
@@ -237,6 +249,26 @@ fn all_cached_types_check_both_formula_streams() {
 }
 
 #[test]
+fn raw_limits_apply_before_following_declared_formula_lengths() {
+    for (kind, cached) in caches() {
+        for start in [2, 9] {
+            let mut frame = FORMULA.to_vec();
+            frame[start..start + 4].copy_from_slice(&4097u32.to_le_bytes());
+            let data = cell(kind, 0, &[&cached[..], &frame].concat());
+            let bytes = package(&with_cells(&data), true, false);
+            assert!(matches!(
+                compare_with_limits(&bytes, Limits::new(4096, 4096)),
+                Err(PackageError::Wire(litchi_xlsb::raw::Error::PayloadLimit {
+                    length: 4097,
+                    limit: 4096,
+                    ..
+                }))
+            ));
+        }
+    }
+}
+
+#[test]
 fn every_cell_kind_rejects_short_payloads_and_reports_extensions() {
     let mut kinds = vec![
         (kind::CELL_BLANK, vec![]),
@@ -294,15 +326,14 @@ fn scalar_conversions_coordinates_and_adjuncts() {
         .concat(),
         record(kind::CELL_META, &1u32.to_le_bytes()),
         [record(kind::CELL_META, &[]), real.clone()].concat(),
-        [
-            real.clone(),
-            record(kind::END_SHEET_DATA, &[]),
-            real.clone(),
-        ]
-        .concat(),
     ] {
         check(&with_cells(&data)).unwrap();
     }
+    let mut outside = with_cells(&real);
+    let after =
+        first(&outside, kind::END_SHEET_DATA).offset() + record(kind::END_SHEET_DATA, &[]).len();
+    outside.splice(after..after, real.clone());
+    check(&outside).unwrap();
     let mut row = first(&sheet(), kind::ROW_HDR).payload().to_vec();
     row[..4].copy_from_slice(&1_048_576u32.to_le_bytes());
     for data in [
