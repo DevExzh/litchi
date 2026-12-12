@@ -22,7 +22,8 @@ impl<W: Write> Writer<W> {
     /// Write document header
     ///
     /// The header ends with a delimiting space, so text written next starts
-    /// a new token even when it begins with a digit or a space.
+    /// a new token even when it begins with a digit or a space. Do not write
+    /// a delimiter of your own after it: an extra space becomes body text.
     ///
     /// # Errors
     /// Returns an error when writing to the underlying output fails.
