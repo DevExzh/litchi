@@ -68,6 +68,16 @@ pub(super) fn shade(value: &str) -> Option<Shading> {
 }
 
 pub(super) fn border(value: &str) -> Option<Border> {
+    // Absence inherits an edge. An explicit none removes it.
+    if value.trim() == "none" {
+        return Some(Border {
+            style: BorderStyle::None,
+            width: 0,
+            space: 0,
+            color: None,
+            shadow: false,
+        });
+    }
     let mut parts = value.split_whitespace();
     let width = parse_length(parts.next()?)?.emu()?.value;
     let style = match parts.next()? {

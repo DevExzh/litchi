@@ -1126,3 +1126,19 @@ fn implicit_rtl_odt_alignment_resolves_to_physical_left() {
     let result = xml(&input, "/word/document.xml");
     assert!(result.contains(r#"<w:jc w:val="right""#), "{result}");
 }
+
+#[test]
+fn cleared_inherited_paragraph_borders_override_the_parent() {
+    for attr in ["border", "border-top"] {
+        let styles = format!(
+            r##"<o:styles xmlns:f="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><s:style s:name="Base" s:family="paragraph"><s:paragraph-properties f:border="1pt solid #00ff00"/></s:style></o:styles><o:automatic-styles xmlns:f="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><s:style s:name="Leaf" s:family="paragraph" s:parent-style-name="Base"><s:paragraph-properties f:{attr}="none"/></s:style></o:automatic-styles>"##
+        );
+        let input = odt(&styles, r#"<t:p t:style-name="Leaf">Edges</t:p>"#);
+        let result = xml(&input, "/word/document.xml");
+        assert!(
+            result.contains(r#"<w:top w:val="none""#) || result.contains(r#"<w:top w:val="nil""#),
+            "{result}"
+        );
+        assert_eq!(result.contains("<w:bottom "), attr == "border");
+    }
+}
