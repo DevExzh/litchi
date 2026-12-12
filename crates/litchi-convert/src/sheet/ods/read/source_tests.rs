@@ -1164,3 +1164,23 @@ fn a_covered_unlocked_cell_on_a_protected_sheet_requires_a_finding() {
         matches!(convert(&input,FileFormat::Xlsx,&Options::new().on_loss(crate::OnLoss::Fail)),Err(Error::LossRefused{finding}) if finding.category==Category::Protection)
     );
 }
+
+#[test]
+fn dates_with_a_clock_get_a_datetime_format_without_a_data_style() {
+    let (book, _) = workbook(
+        r#"<table:table table:name="S"><table:table-row><table:table-cell office:value-type="date" office:date-value="2025-02-07T14:29:00"/><table:table-cell office:value-type="date" office:date-value="2025-02-07T14:29:35"/><table:table-cell office:value-type="date" office:date-value="2025-02-07"/></table:table-row></table:table>"#,
+    );
+    let formats = book.sheets[0]
+        .cells
+        .iter()
+        .map(|c| book.styles.cell_xfs[c.xf as usize].number_format)
+        .collect::<Vec<_>>();
+    assert_eq!(formats[0], 22);
+    assert_eq!(formats[2], 14);
+    assert!(
+        book.styles
+            .number_format_code(formats[1])
+            .unwrap()
+            .contains("h:mm:ss")
+    );
+}

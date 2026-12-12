@@ -1276,12 +1276,34 @@ fn value(
             }),
             0,
         ),
-        Some("date") => (
-            attr("date-value")
-                .and_then(|s| date_serial(s, book.date1904))
-                .map(Value::Number),
-            14,
-        ),
+        Some("date") => {
+            let raw = attr("date-value");
+            let format = match raw.and_then(|s| s.split_once('T')) {
+                None => 14,
+                Some((_, clock)) if clock.trim_end_matches('Z').ends_with(":00") => 22,
+                Some((_, clock)) => {
+                    let fraction = clock
+                        .trim_end_matches('Z')
+                        .split_once('.')
+                        .map_or(0, |(_, s)| s.len());
+                    let code = match fraction {
+                        0 => "m/d/yy h:mm:ss",
+                        1 => "m/d/yy h:mm:ss.0",
+                        2 => "m/d/yy h:mm:ss.00",
+                        _ => "m/d/yy h:mm:ss.000",
+                    };
+                    if fraction > 3 {
+                        rec.degraded(Category::NumberFormats, loc, Reason::Rounded)?;
+                    }
+                    styles::format_id(&mut book.styles, code)
+                },
+            };
+            (
+                raw.and_then(|s| date_serial(s, book.date1904))
+                    .map(Value::Number),
+                format,
+            )
+        },
         Some("time") => (
             attr("time-value")
                 .and_then(|s| litchi_odf_common::datatype::Duration::decode(s).ok())
