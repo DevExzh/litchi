@@ -161,24 +161,25 @@ impl Parser<'_> {
                 ) => break,
                 Some(Token::Control(_) | Token::Binary(_)) => owed -= 1,
                 Some(Token::Text(text)) => {
-                    for (offset, _) in text.char_indices() {
-                        if owed == 0 {
-                            let tail = &text[offset..];
-                            if bounded {
-                                ceiling::UNICODE_FALLBACK_TEXT.check(tail.len())?;
-                            }
-                            let mut remainder = String::new();
-                            remainder.try_reserve_exact(tail.len()).map_err(|_| {
-                                crate::Error::AllocationFailed {
-                                    resource: "RTF Unicode fallback text",
-                                    requested: tail.len(),
-                                }
-                            })?;
-                            remainder.push_str(tail);
-                            self.pos += 1;
-                            return Ok(Some(remainder));
-                        }
+                    let mut characters = text.chars();
+                    while owed > 0 && characters.next().is_some() {
                         owed -= 1;
+                    }
+                    let tail = characters.as_str();
+                    if !tail.is_empty() {
+                        if bounded {
+                            ceiling::UNICODE_FALLBACK_TEXT.check(tail.len())?;
+                        }
+                        let mut remainder = String::new();
+                        remainder.try_reserve_exact(tail.len()).map_err(|_| {
+                            crate::Error::AllocationFailed {
+                                resource: "RTF Unicode fallback text",
+                                requested: tail.len(),
+                            }
+                        })?;
+                        remainder.push_str(tail);
+                        self.pos += 1;
+                        return Ok(Some(remainder));
                     }
                 },
             }
