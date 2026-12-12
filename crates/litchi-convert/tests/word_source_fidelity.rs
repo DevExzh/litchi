@@ -1032,3 +1032,10 @@ fn implicit_math_rows_report_grouping_approximations() {
     );
     loss(&input, F::Docx, Category::Equations);
 }
+
+#[test]
+fn endnote_contents_do_not_imply_identical_pagination() {
+    let input=br"{\rtf1\ansi {\*\revtbl {Lee;}}Start{ Before{\super\chftn}{\footnote\ftnalt\pard\plain {\super\chftn} Citation}After}End}";
+    loss(input, F::Docx, Category::FootnotesEndnotes);
+    assert!(xml(input, "/word/endnotes.xml").contains("Citation"));
+}

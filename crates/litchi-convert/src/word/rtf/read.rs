@@ -599,6 +599,15 @@ pub(super) fn lower(
         let (kind, notes) = if note.is_footnote {
             (NoteKind::Footnote, &mut doc.footnotes)
         } else {
+            if target == FileFormat::Docx {
+                // RTF readers can start the endnote area on a new page.
+                // The DOCX endnote collection does not carry that boundary.
+                rec.degraded(
+                    Category::FootnotesEndnotes,
+                    Location::Document,
+                    Reason::Approximated,
+                )?;
+            }
             (NoteKind::Endnote, &mut doc.endnotes)
         };
         budget.reserve(notes, 1)?;
