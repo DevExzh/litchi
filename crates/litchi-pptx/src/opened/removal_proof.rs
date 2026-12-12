@@ -273,7 +273,19 @@ pub(super) fn canonical_text_box(
         conformance,
         super::Limits::default(),
     )?;
-    Ok(shape.xml()? == fragment.as_bytes())
+    if xml == fragment.as_bytes() {
+        return Ok(true);
+    }
+    // Older durable patches used this exact start tag on the generated run.
+    // Match the rest byte for byte in either direction, without normalizing
+    // unrelated attributes or changing the writer.
+    Ok(fragment
+        .split_once("<a:t>")
+        .is_some_and(|(prefix, suffix)| {
+            xml.strip_prefix(prefix.as_bytes())
+                .and_then(|tail| tail.strip_prefix(br#"<a:t xml:space="preserve">"#))
+                == Some(suffix.as_bytes())
+        }))
 }
 
 fn strip_ranges(xml: &[u8], spans: &[Range<usize>]) -> Result<Vec<u8>> {

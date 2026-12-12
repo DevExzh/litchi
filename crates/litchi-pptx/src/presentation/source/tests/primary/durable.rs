@@ -498,3 +498,49 @@ fn durable_catalog_counts_are_bounded_before_reserving() {
     root_consumes_frame[52..60].copy_from_slice(&(remaining as u64).to_le_bytes());
     assert!(Patch::from_bytes(&root_consumes_frame).is_err());
 }
+
+#[test]
+fn historical_text_box_and_inverse_accept_only_the_original_spelling() {
+    let original = fixture();
+    let source = fresh(original.clone());
+    let mut edit = source.edit().unwrap();
+    edit.add_text_box(0, "New", (0, 0, 100, 100)).unwrap();
+    let commit = edit.commit().unwrap();
+    let forward = commit.patch().to_bytes().unwrap();
+    let inverse = commit.patch().inverse().to_bytes().unwrap();
+    let (before, after) = xmls(&forward);
+    // Recreate both historical wire payloads including their XML length fields.
+    let current = std::str::from_utf8(after).unwrap();
+    let historical = current.replace("<a:t>New", r#"<a:t xml:space="preserve">New"#);
+    assert_ne!(current, historical);
+    let forward = with_xmls(&forward, before, historical.as_bytes());
+    let inverse = with_xmls(&inverse, historical.as_bytes(), before);
+    let patch = Patch::from_bytes(&forward).unwrap();
+    let undo = Patch::from_bytes(&inverse).unwrap();
+    assert_eq!(patch.inverse().to_bytes().unwrap(), inverse);
+    let changed = source.apply(&patch).unwrap().into_package();
+    let reopened = fresh(changed.to_bytes().unwrap());
+    assert_eq!(
+        changed
+            .apply(&undo)
+            .unwrap()
+            .into_package()
+            .to_bytes()
+            .unwrap(),
+        original
+    );
+    assert_eq!(
+        text(&reopened.apply(&undo).unwrap().into_package(), 0),
+        "First slide"
+    );
+
+    for attribute in [
+        r#"xml:space="default""#,
+        r#"xml:space="preserve" other="1""#,
+        "xml:space='preserve'",
+    ] {
+        let forged = historical.replace(r#"xml:space="preserve""#, attribute);
+        assert!(Patch::from_bytes(&with_xmls(&forward, before, forged.as_bytes())).is_err());
+        assert!(Patch::from_bytes(&with_xmls(&inverse, forged.as_bytes(), before)).is_err());
+    }
+}
