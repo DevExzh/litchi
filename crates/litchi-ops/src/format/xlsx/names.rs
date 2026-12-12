@@ -22,7 +22,6 @@ enum Key {
     Ref,
     Scope,
     Comment,
-    Volatile,
 }
 const fn field(name: &'static str, ty: ValueType, key: Key, clear: bool) -> Entry<Key> {
     Entry {
@@ -38,7 +37,7 @@ const TABLE: Table<Key, 5, 0> = Table::new(
         field("ref", ValueType::Text, Key::Ref, false),
         field("scope", ValueType::Text, Key::Scope, false),
         field("comment", ValueType::Text, Key::Comment, true),
-        field("volatile", ValueType::Bool, Key::Volatile, false),
+        Entry::read(PropSpec::new("volatile", ValueType::Bool)),
     ],
     [],
 );
@@ -100,12 +99,6 @@ impl Xlsx {
                             Scalar::Text(v) => Some((*v).to_owned()),
                             _ => None,
                         })
-                    },
-                    Key::Volatile => {
-                        let Some(Scalar::Bool(v)) = value else {
-                            return Err(invalid("volatile"));
-                        };
-                        name.function = v;
                     },
                     Key::Scope => {
                         let s = text()?;

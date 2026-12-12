@@ -380,3 +380,15 @@ fn header_row_probes_share_the_step_check() {
     assert_eq!(matches.next().unwrap().unwrap_err().code(), Code::IoError);
     assert!(matches.next().is_none());
 }
+
+#[test]
+fn volatile_is_not_a_declaration_kind_setter() {
+    let file = crate::open_bytes(kitchen()).unwrap();
+    assert!(
+        file.set(
+            "/namedrange[2]",
+            crate::props! {crate::Key::wire("volatile")=>true}
+        )
+        .is_err()
+    );
+}
