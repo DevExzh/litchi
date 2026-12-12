@@ -746,6 +746,17 @@ impl Edit {
         self.stage(1, |inner| inner.set_text_style(target, cell, range, style))
     }
 
+    /// Change the presentation numbering, direction or existing print and
+    /// slide show settings in the live document record.
+    ///
+    /// # Errors
+    ///
+    /// Refuses missing or ambiguous owners, invalid settings and changes
+    /// to a signed presentation.
+    pub fn set_preferences(&mut self, change: slide_order::Preferences) -> Result<()> {
+        self.stage(1, |inner| inner.set_preferences(change))
+    }
+
     /// Resize the slide canvas in master units (576 per inch). A change
     /// selects the custom slide-size type and preserves the shapes' anchors.
     ///

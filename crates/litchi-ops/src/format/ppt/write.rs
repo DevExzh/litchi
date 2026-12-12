@@ -147,6 +147,7 @@ struct NotesPlan {
 
 #[derive(Debug, Clone)]
 enum Plan {
+    Preferences(litchi_ppt::slide_order::Preferences),
     Dimensions(litchi_ppt::DocumentDimensions),
     Shape(ShapePlan),
     Slide(SlidePlan),
@@ -241,6 +242,17 @@ pub(crate) fn set_with_snapshot_budget<'p, 'v>(
         return file.set_metadata(&props, limits);
     }
     let nodes = resolve_nodes(file, &target, limits)?;
+    if let [root] = nodes.as_slice()
+        && root.element() == Kind::Presentation
+        && props.iter().any(|(key, _)| {
+            super::spec::METADATA_KEYS
+                .iter()
+                .any(|k| key.as_str().eq_ignore_ascii_case(k))
+        })
+    {
+        return file.set_root_metadata(&props, limits);
+    }
+
     if let Some(commit) = elements::set(file, &nodes, &props, limits) {
         return commit;
     }
@@ -873,7 +885,9 @@ fn dimension_plan(
         .file()
         .slide_dimensions()?
         .ok_or_else(|| unsupported_target("PPT presentation has no unique slide dimensions"))?;
-    let mut assigned = 0u8;
+    let original = size;
+    let mut prefs = litchi_ppt::slide_order::Preferences::default();
+    let mut assigned = 0u64;
     for (key, value) in props.iter() {
         let (index, entry) = PRESENTATION_TABLE.resolve(key.as_str()).map_err(|e| {
             e.with_format(FileFormat::Ppt)
@@ -890,6 +904,14 @@ fn dimension_plan(
         assigned |= 1 << index;
         entry
             .prepare(Operation::Set, value, |setter, value| {
+                if matches!(setter, DimensionSetter::Preference) {
+                    return super::metadata::preference(
+                        root.file(),
+                        &mut prefs,
+                        entry.spec.name,
+                        value,
+                    );
+                }
                 let Some(Scalar::Length(length)) = value else {
                     unreachable!("PPT dimension coercion requires a length")
                 };
@@ -899,6 +921,7 @@ fn dimension_plan(
                 match setter {
                     DimensionSetter::Width => size.width = native,
                     DimensionSetter::Height => size.height = native,
+                    _ => return Err(unsupported_target("unexpected document setting")),
                 }
                 Ok(())
             })
@@ -907,7 +930,30 @@ fn dimension_plan(
                     .with_property_wire(entry.spec.name)
             })?;
     }
-    Ok(vec![Plan::Dimensions(size)])
+    if prefs.print.is_some()
+        && props
+            .iter()
+            .filter(|(k, _)| {
+                k.as_str()
+                    .get(..6)
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case("print."))
+            })
+            .count()
+            != 5
+        && litchi_ppt::PrintOptions::parse(root.file().reader()?.live_document_ref()?)?.is_none()
+    {
+        return Err(unsupported_target(
+            "supply all five print properties to create missing print settings",
+        ));
+    }
+    let mut plans = Vec::new();
+    if size != original {
+        plans.push(Plan::Dimensions(size));
+    }
+    if prefs != Default::default() {
+        plans.push(Plan::Preferences(prefs));
+    }
+    Ok(plans)
 }
 
 fn build_plans(
@@ -1607,7 +1653,7 @@ fn stage_plans(
                     + usize::from(plan.advance.is_some())
                     + usize::from(plan.visual.is_some())
             },
-            Plan::Notes(_) | Plan::Dimensions(_) => 1,
+            Plan::Notes(_) | Plan::Dimensions(_) | Plan::Preferences(_) => 1,
         })
         .sum::<usize>()
         .saturating_add(spans.len());
@@ -1691,6 +1737,7 @@ fn stage_plans(
                         .map_err(native_edit_error)?;
                 }
             },
+            Plan::Preferences(prefs) => edit.set_preferences(prefs).map_err(native_edit_error)?,
             Plan::Dimensions(size) => edit.set_slide_dimensions(size).map_err(native_edit_error)?,
             Plan::Slide(plan) => {
                 if let Some(v) = plan.hidden {

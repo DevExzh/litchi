@@ -1062,3 +1062,65 @@ fn paragraph_formats_keep_neighbors_and_support_cells_and_runs() {
         assert_eq!(file.to_bytes().unwrap(), before);
     });
 }
+
+#[test]
+fn presentation_metadata_print_and_show_preferences_round_trip() {
+    use litchi_ops::props::wire_entries;
+    each_owner(&fixture("poi/test-data/slideshow/41246-1.ppt"), |file| {
+        let before = file.to_bytes().unwrap();
+        let settings = [
+            "firstSlideNum=9",
+            "direction=rtl",
+            "print.what=notes",
+            "print.colorMode=grayscale",
+            "print.scaleToFitPaper=true",
+            "print.frameSlides=true",
+            "print.hiddenSlides=false",
+            "show.loop=true",
+            "show.animation=false",
+            "show.narration=false",
+            "show.useTimings=false",
+        ];
+        let metadata = [
+            "title=Report",
+            "subject=Results",
+            "author=Analyst",
+            "keywords=North, South",
+            "description=Quarterly data",
+            "category=Reports",
+            "revisionNumber=12",
+            "extended.company=New company",
+            "extended.manager=Manager",
+            "extended.application=Office",
+            "extended.template=Plain",
+            "lastModifiedBy=Editor",
+            "created=2023-01-02T03:04:05Z",
+            "modified=2023-02-03T04:05:06Z",
+        ];
+        let updated = file.set("/", wire_entries(&settings[..])).unwrap();
+        let updated = reopen(&updated.set("/", wire_entries(&metadata[..])).unwrap());
+        for assignment in settings.into_iter().chain(metadata) {
+            let (key, want) = assignment.split_once('=').unwrap();
+            assert_eq!(prop(&updated, "/", key).as_deref(), Some(want), "{key}");
+        }
+        assert_eq!(prop(&updated, "/", "rtl").as_deref(), Some("true"));
+        for assignments in [&settings[..], &metadata[..]] {
+            assert_eq!(
+                updated
+                    .set("/", wire_entries(assignments))
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                updated.to_bytes().unwrap()
+            );
+        }
+        for assignments in [
+            ["title=Discard", "rtl=false"],
+            ["show.loop=true", "firstSlideNum=10000"],
+            ["rtl=false", "direction=rtl"],
+        ] {
+            assert!(file.set("/", wire_entries(&assignments[..])).is_err());
+        }
+        assert_eq!(file.to_bytes().unwrap(), before);
+    });
+}

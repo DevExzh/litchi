@@ -681,6 +681,7 @@ mod blank;
 mod drawing;
 mod elements;
 pub use drawing::DrawingChange;
+pub use elements::Preferences;
 pub(crate) mod records;
 
 // Snapshots memoize their artifact digest through interior mutability

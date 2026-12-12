@@ -187,6 +187,8 @@ const fn length(name: &'static str, ty: LengthSpec) -> PropSpec {
 
 #[derive(Clone, Copy)]
 pub(super) enum DimensionSetter {
+    Metadata,
+    Preference,
     Width,
     Height,
 }
@@ -208,12 +210,143 @@ const fn dimension(
     }
 }
 
-pub(super) const PRESENTATION_TABLE: crate::registry::Table<DimensionSetter, 3, 0> =
+pub(super) static PRINT_TARGET: Tokens = Tokens::new(
+    "print target",
+    &[
+        "slides",
+        "buildSlides",
+        "handouts2",
+        "handouts3",
+        "handouts6",
+        "notes",
+        "outline",
+        "handouts4",
+        "handouts9",
+        "handouts1",
+    ],
+    &[],
+);
+pub(super) static PRINT_COLOR: Tokens = Tokens::new(
+    "print color mode",
+    &["blackAndWhite", "grayscale", "color"],
+    &[],
+);
+pub(super) const METADATA_KEYS: &[&str] = &[
+    "title",
+    "subject",
+    "author",
+    "keywords",
+    "description",
+    "lastModifiedBy",
+    "revisionNumber",
+    "created",
+    "modified",
+    "category",
+    "extended.company",
+    "extended.manager",
+    "extended.template",
+    "extended.application",
+];
+const fn root_property(
+    name: &'static str,
+    ty: ValueType,
+    setter: DimensionSetter,
+) -> crate::registry::Entry<DimensionSetter> {
+    crate::registry::Entry {
+        spec: PropSpec::new(name, ty),
+        access: crate::registry::Access::Set(setter),
+        constraint: if same_name(name, "firstSlideNum") {
+            crate::registry::Constraint::Int { min: 0, max: 9999 }
+        } else {
+            crate::registry::Constraint::None
+        },
+        clear: matches!(setter, DimensionSetter::Metadata),
+    }
+}
+pub(super) const PRESENTATION_TABLE: crate::registry::Table<DimensionSetter, 29, 0> =
     crate::registry::Table::new(
         [
             crate::registry::Entry::read(PropSpec::new("slideCount", ValueType::Int)),
             dimension("slideWidth", DimensionSetter::Width),
             dimension("slideHeight", DimensionSetter::Height),
+            root_property(METADATA_KEYS[0], ValueType::Text, DimensionSetter::Metadata),
+            root_property(METADATA_KEYS[1], ValueType::Text, DimensionSetter::Metadata),
+            root_property(METADATA_KEYS[2], ValueType::Text, DimensionSetter::Metadata),
+            root_property(METADATA_KEYS[3], ValueType::Text, DimensionSetter::Metadata),
+            root_property(METADATA_KEYS[4], ValueType::Text, DimensionSetter::Metadata),
+            root_property(METADATA_KEYS[5], ValueType::Text, DimensionSetter::Metadata),
+            root_property(METADATA_KEYS[6], ValueType::Text, DimensionSetter::Metadata),
+            root_property(METADATA_KEYS[7], ValueType::Text, DimensionSetter::Metadata),
+            root_property(METADATA_KEYS[8], ValueType::Text, DimensionSetter::Metadata),
+            root_property(METADATA_KEYS[9], ValueType::Text, DimensionSetter::Metadata),
+            root_property(
+                METADATA_KEYS[10],
+                ValueType::Text,
+                DimensionSetter::Metadata,
+            ),
+            root_property(
+                METADATA_KEYS[11],
+                ValueType::Text,
+                DimensionSetter::Metadata,
+            ),
+            root_property(
+                METADATA_KEYS[12],
+                ValueType::Text,
+                DimensionSetter::Metadata,
+            ),
+            root_property(
+                METADATA_KEYS[13],
+                ValueType::Text,
+                DimensionSetter::Metadata,
+            ),
+            root_property("firstSlideNum", ValueType::Int, DimensionSetter::Preference),
+            root_property("rtl", ValueType::Bool, DimensionSetter::Preference),
+            root_property(
+                "direction",
+                ValueType::Token(&DIRECTION),
+                DimensionSetter::Preference,
+            ),
+            root_property(
+                "print.what",
+                ValueType::Token(&PRINT_TARGET),
+                DimensionSetter::Preference,
+            ),
+            root_property(
+                "print.colorMode",
+                ValueType::Token(&PRINT_COLOR),
+                DimensionSetter::Preference,
+            ),
+            root_property(
+                "print.frameSlides",
+                ValueType::Bool,
+                DimensionSetter::Preference,
+            ),
+            root_property(
+                "print.hiddenSlides",
+                ValueType::Bool,
+                DimensionSetter::Preference,
+            ),
+            root_property(
+                "print.scaleToFitPaper",
+                ValueType::Bool,
+                DimensionSetter::Preference,
+            ),
+            root_property("show.loop", ValueType::Bool, DimensionSetter::Preference),
+            root_property(
+                "show.animation",
+                ValueType::Bool,
+                DimensionSetter::Preference,
+            ),
+            root_property(
+                "show.narration",
+                ValueType::Bool,
+                DimensionSetter::Preference,
+            ),
+            root_property(
+                "show.useTimings",
+                ValueType::Bool,
+                DimensionSetter::Preference,
+            ),
         ],
         [],
     );

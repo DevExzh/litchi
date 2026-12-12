@@ -557,6 +557,7 @@ pub(crate) struct Props<'a> {
 
 enum PropKind<'a> {
     Root {
+        properties: Vec<(&'static str, Value<'static>)>,
         slide_count: usize,
         size: Option<litchi_ppt::DocumentDimensions>,
     },
@@ -589,6 +590,7 @@ impl<'a> Props<'a> {
     fn new(node: &'a Node<'_>) -> Result<Self> {
         let kind = match &node.item {
             Item::Presentation => PropKind::Root {
+                properties: super::metadata::root_values(node.file)?,
                 slide_count: node.file.slide_count()?,
                 size: node.file.slide_dimensions()?,
             },
@@ -671,15 +673,18 @@ impl<'a> Props<'a> {
             PropKind::LegacySlide(number) => {
                 (Kind::Slide.spec().props.get(index)?.name == "slideNumber").then(|| count(*number))
             },
-            PropKind::Root { slide_count, size } => {
-                match Kind::Presentation.spec().props.get(index)?.name {
-                    "slideWidth" => size.map(|s| length(s.width)),
-                    "slideHeight" => size.map(|s| length(s.height)),
-                    "slideCount" => {
-                        Some(Value::Int(i64::try_from(*slide_count).unwrap_or(i64::MAX)))
-                    },
-                    _ => None,
-                }
+            PropKind::Root {
+                slide_count,
+                size,
+                properties,
+            } => match Kind::Presentation.spec().props.get(index)?.name {
+                "slideWidth" => size.map(|s| length(s.width)),
+                "slideHeight" => size.map(|s| length(s.height)),
+                "slideCount" => Some(Value::Int(i64::try_from(*slide_count).unwrap_or(i64::MAX))),
+                key => properties
+                    .iter()
+                    .find(|(k, _)| *k == key)
+                    .map(|(_, v)| v.clone()),
             },
             PropKind::Slide {
                 number,

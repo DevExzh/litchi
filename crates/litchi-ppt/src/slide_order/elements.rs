@@ -12,7 +12,115 @@ use super::records::Replacement;
 use super::{Error, PackageError, Position, Refusal, Result, Transaction};
 use crate::comments::{CommentChange, NewComment};
 
+/// Updates to the existing presentation preferences. Omitted atoms keep
+/// their exact bytes, including unmodelled flags.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Preferences {
+    /// First number used for slide numbering, 0 through 9999.
+    pub first_slide_number: Option<u16>,
+    /// Presentation reading direction.
+    pub right_to_left: Option<bool>,
+    /// Complete print settings, inserted if absent.
+    pub print: Option<crate::PrintOptions>,
+    /// Existing slide show flags.
+    pub show: Option<crate::SlideShowFlags>,
+}
+
 impl Transaction {
+    pub(crate) fn set_preferences(&mut self, change: Preferences) -> Result<()> {
+        use crate::consts::RecordType;
+        let root = self.working.document.record();
+        let missing = |element| {
+            Error::Refused(Refusal::UnsupportedElement {
+                element,
+                reason: "the presentation lacks a unique editable preferences atom",
+            })
+        };
+        let doc = change.first_slide_number.is_some() || change.right_to_left.is_some();
+        if doc {
+            let current = root
+                .children
+                .get(
+                    self.working
+                        .document
+                        .structure()
+                        .document_atom_child_index(),
+                )
+                .ok_or_else(|| missing("document"))?;
+            crate::DocumentAtom::parse(current)?;
+            if change.first_slide_number.is_some_and(|n| n > 9999) {
+                return Err(Error::Refused(Refusal::InvalidElementValue {
+                    element: "first slide number",
+                    reason: "the maximum is 9999",
+                }));
+            }
+        }
+        let insert = change.print.is_some() && crate::PrintOptions::parse(root)?.is_none();
+        let show = if let Some(flags) = change.show {
+            let mut settings =
+                crate::SlideShowSettings::parse(root)?.ok_or_else(|| missing("slide show"))?;
+            settings.flags = flags;
+            Some(settings.to_record_bytes()?)
+        } else {
+            None
+        };
+        self.stage_records(None, true, |view| {
+            let original = view.document.ok_or_else(missing_record)?;
+            let mut output = original.to_vec();
+            let mut insertion = None;
+            let mut offset = crate::record_wire::HEADER_LEN;
+            for child in crate::record_wire::children(original)? {
+                let child = child?;
+                let data = &mut output[offset..offset + child.len()];
+                let ty = crate::record_wire::record_type(child)?;
+                // [MS-PPT] 2.4.1 places print options before the optional
+                // custom table styles and the final EndDocumentAtom.
+                if insert && matches!(ty, 0x0428 | 0x03ea) && insertion.is_none() {
+                    insertion = Some(offset);
+                }
+
+                if ty == RecordType::DocumentAtom.as_u16() && doc {
+                    if data.len() != 48 {
+                        return Err(missing("document"));
+                    }
+                    if let Some(n) = change.first_slide_number {
+                        data[40..42].copy_from_slice(&n.to_le_bytes());
+                    }
+                    if let Some(rtl) = change.right_to_left {
+                        data[46] = u8::from(rtl);
+                    }
+                } else if ty == RecordType::SlideShowDocInfoAtom.as_u16()
+                    && let Some(encoded) = &show
+                {
+                    data.get_mut(84..86)
+                        .ok_or_else(|| missing("slide show"))?
+                        .copy_from_slice(&encoded[84..86]);
+                } else if ty == RecordType::PrintOptionsAtom.as_u16()
+                    && let Some(print) = change.print
+                {
+                    if data.len() != 13 {
+                        return Err(missing("print"));
+                    }
+                    data.copy_from_slice(&print.to_record_bytes());
+                }
+                offset += child.len();
+            }
+            if insert && let Some(print) = change.print {
+                let at = insertion.ok_or_else(|| missing("print"))?;
+                output.splice(at..at, print.to_record_bytes());
+                output = crate::record_wire::rebuild(
+                    original,
+                    &output[crate::record_wire::HEADER_LEN..],
+                )?;
+            }
+            Ok(Replacement {
+                document: (output != original).then_some(output),
+                slide: None,
+            })
+        })
+        .map(drop)
+    }
+
     /// The working artifact's presentation projection: the opened source
     /// while nothing is staged, else a parse of the working bytes.
     pub(super) fn working_presentation(&self) -> Result<crate::Presentation> {
