@@ -536,6 +536,10 @@ fn direct_path(path: &Path<'_>) -> Option<(usize, DirectKind, usize)> {
 }
 
 fn stage_all(edit: &mut litchi_ppt::package::edit::Edit, items: &[Item]) -> Result<()> {
+    if items.iter().all(|item| !item.plan.changed) {
+        return Ok(());
+    }
+
     let text_only = items.iter().all(|item| item.plan.anchor.is_none())
         && (!items.iter().any(|item| item.plan.original_text.is_some()) || {
             let mut targets = HashSet::new();

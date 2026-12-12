@@ -245,9 +245,7 @@ pub(crate) fn set_with_snapshot_budget<'p, 'v>(
     }
     let nodes = resolve_nodes(file, &target, &props, limits)?;
     if nodes.is_empty() {
-        let native = stage_plans(file, Vec::new(), &[], limits, snapshot_budget)?;
-        file.check_source_for_write()?;
-        return finish_commit(file, native, limits);
+        return identity_commit(file, limits, snapshot_budget);
     }
     if let [root] = nodes.as_slice()
         && root.element() == Kind::Presentation
@@ -1877,6 +1875,22 @@ fn stage_plans(
         }
     }
     edit.commit().map_err(native_edit_error)
+}
+
+fn identity_commit(
+    file: &Ppt,
+    limits: &SemanticLimits,
+    snapshot_budget: usize,
+) -> Result<WriteCommit> {
+    bound(LimitKind::Operations, 1, limits.max_operations())?;
+    file.preflight_snapshot_bytes(snapshot_budget, 0)?;
+    let original = file.original_package_for_noop()?;
+    let native = original
+        .edit()
+        .map_err(native_edit_error)?
+        .commit()
+        .map_err(native_edit_error)?;
+    finish_commit(file, native, limits)
 }
 
 fn finish_commit(

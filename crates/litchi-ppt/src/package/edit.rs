@@ -1023,6 +1023,19 @@ impl Edit {
         native: impl FnOnce(slide_order::Transaction) -> slide_order::Result<slide_order::Commit>,
     ) -> Result<Commit> {
         ensure_source_version(&self.package, self.expected_source)?;
+        // A proven identity needs a checked before image, but no editable
+        // history, dependency closure or append-only document writer.
+        if self.operation_count == 0 {
+            let bytes = self.package.to_encrypted_bytes().map_err(Error::Package)?;
+            let source =
+                slide_order::Snapshot::from_bytes_with_options(bytes, open_options(&self.package))?;
+            ensure_source_version(&self.package, self.expected_source)?;
+            return Ok(Commit {
+                package: self.package,
+                patch: Patch::from_native(slide_order::Patch::exact(source.clone(), source), 0),
+                diagnostics: Diagnostics::new(false, 0),
+            });
+        }
         let verified = self.inner()?.verified_shapes();
         let inner = self.inner.into_inner().ok_or_else(|| {
             Error::Package(PackageError::Corrupted(
