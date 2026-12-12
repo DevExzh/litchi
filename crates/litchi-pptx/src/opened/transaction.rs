@@ -3436,6 +3436,15 @@ fn shape_id_floor(scene: &crate::shape::Scene<'_>, xml: &[u8]) -> Result<u32> {
 /// tree's own group, which has no scene entry. Timing targets and connector
 /// endpoints also reserve IDs even when their shapes are absent.
 fn max_shape_reference_id(xml: &[u8]) -> Result<Option<u32>> {
+    let mut maximum = None;
+    let reference = visit_shape_ids(xml, |id| maximum = maximum.max(Some(id)))?;
+    Ok(maximum.max(reference))
+}
+
+/// Visit all PresentationML non-visual IDs and return the highest referenced
+/// ID. Historical patches used the scene maximum and the reference maximum
+/// for allocation, but must still prove that no other identity collides.
+pub(super) fn visit_shape_ids(xml: &[u8], mut non_visual: impl FnMut(u32)) -> Result<Option<u32>> {
     const P14: &[u8] = b"http://schemas.microsoft.com/office/powerpoint/2010/main";
     let mut reader = NsReader::from_reader(xml);
     reader.config_mut().trim_text(false);
@@ -3491,7 +3500,11 @@ fn max_shape_reference_id(xml: &[u8]) -> Result<Option<u32>> {
                 .trim()
                 .parse::<u32>()
                 .map_err(|_| invalid("opened-presentation shape reference identity is invalid"))?;
-            maximum = Some(maximum.map_or(value, |current: u32| current.max(value)));
+            if local.as_ref() == b"cNvPr" {
+                non_visual(value);
+            } else {
+                maximum = maximum.max(Some(value));
+            }
         }
     }
     Ok(maximum)

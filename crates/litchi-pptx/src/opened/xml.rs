@@ -2186,81 +2186,17 @@ pub(crate) fn strip_appended_text_boxes_with_limits(
         return Ok(None);
     }
 
-    let before_roots = before_scene
-        .roots()
-        .map(|shape| shape.span())
-        .collect::<Result<Vec<_>>>()?;
-    let after_roots = after_scene
-        .roots()
-        .map(|shape| shape.span())
-        .collect::<Result<Vec<_>>>()?;
-    if after_roots.len() <= before_roots.len() {
+    let retained_count = before_scene.roots().count();
+    let added = after_scene.roots().skip(retained_count).collect::<Vec<_>>();
+    if added.is_empty() {
         return Ok(None);
     }
-
-    let before_insertion = shape_tree_insertion(before)?;
-    let after_insertion = shape_tree_insertion(after)?;
-    if span_bytes(before, before_insertion..before.len())?
-        != span_bytes(after, after_insertion..after.len())?
-    {
-        return Ok(None);
-    }
-
-    let added = &after_roots[before_roots.len()..];
-    let added_ranges = added
+    let retained_max = before_scene
         .iter()
-        .map(|span| span.range(after.len()))
-        .collect::<Result<Vec<_>>>()?;
-    let Some(first) = added_ranges.first() else {
-        return Ok(None);
-    };
-    let Some(last) = added_ranges.last() else {
-        return Ok(None);
-    };
-    if last.end != after_insertion
-        || added_ranges
-            .windows(2)
-            .any(|pair| pair[0].end != pair[1].start)
-    {
-        return Ok(None);
-    }
-
-    let mut next_id = super::next_shape_id(&before_scene, "text box")?;
-    let conformance = crate::media_parts::document_conformance(after)?;
-    for (index, shape) in after_scene.roots().skip(before_roots.len()).enumerate() {
-        let crate::shape::Shape::Auto(_) = shape else {
-            return Ok(None);
-        };
-        let Some(id) = shape.id() else {
-            return Ok(None);
-        };
-        if id != next_id || shape.placeholder().is_some() {
-            return Ok(None);
-        }
-        if !super::removal_proof::canonical_text_box(shape, conformance)? {
-            return Ok(None);
-        }
-        if index + 1 < added.len() {
-            next_id = next_id
-                .checked_add(1)
-                .ok_or_else(|| invalid("source text-box shape ID overflow"))?;
-        }
-    }
-
-    let mut stripped = Vec::new();
-    let retained = after
-        .len()
-        .checked_sub(last.end - first.start)
-        .ok_or_else(|| invalid("source text-box suffix span underflows"))?;
-    stripped
-        .try_reserve_exact(retained)
-        .map_err(|source| Error::Allocation {
-            resource: "source patch stripped text-box XML",
-            source,
-        })?;
-    stripped.extend_from_slice(span_bytes(after, 0..first.start)?);
-    stripped.extend_from_slice(span_bytes(after, last.end..after.len())?);
-    Ok(Some(stripped))
+        .filter_map(crate::shape::Shape::id)
+        .max()
+        .unwrap_or(1);
+    super::removal_proof::strip_text_box_suffix(after, &added, retained_max, Some(before))
 }
 
 /// Namespace declarations travel with a self-contained subtree. Compatibility

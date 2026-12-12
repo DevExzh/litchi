@@ -544,3 +544,126 @@ fn historical_text_box_and_inverse_accept_only_the_original_spelling() {
         assert!(Patch::from_bytes(&with_xmls(&inverse, forged.as_bytes(), before)).is_err());
     }
 }
+
+/// Reconstruct a text-box addition or a remove-and-add replacement with
+/// the requested historical ID and the original durable framing.
+fn text_box_pair(
+    tree_id: u32,
+    remove: bool,
+    tail: &str,
+    id: u32,
+    legacy: bool,
+) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+    let xml = format!(
+        r#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="{tree_id}" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/><p:sp><p:nvSpPr><p:cNvPr id="2" name="First"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/></p:sp><p:sp><p:nvSpPr><p:cNvPr id="4" name="Last"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/></p:sp>{tail}</p:spTree></p:cSld></p:sld>"#
+    );
+    let bytes = with_first_slide(xml.as_bytes());
+    let source = fresh(bytes.clone());
+    let mut edit = source.edit().unwrap();
+    if remove {
+        edit.remove_shape(0, 1usize).unwrap();
+    }
+    let allocated = edit.add_text_box(0, "New", (0, 0, 100, 100)).unwrap();
+    let patch = edit.commit().unwrap();
+    let forward = patch.patch().to_bytes().unwrap();
+    let inverse = patch.patch().inverse().to_bytes().unwrap();
+    let header = if remove { b"LPSX0004".as_slice() } else { &[] };
+    let body = forward.strip_prefix(header).unwrap();
+    let (before, after) = xmls(body);
+    let mut historical = std::str::from_utf8(after).unwrap().replace(
+        &format!(r#"id="{allocated}" name="Text Box {allocated}""#),
+        &format!(r#"id="{id}" name="Text Box {id}""#),
+    );
+    if legacy {
+        historical = historical.replace("<a:t>New", r#"<a:t xml:space="preserve">New"#);
+    }
+    if tail == "<p:extLst/>" {
+        historical = historical.replace(tail, "");
+        let start = historical.rfind("<p:sp ").unwrap();
+        historical.insert_str(start, tail);
+    }
+    let encode = |body, left, right| [header, &with_xmls(body, left, right)].concat();
+    let add = encode(body, before, historical.as_bytes());
+    let undo = encode(
+        inverse.strip_prefix(header).unwrap(),
+        historical.as_bytes(),
+        before,
+    );
+    (bytes, add, undo)
+}
+
+#[test]
+fn replacement_suffix_must_reserve_the_shape_tree_id() {
+    for legacy in [true, false] {
+        let (_, add, undo) = text_box_pair(3, true, "", 3, legacy);
+        assert!(Patch::from_bytes(&add).is_err());
+        assert!(Patch::from_bytes(&undo).is_err());
+    }
+}
+
+#[test]
+fn replacement_suffix_must_precede_the_tree_extension_list() {
+    let (_, add, undo) = text_box_pair(1, true, "<p:extLst/>", 3, true);
+    assert!(Patch::from_bytes(&add).is_err());
+    assert!(Patch::from_bytes(&undo).is_err());
+}
+
+#[test]
+fn misplaced_historical_text_box_requests_regeneration() {
+    let (_, add, undo) = text_box_pair(1, false, "<p:extLst/>", 5, true);
+    for wire in [add, undo] {
+        let error = Patch::from_bytes(&wire).unwrap_err().to_string();
+        assert!(
+            error.contains("p:extLst") && error.contains("regenerate"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn historical_allocation_allows_a_higher_noncolliding_tree_id_only_for_legacy_boxes() {
+    for (remove, id) in [(false, 5), (true, 3)] {
+        let (bytes, add, undo) = text_box_pair(42, remove, "", id, true);
+        let source = fresh(bytes.clone());
+        let patch = Patch::from_bytes(&add).unwrap();
+        let inverse = Patch::from_bytes(&undo).unwrap();
+        let changed = source.apply(&patch).unwrap().into_package();
+        assert_eq!(
+            changed
+                .apply(&inverse)
+                .unwrap()
+                .into_package()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+        let mut edit = source.edit().unwrap();
+        assert_eq!(edit.add_text_box(0, "New", (0, 0, 100, 100)).unwrap(), 43);
+        for (tail, forged_id, legacy) in [
+            ("", id, false),
+            ("", id + 1, true),
+            (
+                r#"<p:extLst><p:ext uri="urn:test"><p:spTgt spid="5"/></p:ext></p:extLst>"#,
+                5,
+                true,
+            ),
+        ] {
+            let (_, add, undo) = text_box_pair(42, remove, tail, forged_id, legacy);
+            assert!(Patch::from_bytes(&add).is_err());
+            assert!(Patch::from_bytes(&undo).is_err());
+        }
+    }
+}
+
+#[test]
+fn replacement_suffix_cannot_restore_an_invalid_box_as_a_reversed_deletion() {
+    for (root, tail) in [(5, ""), (1, "<p:extLst/>")] {
+        let (_, add, undo) = text_box_pair(root, false, tail, 5, true);
+        for wire in [add, undo] {
+            // A removal envelope also tries the inverse direction. Deleting
+            // the bad box cannot prove that restoring it is safe.
+            let wrapped = [b"LPSX0004".as_slice(), &wire].concat();
+            assert!(Patch::from_bytes(&wrapped).is_err());
+        }
+    }
+}
