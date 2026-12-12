@@ -777,7 +777,13 @@ impl Writer<'_, '_, '_> {
                     continue;
                 },
                 Inline::NoteReference { kind, index, .. } => {
-                    if main {
+                    if !main {
+                        self.loss_once(
+                            Category::FootnotesEndnotes,
+                            location,
+                            Reason::NotYetSupported,
+                        )?;
+                    } else {
                         if paragraph_output_length(paragraph) == 0
                             && items.is_empty()
                             && paragraph_offset == 0
@@ -819,7 +825,9 @@ impl Writer<'_, '_, '_> {
                     continue;
                 },
                 Inline::CommentReference { index, .. } => {
-                    if main {
+                    if !main {
+                        self.loss_once(Category::Comments, location, Reason::NotYetSupported)?;
+                    } else {
                         if paragraph_output_length(paragraph) == 0
                             && items.is_empty()
                             && paragraph_offset == 0

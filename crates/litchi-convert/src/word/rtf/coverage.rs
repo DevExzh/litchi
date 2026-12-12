@@ -31,6 +31,8 @@ enum Destination {
     Instruction,
     Result,
     Picture,
+    Drawing,
+    ShapeText,
     Bookmark,
     Authors,
     Lists,
@@ -96,8 +98,15 @@ impl Tracker {
                 if first && self.enter(name, argument) {
                     return Ok(());
                 }
-                if first && self.state.starred {
-                    self.state.dest = Destination::Unknown;
+                if first {
+                    match name {
+                        "shp" | "shpgrp" | "shpinst" | "shprslt" | "do" => {
+                            self.state.dest = Destination::Drawing
+                        },
+                        "shptxt" | "dptxbxtext" => self.state.dest = Destination::ShapeText,
+                        _ if self.state.starred => self.state.dest = Destination::Unknown,
+                        _ => {},
+                    }
                 }
                 if !self.consume(name, argument) {
                     self.unmapped(name, rec)?;
@@ -390,6 +399,7 @@ impl Tracker {
             | Destination::Override => Category::Numbering,
             Destination::Field | Destination::Result | Destination::Instruction => Category::Fields,
             Destination::Picture => Category::Images,
+            Destination::Drawing | Destination::ShapeText => Category::Shapes,
             Destination::Info | Destination::MetadataText | Destination::Date => Category::Metadata,
             _ if f.cell => Category::Tables,
             _ if f.deleted => Category::TrackedChanges,

@@ -325,3 +325,56 @@ fn nested_groups_restore_the_control_owner_and_binary_payloads_are_not_controls(
         .unwrap();
     assert_eq!(names, ["rtf", "ansi", "bin", "par"]);
 }
+
+#[test]
+fn packaged_metadata_settings_and_styles_are_audited_independently() {
+    use litchi_odf_common::core::writer::PackageWriter;
+    let mut pkg = PackageWriter::new(Default::default());
+    pkg.set_mimetype("application/vnd.oasis.opendocument.text")
+        .unwrap();
+    let ns = r#"xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:t="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:cfg="urn:oasis:names:tc:opendocument:xmlns:config:1.0" xmlns:x="urn:extension" o:version="1.3""#;
+    for (part, body) in [
+        (
+            "content",
+            r#"<o:body><o:text><t:p>Body</t:p></o:text></o:body>"#,
+        ),
+        ("styles", r#"<o:styles><x:foreign-style/></o:styles>"#),
+        (
+            "meta",
+            r#"<o:meta><x:private-meta>value</x:private-meta></o:meta>"#,
+        ),
+        (
+            "settings",
+            r#"<o:settings><cfg:config-item-set cfg:name="Writer"><cfg:config-item cfg:name="ForeignSetting" cfg:type="boolean">true</cfg:config-item></cfg:config-item-set></o:settings>"#,
+        ),
+    ] {
+        let data = format!("<o:document-{part} {ns}>{body}</o:document-{part}>");
+        pkg.add_file(&format!("{part}.xml"), data.as_bytes())
+            .unwrap();
+    }
+    let input = pkg.finish_to_bytes().unwrap();
+    let out = convert(&input, F::Docx, &Options::new()).unwrap();
+    for what in ["foreign-style", "private-meta", "ForeignSetting"] {
+        assert!(out.report.findings().iter().any(|finding|matches!(&finding.reason,litchi_convert::Reason::UnmappedSourceItem{name} if name.contains(what))),"{what}");
+    }
+    let options = Options::new()
+        .limits(litchi_convert::Limits::default().max_findings(0))
+        .on_loss(OnLoss::Fail);
+    assert!(matches!(
+        convert(&input, F::Docx, &options),
+        Err(Error::LossRefused { .. })
+    ));
+}
+
+#[test]
+fn a_bookmark_enclosing_an_rtf_field_has_nonempty_binary_word_positions() {
+    let input=br"{\rtf1\ansi A{\*\bkmkstart Fruit}{\field{\*\fldinst AUTHOR}{\fldrslt Lee}}{\*\bkmkend Fruit}Z}";
+    let converted = convert(input, F::Doc, &Options::new().on_loss(OnLoss::Fail)).unwrap();
+    let doc = litchi_doc::Package::from_bytes(&converted.output)
+        .unwrap()
+        .document();
+    let marks = doc.bookmarks().unwrap();
+    assert_eq!(marks[0].name, "Fruit");
+    assert_eq!(marks[0].start, 1);
+    assert!(marks[0].end > marks[0].start);
+}
