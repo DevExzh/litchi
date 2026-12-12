@@ -33,3 +33,17 @@ fn repeated_constructs_identify_the_exhausted_limit() {
     );
     limit(r"X{\footnote Note}".repeat(n), n - 1);
 }
+
+#[test]
+fn note_text_accumulates_across_story_boundaries() {
+    let chunk = "N".repeat(16_383);
+    let body = format!(r"X{{\footnote {chunk}}}").repeat(1024);
+    let input = format!(r"{{\rtf1\ansi {body}X{{\footnote Z}}}}");
+    let err = Package::from_bytes(input.as_bytes())
+        .err()
+        .expect("over limit");
+    assert!(
+        matches!(err,Error::LimitExceeded{observed,limit,..} if observed==limit+2 && limit==16*1024*1024),
+        "{err}"
+    );
+}

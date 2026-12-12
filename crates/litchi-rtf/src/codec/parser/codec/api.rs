@@ -258,6 +258,7 @@ impl<'a> Parser<'a> {
             revision_authors: Vec::new(),
             revision_author_text_bytes: 0,
             revision_text_bytes: 0,
+            note_text_bytes: 0,
             current_header_footer: None,
             current_note_buffer: SmallVec::new(),
             current_note_shapes: Vec::new(),

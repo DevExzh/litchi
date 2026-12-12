@@ -795,19 +795,19 @@ impl<'a> Parser<'a> {
             note.formatting = story_formatting(state.formatting, first_formatting);
         }
 
-        let aggregate = note.text_bytes().and_then(|initial| {
-            self.notes.iter().try_fold(initial, |size, existing| {
-                size.checked_add(existing.text_bytes()?)
-            })
-        });
-        if aggregate
-            .is_none_or(|size| size > super::super::super::section::MAX_NOTE_TEXT_TOTAL_BYTES)
-        {
-            return Err(crate::Error::MalformedDocument(
-                "RTF note aggregate text exceeds the safety limit".to_string(),
-            ));
+        let aggregate = note
+            .text_bytes()
+            .and_then(|added| self.note_text_bytes.checked_add(added))
+            .unwrap_or(usize::MAX);
+        if aggregate > crate::section::MAX_NOTE_TEXT_TOTAL_BYTES {
+            return Err(crate::Error::LimitExceeded {
+                resource: "aggregate note text bytes",
+                observed: aggregate,
+                limit: crate::section::MAX_NOTE_TEXT_TOTAL_BYTES,
+            });
         }
         note.validate()?;
+        self.note_text_bytes = aggregate;
         let index = self.notes.len();
         self.record_note_source(index, close_token);
         if !line_breaks.is_empty() {

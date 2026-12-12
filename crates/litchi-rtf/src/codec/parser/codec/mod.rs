@@ -2062,6 +2062,7 @@ pub(crate) struct Parser<'a> {
     revision_author_text_bytes: usize,
     /// Aggregate decoded tracked-change text.
     revision_text_bytes: usize,
+    note_text_bytes: usize,
     /// Current header/footer being parsed
     #[allow(dead_code, reason = "retained for header/footer reassembly")]
     current_header_footer: Option<super::super::section::HeaderFooter<'a>>,
