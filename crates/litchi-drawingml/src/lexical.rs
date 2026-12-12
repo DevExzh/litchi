@@ -206,6 +206,22 @@ pub fn percent_value(value: &str) -> Option<f64> {
     n.is_finite().then_some(n)
 }
 
+/// Decode a gradient stop as a fraction of the full gradient. Legacy
+/// producers also use floating-point numbers in thousandths of a percent.
+/// A nonnumeric token has no position. Numeric values outside the domain
+/// remain distinguishable so the gradient validator can reject them.
+pub fn gradient_position(value: &str) -> Option<f64> {
+    let value = scalar(value);
+    if let Some(decimal) = value.strip_suffix('%') {
+        decimal_parts(decimal)?;
+        if percentage_in(value, 0, 100_000).is_err() {
+            return Some(f64::NAN);
+        }
+        return percent_value(value).map(|n| n / 100.0);
+    }
+    number(value).ok().map(|n| n / 100_000.0)
+}
+
 /// Validate an XML Schema decimal without a floating-point conversion.
 pub(crate) fn is_decimal(value: &str) -> bool {
     decimal_parts(scalar(value)).is_some()

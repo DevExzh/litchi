@@ -1008,3 +1008,47 @@ fn diagram_point_and_connection_types_use_collapsed_tokens() {
         assert_read_edit(&bytes, "/slide[1]/smartart[1]", "name", "Updated diagram");
     }
 }
+
+#[test]
+fn gradient_positions_distinguish_legacy_numbers_from_absent_tokens() {
+    use litchi_pptx::backgrounds::{BackgroundColorError, SlideBackground};
+    let gradient = |position: &str| {
+        let xml = format!(
+            r#"<p:bg><p:bgPr><a:gradFill><a:gsLst><a:gs pos="{position}"><a:srgbClr val="123456"/></a:gs><a:gs pos="100000"><a:srgbClr val="000000"/></a:gs></a:gsLst></a:gradFill></p:bgPr></p:bg>"#
+        );
+        SlideBackground::from_xml(xml.as_bytes())
+    };
+    for bad in [
+        "-1",
+        "100001",
+        "2147483648",
+        "4294967295",
+        "-2147483649",
+        "NaN",
+        "INF",
+        "-INF",
+        "100.000000000000000000000001%",
+    ] {
+        assert!(
+            matches!(
+                gradient(bad),
+                Err(litchi_pptx::Error::BackgroundColor(
+                    BackgroundColorError::InvalidGradientDomain
+                ))
+            ),
+            "{bad}"
+        );
+    }
+    for (pos, expected) in [
+        ("garbage", 0.0),
+        ("50000.0", 0.5),
+        ("1e4", 0.1),
+        ("50%", 0.5),
+        ("&#53;0000", 0.5),
+    ] {
+        let Some(SlideBackground::Gradient { stops, .. }) = gradient(pos).unwrap() else {
+            panic!("missing gradient")
+        };
+        assert_eq!(stops[0].position(), expected, "{pos}");
+    }
+}

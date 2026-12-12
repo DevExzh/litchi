@@ -204,9 +204,8 @@ impl SlideBackground {
                         // An unusable first occurrence defaults to zero. GradientStop
                         // checks the normalized position before storing it.
                         let position = attribute(e, b"pos")
-                            .and_then(|v| litchi_drawingml::lexical::percent_value(&v))
-                            .unwrap_or(0.0)
-                            / 100.0;
+                            .and_then(|v| litchi_drawingml::lexical::gradient_position(&v))
+                            .unwrap_or(0.0);
                         // Parse color for this stop
                         if let Some(color) = Self::parse_color(reader)? {
                             stops.push(GradientStop::new(position, color)?);
