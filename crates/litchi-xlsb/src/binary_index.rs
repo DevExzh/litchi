@@ -16,6 +16,9 @@ use crate::leniency::CachedNumber;
 use crate::package::error::{Error, Result};
 use crate::raw::{self, kind};
 
+mod stream;
+pub(crate) use stream::WorksheetData;
+
 /// The maximum row index in an XLSB worksheet.
 pub const MAX_ROW_INDEX: u32 = 1_048_575;
 /// The maximum column index in an XLSB worksheet.
@@ -918,7 +921,7 @@ fn scan_worksheet(worksheet: &[u8], limits: Limits) -> Result<WorksheetScan> {
     let mut prefixed_buckets = Vec::new();
     let mut row_headers = Vec::new();
     let _ = visit_worksheet_records(
-        worksheet,
+        WorksheetData::Pinned(worksheet),
         limits,
         |row| {
             row_headers
@@ -958,18 +961,11 @@ fn scan_worksheet(worksheet: &[u8], limits: Limits) -> Result<WorksheetScan> {
 
 /// Visit checked row headers and cells without retaining an offset directory.
 pub(crate) fn visit_worksheet_records<B>(
-    worksheet: &[u8],
+    worksheet: WorksheetData<'_>,
     limits: Limits,
     mut row_header: impl FnMut(u32) -> Result<()>,
     mut cell: impl FnMut(CellOffset, Option<u64>, raw::Record<'_>) -> Result<ControlFlow<B>>,
 ) -> Result<ControlFlow<B>> {
-    if worksheet.len() > limits.source_bytes {
-        return Err(limit(
-            LimitKind::WorksheetBytes,
-            worksheet.len(),
-            limits.source_bytes,
-        ));
-    }
     let mut in_sheet_data = false;
     let mut seen_sheet_data = false;
     let mut current_row = None;
@@ -979,8 +975,7 @@ pub(crate) fn visit_worksheet_records<B>(
     let mut metadata_flags = 0_u8;
     let mut cell_count = 0usize;
     let mut record_count = 0usize;
-    for record_result in raw::Records::bounded(worksheet, limits.raw)? {
-        let record = record_result?;
+    let outcome = worksheet.visit(limits, |record| {
         record_count = record_count.checked_add(1).ok_or(Error::CapacityOverflow {
             resource: "worksheet record count",
         })?;
@@ -1094,11 +1089,12 @@ pub(crate) fn visit_worksheet_records<B>(
             },
             _ => {},
         }
-    }
-    if !seen_sheet_data || in_sheet_data {
+        Ok(ControlFlow::Continue(()))
+    })?;
+    if outcome.is_continue() && (!seen_sheet_data || in_sheet_data) {
         return Err(invalid("worksheet sheet-data framing is incomplete"));
     }
-    Ok(ControlFlow::Continue(()))
+    Ok(outcome)
 }
 
 pub(crate) fn is_cell_kind(kind_value: raw::Kind) -> bool {

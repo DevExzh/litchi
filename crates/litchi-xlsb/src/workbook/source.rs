@@ -18,6 +18,7 @@ use once_cell::sync::OnceCell;
 use super::cache::{Limits as WorksheetCacheLimits, Stats, WorksheetCache};
 use super::catalog::{Kind, State};
 use super::model::Workbook;
+use crate::binary_index::WorksheetData;
 use crate::external_link::{ExternalLinkLimits, Link};
 use crate::leniency::{Leniency, Tolerance, ToleranceReport};
 use crate::package::error::{Error, Result};
@@ -271,9 +272,11 @@ impl SourceBackedIndexedWorksheet {
         F: FnMut(crate::binary_index::CellOffset, CellValue) -> ControlFlow<B>,
     {
         let _ = preflight_package(&self.inner.package)?;
-        let result = self
-            .inner
-            .scan_values(self.worksheet.as_bytes(), self.limits, visit);
+        let result = self.inner.scan_values(
+            WorksheetData::Pinned(self.worksheet.as_bytes()),
+            self.limits,
+            visit,
+        );
         postflight_package(&self.inner.package)?;
         result
     }
@@ -282,7 +285,7 @@ impl SourceBackedIndexedWorksheet {
 impl SourceInner {
     fn scan_values<B>(
         &self,
-        worksheet: &[u8],
+        worksheet: WorksheetData<'_>,
         limits: crate::binary_index::Limits,
         mut visit: impl FnMut(crate::binary_index::CellOffset, CellValue) -> ControlFlow<B>,
     ) -> Result<(ControlFlow<B>, ToleranceReport)> {
@@ -338,13 +341,17 @@ impl SourceInner {
                 let string = strings.get(index).ok_or(Error::InvalidFormat(
                     "indexed cell refers to a missing shared string",
                 ))?;
-                let units = string.text.encode_utf16().count();
-                if units > limits.string_units() {
-                    return Err(Error::limit(
-                        crate::workbook::LimitKind::IndexedStringUnits,
-                        units,
-                        limits.string_units(),
-                    ));
+                // Each Unicode scalar takes at least as many UTF-8 bytes as
+                // UTF-16 code units. Only borderline strings need a recount.
+                if string.text.len() > limits.string_units() {
+                    let units = string.text.encode_utf16().count();
+                    if units > limits.string_units() {
+                        return Err(Error::limit(
+                            crate::workbook::LimitKind::IndexedStringUnits,
+                            units,
+                            limits.string_units(),
+                        ));
+                    }
                 }
                 let mut text = String::new();
                 text.try_reserve_exact(string.text.len())
@@ -1398,8 +1405,10 @@ impl SourceBackedWorksheet {
     /// Reads the worksheet stream directly under the workbook's binary-index
     /// byte, record, cell and string limits. This scan needs no binary index.
     /// Numbers are raw serial values and formulas return their stored results.
-    /// Returning `ControlFlow::Break` ends decoding at that cell. Callbacks
-    /// can have run when a later record or the final source check fails.
+    /// Returning `ControlFlow::Break` ends cell decoding at that cell. The
+    /// archive reader still checks the entire member. A callback can run
+    /// before a later record, ZIP integrity or source freshness error. Use
+    /// the collected results only after this method succeeds.
     ///
     /// # Errors
     ///
@@ -1425,37 +1434,20 @@ impl SourceBackedWorksheet {
                     .min(self.inner.raw_limits.string_units()),
             );
             let part = self.inner.package.part(self.physical_partname()?)?;
-            let size = preflight_indexed_part(
+            preflight_indexed_part(
                 &part,
                 limits.source_bytes,
                 crate::binary_index::LimitKind::WorksheetBytes.into(),
             )?;
-            // Managed reads retain their PartData reservation. For an ordinary
-            // sequential scan, release each decoded sheet before the next one
-            // and leave the package cache available for shared tables.
-            if self.inner.package.execution_context().is_some()
-                || u64::try_from(size).unwrap_or(u64::MAX)
-                    > self.inner.package.read_limits().max_part_bytes()
-            {
+            // Keep the original managed reservation and work accounting.
+            if self.inner.package.execution_context().is_some() {
                 let data = part.data()?;
-                return self.inner.scan_values(data.as_bytes(), limits, visit);
+                self.inner
+                    .scan_values(WorksheetData::Pinned(data.as_bytes()), limits, visit)
+            } else {
+                self.inner
+                    .scan_values(WorksheetData::Stream(part), limits, visit)
             }
-            let mut bytes = Vec::new();
-            bytes
-                .try_reserve_exact(size)
-                .map_err(|source| Error::Allocation {
-                    resource: "worksheet scalar scan",
-                    source,
-                })?;
-            bytes.resize(size, 0);
-            let mut destination = bytes.as_mut_slice();
-            part.stream_to(&mut destination)?;
-            if !destination.is_empty() {
-                return Err(Error::InvalidFormat(
-                    "worksheet stream is shorter than its declared size",
-                ));
-            }
-            self.inner.scan_values(&bytes, limits, visit)
         })();
         postflight_package(&self.inner.package)?;
         let (flow, report) = result?;
@@ -2629,7 +2621,7 @@ fn preflight_indexed_part(
     part: &PartView<'_>,
     maximum: usize,
     kind: crate::package::LimitKind,
-) -> Result<usize> {
+) -> Result<()> {
     let actual = usize::try_from(part.declared_uncompressed_size()?).map_err(|_error| {
         Error::CapacityOverflow {
             resource: "indexed part size",
@@ -2638,7 +2630,7 @@ fn preflight_indexed_part(
     if actual > maximum {
         return Err(Error::limit(kind, actual, maximum));
     }
-    Ok(actual)
+    Ok(())
 }
 
 /// Classify a failure to plan a document-property revision over the source.
