@@ -582,6 +582,83 @@ fn text_units(records: &[&[u8]]) -> Result<usize> {
     Err(Error::Refused(Refusal::NoTextAtom))
 }
 
+/// Replace a single run using its original UTF-16 boundaries. A common
+/// prefix or suffix still belongs to that run, even when the edit looks
+/// like an insertion at the start of the next run.
+pub(crate) fn replace_run(
+    records: &[&[u8]],
+    range: std::ops::Range<usize>,
+    value: &str,
+    limits: InteractionLimits,
+) -> Result<Option<Vec<u8>>> {
+    let body = parse_body(records.iter().copied(), limits)?;
+    let old = body.text.encode_utf16().collect::<Vec<_>>();
+    let selected = old
+        .get(range.clone())
+        .filter(|piece| !piece.is_empty())
+        .ok_or(Error::Refused(Refusal::DependencyClosure))?;
+    if selected.contains(&13)
+        || selected.contains(&11)
+        || !body
+            .runs
+            .iter()
+            .any(|r| r.start <= range.start && range.end <= r.start + r.length)
+    {
+        return Err(Error::Refused(Refusal::DependencyClosure));
+    }
+    String::from_utf16(selected).map_err(|_| Error::Refused(Refusal::IncompatibleEncoding))?;
+    if value.encode_utf16().eq(selected.iter().copied()) {
+        return Ok(None);
+    }
+    let atom = super::inspect_text_records(records.iter().copied().map(Ok))?;
+    let suffix = old.len() - range.end;
+    let len = range
+        .start
+        .checked_add(value.encode_utf16().count())
+        .and_then(|n| n.checked_add(suffix))
+        .filter(|&n| n <= limits.max_record_payload_bytes)
+        .ok_or_else(|| {
+            PackageError::ResourceLimit("PPT run replacement exceeds the text limit".into())
+        })?;
+    let mut units = Vec::new();
+    units
+        .try_reserve_exact(len)
+        .map_err(|_| PackageError::AllocationFailed("PPT replacement text"))?;
+    units.extend_from_slice(&old[..range.start]);
+    units.extend(value.encode_utf16());
+    units.extend_from_slice(&old[range.end..]);
+    let replacement =
+        String::from_utf16(&units).map_err(|_| Error::Refused(Refusal::IncompatibleEncoding))?;
+    let kind = super::replacement_kind(&replacement, atom.kind);
+    if super::encoded_replacement_len(&replacement, kind)? > limits.max_record_payload_bytes {
+        return Err(PackageError::ResourceLimit(
+            "PPT encoded text exceeds the record limit".into(),
+        )
+        .into());
+    }
+    let change = super::body::TextChange::with_edges(&old, &units, range.start, suffix);
+    if old.len() != units.len()
+        && let Some(reason) = atom.resize_blocker
+    {
+        return Err(Error::Refused(reason));
+    }
+    for pin in &atom.pins {
+        if pin.check(&change)?.is_some() {
+            return Err(Error::Refused(Refusal::DependencyClosure));
+        }
+    }
+    let encoded = super::encode_replacement(&replacement, kind)?;
+    super::rewrite_changed_records(
+        records.iter().copied().map(Ok),
+        atom.kind,
+        &atom.payload,
+        kind,
+        &encoded,
+        &change,
+    )
+    .map(Some)
+}
+
 /// Apply a direct style without disturbing other atoms or shortening the
 /// terminal paragraph mark. Shared ranges are resolved by the caller.
 pub(crate) fn style_body(

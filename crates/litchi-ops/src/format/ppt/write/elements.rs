@@ -1039,12 +1039,7 @@ pub(super) fn set_runs(
     limits: &SemanticLimits,
 ) -> Result<WriteCommit> {
     let values = admit_run(file, props, limits)?;
-    let text = &values.text;
-    let mut formats = Vec::new();
-    let mut texts = std::collections::BTreeMap::<
-        (usize, usize),
-        (litchi_ppt::text_edit::Target, Vec<u16>, Vec<(usize, usize)>),
-    >::new();
+    let mut ranges = Vec::with_capacity(nodes.len());
     for node in nodes {
         let (Some(target), Some(Element::Run { body, piece, .. })) =
             (node.native_shape_target(), node.element_item())
@@ -1054,34 +1049,34 @@ pub(super) fn set_runs(
             ));
         };
         let format = values.style_at(body.runs()[piece.format].format.position().unwrap_or(0));
-        if format != litchi_ppt::text_edit::TextStyle::default() {
-            formats.push((target, piece.start, piece.end - piece.start, format));
-        }
-        if text.is_some() {
-            let entry = texts
-                .entry((target.slide().get(), target.shape().get()))
-                .or_insert_with(|| (target, body.text().encode_utf16().collect(), Vec::new()));
-            entry.2.push((piece.start, piece.end));
+        if values.text.is_some() || format != Default::default() {
+            ranges.push((target, piece.start..piece.end, format));
         }
     }
-    let mut replacements = Vec::with_capacity(texts.len());
-    if let Some(text) = text {
-        let units = text.encode_utf16().collect::<Vec<_>>();
-        for (target, mut body, mut ranges) in texts.into_values() {
-            ranges.sort_unstable_by(|left, right| right.cmp(left));
-            for (start, end) in ranges {
-                body.splice(start..end, units.iter().copied());
+    // Work from the end of each body so earlier source spans stay valid.
+    ranges.sort_unstable_by_key(|(target, range, _)| {
+        (
+            target.slide(),
+            target.shape(),
+            std::cmp::Reverse(range.start),
+        )
+    });
+    bound(
+        LimitKind::StagedBytes,
+        values
+            .text
+            .as_ref()
+            .map_or(0, String::len)
+            .saturating_mul(ranges.len()),
+        limits.max_staged_bytes(),
+    )?;
+    let native = stage_structural(file, ranges.len(), limits, |edit| {
+        for (target, range, style) in ranges {
+            if let Some(text) = &values.text {
+                edit.replace_run(target, range, text, &style)?;
+            } else {
+                edit.set_text_style(target, None, range, &style)?;
             }
-            replacements.push((target, String::from_utf16_lossy(&body)));
-        }
-    }
-    let operations = formats.len() + replacements.len();
-    let native = stage_structural(file, operations, limits, |edit| {
-        for (target, start, length, format) in &formats {
-            edit.set_text_style(*target, None, *start..*start + *length, format)?;
-        }
-        for (target, text) in replacements {
-            edit.set_shape_text(target, text)?;
         }
         Ok(())
     })?;

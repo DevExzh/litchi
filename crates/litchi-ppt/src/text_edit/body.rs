@@ -6,7 +6,8 @@
 //! payload (MS-PPT 2.9.76) or one text body of a `SlideListWithText`
 //! container (MS-PPT 2.4.14.3).
 //!
-//! A replacement is read as its minimal edit: the longest common prefix and
+//! A run replacement supplies explicit UTF-16 boundaries. For a whole
+//! body the replacement is read as its minimal edit: the longest common prefix and
 //! suffix of the old and new text are unchanged, and only the span between
 //! them is replaced ([`TextChange`]). Every position after the span moves by
 //! the length difference. Formatting runs keep their exact exception bytes;
@@ -24,7 +25,7 @@ use crate::package::Error as PackageError;
 /// The paragraph mark that ends every paragraph of a text atom.
 const PARAGRAPH_MARK: u16 = 0x000D;
 
-/// The minimal edit from an old text to its replacement, in UTF-16 units.
+/// One contiguous replacement in UTF-16 units.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct TextChange {
     /// First replaced position (the common prefix length).
@@ -58,6 +59,10 @@ impl TextChange {
             .take(limit)
             .take_while(|(left, right)| left == right)
             .count();
+        Self::with_edges(old, new, prefix, suffix)
+    }
+
+    pub(super) fn with_edges(old: &[u16], new: &[u16], prefix: usize, suffix: usize) -> Self {
         let marker = |units: &[u16]| {
             let mut positions = units[prefix..units.len() - suffix]
                 .iter()

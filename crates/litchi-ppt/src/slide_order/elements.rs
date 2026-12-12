@@ -692,6 +692,47 @@ impl Transaction {
         Ok((persist_id, shape_id, runs, presentation))
     }
 
+    pub(crate) fn replace_run(
+        &mut self,
+        target: crate::text_edit::Target,
+        range: std::ops::Range<usize>,
+        text: &str,
+        style: &crate::text_edit::TextStyle,
+    ) -> Result<()> {
+        self.require_position(target.slide())?;
+        if text.contains(['\r', '\u{b}'])
+            || (text.is_empty() && *style != Default::default())
+            || style.paragraph != Default::default()
+        {
+            return Err(Error::Refused(Refusal::InvalidElementValue {
+                element: "run",
+                reason: "run formatting requires a nonempty span within a single line",
+            }));
+        }
+        let (persist_id, id, _, _) = self.shape_runs(target)?;
+        let limits = crate::text_edit::runs::interaction_limits_for_source(self.source.limits());
+        self.stage_records(Some(target.slide()), true, |view| {
+            let (slide, document) = crate::text_edit::runs::rewrite(
+                view.slide.ok_or_else(missing_record)?.bytes,
+                view.document.ok_or_else(missing_record)?,
+                persist_id,
+                id,
+                &|records| {
+                    crate::text_edit::runs::replace_run(records, range.clone(), text, limits)
+                },
+            )?;
+            Ok(Replacement { slide, document })
+        })?;
+        if *style != Default::default() {
+            let end = range
+                .start
+                .checked_add(text.encode_utf16().count())
+                .ok_or_else(missing_record)?;
+            self.set_text_style(target, None, range.start..end, style)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn set_text_style(
         &mut self,
         target: crate::text_edit::Target,

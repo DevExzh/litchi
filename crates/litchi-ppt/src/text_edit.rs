@@ -4793,14 +4793,25 @@ fn rewrite_text_records<'a>(
     after_kind: TextKind,
     after: &[u8],
 ) -> Result<Vec<u8>> {
-    let mut count = 0usize;
-    let mut data = Vec::with_capacity(after.len().saturating_add(64));
-    let old_text_units = text_units(kind, before.len())?;
-    let new_text_units = text_units(after_kind, after.len())?;
     let change = body::TextChange::between(
         &body::TextChange::units(kind, before),
         &body::TextChange::units(after_kind, after),
     );
+    rewrite_changed_records(records, kind, before, after_kind, after, &change)
+}
+
+fn rewrite_changed_records<'a>(
+    records: impl Iterator<Item = PackageResult<&'a [u8]>>,
+    kind: TextKind,
+    before: &[u8],
+    after_kind: TextKind,
+    after: &[u8],
+    change: &body::TextChange,
+) -> Result<Vec<u8>> {
+    let mut count = 0usize;
+    let mut data = Vec::with_capacity(after.len().saturating_add(64));
+    let old_text_units = text_units(kind, before.len())?;
+    let new_text_units = text_units(after_kind, after.len())?;
     let mut annotations = body::Annotations::default();
     let mut records = records.peekable();
     while let Some(child_result) = records.next() {
@@ -4834,7 +4845,7 @@ fn rewrite_text_records<'a>(
             && (old_text_units != new_text_units
                 || (change.moves_marker() && body::field_record_name(record_type).is_some()))
         {
-            data.extend_from_slice(&annotations.resize(child, &change)?);
+            data.extend_from_slice(&annotations.resize(child, change)?);
         } else {
             data.extend_from_slice(child);
         }

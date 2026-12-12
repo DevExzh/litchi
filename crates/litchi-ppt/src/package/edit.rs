@@ -729,6 +729,24 @@ impl Edit {
         self.stage(1, |inner| inner.set_drawing(target, cell, changes))
     }
 
+    /// Replace an existing run range and style its resulting characters.
+    /// Positions are UTF-16 code units. A rejected style discards the text
+    /// replacement as part of the same staged operation.
+    ///
+    /// # Errors
+    ///
+    /// Refuses cuts across runs, line breaks, invalid Unicode boundaries,
+    /// ambiguous annotations, empty styled replacements and signed changes.
+    pub fn replace_run(
+        &mut self,
+        target: Target,
+        range: std::ops::Range<usize>,
+        text: &str,
+        style: &crate::text_edit::TextStyle,
+    ) -> Result<()> {
+        self.stage(1, |inner| inner.replace_run(target, range, text, style))
+    }
+
     /// Apply direct style changes to an existing UTF-16 range of a shape
     /// or table cell. The terminal paragraph mark occupies one unit.
     ///
