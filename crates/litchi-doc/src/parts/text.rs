@@ -335,10 +335,10 @@ impl TextExtractor {
                     let piece_table_data = &clx_data[offset..offset + piece_table_size];
 
                     // Parse the piece table using PlexOfCps logic
-                    let pieces = Self::parse_plex_of_cps(piece_table_data)?;
+                    let pieces = Self::parse_plex_of_cps(piece_table_data);
 
                     // Extract text from the parsed pieces
-                    return Self::decode_pieces(&pieces, word_document);
+                    return Ok(Self::decode_pieces(pieces, word_document));
                 },
                 0x14 => {
                     // Document Properties Descriptor - contains document-wide properties
@@ -370,9 +370,13 @@ impl TextExtractor {
         Ok(Self::from_text(String::new(), 0))
     }
 
-    fn decode_pieces(pieces: &[PieceDescriptor], word_document: &[u8]) -> Result<Self> {
-        if let [piece] = pieces
-            && let Some((bytes, ansi)) = Self::piece_run(piece, word_document)
+    fn decode_pieces(
+        pieces: impl ExactSizeIterator<Item = PieceDescriptor> + Clone,
+        word_document: &[u8],
+    ) -> Self {
+        if pieces.len() == 1
+            && let Some(piece) = pieces.clone().next()
+            && let Some((bytes, ansi)) = Self::piece_run(&piece, word_document)
         {
             let (encoding, units) = if ansi {
                 (encoding_rs::WINDOWS_1252, bytes.len())
@@ -380,91 +384,35 @@ impl TextExtractor {
                 (encoding_rs::UTF_16LE, bytes.len() / UTF16_CODE_UNIT_BYTES)
             };
             let (text, _) = encoding.decode_without_bom_handling(bytes);
-            return Ok(Self::from_text(text.into_owned(), units));
+            return Self::from_text(text.into_owned(), units);
         }
         // A surrogate pair can cross a piece boundary. Decode the combined
         // code units once when assembling multiple pieces.
-        let units = Self::extract_text_from_piece_descriptors(pieces, word_document)?;
-        Ok(Self::from_units(&units))
+        let units = Self::extract_text_from_piece_descriptors(pieces, word_document);
+        Self::from_units(&units)
     }
 
-    /// Parse a `PlexOfCps` structure (Property List with Character Positions).
-    ///
-    /// Based on Apache POI's `PlexOfCps` implementation:
-    /// Format: [CP0] [CP1] ... [`CP_n`] [Struct0] [Struct1] ... [Struct_{n-1}]
-    /// - For n pieces, there are (n+1) CPs (4 bytes each)
-    /// - Followed by n `PieceDescriptor` structs (8 bytes each)
-    /// - Number of pieces: n = (size - 4) / (4 + 8)
-    fn parse_plex_of_cps(plex_data: &[u8]) -> Result<Vec<PieceDescriptor>> {
-        if plex_data.len() < 4 {
-            return Ok(Vec::new());
-        }
-
-        // Calculate number of pieces using Apache POI's formula:
-        // _iMac = (cb - 4) / (4 + cbStruct)
-        let num_pieces = (plex_data.len() - 4) / (4 + PIECE_DESCRIPTOR_SIZE);
-
-        if num_pieces == 0 {
-            return Ok(Vec::new());
-        }
-
-        // Validate size
-        let expected_size = 4 + num_pieces * (4 + PIECE_DESCRIPTOR_SIZE);
-        if plex_data.len() < expected_size {
-            return Err(PackageError::Corrupted(format!(
-                "PlexOfCps truncated: expected {} bytes, got {}",
-                expected_size,
-                plex_data.len()
-            )));
-        }
-
-        let mut pieces = Vec::with_capacity(num_pieces);
-
-        // Read all CPs first (they're at the beginning)
-        let mut cps = Vec::with_capacity(num_pieces + 1);
-        for i in 0..=num_pieces {
-            let offset = i * 4;
-            let cp = read_u32_le(plex_data, offset).unwrap_or(0);
-            cps.push(cp);
-        }
-
-        // Now read all PieceDescriptors (they're after all the CPs)
-        let struct_offset = (num_pieces + 1) * 4;
-        for i in 0..num_pieces {
-            let offset = struct_offset + i * PIECE_DESCRIPTOR_SIZE;
-
-            if offset + PIECE_DESCRIPTOR_SIZE > plex_data.len() {
-                return Err(PackageError::Corrupted(format!(
-                    "PieceDescriptor {i} truncated"
-                )));
-            }
-
-            let piece_data = &plex_data[offset..offset + PIECE_DESCRIPTOR_SIZE];
-
-            // Parse PieceDescriptor (matches Apache POI's PieceDescriptor constructor)
-            let _descriptor = read_u16_le(piece_data, 0).unwrap_or(0);
-            let mut fc = read_u32_le(piece_data, 2).unwrap_or(0);
-            let _prm = read_u16_le(piece_data, 6).unwrap_or(0);
-
-            // Extract encoding information from fc (bit 30 indicates encoding)
-            // From Apache POI PieceDescriptor.java lines 69-76:
-            // If bit 30 is clear, this is Unicode (UTF-16LE)
-            // If bit 30 is set, this is compressed ANSI (Windows-1252)
-            let is_ansi = (fc & 0x40000000) != 0;
-            if is_ansi {
-                fc &= !0x40000000; // Clear the encoding bit
-                fc /= 2; // Adjust for ANSI (1 byte per character vs 2 bytes for Unicode)
-            }
-
-            pieces.push(PieceDescriptor {
-                cp_start: cps[i],
-                cp_end: cps[i + 1],
-                file_pos: fc as usize,
+    /// The PlcPcd contains n+1 character positions followed by n descriptors.
+    /// Read both arrays in place, including on the sizing pass. As before,
+    /// only complete pieces count and a partial trailing record is ignored.
+    fn parse_plex_of_cps(
+        data: &[u8],
+    ) -> impl ExactSizeIterator<Item = PieceDescriptor> + Clone + '_ {
+        let count = data.len().saturating_sub(4) / (4 + PIECE_DESCRIPTOR_SIZE);
+        let descriptors = (count + 1) * 4;
+        (0..count).map(move |i| {
+            let offset = descriptors + i * PIECE_DESCRIPTOR_SIZE;
+            let fc = read_u32_le(data, offset + 2).unwrap_or(0);
+            let is_ansi = fc & 0x4000_0000 != 0;
+            // Compressed piece offsets are doubled and have bit 30 set.
+            let file_pos = if is_ansi { (fc & !0x4000_0000) / 2 } else { fc };
+            PieceDescriptor {
+                cp_start: read_u32_le(data, 4 * i).unwrap_or(0),
+                cp_end: read_u32_le(data, 4 * (i + 1)).unwrap_or(0),
+                file_pos: file_pos as usize,
                 is_ansi,
-            });
-        }
-
-        Ok(pieces)
+            }
+        })
     }
 
     /// Extract text from piece descriptors.
@@ -472,17 +420,17 @@ impl TextExtractor {
     /// Based on Apache POI's `TextPieceTable` logic, each piece descriptor maps
     /// a range of character positions (CP) to a location in the `WordDocument` stream.
     fn extract_text_from_piece_descriptors(
-        pieces: &[PieceDescriptor],
+        pieces: impl Iterator<Item = PieceDescriptor> + Clone,
         word_document: &[u8],
-    ) -> Result<Vec<u16>> {
+    ) -> Vec<u16> {
         // The run contributed by each piece is a pure function of the piece and
         // the stream, so the exact output length is known before decoding and
         // the buffer never grows. The reservation is bounded by the bytes the
         // stream actually holds, not by the character counts the piece table
         // claims.
         let units = pieces
-            .iter()
-            .filter_map(|piece| Self::piece_run(piece, word_document))
+            .clone()
+            .filter_map(|piece| Self::piece_run(&piece, word_document))
             .map(|(run, is_ansi)| {
                 if is_ansi {
                     run.len()
@@ -494,7 +442,7 @@ impl TextExtractor {
         let mut text = Vec::with_capacity(units);
 
         for piece in pieces {
-            let Some((run, is_ansi)) = Self::piece_run(piece, word_document) else {
+            let Some((run, is_ansi)) = Self::piece_run(&piece, word_document) else {
                 continue;
             };
             if is_ansi {
@@ -512,7 +460,7 @@ impl TextExtractor {
             }
         }
 
-        Ok(text)
+        text
     }
 
     /// Bytes one piece contributes, clipped to the stream, with its encoding.
@@ -724,8 +672,8 @@ mod tests {
                 is_ansi: ansi,
             }];
             let units =
-                TextExtractor::extract_text_from_piece_descriptors(&pieces, &bytes).unwrap();
-            let decoded = TextExtractor::decode_pieces(&pieces, &bytes).unwrap();
+                TextExtractor::extract_text_from_piece_descriptors(pieces.iter().cloned(), &bytes);
+            let decoded = TextExtractor::decode_pieces(pieces.into_iter(), &bytes);
             assert_eq!(decoded.units, units.len());
             assert_eq!(decoded.text(), String::from_utf16_lossy(&units));
         }
@@ -761,7 +709,7 @@ mod tests {
         ];
 
         let extracted =
-            TextExtractor::extract_text_from_piece_descriptors(&pieces, &word_document).unwrap();
+            TextExtractor::extract_text_from_piece_descriptors(pieces.into_iter(), &word_document);
 
         let mut expected: Vec<u16> = Vec::new();
         for byte in 0..=u8::MAX {
@@ -791,15 +739,38 @@ mod tests {
             0x00, 0x00, // prm
         ];
 
-        // Should parse successfully
-        let result = TextExtractor::parse_plex_of_cps(&minimal_plex);
-        assert!(result.is_ok());
-        let pieces = result.unwrap();
+        let mut pieces = TextExtractor::parse_plex_of_cps(&minimal_plex);
         assert_eq!(pieces.len(), 1);
-        assert_eq!(pieces[0].cp_start, 0);
-        assert_eq!(pieces[0].cp_end, 16);
-        assert_eq!(pieces[0].file_pos, 0);
-        assert!(!pieces[0].is_ansi); // Bit 30 not set = Unicode
+        let piece = pieces.next().unwrap();
+        assert_eq!(piece.cp_start, 0);
+        assert_eq!(piece.cp_end, 16);
+        assert_eq!(piece.file_pos, 0);
+        assert!(!piece.is_ansi); // Bit 30 not set = Unicode
+    }
+
+    #[test]
+    fn borrowed_piece_table_keeps_compressed_offsets_and_split_surrogates() {
+        let mut table = Vec::new();
+        for cp in [0u32, 1, 2, 3] {
+            table.extend(cp.to_le_bytes());
+        }
+        for fc in [0x4000_0008u32, 2, 0] {
+            table.extend([0, 0]);
+            table.extend(fc.to_le_bytes());
+            table.extend([0, 0]);
+        }
+        let word = [0x00, 0xde, 0x3d, 0xd8, 0x80];
+        for trailing in 0..12 {
+            let pieces = TextExtractor::parse_plex_of_cps(&table);
+            assert_eq!(pieces.len(), 3);
+            let decoded = TextExtractor::decode_pieces(pieces, &word);
+            assert_eq!(decoded.text(), "€😀");
+            assert_eq!(decoded.units, 3);
+            table.push(trailing);
+        }
+        for len in 0..16 {
+            assert_eq!(TextExtractor::parse_plex_of_cps(&table[..len]).len(), 0);
+        }
     }
 
     #[test]
@@ -817,7 +788,7 @@ mod tests {
         }];
 
         let extracted =
-            TextExtractor::extract_text_from_piece_descriptors(&pieces, &word_document).unwrap();
+            TextExtractor::extract_text_from_piece_descriptors(pieces.into_iter(), &word_document);
         assert_eq!(extracted, utf16);
         assert_eq!(String::from_utf16(&extracted).unwrap(), "A😀B");
     }
