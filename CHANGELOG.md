@@ -573,7 +573,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- Calc exports bound inherited formats to declared cells, preserve visible outline members in subtotals and update literal references after worksheet renaming. Strict exports report conflicting locks, filtered rows, discarded covered-cell formats and uncertain formula displays.
+- Strict ODS and ODP exports now require a combination of features and target format verified by rendering tests. Populated sheets and slides with objects receive findings and require the default loss policy to export.
+- Calc keeps visible columns in collapsed groups and leaves `INDIRECT` string arguments intact when renaming worksheets. XLSB retains hidden blank rows. Impress collapses ordinary paragraph whitespace across spans and reports uncertain shape fills and outlines.
 - XLSX exports carry conditional number formats and inherited conditional ranges. Calc exports preserve literal percent and comma suffixes and keep text visible when a numeric format hides numbers.
 - ODS creation and append reject control characters in new worksheet names. Sheet copies retain XML whitespace. ODP preserves spaces next to tabs and line breaks and reports unresolved embedded chart addresses.
 - Impress links to named pages become internal slide links in PPTX. Unresolved page links produce a hyperlink finding.
