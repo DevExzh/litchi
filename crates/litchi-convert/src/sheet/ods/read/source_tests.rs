@@ -1051,3 +1051,37 @@ fn subtotal_reports_filtered_rows_even_without_a_database_range() {
     let (_, report) = workbook(&body.replace("filter", "collapse"));
     assert_eq!(report.findings_in(Category::AutoFilters).count(), 0);
 }
+
+#[test]
+fn explicit_zero_xfs_relock_blank_and_populated_cells_under_row_and_column_defaults() {
+    let styles = r#"<style:style style:name="Open" style:family="table-cell"><style:table-cell-properties style:cell-protect="none"/></style:style><style:style style:name="Locked" style:family="table-cell"><style:table-cell-properties style:cell-protect="protected"/></style:style>"#;
+    for (row, col) in [
+        (r#" table:default-cell-style-name="Open""#, ""),
+        ("", r#" table:default-cell-style-name="Open""#),
+    ] {
+        let body = format!(
+            r#"<table:table table:name="S" table:protected="true"><table:table-column table:number-columns-repeated="3"{col}/><table:table-row{row}><table:table-cell table:style-name="Locked"/><table:table-cell table:style-name="Locked" office:value-type="float" office:value="18"/><table:table-cell office:value-type="float" office:value="20"/></table:table-row></table:table>"#
+        );
+        let input = sample(Kind::Spreadsheet, styles, &body);
+        let bytes = convert(
+            &input,
+            FileFormat::Xlsx,
+            &Options::new().on_loss(crate::OnLoss::Fail),
+        )
+        .unwrap()
+        .output;
+        let pkg = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+        let part = pkg
+            .try_iter_parts()
+            .map(|p| p.unwrap())
+            .find(|p| p.partname().as_str() == "/xl/worksheets/sheet1.xml")
+            .unwrap();
+        let doc = roxmltree::Document::parse(std::str::from_utf8(part.blob()).unwrap()).unwrap();
+        let xfs = doc
+            .descendants()
+            .filter(|n| n.tag_name().name() == "c")
+            .map(|n| n.attribute("s"))
+            .collect::<Vec<_>>();
+        assert_eq!(xfs, [Some("0"), Some("0"), Some("1")]);
+    }
+}

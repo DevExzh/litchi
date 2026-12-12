@@ -1202,6 +1202,20 @@ fn sheet_data_xml<'a>(
     let mut rows = rows.peekable();
     let mut cells = sheet.cells.iter().peekable();
     let mut row_digits = String::with_capacity(10);
+    // The model stores effective cell formats. Omitting s on a zero XF
+    // lets the importing application reapply a nonzero row or column XF.
+    let mut styled_columns = Vec::new();
+    for column in &sheet.columns {
+        if column.xf.unwrap_or_default() != 0 && column.first <= column.last {
+            let end = column.last.min(litchi_sheet::formula::MAX_COLUMN) as usize + 1;
+            if end > styled_columns.len() {
+                styled_columns.resize(end, false);
+            }
+            if let Some(span) = styled_columns.get_mut(column.first as usize..end) {
+                span.fill(true);
+            }
+        }
+    }
     loop {
         let next_cell_row = cells.peek().map(|cell| cell.row);
         let next_info_row = rows.peek().map(|(row, _)| *row);
@@ -1247,8 +1261,12 @@ fn sheet_data_xml<'a>(
             xml.push_str(r#" hidden="1""#);
         }
         xml.push('>');
+        let styled_row = info.and_then(|row| row.xf).unwrap_or_default() != 0;
         while let Some(cell) = cells.next_if(|cell| cell.row == row) {
-            cell_xml(xml, workbook, cell, strings, &row_digits);
+            let write_style = cell.xf != 0
+                || styled_row
+                || styled_columns.get(cell.column as usize) == Some(&true);
+            cell_xml(xml, workbook, cell, strings, &row_digits, write_style);
         }
         xml.push_str("</row>");
     }
@@ -1269,12 +1287,13 @@ fn cell_xml<'a>(
     cell: &Cell,
     strings: &mut SharedStrings<'a>,
     row_digits: &str,
+    write_style: bool,
 ) {
     xml.push_str(r#"<c r=""#);
     push_column(xml, cell.column);
     xml.push_str(row_digits);
     xml.push('"');
-    if cell.xf != 0 {
+    if write_style {
         let _ = write!(xml, " s=\"{}\"", cell.xf);
     }
     let text_of = |index: u32| workbook.strings.get(index as usize);
