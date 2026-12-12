@@ -17,6 +17,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "parse_snappy_stream"
+path = "fuzz_targets/parse_snappy_stream.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "snappy_stream"
 path = "fuzz_targets/snappy_stream.rs"
 test = false

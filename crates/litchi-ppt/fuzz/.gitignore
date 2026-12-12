@@ -3,3 +3,5 @@
 /coverage/
 /corpus/**
 !/corpus/**/
+!/corpus/parse_ppt/empty.ppt
+!/corpus/parse_ppt/empty_textbox.ppt

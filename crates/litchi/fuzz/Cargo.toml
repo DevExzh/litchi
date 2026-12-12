@@ -19,6 +19,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "open_limited"
+path = "fuzz_targets/open_limited.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "roundtrip_ole"
 path = "fuzz_targets/roundtrip_ole.rs"
 test = false

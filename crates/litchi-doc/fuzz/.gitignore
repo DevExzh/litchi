@@ -3,3 +3,6 @@
 /coverage/
 /corpus/**
 !/corpus/**/
+!/corpus/parse_doc/documentProperties.doc
+!/corpus/parse_doc/word6-no-table-stream.doc
+!/corpus/parse_doc/endingnote.doc

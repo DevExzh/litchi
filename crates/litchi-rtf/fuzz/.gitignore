@@ -3,3 +3,5 @@
 /coverage/
 /corpus/**
 !/corpus/**/
+!/corpus/parse_rtf/column-break.rtf
+!/corpus/parse_rtf/word-rtf-minimal.rtf

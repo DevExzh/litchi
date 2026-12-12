@@ -3,3 +3,5 @@
 /coverage/
 /corpus/**
 !/corpus/**/
+!/corpus/parse_odt/tdf124423.odt
+!/corpus/parse_odt/simpletable.odt
