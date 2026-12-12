@@ -639,6 +639,13 @@ impl Run {
         self.source.requires_ordered_size_check
     }
 
+    /// Whether the stored underline matches this style exactly, including
+    /// when the public style is an approximation of a richer Word pattern.
+    #[must_use]
+    pub fn has_underline_style(&self, style: UnderlineStyle) -> bool {
+        self.source.unmodeled_underline.is_none() && self.properties.underline == style
+    }
+
     /// Whether the effective complex-script language uses the obsolete 0x4A5F spelling.
     #[must_use]
     pub fn has_legacy_complex_script_language(&self) -> bool {

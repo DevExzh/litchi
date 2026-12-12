@@ -403,7 +403,7 @@ fn holds_run_value(run: &litchi_doc::Run, value: RunValue) -> bool {
         return false;
     }
     match value {
-        RunValue::Underline(v) => p.underline == v,
+        RunValue::Underline(v) => run.has_underline_style(v),
         RunValue::Highlight(v) => p.highlight.unwrap_or(HighlightColor::None) == v,
         RunValue::Spacing(v) => p.char_spacing.unwrap_or(0) == v,
         RunValue::LatinLanguage(id) => p.language_id == Some(id),

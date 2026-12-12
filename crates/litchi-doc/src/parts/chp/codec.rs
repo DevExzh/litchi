@@ -315,6 +315,7 @@ impl CharacterProperties {
                 chp.is_all_caps = Some(false);
                 chp.is_vanish = Some(false);
                 chp.underline = UnderlineStyle::None;
+                source.unmodeled_underline = None;
                 chp.color = None;
             },
             // Operation 0x33: sprmCPlain - Plain text (reset all)
@@ -387,7 +388,13 @@ impl CharacterProperties {
             // Operation 0x3E: sprmCKul - Underline style
             0x3E => {
                 if let Some(val) = sprm.operand_byte() {
-                    chp.underline = UnderlineStyle::from_wire(val);
+                    let style = UnderlineStyle::from_wire(val);
+                    source.unmodeled_underline = style.is_none().then_some(val);
+                    chp.underline = style.unwrap_or(if val == 5 {
+                        UnderlineStyle::Thick
+                    } else {
+                        UnderlineStyle::Single
+                    });
                 }
             },
             // Operation 0x3F: sprmCSizePos - Size and position (complex)

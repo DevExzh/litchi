@@ -868,6 +868,21 @@ fn doc_with_run_modifiers(group: [u8; 10]) -> Vec<u8> {
 }
 
 #[test]
+fn explicit_underline_replaces_an_approximate_pattern() {
+    for (kul, style) in [(43, "single"), (20, "single"), (5, "thick")] {
+        let bytes = doc_with_run_modifiers([0x35, 8, 1, 0x3e, 0x2a, kul, 0x43, 0x4a, 32, 0]);
+        let file = open_bytes(bytes.clone()).unwrap();
+        let path = "/body/p[1]/r[1]";
+        let props = props! { litchi_ops::Key::wire("underline") => style };
+        let changed = file.set(path, props.clone()).unwrap().to_bytes().unwrap();
+        assert_ne!(changed, bytes, "KUL {kul}");
+        let after = open_bytes(changed.clone()).unwrap();
+        assert_eq!(prop(&after, path, "underline").as_deref(), Some(style));
+        assert_eq!(after.set(path, props).unwrap().to_bytes().unwrap(), changed);
+    }
+}
+
+#[test]
 fn assigning_an_equal_bidi_language_repairs_the_old_opcode() {
     let mut builder = litchi_doc::Builder::new();
     builder

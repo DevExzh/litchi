@@ -27,6 +27,8 @@ pub(crate) struct CharacterSource {
     pub(crate) legacy_complex_script_language: bool,
     pub(crate) requires_ordered_format_check: bool,
     pub(crate) requires_ordered_size_check: bool,
+    /// Native KUL when the resolved style is only a visual approximation.
+    pub(crate) unmodeled_underline: Option<u8>,
 }
 
 /// Character Properties structure.
@@ -401,11 +403,10 @@ impl UnderlineStyle {
         (Self::Wavy, 11),
     ];
 
-    pub(crate) fn from_wire(code: u8) -> Self {
+    pub(crate) fn from_wire(code: u8) -> Option<Self> {
         Self::KUL
             .iter()
             .find_map(|&(style, value)| (value == code).then_some(style))
-            .unwrap_or(if code == 5 { Self::Thick } else { Self::Single })
     }
 
     pub(crate) fn wire_code(self) -> u8 {
