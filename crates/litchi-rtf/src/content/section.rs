@@ -105,10 +105,9 @@ impl SectionColumns {
         default_spacing: i32,
         separator: bool,
     ) -> crate::Result<Self> {
-        let count = u16::try_from(columns.len()).map_err(|_err| {
-            crate::Error::MalformedDocument(
-                "RTF section-column count exceeds the safety limit".to_string(),
-            )
+        let count = u16::try_from(columns.len()).map_err(|_| {
+            crate::error::Ceiling::new("section columns", usize::from(u16::MAX))
+                .exceeded(columns.len())
         })?;
         let layout = Self {
             count,
@@ -131,7 +130,9 @@ impl SectionColumns {
     /// # Errors
     /// Returns an error when the input is malformed or a configured limit is exceeded.
     pub fn validate(&self) -> crate::Result<()> {
-        if !(1..=MAX_SECTION_COLUMNS).contains(&self.count) {
+        crate::error::Ceiling::new("RTF section columns", usize::from(MAX_SECTION_COLUMNS))
+            .check(usize::from(self.count))?;
+        if self.count == 0 {
             return Err(crate::Error::MalformedDocument(format!(
                 "RTF section-column count must be in 1..={MAX_SECTION_COLUMNS}"
             )));
@@ -1026,11 +1027,9 @@ impl<'a> Note<'a> {
                 limit: MAX_NOTE_BODY_BYTES,
             });
         }
-        if self.reference.len() > 65_536 {
-            return Err(crate::Error::MalformedDocument(
-                "RTF note text exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF note reference bytes", 65_536)
+            .check(self.reference.len())?;
+
         crate::field::validate_story_events(
             self.content.as_ref(),
             &self.shapes,

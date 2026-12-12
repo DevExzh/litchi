@@ -82,6 +82,7 @@ impl<'a> Parser<'a> {
                             )
                         })?
                         .trim();
+                    ceiling::FILE_TABLE_NAME.check(name.len())?;
                     let mut entry = crate::FileTableEntry::new(
                         id.ok_or_else(|| {
                             crate::Error::MalformedDocument("RTF file entry lacks fid".to_string())
@@ -199,7 +200,7 @@ impl<'a> Parser<'a> {
                 None => return Err(crate::Error::UnexpectedEof),
             }
             self.pos += 1;
-            ceiling::FILE_TABLE_NAME.check(name.len())?;
+            ceiling::TRANSPORT_TEXT.check(name.len())?;
         }
         Err(crate::Error::UnexpectedEof)
     }
@@ -479,7 +480,7 @@ impl<'a> Parser<'a> {
                     self.pos += 1;
                 },
             }
-            ceiling::FONT_NAME.check(name.source_len())?;
+            ceiling::TRANSPORT_TEXT.check(name.source_len())?;
         }
 
         let font_num = font_num.ok_or_else(|| {
@@ -547,6 +548,14 @@ impl<'a> Parser<'a> {
             self.tolerance
                 .record(crate::leniency::FontDefect::UndecodableName, entry_offset);
         }
+        // A font name is a decoded string. Its terminating semicolon is syntax.
+        ceiling::FONT_NAME.check(name.len())?;
+        for other in [alternate_name.as_deref(), non_tagged_name.as_deref()]
+            .into_iter()
+            .flatten()
+        {
+            ceiling::ALTERNATE_FONT_NAME.check(other.len())?;
+        }
         let mut font = Font::new(Cow::Owned(name), font_family);
         font.charset = charset;
         font.alternate_name = alternate_name.map(Cow::Owned);
@@ -610,7 +619,7 @@ impl<'a> Parser<'a> {
             match self.tokens.get(self.pos) {
                 Some(Token::CloseBrace) => {
                     self.pos += 1;
-                    ceiling::ALTERNATE_FONT_NAME.check(value.source_len())?;
+                    ceiling::TRANSPORT_TEXT.check(value.source_len())?;
                     return Ok(value);
                 },
                 Some(Token::Text(text)) => value.push_transport(text)?,
@@ -632,7 +641,7 @@ impl<'a> Parser<'a> {
                 None => return Err(crate::Error::UnexpectedEof),
             }
             self.pos += 1;
-            ceiling::ALTERNATE_FONT_NAME.check(value.source_len())?;
+            ceiling::TRANSPORT_TEXT.check(value.source_len())?;
         }
         Err(crate::Error::UnexpectedEof)
     }
@@ -824,9 +833,10 @@ impl<'a> Parser<'a> {
                         .decode_with(encoding, "embedded font file name", fell_back)?
                         .trim()
                         .to_string();
-                    if name.is_empty() || name.len() > EmbeddedFont::MAX_FILE_NAME_BYTES {
+                    ceiling::EMBEDDED_FONT_FILE_NAME.check(name.len())?;
+                    if name.is_empty() {
                         return Err(crate::Error::MalformedDocument(
-                            "invalid or oversized RTF embedded font file name".to_string(),
+                            "empty RTF embedded font file name".to_string(),
                         ));
                     }
                     return Ok((name, code_page));
@@ -864,7 +874,7 @@ impl<'a> Parser<'a> {
                 None => return Err(crate::Error::UnexpectedEof),
             }
             self.pos += 1;
-            ceiling::EMBEDDED_FONT_FILE_NAME.check(name.source_len())?;
+            ceiling::TRANSPORT_TEXT.check(name.source_len())?;
         }
         Err(crate::Error::UnexpectedEof)
     }

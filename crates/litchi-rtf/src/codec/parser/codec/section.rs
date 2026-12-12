@@ -548,6 +548,13 @@ impl Parser<'_> {
             ControlWord::SectionLandscape => properties.orientation = PageOrientation::Landscape,
             ControlWord::Columns(value) => {
                 let value = value.unwrap_or(1);
+                if let Ok(count) = usize::try_from(value) {
+                    crate::error::Ceiling::new(
+                        "RTF section columns",
+                        usize::from(crate::section::MAX_SECTION_COLUMNS),
+                    )
+                    .check(count)?;
+                }
                 let count = u16::try_from(value).map_err(|_err| {
                     crate::Error::MalformedDocument(format!(
                         "RTF section-column count must be in 1..={}",

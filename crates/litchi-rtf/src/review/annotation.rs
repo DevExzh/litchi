@@ -141,11 +141,9 @@ impl<'a> Annotation<'a> {
                 "RTF annotation range end precedes its start".to_string(),
             ));
         }
-        if self.text.len() > MAX_ANNOTATION_BODY_BYTES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF annotation body exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF annotation body bytes", MAX_ANNOTATION_BODY_BYTES)
+            .check(self.text.len())?;
+
         crate::field::validate_story_events(
             self.text.as_ref(),
             &self.shapes,
@@ -154,18 +152,20 @@ impl<'a> Annotation<'a> {
             &self.story_events,
             "annotation",
         )?;
-        for (kind, value) in [
-            ("author", Some(self.author.as_ref())),
-            ("initials", Some(self.initials.as_ref())),
-            ("date", self.date.as_deref()),
-            ("parent", self.parent_id.as_deref()),
-            ("icon", self.icon.as_deref()),
-            ("time", self.time.as_deref()),
+        for (resource, value) in [
+            ("RTF annotation author bytes", Some(self.author.as_ref())),
+            (
+                "RTF annotation initials bytes",
+                Some(self.initials.as_ref()),
+            ),
+            ("RTF annotation date bytes", self.date.as_deref()),
+            ("RTF annotation parent bytes", self.parent_id.as_deref()),
+            ("RTF annotation icon bytes", self.icon.as_deref()),
+            ("RTF annotation time bytes", self.time.as_deref()),
         ] {
-            if value.is_some_and(|text| text.len() > MAX_ANNOTATION_METADATA_BYTES) {
-                return Err(crate::Error::MalformedDocument(format!(
-                    "RTF annotation {kind} exceeds the safety limit"
-                )));
+            if let Some(v) = value {
+                crate::error::Ceiling::new(resource, MAX_ANNOTATION_METADATA_BYTES)
+                    .check(v.len())?;
             }
         }
         Ok(())
@@ -423,11 +423,9 @@ impl<'a> RevisionAuthor<'a> {
     }
 
     pub(crate) fn validate(&self) -> crate::Result<()> {
-        if self.name.len() > MAX_REVISION_AUTHOR_BYTES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF revision author exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF revision author bytes", MAX_REVISION_AUTHOR_BYTES)
+            .check(self.name.len())?;
+
         Ok(())
     }
 

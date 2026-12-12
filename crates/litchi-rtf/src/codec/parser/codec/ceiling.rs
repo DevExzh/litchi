@@ -1,34 +1,7 @@
 //! Fixed parser resource limits. Syntax errors are diagnosed separately.
 use super::*;
 
-#[derive(Clone, Copy)]
-pub(super) struct Ceiling {
-    resource: &'static str,
-    maximum: usize,
-}
-
-impl Ceiling {
-    pub(super) const fn new(resource: &'static str, maximum: usize) -> Self {
-        Self { resource, maximum }
-    }
-
-    #[cold]
-    pub(super) fn exceeded(self, observed: usize) -> crate::Error {
-        crate::Error::LimitExceeded {
-            resource: self.resource,
-            observed,
-            limit: self.maximum,
-        }
-    }
-
-    #[inline]
-    pub(super) fn check(self, observed: usize) -> crate::Result<()> {
-        if observed > self.maximum {
-            return Err(self.exceeded(observed));
-        }
-        Ok(())
-    }
-}
+pub(super) use crate::error::Ceiling;
 
 // Define and exercise both sides of every fixed ceiling from the same table.
 macro_rules! ceilings {

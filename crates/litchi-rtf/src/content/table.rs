@@ -1667,11 +1667,9 @@ impl<'a> Cell<'a> {
     /// Returns an error when the input is malformed or a configured limit is exceeded.
     pub fn push_shape(&mut self, shape: crate::Shape<'a>) -> crate::Result<()> {
         let position = shape.position;
-        if self.shapes.len() >= crate::shape::MAX_SHAPES_PER_GROUP {
-            return Err(crate::Error::MalformedDocument(
-                "RTF table-cell shape count exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF shapes per group", crate::shape::MAX_SHAPES_PER_GROUP)
+            .check(self.shapes.len().saturating_add(1))?;
+
         crate::shape::validate_story_drawings(
             self.text.as_ref(),
             &self.shapes,
@@ -1714,11 +1712,9 @@ impl<'a> Cell<'a> {
     /// Returns an error when the input is malformed or a configured limit is exceeded.
     pub fn push_shape_group(&mut self, group: crate::ShapeGroup<'a>) -> crate::Result<()> {
         let position = group.position;
-        if self.shape_groups.len() >= crate::shape::MAX_GROUPS_PER_GROUP {
-            return Err(crate::Error::MalformedDocument(
-                "RTF table-cell shape-group count exceeds the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF groups per group", crate::shape::MAX_GROUPS_PER_GROUP)
+            .check(self.shape_groups.len().saturating_add(1))?;
+
         crate::shape::validate_story_drawings(
             self.text.as_ref(),
             &self.shapes,

@@ -392,23 +392,23 @@ impl EmbeddedFont<'_> {
     /// # Errors
     /// Returns an error when the input is malformed or a configured limit is exceeded.
     pub fn validate(&self) -> crate::Result<()> {
-        if self
-            .file_name
-            .as_ref()
-            .is_some_and(|name| name.is_empty() || name.len() > Self::MAX_FILE_NAME_BYTES)
-        {
-            return Err(crate::Error::MalformedDocument(
-                "invalid or oversized RTF embedded font file name".to_string(),
-            ));
+        if let Some(name) = &self.file_name {
+            crate::error::Ceiling::new("RTF embedded font file name", Self::MAX_FILE_NAME_BYTES)
+                .check(name.len())?;
+            if name.is_empty() {
+                return Err(crate::Error::MalformedDocument(
+                    "empty RTF embedded font file name".into(),
+                ));
+            }
         }
-        if self
-            .data
-            .as_ref()
-            .is_some_and(|data| data.is_empty() || data.len() > Self::MAX_DATA_BYTES)
-        {
-            return Err(crate::Error::MalformedDocument(
-                "invalid or oversized RTF embedded font data".to_string(),
-            ));
+        if let Some(data) = &self.data {
+            crate::error::Ceiling::new("RTF embedded font data", Self::MAX_DATA_BYTES)
+                .check(data.len())?;
+            if data.is_empty() {
+                return Err(crate::Error::MalformedDocument(
+                    "empty RTF embedded font data".into(),
+                ));
+            }
         }
         Ok(())
     }
@@ -533,19 +533,16 @@ impl<'a> Font<'a> {
     /// embedded font is malformed.
     pub fn validate(&self) -> crate::Result<()> {
         const MAX_FONT_NAME_BYTES: usize = 4_096;
-        if self.name.len() > MAX_FONT_NAME_BYTES
-            || self
-                .alternate_name
-                .as_ref()
-                .is_some_and(|name| name.len() > MAX_FONT_NAME_BYTES)
-            || self
-                .non_tagged_name
-                .as_ref()
-                .is_some_and(|name| name.len() > MAX_FONT_NAME_BYTES)
+        let bound = crate::error::Ceiling::new("RTF font name", MAX_FONT_NAME_BYTES);
+        for name in [
+            Some(self.name.as_ref()),
+            self.alternate_name.as_deref(),
+            self.non_tagged_name.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
         {
-            return Err(crate::Error::MalformedDocument(
-                "invalid or oversized RTF font name".to_string(),
-            ));
+            bound.check(name.len())?;
         }
         if let Some(embedded) = &self.embedded {
             embedded.validate()?;
@@ -610,7 +607,7 @@ impl<'a> FontTable<'a> {
 
         let slot = usize::from(index);
         let required_len = slot.checked_add(1).ok_or_else(|| {
-            crate::Error::MalformedDocument("RTF font-table index overflow".to_string())
+            crate::error::Ceiling::new("RTF font-table index", 65_536).exceeded(usize::MAX)
         })?;
         if required_len > self.fonts.len() {
             let additional = required_len - self.fonts.len();
@@ -672,7 +669,8 @@ impl<'a> FontTable<'a> {
     /// Returns an error when the input is malformed or a configured limit is exceeded.
     pub fn validate(&self) -> crate::Result<()> {
         const MAX_AGGREGATE_EMBEDDED_BYTES: usize = 256 * 1_048_576;
-        if self.fonts.len() > 65_536 || self.defined.len() != self.fonts.len() {
+        crate::error::Ceiling::new("RTF fonts", 65_536).check(self.fonts.len())?;
+        if self.defined.len() != self.fonts.len() {
             return Err(crate::Error::MalformedDocument(
                 "invalid RTF font-table size".to_string(),
             ));
@@ -693,7 +691,8 @@ impl<'a> FontTable<'a> {
                     total.checked_add(font.non_tagged_name.as_ref().map_or(0, |name| name.len()))
                 })
                 .ok_or_else(|| {
-                    crate::Error::MalformedDocument("RTF font-table text size overflow".to_string())
+                    crate::error::Ceiling::new("RTF font-table text size", 16 * 1_048_576)
+                        .exceeded(usize::MAX)
                 })?;
             embedded_aggregate = embedded_aggregate
                 .checked_add(
@@ -702,21 +701,21 @@ impl<'a> FontTable<'a> {
                         .map_or(0, |embedded| embedded.data.as_ref().map_or(0, Vec::len)),
                 )
                 .ok_or_else(|| {
-                    crate::Error::MalformedDocument(
-                        "RTF font-table embedded size overflow".to_string(),
+                    crate::error::Ceiling::new(
+                        "RTF font-table embedded size",
+                        MAX_AGGREGATE_EMBEDDED_BYTES,
                     )
+                    .exceeded(usize::MAX)
                 })?;
         }
-        if aggregate > 16 * 1_048_576 {
-            return Err(crate::Error::MalformedDocument(
-                "RTF font-table text exceeds the safety limit".to_string(),
-            ));
-        }
-        if embedded_aggregate > MAX_AGGREGATE_EMBEDDED_BYTES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF font-table embedded fonts exceed the safety limit".to_string(),
-            ));
-        }
+        crate::error::Ceiling::new("RTF font-table text bytes", 16 * 1_048_576).check(aggregate)?;
+
+        crate::error::Ceiling::new(
+            "RTF aggregate embedded font bytes",
+            MAX_AGGREGATE_EMBEDDED_BYTES,
+        )
+        .check(embedded_aggregate)?;
+
         Ok(())
     }
 

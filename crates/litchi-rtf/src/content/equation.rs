@@ -371,9 +371,9 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_group(&mut self) -> crate::Result<()> {
-        if self.segments.len() >= MAX_EQUATION_GROUPS {
-            return Err(malformed("RTF EQ expression exceeds the group limit"));
-        }
+        crate::error::Ceiling::new("RTF equation groups", MAX_EQUATION_GROUPS)
+            .check(self.segments.len().saturating_add(1))?;
+
         self.expect_backslash()?;
         let Some(&letter) = self.input.as_bytes().get(self.position) else {
             return Err(malformed("RTF EQ switch has a truncated name"));
@@ -403,9 +403,8 @@ impl<'a> Parser<'a> {
         };
         while self.peek()? == Some('\\') {
             options += 1;
-            if options > MAX_SWITCH_OPTIONS {
-                return Err(malformed("RTF EQ switch exceeds the option limit"));
-            }
+            crate::error::Ceiling::new("RTF switch options", MAX_SWITCH_OPTIONS).check(options)?;
+
             self.expect_backslash()?;
             let name = self.read_name()?;
             Self::apply_option(&mut switch, name, self)?;
@@ -436,15 +435,15 @@ impl<'a> Parser<'a> {
                     Ok(())
                 },
                 [b'c', b'o'] => {
-                    let columns = parser.read_number()?.points();
-                    let columns = u8::try_from(columns).map_err(|_err| {
-                        malformed("RTF EQ array column count exceeds the safety limit")
-                    })?;
-                    if columns > MAX_ARRAY_COLUMNS {
-                        return Err(malformed(
-                            "RTF EQ array column count exceeds the safety limit",
-                        ));
-                    }
+                    let value = parser.read_number()?.points();
+                    let bound = crate::error::Ceiling::new(
+                        "RTF array columns",
+                        usize::from(MAX_ARRAY_COLUMNS),
+                    );
+                    bound.check(value as usize)?;
+                    let columns =
+                        u8::try_from(value).map_err(|_| bound.exceeded(value as usize))?;
+
                     options.columns = Some(columns);
                     Ok(())
                 },
@@ -578,17 +577,17 @@ impl<'a> Parser<'a> {
                     if depth == 0 {
                         elements.push(self.source_range(element_start, self.position)?.trim());
                         self.position += 1;
-                        if elements.len() > MAX_GROUP_ELEMENTS {
-                            return Err(malformed("RTF EQ group exceeds the element limit"));
-                        }
+                        crate::error::Ceiling::new("RTF group elements", MAX_GROUP_ELEMENTS)
+                            .check(elements.len())?;
+
                         return Ok(elements);
                     }
                 },
                 ',' if depth == 1 => {
                     elements.push(self.source_range(element_start, self.position)?.trim());
-                    if elements.len() > MAX_GROUP_ELEMENTS {
-                        return Err(malformed("RTF EQ group exceeds the element limit"));
-                    }
+                    crate::error::Ceiling::new("RTF group elements", MAX_GROUP_ELEMENTS)
+                        .check(elements.len())?;
+
                     element_start = self.position + 1;
                 },
                 _ => {},

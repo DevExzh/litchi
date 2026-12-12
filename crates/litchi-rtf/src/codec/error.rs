@@ -10,6 +10,36 @@ use super::limits::SourceLimitKind;
 /// Result type for RTF operations.
 pub type Result<T> = std::result::Result<T, Error>;
 
+/// A resource bound shared by the wire reader and retained-model validators.
+#[derive(Clone, Copy)]
+pub(crate) struct Ceiling {
+    pub(crate) resource: &'static str,
+    pub(crate) maximum: usize,
+}
+
+impl Ceiling {
+    pub(crate) const fn new(resource: &'static str, maximum: usize) -> Self {
+        Self { resource, maximum }
+    }
+
+    #[cold]
+    pub(crate) fn exceeded(self, observed: usize) -> Error {
+        Error::LimitExceeded {
+            resource: self.resource,
+            observed,
+            limit: self.maximum,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn check(self, observed: usize) -> Result<()> {
+        if observed > self.maximum {
+            return Err(self.exceeded(observed));
+        }
+        Ok(())
+    }
+}
+
 /// Reserve additional vector elements before an atomic model mutation.
 pub(crate) fn try_reserve_additional<T>(
     values: &mut Vec<T>,
