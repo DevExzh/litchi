@@ -1528,19 +1528,37 @@ impl Grid<'_, '_, '_> {
             }
         }
         let cells = u64::from(range.last_row - r + 1) * u64::from(range.last_column - c + 1);
-        // A repeated blank with an explicit format still needs owned cells
-        // when it overrides an inherited XF. Charge before building the run,
-        // including resets to XF zero, just like inline inherited formatting.
-        if (cells > 1 || inline && explicit != Some(0))
-            && matches!(value, Value::Blank)
-            && formula.is_none()
-        {
+        if inline && matches!(value, Value::Blank) && formula.is_none() && explicit != Some(0) {
             self.formats
                 .styles
                 .expansion
                 .charge(cells.saturating_mul(size_of::<Cell>() as u64), FORMAT)?;
         }
         *self.retained = self.retained.saturating_add(cells);
+        // The XLSB builder retains a second grid while the source cells
+        // remain live. Count the key, value, XF and optional formula slot
+        // even for blank formatting overrides. These fixed records use the
+        // document content budget, independently of repeated text.
+        if self.target == FileFormat::Xlsb {
+            type BinaryRecord = (
+                u32,
+                u32,
+                litchi_core::sheet::CellValue,
+                u32,
+                Option<litchi_xlsb::ParsedFormula>,
+                u16,
+            );
+            let bytes = (size_of::<Cell>() + size_of::<BinaryRecord>()) as u64;
+            let limit_bytes = litchi_odf_common::SemanticLimits::default().max_content_bytes();
+            if *self.retained > limit_bytes / bytes {
+                return Err(limit(
+                    FORMAT,
+                    litchi_odf_common::SemanticLimitKind::ContentBytes,
+                    self.retained.saturating_mul(bytes),
+                    limit_bytes,
+                ));
+            }
+        }
         let maximum = litchi_odf_common::SemanticLimits::default().max_cached_cells();
         if *self.retained > maximum {
             return Err(Error::read(
