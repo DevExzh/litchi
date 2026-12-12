@@ -97,9 +97,9 @@ impl Tracker {
             SourceToken::Word { name, argument } => {
                 let first = std::mem::take(&mut self.state.first);
                 if first && self.enter(name, argument) {
-                    // A field is a separate inline, even when it has no
-                    // adjacent text run from which to recover visibility.
-                    if self.state.dest == Destination::Field && self.state.hidden {
+                    // Fields and note references are separate inlines with no
+                    // guaranteed adjacent run from which to recover visibility.
+                    if self.state.hidden && matches!(name, "field" | "footnote" | "endnote") {
                         self.unmapped("v", rec)?;
                     }
                     return Ok(());

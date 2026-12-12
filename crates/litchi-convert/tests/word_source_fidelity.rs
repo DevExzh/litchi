@@ -610,3 +610,15 @@ fn only_typed_view_settings_in_the_view_group_are_exempt() {
         }
     }
 }
+
+#[test]
+fn hidden_note_references_cannot_appear_in_strict_output() {
+    for input in [
+        br"{\rtf1\ansi A{\v{\footnote Private}}Z}".as_slice(),
+        br"{\rtf1\ansi A{\v\chftn{\footnote\chftn Private}}Z}",
+    ] {
+        for target in [F::Docx, F::Doc] {
+            loss(input, target, Category::FootnotesEndnotes);
+        }
+    }
+}
