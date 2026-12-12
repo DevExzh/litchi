@@ -454,7 +454,7 @@ impl Edit {
             | Change::RowHeight { .. } => {},
         }
         let shape = staged.shape(key)?;
-        let bounds = shape.common().bounds();
+
         let after = frame_table(&next, shape.common().span()?.range(next.len())?)?;
         let widths = after.grid_columns()?;
         let rows = after.rows()?;
@@ -462,15 +462,22 @@ impl Edit {
         let dimensions_match = match change {
             Change::Widths(expected) => {
                 widths == expected
-                    && bounds.is_some_and(|b| {
-                        i128::from(b.width())
-                            == expected.iter().map(|&w| i128::from(w)).sum::<i128>()
-                    })
+                    && shape
+                        .transform()?
+                        .and_then(|t| t.extent())
+                        .is_some_and(|size| {
+                            i128::from(size.width().as_emu())
+                                == expected.iter().map(|&w| i128::from(w)).sum::<i128>()
+                        })
             },
             Change::UniformRowHeight(expected) => {
-                let mut equal = bounds.is_some_and(|b| {
-                    i128::from(b.height()) == i128::from(expected) * rows.len() as i128
-                });
+                let mut equal = shape
+                    .transform()?
+                    .and_then(|t| t.extent())
+                    .is_some_and(|size| {
+                        i128::from(size.height().as_emu())
+                            == i128::from(expected) * rows.len() as i128
+                    });
                 for row in rows {
                     equal &= row.height()? == Some(expected);
                 }
