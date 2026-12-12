@@ -49,6 +49,8 @@ struct Frame {
     dest: Destination,
     cell: bool,
     deleted: bool,
+    inserted: bool,
+    changed_text: bool,
     hidden: bool,
     first: bool,
     starred: bool,
@@ -84,7 +86,12 @@ impl Tracker {
             },
             SourceToken::GroupEnd => self.state = self.stack.pop().unwrap_or_default(),
             SourceToken::Symbol(b'*') if self.state.first => self.state.starred = true,
-            SourceToken::Text => self.state.first = false,
+            SourceToken::Text => {
+                self.state.first = false;
+                if self.state.inserted {
+                    self.state.changed_text = true;
+                }
+            },
             SourceToken::Symbol(c) => {
                 self.state.first = false;
                 if !matches!(
@@ -244,6 +251,8 @@ impl Tracker {
             },
             D::Text if matches!(name, "deleted" | "revised") && f.story == Story::Body => {
                 f.deleted = name == "deleted" && arg != Some("0");
+                f.inserted = name == "revised" && arg != Some("0");
+                f.changed_text = false;
                 true
             },
             D::Text
@@ -287,6 +296,13 @@ impl Tracker {
                 true
             },
             D::Text if f.cell && matches!(name, "ql" | "qr" | "qc" | "qj") => true,
+            // A break-only change has no text range in the native RTF
+            // revision table. Do not claim an unowned break as preserved.
+            D::Text
+                if f.inserted && !f.changed_text && matches!(name, "page" | "column" | "par") =>
+            {
+                false
+            },
             // Revision text cannot encode these positioned story boundaries.
             D::Text if f.deleted && matches!(name, "page" | "column" | "par") => false,
             D::Text if matches!(name, "tab" | "par") => true,
@@ -417,7 +433,7 @@ impl Tracker {
             Destination::Drawing | Destination::ShapeText => Category::Shapes,
             Destination::Info | Destination::MetadataText | Destination::Date => Category::Metadata,
             _ if f.cell => Category::Tables,
-            _ if f.deleted => Category::TrackedChanges,
+            _ if f.deleted || f.inserted => Category::TrackedChanges,
             _ => match f.story {
                 Story::Header | Story::Footer => Category::HeadersFooters,
                 Story::Note => Category::FootnotesEndnotes,
@@ -427,6 +443,8 @@ impl Tracker {
         };
         let context = if f.cell {
             "cell"
+        } else if f.inserted {
+            "insertion"
         } else if f.deleted {
             "deletion"
         } else {

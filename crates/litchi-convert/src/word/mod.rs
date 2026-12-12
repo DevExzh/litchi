@@ -12,6 +12,8 @@ mod from_doc;
 mod odt;
 #[cfg(any(feature = "odt", feature = "rtf"))]
 mod retained;
+#[cfg(any(feature = "odt", feature = "rtf"))]
+mod revision;
 #[cfg(feature = "rtf")]
 mod rtf;
 mod to_doc;
@@ -31,26 +33,7 @@ use crate::report::{Category, Converted, Location, Reason, Recorder, Story};
 
 #[cfg(any(feature = "odt", feature = "rtf"))]
 fn inline_props(inline: &model::Inline) -> Option<&model::RunProps> {
-    use model::Inline;
-    match inline {
-        Inline::Text { props, .. }
-        | Inline::Break { props, .. }
-        | Inline::Symbol { props, .. }
-        | Inline::FieldCode { props, .. }
-        | Inline::NoteReference { props, .. }
-        | Inline::NoteMark { props, .. }
-        | Inline::CommentReference { props, .. }
-        | Inline::Equation { props, .. }
-        | Inline::TextBox { props, .. } => Some(props),
-        Inline::Tab(p)
-        | Inline::NoBreakHyphen(p)
-        | Inline::SoftHyphen(p)
-        | Inline::FieldBegin(p)
-        | Inline::FieldSeparator(p)
-        | Inline::FieldEnd(p) => Some(p),
-        Inline::Picture(p) => Some(&p.props),
-        _ => None,
-    }
+    inline.run_properties()
 }
 
 fn bounded_usize(value: u64) -> Result<usize> {

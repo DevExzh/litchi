@@ -322,8 +322,10 @@ impl Reader<'_, '_, '_> {
                 .properties()
                 .style_index
                 .and_then(|index| self.styles.get(&index).copied());
-            run_props.revision = revision(&run);
+            // The last run supplies formatting, not evidence that the
+            // paragraph boundary itself belongs to its revision.
             mark.clone_from(&run_props);
+            run_props.revision = revision(&run);
             self.run_inlines(
                 &run,
                 run_props,

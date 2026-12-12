@@ -117,6 +117,114 @@ pub struct Paragraph {
     pub inlines: Vec<Inline>,
 }
 
+/// Consecutive inline content with the same revision owner. A change can
+/// include the paragraph boundary even when there is no inline text.
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub struct RevisionRange<'a> {
+    /// Absent for unmodified content.
+    pub owner: Option<&'a Revision>,
+    /// Includes break events, field delimiters, instructions and drawings.
+    pub inlines: &'a [Inline],
+    /// Whether this range owns the end of the paragraph.
+    pub paragraph_mark: bool,
+}
+
+impl RevisionRange<'_> {
+    /// Whether accepting or rejecting the changes retains this range.
+    #[must_use]
+    pub fn retained(self, accept: bool) -> bool {
+        self.owner
+            .is_none_or(|r| (r.kind == RevisionKind::Inserted) == accept)
+    }
+}
+
+impl Paragraph {
+    /// Visit the runs and paragraph boundary in document order without
+    /// allocating a parallel index or expanding shared pictures.
+    pub fn revision_ranges(&self) -> impl Iterator<Item = RevisionRange<'_>> {
+        let mut rest = self.inlines.as_slice();
+        let mut mark = Some(self.mark.revision.as_ref());
+        fn owner(item: &Inline) -> Option<&Revision> {
+            item.run_properties().and_then(|p| p.revision.as_ref())
+        }
+        std::iter::from_fn(move || {
+            let Some(first) = rest.first() else {
+                return mark.take().map(|owner| RevisionRange {
+                    owner,
+                    inlines: &[],
+                    paragraph_mark: true,
+                });
+            };
+            let revision = owner(first);
+            let count = rest.iter().take_while(|i| owner(i) == revision).count();
+            let (run, tail) = rest.split_at(count);
+            rest = tail;
+            let paragraph_mark = tail.is_empty() && mark == Some(revision);
+            if paragraph_mark {
+                mark = None;
+            }
+            Some(RevisionRange {
+                owner: revision,
+                inlines: run,
+                paragraph_mark,
+            })
+        })
+    }
+}
+
+impl Inline {
+    /// Character properties of a run-bearing item. Range markers have none.
+    #[must_use]
+    pub fn run_properties(&self) -> Option<&RunProps> {
+        match self {
+            Inline::Text { props, .. }
+            | Inline::Break { props, .. }
+            | Inline::Symbol { props, .. }
+            | Inline::FieldCode { props, .. }
+            | Inline::NoteReference { props, .. }
+            | Inline::NoteMark { props, .. }
+            | Inline::CommentReference { props, .. }
+            | Inline::Equation { props, .. }
+            | Inline::TextBox { props, .. } => Some(props),
+            Inline::Tab(p)
+            | Inline::NoBreakHyphen(p)
+            | Inline::SoftHyphen(p)
+            | Inline::FieldBegin(p)
+            | Inline::FieldSeparator(p)
+            | Inline::FieldEnd(p) => Some(p),
+            Inline::Picture(p) => Some(&p.props),
+            _ => None,
+        }
+    }
+
+    /// Assign an owner to a positioned story event before it joins a paragraph.
+    pub fn set_revision(&mut self, revision: Option<&Revision>) {
+        let props = match self {
+            Inline::Text { props, .. }
+            | Inline::Break { props, .. }
+            | Inline::Symbol { props, .. }
+            | Inline::FieldCode { props, .. }
+            | Inline::NoteReference { props, .. }
+            | Inline::NoteMark { props, .. }
+            | Inline::CommentReference { props, .. }
+            | Inline::Equation { props, .. }
+            | Inline::TextBox { props, .. } => Some(props),
+            Inline::Tab(p)
+            | Inline::NoBreakHyphen(p)
+            | Inline::SoftHyphen(p)
+            | Inline::FieldBegin(p)
+            | Inline::FieldSeparator(p)
+            | Inline::FieldEnd(p) => Some(p),
+            Inline::Picture(p) => Some(&mut p.props),
+            _ => None,
+        };
+        if let Some(props) = props {
+            props.revision = revision.cloned();
+        }
+    }
+}
+
 /// One inline item of a paragraph.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Inline {

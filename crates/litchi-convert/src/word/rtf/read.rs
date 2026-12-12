@@ -812,7 +812,8 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
                     unsupported(rec, Category::Text)?;
                 }
                 match event {
-                    Event::Inline(i) => {
+                    Event::Inline(mut i) => {
+                        crate::word::revision::own_event(&mut i, revision.as_ref(), budget)?;
                         budget.reserve(&mut paragraph.inlines, 1)?;
                         paragraph.inlines.push(i);
                     },
@@ -846,6 +847,7 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
             position = end;
         }
         if !separated || !paragraph.inlines.is_empty() {
+            crate::word::revision::finish(&mut paragraph, revision.as_ref(), budget, rec)?;
             budget.reserve(&mut doc.body, 1)?;
             doc.body.push(Block::Paragraph(paragraph));
         }
@@ -855,7 +857,8 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
     let mut tail = Paragraph::default();
     for (_, e) in events {
         match e {
-            Event::Inline(i) => {
+            Event::Inline(mut i) => {
+                crate::word::revision::own_event(&mut i, revision.as_ref(), budget)?;
                 budget.reserve(&mut tail.inlines, 1)?;
                 tail.inlines.push(i);
             },
@@ -873,10 +876,11 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
 
                 current_section = next.or(current_section);
             },
-            Event::Revision(_) => unsupported(rec, Category::TrackedChanges)?,
+            Event::Revision(owner) => revision = owner,
         }
     }
     if !tail.inlines.is_empty() {
+        crate::word::revision::finish(&mut tail, revision.as_ref(), budget, rec)?;
         budget.reserve(&mut doc.body, 1)?;
         doc.body.push(Block::Paragraph(tail));
     }

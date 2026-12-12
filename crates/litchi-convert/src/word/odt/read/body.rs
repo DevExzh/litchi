@@ -115,6 +115,12 @@ impl<'a> Reader<'a, '_, '_> {
                     self.charge(retained::run_heap(&run) + retained::para_heap(&p.props))?;
                     p.mark = run;
                     p.inlines = line.inlines;
+                    crate::word::revision::finish(
+                        &mut p,
+                        self.active_changes.last().map(|(_, r)| r),
+                        &mut self.budget,
+                        self.rec,
+                    )?;
                     blocks.push(Block::Paragraph(p));
                 },
                 (TABLENS, "table") => {
@@ -670,7 +676,10 @@ impl<'a> Reader<'a, '_, '_> {
                             &mut line.inlines,
                             Inline::Break {
                                 kind: BreakKind::Line,
-                                props: props.clone(),
+                                props: RunProps {
+                                    revision: self.active_changes.last().map(|(_, r)| r.clone()),
+                                    ..props.clone()
+                                },
                             },
                         )?;
                     }

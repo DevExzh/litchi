@@ -163,6 +163,7 @@ impl Writer<'_, '_> {
             &model.defaults.paragraph,
             &Default::default(),
             None,
+            None,
             &mut context,
         )?;
         xml.close("w:pPrDefault");
@@ -411,6 +412,7 @@ impl Writer<'_, '_> {
                     &mut xml,
                     &paragraph,
                     &Default::default(),
+                    None,
                     None,
                     &mut context,
                 )?;

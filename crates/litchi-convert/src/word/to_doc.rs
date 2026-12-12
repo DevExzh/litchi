@@ -676,6 +676,14 @@ impl Writer<'_, '_, '_> {
         main: bool,
     ) -> Result<(Vec<ParagraphItem>, ParagraphFormatting)> {
         let location = Location::Paragraph { story, index };
+        if paragraph
+            .revision_ranges()
+            .any(|range| range.owner.is_some())
+        {
+            // Binary publication cannot retain the review transaction, even
+            // for marks or embedded items that bypass character formatting.
+            self.loss_once(Category::TrackedChanges, location, Reason::NotRepresentable)?;
+        }
         let props = self.effective_paragraph(&paragraph.props);
         if [
             props.indent_first_line_chars,

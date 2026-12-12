@@ -222,10 +222,40 @@ pub(super) fn shading_element(
 
 /// `<w:pPr>` with every set property, the mark's run properties and an
 /// optional section break, or nothing.
+pub(super) fn revision(
+    xml: &mut Xml,
+    revision: &crate::compose::Revision,
+    id: u32,
+    mark: bool,
+) -> &'static str {
+    let element = match revision.kind {
+        crate::compose::RevisionKind::Inserted => "w:ins",
+        crate::compose::RevisionKind::Deleted => "w:del",
+    };
+    let id = id.to_string();
+    let author = if revision.author.is_empty() {
+        "Unknown"
+    } else {
+        revision.author.as_str()
+    };
+    let date = revision.date.map(super::parts::iso_date);
+    let mut attributes = vec![("w:id", id.as_str()), ("w:author", author)];
+    if let Some(date) = &date {
+        attributes.push(("w:date", date.as_str()));
+    }
+    if mark {
+        xml.empty(element, &attributes);
+    } else {
+        xml.open(element, &attributes);
+    }
+    element
+}
+
 pub(super) fn paragraph(
     xml: &mut Xml,
     props: &ParaProps,
     mark: &RunProps,
+    mark_id: Option<u32>,
     section: Option<&str>,
     context: &mut Context<'_>,
 ) -> Result<()> {
@@ -233,6 +263,9 @@ pub(super) fn paragraph(
     paragraph_values(&mut inner, props, context)?;
     let mut mark_xml = Xml::fragment();
     run_values(&mut mark_xml, mark, context)?;
+    if let (Some(owner), Some(id)) = (&mark.revision, mark_id) {
+        revision(&mut mark_xml, owner, id, true);
+    }
     if !mark_xml.is_empty() {
         inner.open("w:rPr", &[]);
         inner.raw(&mark_xml.into_string());

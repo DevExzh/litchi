@@ -119,6 +119,9 @@ impl<'a> Parser<'a> {
                 if !text_buffer.is_empty() {
                     self.flush_text_buffer(text_buffer)?;
                 }
+                if self.current_state()?.revision_type == Some(crate::RevisionType::Insertion) {
+                    self.prepare_revision_event()?;
+                }
                 self.record_body_page_break()?;
                 self.pos += 1;
             },
@@ -126,6 +129,9 @@ impl<'a> Parser<'a> {
                 require_parameterless(*param, "column")?;
                 if !text_buffer.is_empty() {
                     self.flush_text_buffer(text_buffer)?;
+                }
+                if self.current_state()?.revision_type == Some(crate::RevisionType::Insertion) {
+                    self.prepare_revision_event()?;
                 }
                 self.record_body_column_break()?;
                 self.pos += 1;

@@ -856,3 +856,106 @@ fn rtl_logical_indents_and_tab_stops_stay_in_word_coordinates() {
     );
     assert!(output.contains(r#"w:pos="2160""#), "{output}");
 }
+
+#[test]
+fn revision_boundaries_own_inline_breaks_and_report_paragraph_marks() {
+    for kind in ["page", "column", "line", "tab"] {
+        let rtf = format!(
+            r"{{\rtf1\ansi {{\*\revtbl {{Unknown;}}{{Lee;}}}}Apple{{\revised\revauth1 B\{kind} C}}Berry}}"
+        );
+        let tag = if kind == "tab" { "<w:tab" } else { "<w:br" };
+        for accept in [true, false] {
+            let result = decide(rtf.as_bytes(), accept);
+            assert_eq!(result.contains(tag), accept, "{kind} {result}");
+        }
+    }
+    let input = tracked_odt("insertion", "</t:p><t:p>");
+    for source in [
+        input.as_slice(),
+        br"{\rtf1\ansi {\*\revtbl {Lee;}}Apple{\revised\revauth0 B\par C}Berry}",
+    ] {
+        for format in [F::Docx, F::Doc] {
+            loss(source, format, Category::TrackedChanges);
+        }
+    }
+}
+
+#[test]
+fn accepting_or_rejecting_owned_content_keeps_unmodified_neighbours() {
+    for kind in ["insertion", "deletion"] {
+        for (item, tag) in [
+            ("Middle", "Middle"),
+            ("<t:tab/>", "<w:tab"),
+            ("<t:line-break/>", "<w:br"),
+            ("<t:page-number>2</t:page-number>", "PAGE"),
+            (
+                r#"<d:frame t:anchor-type="as-char" v:width="2in" v:height="1in"><d:image><o:binary-data>iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aRZkAAAAASUVORK5CYII=</o:binary-data></d:image></d:frame>"#,
+                "<w:drawing",
+            ),
+            (
+                r#"<t:note t:note-class="footnote"><t:note-citation>1</t:note-citation><t:note-body><t:p>Note</t:p></t:note-body></t:note>"#,
+                "<w:footnoteReference",
+            ),
+        ] {
+            let input = tracked_odt(kind, item);
+            for accept in [true, false] {
+                let result = if matches!(tag, "PAGE" | "<w:drawing" | "<w:footnoteReference") {
+                    // Dependency-bearing changes cannot be edited in-place.
+                    // Reopen and project the entire range for either decision.
+                    loss(&input, F::Docx, Category::TrackedChanges);
+                    let converted = convert(&input, F::Docx, &Options::new()).unwrap();
+                    let source = Package::from_bytes(&converted.output).unwrap();
+                    let (mut doc, _) = litchi_docx::compose::read(&source).unwrap();
+                    for block in &mut doc.body {
+                        if let litchi_docx::compose::Block::Paragraph(p) = block {
+                            p.inlines = p
+                                .revision_ranges()
+                                .filter(|r| r.retained(accept))
+                                .flat_map(|r| r.inlines.iter().cloned())
+                                .collect();
+                            for i in &mut p.inlines {
+                                i.set_revision(None);
+                            }
+                        }
+                    }
+                    let published = litchi_docx::compose::write(&doc).unwrap().package;
+                    String::from_utf8(
+                        published
+                            .part_xml("/word/document.xml")
+                            .unwrap()
+                            .unwrap()
+                            .as_ref()
+                            .clone(),
+                    )
+                    .unwrap()
+                } else {
+                    decide(&input, accept)
+                };
+                assert!(
+                    result.contains("Prefix") && result.contains("Suffix"),
+                    "{result}"
+                );
+                assert_eq!(
+                    result.contains(tag),
+                    accept == (kind == "insertion"),
+                    "{kind} {item} {result}"
+                );
+            }
+            loss(&input, F::Doc, Category::TrackedChanges);
+        }
+    }
+}
+
+#[test]
+fn paragraph_marks_and_break_only_changes_are_not_claimed_as_plain_text() {
+    let input = tracked_odt("insertion", "</t:p><t:p>");
+    let output = xml(&input, "/word/document.xml");
+    let parsed = roxmltree::Document::parse(&output).unwrap();
+    assert!(parsed.descendants().any(|n| n.tag_name().name() == "ins"
+        && n.parent().is_some_and(|p| p.tag_name().name() == "rPr")));
+    for control in ["page", "column", "par"] {
+        let input =
+            format!(r"{{\rtf1\ansi {{\*\revtbl {{Lee;}}}}A{{\revised\revauth0\{control}}}Z}}");
+        loss(input.as_bytes(), F::Docx, Category::TrackedChanges);
+    }
+}
