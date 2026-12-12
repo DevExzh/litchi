@@ -459,6 +459,57 @@ fn sequential_values_use_the_worksheet_and_enforce_cell_limits() {
 }
 
 #[test]
+fn one_million_cells_and_their_row_headers_fit_a_single_sequential_scan() {
+    use litchi_xlsb::binary_index::LimitKind::WorksheetRecords;
+    use litchi_xlsb::package::LimitKind;
+    use std::ops::ControlFlow;
+
+    const ROWS: u32 = 50_000;
+    const COLUMNS: u32 = 20;
+    let mut data = builder::Worksheet::new("Data");
+    for row in 0..ROWS {
+        for column in 0..COLUMNS {
+            data.set_cell(row, column, f64::from(row * COLUMNS + column) + 0.25);
+        }
+    }
+    let mut writer = Builder::new();
+    writer.add_worksheet(data);
+    let bytes = writer.build().unwrap().to_bytes().unwrap();
+    let workbook = SourceBackedWorkbook::from_reader(Cursor::new(&bytes)).unwrap();
+    assert_eq!(workbook.worksheet_count().unwrap(), 1);
+    let sheet = workbook.worksheet_by_index(0).unwrap().unwrap();
+    let mut count = 0u32;
+    let flow = sheet
+        .visit_cached_values(|at, value| {
+            assert_eq!((at.row, at.column), (count / COLUMNS, count % COLUMNS));
+            assert_eq!(value, CellValue::Float(f64::from(count) + 0.25));
+            count += 1;
+            ControlFlow::<()>::Continue(())
+        })
+        .unwrap();
+    assert!(flow.is_continue());
+    assert_eq!(count, ROWS * COLUMNS);
+    assert_eq!(sheet.grid().unwrap().stored_cell_count(), 1_000_000);
+
+    // Explicitly selecting the index profile must still enforce its record
+    // limit, even when it is numerically identical to the index default.
+    let limits = BinaryIndexLimits::DEFAULT;
+    let options = litchi_xlsb::OpenOptions::new()
+        .semantic_limits(litchi_xlsb::SemanticLimits::new().binary_index(limits));
+    let limited =
+        SourceBackedWorkbook::from_reader_with_options(Cursor::new(bytes), options).unwrap();
+    let error = limited
+        .worksheet_by_index(0)
+        .unwrap()
+        .unwrap()
+        .visit_cached_values(|_, _| ControlFlow::<()>::Continue(()))
+        .unwrap_err();
+    assert!(matches!(error, PackageError::Limit {
+        kind: LimitKind::BinaryIndex(WorksheetRecords), observed, maximum,
+    } if observed == limits.max_records + 1 && maximum == limits.max_records));
+}
+
+#[test]
 fn worksheet_stream_matches_the_pinned_scan_across_record_boundaries() {
     use std::ops::ControlFlow;
 

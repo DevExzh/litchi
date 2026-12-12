@@ -1407,8 +1407,10 @@ impl SourceBackedWorkbook {
 impl SourceBackedWorksheet {
     /// Visit stored scalar values in row-major order, including explicit blanks.
     ///
-    /// Reads the worksheet stream directly under the workbook's binary-index
-    /// byte, record, cell and string limits. This scan needs no binary index.
+    /// Reads the worksheet stream directly, without a binary index. By
+    /// default the same part and raw record limits apply as for [`Self::grid`].
+    /// Explicit [`crate::SemanticLimits::binary_index`] limits also bound the
+    /// worksheet bytes, records (including row headers), cells and strings.
     /// Numbers are raw serial values and formulas return their stored results.
     /// The scan checks worksheet framing, row headers, cached cell layouts,
     /// formula streams, shared or array formula placement, and worksheet
@@ -1441,21 +1443,9 @@ impl SourceBackedWorksheet {
                     "cached values require a worksheet tab",
                 ));
             }
-            let mut limits = self.inner.semantic_limits.binary_index_value().validate()?;
-            limits.raw = crate::raw::Limits::new(
-                limits.raw.payload().min(self.inner.raw_limits.payload()),
-                limits
-                    .raw
-                    .string_units()
-                    .min(self.inner.raw_limits.string_units()),
-            );
             let part = self.inner.package.part(self.physical_partname()?)?;
-            preflight_indexed_part(
-                &part,
-                limits.source_bytes,
-                crate::binary_index::LimitKind::WorksheetBytes.into(),
-            )?;
-            self.walk_selected(&part, Some(limits), &mut values::Values::new(visit))
+            let limits = self.inner.semantic_limits.sequential_override();
+            self.walk_selected(&part, limits, &mut values::Values::new(visit))
         })();
         postflight_package(&self.inner.package)?;
         let (flow, report) = result?;
@@ -1872,13 +1862,37 @@ impl SourceBackedWorksheet {
         sink: &mut S,
     ) -> Result<(ControlFlow<S::Break>, ToleranceReport)> {
         let context = self.worksheet_context()?;
+        let (raw, max_records, max_cells) = match scan_limits {
+            Some(limits) => {
+                let limits = limits.validate()?;
+                preflight_indexed_part(
+                    part,
+                    limits.source_bytes,
+                    crate::binary_index::LimitKind::WorksheetBytes.into(),
+                )?;
+                let raw = crate::raw::Limits::new(
+                    limits.raw.payload().min(self.inner.raw_limits.payload()),
+                    limits
+                        .raw
+                        .string_units()
+                        .min(self.inner.raw_limits.string_units()),
+                );
+                (raw, limits.max_records, limits.max_cells)
+            },
+            None => {
+                // Both sinks admit every record layout that fits the OPC part.
+                // BIFF12 needs at least two bytes per record and another eight
+                // for the common cell header, even for an explicit blank.
+                let bytes = usize::try_from(self.inner.package.read_limits().max_part_bytes())
+                    .unwrap_or(usize::MAX);
+                (self.inner.raw_limits, bytes / 2, bytes / 10)
+            },
+        };
         let comments = Self::worksheet_relationships(part)?;
         let strings = self.inner.shared_strings()?;
         let xf_count = self.inner.styles()?.cell_xfs.len();
-        let raw = scan_limits.map_or(self.inner.raw_limits, |limits| limits.raw);
         let mut decode = |input: &mut dyn Read| {
-            let stream = Stream::new(input, raw)
-                .source_backed(scan_limits.map_or(usize::MAX, |limits| limits.max_records));
+            let stream = Stream::new(input, raw).source_backed(max_records);
             let mut reader = CellsReader::new(
                 stream,
                 &strings,
@@ -1887,10 +1901,7 @@ impl SourceBackedWorksheet {
                 raw,
                 self.inner.leniency,
             )?;
-            let flow = reader.walk(
-                sink,
-                scan_limits.map_or(usize::MAX, |limits| limits.max_cells),
-            )?;
+            let flow = reader.walk(sink, max_cells)?;
             if flow.is_continue() {
                 if let Some(uri) = &comments {
                     let entries = self.read_comments(uri, &mut reader.tolerance)?;
@@ -1906,7 +1917,7 @@ impl SourceBackedWorksheet {
             }
             Ok((flow, reader.tolerance))
         };
-        if scan_limits.is_some() && self.inner.package.execution_context().is_none() {
+        if !S::KEEP_ROWS && self.inner.package.execution_context().is_none() {
             part.with_verified_decoded_reader(|reader| decode(reader))
                 .map_err(|error| match error {
                     litchi_opc::VerifiedDecodedReaderError::Opc { error, .. } => error.into(),
