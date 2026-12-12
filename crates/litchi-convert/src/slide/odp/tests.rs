@@ -1038,3 +1038,29 @@ fn slide_names_keep_xml_characters_and_significant_whitespace() {
         .unwrap();
     assert_eq!(data.attribute("name"), Some("A & B <\"Q\">\tC\nD"));
 }
+
+#[test]
+fn unresolved_embedded_chart_addresses_are_not_consumed() {
+    use litchi_odf_common::namespace::{CHARTNS, OFFICENS, TABLENS, TEXTNS};
+    for missing in [
+        "cell-range-address",
+        "label-cell-address",
+        "values-cell-range-address",
+    ] {
+        let address = |key| if missing == key { "T.A9" } else { "T.A1" };
+        let xml = format!(
+            r#"<chart:chart xmlns:chart="{CHARTNS}" xmlns:table="{TABLENS}" xmlns:office="{OFFICENS}" xmlns:text="{TEXTNS}" chart:class="chart:bar">
+        <chart:categories table:cell-range-address="{}"/>
+        <chart:series chart:label-cell-address="{}" chart:values-cell-range-address="{}"/>
+        <table:table table:name="T"><table:table-row><table:table-cell office:value="1"><text:p>1</text:p></table:table-cell></table:table-row></table:table></chart:chart>"#,
+            address("cell-range-address"),
+            address("label-cell-address"),
+            address("values-cell-range-address")
+        );
+        let options = Options::new();
+        let mut rec = Recorder::new(&options);
+        chart::read(&xml, &Default::default(), &mut rec).unwrap();
+        let report = rec.finish(()).report;
+        assert!(report.findings().iter().any(|f|matches!(&f.reason,crate::Reason::UnmappedOdf{attribute:Some(key),..}if key.ends_with(missing))),"{missing}: {report:?}");
+    }
+}

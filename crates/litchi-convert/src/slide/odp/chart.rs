@@ -104,8 +104,10 @@ pub(super) fn read(
     let categories = chart
         .descendants()
         .find(|n| n.has_tag_name((CHARTNS, "categories")))
-        .and_then(|n| n.consumed().copied((TABLENS, "cell-range-address")))
-        .and_then(cells);
+        .and_then(|n| {
+            n.consumed()
+                .map_attribute((TABLENS, "cell-range-address"), cells)
+        });
     if let Some(cats) = categories {
         spec = spec.with_categories(cats.into_iter().map(text).collect::<Result<Vec<_>>>()?);
     }
@@ -115,36 +117,34 @@ pub(super) fn read(
     {
         series.consumed();
         let name = series
-            .copied((CHARTNS, "label-cell-address"))
-            .and_then(cells)
-            .and_then(|v| v.first().copied())
+            .map_attribute((CHARTNS, "label-cell-address"), |address| {
+                let cells = cells(address)?;
+                match cells.as_slice() {
+                    [label] => Some(*label),
+                    _ => None,
+                }
+            })
             .map(text)
             .transpose()?
             .unwrap_or_default();
-        let Some(values) = series
-            .copied((CHARTNS, "values-cell-range-address"))
-            .and_then(cells)
-        else {
-            return Ok(None);
-        };
-        let Some(data) = values
-            .into_iter()
-            .map(|c| {
-                c.consumed()
-                    .copied((OFFICENS, "value"))?
-                    .parse::<f64>()
-                    .ok()
-                    .filter(|v| v.is_finite())
-            })
-            .collect::<Option<Vec<_>>>()
-        else {
+        let Some(data) = series.map_attribute((CHARTNS, "values-cell-range-address"), |addr| {
+            cells(addr)?
+                .into_iter()
+                .map(|cell| {
+                    cell.consumed().map_attribute((OFFICENS, "value"), |s| {
+                        s.parse::<f64>().ok().filter(|v| v.is_finite())
+                    })
+                })
+                .collect::<Option<Vec<_>>>()
+        }) else {
+            doc.finish("embedded content.xml", FileFormat::Odp, None, rec)?;
             return Ok(None);
         };
         spec = spec.with_series(Series::new(name, data));
     }
+    doc.finish("embedded content.xml", FileFormat::Odp, None, rec)?;
     if spec.validate().is_err() {
         return Ok(None);
     }
-    doc.finish("embedded content.xml", FileFormat::Odp, None, rec)?;
     Ok(Some(spec))
 }
