@@ -6,7 +6,6 @@ use crate::cell::SharedStringKey;
 use crate::raw::strings::edit::{self, Reference};
 use crate::workbook::edit::{Change, GraphAction, Patch, State};
 use std::collections::BTreeMap;
-use std::ops::Range;
 use std::sync::Arc;
 
 /// Both immutable endpoints already belong to the patch. Select only the
@@ -75,44 +74,25 @@ impl Guard {
             .map_err(|_| conflict())?
             .unwrap_or_default();
         let after = target.inner.shared_strings()?.unwrap_or_default();
-        let append = before.len()..after.len();
-        // On undo of a structural removal, an index that used to read
-        // empty may now name a real string. Move only those missing slots
-        // past the recipient's vocabulary, leaving its existing cells alone.
-        let occupied = before.len()..current.len();
-        if !self.appended
-            && self.indexes.iter().any(|i| occupied.contains(i))
-            && patch
-                .changes
-                .iter()
-                .any(|c| matches!(c, Change::Create { .. }))
-            && !patch.changes.iter().any(|c| c.cell().is_some())
-        {
-            let first_unused = self
-                .indexes
-                .last()
-                .copied()
-                .unwrap_or_default()
-                .checked_add(1)
-                .ok_or_else(conflict)?
-                .max(current.len());
-            first_unused
-                .checked_add(occupied.len())
-                .ok_or_else(conflict)?;
-            self.relocate(patch, target, recipient, occupied, first_unused)
+        if !self.appended && before.len() < current.len() {
+            self.restore_missing(patch, target, recipient, before.len(), current.len())
                 .map_err(|_| conflict())?;
         }
+        let additions = self
+            .output_slots(patch, expected, before, current, after.len())
+            .map_err(|_| conflict())?;
         // New slots are outputs of the patch. Only existing items and
         // dangling inputs are preconditions on the recipient's vocabulary.
         if !same {
             if self
                 .indexes
                 .iter()
-                .any(|&i| !append.contains(&i) && before.get(i) != current.get(i))
+                .any(|&i| before.get(i) != current.get(i) && additions.binary_search(&i).is_err())
             {
                 return Err(conflict());
             }
-            let existing = &self.indexes[..self.indexes.partition_point(|&i| i < before.len())];
+            let prefix = before.len().min(current.len());
+            let existing = &self.indexes[..self.indexes.partition_point(|&i| i < prefix)];
             if !existing.is_empty()
                 && let (Some(left), Some(right)) =
                     (&source.shared_strings_uri, &actual.shared_strings_uri)
@@ -131,31 +111,30 @@ impl Guard {
         };
         let uri = actual.shared_strings_uri.as_ref().ok_or_else(conflict)?;
         let mut keep_tail = false;
-        if self.appended {
-            if after.len() > before.len() {
-                // Disjoint appends are free to occupy the old slots, but an
-                // append must never give meaning to a dangling reference.
-                let original = high_references(expected, before.len()).map_err(|_| conflict())?;
-                let received = high_references(recipient, current.len()).map_err(|_| conflict())?;
-                let end = current
-                    .len()
-                    .checked_add(append.len())
-                    .ok_or_else(conflict)?;
-                if original != received || received.values().flatten().any(|r| r.index < end) {
-                    return Err(conflict());
-                }
-                if current.len() != before.len() {
-                    self.relocate(patch, target, recipient, append, current.len())
-                        .map_err(|_| conflict())?;
-                }
-            } else {
-                // Truncate only the original suffix with its exact consumers.
-                // Otherwise undo just the worksheet edits and their counts.
-                keep_tail = current.len() != before.len()
-                    || high_references(expected, after.len()).map_err(|_| conflict())?
-                        != high_references(recipient, after.len()).map_err(|_| conflict())?;
-                self.appended = !keep_tail;
+        if !additions.is_empty() {
+            // Disjoint appends can occupy the old slots. Never assign any
+            // index that a previously unresolved cell could then consume.
+            let original = high_references(expected, before.len()).map_err(|_| conflict())?;
+            let received = high_references(recipient, current.len()).map_err(|_| conflict())?;
+            let end = current
+                .len()
+                .checked_add(additions.len())
+                .ok_or_else(conflict)?;
+            if original != received || received.values().flatten().any(|r| r.index < end) {
+                return Err(conflict());
             }
+            self.appended = true;
+            if !additions.iter().copied().eq(current.len()..end) {
+                self.relocate(patch, target, recipient, &additions, current.len())
+                    .map_err(|_| conflict())?;
+            }
+        } else if self.appended {
+            // Truncate only the original suffix with its exact consumers.
+            // Otherwise undo just the worksheet edits and their counts.
+            keep_tail = current.len() != before.len()
+                || high_references(expected, after.len()).map_err(|_| conflict())?
+                    != high_references(recipient, after.len()).map_err(|_| conflict())?;
+            self.appended = !keep_tail;
         }
 
         // The absolute reference count belongs to the recipient. Reuse
@@ -186,22 +165,125 @@ impl Guard {
                 if !self.appended {
                     return publish(xml, current, current.len());
                 }
-                if after.len() < before.len() {
+                if additions.is_empty() {
                     let shortened = edit::remove_appended(xml, after.len(), before.len())
                         .map_err(|_| conflict())?;
                     return publish(&shortened, &current[..after.len()], after.len());
                 }
                 let mut values = Vec::new();
                 values
-                    .try_reserve_exact(current.len().saturating_add(after.len() - before.len()))
+                    .try_reserve_exact(current.len().saturating_add(additions.len()))
                     .map_err(|e| allocation("replayed shared-string table", e))?;
                 values.extend_from_slice(current);
-                values.extend_from_slice(&after[before.len()..]);
+                values.extend(additions.iter().map(|&index| after[index].clone()));
                 publish(xml, &values, current.len())
             })?;
         }
         patch.parts = rebased.into_boxed_slice();
         Ok(())
+    }
+
+    // On undo of a structural removal, an index that used to read
+    // empty may now name a real string. Move only those missing slots
+    // past the recipient's vocabulary, leaving its existing cells alone.
+    fn restore_missing(
+        &mut self,
+        patch: &mut Patch,
+        target: &Workbook,
+        recipient: &Workbook,
+        before: usize,
+        current: usize,
+    ) -> Result<()> {
+        if !patch
+            .changes
+            .iter()
+            .any(|c| matches!(c, Change::Create { .. }))
+            || patch.changes.iter().any(|c| c.cell().is_some())
+        {
+            return Ok(());
+        }
+        let occupied = self.slots(before, current)?;
+        if !occupied.is_empty() {
+            let unused = self
+                .indexes
+                .last()
+                .copied()
+                .unwrap_or_default()
+                .checked_add(1)
+                .ok_or_else(|| super::invalid("shared-string index overflow"))?
+                .max(current);
+            self.relocate(patch, target, recipient, &occupied, unused)?;
+        }
+        Ok(())
+    }
+
+    fn slots(&self, from: usize, to: usize) -> Result<Vec<usize>> {
+        if from >= to {
+            return Ok(Vec::new());
+        }
+        let start = self.indexes.partition_point(|&i| i < from);
+        let end = self.indexes.partition_point(|&i| i < to);
+        let mut result = Vec::new();
+        result
+            .try_reserve_exact(end - start)
+            .map_err(|e| allocation("shared-string output slots", e))?;
+        result.extend_from_slice(&self.indexes[start..end]);
+        Ok(result)
+    }
+
+    /// An earlier undo can also remove an item reused by a later set. It
+    /// is safe to publish that plain text again if it is exclusively an
+    /// output, the surviving table is a prefix and no reference can change
+    /// meaning. An input or rich item must still match the original.
+    fn output_slots(
+        &self,
+        patch: &Patch,
+        expected: &Workbook,
+        before: &[Text],
+        current: &[Text],
+        after_len: usize,
+    ) -> Result<Vec<usize>> {
+        if self.counts.is_none() || after_len < before.len() {
+            return Ok(Vec::new());
+        }
+        let additions = self.slots(before.len().min(current.len()), after_len)?;
+        let missing = &additions[..additions.partition_point(|&i| i < before.len())];
+        if missing.is_empty() {
+            return Ok(additions);
+        }
+        let invalid = || super::invalid("shared-string input is missing");
+        if !before.starts_with(current) {
+            return Err(invalid());
+        }
+        let mut written = Vec::new();
+        written
+            .try_reserve_exact(missing.len())
+            .map_err(|e| allocation("reused shared-string slots", e))?;
+        written.resize(missing.len(), false);
+        let position = |state: &State| match state {
+            State::Cell {
+                shared_string: Some(key),
+                ..
+            } => missing.binary_search(&key.raw()).ok(),
+            _ => None,
+        };
+        for (_, old, new) in patch.changes.iter().filter_map(Change::cell) {
+            if position(old).is_some() {
+                return Err(invalid());
+            }
+            if let Some(pos) = position(new) {
+                written[pos] = true;
+            }
+        }
+        let owner = &expected.inner;
+        let uri = owner.shared_strings_uri.as_ref().ok_or_else(invalid)?;
+        let plain = owner
+            .plain_shared_strings
+            .get_or_try_init(|| edit::plain_index(owner.package.get_part(uri)?.blob(), before))?;
+        if written.contains(&false) || missing.iter().any(|&i| plain.get(&before[i]) != Some(&i)) {
+            return Err(invalid());
+        }
+        Ok(additions)
     }
 
     /// Rebind both the serialized references and the private keys of the
@@ -211,9 +293,14 @@ impl Guard {
         patch: &mut Patch,
         target: &Workbook,
         recipient: &Workbook,
-        range: Range<usize>,
+        slots: &[usize],
         start: usize,
     ) -> Result<()> {
+        start
+            .checked_add(slots.len())
+            .ok_or_else(|| super::invalid("shared-string index overflow"))?;
+        let floor = slots[0].min(start);
+        let shift = |i| slots.binary_search(&i).ok().map(|pos| start + pos);
         let grid = |uri: &litchi_opc::PackURI| {
             target
                 .inner
@@ -225,7 +312,7 @@ impl Guard {
         for change in &mut patch.parts {
             if self.appended
                 && grid(&change.uri)
-                && let Some(xml) = edit::relocate(&change.after, range.clone(), start, &limits)?
+                && let Some(xml) = edit::relocate(&change.after, floor, shift, &limits)?
             {
                 if change.after_source.is_some() {
                     return Err(super::invalid("cannot relocate a source-checked worksheet"));
@@ -236,13 +323,11 @@ impl Guard {
         for change in &mut patch.graph {
             if change.action == GraphAction::Add
                 && grid(change.part.partname())
-                && let Some(xml) =
-                    edit::relocate(change.part.blob(), range.clone(), start, &limits)?
+                && let Some(xml) = edit::relocate(change.part.blob(), floor, shift, &limits)?
             {
                 change.part.set_blob(xml);
             }
         }
-        let shift = |i| start + (i - range.start);
         for change in &mut patch.changes {
             if let Change::Cell {
                 after:
@@ -252,17 +337,14 @@ impl Guard {
                     },
                 ..
             } = change
-                && range.contains(&key.raw())
+                && let Some(new) = shift(key.raw())
             {
-                *key = SharedStringKey::new(
-                    shift(key.raw()),
-                    Arc::clone(&target.inner.shared_string_lineage),
-                );
+                *key = SharedStringKey::new(new, Arc::clone(&target.inner.shared_string_lineage));
             }
         }
         for index in &mut self.indexes {
-            if range.contains(index) {
-                *index = shift(*index);
+            if let Some(new) = shift(*index) {
+                *index = new;
             }
         }
         self.indexes.sort_unstable();

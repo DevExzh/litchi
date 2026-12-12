@@ -210,25 +210,19 @@ fn scan_grid(
     Ok(result)
 }
 
-/// Relocate only the shared-string values in the supplied interval. Splice
+/// Relocate only the shared-string values selected by the patch. Splice
 /// into the physical XML so other cells, namespace prefixes and row metadata
 /// keep their exact spelling. A projected grid must give the same references.
 pub(crate) fn relocate(
     xml: &[u8],
-    range: std::ops::Range<usize>,
-    start: usize,
+    floor: usize,
+    shift: impl Fn(usize) -> Option<usize>,
     limits: &litchi_opc::SourceLimits,
 ) -> Result<Option<Vec<u8>>> {
     let mut output = Vec::new();
     let mut copied = 0;
-    let shift = |index: usize| {
-        start
-            .checked_add(index - range.start)
-            .ok_or_else(|| invalid("shared-string relocation overflow"))
-    };
-    visit_grid(xml, range.start, None, |index, span| {
-        if range.contains(&index) {
-            let new = shift(index)?;
+    visit_grid(xml, floor, None, |index, span| {
+        if let Some(new) = shift(index) {
             let bytes = &xml[copied..span.start];
             output
                 .try_reserve(bytes.len().saturating_add(20))
@@ -241,9 +235,9 @@ pub(crate) fn relocate(
         Ok(())
     })?;
     if copied == 0 {
-        if append_references(xml, range.start)?
+        if append_references(xml, floor)?
             .iter()
-            .any(|r| range.contains(&r.index))
+            .any(|r| shift(r.index).is_some())
         {
             return Err(invalid(
                 "cannot relocate a projected shared-string reference",
@@ -257,11 +251,10 @@ pub(crate) fn relocate(
         .map_err(|e| allocation("relocated worksheet", e))?;
     output.extend_from_slice(&xml[copied..]);
 
-    let floor = range.start.min(start);
     let mut expected = append_references(xml, floor)?;
     for reference in &mut expected {
-        if range.contains(&reference.index) {
-            reference.index = shift(reference.index)?;
+        if let Some(new) = shift(reference.index) {
+            reference.index = new;
         }
     }
     expected.sort_unstable();
@@ -752,8 +745,8 @@ mod tests {
         );
         let moved = relocate(
             xml.as_bytes(),
-            9..11,
-            12,
+            9,
+            |i| (9..11).contains(&i).then_some(i + 3),
             &litchi_opc::SourceLimits::default(),
         )
         .unwrap()

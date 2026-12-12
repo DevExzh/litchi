@@ -552,3 +552,74 @@ fn replay_moves_only_the_new_slots_in_a_multi_sheet_patch() {
         sibling.package().to_bytes().unwrap()
     );
 }
+
+#[test]
+fn replay_after_an_earlier_undo_recreates_only_the_plain_outputs_it_needs() {
+    let original = book();
+    let mut tx = original.edit().unwrap();
+    tx.sheet("Sheet1")
+        .unwrap()
+        .unwrap()
+        .set("C1", "Skipped")
+        .unwrap()
+        .set("C2", "Required")
+        .unwrap()
+        .set("C3", "Unused")
+        .unwrap();
+    let labels = tx.commit().unwrap();
+    let mut tx = labels.package().edit().unwrap();
+    tx.sheet("Other")
+        .unwrap()
+        .unwrap()
+        .set("C1", "Required")
+        .unwrap()
+        .set("D1", "New")
+        .unwrap();
+    let combined = tx.commit().unwrap();
+    let earlier = labels.package().apply(&labels.patch().inverse()).unwrap();
+    let replay = earlier.package().apply(combined.patch()).unwrap();
+    let reopened = Package::from_bytes(&replay.package().to_bytes().unwrap()).unwrap();
+    check_text(&reopened, "Other", "C1", "Required");
+    check_text(&reopened, "Other", "D1", "New");
+    let items = reopened.inner.shared_strings().unwrap().unwrap();
+    assert_eq!(items.len(), 6);
+    assert_eq!(items[4].as_str(), "Required");
+    assert_eq!(items[5].as_str(), "New");
+    let undone = reopened.apply(&replay.patch().inverse()).unwrap();
+    assert_eq!(
+        undone.package().to_bytes().unwrap(),
+        earlier.package().to_bytes().unwrap()
+    );
+
+    let foreign = replace_xml(
+        labels.package(),
+        original.inner.shared_strings_uri.as_ref().unwrap(),
+        "Required",
+        "Different",
+    );
+    assert_conflict(&foreign, combined.patch());
+}
+
+#[test]
+fn redo_from_an_independent_undo_can_recreate_the_original_item() {
+    let original = book();
+    let first = set(&original, "Sheet1", "B1", "First");
+    let later = set(first.package(), "Other", "B1", "Second");
+    let undo = later.package().apply(&first.patch().inverse()).unwrap();
+    let redo = original.apply(&undo.patch().inverse()).unwrap();
+    check_text(redo.package(), "Sheet1", "B1", "First");
+    assert_eq!(
+        redo.package()
+            .inner
+            .shared_strings()
+            .unwrap()
+            .unwrap()
+            .len(),
+        5
+    );
+    let back = redo.package().apply(&redo.patch().inverse()).unwrap();
+    assert_eq!(
+        back.package().to_bytes().unwrap(),
+        original.to_bytes().unwrap()
+    );
+}
