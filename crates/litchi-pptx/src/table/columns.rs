@@ -84,6 +84,12 @@ pub(crate) enum Change<'a> {
     },
 }
 
+impl Change<'_> {
+    pub(crate) fn height_only(self) -> bool {
+        matches!(self, Self::UniformRowHeight(_) | Self::RowHeight { .. })
+    }
+}
+
 fn invalid(message: &str) -> Error {
     Error::Invalid(format!("table column edit: {message}"))
 }
@@ -785,11 +791,16 @@ pub(crate) fn change(
     if grid.grid.is_none() {
         return Err(invalid("the graphic frame has no table grid"));
     }
-    let widths = grid
-        .columns
-        .iter()
-        .map(|(_, width)| parse_width(width))
-        .collect::<Result<Vec<_>>>()?;
+    // Row height edits neither change the column grid nor depend on
+    // numeric column widths. Still require its XML structure above.
+    let widths = if change.height_only() {
+        Vec::new()
+    } else {
+        grid.columns
+            .iter()
+            .map(|(_, width)| parse_width(width))
+            .collect::<Result<Vec<_>>>()?
+    };
     let prefix = String::from_utf8(grid.prefix.clone().unwrap_or_default())
         .map_err(|_| invalid("the DrawingML prefix is not UTF-8"))?;
     let qualified = |local: &str| {

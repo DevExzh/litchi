@@ -1697,3 +1697,28 @@ fn crop_aggregate_uses_the_same_decimal_as_each_edge() {
         assert_exact_set_and_batch(&bytes, PICTURE, key);
     }
 }
+
+#[test]
+fn changing_a_valid_switch_or_row_height_preserves_malformed_siblings() {
+    let bytes = edit_part(&fixture(SHAPES), SLIDE, |s| {
+        let s = replace(s, r#"bandRow="1""#, r#"bandRow="garbage""#);
+        replace(&s, r#"w="1574800""#, r#"w="garbage""#)
+    });
+    for file in owners(&bytes) {
+        let edited = file
+            .set(
+                TABLE,
+                props! {Key::wire("firstRow")=>"false",Key::wire("rowHeight")=>"1in"},
+            )
+            .unwrap();
+        let output = open_bytes(edited.to_bytes().unwrap()).unwrap();
+        for (k, want) in [
+            ("rowHeight", Some("2.54cm")),
+            ("firstRow", Some("false")),
+            ("bandedRows", None),
+            ("colWidths", None),
+        ] {
+            assert_eq!(value(&output, TABLE, k).as_deref(), want);
+        }
+    }
+}

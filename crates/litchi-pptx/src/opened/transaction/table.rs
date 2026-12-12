@@ -302,8 +302,20 @@ impl Edit {
             return Err(invalid("the selected shape is not a table"));
         };
         let span = target_shape.common().span()?.range(xml.len())?;
-        let current = frame_table(xml, span.clone())?.properties()?;
-        let base = current.clone().unwrap_or_default();
+        let layout = frame_table(xml, span.clone())?.layout()?;
+        // The change callback works on effective flags. Compare only the
+        // flags it changes so that invalid siblings keep their exact bytes.
+        let [first_row, first_col, last_row, last_col, band_row, band_col] =
+            layout.switches.map(Option::unwrap_or_default);
+        let base = Properties {
+            first_row,
+            first_col,
+            last_row,
+            last_col,
+            band_row,
+            band_col,
+            style_id: layout.style_id,
+        };
         let mut target = base.clone();
         change(&mut target);
         if let (Some(old), Some(requested)) = (&base.style_id, &mut target.style_id)
@@ -388,8 +400,16 @@ impl Edit {
         }
         let staged = crate::shape::Scene::read(&next, shape_limits)?;
         let after = staged.shape(key)?;
-        let read = frame_table(&next, after.common().span()?.range(next.len())?)?.properties()?;
-        if staged.len() != scene.len() || read.as_ref() != Some(&target) {
+        let read = frame_table(&next, after.common().span()?.range(next.len())?)?.layout()?;
+        if staged.len() != scene.len()
+            || read.style_id != target.style_id
+            || SWITCHES
+                .iter()
+                .zip(read.switches)
+                .any(|((_, switch), flag)| {
+                    switch(&base) != switch(&target) && flag != Some(switch(&target))
+                })
+        {
             return Err(invalid("the table property edit did not round-trip"));
         }
         self.working
@@ -424,7 +444,11 @@ impl Edit {
         };
         let span = shape.common().span()?.range(xml.len())?;
         let table = frame_table(xml, span.clone())?;
-        let before_widths = table.grid_columns()?;
+        let before_widths = if change.height_only() {
+            Vec::new()
+        } else {
+            table.grid_columns()?
+        };
         let before = before_widths.len();
         let cells: Vec<usize> = table.rows()?.iter().map(|row| row.cell_count()).collect();
         if matches!(change, Change::Widths(_) | Change::Width { .. })
@@ -475,7 +499,11 @@ impl Edit {
         let shape = staged.shape(key)?;
 
         let after = frame_table(&next, shape.common().span()?.range(next.len())?)?;
-        let widths = after.grid_columns()?;
+        let widths = if change.height_only() {
+            Vec::new()
+        } else {
+            after.grid_columns()?
+        };
         let rows = after.rows()?;
         let staged_cells: Vec<_> = rows.iter().map(|row| Some(row.cell_count())).collect();
         let dimensions_match = match change {
