@@ -2168,7 +2168,7 @@ fn payload_resolved_namespace<R: std::io::BufRead>(
 }
 
 fn payload_decode_namespace(value: &[u8], limits: EditOptions) -> Result<Box<str>> {
-    let unescaped = std::str::from_utf8(value).map_err(xml_error)?;
+    let unescaped = std::str::from_utf8(value).map_err(|e| xml_error(e.to_string()))?;
     if unescaped.len() > limits.max_scalar_bytes {
         return Err(limit(
             LimitKind::ScalarBytes,

@@ -3338,7 +3338,8 @@ mod property_rewrite_tests {
             list: Some(Some(ListStyle::Character('\u{2022}'))),
             ..ParagraphFormat::default()
         };
-        let rewritten = super::paragraph_format::rewrite(ppr, b"a", None, &format, false).unwrap();
+        let rewritten =
+            super::paragraph_format::rewrite(ppr, b"a", None, &format, false, None).unwrap();
         let text = std::str::from_utf8(&rewritten).unwrap();
         assert_eq!(
             text,
@@ -3351,7 +3352,7 @@ mod property_rewrite_tests {
             ..ParagraphFormat::default()
         };
         let rewritten =
-            super::paragraph_format::rewrite(ppr, b"a", None, &numbered, false).unwrap();
+            super::paragraph_format::rewrite(ppr, b"a", None, &numbered, false, None).unwrap();
         assert_eq!(
             std::str::from_utf8(&rewritten).unwrap(),
             r#"<a:pPr><a:buFont typeface="+mj-lt"/><a:buAutoNum type="arabicPeriod"/></a:pPr>"#

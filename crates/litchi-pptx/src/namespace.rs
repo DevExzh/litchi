@@ -71,11 +71,7 @@ pub(crate) fn presentation_name(xml_bytes: &[u8]) -> Result<Option<String>> {
 
 /// The shared fragment collector returns lexical bindings. Decode before
 /// passing them to a resolver or escaping them into standalone XML.
-pub(crate) fn inherited(
-    xml: &[u8],
-    start: usize,
-    limits: &Limits,
-) -> crate::Result<InScopeNamespaces> {
+pub(crate) fn inherited(xml: &[u8], start: usize, limits: &Limits) -> Result<InScopeNamespaces> {
     let scope = InScopeNamespaces::at_offset(xml, start, limits)?;
     if !scope.iter().any(|(_, value)| {
         value
@@ -102,11 +98,11 @@ pub(crate) fn self_contained_fragment<'a>(
     start: usize,
     len: usize,
     limits: &Limits,
-) -> crate::Result<Cow<'a, [u8]>> {
+) -> Result<Cow<'a, [u8]>> {
     let fragment = xml
         .get(start..)
         .and_then(|tail| tail.get(..len))
         .filter(|b| b.first() == Some(&b'<'))
-        .ok_or_else(|| crate::Error::Invalid("invalid XML fragment range".into()))?;
+        .ok_or_else(|| Error::Invalid("invalid XML fragment range".into()))?;
     Ok(inherited(xml, start, limits)?.make_self_contained(fragment, limits)?)
 }

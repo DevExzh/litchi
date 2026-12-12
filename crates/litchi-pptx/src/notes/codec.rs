@@ -521,7 +521,6 @@ fn scan_processed_xml_with_limits(
         match reader.read_event() {
             Ok(Event::Start(element)) => {
                 crate::namespace::push_bindings(&mut resolver, &element, element.decoder())
-                    .map_err(quick_xml::Error::from)
                     .map_err(xml_error)?;
                 nodes = nodes.checked_add(1).ok_or_else(|| {
                     limit(
@@ -568,7 +567,6 @@ fn scan_processed_xml_with_limits(
             },
             Ok(Event::Empty(element)) => {
                 crate::namespace::push_bindings(&mut resolver, &element, element.decoder())
-                    .map_err(quick_xml::Error::from)
                     .map_err(xml_error)?;
                 pending_pop = true;
                 nodes = nodes.checked_add(1).ok_or_else(|| {

@@ -37,7 +37,7 @@ pub mod model;
 // identifiers as opaque strings, without treating them as numeric aliases.
 fn model_id(value: &str) -> String {
     let value = crate::lexical::scalar(value);
-    data::Id::try_from(value).map_or_else(|_| value.to_owned(), |id| id.to_string())
+    Id::try_from(value).map_or_else(|_| value.to_owned(), |id| id.to_string())
 }
 
 fn attribute_identity(name: &[u8], value: String) -> String {
