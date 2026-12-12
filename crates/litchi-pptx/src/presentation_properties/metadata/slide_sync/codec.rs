@@ -1,10 +1,10 @@
 //! Bounded XML codec for Slide Synchronization Data parts.
 
+use crate::namespace::NsReader;
 use litchi_ooxml_common::mce::{Capabilities, Limits as MceLimits, process_markup_compatibility};
 use litchi_ooxml_common::xml::unqualified_attribute_value;
 use quick_xml::encoding::Decoder;
 use quick_xml::events::{BytesStart, Event};
-use quick_xml::reader::NsReader;
 
 use super::model::{DateTime, Properties};
 use crate::presentation_properties::metadata::escape_xml;

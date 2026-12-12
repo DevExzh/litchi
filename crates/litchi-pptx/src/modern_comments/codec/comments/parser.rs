@@ -7,6 +7,7 @@ use super::super::super::{
 use super::validation::{
     bounded, invalid, limit, validate_date_time, validate_guid, validate_model, validate_namespaces,
 };
+use crate::namespace::NsReader;
 use crate::{Error, Result};
 use litchi_core::xml::ReaderOrigin;
 use litchi_ooxml_common::mce::process_ooxml;
@@ -14,7 +15,6 @@ use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::encoding::Decoder;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::ResolveResult;
-use quick_xml::reader::NsReader;
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

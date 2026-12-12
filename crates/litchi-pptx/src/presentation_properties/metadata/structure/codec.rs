@@ -9,6 +9,7 @@ use super::super::custom_show::{List as ShowList, Show};
 use super::super::sections::{List as SectionList, Section};
 use super::super::{BoundedString, Limits, checked_output_len, process_ooxml};
 use super::model::{Graph, Reference};
+use crate::namespace::NsReader;
 use crate::package::signature::settle_unsigned_change;
 use crate::presentation_properties::metadata::new_guid;
 use crate::{Error, Result};
@@ -18,7 +19,6 @@ use litchi_opc::OpcPackage;
 use litchi_opc::constants::content_type as ct;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, QName, ResolveResult};
-use quick_xml::reader::NsReader;
 use quick_xml::{Reader, XmlVersion};
 use std::collections::{HashMap, HashSet};
 

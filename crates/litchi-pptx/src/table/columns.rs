@@ -26,10 +26,10 @@
 
 use std::ops::Range;
 
+use crate::namespace::NsReader;
 use litchi_core::xml::ReaderOrigin;
 use quick_xml::events::Event;
 use quick_xml::name::{Namespace, ResolveResult};
-use quick_xml::reader::NsReader;
 
 use crate::{Error, Result};
 

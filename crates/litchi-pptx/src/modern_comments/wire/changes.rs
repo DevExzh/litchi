@@ -5,10 +5,10 @@ use super::monikers::{parse_monikers, write_monikers};
 use super::xml::{
     Fragment, attr, attribute, close, only_attributes, open, resolve_namespace, scan,
 };
+use crate::namespace::NsReader;
 use crate::{Error, Result};
 use litchi_core::xml::ReaderOrigin;
 use quick_xml::events::Event;
-use quick_xml::reader::NsReader;
 
 fn invalid(message: impl Into<String>) -> Error {
     Error::Invalid(message.into())

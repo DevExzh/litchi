@@ -13,6 +13,7 @@ use super::{
     MAX_XML_BYTES, MCE_NS, PML, STRICT_PML, invalid, limit,
 };
 use crate::error::{Error, Result};
+use crate::namespace::NsReader;
 use crate::package::signature::{refuse_signed_change, settle_unsigned_change};
 use litchi_core::xml::ReaderOrigin;
 use litchi_ooxml_common::mce::{Capabilities, Limits, OffsetLimits, active_offsets};
@@ -22,7 +23,6 @@ use litchi_opc::{BlobPart, OpcError, OpcPackage, PackURI, Part};
 use quick_xml::XmlVersion;
 use quick_xml::events::Event;
 use quick_xml::name::{Namespace, ResolveResult};
-use quick_xml::reader::NsReader;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 

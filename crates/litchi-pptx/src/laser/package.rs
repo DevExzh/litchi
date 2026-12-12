@@ -1,6 +1,7 @@
 //! OPC graph ownership for persisted laser-trace extensions.
 
 use super::{Conformance, Limits, Trace, TracePoint, Usage, read, validate, write};
+use crate::namespace::NsReader;
 use crate::{Error, Result};
 use litchi_core::xml::ReaderOrigin;
 use litchi_opc::constants::content_type as ct;
@@ -8,7 +9,6 @@ use litchi_opc::part::Part;
 use litchi_opc::{BlobPart, OpcPackage, PackURI};
 use quick_xml::events::Event;
 use quick_xml::name::{Namespace, QName, ResolveResult};
-use quick_xml::reader::NsReader;
 
 const PML: &[u8] = b"http://schemas.openxmlformats.org/presentationml/2006/main";
 const STRICT_PML: &[u8] = b"http://purl.oclc.org/ooxml/presentationml/main";

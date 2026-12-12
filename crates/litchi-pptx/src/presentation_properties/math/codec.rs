@@ -1,6 +1,7 @@
 //! Strict XML codec for the presentation-level a14:m extension.
 
 use super::model::{BinaryBreak, BinarySubtractionBreak, Properties};
+use crate::namespace::NsReader;
 use crate::presentation_properties::Limits;
 use crate::{Error, Result};
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
@@ -8,7 +9,6 @@ use litchi_ooxml_common::xml::{OMML_NAMESPACE_URI, xsd_token_atom};
 use quick_xml::XmlVersion;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, QName, ResolveResult};
-use quick_xml::reader::NsReader;
 
 const DRAWING_MATH_NAMESPACE: &[u8] = b"http://schemas.microsoft.com/office/drawing/2010/main";
 const OMML_NAMESPACE: &[u8] = OMML_NAMESPACE_URI.as_bytes();

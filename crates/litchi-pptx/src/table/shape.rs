@@ -4,8 +4,9 @@
 //! compact byte spans are allocated while indexing, so reading a large table
 //! does not duplicate its XML subtrees.
 
+use crate::namespace::NsReader;
 use litchi_core::xml::ReaderOrigin;
-use litchi_ooxml_common::mce::{InScopeNamespaces, Limits as MceLimits};
+use litchi_ooxml_common::mce::Limits as MceLimits;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use litchi_ooxml_common::xml::{
     DRAWINGML_NAMESPACE, STRICT_DRAWINGML_NAMESPACE, decode_xml_reference,
@@ -14,7 +15,6 @@ use litchi_ooxml_common::xml::{
 use quick_xml::XmlVersion;
 use quick_xml::events::Event;
 use quick_xml::name::{Namespace, NamespaceResolver, PrefixDeclaration, QName, ResolveResult};
-use quick_xml::reader::NsReader;
 
 use crate::{Error, Result};
 
@@ -53,7 +53,7 @@ struct NamespaceContext<'a> {
 
 impl NamespaceContext<'_> {
     fn resolver(self) -> Result<NamespaceResolver> {
-        let scope = InScopeNamespaces::at_offset(self.owner, self.offset, &MceLimits::default())?;
+        let scope = crate::namespace::inherited(self.owner, self.offset, &MceLimits::default())?;
         let mut resolver = NamespaceResolver::default();
         for (prefix, namespace) in scope.iter() {
             let declaration = if prefix.is_empty() {

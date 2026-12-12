@@ -2,6 +2,7 @@
 
 use super::model::Trigger;
 use super::{Limits, invalid, limit};
+use crate::namespace::NsReader;
 use crate::{Error, Result};
 use litchi_ooxml_common::mce::{Capabilities, process_markup_compatibility};
 use litchi_ooxml_common::relationships::attribute_value;
@@ -9,7 +10,6 @@ use litchi_ooxml_common::xml::{is_drawingml_name, unqualified_attribute_value};
 use quick_xml::encoding::Decoder;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, NamespaceResolver, QName, ResolveResult};
-use quick_xml::reader::NsReader;
 
 pub(super) const MAX_SLIDE_XML_BYTES: usize = 32 * 1024 * 1024;
 const MAX_TOTAL_SLIDE_XML_BYTES: usize = 256 * 1024 * 1024;

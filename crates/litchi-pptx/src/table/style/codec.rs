@@ -7,12 +7,12 @@ use super::{
     allocation, invalid, limit, xml_error,
 };
 use crate::Result;
+use crate::namespace::NsReader;
 use litchi_core::xml::ReaderOrigin;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::encoding::Decoder;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, NamespaceResolver, QName, ResolveResult};
-use quick_xml::reader::NsReader;
 use std::ops::Range;
 
 #[derive(Debug, PartialEq, Eq)]

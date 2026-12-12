@@ -7,11 +7,11 @@
 //! the slide's namespace dialect (transitional or Strict) is preserved.
 
 use super::super::is_presentationml_name;
+use crate::namespace::NsReader;
 use crate::{Error, Result};
 use litchi_core::xml::ReaderOrigin;
 use quick_xml::events::Event;
 use quick_xml::name::{Namespace, ResolveResult};
-use quick_xml::reader::NsReader;
 
 const MAX_SLIDE_XML_BYTES: usize = 32 * 1024 * 1024;
 const MAX_XML_NODES: usize = 250_000;

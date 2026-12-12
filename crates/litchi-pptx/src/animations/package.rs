@@ -1,13 +1,13 @@
 use super::model::{GraphicBuildMode, Sequence};
 use super::{Limits, limit};
 use crate::leniency::ToleranceReport;
+use crate::namespace::NsReader;
 use crate::{Error, Result};
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use litchi_ooxml_common::xml::attributes::count_up_to;
 use litchi_opc::{OpcPackage, PackURI, Part, Relationship};
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{QName, ResolveResult};
-use quick_xml::reader::NsReader;
 use std::collections::{HashMap, HashSet};
 // Package relationship validation remains part of the canonical animation boundary.
 const MAX_SLIDE_XML: usize = 64 * 1024 * 1024;

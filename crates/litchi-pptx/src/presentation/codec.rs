@@ -1,7 +1,7 @@
 //! Bounded XML scanning for presentation-level semantic values.
 
+use crate::namespace::NsReader;
 use quick_xml::events::Event;
-use quick_xml::reader::NsReader;
 
 use crate::hyperlinks::Hyperlink;
 use crate::{Error, Result};

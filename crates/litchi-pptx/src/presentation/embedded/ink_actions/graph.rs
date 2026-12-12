@@ -21,11 +21,11 @@
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
+use crate::namespace::NsReader;
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 use litchi_opc::{OpcError, OpcPackage, PackURI, Relationship, TargetMode};
 use quick_xml::events::Event;
 use quick_xml::name::{Namespace, ResolveResult};
-use quick_xml::reader::NsReader;
 
 use super::model::{InboundReference, Limits};
 use crate::{Error, Result};

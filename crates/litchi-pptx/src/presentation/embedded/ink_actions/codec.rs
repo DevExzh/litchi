@@ -4,10 +4,10 @@
 
 use std::ops::Range;
 
+use crate::namespace::NsReader;
 use litchi_core::xml::ReaderOrigin;
 use quick_xml::events::{BytesDecl, BytesRef, BytesStart, Event};
 use quick_xml::name::{Namespace, QName, ResolveResult};
-use quick_xml::reader::NsReader;
 
 use super::model::{AnchorFingerprint, Branch, Candidate, Dialect};
 use crate::presentation::embedded::{MAX_XML_DEPTH, increment_nodes, invalid, limit};
@@ -45,13 +45,9 @@ pub(crate) enum ElementNamespace {
 impl ElementNamespace {
     fn from_resolved(value: &ResolveResult<'_>) -> Self {
         match value {
-            ResolveResult::Bound(Namespace(uri)) if namespace_matches(uri, MC) => Self::Mc,
-            ResolveResult::Bound(Namespace(uri)) if namespace_matches(uri, PML) => {
-                Self::PmlTransitional
-            },
-            ResolveResult::Bound(Namespace(uri)) if namespace_matches(uri, STRICT_PML) => {
-                Self::PmlStrict
-            },
+            ResolveResult::Bound(Namespace(uri)) if *uri == MC => Self::Mc,
+            ResolveResult::Bound(Namespace(uri)) if *uri == PML => Self::PmlTransitional,
+            ResolveResult::Bound(Namespace(uri)) if *uri == STRICT_PML => Self::PmlStrict,
             ResolveResult::Bound(_) => Self::Other,
             ResolveResult::Unbound => Self::Unbound,
             ResolveResult::Unknown(_) => Self::Unknown,
@@ -75,20 +71,7 @@ impl ElementNamespace {
     }
 }
 
-fn namespace_matches(actual: &[u8], expected: &[u8]) -> bool {
-    if actual == expected {
-        return true;
-    }
-    if actual.len() > crate::presentation::embedded::MAX_ATTRIBUTE_BYTES {
-        return false;
-    }
-    let Ok(actual) = std::str::from_utf8(actual) else {
-        return false;
-    };
-    quick_xml::escape::unescape(actual).is_ok_and(|decoded| decoded.as_bytes() == expected)
-}
-
-fn normalize_namespace(actual: &[u8]) -> Result<Vec<u8>> {
+fn copy_namespace(actual: &[u8]) -> Result<Vec<u8>> {
     if actual.len() > crate::presentation::embedded::MAX_ATTRIBUTE_BYTES {
         return Err(limit(
             crate::error::CodecLimitKind::NamespaceBytes,
@@ -96,14 +79,7 @@ fn normalize_namespace(actual: &[u8]) -> Result<Vec<u8>> {
             crate::presentation::embedded::MAX_ATTRIBUTE_BYTES,
         ));
     }
-    if !actual.contains(&b'&') {
-        return Ok(actual.to_vec());
-    }
-    let actual = std::str::from_utf8(actual)
-        .map_err(|_| invalid("ink-action namespace URI is not UTF-8"))?;
-    quick_xml::escape::unescape(actual)
-        .map(|decoded| decoded.into_owned().into_bytes())
-        .map_err(|error| Error::Xml(error.to_string()))
+    Ok(actual.to_vec())
 }
 
 #[derive(Debug, Clone)]
@@ -793,7 +769,7 @@ fn requires_value(
                 .ok_or_else(|| invalid("ink-action Choice Requires token is not a prefix"))?;
             let resolved = resolver.resolve_prefix(Some(prefix), false);
             let uri = match resolved {
-                ResolveResult::Bound(Namespace(uri)) => normalize_namespace(uri)?,
+                ResolveResult::Bound(Namespace(uri)) => copy_namespace(uri)?,
                 ResolveResult::Unbound | ResolveResult::Unknown(_) => UNKNOWN_REQUIRES.to_vec(),
             };
             uris.try_reserve(1).map_err(|source| Error::Allocation {
@@ -822,7 +798,7 @@ fn capture_relationship_attributes(
             continue;
         }
         let namespace = match resolver.resolve_attribute(attribute.key).0 {
-            ResolveResult::Bound(Namespace(uri)) => normalize_namespace(uri)?,
+            ResolveResult::Bound(Namespace(uri)) => copy_namespace(uri)?,
             ResolveResult::Unbound => Vec::new(),
             ResolveResult::Unknown(_) => {
                 return Err(invalid(
@@ -858,10 +834,9 @@ fn relationship_id(
         Dialect::Strict => STRICT_REL,
     };
     for attribute in attributes {
-        let is_relationship = namespace_matches(&attribute.namespace, expected);
-        let is_other_relationship = (namespace_matches(&attribute.namespace, REL)
-            || namespace_matches(&attribute.namespace, STRICT_REL))
-            && !is_relationship;
+        let is_relationship = attribute.namespace == expected;
+        let is_other_relationship =
+            (attribute.namespace == REL || attribute.namespace == STRICT_REL) && !is_relationship;
         if is_other_relationship {
             return Err(invalid(
                 "ink-action contentPart r:id namespace does not match the slide dialect",
@@ -989,7 +964,7 @@ fn validate_attributes(
         let value = decode_attribute_value(&attribute, decoder)?;
         let (namespace, local) = resolver.resolve_attribute(attribute.key);
         let namespace = match namespace {
-            ResolveResult::Bound(Namespace(uri)) => normalize_namespace(uri)?,
+            ResolveResult::Bound(Namespace(uri)) => copy_namespace(uri)?,
             ResolveResult::Unbound => Vec::new(),
             ResolveResult::Unknown(prefix) => {
                 return Err(invalid(format!(

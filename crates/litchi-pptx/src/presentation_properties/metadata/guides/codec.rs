@@ -4,13 +4,13 @@ use super::super::{
     BoundedString, Limits, check_string, checked_output_len, escaped_xml_len, process_ooxml,
 };
 use super::model::{Color, ColorKind, Guide, Guides, List, Orientation};
+use crate::namespace::NsReader;
 use crate::{Error, Result};
 use litchi_core::xml::ReaderOrigin;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::encoding::Decoder;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
-use quick_xml::reader::NsReader;
 use quick_xml::{Reader, XmlVersion};
 use std::collections::HashSet;
 

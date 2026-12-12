@@ -4,6 +4,7 @@ use std::ops::Range;
 
 use super::super::{Limits, checked_output_len, process_ooxml};
 use super::model::{Map, Override, Role, Slot, Value};
+use crate::namespace::NsReader;
 use crate::presentation_properties::metadata::is_presentationml_name;
 use crate::{Error, Result};
 use litchi_core::xml::ReaderOrigin;
@@ -11,7 +12,6 @@ use litchi_ooxml_common::xml::{
     attributes::BytesStartExt as _, is_drawingml_name, unqualified_attribute_value,
 };
 use quick_xml::events::{BytesStart, Event};
-use quick_xml::reader::NsReader;
 
 /// The XML owner context needed to resolve a typed color-map value.
 #[derive(Debug, Clone, PartialEq, Eq)]
