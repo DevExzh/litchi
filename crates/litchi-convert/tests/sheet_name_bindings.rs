@@ -274,6 +274,11 @@ fn binary(tokens: &[u8], locals: &[bool]) -> String {
 }
 
 fn observed(bytes: &[u8], target: FileFormat) -> (Vec<String>, Vec<(String, bool)>) {
+    if target == FileFormat::Xls {
+        // Resolve the emitted BIFF8 ordinals through a different reader.
+        // The lexical oracle below then evaluates the projected operands.
+        return observed(&strict_export(bytes, FileFormat::Xlsx), FileFormat::Xlsx);
+    }
     if target == FileFormat::Xlsx {
         let pkg = litchi_xlsx::Package::from_bytes(bytes).unwrap();
         let wb = pkg.workbook_ref();
@@ -379,6 +384,8 @@ async fn recalculation_or_cell_loss_across_excel_name_scopes() {
         (FileFormat::Xls, FileFormat::Xlsb),
         (FileFormat::Xlsx, FileFormat::Xlsb),
         (FileFormat::Xlsb, FileFormat::Xlsx),
+        (FileFormat::Xlsx, FileFormat::Xls),
+        (FileFormat::Xlsb, FileFormat::Xls),
     ] {
         for shadow in 0..2 {
             for builtin in [false, true] {
@@ -1479,7 +1486,18 @@ fn self_book_qualifiers_retain_workbook_and_sheet_dependencies() {
                 _ => add_rules(&mut sheet, operand),
             }
             book.sheets.push(sheet);
-            let pkg = litchi_xlsx::Package::from_bytes(&xlsx_bytes(&book)).unwrap();
+            let part = if surface == "alias" {
+                "/xl/workbook.xml"
+            } else {
+                "/xl/worksheets/sheet1.xml"
+            };
+            let input = edit_part(&xlsx_bytes(&book), part, |bytes| {
+                let raw = String::from_utf8(std::mem::take(bytes)).unwrap();
+                let qualified = raw.replace(">TaxValue", ">[0]!TaxValue");
+                assert!(qualified.contains("[0]!TaxValue"));
+                *bytes = qualified.into_bytes();
+            });
+            let pkg = litchi_xlsx::Package::from_bytes(&input).unwrap();
             assert!(
                 pkg.workbook_ref()
                     .defined_name_dependency(0)
@@ -1640,4 +1658,105 @@ fn biff_encoding_failures_invalidate_alias_chains_cells_and_rules() {
             assert_unavailable_consumers(&xlsx_bytes(&book), FileFormat::Xls);
         }
     }
+}
+
+#[test]
+fn source_backed_and_semantic_edits_guard_formula_groups_and_print_definitions() {
+    use std::sync::Arc;
+    for surface in ["array", "shared", "print", "alias"] {
+        let mut book = xml::Workbook::default();
+        book.names
+            .push(declaration("TaxValue", xml::NameScope::Workbook, "22"));
+        let mut sheet = xml::Sheet::new("East");
+        if surface == "print" {
+            let mut name = declaration("Print_Area", xml::NameScope::Sheet(0), "TaxValue");
+            name.builtin = Some(xml::BuiltinName::PrintArea);
+            book.names.push(name);
+        } else if surface == "alias" {
+            book.names.push(declaration(
+                "FinalTax",
+                xml::NameScope::Workbook,
+                "TaxValue+2",
+            ));
+        } else {
+            sheet.cells.push(operand_cell(0, "TaxValue", 22.));
+        }
+        book.sheets.push(sheet);
+        let input = edit_part(&xlsx_bytes(&book), "/xl/worksheets/sheet1.xml", |bytes| {
+            if matches!(surface, "array" | "shared") {
+                let raw = String::from_utf8(std::mem::take(bytes)).unwrap();
+                let index = if surface == "shared" {
+                    r#" si="0""#
+                } else {
+                    ""
+                };
+                let xml = raw.replace(
+                    "<f>TaxValue</f>",
+                    &format!(r#"<f t="{surface}" ref="A1:A2"{index}>[0]!TaxValue</f>"#),
+                );
+                assert_ne!(raw, xml);
+                *bytes = xml.into_bytes();
+            }
+        });
+        let pkg = litchi_xlsx::Package::from_bytes(&input).unwrap();
+        let mut proposed = pkg.workbook_ref().defined_names().to_vec();
+        let mut local = proposed[0].clone();
+        local.reference = "39".into();
+        local.local_sheet_id = Some(0);
+        proposed.push(local);
+        let mut edit = pkg.edit().unwrap();
+        assert!(
+            matches!(
+                edit.replace_defined_names(proposed.clone()),
+                Err(litchi_xlsx::Error::Refused(_))
+            ),
+            "{surface}"
+        );
+        let source = litchi_xlsx::SourceBackedWorkbook::from_read_at(Arc::new(
+            litchi_core::OwnedSource::new(input),
+        ))
+        .unwrap();
+        let mut staged = source.edit_defined_names().unwrap();
+        assert!(
+            matches!(
+                staged.replace(proposed),
+                Err(litchi_xlsx::Error::Refused(_))
+            ),
+            "{surface}"
+        );
+        assert_eq!(
+            staged.defined_names().unwrap(),
+            pkg.workbook_ref().defined_names()
+        );
+    }
+}
+
+#[test]
+fn catalog_changes_compare_lexical_scopes_across_a_moved_alias_and_ignore_position_shifts() {
+    let mut book = alias_book("37");
+    book.sheets.push(xml::Sheet::new("West"));
+    book.names
+        .insert(0, declaration("Ignored", xml::NameScope::Workbook, "3"));
+    book.names
+        .push(declaration("Price", xml::NameScope::Sheet(1), "42"));
+    book.sheets[0].cells.clear();
+    book.sheets[0].validations.clear();
+    book.sheets[0].conditional_formats.clear();
+    let pkg = litchi_xlsx::Package::from_bytes(&xlsx_bytes(&book)).unwrap();
+    let mut edit = pkg.edit_worksheet_settings(Default::default()).unwrap();
+    let mut proposed = pkg.workbook_ref().defined_names()[1..].to_vec();
+    assert!(edit.replace_defined_names(&proposed).unwrap());
+    proposed[1].local_sheet_id = Some(1);
+    assert!(edit.replace_defined_names(&proposed).is_err());
+    proposed[1].local_sheet_id = None;
+    proposed[1].comment = Some("Total".into());
+    assert!(edit.replace_defined_names(&proposed).unwrap());
+    assert_eq!(
+        edit.commit()
+            .unwrap()
+            .into_package()
+            .workbook_ref()
+            .defined_names(),
+        proposed
+    );
 }
