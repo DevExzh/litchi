@@ -57,7 +57,7 @@ pptx	ppt	powerpoint-visual-objects	121856	93df912378429415
 xls	xlsb	excel-chart-families	22157	7f55abd43ae8eada
 xls	xlsb	excel-conditional-drawings	6046	c65dc2c496193d0f
 xls	xlsb	excel-connections	6783	8ed0e4e0a021cf0b
-xls	xlsb	excel-date1904-breaks	6359	71acbb52c440610e
+xls	xlsb	excel-date1904-breaks	6372	077eaf2bc2aa7951
 xls	xlsb	excel-encrypted	error	cannot read the Xls source
 xls	xlsb	excel-form-controls	5788	d86e8b9b2bf2eeed
 xls	xlsb	excel-formula-owners	7838	3594095b45fbe99a
@@ -136,7 +136,7 @@ xlsx	xls	excel-visual-analytics-strict	7168	7d57fa92b5e83f5f
 xlsx	xlsb	excel-chart-families	22457	f5d7d2cc3754cddf
 xlsx	xlsb	excel-conditional-drawings	6047	2b5b0e138727af61
 xlsx	xlsb	excel-connections	6828	7de933b9171b5f88
-xlsx	xlsb	excel-date1904-breaks	6361	ebbc0788a0ca93ec
+xlsx	xlsb	excel-date1904-breaks	6374	c180da62b8848ad7
 xlsx	xlsb	excel-encrypted	error	the source is encrypted and requires a password or decryption support
 xlsx	xlsb	excel-form-controls	5789	3b07894908300a49
 xlsx	xlsb	excel-formula-owners	7826	fe942bbb307534d1
