@@ -14,8 +14,8 @@ use super::super::elements::Element;
 use super::super::node::Node;
 use super::super::spec::{CELL_WRITE_TABLE, COMMENT_WRITE_TABLE, CommentSetter, Kind};
 use super::{
-    WriteCommit, admit_text_prop, allocation, bound, finish_commit, master_from_emu,
-    stage_structural, unsupported_target,
+    WriteCommit, allocation, bound, finish_commit, master_from_emu, stage_structural,
+    unsupported_target,
 };
 use crate::error::{Code, Error, Result};
 use crate::placement::Placement;
@@ -256,6 +256,72 @@ pub(super) fn table_layout_refusal(verb: &'static str) -> Error {
     .with_suggestion("set cell text instead; table layout edits remain a follow-up")
 }
 
+/// Row c1 through c20 select existing cells. Resolve all positions before
+/// staging any text, so a shorter row or covered cell fails the entire call.
+fn set_rows(
+    file: &Ppt,
+    nodes: &[Node<'_>],
+    props: &Props<'_>,
+    limits: &SemanticLimits,
+) -> Result<WriteCommit> {
+    let mut columns = std::collections::BTreeMap::new();
+    let mut staged = 0usize;
+    for (key, value) in props.iter() {
+        let (_, entry) = super::super::spec::ROW_WRITE_TABLE
+            .resolve(key.as_str())
+            .map_err(|e| e.with_format(FileFormat::Ppt))?;
+        entry
+            .prepare(Operation::Set, value, |col, scalar| {
+                let Some(Scalar::Text(text)) = scalar else {
+                    return Err(invalid("a row cell needs text"));
+                };
+                staged = staged.saturating_add(text.len());
+                bound(
+                    LimitKind::StagedBytes,
+                    staged.saturating_mul(nodes.len()),
+                    limits.max_staged_bytes(),
+                )?;
+                if columns.insert(col, text.to_owned()).is_some() {
+                    return Err(invalid("a row cell was assigned twice"));
+                }
+                Ok(())
+            })
+            .map_err(|e| e.with_format(FileFormat::Ppt))?;
+    }
+    let mut targets = Vec::with_capacity(nodes.len());
+    for node in nodes {
+        let (Some(target), Some(Element::Row { row, .. })) =
+            (node.native_shape_target(), node.element_item())
+        else {
+            return Err(unsupported_target("no editable row"));
+        };
+        let table = super::super::elements::table(node)?;
+        for col in columns.keys() {
+            if table.cell_shape_id(*row, *col).is_none() {
+                return Err(unsupported_target(
+                    "the requested column is absent or covered by a merged cell",
+                ));
+            }
+        }
+        targets.push((target, Position::new(*row)));
+    }
+    let count = targets.len().saturating_mul(columns.len());
+    bound(
+        LimitKind::ExpandedTargets,
+        count,
+        limits.max_expanded_targets(),
+    )?;
+    let native = stage_structural(file, count, limits, |edit| {
+        for (target, row) in targets {
+            for (&col, text) in &columns {
+                edit.set_table_cell_text(target, row, Position::new(col), text)?;
+            }
+        }
+        Ok(())
+    })?;
+    finish_commit(file, native, limits)
+}
+
 /// Set the text of every selected table cell in one native edit.
 pub(super) fn set_cells(
     file: &Ppt,
@@ -266,7 +332,12 @@ pub(super) fn set_cells(
     if props.is_empty() {
         return finish_commit(file, stage_structural(file, 0, limits, |_| Ok(()))?, limits);
     }
-    let text = admit_text_prop(props, &CELL_WRITE_TABLE, limits)?;
+    let values = super::admit_shape_props_from_table(props, &CELL_WRITE_TABLE, limits)?;
+    bound(
+        LimitKind::StagedBytes,
+        values.charge().saturating_mul(nodes.len()),
+        limits.max_staged_bytes(),
+    )?;
     let mut targets = Vec::with_capacity(nodes.len());
     for node in nodes {
         let (Some(target), Some(Element::Cell { row, column, .. })) =
@@ -278,9 +349,17 @@ pub(super) fn set_cells(
         };
         targets.push((target, Position::new(*row), Position::new(*column)));
     }
-    let native = stage_structural(file, targets.len(), limits, |edit| {
+    let count = targets.len().saturating_mul(
+        usize::from(values.text.is_some()) + usize::from(!values.drawing.is_empty()),
+    );
+    let native = stage_structural(file, count, limits, |edit| {
         for (target, row, column) in targets {
-            edit.set_table_cell_text(target, row, column, &text)?;
+            if let Some(text) = &values.text {
+                edit.set_table_cell_text(target, row, column, text)?;
+            }
+            if !values.drawing.is_empty() {
+                edit.set_drawing(target, Some((row, column)), &values.drawing)?;
+            }
         }
         Ok(())
     })?;
@@ -790,7 +869,7 @@ pub(super) fn set(
     let kind = nodes.first()?.element();
     if !matches!(
         kind,
-        Kind::Comment | Kind::Cell | Kind::Hyperlink | Kind::Run | Kind::Equation
+        Kind::Comment | Kind::Row | Kind::Cell | Kind::Hyperlink | Kind::Run | Kind::Equation
     ) {
         return None;
     }
@@ -801,6 +880,7 @@ pub(super) fn set(
     }
     Some(match kind {
         Kind::Comment => set_comments(file, nodes, props, limits),
+        Kind::Row => set_rows(file, nodes, props, limits),
         Kind::Cell => set_cells(file, nodes, props, limits),
         Kind::Hyperlink => set_hyperlinks(file, nodes, props, limits),
         Kind::Equation => super::equations::set_equations(file, nodes, props, limits),

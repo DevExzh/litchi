@@ -15,7 +15,7 @@ pub(in crate::format::ppt) fn preset(name: &str) -> Option<u16> {
 }
 
 #[derive(Default)]
-pub(super) struct ShapeStyle {
+pub(in crate::format::ppt) struct ShapeStyle {
     direct: Vec<(&'static str, Value<'static>)>,
     fill: Option<String>,
     line: Option<String>,
@@ -27,7 +27,7 @@ pub(super) struct ShapeStyle {
 }
 
 impl ShapeStyle {
-    pub(super) fn read(slide: &Slide<'_>, id: u32) -> Result<Self> {
+    pub(in crate::format::ppt) fn read(slide: &Slide<'_>, id: u32) -> Result<Self> {
         let Some(drawing) = slide.officeart_drawing()? else {
             return Ok(Self::default());
         };
@@ -61,7 +61,7 @@ impl ShapeStyle {
         Ok(Self::default())
     }
 
-    pub(super) fn value(&self, key: &str) -> Option<Value<'static>> {
+    pub(in crate::format::ppt) fn value(&self, key: &str) -> Option<Value<'static>> {
         match key {
             "fill" => self.fill.clone().map(|v| Value::Text(Cow::Owned(v))),
             "line" => self.line.clone().map(|v| Value::Text(Cow::Owned(v))),

@@ -461,12 +461,16 @@ impl Element {
                 .map(|prop| comment_value(comment, prop.name))
                 .collect(),
             Self::Row { row, .. } => {
-                let heights = table(node)?.row_heights();
+                let table = table(node)?;
+                let heights = table.row_heights();
                 props
                     .iter()
-                    .map(|prop| match prop.name {
+                    .enumerate()
+                    .map(|(index, prop)| match prop.name {
                         "height" => heights.get(*row).copied().map(length),
-                        _ => None,
+                        _ => table
+                            .cell(*row, index - 1)
+                            .map(|s| Value::Text(Cow::Borrowed(s))),
                     })
                     .collect()
             },
@@ -480,8 +484,24 @@ impl Element {
                     })
                     .collect()
             },
-            Self::Cell { row, column, .. } => {
-                let span = table(node)?.cell_span(*row, *column);
+            Self::Cell { shape, row, column } => {
+                let table = table(node)?;
+                let span = table.cell_span(*row, *column);
+                let style = if let Some(id) = table.cell_shape_id(*row, *column) {
+                    let slide = node
+                        .file()
+                        .reader()?
+                        .slide_at(shape.slide)?
+                        .ok_or_else(|| {
+                            crate::Error::new(
+                                crate::Code::PathNotFound,
+                                "the table slide is missing",
+                            )
+                        })?;
+                    super::node::visual::ShapeStyle::read(&slide, id)?
+                } else {
+                    Default::default()
+                };
                 props
                     .iter()
                     .map(|prop| {
@@ -489,7 +509,7 @@ impl Element {
                         match prop.name {
                             "colspan" if cols > 1 => Some(super::node::count(cols)),
                             "rowspan" if rows > 1 => Some(super::node::count(rows)),
-                            _ => None,
+                            _ => style.value(prop.name),
                         }
                     })
                     .collect()

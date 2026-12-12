@@ -521,13 +521,58 @@ pub(crate) const HYPERLINK_PROPS: &[PropSpec] = &[
 
 /// A table row: a band of the table group's cell shapes; its
 /// height is the distance to the next row's top.
-const ROW_PROPS: &[PropSpec] = &[length("height", LengthSpec::EXTENT)];
+const ROW_PROPS: &[PropSpec] = &[
+    length("height", LengthSpec::EXTENT),
+    PropSpec::new("c1", ValueType::Text),
+    PropSpec::new("c2", ValueType::Text),
+    PropSpec::new("c3", ValueType::Text),
+    PropSpec::new("c4", ValueType::Text),
+    PropSpec::new("c5", ValueType::Text),
+    PropSpec::new("c6", ValueType::Text),
+    PropSpec::new("c7", ValueType::Text),
+    PropSpec::new("c8", ValueType::Text),
+    PropSpec::new("c9", ValueType::Text),
+    PropSpec::new("c10", ValueType::Text),
+    PropSpec::new("c11", ValueType::Text),
+    PropSpec::new("c12", ValueType::Text),
+    PropSpec::new("c13", ValueType::Text),
+    PropSpec::new("c14", ValueType::Text),
+    PropSpec::new("c15", ValueType::Text),
+    PropSpec::new("c16", ValueType::Text),
+    PropSpec::new("c17", ValueType::Text),
+    PropSpec::new("c18", ValueType::Text),
+    PropSpec::new("c19", ValueType::Text),
+    PropSpec::new("c20", ValueType::Text),
+];
+
+const fn row_entries() -> [crate::registry::Entry<usize>; ROW_PROPS.len()] {
+    let mut entries = [crate::registry::Entry::read(ROW_PROPS[0]); ROW_PROPS.len()];
+    let mut index = 1;
+    while index < entries.len() {
+        entries[index] = crate::registry::Entry::read(ROW_PROPS[index]);
+        entries[index].access = crate::registry::Access::Set(index - 1);
+        index += 1;
+    }
+    entries
+}
+pub(super) const ROW_WRITE_TABLE: crate::registry::Table<usize, { ROW_PROPS.len() }, 0> =
+    crate::registry::Table::new(row_entries(), []);
 
 /// A table cell: one cell shape; its text is the node's text
 /// member and `text` a write-only registry key, as for paragraphs.
 const CELL_PROPS: &[PropSpec] = &[
     PropSpec::new("colspan", ValueType::Int),
     PropSpec::new("rowspan", ValueType::Int),
+    PropSpec::new("fill", ValueType::Text),
+    PropSpec::new("opacity", ValueType::Number),
+    PropSpec::new("valign", ValueType::Token(&super::styles::VERTICAL)),
+    PropSpec::new("textDirection", ValueType::Token(&super::styles::FLOW)),
+    PropSpec::new("wrap", ValueType::Bool),
+    length("padding", LengthSpec::EXTENT),
+    length("padding.left", LengthSpec::EXTENT),
+    length("padding.top", LengthSpec::EXTENT),
+    length("padding.right", LengthSpec::EXTENT),
+    length("padding.bottom", LengthSpec::EXTENT),
 ];
 
 /// A table column: its width.
@@ -1382,8 +1427,21 @@ pub(crate) const PARAGRAPH_CAPABILITY_PROPS: &[PropSpec] =
     &body_capabilities(PARAGRAPH_WRITE_TABLE.readable());
 
 const CELL_WRITE_COUNT: usize = CELL_PROPS.len() + 1;
-pub(super) const CELL_WRITE_TABLE: crate::registry::Table<TextSetter, CELL_WRITE_COUNT, 0> =
-    crate::registry::Table::new(text_body_write_entries(CELL_PROPS), []);
+const fn cell_entries() -> [crate::registry::Entry<ShapeSetter>; CELL_WRITE_COUNT] {
+    let mut entries = shape_write_entries(CELL_PROPS, Kind::Cell);
+    let mut index = 0;
+    while index < CELL_PROPS.len() {
+        if !same_name(CELL_PROPS[index].name, "colspan")
+            && !same_name(CELL_PROPS[index].name, "rowspan")
+        {
+            entries[index].access = crate::registry::Access::Set(ShapeSetter::Drawing);
+        }
+        index += 1;
+    }
+    entries
+}
+pub(super) const CELL_WRITE_TABLE: crate::registry::Table<ShapeSetter, CELL_WRITE_COUNT, 0> =
+    crate::registry::Table::new(cell_entries(), []);
 pub(crate) const CELL_CAPABILITY_PROPS: &[PropSpec] = &CELL_WRITE_TABLE.readable();
 
 /// Comment assignments, as the PPTX comment registry: `text`,

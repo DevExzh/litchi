@@ -926,3 +926,61 @@ fn direct_shape_properties_round_trip_and_refuse_ambiguous_edits() {
         assert_eq!(file.to_bytes().unwrap(), original);
     });
 }
+
+#[test]
+fn row_updates_and_table_cell_styles_are_atomic() {
+    use litchi_ops::Key;
+    let row = "/slide[1]/table[1]/tr[2]";
+    let cell = "/slide[1]/table[1]/tr[2]/tc[1]";
+    each_owner(&table_deck(), |file| {
+        let before = file.to_bytes().unwrap();
+        let values = || props! {Key::wire("c3")=>"East",Key::wire("c1")=>"West"};
+        let style = || props! {Key::wire("fill")=>"AA7700",Key::wire("padding")=>"2pt",Key::wire("valign")=>"bottom",Key::wire("wrap")=>false};
+        let edited = file
+            .edit(|edit| {
+                edit.set(row, values())?;
+                edit.set(cell, style())
+            })
+            .unwrap();
+        let edited = reopen(edited.file());
+        assert_eq!(text(&edited, cell), "West");
+        for (key, value) in [("c1", "West"), ("c2", "B2"), ("c3", "East")] {
+            assert_eq!(prop(&edited, row, key).as_deref(), Some(value));
+        }
+        for (key, value) in [("fill", "#AA7700"), ("valign", "bottom"), ("wrap", "false")] {
+            assert_eq!(prop(&edited, cell, key).as_deref(), Some(value));
+        }
+        assert_eq!(
+            prop(&edited, cell, "padding"),
+            prop(&edited, cell, "padding.left")
+        );
+        assert!(prop(&edited, cell, "padding").is_some());
+        assert!(
+            edited
+                .edit(|edit| {
+                    edit.set(row, values())?;
+                    edit.set(cell, style())
+                })
+                .unwrap()
+                .patch()
+                .is_noop()
+        );
+        assert_eq!(
+            file.set(
+                row,
+                props! {Key::wire("c1")=>"changed",Key::wire("c4")=>"absent"}
+            )
+            .unwrap_err()
+            .code(),
+            Code::UnsupportedCapability
+        );
+        assert!(
+            file.set(
+                cell,
+                props! {Key::wire("padding")=>"1pt",Key::wire("padding.left")=>"2pt"}
+            )
+            .is_err()
+        );
+        assert_eq!(file.to_bytes().unwrap(), before);
+    });
+}

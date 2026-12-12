@@ -170,6 +170,11 @@ enum TargetIdentity {
         slide: usize,
         shape: u32,
     },
+    Row {
+        slide: usize,
+        shape: usize,
+        row: usize,
+    },
     Cell {
         slide: usize,
         shape: usize,
@@ -778,6 +783,16 @@ fn append_node<'f>(
                     "nested PPT group run writes are not integrated",
                 ));
             },
+        },
+        Kind::Row => match (node.native_shape_target(), node.element_item()) {
+            (Some(target), Some(super::elements::Element::Row { row, .. })) => {
+                TargetIdentity::Row {
+                    slide: target.slide().get(),
+                    shape: target.shape().get(),
+                    row: *row,
+                }
+            },
+            _ => return Err(unsupported_target("nested table rows cannot be edited")),
         },
         Kind::Cell => match (node.native_shape_target(), node.element_item()) {
             (Some(target), Some(super::elements::Element::Cell { row, column, .. })) => {
