@@ -87,6 +87,23 @@ fn with_cells(cells: &[u8]) -> Vec<u8> {
     [&data[..start], cells, &data[end..]].concat()
 }
 
+fn with_body(body: &[u8]) -> Vec<u8> {
+    let data = sheet();
+    let start = first(&data, kind::ROW_HDR).offset();
+    let end = first(&data, kind::END_SHEET_DATA).offset();
+    [&data[..start], body, &data[end..]].concat()
+}
+
+fn row(index: u32) -> Vec<u8> {
+    let mut header = first(&sheet(), kind::ROW_HDR).payload().to_vec();
+    header[..4].copy_from_slice(&index.to_le_bytes());
+    record(kind::ROW_HDR, &header)
+}
+
+fn rk(column: u32, value: i32) -> Vec<u8> {
+    cell(kind::CELL_RK, column, &((value << 2) | 2).to_le_bytes())
+}
+
 type Values = Vec<(u32, u32, CellValue)>;
 
 fn read(
@@ -392,5 +409,53 @@ fn stored_and_deflated_boundaries() {
         for bytes in [&data[..after], &long_string, &wide_sheet] {
             compare(&package(bytes, deflate, false)).unwrap();
         }
+    }
+}
+
+#[test]
+fn implicit_row_zero_continues_across_its_first_header() {
+    for (records, expected) in [
+        (
+            vec![rk(1, 11), row(0), rk(1, 99)],
+            vec![(0, 1, CellValue::Int(99))],
+        ),
+        (
+            vec![rk(1, 11), row(0), cell(kind::CELL_BLANK, 1, &[])],
+            vec![(0, 1, CellValue::Empty)],
+        ),
+        (
+            vec![rk(2, 2), row(0), rk(1, 1)],
+            vec![(0, 1, CellValue::Int(1)), (0, 2, CellValue::Int(2))],
+        ),
+        (
+            vec![rk(2, 2), rk(1, 1)],
+            vec![(0, 1, CellValue::Int(1)), (0, 2, CellValue::Int(2))],
+        ),
+        (
+            vec![rk(2, 2), row(1), rk(1, 1)],
+            vec![(0, 2, CellValue::Int(2)), (1, 1, CellValue::Int(1))],
+        ),
+    ] {
+        let bytes = package(&with_body(&records.concat()), true, false);
+        compare(&bytes).unwrap();
+        assert_eq!(read(&bytes, true, Limits::DEFAULT).unwrap().0, expected);
+    }
+}
+
+#[test]
+fn a_bad_row_header_cannot_commit_the_buffered_row() {
+    for header in [record(kind::ROW_HDR, &[0; 4]), row(1_048_576)] {
+        let data = with_body(&[rk(1, 11), header].concat());
+        let bytes = package(&data, true, false);
+        assert!(compare(&bytes).is_err());
+        let book = SourceBackedWorkbook::from_reader(Cursor::new(bytes)).unwrap();
+        let sheet = book.worksheet_by_index(0).unwrap().unwrap();
+        let mut calls = 0;
+        let result = sheet.visit_cached_values(|_, _| {
+            calls += 1;
+            ControlFlow::Break(())
+        });
+        assert!(result.is_err());
+        assert_eq!(calls, 0);
     }
 }

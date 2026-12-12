@@ -126,22 +126,28 @@ impl SourceInner {
                         phase = Phase::BeginData;
                     },
                     Phase::BeginData if typ == kind::BEGIN_SHEET_DATA => phase = Phase::Rows,
-                    Phase::Rows if typ == kind::ROW_HDR || typ == kind::END_SHEET_DATA => {
+                    Phase::Rows if typ == kind::ROW_HDR => {
+                        let info = parse_row_info(
+                            data,
+                            cell_xf_count,
+                            previous_row,
+                            Tolerance::recording(&mut report),
+                            false,
+                        )?;
+                        // Cells before the first header already belong to row zero.
+                        // Its explicit header continues that same row.
+                        if info.row != previous_row.unwrap_or(0)
+                            && let ControlFlow::Break(value) = current.flush(&mut deliver)?
+                        {
+                            return Ok(ControlFlow::Break(value));
+                        }
+                        previous_row = Some(info.row);
+                    },
+                    Phase::Rows if typ == kind::END_SHEET_DATA => {
                         if let ControlFlow::Break(value) = current.flush(&mut deliver)? {
                             return Ok(ControlFlow::Break(value));
                         }
-                        if typ == kind::END_SHEET_DATA {
-                            phase = Phase::Finished;
-                        } else {
-                            let info = parse_row_info(
-                                data,
-                                cell_xf_count,
-                                previous_row,
-                                Tolerance::recording(&mut report),
-                                false,
-                            )?;
-                            previous_row = Some(info.row);
-                        }
+                        phase = Phase::Finished;
                     },
                     Phase::Rows if is_cell_kind(typ) => {
                         cell_count += 1;
