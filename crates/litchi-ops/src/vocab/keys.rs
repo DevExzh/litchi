@@ -5018,7 +5018,7 @@ pub mod paragraph {
     /// Declared by doc, docx.
     pub const LIST_STYLE: PropKey<tokens::paragraph::ListStyle> = PropKey::new("listStyle");
 
-    /// `marginLeft` (length, read only), scoped to the `paragraph` element.
+    /// `marginLeft` (length), scoped to the `paragraph` element.
     /// Declared by ppt, pptx.
     pub const MARGIN_LEFT: PropKey<Length> = PropKey::new("marginLeft");
 
@@ -5568,8 +5568,8 @@ pub mod placeholder {
     /// Declared by pptx.
     pub const HIGHLIGHT: PropKey<Color> = PropKey::new("highlight");
 
-    /// `indent` (length, read only), scoped to the `placeholder` element.
-    /// Declared by pptx.
+    /// `indent` (length), scoped to the `placeholder` element.
+    /// Declared by ppt, pptx.
     pub const INDENT: PropKey<Length> = PropKey::new("indent");
 
     /// `isTitle` (bool, read only), scoped to the `placeholder` element.
@@ -5604,8 +5604,8 @@ pub mod placeholder {
     /// Declared by ppt.
     pub const MARGIN: PropKey<Text> = PropKey::new("margin");
 
-    /// `marginLeft` (length, read only), scoped to the `placeholder` element.
-    /// Declared by pptx.
+    /// `marginLeft` (length), scoped to the `placeholder` element.
+    /// Declared by ppt, pptx.
     pub const MARGIN_LEFT: PropKey<Length> = PropKey::new("marginLeft");
 
     /// `marginRight` (length, read only), scoped to the `placeholder` element.
@@ -7061,8 +7061,8 @@ pub mod shape {
     /// Declared by ods, xls, xlsb, xlsx.
     pub const HYPERLINK: PropKey<Text> = PropKey::new("hyperlink");
 
-    /// `indent` (length, read only), scoped to the `shape` element.
-    /// Declared by pptx.
+    /// `indent` (length), scoped to the `shape` element.
+    /// Declared by ppt, pptx.
     pub const INDENT: PropKey<Length> = PropKey::new("indent");
 
     /// `isTitle` (bool, read only), scoped to the `shape` element.
@@ -7117,8 +7117,8 @@ pub mod shape {
     /// Declared by ods, ppt, xls, xlsb, xlsx.
     pub const MARGIN: PropKey<Text> = PropKey::new("margin");
 
-    /// `marginLeft` (length, read only), scoped to the `shape` element.
-    /// Declared by pptx.
+    /// `marginLeft` (length), scoped to the `shape` element.
+    /// Declared by ppt, pptx.
     pub const MARGIN_LEFT: PropKey<Length> = PropKey::new("marginLeft");
 
     /// `marginRight` (length, read only), scoped to the `shape` element.
@@ -8174,7 +8174,7 @@ pub mod tc {
     /// Declared by keynote, odp, ppt, pptx.
     pub const TEXT: PropKey<Text> = PropKey::new("text");
 
-    /// `textDirection` (enum), scoped to the `tc` element.
+    /// `textDirection` (enum, read only), scoped to the `tc` element.
     /// Declared by ppt.
     pub const TEXT_DIRECTION: PropKey<tokens::tc::TextDirection> = PropKey::new("textDirection");
 
