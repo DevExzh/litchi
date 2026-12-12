@@ -3732,6 +3732,18 @@ mod source_text_box_proof_tests {
     }
 
     #[test]
+    fn generated_text_is_plain_drawingml_character_data_with_spaces_intact() -> Result<()> {
+        for strict in [false, true] {
+            let fragment = text_box(strict, "  A & B  ", 2)?;
+            assert!(fragment.contains("<a:t>  A &amp; B  </a:t>"));
+            let xml = appended(&empty_slide(strict), &fragment)?;
+            let scene = crate::shape::Scene::read(&xml, crate::shape::Limits::DEFAULT)?;
+            assert_eq!(scene.at(0)?.text(), Some("  A & B  "));
+        }
+        Ok(())
+    }
+
+    #[test]
     fn repeated_canonical_suffixes_are_the_only_admitted_new_roots() -> Result<()> {
         for strict in [false, true] {
             let before = appended(&empty_slide(strict), &text_box(strict, "old", 2)?)?;

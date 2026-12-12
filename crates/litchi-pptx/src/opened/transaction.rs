@@ -3685,7 +3685,7 @@ pub(crate) fn text_shape_fragment(
         None => ("Text Box", " txBox=\"1\"", "rect", "<a:noFill/>"),
     };
     Ok(format!(
-        "<p:sp xmlns:p=\"{pml}\" xmlns:a=\"{dml}\"><p:nvSpPr><p:cNvPr id=\"{shape_id}\" name=\"{label} {shape_id}\"/><p:cNvSpPr{box_attr}/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"{x}\" y=\"{y}\"/><a:ext cx=\"{width}\" cy=\"{height}\"/></a:xfrm><a:prstGeom prst=\"{geom}\"><a:avLst/></a:prstGeom>{fill}</p:spPr><p:txBody><a:bodyPr wrap=\"square\"/><a:lstStyle/><a:p><a:r><a:t xml:space=\"preserve\">{}</a:t></a:r><a:endParaRPr/></a:p></p:txBody></p:sp>",
+        "<p:sp xmlns:p=\"{pml}\" xmlns:a=\"{dml}\"><p:nvSpPr><p:cNvPr id=\"{shape_id}\" name=\"{label} {shape_id}\"/><p:cNvSpPr{box_attr}/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"{x}\" y=\"{y}\"/><a:ext cx=\"{width}\" cy=\"{height}\"/></a:xfrm><a:prstGeom prst=\"{geom}\"><a:avLst/></a:prstGeom>{fill}</p:spPr><p:txBody><a:bodyPr wrap=\"square\"/><a:lstStyle/><a:p><a:r><a:t>{}</a:t></a:r><a:endParaRPr/></a:p></p:txBody></p:sp>",
         super::xml::escape_character_data(text, limits.max_patch_bytes())?
     ))
 }

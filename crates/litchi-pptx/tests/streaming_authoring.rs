@@ -535,7 +535,7 @@ fn unicode_text_budget_is_utf8_exact_and_whitespace_is_preserved() {
     let bytes = writer.finish().unwrap();
     let reader = PhysPkgReader::new(&bytes, litchi_opc::SourceLimits::default()).unwrap();
     let xml = String::from_utf8(reader.read_member("ppt/slides/slide1.xml").unwrap()).unwrap();
-    assert!(xml.contains("xml:space=\"preserve\">  é &amp; &lt;  </a:t>"));
+    assert!(xml.contains("<a:t>  é &amp; &lt;  </a:t>"));
 
     let package = Package::from_bytes(&bytes).unwrap();
     let semantic_slide = package.presentation().unwrap().slide(0).unwrap().unwrap();

@@ -17,6 +17,16 @@ const STRICT_HANDOUT_MASTER_RELATIONSHIP_TYPE: &str =
     "http://purl.oclc.org/ooxml/officeDocument/relationships/handoutMaster";
 
 #[test]
+fn handout_text_preserves_spaces_without_drawingml_text_attributes() {
+    let xml = Master::default()
+        .with_header("  A & B  ")
+        .to_xml(Limits::default())
+        .unwrap();
+    assert!(xml.contains("<a:t>  A &amp; B  </a:t>"));
+    assert!(!xml.contains("xml:space"));
+}
+
+#[test]
 fn presentation_handout_master_is_resolved_by_the_owner_layers() {
     let package = package_with_handout_master();
     let handout_master = load_handout_master(&package).unwrap().unwrap();
