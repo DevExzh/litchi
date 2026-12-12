@@ -1168,7 +1168,7 @@ fn cached_value(value: &PropValue<'_>) -> Result<CachedValue> {
             },
             Some(Scalar::Bool(value)) => Ok(CachedValue::boolean(value)),
             Some(Scalar::Int(value)) => {
-                let value = value as f64;
+                let value = super::write::cell_integer(value)?;
                 CachedValue::number(value).map_err(|error| edit_error(EditError::Formula(error)))
             },
             Some(Scalar::Number(value)) => {

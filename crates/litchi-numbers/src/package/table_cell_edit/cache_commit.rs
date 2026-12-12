@@ -526,7 +526,14 @@ pub(super) fn prepare_complete_final_formula_set<'formula, 'cache>(
                             .binary_search_by_key(&tile_id, |route| route.tile_id)
                             .ok()
                             .and_then(|index| target.storage.tiles.get(index))
-                            .ok_or(Error::Verification { path })?;
+                            // Cache planning needs a physical message before
+                            // execution. A sparse tile has no source route.
+                            .ok_or(Error::Refused(
+                                crate::package::table_cells::Refusal::UnsupportedDependency {
+                                    path,
+                                    kind: DependencyKind::CellStorage,
+                                },
+                            ))?;
                         (
                             right,
                             key,
@@ -1123,10 +1130,11 @@ pub(super) fn prepare_final_cache(
         for change in changes {
             let value = match change.input_ref() {
                 None => cache::FinalValue::clear(),
-                Some(Input::Decimal(value)) => decimal_cache(*value).map_or_else(
-                    cache::FinalValue::unrepresentable,
-                    cache::FinalValue::number,
-                ),
+                Some(Input::Decimal(value)) => litchi_numbers_wire::decimal_number(*value)
+                    .map_or_else(
+                        cache::FinalValue::unrepresentable,
+                        cache::FinalValue::number,
+                    ),
                 Some(Input::Number(value)) => cache::FinalValue::number(to_native(*value)),
                 Some(Input::Boolean(value)) => cache::FinalValue::boolean(*value),
                 Some(Input::Text(_)) => cache::FinalValue::aggregate_ignored(),
@@ -1225,10 +1233,11 @@ pub(super) fn prepare_final_overlay(
             let value = match change.input_ref() {
                 Some(Input::Formula { .. }) => continue,
                 None => cache::FinalValue::clear(),
-                Some(Input::Decimal(value)) => decimal_cache(*value).map_or_else(
-                    cache::FinalValue::unrepresentable,
-                    cache::FinalValue::number,
-                ),
+                Some(Input::Decimal(value)) => litchi_numbers_wire::decimal_number(*value)
+                    .map_or_else(
+                        cache::FinalValue::unrepresentable,
+                        cache::FinalValue::number,
+                    ),
                 Some(Input::Number(value)) => cache::FinalValue::number(to_native(*value)),
                 Some(Input::Boolean(value)) => cache::FinalValue::boolean(*value),
                 Some(Input::Text(_)) => cache::FinalValue::aggregate_ignored(),
@@ -1371,14 +1380,6 @@ pub(super) fn prepare_final_cache_from_sets<'artifact>(
     })
 }
 
-fn decimal_cache(value: crate::cell::Decimal) -> Option<litchi_iwa_common::formula::FiniteF64> {
-    let number = value.as_f64()?;
-    if number == 0.0 && value.coefficient() != 0 {
-        return None;
-    }
-    litchi_iwa_common::formula::FiniteF64::new(number).ok()
-}
-
 struct SemanticBaseline {
     owner: u32,
     values: Vec<(cache::Coordinate, cache::ScalarValue)>,
@@ -1437,10 +1438,7 @@ impl SemanticBaseline {
             };
             match cell.value() {
                 Value::Empty => {},
-                Value::Decimal(value) => match decimal_cache(*value) {
-                    Some(number) => values.push((coordinate, cache::ScalarValue::Number(number))),
-                    None => unsupported.push(coordinate),
-                },
+                Value::Decimal(_) => unsupported.push(coordinate),
                 Value::Number(value) => {
                     values.push((coordinate, cache::ScalarValue::Number(to_native(*value))))
                 },
@@ -1613,11 +1611,9 @@ impl cache::CacheBaseline for FinalBaseline<'_> {
             .view(crate::table::At::new(coordinate.row, coordinate.column))
         {
             crate::table::View::Missing | crate::table::View::Stored(Value::Empty) => Ok(None),
-            crate::table::View::Stored(Value::Decimal(value)) => decimal_cache(*value)
-                .map(|number| Some(cache::ScalarValue::Number(number)))
-                .ok_or(cache::Error::UnsupportedDependency(
-                    cache::Unsupported::CacheType,
-                )),
+            crate::table::View::Stored(Value::Decimal(_)) => Err(
+                cache::Error::UnsupportedDependency(cache::Unsupported::CacheType),
+            ),
             crate::table::View::Stored(Value::Number(value)) => {
                 Ok(Some(cache::ScalarValue::Number(to_native(*value))))
             },

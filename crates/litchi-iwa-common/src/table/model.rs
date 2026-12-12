@@ -186,6 +186,8 @@ impl Cell {
     }
 
     /// Borrows the typed display cache stored beside a formula, when present.
+    /// An unsupported cache, including a decimal that cannot round-trip
+    /// through binary64, is omitted. The formula itself remains available.
     #[must_use]
     pub const fn formula_cache(&self) -> Option<&FormulaCachedValue> {
         self.formula_cache.as_ref()
@@ -508,6 +510,8 @@ impl Table {
     }
 
     /// Borrows the typed display cache stored beside a formula, when present.
+    /// An unsupported cache, including a decimal that cannot round-trip
+    /// through binary64, is omitted. The formula itself remains available.
     #[must_use]
     pub fn formula_cache(&self, position: At) -> Option<&FormulaCachedValue> {
         self.cells

@@ -407,13 +407,17 @@ impl Edit<'_> {
             let ok = match value {
                 _ if formula => matches!(stored, Some(Read::Formula(_))),
                 Value::Text(text) => stored == Some(&Read::Text(text.clone())),
-                Value::Number(number) => {
-                    matches!(stored, Some(Read::Number(stored)) if stored.get() == *number)
+                Value::Number(number) => match stored {
+                    Some(Read::Number(value)) => value.get() == *number,
+                    Some(Read::Decimal(value)) => {
+                        litchi_numbers_wire::decimal_matches_f64(*value, *number)
+                    },
+                    _ => false,
                 },
                 Value::Boolean(flag) => stored == Some(&Read::Boolean(*flag)),
                 Value::Empty => !matches!(
                     stored,
-                    Some(Read::Text(_) | Read::Number(_) | Read::Boolean(_))
+                    Some(Read::Text(_) | Read::Number(_) | Read::Decimal(_) | Read::Boolean(_))
                 ),
             };
             if !ok {

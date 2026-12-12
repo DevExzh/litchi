@@ -132,7 +132,8 @@ pub fn decode_cell_value(source: &[u8], limits: &Limits) -> Result<CellValueSour
 ///
 /// This accessor keeps the compatibility value projection allocation-free and
 /// lets a package owner resolve text and error identifiers through its own
-/// sidecar tables.
+/// sidecar tables. Unsupported caches, including decimals that do not
+/// round-trip through binary64, return `None` without rounding the cache.
 pub fn formula_cache(
     source: &[u8],
     limits: &Limits,
@@ -172,23 +173,9 @@ fn decode_bnc(source: &[u8], limits: &Limits) -> Result<CellValueSource, DecodeE
 
     let value = match stored_value {
         StoredValue::Empty => ValueSource::Empty,
-        StoredValue::Number => {
-            // Up to fifteen significant digits in the normal range always
-            // round-trip. Only compare the spelling for boundary values.
-            if let Some(decimal) = cell.decimal {
-                match cell.cached_scalar() {
-                    Some(CachedScalar::Number(value))
-                        if (decimal.coefficient() < 1_000_000_000_000_000
-                            && (-307..=292).contains(&decimal.exponent()))
-                            || crate::decimal_matches_f64(decimal, value.get()) =>
-                    {
-                        ValueSource::Number(value)
-                    },
-                    _ => ValueSource::Decimal(decimal),
-                }
-            } else {
-                decode_bnc_number(cell.cached_scalar())?
-            }
+        StoredValue::Number => match (cell.decimal, cell.cached_scalar()) {
+            (Some(decimal), Some(CachedScalar::Unsupported(_))) => ValueSource::Decimal(decimal),
+            (_, scalar) => decode_bnc_number(scalar)?,
         },
         StoredValue::Text(identifier) => ValueSource::Text(identifier),
         StoredValue::RichText(identifier) => ValueSource::RichText(identifier),

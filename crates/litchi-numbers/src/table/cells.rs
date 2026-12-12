@@ -190,7 +190,8 @@ impl Input {
         match (self, value) {
             (Self::Text(left), Value::Text(right)) => left == right,
             (Self::Decimal(left), Value::Decimal(right)) => left == right,
-            (Self::Decimal(left), Value::Number(right)) => {
+            (Self::Number(right), Value::Decimal(left))
+            | (Self::Decimal(left), Value::Number(right)) => {
                 litchi_numbers_wire::decimal_matches_f64(*left, right.get())
             },
             (Self::Number(left), Value::Number(right)) => {

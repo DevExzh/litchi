@@ -82,6 +82,11 @@ power of ten from −6176 through 6111. For example, `1e6144` fits by using
 a 34-digit coefficient. Values that would require rounding or fall outside
 this range stay as text. Use `--no-infer` to keep all fields as text.
 
+Numbers refuses an import if a formula would read a decimal that cannot
+round-trip through the formula engine's binary64 representation. It also
+refuses to create a formula in a table tile that has not yet been allocated.
+In either case the workbook stays unchanged.
+
 `import`, `merge` and `refresh` take `--max-cells`, `--max-replacements`,
 `--max-changes` and `--max-bytes` limits; the defaults are 65,536 items and
 16 MiB.

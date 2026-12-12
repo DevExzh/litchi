@@ -226,7 +226,11 @@ impl Value {
         }
     }
 
-    /// Converts numeric-compatible values without allocating.
+    /// Converts numeric-compatible values to binary64 without allocating.
+    ///
+    /// This is a lossy accessor. A decimal may round to a nearby value or
+    /// signed zero, and overflow returns `None`. Match [`Value::Decimal`]
+    /// directly to preserve its full precision and exponent.
     #[must_use]
     pub fn as_number(&self) -> Option<f64> {
         match self {
@@ -363,6 +367,23 @@ mod tests {
         );
         assert_eq!(Value::Text("true".to_owned()).as_boolean(), Some(true));
         assert_eq!(Value::Text("123.45".to_owned()).as_number(), Some(123.45));
+    }
+
+    #[test]
+    fn numeric_projection_can_round_without_changing_the_exact_cell() {
+        for (input, rounded) in [
+            ("9007199254740993", Some(9007199254740992.0_f64)),
+            ("-1e-400", Some(-0.0)),
+            ("1e400", None),
+        ] {
+            let value = Value::Decimal(input.parse().unwrap());
+            assert_eq!(
+                value.as_number().map(f64::to_bits),
+                rounded.map(f64::to_bits)
+            );
+            assert_eq!(value.as_boolean(), Some(true));
+            assert_eq!(value.as_text(), input);
+        }
     }
 
     #[test]

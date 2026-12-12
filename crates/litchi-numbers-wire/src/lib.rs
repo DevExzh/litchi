@@ -410,7 +410,10 @@ fn encoded_cache_matches(value: ScalarValue, encoded: &EncodedScalar) -> Result<
     );
     Ok(match value {
         ScalarValue::String(_) => encoded.cell_type == CELL_TYPE_TEXT,
-        ScalarValue::Decimal(value) => encoded.bytes == encode_decimal(value),
+        ScalarValue::Decimal(value) => {
+            matches!(decoded, Some(CachedScalar::Number(_)))
+                && encoded.bytes == encode_decimal(value)
+        },
         ScalarValue::Number(value) => number_matches(decoded, value),
         ScalarValue::Boolean(value) => decoded == Some(CachedScalar::Boolean(value)),
         ScalarValue::Date(value) => decoded == Some(CachedScalar::Date(value)),
@@ -2094,6 +2097,8 @@ impl<'a> BncCellView<'a> {
     }
 
     /// Returns the validated, allocation-free scalar cache when present.
+    /// Decimals outside the ordinary scalar domain are [`CachedScalar::Unsupported`].
+    /// The semantic cell decoder retains those as [`cell_value::ValueSource::Decimal`].
     #[must_use]
     pub fn cached_scalar(&self) -> Option<CachedScalar> {
         self.cached_scalar
@@ -2413,10 +2418,10 @@ impl<'a> BncCellView<'a> {
             },
             ScalarValue::Number(value) => {
                 self.stored_value() == StoredValue::Number
-                    && number_matches(self.cached_scalar, value)
-                    && self
-                        .decimal
-                        .is_none_or(|stored| decimal_matches_f64(stored, value.get()))
+                    && self.decimal.map_or_else(
+                        || number_matches(self.cached_scalar, value),
+                        |stored| decimal_matches_f64(stored, value.get()),
+                    )
             },
             ScalarValue::Boolean(value) => {
                 self.stored_value() == StoredValue::Boolean
@@ -3121,7 +3126,7 @@ fn cached_scalar_from(cell_type: u8, fields: DecodedScalarFields) -> Option<Cach
     match cell_type {
         CELL_TYPE_NUMBER | CELL_TYPE_RICH_TEXT_OR_NUMBER | CELL_TYPE_ALTERNATE_NUMBER => fields
             .decimal
-            .map(|value| value.as_f64().and_then(|v| FiniteF64::new(v).ok()))
+            .map(decimal_number)
             .unwrap_or(fields.number)
             .map(CachedScalar::Number)
             .or(Some(CachedScalar::Unsupported(cell_type))),
@@ -3169,7 +3174,10 @@ fn finite_spreadsheet_days_to_seconds(days: FiniteF64) -> Result<FiniteF64> {
     })
 }
 
-/// Decodes a little-endian IEEE 754 decimal128 value from a Numbers field.
+/// Decodes a little-endian IEEE 754 decimal128 value as binary64.
+///
+/// This conversion may round or underflow to signed zero. For exact cell
+/// values use [`cell_value::ValueSource::Decimal`] through the cell decoder.
 ///
 /// # Errors
 ///
@@ -3206,6 +3214,38 @@ fn encode_decimal(value: Decimal) -> [u8; 16] {
         | biased << DECIMAL128_COEFFICIENT_BITS
         | u128::from(value.is_sign_negative()) << DECIMAL128_SIGN_BIT)
         .to_le_bytes()
+}
+
+/// Project a stored decimal into the ordinary Numbers scalar domain only
+/// if both re-encoding and public display reproduce the original decimal.
+/// This is also the admission rule for decimal operands in the cache planner.
+#[must_use]
+pub fn decimal_number(decimal: Decimal) -> Option<FiniteF64> {
+    use std::io::Write as _;
+
+    let value = decimal.as_f64()?;
+    // Fifteen significant digits in the normal range always round-trip.
+    if decimal.coefficient() >= 1_000_000_000_000_000 || !(-307..=292).contains(&decimal.exponent())
+    {
+        if !decimal_matches_f64(decimal, value) {
+            return None;
+        }
+        // Rust display and Ryu can choose different shortest spellings
+        // on a tie. LowerExp uses the same digits as Display, with a
+        // bounded exponent instead of hundreds of leading/trailing zeros.
+        let mut buffer = [0u8; 32];
+        let mut out = std::io::Cursor::new(&mut buffer[..]);
+        write!(out, "{value:e}").ok()?;
+        let len = out.position() as usize;
+        let displayed = std::str::from_utf8(&buffer[..len])
+            .ok()?
+            .parse::<Decimal>()
+            .ok()?;
+        if displayed != decimal {
+            return None;
+        }
+    }
+    FiniteF64::new(value).ok()
 }
 
 /// Whether the shortest round-trip spelling of a finite binary64 is
@@ -3266,6 +3306,32 @@ mod tests {
             assert_eq!(bits & ((1_u128 << 113) - 1), coefficient);
             assert_eq!(((bits >> 113) & 0x3fff) as i32 - 6176, exponent);
             assert!(stored.scalar_equals(input));
+        }
+    }
+
+    #[test]
+    fn non_roundtripping_decimals_never_become_numeric_cache_operands() {
+        let source = BncCell::minimal().encode(&TEST_LIMITS).unwrap();
+        let view = BncCellView::parse(&source, &TEST_LIMITS).unwrap();
+        for spelling in ["9007199254740993", "123456789012345.12", "1e-400", "-1e400"] {
+            let decimal = spelling.parse().unwrap();
+            let input = ScalarValue::Decimal(decimal);
+            let bytes = view.rewrite_scalar(input, &TEST_LIMITS).unwrap();
+            let stored = BncCellView::parse(&bytes, &TEST_LIMITS).unwrap();
+            assert!(matches!(
+                stored.cached_scalar(),
+                Some(CachedScalar::Unsupported(_))
+            ));
+            assert_eq!(
+                cell_value::decode_cell_value(&bytes, &TEST_LIMITS)
+                    .unwrap()
+                    .value,
+                cell_value::ValueSource::Decimal(decimal)
+            );
+            assert!(matches!(
+                view.rewrite_formula(1, input, &TEST_LIMITS),
+                Err(Error::InvalidFormat(_))
+            ));
         }
     }
 

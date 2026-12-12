@@ -170,3 +170,20 @@ fn body_table_formulas_author_and_clear() -> TestResult {
     ));
     Ok(())
 }
+
+#[test]
+fn decimal_ties_survive_table_value_verification() -> TestResult {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/iwork/pages/body-table-cells-native.pages");
+    let source = Package::open(path)?;
+    let mut edit = source.edit_body_table_values(BodyTableSelector::index(0))?;
+    edit.set(0, 0, Value::Number(123456789012345.12))?;
+    let commit = edit.commit()?;
+    let reopened = Package::from_bytes(&bytes(commit.package())?)?;
+    let read = reopened.body_table_cells(BodyTableSelector::index(0))?;
+    assert_eq!(
+        read.table().get(At::new(0, 0)).unwrap().as_text(),
+        "123456789012345.12"
+    );
+    Ok(())
+}
