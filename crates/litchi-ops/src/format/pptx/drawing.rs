@@ -161,18 +161,16 @@ fn invalid() -> Error {
 
 fn crop_percent(value: &str) -> Result<i32> {
     if value.ends_with('%') {
-        return litchi_drawingml::lexical::percentage_in(value, 0, 100_000).map_err(|_| invalid());
+        return litchi_drawingml::lexical::percentage(value).map_err(|_| invalid());
     }
     let n = litchi_drawingml::lexical::number(value).map_err(|_| invalid())?;
     crop_number(n)
 }
 
 fn crop_number(n: f64) -> Result<i32> {
-    if !(0.0..=100.0).contains(&n) {
-        return Err(Error::new(
-            Code::InvalidValue,
-            "picture crop must be between zero and one hundred percent",
-        ));
+    let units = (n * 1000.0).round();
+    if !(f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&units) {
+        return Err(invalid());
     }
-    Ok((n * 1000.0).round() as i32)
+    Ok(units as i32)
 }

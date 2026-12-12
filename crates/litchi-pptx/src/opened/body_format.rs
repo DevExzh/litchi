@@ -36,10 +36,13 @@ impl TextFrameFormat {
             .font_scale
             .flatten()
             .is_some_and(|n| !(1000..=100_000).contains(&n))
-            || self.line_reduction.flatten().is_some_and(|n| n > 100_000)
+            || self
+                .line_reduction
+                .flatten()
+                .is_some_and(|n| n > 13_200_000)
         {
             return Err(super::invalid_property_value(
-                "font scale must be 1–100 percent and line space reduction 0–100 percent",
+                "font scale must be 1–100 percent and line space reduction 0–13200 percent",
             ));
         }
         if (self.font_scale.flatten().is_some() || self.line_reduction.flatten().is_some())

@@ -1079,3 +1079,50 @@ fn malformed_autofit_scalars_do_not_hide_the_shape_or_their_siblings() {
         }
     }
 }
+
+#[test]
+fn signed_picture_crop_and_full_line_reduction_domain_round_trip() {
+    for crop in [
+        "-20000",
+        "-20%",
+        "-20.0000%",
+        "-00020000",
+        "100000",
+        "125000",
+    ] {
+        let bytes = edit_part(&fixture(SHAPES), SLIDE, |s| {
+            replace(
+                s,
+                "<a:stretch>",
+                &format!(r#"<a:srcRect l="{crop}"/><a:stretch>"#),
+            )
+        });
+        for key in ["crop", "cropLeft", "cropTop", "cropRight", "cropBottom"] {
+            assert_reapply(&bytes, PICTURE, key);
+        }
+        assert_read_edit(&bytes, PICTURE, "cropLeft", "-10");
+    }
+    for reduction in ["125000", "125.0000%", "13200000"] {
+        let bytes = edit_part(&fixture(SHAPES), SLIDE, |s| {
+            replace(
+                s,
+                "<a:spAutoFit/>",
+                &format!(r#"<a:normAutofit lnSpcReduction="{reduction}"/>"#),
+            )
+        });
+        assert_read_edit(&bytes, SHAPE, "lnSpcReduction", "150%");
+    }
+    let file = open_bytes(fixture(SHAPES)).unwrap();
+    assert_eq!(
+        file.set(PICTURE, props! {Key::wire("crop")=>"60,0,40,0"})
+            .unwrap_err()
+            .code(),
+        Code::InvalidValue
+    );
+    assert_eq!(
+        file.set(SHAPE, props! {Key::wire("lnSpcReduction")=>"13200.001%"})
+            .unwrap_err()
+            .code(),
+        Code::InvalidValue
+    );
+}

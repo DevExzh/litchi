@@ -78,14 +78,9 @@ impl DrawingFormat {
         }
         if self.line_width.is_some_and(|v| v > 20_116_800)
             || self.miter_limit.is_some_and(|v| v > i32::MAX as u32)
-            || self
-                .crop
-                .iter()
-                .flatten()
-                .any(|v| !(0..=100_000).contains(v))
         {
             return Err(invalid_value(
-                "outline width, miter limit or crop is outside its native range",
+                "outline width or miter limit is outside its native range",
             ));
         }
         if self
@@ -305,15 +300,30 @@ pub(super) fn crop(
         _ => return Err(invalid("invalid picture crop element")),
     };
     let keys = [b"l".as_slice(), b"t", b"r", b"b"];
-    let mut effective = [0_i64; 4];
+    // A source may already have an empty visible area. Preserve an equivalent
+    // assignment before checking whether a newly requested crop is usable.
+    let mut current = [None; 4];
+    let mut unchanged = existing.is_some();
     for (i, key) in keys.iter().enumerate() {
-        if let Some(value) = sides[i] {
-            effective[i] = i64::from(value);
-            continue;
+        let text = litchi_drawingml::lexical::attribute(&tag, key, tag.decoder())?;
+        current[i] = match text {
+            Some(v) => litchi_drawingml::lexical::percentage(&v).ok(),
+            None => Some(0),
+        };
+        if sides[i].is_some() && sides[i] != current[i] {
+            unchanged = false;
         }
-        if let Some(value) = litchi_drawingml::lexical::attribute(&tag, key, tag.decoder())? {
-            effective[i] = i64::from(litchi_drawingml::lexical::percentage(&value)?);
-        }
+    }
+    if unchanged {
+        return Ok(());
+    }
+    let mut effective = [0_i64; 4];
+    for i in 0..4 {
+        effective[i] = i64::from(
+            sides[i]
+                .or(current[i])
+                .ok_or_else(|| invalid_value("invalid picture crop"))?,
+        );
     }
     if effective[0] + effective[2] >= 100_000 || effective[1] + effective[3] >= 100_000 {
         return Err(invalid_value(

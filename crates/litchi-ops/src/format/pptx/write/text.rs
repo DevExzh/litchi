@@ -757,7 +757,7 @@ impl TextValues {
             },
             TextSetter::LineReduction => {
                 self.frame.line_reduction = Some(match value {
-                    Some(Scalar::Text(v)) => Some(percent(v)?),
+                    Some(Scalar::Text(v)) => Some(percent_input(v.trim(), 0, 13_200_000)? as u32),
                     None => None,
                     _ => unreachable!("text frame registry type"),
                 });
