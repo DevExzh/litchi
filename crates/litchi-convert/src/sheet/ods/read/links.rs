@@ -102,7 +102,11 @@ fn sheet_names(book: &mut Workbook, rec: &mut Recorder<'_>) -> Result<HashMap<St
     let mut used = HashSet::new();
     let mut invalid = Vec::new();
     for (i, s) in book.sheets.iter().enumerate() {
-        if s.name.encode_utf16().count() > 31
+        // XML normalizes literal tab and line endings in attributes, but
+        // formulas and names in text nodes would retain them. Reserve only
+        // spellings that survive serialization on all Excel routes.
+        if s.name.chars().any(char::is_control)
+            || s.name.encode_utf16().count() > 31
             || !Name::new(&s.name).is_ok_and(|name| used.insert(name))
         {
             rec.degraded(

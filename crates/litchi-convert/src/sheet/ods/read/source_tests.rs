@@ -1568,3 +1568,34 @@ fn inherited_conditional_maps_cover_the_cells_that_use_them() {
         );
     }
 }
+
+#[test]
+fn sheet_name_whitespace_cannot_alias_another_tab_or_break_references() {
+    for code in ["&#10;", "&#9;", "&#13;"] {
+        for extra in [
+            "",
+            r#"<table:table table:name="Foo bar"><table:table-row><table:table-cell office:value-type="float" office:value="99"/></table:table-row></table:table>"#,
+        ] {
+            let src = ods(&format!(
+                r#"<table:table table:name="S"><table:table-row><table:table-cell table:formula="of:=['Foo{code}bar'.A1]" office:value-type="float" office:value="51"/></table:table-row></table:table><table:table table:name="Foo{code}bar"><table:table-row><table:table-cell office:value-type="float" office:value="51"/></table:table-row></table:table>{extra}<table:named-expressions><table:named-range table:name="Revenue" table:cell-range-address="$'Foo{code}bar'.$A$1" table:base-cell-address="$S.$A$1"/></table:named-expressions>"#
+            ));
+            let result = convert(&src, FileFormat::Xlsx, &Options::new()).unwrap();
+            assert!(
+                result
+                    .report
+                    .findings_in(Category::SheetViews)
+                    .next()
+                    .is_some()
+            );
+            let pkg = litchi_xlsx::Package::from_bytes(&result.output).unwrap();
+            let options = Options::new();
+            let sheet = crate::sheet::xlsx::read::read(&pkg, &mut Recorder::new(&options)).unwrap();
+            assert_eq!(sheet.sheets[1].name, "Sheet1");
+            let print = litchi_sheet::formula::text::print;
+            assert!(
+                print(&sheet.sheets[0].cells[0].formula.as_ref().unwrap().expr).contains("Sheet1!")
+            );
+            assert!(print(sheet.names[0].formula.as_ref().unwrap()).contains("Sheet1!"));
+        }
+    }
+}
