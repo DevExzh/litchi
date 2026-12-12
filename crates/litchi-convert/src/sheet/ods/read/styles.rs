@@ -745,6 +745,11 @@ fn number_format(n: Node<'_, '_>) -> (String, bool) {
             _ => loss = true,
         }
     }
+    // A present, empty text token is a deliberate blank display. Excel
+    // uses four empty sections for this, including the text section.
+    if out.is_empty() && !loss && n.children().any(|c| c.has_tag_name((NUMBERNS, "text"))) {
+        return (";;;".into(), false);
+    }
     (out, loss || (percentage && !scaled))
 }
 

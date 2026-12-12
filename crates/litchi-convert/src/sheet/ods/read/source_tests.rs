@@ -1110,3 +1110,21 @@ fn literal_number_punctuation_and_percentage_scaling_are_distinct() {
         );
     }
 }
+
+#[test]
+fn explicit_empty_number_format_suppresses_the_display_but_keeps_the_value() {
+    let input = sample(
+        Kind::Spreadsheet,
+        r#"<number:number-style style:name="Blank"><number:text/></number:number-style><style:style style:name="C" style:family="table-cell" style:data-style-name="Blank"/>"#,
+        r#"<table:table table:name="S"><table:table-row><table:table-cell table:style-name="C" office:value-type="float" office:value="123"/></table:table-row></table:table>"#,
+    );
+    let opts = Options::new();
+    let book = read(&input, &mut Recorder::new(&opts)).unwrap();
+    let cell = &book.sheets[0].cells[0];
+    assert_eq!(cell.value, Value::Number(123.));
+    let xf = &book.styles.cell_xfs[cell.xf as usize];
+    assert_eq!(
+        book.styles.number_format_code(xf.number_format).as_deref(),
+        Some(";;;")
+    );
+}
