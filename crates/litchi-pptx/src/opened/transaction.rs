@@ -3529,10 +3529,11 @@ fn scan_shape_ids(
             let value = attribute
                 .decoded_and_normalized_value(quick_xml::XmlVersion::Implicit1_0, reader.decoder())
                 .map_err(|error| Error::Xml(error.to_string()))?;
-            let value = value
-                .trim()
-                .parse::<u32>()
-                .map_err(|_| invalid("opened-presentation shape reference identity is invalid"))?;
+            // ST_ShapeID also admits VML tokens such as _x0000_s1031.
+            // Only a complete decimal value reserves a DrawingML identity.
+            let Ok(value) = value.trim().parse::<u32>() else {
+                continue;
+            };
             if local.as_ref() == b"cNvPr" {
                 non_visual(value);
             } else {

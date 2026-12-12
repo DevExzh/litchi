@@ -924,3 +924,69 @@ fn undecodable_owner_namespace_refuses_durable_replay() {
         Err(Error::Xml(_))
     ));
 }
+
+#[test]
+fn activex_control_tokens_preserve_historical_and_fresh_additions() {
+    use soapberry_zip::office::{ArchiveLimits, ArchiveReader, StreamingArchiveLimits};
+    let input =
+        include_bytes!("../../../../../../../test-data/ooxml/pptx/activex/activex_checkbox.pptx");
+    let archive = ArchiveReader::new(input, ArchiveLimits::default()).unwrap();
+    let mut writer = StreamingArchiveWriter::new(StreamingArchiveLimits::default());
+    for name in archive.file_names() {
+        let mut data = archive.read(name).unwrap();
+        if name == "ppt/slides/slide1.xml" {
+            let mut slide = String::from_utf8(data).unwrap();
+            // Keep the fixture's VML control choices and the original relationships.
+            while let Some(start) = slide.find("<mc:AlternateContent") {
+                let choice = start + slide[start..].find("<p:control ").unwrap();
+                let end = choice + slide[choice..].find("/>").unwrap() + 2;
+                let close = end
+                    + slide[end..].find("</mc:AlternateContent>").unwrap()
+                    + "</mc:AlternateContent>".len();
+                slide.replace_range(end..close, "");
+                slide.replace_range(start..choice, "");
+            }
+            let replacement = concat!(
+                r#"<q:control xmlns:q="http://schemas.openxmlformats.org/"#,
+                r#"presentationml/2006/ma&#x69;n" spid="_x0000_s1031""#,
+            );
+            data = slide
+                .replacen(r#"<p:control spid="1031""#, replacement, 1)
+                .into_bytes();
+        }
+        writer.write_stored(name, &data).unwrap();
+    }
+    let bytes = writer.finish_to_bytes().unwrap();
+    let source = fresh(bytes.clone());
+    let mut edit = source.edit().unwrap();
+    assert_eq!(edit.add_text_box(0, "New", (0, 0, 100, 100)).unwrap(), 1034);
+    let (committed, patch) = edit.commit().unwrap().into_parts();
+    let forward = patch.to_bytes().unwrap();
+    let undo = patch.inverse().to_bytes().unwrap();
+    let (before, after) = xmls(&forward);
+    assert!(
+        std::str::from_utf8(before)
+            .unwrap()
+            .contains("_x0000_s1031")
+    );
+    let legacy = std::str::from_utf8(after)
+        .unwrap()
+        .replace("<a:t>New", r#"<a:t xml:space="preserve">New"#);
+    for xml in [after, legacy.as_bytes()] {
+        let add = Patch::from_bytes(&with_xmls(&forward, before, xml)).unwrap();
+        let inverse = Patch::from_bytes(&with_xmls(&undo, xml, before)).unwrap();
+        let changed = source.apply(&add).unwrap().into_package();
+        if xml == after {
+            assert_eq!(changed.to_bytes().unwrap(), committed.to_bytes().unwrap());
+        }
+        assert_eq!(
+            changed
+                .apply(&inverse)
+                .unwrap()
+                .into_package()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+    }
+}
