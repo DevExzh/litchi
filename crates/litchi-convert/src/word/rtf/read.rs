@@ -1437,7 +1437,7 @@ fn table(
     budget: &mut Budget,
 ) -> Result<Table> {
     use litchi_rtf::table::{CellStoryEvent, TableCellMergeRole as Merge};
-    let mut table = Table::default();
+    let mut table = crate::word::cells::table();
     table.props.bidi_visual = t.direction() == Some(r::TextDirection::RightToLeft);
     for (idx, row) in t.rows().iter().enumerate() {
         let g = row.geometry();
@@ -1522,7 +1522,27 @@ fn table(
                 continue;
             }
             let layout = c.layout();
+            let gap = g.half_gap_twips().map(i32::from);
+            let padding =
+                |edge: litchi_rtf::table::TableSideDistance,
+                 inherited: litchi_rtf::table::TableSideDistance| {
+                    let side = if edge.value.is_some() || edge.unit.is_some() {
+                        edge
+                    } else {
+                        inherited
+                    };
+                    match side.unit {
+                        Some(r::TableDistanceUnit::Null) => Some(0),
+                        _ => side.value.map(i32::from),
+                    }
+                };
             let props = CellProps {
+                margins: CellMargins {
+                    left: padding(c.padding().left, row.padding().left).or(gap),
+                    right: padding(c.padding().right, row.padding().right).or(gap),
+                    top: padding(c.padding().top, row.padding().top),
+                    bottom: padding(c.padding().bottom, row.padding().bottom),
+                },
                 width,
                 grid_span: 1,
                 vertical_merge: c.merge().vertical.map(|v| match v {
@@ -1685,6 +1705,7 @@ fn table(
         }
         table.rows.push(output);
     }
+    crate::word::cells::check_widths(&table, rec)?;
     Ok(table)
 }
 

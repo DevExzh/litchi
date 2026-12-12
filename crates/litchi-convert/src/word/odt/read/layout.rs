@@ -466,7 +466,7 @@ impl<'a> Reader<'a, '_, '_> {
 
     pub(super) fn table(&mut self, t: Element<'a>) -> Result<Table> {
         t.consume();
-        let mut table = Table::default();
+        let mut table = crate::word::cells::table();
         if let Some(style) = self.table_style(t, "table") {
             table.props.width = style
                 .attribute((STYLENS, "width"))
@@ -596,6 +596,7 @@ impl<'a> Reader<'a, '_, '_> {
                 }
             }
         }
+        crate::word::cells::check_widths(&table, self.rec)?;
         Ok(table)
     }
 

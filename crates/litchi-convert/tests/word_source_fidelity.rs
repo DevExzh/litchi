@@ -1180,3 +1180,38 @@ fn pending_inline_content_at_table_entry_is_not_silently_reordered() {
         }
     }
 }
+
+#[test]
+fn narrow_grid_cells_do_not_inherit_word_padding() {
+    let input=br"{\rtf1\ansi \trowd\cellx120\cellx240\cellx360\cellx480\pard\intbl A\cell A\cell A\cell A\cell \row\pard End}";
+    let sheet = odt(
+        r#"<o:automatic-styles><s:style s:name="Thin" s:family="table-column"><s:table-column-properties s:column-width="10.5pt"/></s:style></o:automatic-styles>"#,
+        r#"<c:table><c:table-column c:style-name="Thin" c:number-columns-repeated="20"/><c:table-row><c:table-cell c:number-columns-repeated="20"><t:p>A</t:p></c:table-cell></c:table-row></c:table><t:p>End</t:p>"#,
+    );
+    for source in [input.as_slice(), &sheet] {
+        let out = xml(source, "/word/document.xml");
+        let tree = roxmltree::Document::parse(&out).unwrap();
+        let margins = tree
+            .descendants()
+            .find(|n| n.tag_name().name() == "tblCellMar")
+            .expect("explicit table defaults");
+        for side in ["left", "right"] {
+            assert_eq!(
+                margins
+                    .children()
+                    .find(|n| n.tag_name().name() == side)
+                    .and_then(|n| n.attribute((
+                        "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
+                        "w"
+                    ))),
+                Some("0")
+            );
+        }
+    }
+    for source in [
+        input.as_slice(),
+        br"{\rtf1\ansi \trowd\cellx4\pard\intbl A\cell\row\pard End}",
+    ] {
+        loss(source, F::Docx, Category::Tables);
+    }
+}

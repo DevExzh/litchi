@@ -6,6 +6,8 @@
 
 mod bridge;
 #[cfg(any(feature = "rtf", feature = "odt"))]
+mod cells;
+#[cfg(any(feature = "rtf", feature = "odt"))]
 mod direction;
 mod from_doc;
 #[cfg(feature = "odt")]
