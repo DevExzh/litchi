@@ -1139,6 +1139,12 @@ fn click_properties_change_only_the_selected_owner() {
     ] {
         each_owner(&bytes, |source| {
             let fields = ["link=https://example.com/", "tooltip=Report"];
+            if path == "/slide[5]/group[1]" {
+                let err = source.set(path, wire_entries(&fields[..])).unwrap_err();
+                assert_eq!(err.code(), Code::UnsupportedProperty);
+                assert_eq!(source.to_bytes().unwrap(), bytes);
+                return;
+            }
             let f = reopen(&source.set(path, wire_entries(&fields[..])).unwrap());
             assert_eq!(
                 prop(&f, path, "link").as_deref(),

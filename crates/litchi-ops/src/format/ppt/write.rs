@@ -243,30 +243,69 @@ pub(crate) fn set_with_snapshot_budget<'p, 'v>(
     if crate::format::ole_metadata::is_target(&target) {
         return file.set_metadata(&props, limits);
     }
-    let nodes = resolve_nodes(file, &target, &props, limits)?;
+    let (nodes, masks) = resolve_nodes(file, &target, &props, limits)?;
     if nodes.is_empty() {
         return identity_commit(file, limits, snapshot_budget);
     }
+    let pending = Assignments {
+        props: &props,
+        masks: &masks,
+    };
     if let [root] = nodes.as_slice()
         && root.element() == Kind::Presentation
         && props.iter().any(|(key, _)| {
             super::spec::METADATA_KEYS
                 .iter()
-                .any(|k| key.as_str().eq_ignore_ascii_case(k))
+                .any(|k| key.eq_ignore_ascii_case(k))
         })
     {
-        return file.set_root_metadata(&props, limits);
+        return file.set_root_metadata(&pending.at(0), limits);
     }
-
-    if let Some(commit) = elements::set(file, &nodes, &props, limits) {
+    if let Some(commit) = elements::set(file, &nodes, &pending, limits) {
         return commit;
     }
-    let formatting = elements::body_formats(&nodes, &props, limits)?;
-    let (ordinary, spans) = formatting
-        .as_ref()
-        .map_or((&props, &[][..]), |(rest, spans)| (rest, spans.as_slice()));
-    let plans = build_plans(nodes, ordinary, limits)?;
-    let native = stage_plans(file, plans, spans, limits, snapshot_budget)?;
+    let class = TargetClass::of(&nodes[0]);
+    if nodes.iter().any(|n| TargetClass::of(n) != class) {
+        return Err(unsupported_target(
+            "one PPT write cannot mix target classes",
+        ));
+    }
+    // Keep paragraph replacements on the same body together, and prepare
+    // each distinct subset against the original immutable presentation.
+    let mut groups = std::collections::BTreeMap::<u128, Vec<Node<'_>>>::new();
+    for (node, mask) in nodes.into_iter().zip(masks.iter()) {
+        groups.entry(*mask).or_default().push(node);
+    }
+    let mut plans = Vec::new();
+    let mut spans = Vec::new();
+    let mut staged = 0usize;
+    for (mask, nodes) in groups {
+        let requested = pending.subset(mask);
+        let formatting = elements::body_formats(&nodes, &requested, limits)?;
+        let ordinary = if let Some((rest, extra)) = formatting {
+            staged = staged.saturating_add(
+                extra
+                    .len()
+                    .saturating_mul(size_of::<elements::FormatSpan>()),
+            );
+            spans.extend(extra);
+            rest
+        } else {
+            requested
+        };
+        let group = build_plans(nodes, &ordinary, limits)?;
+        for plan in &group {
+            let charge = match plan {
+                Plan::Shape(shape) => shape.text.as_ref().map_or(0, String::len),
+                Plan::Notes(notes) => notes.text.len(),
+                _ => 0,
+            };
+            staged = staged.saturating_add(charge);
+        }
+        bound(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
+        plans.extend(group);
+    }
+    let native = stage_plans(file, plans, &spans, limits, snapshot_budget)?;
     file.check_source_for_write()?;
     finish_commit(file, native, limits)
 }
@@ -515,26 +554,54 @@ pub(crate) fn swap_with_limits<'p, 'q>(
     finish_commit(file, native, limits)
 }
 
-/// Compare against the same projection that get and query use. A missing
-/// value is not evidence of equality. Leave unknown keys, overlapping
-/// assignments and unsupported writes to normal registry admission.
-fn unchanged(node: &Node<'_>, props: &Props<'_>) -> bool {
+/// A bit in the mask names an authored property, in wire order. The
+/// registry already bounds shape assignments to at most 128 distinct keys.
+struct Assignments<'p> {
+    props: &'p Props<'p>,
+    masks: &'p [u128],
+}
+impl Assignments<'_> {
+    fn at(&self, index: usize) -> Props<'_> {
+        self.subset(self.masks[index])
+    }
+    fn subset(&self, mask: u128) -> Props<'_> {
+        let mut result = Props::new();
+        for (i, (k, v)) in self.props.iter().enumerate() {
+            if mask == u128::MAX || mask & (1 << i) != 0 {
+                result.push(k.reborrow(), v.reborrow());
+            }
+        }
+        result
+    }
+}
+
+/// Do not filter an invalid assignment into a valid one. Combined setters
+/// with overlapping ownership still go through their normal admission.
+fn remaining(node: &Node<'_>, props: &Props<'_>, limits: &SemanticLimits) -> Result<u128> {
     let kind = node.property_kind();
     let table = super::capability_props(kind.name()).unwrap_or(kind.spec().props);
-    if props.is_empty() || props.len() > table.len() {
-        return false;
+    if props.is_empty() || props.len() > 128 || props.len() > table.len() {
+        return Ok(u128::MAX);
     }
-    let mut current = None;
     let mut seen = HashSet::new();
-    for (key, requested) in props.iter() {
+    let mut current = None;
+    let mut mask = 0;
+    for (i, (key, requested)) in props.iter().enumerate() {
         let Some(spec) = table
             .iter()
             .find(|s| s.access.set && key.eq_ignore_ascii_case(s.name))
         else {
-            return false;
+            return Ok(u128::MAX);
         };
         if !seen.insert(spec.name) {
-            return false;
+            return Ok(u128::MAX);
+        }
+        if let Some(text) = requested.as_text() {
+            bound(
+                LimitKind::StagedBytes,
+                text.len(),
+                limits.max_staged_bytes(),
+            )?;
         }
         if spec.name == "text"
             && let Ok(Some(text)) = node.text_member()
@@ -550,21 +617,45 @@ fn unchanged(node: &Node<'_>, props: &Props<'_>) -> bool {
             })
             .as_ref()
         else {
-            return false;
+            return Ok(u128::MAX);
         };
-        let Some(prop) = format.iter().find(|entry| entry.key() == spec.name) else {
-            return false;
-        };
-        let actual = prop.value();
-        if !requested
-            .with_coerced(spec.ty, |v| Ok(v == Some(actual.as_scalar())))
-            .unwrap_or(false)
-            && requested.as_text().is_none_or(|s| s != actual.to_string())
-        {
-            return false;
+        let equal = format
+            .iter()
+            .find(|p| p.key() == spec.name)
+            .is_some_and(|p| {
+                let value = p.value();
+                requested
+                    .with_coerced(spec.ty, |v| Ok(v == Some(value.as_scalar())))
+                    .unwrap_or(false)
+                    || requested.as_text().is_some_and(|s| s == value.to_string())
+            });
+        if !equal {
+            mask |= 1 << i;
         }
     }
-    true
+    if seen.len() > 1 {
+        let any = |check: fn(&str) -> bool| seen.iter().any(|k| check(k));
+        let count = |keys: &[&str]| keys.iter().filter(|k| seen.contains(**k)).count();
+        if (kind == Kind::Presentation && count(&["rtl", "direction"]) > 1)
+            || count(&["font", "font.latin"]) > 1
+            || count(&["baseline", "superscript", "subscript"]) > 1
+            || count(&["padding", "margin"]) > 1
+            || (count(&["padding", "margin"]) > 0 && any(|k| k.starts_with("padding.")))
+            || (seen.contains("crop") && any(|k| k.starts_with("crop") && k != "crop"))
+            || (kind != Kind::Run && seen.contains("text") && any(super::spec::is_character_key))
+            || (any(super::spec::is_link_key) && any(|k| !super::spec::is_link_key(k)))
+            || kind == Kind::Equation
+        {
+            return Ok(u128::MAX);
+        }
+        if kind == Kind::Presentation {
+            let metadata = count(super::spec::METADATA_KEYS);
+            if metadata > 0 && metadata != seen.len() {
+                return Ok(u128::MAX);
+            }
+        }
+    }
+    Ok(mask)
 }
 
 fn resolve_nodes<'f>(
@@ -572,18 +663,19 @@ fn resolve_nodes<'f>(
     target: &TargetArg<'_>,
     props: &Props<'_>,
     limits: &SemanticLimits,
-) -> Result<Vec<Node<'f>>> {
+) -> Result<(Vec<Node<'f>>, Vec<u128>)> {
     let mut nodes = Vec::new();
     let mut seen = HashSet::new();
     let nav = Nav::new(file);
     if let Some(path) = target.path() {
         let node = crate::path::resolve::get(&nav, path)?;
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
-        if unchanged(&node, props) {
-            file.check_source_for_write()?;
-            return Ok(nodes);
+        let mask = remaining(&node, props, limits)?;
+        if mask != 0 {
+            append_node(&mut nodes, &mut seen, node, limits)?;
         }
-        append_node(&mut nodes, &mut seen, node, limits)?;
+        file.check_source_for_write()?;
+        return Ok((nodes, vec![mask]));
     } else if let Some(query) = target.query() {
         let walk = crate::query::run(nav, query)?;
         if !walk.plan().diagnostics().is_empty() {
@@ -602,10 +694,14 @@ fn resolve_nodes<'f>(
                 .with_format(FileFormat::Ppt),
         );
     }
-    if target.query().is_some() && nodes.iter().all(|node| unchanged(node, props)) {
-        nodes.clear();
+    let mut masks = Vec::with_capacity(nodes.len());
+    for node in &nodes {
+        masks.push(remaining(node, props, limits)?);
     }
-    Ok(nodes)
+    let mut active = masks.iter();
+    nodes.retain(|_| active.next() != Some(&0));
+    masks.retain(|m| *m != 0);
+    Ok((nodes, masks))
 }
 
 /// Resolve a removal target to its nodes, in selection order. Duplicates

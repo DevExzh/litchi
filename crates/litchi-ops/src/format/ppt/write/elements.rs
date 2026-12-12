@@ -128,22 +128,24 @@ fn comment_target(node: &Node<'_>) -> Result<(Position, Position)> {
 pub(super) fn set_comments(
     file: &Ppt,
     nodes: &[Node<'_>],
-    props: &Props<'_>,
+    assignments: &super::Assignments<'_>,
     limits: &SemanticLimits,
 ) -> Result<WriteCommit> {
-    let values = admit_comment(props, Operation::Set, limits)?;
-    let change = CommentChange {
-        text: values.text,
-        x: values.x,
-        y: values.y,
-    };
-    let mut targets = nodes
-        .iter()
-        .map(comment_target)
-        .collect::<Result<Vec<_>>>()?;
-    targets.sort_unstable();
+    let mut targets = Vec::with_capacity(nodes.len());
+    for (i, node) in nodes.iter().enumerate() {
+        let values = admit_comment(&assignments.at(i), Operation::Set, limits)?;
+        targets.push((
+            comment_target(node)?,
+            CommentChange {
+                text: values.text,
+                x: values.x,
+                y: values.y,
+            },
+        ));
+    }
+    targets.sort_by_key(|t| t.0);
     let native = stage_structural(file, targets.len(), limits, |edit| {
-        for (slide, comment) in targets {
+        for ((slide, comment), change) in targets {
             edit.set_comment(slide, comment, &change)?;
         }
         Ok(())
@@ -261,35 +263,32 @@ pub(super) fn table_layout_refusal(verb: &'static str) -> Error {
 fn set_rows(
     file: &Ppt,
     nodes: &[Node<'_>],
-    props: &Props<'_>,
+    assignments: &super::Assignments<'_>,
     limits: &SemanticLimits,
 ) -> Result<WriteCommit> {
-    let mut columns = std::collections::BTreeMap::new();
     let mut staged = 0usize;
-    for (key, value) in props.iter() {
-        let (_, entry) = super::super::spec::ROW_WRITE_TABLE
-            .resolve(key.as_str())
-            .map_err(|e| e.with_format(FileFormat::Ppt))?;
-        entry
-            .prepare(Operation::Set, value, |col, scalar| {
-                let Some(Scalar::Text(text)) = scalar else {
-                    return Err(invalid("a row cell needs text"));
-                };
-                staged = staged.saturating_add(text.len());
-                bound(
-                    LimitKind::StagedBytes,
-                    staged.saturating_mul(nodes.len()),
-                    limits.max_staged_bytes(),
-                )?;
-                if columns.insert(col, text.to_owned()).is_some() {
-                    return Err(invalid("a row cell was assigned twice"));
-                }
-                Ok(())
-            })
-            .map_err(|e| e.with_format(FileFormat::Ppt))?;
-    }
-    let mut targets = Vec::with_capacity(nodes.len());
-    for node in nodes {
+    let mut targets = Vec::new();
+    for (i, node) in nodes.iter().enumerate() {
+        let mut columns = std::collections::BTreeMap::new();
+        let props = assignments.at(i);
+        for (key, value) in props.iter() {
+            let (_, entry) = super::super::spec::ROW_WRITE_TABLE
+                .resolve(key.as_str())
+                .map_err(|e| e.with_format(FileFormat::Ppt))?;
+            entry
+                .prepare(Operation::Set, value, |col, scalar| {
+                    let Some(Scalar::Text(text)) = scalar else {
+                        return Err(invalid("a row cell needs text"));
+                    };
+                    staged = staged.saturating_add(text.len());
+                    bound(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
+                    if columns.insert(col, text.to_owned()).is_some() {
+                        return Err(invalid("a row cell was assigned twice"));
+                    }
+                    Ok(())
+                })
+                .map_err(|e| e.with_format(FileFormat::Ppt))?;
+        }
         let (Some(target), Some(Element::Row { row, .. })) =
             (node.native_shape_target(), node.element_item())
         else {
@@ -303,19 +302,19 @@ fn set_rows(
                 ));
             }
         }
-        targets.push((target, Position::new(*row)));
+        for (col, text) in columns {
+            targets.push((target, Position::new(*row), Position::new(col), text));
+        }
     }
-    let count = targets.len().saturating_mul(columns.len());
+    let count = targets.len();
     bound(
         LimitKind::ExpandedTargets,
         count,
         limits.max_expanded_targets(),
     )?;
     let native = stage_structural(file, count, limits, |edit| {
-        for (target, row) in targets {
-            for (&col, text) in &columns {
-                edit.set_table_cell_text(target, row, Position::new(col), text)?;
-            }
+        for (target, row, col, text) in targets {
+            edit.set_table_cell_text(target, row, col, &text)?;
         }
         Ok(())
     })?;
@@ -326,28 +325,27 @@ fn set_rows(
 pub(super) fn set_cells(
     file: &Ppt,
     nodes: &[Node<'_>],
-    props: &Props<'_>,
+    assignments: &super::Assignments<'_>,
     limits: &SemanticLimits,
 ) -> Result<WriteCommit> {
-    if props.is_empty() {
-        return finish_commit(file, stage_structural(file, 0, limits, |_| Ok(()))?, limits);
-    }
-    let formats = body_formats(nodes, props, limits)?;
-    let (ordinary, spans) = formats
-        .as_ref()
-        .map_or((props, &[][..]), |(rest, spans)| (rest, spans.as_slice()));
-    let values = if ordinary.is_empty() {
-        super::ShapeValues::default()
-    } else {
-        super::admit_shape_props_from_table(ordinary, &CELL_WRITE_TABLE, limits)?
-    };
-    bound(
-        LimitKind::StagedBytes,
-        values.charge().saturating_mul(nodes.len()),
-        limits.max_staged_bytes(),
-    )?;
     let mut targets = Vec::with_capacity(nodes.len());
-    for node in nodes {
+    let mut count = 0usize;
+    let mut staged = 0usize;
+    for (i, node) in nodes.iter().enumerate() {
+        let props = assignments.at(i);
+        let formats = body_formats(std::slice::from_ref(node), &props, limits)?;
+        let (ordinary, spans) = formats
+            .as_ref()
+            .map_or((&props, &[][..]), |(rest, spans)| (rest, spans.as_slice()));
+        let values = if ordinary.is_empty() {
+            super::ShapeValues::default()
+        } else {
+            super::admit_shape_props_from_table(ordinary, &CELL_WRITE_TABLE, limits)?
+        };
+        staged = staged
+            .saturating_add(values.charge())
+            .saturating_add(size_of_val(spans));
+        bound(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
         let (Some(target), Some(Element::Cell { row, column, .. })) =
             (node.native_shape_target(), node.element_item())
         else {
@@ -355,14 +353,22 @@ pub(super) fn set_cells(
                 "nested PPT group table writes are not integrated",
             ));
         };
-        targets.push((target, Position::new(*row), Position::new(*column)));
+        count = count.saturating_add(
+            usize::from(values.text.is_some())
+                + usize::from(!values.drawing.is_empty())
+                + spans.len(),
+        );
+        targets.push((
+            target,
+            Position::new(*row),
+            Position::new(*column),
+            values,
+            spans.first().copied(),
+        ));
     }
-    let count = targets.len().saturating_mul(
-        usize::from(values.text.is_some()) + usize::from(!values.drawing.is_empty()),
-    );
-    let native = stage_structural(file, count.saturating_add(spans.len()), limits, |edit| {
-        for (i, (target, row, column)) in targets.into_iter().enumerate() {
-            if let Some((_, start, len, format)) = spans.get(i) {
+    let native = stage_structural(file, count, limits, |edit| {
+        for (target, row, column, values, span) in targets {
+            if let Some((_, start, len, format)) = &span {
                 edit.set_text_style(target, Some((row, column)), *start..*start + *len, format)?;
             }
             if let Some(text) = &values.text {
@@ -563,12 +569,17 @@ fn write_links(
 pub(super) fn set_hyperlinks(
     file: &Ppt,
     nodes: &[Node<'_>],
-    props: &Props<'_>,
+    assignments: &super::Assignments<'_>,
     limits: &SemanticLimits,
 ) -> Result<WriteCommit> {
-    let assignment = admit_link(props, Operation::Set, file.slide_count()?, limits)?;
     let mut owners = Vec::with_capacity(nodes.len());
-    for node in nodes {
+    for (i, node) in nodes.iter().enumerate() {
+        let assignment = admit_link(
+            &assignments.at(i),
+            Operation::Set,
+            file.slide_count()?,
+            limits,
+        )?;
         let current = match node.element_item() {
             Some(Element::Hyperlink { click, .. }) => Some(click.as_ref().clone()),
             Some(Element::Run { piece, .. }) => {
@@ -1025,12 +1036,15 @@ pub(super) fn body_formats<'a>(
 pub(super) fn set_runs(
     file: &Ppt,
     nodes: &[Node<'_>],
-    props: &Props<'_>,
+    assignments: &super::Assignments<'_>,
     limits: &SemanticLimits,
 ) -> Result<WriteCommit> {
-    let values = admit_run(file, props, limits)?;
     let mut ranges = Vec::with_capacity(nodes.len());
-    for node in nodes {
+    let mut staged = 0usize;
+    for (i, node) in nodes.iter().enumerate() {
+        let values = admit_run(file, &assignments.at(i), limits)?;
+        staged = staged.saturating_add(values.text.as_ref().map_or(0, String::len));
+        bound(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
         let (Some(target), Some(Element::Run { body, piece, .. })) =
             (node.native_shape_target(), node.element_item())
         else {
@@ -1050,29 +1064,20 @@ pub(super) fn set_runs(
         };
         let format = values.style_at(baseline.unwrap_or_default());
         if values.text.is_some() || format != Default::default() {
-            ranges.push((target, piece.start..piece.end, format));
+            ranges.push((target, piece.start..piece.end, format, values.text));
         }
     }
     // Work from the end of each body so earlier source spans stay valid.
-    ranges.sort_unstable_by_key(|(target, range, _)| {
+    ranges.sort_unstable_by_key(|(target, range, _, _)| {
         (
             target.slide(),
             target.shape(),
             std::cmp::Reverse(range.start),
         )
     });
-    bound(
-        LimitKind::StagedBytes,
-        values
-            .text
-            .as_ref()
-            .map_or(0, String::len)
-            .saturating_mul(ranges.len()),
-        limits.max_staged_bytes(),
-    )?;
     let native = stage_structural(file, ranges.len(), limits, |edit| {
-        for (target, range, style) in ranges {
-            if let Some(text) = &values.text {
+        for (target, range, style, text) in ranges {
+            if let Some(text) = &text {
                 edit.replace_run(target, range, text, &style)?;
             } else {
                 edit.set_text_style(target, None, range, &style)?;
@@ -1089,9 +1094,10 @@ pub(super) fn set_runs(
 pub(super) fn set(
     file: &Ppt,
     nodes: &[Node<'_>],
-    props: &Props<'_>,
+    assignments: &super::Assignments<'_>,
     limits: &SemanticLimits,
 ) -> Option<Result<WriteCommit>> {
+    let props = assignments.props;
     if nodes.iter().any(|n| n.property_kind() == Kind::Group)
         && let Some((key, _)) = props
             .iter()
@@ -1121,7 +1127,7 @@ pub(super) fn set(
                 "set click links separately from other properties on one element kind",
             )));
         }
-        return Some(set_hyperlinks(file, nodes, props, limits));
+        return Some(set_hyperlinks(file, nodes, assignments, limits));
     }
 
     if !matches!(
@@ -1136,11 +1142,11 @@ pub(super) fn set(
         )));
     }
     Some(match kind {
-        Kind::Comment => set_comments(file, nodes, props, limits),
-        Kind::Row => set_rows(file, nodes, props, limits),
-        Kind::Cell => set_cells(file, nodes, props, limits),
-        Kind::Hyperlink => set_hyperlinks(file, nodes, props, limits),
+        Kind::Comment => set_comments(file, nodes, assignments, limits),
+        Kind::Row => set_rows(file, nodes, assignments, limits),
+        Kind::Cell => set_cells(file, nodes, assignments, limits),
+        Kind::Hyperlink => set_hyperlinks(file, nodes, assignments, limits),
         Kind::Equation => super::equations::set_equations(file, nodes, props, limits),
-        _ => set_runs(file, nodes, props, limits),
+        _ => set_runs(file, nodes, assignments, limits),
     })
 }
