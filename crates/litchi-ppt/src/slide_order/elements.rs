@@ -513,6 +513,12 @@ impl Transaction {
                 .ok_or(Error::Refused(Refusal::ElementNotFound {
                     element: "shape",
                 }))?;
+        if matches!(shape, crate::shapes::ShapeEnum::Group(_)) {
+            return Err(Error::Refused(Refusal::UnsupportedElement {
+                element: "group",
+                reason: "group hyperlinks lose their destinations on import",
+            }));
+        }
         let shape_id = crate::text_edit::native_shape_id(shape);
         let hyperlinks = presentation.hyperlinks()?;
         let current = slide

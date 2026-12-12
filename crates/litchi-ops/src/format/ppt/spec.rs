@@ -1585,7 +1585,7 @@ const fn link_capabilities<const N: usize>(mut properties: [PropSpec; N]) -> [Pr
     }
     properties
 }
-pub(super) const GROUP_CAPABILITY_PROPS: &[PropSpec] = &link_capabilities(GROUP_FRAME.readable());
+pub(super) const GROUP_CAPABILITY_PROPS: &[PropSpec] = &GROUP_FRAME.readable();
 
 pub(super) fn is_character_key(key: &str) -> bool {
     RUN_PROPS[..RUN_PROPS.len() - 2]
@@ -1755,6 +1755,11 @@ const fn cell_entries() -> [crate::registry::Entry<ShapeSetter>; CELL_WRITE_COUN
         if !same_name(CELL_PROPS[index].name, "colspan")
             && !same_name(CELL_PROPS[index].name, "rowspan")
         {
+            if same_name(CELL_PROPS[index].name, "textDirection") {
+                entries[index] = crate::registry::Entry::read(CELL_PROPS[index]);
+                index += 1;
+                continue;
+            }
             entries[index].access = crate::registry::Access::Set(ShapeSetter::Drawing);
             entries[index].constraint = drawing_constraint(CELL_PROPS[index].name);
         }

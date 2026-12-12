@@ -113,6 +113,9 @@ impl Transaction {
                 ) => shape
                     .as_picture()
                     .is_some_and(|p| p.frame_kind() == crate::shapes::PictureFrameKind::Picture),
+                Scalar(Id::TextFlow, _) if cell.is_some() => {
+                    return Err(unsupported("table cell text direction is lost on import"));
+                },
                 Scalar(Id::Rotation, _) => {
                     cell.is_none()
                         && !matches!(shape, ShapeEnum::Table(_))
@@ -379,12 +382,17 @@ impl Fields<'_> {
                         },
                         None => {},
                     }
-                    let current = self
-                        .get(color)?
-                        .or(inherited.scalar(color))
-                        .and_then(|c| inherited.rgb(c));
+                    let raw = self.get(color)?.or(inherited.scalar(color));
+                    let current = raw.and_then(|c| inherited.rgb(c));
                     if current != *rgb {
-                        self.set(color, i32::from_le_bytes([*r, *g, *b, 0]))?;
+                        let slot = raw
+                            .filter(|v| (*v as u32) >> 24 == 8)
+                            .and_then(|_| inherited.scheme?.unique_slot([*r, *g, *b]));
+                        let value = slot.map_or_else(
+                            || i32::from_le_bytes([*r, *g, *b, 0]),
+                            |s| 0x0800_0000 | i32::from(s),
+                        );
+                        self.set(color, value)?;
                     } else if enabled != Some(false) {
                         return Ok(());
                     }

@@ -1102,10 +1102,22 @@ pub(super) fn set(
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Option<Result<WriteCommit>> {
+    if nodes.iter().any(|n| n.property_kind() == Kind::Group)
+        && let Some((key, _)) = props
+            .iter()
+            .find(|(k, _)| super::super::spec::is_link_key(k.as_str()))
+    {
+        return Some(Err(Error::new(
+            Code::UnsupportedProperty,
+            "group hyperlinks and tooltips are read-only",
+        )
+        .with_format(FileFormat::Ppt)
+        .with_property_wire(key.as_str().to_owned())));
+    }
     let kind = nodes.first()?.element();
     if matches!(
         kind,
-        Kind::Shape | Kind::Picture | Kind::Group | Kind::Placeholder | Kind::Run
+        Kind::Shape | Kind::Picture | Kind::Placeholder | Kind::Run
     ) && props
         .iter()
         .any(|(k, _)| super::super::spec::is_link_key(k.as_str()))
