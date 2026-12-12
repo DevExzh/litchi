@@ -1012,3 +1012,14 @@ fn dropping_nested_instructions_does_not_displace_note_anchors() {
     assert_eq!(doc.footnotes().unwrap().len(), 1);
     loss(input, F::Doc, Category::Fields);
 }
+
+#[test]
+fn style_chains_report_consumer_dependent_visibility_and_direction() {
+    let styles = r#"<o:styles xmlns:f="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><s:style s:name="Base" s:family="paragraph"><s:paragraph-properties f:text-align="right"/></s:style><s:style s:name="Child" s:family="paragraph" s:parent-style-name="Base"><s:paragraph-properties s:writing-mode="rl-tb"/></s:style><s:style s:name="Fixed" s:family="text"><s:text-properties t:display="none"/></s:style><s:style s:name="Title" s:family="text" s:parent-style-name="Fixed"/></o:styles>"#;
+    let input = odt(
+        styles,
+        r#"<t:p t:style-name="Child"><t:span t:style-name="Title">Berry</t:span></t:p>"#,
+    );
+    loss(&input, F::Docx, Category::CharacterFormatting);
+    loss(&input, F::Docx, Category::ParagraphFormatting);
+}

@@ -406,16 +406,17 @@ impl<'a> Catalog<'a> {
         name: &'a str,
         run: &mut RunProps,
         para: &mut ParaProps,
-    ) -> bool {
+        rec: &mut Recorder<'_>,
+    ) -> Result<bool> {
         let mut entry = self.entry(n, family, name);
         if entry.is_none() {
-            return false;
+            return Ok(false);
         }
         let mut chain: [Option<&Entry<'_>>; 128] = [None; 128];
         let mut len = 0;
         while let Some(e) = entry {
             if len == chain.len() || chain[..len].iter().flatten().any(|v| std::ptr::eq(*v, e)) {
-                return false;
+                return Ok(false);
             }
             chain[len] = Some(e);
             len += 1;
@@ -423,6 +424,42 @@ impl<'a> Catalog<'a> {
                 .node
                 .attribute((STYLENS, "parent-style-name"))
                 .and_then(|v| self.entries.get(&(family, v, Part::Common)));
+        }
+        let entries = &chain[..len];
+        // Some consumers resolve display and justification in the declaring
+        // style instead of the effective descendant. Keep the inherited
+        // property, but flag the difference when it affects visibility or
+        // changes the side on which a paragraph can appear.
+        if family == "text"
+            && entries
+                .iter()
+                .flatten()
+                .enumerate()
+                .find_map(|(level, entry)| entry.run.hidden.map(|hidden| (level, hidden)))
+                .is_some_and(|(level, hidden)| level > 0 && hidden)
+        {
+            rec.degraded(
+                Category::CharacterFormatting,
+                Location::Document,
+                Reason::Approximated,
+            )?;
+        }
+        if family == "paragraph" && entries.iter().flatten().any(|e| e.para.bidi == Some(true)) {
+            let direction = entries.iter().flatten().position(|e| e.para.bidi.is_some());
+            let alignment = entries
+                .iter()
+                .flatten()
+                .enumerate()
+                .find_map(|(level, e)| e.para.alignment.map(|a| (level, a)));
+            if alignment.is_some_and(|(level, side)| {
+                Some(level) != direction && matches!(side, Alignment::Right | Alignment::Left)
+            }) {
+                rec.degraded(
+                    Category::ParagraphFormatting,
+                    Location::Document,
+                    Reason::Approximated,
+                )?;
+            }
         }
         let mut rtl = self.default_bidi;
         let mut side = self.default_alignment;
@@ -449,7 +486,7 @@ impl<'a> Catalog<'a> {
         if family == "paragraph" && chain[0].is_some_and(|e| e.index.is_none()) {
             resolve(para, side, rtl);
         }
-        true
+        Ok(true)
     }
 
     fn run_props(&self, n: Element<'_>, p: &mut RunProps, rec: &mut Recorder<'_>) -> Result<()> {

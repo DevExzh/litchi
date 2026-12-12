@@ -88,10 +88,14 @@ impl<'a> Reader<'a, '_, '_> {
                     let mut p = Paragraph::default();
                     let mut run = RunProps::default();
                     if let Some(name) = n.attribute((TEXTNS, "style-name")) {
-                        if !self
-                            .styles
-                            .apply(n, "paragraph", name, &mut run, &mut p.props)
-                        {
+                        if !self.styles.apply(
+                            n,
+                            "paragraph",
+                            name,
+                            &mut run,
+                            &mut p.props,
+                            self.rec,
+                        )? {
                             self.loss(Category::Styles)?;
                         }
                         if main {
@@ -264,7 +268,8 @@ impl<'a> Reader<'a, '_, '_> {
                             name,
                             &mut props,
                             &mut ParaProps::default(),
-                        )
+                            self.rec,
+                        )?
                     {
                         self.loss(Category::Styles)?;
                     }
@@ -394,7 +399,8 @@ impl<'a> Reader<'a, '_, '_> {
                                     name,
                                     &mut props,
                                     &mut ParaProps::default(),
-                                )
+                                    self.rec,
+                                )?
                             {
                                 self.loss(Category::Styles)?;
                             }
