@@ -852,9 +852,10 @@ impl<'a> ParagraphExtractor<'a> {
     /// revision and object metadata.
     fn push_run(runs: &mut Vec<SharedRun>, run: SharedRun) {
         if let Some(previous) = runs.last_mut()
-            && previous.source == run.source
+            && let Some(source) = previous.source.merge(run.source)
             && previous.properties == run.properties
         {
+            previous.source = source;
             previous.text.push_str(&run.text);
             previous.range = previous.range.cover(run.range);
         } else {
@@ -1088,7 +1089,7 @@ pub(crate) fn cascade_character_properties_with_table(
             }
             layer.office.select(character_style.office);
             styled.style_index = Some(requested);
-            styled.preserve_style_state(&current);
+            styled.preserve_style_state(&mut current);
             layer.select_style(&styled);
             layer.direct.insert(FormatChecks::STYLE);
             current = styled;

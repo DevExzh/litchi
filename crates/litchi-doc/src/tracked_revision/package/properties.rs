@@ -60,7 +60,7 @@ impl RevisionEditor {
                 // therefore supplies its own value regardless of ancestry.
                 let (_, source, _) =
                     CharacterProperties::decode_chpx(group, &mut Default::default())?;
-                if source.ordered.contains(property) {
+                if source.checks().contains(property) {
                     return Ok(false);
                 }
             }

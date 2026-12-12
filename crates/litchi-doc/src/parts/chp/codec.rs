@@ -17,7 +17,7 @@ impl CharacterLayer<'_> {
     }
 
     pub(crate) fn finish(&self, properties: &CharacterProperties, source: &mut CharacterSource) {
-        source.ordered |= self.office.disputed(Self::toggle_values(properties));
+        source.disputed = self.office.disputed(Self::toggle_values(properties));
     }
 
     fn toggle_values(style: &CharacterProperties) -> FormatChecks {
@@ -263,10 +263,9 @@ impl CharacterProperties {
 
     // Both a character style switch and sprmCPlain leave revision, field
     // and object information intact (MS-DOC 2.6.1).
-    pub(crate) fn preserve_style_state(&mut self, previous: &Self) {
+    pub(crate) fn preserve_style_state(&mut self, previous: &mut Self) {
         self.properties_preserved_for_revision = previous.properties_preserved_for_revision;
-        self.preserved_properties_for_revision
-            .clone_from(&previous.preserved_properties_for_revision);
+        self.preserved_properties_for_revision = previous.preserved_properties_for_revision.take();
         self.is_revision_deleted = previous.is_revision_deleted;
         self.deletion_author_index = previous.deletion_author_index;
         self.deletion_timestamp = previous.deletion_timestamp;
@@ -291,7 +290,7 @@ impl CharacterProperties {
         self.highlight = previous.highlight;
         self.insertion_revision_save_id = previous.insertion_revision_save_id;
         self.formatting_revision_save_id = previous.formatting_revision_save_id;
-        self.display_field_revision = previous.display_field_revision.clone();
+        self.display_field_revision = previous.display_field_revision.take();
     }
 
     // The legacy sprmCDefault resets only the basic effects. An explicit

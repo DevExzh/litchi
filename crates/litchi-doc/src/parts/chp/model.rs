@@ -47,12 +47,26 @@ bitflags::bitflags! {
 pub(crate) struct CharacterSource {
     pub(crate) legacy_complex_script_language: bool,
     pub(crate) ordered: FormatChecks,
+    /// Edit uncertainty alone must not introduce a visible run boundary.
+    pub(crate) disputed: FormatChecks,
     /// Nonliteral direct toggles require exact byte-patch undo.
     pub(crate) relative: FormatChecks,
     /// A legacy size adjustment after the last reliable absolute size.
     pub(crate) unresolved_size: bool,
     /// Native KUL when the resolved style is only a visual approximation.
     pub(crate) unmodeled_underline: Option<u8>,
+}
+
+impl CharacterSource {
+    pub(crate) fn checks(self) -> FormatChecks {
+        self.ordered | self.disputed
+    }
+
+    pub(crate) fn merge(self, other: Self) -> Option<Self> {
+        let disputed = self.disputed | other.disputed;
+        let combined = Self { disputed, ..self };
+        (combined == Self { disputed, ..other }).then_some(combined)
+    }
 }
 
 /// State for one sequence of character modifiers. The paragraph baseline

@@ -328,3 +328,48 @@ fn a_final_style_omitting_the_toggle_keeps_earlier_direct_operands() {
         }
     }
 }
+
+#[test]
+fn a_disputed_subrange_does_not_split_identically_formatted_text() {
+    // Split the first physical CHPX run in two. The second has identical
+    // formatting followed by a modifier whose effect cannot be established.
+    let mut bytes =
+        include_bytes!("../../../../test-data/ole/doc/HeaderFooterUnicode.doc").to_vec();
+    let page = &mut bytes[3584..4096];
+    assert_eq!(page[511], 33);
+    let start = u32::from_le_bytes(page[..4].try_into().unwrap());
+    let slot = usize::from(page[136]) * 2;
+    let mut group = page[slot + 1..slot + 7].to_vec();
+    group.extend(toggle(0, 1));
+    page.copy_within(136..169, 141);
+    page.copy_within(4..136, 8);
+    page[4..8].copy_from_slice(&(start + 4).to_le_bytes());
+    page[511] = 34;
+    for (pointer, offset) in [(140, 180), (141, 200)] {
+        page[pointer] = (offset / 2) as u8;
+        page[offset] = group.len() as u8;
+        page[offset + 1..][..group.len()].copy_from_slice(&group);
+        group.extend([0xff, 0x29, 1]);
+    }
+    let file = open_bytes(bytes.clone()).unwrap();
+    let text = |file: &litchi_ops::File| {
+        file.get(RUN)
+            .unwrap()
+            .view()
+            .text()
+            .unwrap()
+            .unwrap()
+            .into_owned()
+    };
+    assert!(text(&file).starts_with("This is a fairly"));
+    let assignment = props! { Key::wire("bold") => true };
+    let edited = file
+        .set(RUN, assignment.clone())
+        .unwrap()
+        .to_bytes()
+        .unwrap();
+    assert!(edited != bytes);
+    let reopened = open_bytes(edited.clone()).unwrap();
+    assert_eq!(text(&reopened), text(&file));
+    assert!(reopened.set(RUN, assignment).unwrap().to_bytes().unwrap() == edited);
+}

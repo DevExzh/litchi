@@ -632,13 +632,13 @@ impl Run {
     /// Whether direct formatting must account for ordered modifiers such as a reset.
     #[must_use]
     pub fn requires_ordered_format_check(&self) -> bool {
-        !self.source.ordered.is_empty()
+        !self.source.checks().is_empty()
     }
 
     /// The properties whose stored modifiers can invalidate a matching value.
     #[must_use]
     pub fn ordered_format_checks(&self) -> FormatChecks {
-        self.source.ordered
+        self.source.checks()
     }
 
     /// Direct toggles whose original operand cannot be represented by a
@@ -658,7 +658,7 @@ impl Run {
     /// Whether the stored order must be checked for this run's size.
     #[must_use]
     pub fn requires_ordered_size_check(&self) -> bool {
-        self.source.ordered.contains(FormatChecks::SIZE)
+        self.source.checks().contains(FormatChecks::SIZE)
     }
 
     /// Whether the stored underline matches this style exactly, including
