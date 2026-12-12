@@ -1,0 +1,269 @@
+//! Generate equivalent spellings from producer decks independently of the
+//! readers. Only attributes in the named schema domains are rewritten.
+use super::*;
+use std::collections::BTreeMap;
+use std::io::{Cursor, Read, Write};
+
+type Format = BTreeMap<String, String>;
+
+fn reference(s: &str) -> String {
+    let first = s.chars().next().unwrap();
+    format!("&#x{:x};{}", u32::from(first), &s[first.len_utf8()..])
+}
+
+fn variant(tag: &[u8], name: &[u8], value: &str) -> Option<String> {
+    if value.is_empty() || value.contains('&') || name.starts_with(b"xmlns") {
+        return None;
+    }
+    let id = name.rsplit(|&b| b == b':').next()?;
+    if value.starts_with("rId")
+        || matches!(id, b"name" | b"descr" | b"lang" | b"typeface" | b"script")
+    {
+        return Some(reference(value));
+    }
+    let chart_percent = matches!(
+        tag,
+        b"lblOffset" | b"gapWidth" | b"overlap" | b"depthPercent" | b"hPercent" | b"thickness"
+    ) && name == b"val";
+    let percent = (tag == b"srcRect" && matches!(name, b"l" | b"t" | b"r" | b"b"))
+        || matches!(
+            name,
+            b"baseline" | b"bright" | b"contrast" | b"fontScale" | b"lnSpcReduction"
+        )
+        || (name == b"val"
+            && matches!(
+                tag,
+                b"spcPct" | b"alpha" | b"tint" | b"shade" | b"lumMod" | b"lumOff" | b"satMod"
+            ));
+    if chart_percent || percent {
+        let n = value.parse::<i32>().ok()?;
+        let pct = if chart_percent {
+            f64::from(n)
+        } else {
+            f64::from(n) / 1000.0
+        };
+        return Some(format!("{pct:.6}&#37;"));
+    }
+    if matches!(
+        name,
+        b"flipH"
+            | b"flipV"
+            | b"b"
+            | b"i"
+            | b"rtl"
+            | b"bandRow"
+            | b"bandCol"
+            | b"firstRow"
+            | b"firstCol"
+            | b"lastRow"
+            | b"lastCol"
+            | b"hMerge"
+            | b"vMerge"
+    ) {
+        return match value {
+            "1" => Some(" t&#114;ue ".into()),
+            "0" => Some(" f&#97;lse ".into()),
+            "true" => Some(" &#49; ".into()),
+            "false" => Some(" &#48; ".into()),
+            _ => None,
+        };
+    }
+    if matches!(
+        (tag, name),
+        (
+            b"pt" | b"cxn" | b"ph" | b"buAutoNum" | b"headEnd" | b"tailEnd",
+            b"type"
+        ) | (b"schemeClr" | b"prstDash" | b"prstClr", b"val")
+            | (
+                _,
+                b"algn" | b"anchor" | b"wrap" | b"vert" | b"cstate" | b"cmpd" | b"strike" | b"u"
+            )
+    ) {
+        return Some(format!("&#9; {} &#13;", reference(value)));
+    }
+    if matches!(
+        name,
+        b"cx"
+            | b"cy"
+            | b"x"
+            | b"y"
+            | b"w"
+            | b"h"
+            | b"rot"
+            | b"sz"
+            | b"lvl"
+            | b"numCol"
+            | b"kern"
+            | b"lIns"
+            | b"tIns"
+            | b"rIns"
+            | b"bIns"
+            | b"marL"
+            | b"marR"
+            | b"indent"
+            | b"gridSpan"
+            | b"rowSpan"
+    ) || matches!(
+        (tag, name),
+        (b"cNvPr" | b"sldId" | b"sldMasterId" | b"sldLayoutId", b"id")
+            | (b"ph", b"idx")
+            | (b"spcPts" | b"idx" | b"order", b"val")
+    ) {
+        let n = value.parse::<i64>().ok()?;
+        return Some(format!(
+            " {}00{} ",
+            if n <= 0 { "-" } else { "+" },
+            reference(&n.unsigned_abs().to_string())
+        ));
+    }
+    None
+}
+
+// Patch values in place so namespace declarations, quote delimiters, extension
+// payloads and character data are identical to the control.
+fn rewrite(xml: &[u8]) -> Vec<u8> {
+    use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
+    use quick_xml::events::Event;
+    let mut reader = quick_xml::Reader::from_reader(xml);
+    let mut result = Vec::new();
+    let mut previous = 0;
+    loop {
+        match reader.read_event().unwrap() {
+            Event::Start(e) | Event::Empty(e) => {
+                for attr in e.checked_attributes() {
+                    let a = attr.unwrap();
+                    let raw = a.value.as_ref();
+                    let Some(new) = variant(
+                        e.local_name().as_ref(),
+                        a.key.as_ref(),
+                        std::str::from_utf8(raw).unwrap(),
+                    ) else {
+                        continue;
+                    };
+                    let at = raw.as_ptr() as usize - xml.as_ptr() as usize;
+                    assert_eq!(&xml[at..at + raw.len()], raw);
+                    result.extend_from_slice(&xml[previous..at]);
+                    result.extend_from_slice(new.as_bytes());
+                    previous = at + raw.len();
+                }
+            },
+            Event::Eof => break,
+            _ => {},
+        }
+    }
+    result.extend_from_slice(&xml[previous..]);
+    result
+}
+
+fn deck(source: &[u8]) -> Vec<u8> {
+    let mut input = zip::ZipArchive::new(Cursor::new(source)).unwrap();
+    let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for i in 0..input.len() {
+        let mut part = input.by_index(i).unwrap();
+        let name = part.name().to_owned();
+        if name.starts_with("ppt/") && (name.ends_with(".xml") || name.ends_with(".rels")) {
+            let mut content = Vec::new();
+            part.read_to_end(&mut content).unwrap();
+            output
+                .start_file(
+                    name,
+                    zip::write::SimpleFileOptions::default()
+                        .compression_method(zip::CompressionMethod::Stored),
+                )
+                .unwrap();
+            output.write_all(&rewrite(&content)).unwrap();
+        } else {
+            output.raw_copy_file(part).unwrap();
+        }
+    }
+    output.finish().unwrap().into_inner()
+}
+
+fn format(file: &File, path: &str) -> Format {
+    let node = file.get(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    node.view()
+        .format()
+        .unwrap_or_else(|e| panic!("{path}: {e}"))
+        .map(|p| (p.key().to_owned(), p.to_string()))
+        .collect()
+}
+
+#[test]
+fn generated_spellings_preserve_all_reported_writes() {
+    let capabilities: serde_json::Value =
+        serde_json::from_str(include_str!("../golden/capabilities/pptx.json")).unwrap();
+    let mut failures = Vec::new();
+    for (src, path, keys) in formatting_cases() {
+        let plain = fixture(src);
+        let variant = deck(&plain);
+        let element = if path == "/" {
+            "presentation"
+        } else {
+            path.rsplit('/').next().unwrap().split('[').next().unwrap()
+        };
+        let properties = &capabilities["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["element"] == element)
+            .unwrap()["properties"];
+        for (control, changed) in owners(&plain).zip(owners(&variant)) {
+            let expected = format(&control, path);
+            let actual = format(&changed, path);
+            assert_eq!(actual, expected, "{path} in {src}");
+            for (key, wire) in &actual {
+                if properties[key]["set"] != true {
+                    continue;
+                }
+                for (file, input) in [(&control, &plain), (&changed, &variant)] {
+                    let result = file
+                        .set(path, props! {Key::wire(key)=>wire.as_str()})
+                        .and_then(|out| out.to_bytes());
+                    match result {
+                        Ok(raw) if raw == *input => {},
+                        Ok(_) => {
+                            failures.push(format!("{path}.{key}={wire:?} republished the source"))
+                        },
+                        Err(e) => failures.push(format!("{path}.{key}={wire:?} failed with {e}")),
+                    }
+                }
+            }
+            for key in keys.split_ascii_whitespace() {
+                let write = |file: &File| {
+                    let bytes = file
+                        .set(path, props! {Key::wire(key)=>requested(key)})
+                        .unwrap_or_else(|e| panic!("{path}.{key}: {e}"))
+                        .to_bytes()
+                        .unwrap();
+                    let reopened = open_bytes(bytes).unwrap();
+                    check_readback(&reopened, path, key);
+                    format(&reopened, path)
+                };
+                assert_eq!(write(&control), write(&changed), "{path}.{key}");
+            }
+        }
+    }
+    failures.sort();
+    failures.dedup();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn removals_have_the_same_survivors_with_escaped_identifiers() {
+    let plain = shared_image("rId2", "rId2");
+    let spelled = deck(&plain);
+    for (control, variant) in owners(&plain).zip(owners(&spelled)) {
+        for (removed, survivor) in [(PICTURE, PICTURE), (SHAPE, PICTURE)] {
+            let delete = |file: &File| {
+                let bytes = file.remove(removed).unwrap().to_bytes().unwrap();
+                let image = image_bytes(&bytes, "rId2");
+                let opened = open_bytes(bytes).unwrap();
+                (format(&opened, survivor), image)
+            };
+            let (left, image) = delete(&control);
+            let (right, other) = delete(&variant);
+            assert_eq!(left, right);
+            assert!(image == other);
+        }
+    }
+}

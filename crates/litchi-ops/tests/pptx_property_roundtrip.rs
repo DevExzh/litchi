@@ -430,8 +430,10 @@ fn check_readback(file: &File, path: &str, key: &str) {
     }
 }
 
-#[test]
-fn writable_formatting_keys_preserve_equivalent_source_spellings() {
+#[path = "pptx_property_roundtrip/spelling.rs"]
+mod spelling;
+
+fn formatting_cases() -> impl Iterator<Item = (&'static str, &'static str, &'static str)> {
     // Each row is a fixture, its addressed node and the local properties it can set.
     let cases = [
         (
@@ -522,10 +524,15 @@ fn writable_formatting_keys_preserve_equivalent_source_spellings() {
         (SHAPES, "/slide[1]/table[1]/tr[1]", "height"),
         (SHAPES, "/slide[1]/table[1]/col[1]", "width"),
     ];
+    cases.into_iter()
+}
+
+#[test]
+fn writable_formatting_keys_preserve_equivalent_source_spellings() {
     let mut failures = Vec::new();
     for mode in [litchi_ops::SourceMode::Auto, litchi_ops::SourceMode::Eager] {
         let options = litchi_ops::OpenOptions::new().source_mode(mode);
-        for (src, path, keys) in cases {
+        for (src, path, keys) in formatting_cases() {
             let original = litchi_ops::open_bytes_with(fixture(src), &options).unwrap();
             let part = path
                 .strip_prefix("/slide[")
