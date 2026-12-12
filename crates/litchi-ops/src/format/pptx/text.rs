@@ -182,160 +182,89 @@ pub(crate) fn table_cells(handle: &ShapeHandle) -> Result<Vec<String>> {
 // Shape-level text facts
 // ---------------------------------------------------------------------------
 
-/// What a shape's text says at shape level (`ShapeToNode`): the first text
-/// run's character properties, unless the runs disagree on size, colour,
-/// bold or italic; the first paragraph's mark properties when it has no
-/// run; and the first paragraph's properties.
+/// A shape reports only values shared by every target of the corresponding edit.
 pub(crate) struct Facts<'a> {
     body: &'a Body,
-    first: Option<&'a RunProperties>,
-    /// The first paragraph's `a:endParaRPr`, for a shape without runs.
-    end: Option<&'a RunProperties>,
-    mixed_size: bool,
-    mixed_color: bool,
-    mixed_bold: bool,
-    mixed_italic: bool,
+}
+
+/// A broadcast edits every run, break and field. A paragraph without any
+/// runs targets its paragraph mark, even if the edit would create that mark.
+fn character_targets(paragraph: &Paragraph) -> impl Iterator<Item = Option<&RunProperties>> {
+    let mark = paragraph
+        .runs
+        .is_empty()
+        .then_some(paragraph.end_properties.as_deref());
+    paragraph
+        .runs
+        .iter()
+        .map(|run| Some(&run.properties))
+        .chain(mark)
+}
+
+pub(super) fn uniform_character<'a>(
+    paragraphs: impl IntoIterator<Item = &'a Paragraph>,
+    key: RunKey,
+) -> Option<Value<'a>> {
+    let mut targets = paragraphs.into_iter().flat_map(character_targets);
+    let first = targets.next()??;
+    let reported = run_value(first, key)?;
+    targets
+        .all(|target| target.is_some_and(|props| run_value(props, key).as_ref() == Some(&reported)))
+        .then_some(reported)
 }
 
 impl<'a> Facts<'a> {
     pub(crate) fn of(body: &'a Body) -> Self {
-        let mut runs = body
-            .paragraphs
-            .iter()
-            .flat_map(|paragraph| paragraph.runs.iter())
-            .filter(|run| run.is_text())
-            .map(|run| &run.properties);
-        let first = runs.next();
-        let (mut mixed_size, mut mixed_color, mut mixed_bold, mut mixed_italic) =
-            (false, false, false, false);
-        if let Some(first) = first {
-            for run in runs {
-                mixed_size |= run.size != first.size;
-                mixed_color |= run.color() != first.color();
-                mixed_bold |= run.bold != first.bold;
-                mixed_italic |= run.italic != first.italic;
-            }
-        }
-        let paragraph = body.paragraphs.first();
-        Self {
-            body,
-            first,
-            end: if first.is_none() {
-                paragraph.and_then(|paragraph| paragraph.end_properties.as_deref())
-            } else {
-                None
-            },
-            mixed_size,
-            mixed_color,
-            mixed_bold,
-            mixed_italic,
-        }
+        Self { body }
     }
 
-    fn uniform_run_value(&self, first: &'a RunProperties, key: RunKey) -> Option<Value<'a>> {
-        let reported = run_value(first, key)?;
-        self.body
-            .paragraphs
-            .iter()
-            .flat_map(|p| &p.runs)
-            .filter(|run| run.is_text())
-            .skip(1)
-            .all(|run| run_value(&run.properties, key).as_ref() == Some(&reported))
-            .then_some(reported)
-    }
-
-    /// The value of a shape key read from the text.
     pub(crate) fn value(&self, key: ShapeKey) -> Option<Value<'a>> {
-        if !self.body.paragraphs.is_empty() {
-            let paragraph_key = match key {
-                ShapeKey::List => Some(ParagraphKey::List),
-                ShapeKey::Align => Some(ParagraphKey::Align),
-                ShapeKey::LineSpacing => Some(ParagraphKey::LineSpacing),
-                ShapeKey::SpaceBefore => Some(ParagraphKey::SpaceBefore),
-                ShapeKey::SpaceAfter => Some(ParagraphKey::SpaceAfter),
-                ShapeKey::Indent => Some(ParagraphKey::Indent),
-                ShapeKey::MarginLeft => Some(ParagraphKey::MarginLeft),
-                ShapeKey::MarginRight => Some(ParagraphKey::MarginRight),
-                ShapeKey::Direction => Some(ParagraphKey::Direction),
-                _ => None,
-            };
-            if let Some(paragraph_key) = paragraph_key {
-                return uniform_paragraph_value(self.body, paragraph_key);
-            }
-        }
-        if let Some(first) = self.first {
-            return match key {
-                ShapeKey::Font | ShapeKey::FontLatin => run_value(first, RunKey::FontLatin),
-                ShapeKey::Lang => self.uniform_run_value(first, RunKey::Lang),
-                ShapeKey::Kern => self.uniform_run_value(first, RunKey::Kern),
-                ShapeKey::FontEa => self.uniform_run_value(first, RunKey::FontEa),
-                ShapeKey::FontCs => self.uniform_run_value(first, RunKey::FontCs),
-                ShapeKey::Size if !self.mixed_size => run_value(first, RunKey::Size),
-                ShapeKey::Bold if !self.mixed_bold => run_value(first, RunKey::Bold),
-                ShapeKey::Italic if !self.mixed_italic => run_value(first, RunKey::Italic),
-                ShapeKey::Cap => self.uniform_run_value(first, RunKey::Cap),
-                ShapeKey::Underline => run_value(first, RunKey::Underline),
-                ShapeKey::Strike => run_value(first, RunKey::Strike),
-                ShapeKey::Highlight => self.uniform_run_value(first, RunKey::Highlight),
-                ShapeKey::Spacing => self.uniform_run_value(first, RunKey::Spacing),
-                ShapeKey::Color if !self.mixed_color => run_value(first, RunKey::Color),
-                _ => None,
-            };
-        }
-        let end = self.end?;
+        let paragraphs = &self.body.paragraphs;
+        let character = |key| uniform_character(paragraphs, key);
+        let paragraph = |key| uniform_paragraph_value(self.body, key);
         match key {
-            ShapeKey::Font | ShapeKey::FontLatin => run_value(end, RunKey::FontLatin),
-            ShapeKey::Lang => run_value(end, RunKey::Lang),
-            ShapeKey::Kern => run_value(end, RunKey::Kern),
-            ShapeKey::Highlight => run_value(end, RunKey::Highlight),
-            ShapeKey::Spacing => run_value(end, RunKey::Spacing),
-            ShapeKey::FontEa => run_value(end, RunKey::FontEa),
-            ShapeKey::FontCs => run_value(end, RunKey::FontCs),
-            ShapeKey::Size => run_value(end, RunKey::Size),
-            ShapeKey::Bold => run_value(end, RunKey::Bold),
-            ShapeKey::Italic => run_value(end, RunKey::Italic),
-            ShapeKey::Cap => run_value(end, RunKey::Cap),
-            ShapeKey::Underline => run_value(end, RunKey::Underline),
-            ShapeKey::Strike => run_value(end, RunKey::Strike),
-            ShapeKey::Color => run_value(end, RunKey::Color),
+            ShapeKey::List => paragraph(ParagraphKey::List),
+            ShapeKey::Align => paragraph(ParagraphKey::Align),
+            ShapeKey::LineSpacing => paragraph(ParagraphKey::LineSpacing),
+            ShapeKey::SpaceBefore => paragraph(ParagraphKey::SpaceBefore),
+            ShapeKey::SpaceAfter => paragraph(ParagraphKey::SpaceAfter),
+            ShapeKey::Indent => paragraph(ParagraphKey::Indent),
+            ShapeKey::MarginLeft => paragraph(ParagraphKey::MarginLeft),
+            ShapeKey::MarginRight => paragraph(ParagraphKey::MarginRight),
+            ShapeKey::Direction => paragraph(ParagraphKey::Direction),
+            ShapeKey::Font => {
+                let latin = character(RunKey::FontLatin)?;
+                (character(RunKey::FontEa)? == latin && character(RunKey::FontCs)? == latin)
+                    .then_some(latin)
+            },
+            ShapeKey::FontLatin => character(RunKey::FontLatin),
+            ShapeKey::Lang => character(RunKey::Lang),
+            ShapeKey::Kern => character(RunKey::Kern),
+            ShapeKey::FontEa => character(RunKey::FontEa),
+            ShapeKey::FontCs => character(RunKey::FontCs),
+            ShapeKey::Size => character(RunKey::Size),
+            ShapeKey::Bold => character(RunKey::Bold),
+            ShapeKey::Italic => character(RunKey::Italic),
+            ShapeKey::Cap => character(RunKey::Cap),
+            ShapeKey::Underline => character(RunKey::Underline),
+            ShapeKey::Strike => character(RunKey::Strike),
+            ShapeKey::Highlight => character(RunKey::Highlight),
+            ShapeKey::Spacing => character(RunKey::Spacing),
+            ShapeKey::Color => character(RunKey::Color),
             _ => None,
         }
     }
 }
 
-// ---------------------------------------------------------------------------
-// Paragraph and run values
-// ---------------------------------------------------------------------------
-
 /// The value of a paragraph key.
 pub(crate) fn paragraph_value(paragraph: &Paragraph, key: ParagraphKey) -> Option<Value<'_>> {
-    if key == ParagraphKey::Lang {
-        let run = paragraph
-            .runs
-            .iter()
-            .find(|r| r.is_text())
-            .map(|r| &r.properties)
-            .or(paragraph.end_properties.as_deref())?;
-        let reported = run_value(run, RunKey::Lang)?;
-        return paragraph
-            .runs
-            .iter()
-            .filter(|r| r.is_text())
-            .skip(1)
-            .all(|r| run_value(&r.properties, RunKey::Lang).as_ref() == Some(&reported))
-            .then_some(reported);
+    match key {
+        ParagraphKey::Lang => uniform_character([paragraph], RunKey::Lang),
+        ParagraphKey::Size if paragraph.runs.is_empty() => {
+            uniform_character([paragraph], RunKey::Size)
+        },
+        _ => paragraph_properties_value(&paragraph.properties, key),
     }
-    if key == ParagraphKey::Size {
-        // An empty paragraph's mark size: a spacer line's height (OfficeCLI).
-        if paragraph.runs.iter().any(Run::is_text) {
-            return None;
-        }
-        return paragraph
-            .end_properties
-            .as_deref()
-            .and_then(|end| run_value(end, RunKey::Size));
-    }
-    paragraph_properties_value(&paragraph.properties, key)
 }
 
 pub(super) fn paragraph_properties_value(

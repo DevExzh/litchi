@@ -619,3 +619,47 @@ fn a_mixed_paragraph_property_is_absent_from_the_broadcast_target() {
         .unwrap();
     assert_eq!(value(&after, CELL, "direction").as_deref(), Some("rtl"));
 }
+
+#[test]
+fn broadcast_values_cover_fields_breaks_and_empty_marks() {
+    let first = r#"<a:r><a:rPr lang="da-DK" b="1"><a:highlight><a:srgbClr val="FFFF00"/></a:highlight></a:rPr><a:t>Visible</a:t></a:r>"#;
+    let other =
+        r#"<a:rPr lang="en-US" b="0"><a:highlight><a:srgbClr val="00FFFF"/></a:highlight></a:rPr>"#;
+    let original =
+        r#"<a:r><a:rPr lang="en-US" dirty="0" smtClean="0"/><a:t>Learning PPTX</a:t></a:r>"#;
+    for sibling in [
+        format!(
+            r#"<a:fld id="{{A8D683EA-9965-4711-B251-DBF2B0291397}}" type="slidenum">{other}<a:t>1</a:t></a:fld>"#
+        ),
+        format!("<a:br>{other}</a:br>"),
+        r#"</a:p><a:p><a:endParaRPr lang="en-US"/></a:p><a:p>"#.to_owned(),
+        "</a:p><a:p/><a:p>".to_owned(),
+    ] {
+        let bytes = edit_part(&fixture(SHAPES), SLIDE, |s| {
+            replace(s, original, &format!("{first}{sibling}"))
+        });
+        for mode in [litchi_ops::SourceMode::Auto, litchi_ops::SourceMode::Eager] {
+            let file = litchi_ops::open_bytes_with(
+                bytes.clone(),
+                &litchi_ops::OpenOptions::new().source_mode(mode),
+            )
+            .unwrap();
+            for key in ["lang", "bold", "highlight"] {
+                assert_eq!(value(&file, SHAPE, key), None, "{key} with {sibling}");
+            }
+            if !sibling.starts_with("</a:p>") {
+                assert_eq!(
+                    value(&file, "/slide[1]/shape[1]/paragraph[1]", "lang"),
+                    None
+                );
+            }
+            let changed = file
+                .set(SHAPE, props! {Key::wire("lang") => "en-GB"})
+                .unwrap();
+            assert_eq!(value(&changed, SHAPE, "lang").as_deref(), Some("en-GB"));
+            assert_reapply(&changed.to_bytes().unwrap(), SHAPE, "lang");
+        }
+    }
+    let sample = open_bytes(fixture("ooxml/pptx/sample.pptx")).unwrap();
+    assert_eq!(value(&sample, "/slide[2]/shape[2]", "lang"), None);
+}

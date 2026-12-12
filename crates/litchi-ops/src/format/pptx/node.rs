@@ -2467,17 +2467,8 @@ impl<'a> Props<'a> {
             },
             PropKind::Cell(properties, merge, body) => match CellKey::at(index)? {
                 CellKey::Baseline => {
-                    let body = body.as_ref()?;
-                    let mut styles = body.paragraphs.iter().flat_map(|p| {
-                        let mark = p.end_properties.as_deref().filter(|_| p.runs.is_empty());
-                        p.runs.iter().map(|run| &run.properties).chain(mark)
-                    });
-                    let first = styles.next()?;
-                    if styles.all(|properties| properties.baseline == first.baseline) {
-                        text::run_value(first, RunKey::Baseline).map(Value::into_owned)
-                    } else {
-                        None
-                    }
+                    text::uniform_character(&body.as_ref()?.paragraphs, RunKey::Baseline)
+                        .map(Value::into_owned)
                 },
                 CellKey::Wrap => body.as_ref().map(|b| {
                     Value::Bool(b.properties.wrap == litchi_drawingml::text::Wrap::Square)
