@@ -11,7 +11,7 @@ use litchi_drawingml::geom::Preset;
 #[derive(Clone, Copy)]
 struct Index {
     offset: usize,
-    // Strictly above visible IDs and all external shape references.
+    // Strictly above all declared and referenced shape IDs.
     next_id: u32,
     conformance: Conformance,
     media: XmlUsage,
@@ -163,10 +163,10 @@ impl Index {
                     .min(limits.output_bytes())
                     .min(media_parts::MAX_XML_BYTES)
             || self.shapes >= limits.shapes()
-            || self.next_id == u32::MAX
         {
             return None;
         }
+        let next_id = self.next_id.checked_add(1)?;
         let added = media_parts::fragment_usage(fragment.as_bytes()).ok()?;
         let nodes = self.media.nodes.saturating_add(added.nodes);
         let strings = self.media.strings.saturating_add(added.strings);
@@ -205,7 +205,7 @@ impl Index {
             && fragment.len() <= physical.max_xml_attribute_bytes();
         Some(Self {
             offset: self.offset + fragment.len(),
-            next_id: self.next_id + 1,
+            next_id,
             media: XmlUsage {
                 events,
                 nodes,
@@ -227,6 +227,40 @@ mod tests {
 
     fn slide() -> Arc<Vec<u8>> {
         Arc::new(format!(r#"<p:sld xmlns:p="{}"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="seed"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/></p:sp></p:spTree></p:cSld><p:timing><p:spTgt spid="55"/></p:timing></p:sld>"#, media_parts::PML).into_bytes())
+    }
+
+    #[test]
+    fn shape_tree_identity_sets_the_floor_for_cached_and_uncached_additions() {
+        for pml in [media_parts::PML, media_parts::STRICT_PML] {
+            let cache = TextBoxCache::default();
+            let source = |id: u32| {
+                Arc::new(format!(
+                    r#"<s:sld xmlns:s="{pml}"><s:cSld><s:spTree><s:nvGrpSpPr><s:cNvPr id="{id}" name="root"/><s:cNvGrpSpPr/><s:nvPr/></s:nvGrpSpPr><s:grpSpPr/><s:sp><s:nvSpPr><s:cNvPr id="2" name="seed"/><s:cNvSpPr/><s:nvPr/></s:nvSpPr><s:spPr/></s:sp></s:spTree></s:cSld></s:sld>"#
+                ).into_bytes())
+            };
+            let append = |xml: &Arc<Vec<u8>>, indexed: bool| {
+                cache.append(
+                    xml,
+                    indexed.then(|| Arc::clone(xml)),
+                    None,
+                    "new",
+                    (0, 0, 3, 4),
+                    1 << 20,
+                    Limits::DEFAULT,
+                    litchi_opc::SourceLimits::default(),
+                )
+            };
+            let mut current = source(4);
+            for expected in [5, 6] {
+                let ordinary = append(&current, false).unwrap();
+                let (next, id) = append(&current, true).unwrap();
+                assert_eq!(id, expected);
+                assert_eq!(ordinary, (Arc::clone(&next), id));
+                assert!(cache.counts(&next).is_some());
+                current = next;
+            }
+            assert!(append(&source(u32::MAX), true).is_err());
+        }
     }
 
     #[test]

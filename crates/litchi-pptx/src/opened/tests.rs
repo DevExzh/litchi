@@ -4125,6 +4125,22 @@ fn general_shapes_picture_parts_and_modern_extensions_are_atomic_and_reversible(
 }
 
 #[test]
+fn shape_transfer_reserves_the_destination_tree_identity() -> Result<()> {
+    let source = opened_plain_slide_package()?.opened_presentation()?;
+    let mut destination = opened_plain_slide_package()?;
+    rewrite_slide_xml(&mut destination, 0, |xml| {
+        xml.replacen(r#"<p:cNvPr id="1""#, r#"<p:cNvPr id="50""#, 1)
+    })?;
+    let snapshot = destination.opened_presentation()?;
+    let mut transfer = snapshot.edit();
+    assert_eq!(
+        transfer.transfer_shape(&source, 0usize, 0usize, 0usize)?,
+        51
+    );
+    Ok(())
+}
+
+#[test]
 fn picture_shape_transfer_copies_relationship_closure_and_remaps_identity() -> Result<()> {
     let mut source_package = opened_two_slide_package()?;
     let source_root = source_package.opened_presentation()?;

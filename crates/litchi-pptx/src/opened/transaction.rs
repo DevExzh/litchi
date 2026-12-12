@@ -1601,11 +1601,13 @@ impl Edit {
         )?;
         let mut candidate = self.working.clone();
         publish_transfer(source.package.as_ref(), &mut candidate, &mapping)?;
-        let destination_scene = crate::shape::Scene::read(
-            candidate.get_part(&destination.part_name)?.blob(),
-            self.semantic_limits().shape(),
+        let destination_xml = candidate.get_part(&destination.part_name)?.blob();
+        let destination_scene =
+            crate::shape::Scene::read(destination_xml, self.semantic_limits().shape())?;
+        let shape_id_mapping = plan_shape_identity_transfer(
+            shape_id_floor(&destination_scene, destination_xml)?,
+            &source_shape_ids,
         )?;
-        let shape_id_mapping = plan_shape_identity_transfer(&destination_scene, &source_shape_ids)?;
         let shape_id = *shape_id_mapping.get(&source_shape_id).ok_or_else(|| {
             invalid("opened-presentation transferred root identity mapping disappeared")
         })?;
@@ -3359,22 +3361,23 @@ pub(crate) fn next_shape_id(scene: &crate::shape::Scene<'_>, label: &str) -> Res
             "opened-presentation shape authoring refuses an MCE-rewritten scene",
         ));
     }
-    let maximum_shape_id = scene
-        .iter()
-        .filter_map(crate::shape::Shape::id)
-        .max()
-        .unwrap_or(1);
-    let maximum_reference_id = max_shape_reference_id(scene.xml())?;
-    maximum_shape_id
-        .max(maximum_reference_id.unwrap_or(1))
+    shape_id_floor(scene, scene.xml())?
         .checked_add(1)
         .ok_or_else(|| invalid(format!("opened-presentation {label} shape ID overflow")))
 }
 
-/// Find shape identities that are referenced outside the scene's ordinary
-/// `cNvPr/@id` records.  Office uses these values for timing targets and
-/// connector endpoints, so allocating only above visible shape IDs can still
-/// activate a dangling reference or retarget an existing animation.
+fn shape_id_floor(scene: &crate::shape::Scene<'_>, xml: &[u8]) -> Result<u32> {
+    let model_max = scene
+        .iter()
+        .filter_map(crate::shape::Shape::id)
+        .max()
+        .unwrap_or(1);
+    Ok(model_max.max(max_shape_reference_id(xml)?.unwrap_or(1)))
+}
+
+/// Reserve non-visual identities throughout the part, including the shape
+/// tree's own group, which has no scene entry. Timing targets and connector
+/// endpoints also reserve IDs even when their shapes are absent.
 fn max_shape_reference_id(xml: &[u8]) -> Result<Option<u32>> {
     const P14: &[u8] = b"http://schemas.microsoft.com/office/powerpoint/2010/main";
     let mut reader = NsReader::from_reader(xml);
@@ -3395,40 +3398,30 @@ fn max_shape_reference_id(xml: &[u8]) -> Result<Option<u32>> {
             ResolveResult::Bound(Namespace(value)) => value,
             _ => continue,
         };
-        let (accepted_namespace, attribute_name) = if (namespace
-            == crate::namespace::PRESENTATIONML_NAMESPACE
-            || namespace == crate::namespace::STRICT_PRESENTATIONML_NAMESPACE)
-            && matches!(
-                local.as_ref(),
-                b"spTgt" | b"bldP" | b"bldDgm" | b"bldOleChart" | b"bldGraphic" | b"control"
-            ) {
-            (true, b"spid".as_slice())
-        } else if namespace == P14 && local.as_ref() == b"bmkTgt" {
-            (true, b"spid".as_slice())
-        } else if namespace == P14
-            && matches!(
-                local.as_ref(),
-                b"triggerEvt"
-                    | b"playEvt"
-                    | b"stopEvt"
-                    | b"pauseEvt"
-                    | b"resumeEvt"
-                    | b"seekEvt"
-                    | b"nullEvt"
+        let attribute_name = match (namespace, local.as_ref()) {
+            (
+                crate::namespace::PRESENTATIONML_NAMESPACE
+                | crate::namespace::STRICT_PRESENTATIONML_NAMESPACE,
+                b"cNvPr",
+            ) => b"id".as_slice(),
+            (
+                crate::namespace::PRESENTATIONML_NAMESPACE
+                | crate::namespace::STRICT_PRESENTATIONML_NAMESPACE,
+                b"spTgt" | b"bldP" | b"bldDgm" | b"bldOleChart" | b"bldGraphic" | b"control",
             )
-        {
-            (true, b"objId".as_slice())
-        } else if (namespace == litchi_ooxml_common::xml::DRAWINGML_NAMESPACE
-            || namespace == litchi_ooxml_common::xml::STRICT_DRAWINGML_NAMESPACE)
-            && matches!(local.as_ref(), b"stCxn" | b"endCxn")
-        {
-            (true, b"id".as_slice())
-        } else {
-            (false, &[][..])
+            | (P14, b"bmkTgt") => b"spid".as_slice(),
+            (
+                P14,
+                b"triggerEvt" | b"playEvt" | b"stopEvt" | b"pauseEvt" | b"resumeEvt" | b"seekEvt"
+                | b"nullEvt",
+            ) => b"objId".as_slice(),
+            (
+                litchi_ooxml_common::xml::DRAWINGML_NAMESPACE
+                | litchi_ooxml_common::xml::STRICT_DRAWINGML_NAMESPACE,
+                b"stCxn" | b"endCxn",
+            ) => b"id".as_slice(),
+            _ => continue,
         };
-        if !accepted_namespace {
-            continue;
-        }
         for attribute in element.checked_attributes() {
             let attribute = attribute.map_err(|error| Error::Xml(error.to_string()))?;
             if attribute.key.as_ref() != attribute_name {
@@ -3553,7 +3546,7 @@ fn shape_transfer_refusal(kind: crate::ShapeTransferRefusal, _detail: impl Into<
 }
 
 fn plan_shape_identity_transfer(
-    destination: &crate::shape::Scene<'_>,
+    mut next: u32,
     source_ids: &BTreeSet<u32>,
 ) -> Result<HashMap<u32, u32>> {
     if source_ids.is_empty() {
@@ -3561,11 +3554,6 @@ fn plan_shape_identity_transfer(
             "opened-presentation transferred shape has no non-visual identities",
         ));
     }
-    let mut next = destination
-        .iter()
-        .filter_map(crate::shape::Shape::id)
-        .max()
-        .unwrap_or(1);
     let mut mapping = HashMap::new();
     mapping
         .try_reserve(source_ids.len())
