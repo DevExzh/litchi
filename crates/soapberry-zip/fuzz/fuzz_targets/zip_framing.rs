@@ -13,7 +13,7 @@ use soapberry_zip::{
     ErrorKind, LimitResource, RECOMMENDED_BUFFER_SIZE,
     office::{ArchiveLimits, ArchiveReader, IndexedArchive},
 };
-use zip::{Member, Plan};
+use zip::{Directory, Member, Plan};
 
 #[global_allocator]
 static ALLOCATOR: budget::Counting = budget::Counting;
@@ -42,15 +42,21 @@ fn members(u: &mut Unstructured<'_>) -> libfuzzer_sys::arbitrary::Result<Vec<Mem
     Ok(members)
 }
 
-fn declared(members: &[Member]) -> ArchiveLimits {
+/// Limits at the archive's declared values. File count and metadata are
+/// charged for the central records as written, so duplicate records and
+/// ZIP64 extra fields a plan adds do not exhaust those budgets before the
+/// checks for the defects themselves run.
+fn declared(members: &[Member], directory: Directory) -> ArchiveLimits {
     ArchiveLimits {
-        max_files: members.len(),
+        max_files: members.len().max(directory.records),
         max_member_name_bytes: members
             .iter()
             .map(|m| m.name.len() as u64)
             .max()
             .unwrap_or(1),
-        max_metadata_bytes: members.iter().map(|m| 46 + m.name.len() as u64).sum(),
+        max_metadata_bytes: directory
+            .bytes
+            .max(members.iter().map(|m| 46 + m.name.len() as u64).sum()),
         max_compressed_size: members
             .iter()
             .map(|m| m.payload.len() as u64)
@@ -109,8 +115,8 @@ fuzz_target!(|data: &[u8]| {
     let Ok(plan) = Plan::arbitrary(&mut u, members.len(), 4) else {
         return;
     };
-    let bytes = zip::build(&members, &plan);
-    let exact = declared(&members);
+    let (bytes, directory) = zip::build_with_directory(&members, &plan);
+    let exact = declared(&members, directory);
     let bound = 8 * (bytes.len() + exact.max_total_size as usize) + (16 << 20);
     budget::within(bound, "framing", || {
         let result = read_all(&bytes, exact);

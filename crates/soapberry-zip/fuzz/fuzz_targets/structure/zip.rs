@@ -440,6 +440,22 @@ fn central_record(out: &mut Vec<u8>, fields: &Fields, archive_end: u64) {
 
 /// Writes `members` with the framing defects in `plan`.
 pub fn build(members: &[Member], plan: &Plan) -> Vec<u8> {
+    build_with_directory(members, plan).0
+}
+
+/// The central directory as written, duplicate records and ZIP64 extra
+/// fields included.
+#[derive(Clone, Copy, Debug)]
+pub struct Directory {
+    /// Bytes the central records take.
+    pub bytes: u64,
+    /// Number of central records.
+    pub records: usize,
+}
+
+/// Writes `members` with the framing defects in `plan`, returning the
+/// archive and its central directory.
+pub fn build_with_directory(members: &[Member], plan: &Plan) -> (Vec<u8>, Directory) {
     let estimate: u64 = members.iter().map(|m| m.payload.len() as u64 + 128).sum();
     let archive_end = estimate + 4096;
     let mut out = vec![0u8; usize::from(plan.tail.prefix)];
@@ -563,7 +579,11 @@ pub fn build(members: &[Member], plan: &Plan) -> Vec<u8> {
             index += 1;
             continue;
         }
-        if descriptor.is_some() && !matches!(defects.first(), Some(Defect::LocalSizes { .. })) {
+        if descriptor.is_some()
+            && !defects
+                .iter()
+                .any(|d| matches!(d, Defect::LocalSizes { .. }))
+        {
             local.crc = 0;
             local.compressed = 0;
             local.expanded = 0;
@@ -614,6 +634,10 @@ pub fn build(members: &[Member], plan: &Plan) -> Vec<u8> {
         central_record(&mut out, central, archive_end);
     }
     let size = out.len() as u64 - directory;
+    let written = Directory {
+        bytes: size,
+        records: centrals.len(),
+    };
     let count = shift(centrals.len() as u64, plan.tail.count_delta.into());
     let offset = shift(directory, plan.tail.offset_delta.into());
     let size = shift(size, plan.tail.size_delta.into());
@@ -652,7 +676,7 @@ pub fn build(members: &[Member], plan: &Plan) -> Vec<u8> {
     put32(&mut out, offset);
     put16(&mut out, 0);
     out.extend(std::iter::repeat_n(0x50u8, usize::from(plan.tail.suffix)));
-    out
+    (out, written)
 }
 
 /// Padding members that stay out of the document model.
