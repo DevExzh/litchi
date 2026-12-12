@@ -737,6 +737,19 @@ impl Reader<'_, '_, '_> {
                 },
                 None => Line::Inherit,
             };
+            // A missing Impress drawing style can supply a visible outline
+            // and fill. Inheriting the PowerPoint theme may erase the shape.
+            if matches!(self.target, FileFormat::Ppt | FileFormat::Pptx)
+                && matches!(
+                    s.kind,
+                    ShapeKind::Shape { text_box: false } | ShapeKind::Connector
+                )
+                && (matches!(s.line, Line::Inherit)
+                    || (!matches!(s.kind, ShapeKind::Connector) && matches!(s.fill, Fill::Inherit)))
+            {
+                self.rec
+                    .degraded(Category::Shapes, loc, Reason::Approximated)?;
+            }
             if let Some(t) = &mut s.text {
                 let pads = [
                     "padding-left",
@@ -1180,6 +1193,12 @@ impl Reader<'_, '_, '_> {
                 } else {
                     right = c.saturating_add(cell.grid_span as usize).min(cols);
                     if cell.row_span > 1 {
+                        if cell.grid_span > 1 {
+                            // A rectangular merge needs both continuation
+                            // directions on the interior DrawingML cells.
+                            self.rec
+                                .degraded(Category::Tables, loc, Reason::NotRepresentable)?;
+                        }
                         vertical[c..right].fill((r.saturating_add(cell.row_span as usize), c));
                     }
                 }

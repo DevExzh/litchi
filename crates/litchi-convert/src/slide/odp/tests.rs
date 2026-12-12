@@ -1085,3 +1085,36 @@ fn ordinary_impress_whitespace_collapses_across_styled_runs_only() {
         );
     }
 }
+
+#[test]
+fn missing_impress_paint_is_a_shape_finding_even_for_empty_rectangles() {
+    for text in ["", "<text:p>Label</text:p>"] {
+        let src = odp(
+            "",
+            &format!(
+                r#"<draw:rect svg:x="1cm" svg:y="2cm" svg:width="5cm" svg:height="2cm">{text}</draw:rect>"#
+            ),
+        );
+        let result = convert(&src, FileFormat::Pptx, &Options::new()).unwrap();
+        assert!(
+            result
+                .report
+                .findings_in(crate::Category::Shapes)
+                .any(|f| f.reason == crate::Reason::Approximated)
+        );
+    }
+}
+
+#[test]
+fn a_rectangular_table_merge_requires_a_layout_finding() {
+    let cell = r#"<table:table-cell><text:p>C2</text:p></table:table-cell>"#;
+    let page = format!(
+        r#"<draw:frame svg:x="1cm" svg:y="2cm" svg:width="9cm" svg:height="3cm"><table:table><table:table-column table:number-columns-repeated="3"/><table:table-row><table:table-cell table:number-rows-spanned="2" table:number-columns-spanned="2"/><table:covered-table-cell/>{cell}</table:table-row><table:table-row><table:covered-table-cell/><table:covered-table-cell/>{cell}</table:table-row></table:table></draw:frame>"#
+    );
+    let (_, report) = deck_of(&odp("", &page));
+    assert!(
+        report
+            .findings_in(crate::Category::Tables)
+            .any(|f| f.reason == crate::Reason::NotRepresentable)
+    );
+}
