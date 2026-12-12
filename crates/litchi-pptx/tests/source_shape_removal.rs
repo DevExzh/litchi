@@ -1053,3 +1053,128 @@ mod namespace_declarations {
         }
     }
 }
+
+fn assert_published_source_patch(
+    source: &SourcePackage,
+    after: &SourcePackage,
+    patch: &SourcePatch,
+) {
+    let before = source.to_bytes().unwrap();
+    let published = after.to_bytes().unwrap();
+    let forward = transported(patch);
+    let inverse = transported(&patch.inverse());
+    let applied = source.apply(&forward).unwrap().into_package();
+    assert_eq!(applied.to_bytes().unwrap(), published);
+    assert_eq!(
+        applied
+            .apply(&inverse)
+            .unwrap()
+            .into_package()
+            .to_bytes()
+            .unwrap(),
+        before
+    );
+    assert_eq!(
+        members(
+            &open_source(&published)
+                .apply(&inverse)
+                .unwrap()
+                .into_package()
+                .to_bytes()
+                .unwrap()
+        ),
+        members(&before)
+    );
+}
+
+fn connector_deck(tag: &str, main: &str) -> Vec<u8> {
+    let before = fixture(1, 2);
+    let target = shape_ids(&before)[0];
+    let connector = format!(
+        r#"<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="8" name="Connector"/><p:cNvCxnSpPr><d:{tag} xmlns:d="http://schemas.openxmlformats.org/drawingml/2006/{main}" id="{target}" idx="0"/></p:cNvCxnSpPr><p:nvPr/></p:nvCxnSpPr><p:spPr/></p:cxnSp>"#
+    );
+    inject(&before, "</p:spTree>", &connector)
+}
+
+#[test]
+fn connector_targets_are_protected_at_staging_in_both_editors() {
+    for tag in ["stCxn", "endCxn"] {
+        for spelling in ["main", "m&#97;in", "ma&#x69;n"] {
+            let bytes = connector_deck(tag, spelling);
+            let source = open_source(&bytes);
+            let mut edit = source.edit().unwrap();
+            edit.set_shape_text(0, 1usize, "kept").unwrap();
+            let error = edit.remove_shape(0, 0usize).unwrap_err();
+            assert_eq!(
+                error.refusal().unwrap().kind(),
+                litchi_core::edit::RefusalKind::UnsupportedTarget
+            );
+            let (after, patch) = edit.commit().unwrap().into_parts();
+            assert_eq!(source_texts(&after)[1], "kept");
+            assert_published_source_patch(&source, &after, &patch);
+            assert_eq!(source.to_bytes().unwrap(), bytes);
+
+            let eager = Package::from_reader(std::io::Cursor::new(bytes)).unwrap();
+            let mut edit = eager.edit().unwrap();
+            let error = edit.remove_shape(0usize, 0usize).unwrap_err();
+            assert_eq!(
+                error.refusal().unwrap().kind(),
+                litchi_core::edit::RefusalKind::UnsupportedTarget
+            );
+            assert!(edit.commit().unwrap().patch().is_noop());
+        }
+    }
+}
+
+#[test]
+fn removal_staging_checks_the_restored_tree_before_publication() {
+    let bytes = fixture(1, 2);
+    let id = shape_ids(&bytes)[0];
+    let duplicate = rewrite_slide(&bytes, |xml| {
+        String::from_utf8(xml)
+            .unwrap()
+            .replacen(r#"<p:cNvPr id="1""#, &format!(r#"<p:cNvPr id="{id}""#), 1)
+            .into_bytes()
+    });
+    assert_ne!(duplicate, bytes);
+    assert_source_remove_refused(&duplicate);
+    let misplaced = rewrite_slide(&bytes, |xml| {
+        String::from_utf8(xml)
+            .unwrap()
+            .replacen("<p:sp>", "<p:extLst/><p:sp>", 1)
+            .into_bytes()
+    });
+    assert_source_remove_refused(&misplaced);
+    let source = open_source(&misplaced);
+    let mut edit = source.edit().unwrap();
+    assert!(edit.add_text_box(0, "new", (0, 0, 100, 100)).is_err());
+    assert!(edit.commit().unwrap().patch().is_noop());
+}
+
+#[test]
+fn drawing_ids_skip_tokens_but_reserve_decimal_references() {
+    let initial = fixture(1, 2);
+    let next = shape_ids(&initial).into_iter().max().unwrap() + 1;
+    for (value, expected) in [
+        ("_x0000_s1031", next),
+        ("CheckBox1", next),
+        ("name", next),
+        (" +01031 ", 1032),
+        ("&#x31;031", 1032),
+    ] {
+        for prefix in ["main", "ma&#x69;n"] {
+            let controls = format!(
+                r#"<p:controls><q:control xmlns:q="http://schemas.openxmlformats.org/presentationml/2006/{prefix}" spid="{value}" name="Option"/></p:controls>"#
+            );
+            let bytes = inject(&initial, "</p:cSld>", &controls);
+            let source = open_source(&bytes);
+            let mut edit = source.edit().unwrap();
+            assert_eq!(
+                edit.add_text_box(0, "new", (0, 0, 100, 100)).unwrap(),
+                expected
+            );
+            let (after, patch) = edit.commit().unwrap().into_parts();
+            assert_published_source_patch(&source, &after, &patch);
+        }
+    }
+}

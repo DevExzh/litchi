@@ -106,6 +106,14 @@ pub(crate) fn normalize_shape_removal_pair_with_limits(
             spans.push(root.common().span()?.range(complete.len())?);
         }
     }
+    // A newly authored root may reuse the ID of a removed group child.
+    // Its canonical bytes and identity floor are checked below. Only the
+    // retained part of the candidate can prove a child survived.
+    for root in &candidate_roots[retained_count..] {
+        if let Some(id) = root.id() {
+            ids.remove(&id);
+        }
+    }
     // A retained group may also have lost children. Use the outermost
     // missing spans so a removed group's descendants are stripped only once.
     let mut nested = Vec::new();
@@ -138,17 +146,8 @@ pub(crate) fn normalize_shape_removal_pair_with_limits(
     if spans.is_empty() {
         return Ok(None);
     }
-    // A durable removal also authorizes restoration. A bad addition must
-    // not be admitted by proving it backwards as a plain deletion.
-    if let Some(last) = complete_roots.last() {
-        check_tree_order(complete, last.span()?.range(complete.len())?.end)?;
-    }
-    ids.clear();
-    let mut unique = true;
-    super::transaction::visit_shape_ids(complete, |id| unique &= ids.insert(id), |_| {})?;
-    if !unique {
-        return Ok(None);
-    }
+    drop(ids);
+    validate_removal_source(complete, &scene)?;
     let mut removed_ids = BTreeSet::new();
     let mut range_index = 0;
     let mut retained_max = 0;
@@ -200,19 +199,6 @@ pub(crate) fn normalize_shape_removal_pair_with_limits(
         Err(Error::Refused(_)) => return Ok(None),
         Err(error) => return Err(error),
     }
-    // The inverse direction must not prove an unsafe deletion by ignoring
-    // an endpoint whose DrawingML binding contains an XML reference.
-    if crate::namespace::reader::referenced_declarations(candidate)? {
-        let mut dangling = false;
-        super::transaction::visit_shape_ids(
-            candidate,
-            |_| {},
-            |id| dangling |= removed_ids.contains(&id),
-        )?;
-        if dangling {
-            return Ok(None);
-        }
-    }
     Ok(Some(if forward {
         NormalizedPair {
             before: normalized_complete,
@@ -226,9 +212,29 @@ pub(crate) fn normalize_shape_removal_pair_with_limits(
     }))
 }
 
-fn check_tree_order(xml: &[u8], end: usize) -> Result<usize> {
-    let boundary = shape_tree_boundary(xml)?.0;
-    if end > boundary {
+/// A reversible removal must also be able to restore the entire source
+/// tree, including identities outside the visible scene.
+pub(super) fn validate_removal_source(xml: &[u8], scene: &crate::shape::Scene<'_>) -> Result<()> {
+    if let Some(last) = scene.roots().last() {
+        check_tree_order(xml, last.span()?.range(xml.len())?.end)?;
+    }
+    let mut ids = BTreeSet::new();
+    let mut unique = true;
+    super::transaction::visit_shape_ids(xml, |id| unique &= ids.insert(id), |_| {})?;
+    if !unique {
+        return Err(invalid(
+            "shape removal would restore duplicate non-visual IDs",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn check_tree_order(
+    xml: &[u8],
+    end: usize,
+) -> Result<(usize, usize, quick_xml::encoding::Decoder)> {
+    let boundary = shape_tree_boundary(xml)?;
+    if end > boundary.0 {
         return Err(invalid(
             "a shape follows the shape tree's p:extLst. Please regenerate the edit from the original presentation",
         ));
@@ -282,7 +288,7 @@ pub(super) fn strip_text_box_suffix(
         span.end = next.end;
         last_id = id;
     }
-    let boundary = check_tree_order(candidate, span.end)?;
+    let boundary = check_tree_order(candidate, span.end)?.0;
     if span.end != boundary {
         return Ok(None);
     }

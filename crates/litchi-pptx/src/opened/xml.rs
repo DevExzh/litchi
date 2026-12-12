@@ -2515,6 +2515,7 @@ pub(crate) fn stage_shape_removal_from(
         ));
     }
     let (span, removed_identities, shape_count) = shape_removal_plan_in(&original, xml, key)?;
+    super::removal_proof::validate_removal_source(xml, &original)?;
     let candidate = super::group_bounds::remove_from(
         xml,
         &original,
@@ -2566,10 +2567,18 @@ pub(crate) fn validate_shape_removal_dependencies(
     removed_identities: &BTreeSet<u32>,
 ) -> Result<()> {
     let references = shape_reference_ids(candidate)?;
-    if references
-        .iter()
-        .any(|identity| removed_identities.contains(identity))
-    {
+    let mut dangling = !references.is_disjoint(removed_identities);
+    // Check both spellings before staging the candidate and when proving
+    // either direction of a durable removal. Keep the lexical guard for
+    // unknown associations that cannot safely be rewritten.
+    if !dangling && crate::namespace::reader::referenced_declarations(candidate)? {
+        super::transaction::visit_shape_ids(
+            candidate,
+            |_| {},
+            |id| dangling |= removed_identities.contains(&id),
+        )?;
+    }
+    if dangling {
         return Err(Error::refused(
             litchi_core::edit::RefusalKind::UnsupportedTarget,
             "remove_shape",
