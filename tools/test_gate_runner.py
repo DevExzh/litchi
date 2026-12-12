@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 from pathlib import Path
 import subprocess
 import sys
@@ -225,38 +226,66 @@ class GateRunnerTests(unittest.TestCase):
             self.assertEqual(result.returncode, 127)
             self.assertIn("real cargo not found", result.stderr)
 
+    def run_scratch_gate(self, root: Path, extra_env: dict[str, str],
+                         setup=None) -> tuple[subprocess.CompletedProcess[str], Path, Path]:
+        """Run row ppt-alone in a scratch checkout with a fake toolchain.
+
+        The fake cargo records the CARGO_TARGET_DIR it was given.
+        """
+        checkout = root / "checkout"
+        (checkout / "tools").mkdir(parents=True)
+        (checkout / "tools/gate").symlink_to(ROOT / "tools/gate")
+        if setup is not None:
+            setup(checkout)
+        bin_dir = root / "cargo-home/bin"
+        bin_dir.mkdir(parents=True)
+        seen = root / "seen-target"
+        for tool in ("cargo", "rustc"):
+            fake = bin_dir / tool
+            fake.write_text(f'#!/bin/sh\nprintf %s "$CARGO_TARGET_DIR" > {shlex.quote(str(seen))}\n')
+            fake.chmod(0o755)
+        out = root / "out"
+        env = {
+            "PATH": "/usr/bin:/bin",
+            "HOME": str(root),
+            "CARGO_HOME": str(root / "cargo-home"),
+            "LITCHI_REAL_CARGO": str(bin_dir / "cargo"),
+            "LITCHI_GATE_NO_SCOPE": "1",
+            "GATE_DIR": str(checkout),
+            "GATE_OUT": str(out),
+            "GATE_TMPDIR": str(root / "tmp"),
+            **extra_env,
+        }
+        result = subprocess.run(
+            ["/bin/bash", str(RUNNER), "scratch-gate", "ppt-alone"],
+            cwd=root, env=env, capture_output=True, text=True,
+        )
+        return result, out, seen
+
     def test_inherited_target_dir_is_ignored(self) -> None:
-        with tempfile.TemporaryDirectory() as scratch:
+        with tempfile.TemporaryDirectory(prefix="gate runner ") as scratch:
             root = Path(scratch)
-            checkout = root / "checkout"
-            (checkout / "tools").mkdir(parents=True)
-            (checkout / "tools/gate").symlink_to(ROOT / "tools/gate")
-            bin_dir = root / "cargo-home/bin"
-            bin_dir.mkdir(parents=True)
-            seen = root / "seen-target"
-            for tool in ("cargo", "rustc"):
-                fake = bin_dir / tool
-                fake.write_text(f'#!/bin/sh\nprintf %s "$CARGO_TARGET_DIR" > {seen}\n')
-                fake.chmod(0o755)
-            out = root / "out"
-            env = {
-                "PATH": "/usr/bin:/bin",
-                "HOME": str(root),
-                "CARGO_HOME": str(root / "cargo-home"),
-                "LITCHI_REAL_CARGO": str(bin_dir / "cargo"),
-                "LITCHI_GATE_NO_SCOPE": "1",
-                "GATE_DIR": str(checkout),
-                "CARGO_TARGET_DIR": str(root / "build-cache"),
-                "GATE_OUT": str(out),
-                "GATE_TMPDIR": str(root / "tmp"),
-            }
-            subprocess.run(
-                ["/bin/bash", str(RUNNER), "inherited-target", "ppt-alone"],
-                cwd=root, env=env, capture_output=True, text=True,
-            )
+            _, out, seen = self.run_scratch_gate(root, {"CARGO_TARGET_DIR": str(root / "build-cache")})
             self.assertIn("ppt-alone=0", (out / "summary.txt").read_text())
-            self.assertEqual(seen.read_text(), str(checkout / "target"))
+            self.assertEqual(seen.read_text(), str(root / "checkout/target"))
             self.assertFalse((root / "build-cache").exists())
+
+    def test_symlinked_checkout_target_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="gate runner ") as scratch:
+            root = Path(scratch)
+            sentinel = root / "external/target/debug/keep"
+            sentinel.parent.mkdir(parents=True)
+            sentinel.write_text("keep")
+
+            def link_target(checkout: Path) -> None:
+                (checkout / "target").symlink_to(root / "external/target")
+
+            result, out, seen = self.run_scratch_gate(root, {"GATE_TARGET_MAX_GB": "0"}, link_target)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn("symbolic link", result.stderr)
+            self.assertTrue(sentinel.is_file())
+            self.assertFalse(out.exists())
+            self.assertFalse(seen.exists())
 
     def test_shim_is_first_on_the_gate_path(self) -> None:
         text = RUNNER.read_text()

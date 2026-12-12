@@ -149,6 +149,12 @@ selected() {  # selected <index> <name>
 SELECT=("$@")
 G=${GATE_OUT:-$GATE_DIR/target/gate-results/$NAME}
 export GATE_RESULTS=$G
+# The headroom check deletes generated caches under the target; a symbolic
+# link would point that deletion at a directory the gate does not own.
+if [ -L "$CARGO_TARGET_DIR" ]; then
+    echo "$CARGO_TARGET_DIR is a symbolic link; replace it with a real directory" >&2
+    exit 2
+fi
 mkdir -p "$TMPDIR" "$G" "$CARGO_TARGET_DIR"
 
 {
