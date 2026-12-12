@@ -9,6 +9,9 @@
 | `parse_iwork` | Open Pages, Numbers and Keynote packages and read their contents. |
 | `office_batch` | Apply short metadata and content edits to Word, Excel and PowerPoint files and reopen them. |
 | `office_container_limits` | Open, save and convert Office files at their directory and expanded-size limits. |
+| `office_zip_framing` | Open, save and convert Office and OpenDocument files whose ZIP headers disagree with each other. |
+| `office_cfb_tables` | Open, save and convert Word, Excel and PowerPoint compound files with broken sector chains and directory links. |
+| `markup_limits` | Check XML, RTF group, spreadsheet repeat and cell-range limits at and just above their boundaries. |
 | `package_limits` | Open, publish and convert generated Word packages with different sizes and entry layouts. |
 | `compound_workbook` | Check directory, sector-table and sheet-count limits on compound Excel workbooks. |
 | `odf_grid_limits` | Check XML limits and repeated rows and columns in OpenDocument spreadsheets. |
