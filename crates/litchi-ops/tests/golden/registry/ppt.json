@@ -815,6 +815,28 @@
           "set": true,
           "get": true
         },
+        "indent": {
+          "type": "length",
+          "unit": "emu",
+          "constraint": {
+            "minEmu": -52017612,
+            "maxEmu": 52017612
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "marginLeft": {
+          "type": "length",
+          "unit": "emu",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 52017612
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "font": {
           "type": "string",
           "add": false,
@@ -1130,6 +1152,28 @@
         },
         "spaceAfter": {
           "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "indent": {
+          "type": "length",
+          "unit": "emu",
+          "constraint": {
+            "minEmu": -52017612,
+            "maxEmu": 52017612
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "marginLeft": {
+          "type": "length",
+          "unit": "emu",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 52017612
+          },
           "add": false,
           "set": true,
           "get": true
@@ -1710,7 +1754,7 @@
             "vertical270"
           ],
           "add": false,
-          "set": true,
+          "set": false,
           "get": true
         },
         "wrap": {
@@ -2150,16 +2194,14 @@
         },
         "link": {
           "type": "string",
-          "clearable": true,
           "add": false,
-          "set": true,
+          "set": false,
           "get": true
         },
         "tooltip": {
           "type": "string",
-          "clearable": true,
           "add": false,
-          "set": true,
+          "set": false,
           "get": true
         }
       },
@@ -2560,15 +2602,23 @@
         "indent": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": -52017612,
+            "maxEmu": 52017612
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "marginLeft": {
           "type": "length",
           "unit": "emu",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 52017612
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "level": {
@@ -3945,6 +3995,15 @@
       "code": "unsupported_path",
       "followUp": "none: out of scope",
       "reason": "OfficeCLI's diagram renders Mermaid text into shapes or a picture; rendering is outside the unified API, and SmartArt is the smartart element"
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
+      "element": "paragraph",
+      "context": "shared-text-ruler",
+      "code": "unsupported_capability",
+      "followUp": "Set marginLeft and indent on the containing shape to update all paragraphs",
+      "reason": "A PPT text ruler stores one margin and first-line position per level. A paragraph cannot change offsets shared with unselected paragraphs. Both the margin and the resulting first-line position must fit nonnegative native coordinates."
     },
     {
       "subject": "operation",
