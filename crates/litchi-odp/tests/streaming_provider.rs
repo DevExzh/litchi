@@ -411,12 +411,23 @@ fn adjacent_control_spacing_matches_builder_and_reopens() {
     assert_report_matches(&report, &specs);
     assert_same_members(&output, &control);
     assert!(content_xml(&output).contains("<text:tab/><text:s/><text:tab/>"));
-    let reopened = reopened_text(&output);
-    assert_eq!(reopened.len(), specs.len());
-    for ((title, body), (actual_title, actual_body)) in specs.iter().zip(reopened) {
-        assert_eq!(actual_title.as_deref(), *title);
-        assert_eq!(actual_body, body.replace('\r', "\n"));
-    }
+    let presentation = Package::from_bytes(&output)
+        .unwrap()
+        .presentation()
+        .unwrap();
+    let slides = presentation.slides().unwrap();
+    assert_eq!(slides.len(), specs.len());
+    assert_eq!(slides[0].text().unwrap(), specs[0].1.replace('\r', "\n"));
+    assert_eq!(slides[1].title().unwrap(), specs[1].0);
+    // Whitespace-only body frames are exposed as object shapes.
+    let objects: Vec<_> = slides[1]
+        .shapes()
+        .unwrap()
+        .iter()
+        .filter(|shape| shape.presentation_class() == Some("object"))
+        .collect();
+    assert_eq!(objects.len(), 1);
+    assert_eq!(objects[0].text().unwrap(), specs[1].1);
     assert_eq!(budget.used(Resource::Memory), 0);
 }
 
