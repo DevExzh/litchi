@@ -21,6 +21,9 @@ const CHART_NON_STYLE_MESSAGE_TYPE: u32 = 5_023;
 
 type TestResult<T> = Result<T, Box<dyn std::error::Error>>;
 
+#[path = "support/archive_framing.rs"]
+mod archive_framing;
+
 fn reference(identifier: u64) -> tsp::Reference {
     tsp::Reference {
         identifier,
@@ -779,5 +782,85 @@ fn chart_title_rejects_shared_non_style_ownership() -> TestResult<()> {
         Err(ChartTitleError::InvalidSource)
     ));
     assert_eq!(exact_bytes(&package)?, before);
+    Ok(())
+}
+
+/// Set the first chart title on `source`, then check that the patch applies
+/// to a fresh copy of the source and that its inverse restores the exact
+/// source from the reopened edited package.
+fn assert_chart_title_round_trips(source: &[u8], title: &str) -> TestResult<Vec<u8>> {
+    let commit = Package::from_bytes(source)?
+        .edit_slide_chart_title(0usize, 0usize)?
+        .set(title)?
+        .commit()?;
+    let target = exact_bytes(commit.package())?;
+    let applied = Package::from_bytes(source)?.apply_slide_chart_title(commit.patch())?;
+    assert_eq!(exact_bytes(applied.package())?, target);
+    let reopened = Package::from_bytes(&target)?;
+    assert_eq!(
+        reopened.slide_chart_title(0usize, 0usize)?,
+        Some(title.to_owned())
+    );
+    let restored = reopened.apply_slide_chart_title(&commit.patch().inverse())?;
+    assert_eq!(exact_bytes(restored.package())?, source);
+    let redone = Package::from_bytes(source)?
+        .apply_slide_chart_title(&commit.patch().inverse().inverse())?;
+    assert_eq!(exact_bytes(redone.package())?, target);
+    Ok(target)
+}
+
+fn chart_title_framing(package: &[u8]) -> TestResult<(usize, usize)> {
+    archive_framing::message_length_framing(
+        package,
+        DOCUMENT_MEMBER,
+        NON_STYLES[0],
+        CHART_NON_STYLE_MESSAGE_TYPE,
+    )
+}
+
+fn chart_title_source(base: &[u8], length: usize, width: usize) -> TestResult<Vec<u8>> {
+    let padded = archive_framing::with_message_length(
+        base,
+        DOCUMENT_MEMBER,
+        NON_STYLES[0],
+        CHART_NON_STYLE_MESSAGE_TYPE,
+        length,
+    )?;
+    let source = archive_framing::with_message_length_width(
+        &padded,
+        DOCUMENT_MEMBER,
+        NON_STYLES[0],
+        CHART_NON_STYLE_MESSAGE_TYPE,
+        width,
+    )?;
+    exact_bytes(&Package::from_bytes(&source)?)
+}
+
+#[test]
+fn chart_title_edits_cross_length_prefix_widths_in_both_directions() -> TestResult<()> {
+    let base = synthetic_package_with_states([(Some(true), Some("T")), (Some(true), Some("Q2"))])?;
+    let titled = synthetic_package_with_states([
+        (Some(true), Some("L".repeat(60).as_str())),
+        (Some(true), Some("Q2")),
+    ])?;
+    for boundary in archive_framing::VARINT_BOUNDARIES {
+        for extra_width in [0, 1] {
+            for (base, length, title, lengthens) in [
+                (&base, boundary - 2, "X".repeat(40), true),
+                (&titled, boundary + 2, "S".to_owned(), false),
+            ] {
+                let width = archive_framing::canonical_width(length) + extra_width;
+                let source = chart_title_source(base, length, width)?;
+                let target = assert_chart_title_round_trips(&source, &title)?;
+                let (edited, edited_width) = chart_title_framing(&target)?;
+                assert_eq!(edited > boundary, lengthens, "{boundary}: {edited}");
+                let retained = if extra_width == 0 { 0 } else { width };
+                assert_eq!(
+                    edited_width,
+                    archive_framing::canonical_width(edited).max(retained)
+                );
+            }
+        }
+    }
     Ok(())
 }

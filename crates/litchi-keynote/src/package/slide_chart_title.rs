@@ -31,7 +31,7 @@ use litchi_iwa_protos::keynote_chart_title_codec::{
 };
 use thiserror::Error as ThisError;
 
-use super::chart_axis_support::{self, AxisSupportBudget, AxisSupportError};
+use super::chart_axis_support::{self, AxisSupportBudget, AxisSupportError, PatchDirection};
 use super::edit::{OwnedChartSelector, OwnedSlideSelector, SelectorError};
 use super::{
     Package, PhysicalSource, ReadError, SLIDE_MESSAGE_TYPE, SemanticLimitKind, SlideRecord,
@@ -411,6 +411,7 @@ impl<'a> Edit<'a> {
             chart_position,
             after.as_deref(),
             &rewrite.selected_message,
+            PatchDirection::Forward,
             true,
             &mut budget,
         )
@@ -550,6 +551,16 @@ impl Patch {
                 && !self.target_requires_invalidated_previews,
             before_message: Arc::clone(&self.after_message),
             after_message: Arc::clone(&self.before_message),
+        }
+    }
+
+    /// Return whether this patch publishes the edit or undoes it. Only a
+    /// step that publishes the edit must invalidate the rendering previews.
+    const fn direction(&self) -> PatchDirection {
+        if self.target_requires_invalidated_previews {
+            PatchDirection::Forward
+        } else {
+            PatchDirection::Inverse
         }
     }
 }
@@ -752,21 +763,15 @@ impl Package {
         {
             return Err(Error::Verification);
         }
-        // Verify the original encoding against the edited encoding in both
-        // directions. Undo restores the original width of each length field.
-        let (original, edited, title, message) = if patch.target_requires_invalidated_previews {
-            (self, &candidate, &patch.after, &patch.after_message)
-        } else {
-            (&candidate, self, &patch.before, &patch.before_message)
-        };
         verify_chart_candidate(
-            original,
-            edited,
+            self,
+            &candidate,
             patch.slide_position,
             patch.chart_position,
-            title.as_deref(),
-            message.as_ref(),
-            true,
+            patch.after.as_deref(),
+            patch.after_message.as_ref(),
+            patch.direction(),
+            patch.target_requires_invalidated_previews,
             &mut budget,
         )
         .map_err(map_candidate_verification_error)?;
@@ -3107,6 +3112,7 @@ fn verify_chart_candidate(
     chart_position: Position,
     expected_title: Option<&str>,
     expected_selected_message: &[u8],
+    direction: PatchDirection,
     target_requires_invalidated_previews: bool,
     budget: &mut ChartGraphScanBudget,
 ) -> Result<(), Error> {
@@ -3158,6 +3164,7 @@ fn verify_chart_candidate(
         selected.non_style_component_name.as_str(),
         selected.non_style_identifier,
         selected.non_style_message_index,
+        direction,
         target_requires_invalidated_previews,
         Some(expected_selected_message),
         budget,

@@ -20,6 +20,9 @@ use prost::Message as _;
 mod chart_fixture;
 use chart_fixture::*;
 
+#[path = "support/archive_framing.rs"]
+mod archive_framing;
+
 mod value_axis {
     use super::*;
 
@@ -541,66 +544,78 @@ mod value_axis {
         Ok(())
     }
 
-    #[test]
-    fn inverse_restores_exact_source_when_edit_crosses_message_length_width() -> TestResult<()> {
-        // Pad the axis message with an unknown outer field so that it fits a
-        // one-byte length prefix before the edit and needs two bytes after it.
-        let base = synthetic_metadata_package(false)?;
-        let mut payload = message_payload(&base, VALUE_NON_STYLES[0], AXIS_NON_STYLE_MESSAGE_TYPE)?;
-        // Field 4778 has a three-byte key; the padding needs a one-byte length.
-        let padding = 120usize
-            .checked_sub(payload.len() + 4)
-            .ok_or_else(|| io::Error::other("synthetic axis payload is too large"))?;
-        append_length_delimited_field(
-            &mut payload,
-            4_778,
-            &vec![b'u'; padding],
-            litchi_iwa_common::WireLimits::DEFAULT,
-        )?;
-        assert_eq!(payload.len(), 120);
-        let source = with_axis_payload(&base, VALUE_NON_STYLES[0], payload)?;
-        let package = Package::from_bytes(&source)?;
-        let source = exact_bytes(&package)?;
-        let target = settings(Some(1.0), Some(100.0), Some(5), Some(1), Scale::Logarithmic);
-        let commit = commit_settings(&package, target)?;
-        let target_bytes = exact_bytes(commit.package())?;
-        let edited = message_payload(
-            &target_bytes,
-            VALUE_NON_STYLES[0],
-            AXIS_NON_STYLE_MESSAGE_TYPE,
-        )?;
-        assert!(
-            edited.len() > 127,
-            "edited message is {} bytes",
-            edited.len()
-        );
-        let reopened = Package::from_bytes(&target_bytes)?;
+    /// Commit `target` on `source`, then check that the patch applies to a
+    /// fresh copy of the source and that its inverse restores the exact
+    /// source from the reopened edited package.
+    fn assert_settings_round_trip(source: &[u8], target: ValueAxisSettings) -> TestResult<Vec<u8>> {
+        let commit = commit_settings(&Package::from_bytes(source)?, target)?;
+        let edited = exact_bytes(commit.package())?;
+        let applied =
+            Package::from_bytes(source)?.apply_slide_chart_value_axis_settings(commit.patch())?;
+        assert_eq!(exact_bytes(applied.package())?, edited);
+        let reopened = Package::from_bytes(&edited)?;
         assert_eq!(value_axis(&reopened)?, target);
         let restored = reopened.apply_slide_chart_value_axis_settings(&commit.patch().inverse())?;
-        assert_eq!(
-            value_axis(restored.package())?,
-            ValueAxisSettings::automatic()
-        );
         assert_eq!(exact_bytes(restored.package())?, source);
+        let redone = Package::from_bytes(source)?
+            .apply_slide_chart_value_axis_settings(&commit.patch().inverse().inverse())?;
+        assert_eq!(exact_bytes(redone.package())?, edited);
+        Ok(edited)
+    }
 
-        // A forward edit back to the short message publishes canonical
-        // framing rather than the wider width of the edited source.
-        let shortened = commit_settings(&reopened, ValueAxisSettings::automatic())?;
-        assert_eq!(
-            value_axis(shortened.package())?,
-            ValueAxisSettings::automatic()
-        );
-        let shortened_bytes = exact_bytes(shortened.package())?;
-        assert!(
-            message_payload(
-                &shortened_bytes,
-                VALUE_NON_STYLES[0],
-                AXIS_NON_STYLE_MESSAGE_TYPE
-            )?
-            .len()
-                <= 127
-        );
-        Package::from_bytes(&shortened_bytes)?;
+    fn value_axis_framing(package: &[u8]) -> TestResult<(usize, usize)> {
+        archive_framing::message_length_framing(
+            package,
+            DOCUMENT_MEMBER,
+            VALUE_NON_STYLES[0],
+            AXIS_NON_STYLE_MESSAGE_TYPE,
+        )
+    }
+
+    fn value_axis_source(base: &[u8], length: usize, width: usize) -> TestResult<Vec<u8>> {
+        let padded = archive_framing::with_message_length(
+            base,
+            DOCUMENT_MEMBER,
+            VALUE_NON_STYLES[0],
+            AXIS_NON_STYLE_MESSAGE_TYPE,
+            length,
+        )?;
+        let source = archive_framing::with_message_length_width(
+            &padded,
+            DOCUMENT_MEMBER,
+            VALUE_NON_STYLES[0],
+            AXIS_NON_STYLE_MESSAGE_TYPE,
+            width,
+        )?;
+        exact_bytes(&Package::from_bytes(&source)?)
+    }
+
+    #[test]
+    fn value_axis_edits_cross_length_prefix_widths_in_both_directions() -> TestResult<()> {
+        let explicit = settings(Some(1.0), Some(100.0), Some(5), Some(1), Scale::Logarithmic);
+        let automatic = ValueAxisSettings::automatic();
+        let base = synthetic_metadata_package(false)?;
+        let configured =
+            exact_bytes(commit_settings(&Package::from_bytes(&base)?, explicit)?.package())?;
+        for boundary in archive_framing::VARINT_BOUNDARIES {
+            for extra_width in [0, 1] {
+                for (base, length, target, lengthens) in [
+                    (&base, boundary - 2, explicit, true),
+                    (&configured, boundary + 2, automatic, false),
+                ] {
+                    let width = archive_framing::canonical_width(length) + extra_width;
+                    let source = value_axis_source(base, length, width)?;
+                    let edited = assert_settings_round_trip(&source, target)?;
+                    let (length, edited_width) = value_axis_framing(&edited)?;
+                    assert_eq!(length > boundary, lengthens, "{boundary}: {length}");
+                    let retained = if extra_width == 0 { 0 } else { width };
+                    assert_eq!(
+                        edited_width,
+                        archive_framing::canonical_width(length).max(retained)
+                    );
+                }
+            }
+        }
         Ok(())
     }
 

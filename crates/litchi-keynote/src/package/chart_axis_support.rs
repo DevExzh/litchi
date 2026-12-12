@@ -1522,6 +1522,43 @@ impl package_metadata_codec::PackageMetadataVisitor for AxisMetadataAuthorityVis
     }
 }
 
+/// Which way a reversible patch step runs relative to the edit that made it.
+///
+/// The archive writer chooses the edited object's varint widths from the
+/// original artifact's header, so physical framing is always proved from the
+/// original artifact toward the edited one, whichever way the step runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum PatchDirection {
+    /// The step publishes the edit: the source is the original artifact and
+    /// the candidate is the edited one.
+    Forward,
+    /// The step undoes the edit: the source is the edited artifact and the
+    /// candidate restores the original one.
+    Inverse,
+}
+
+impl PatchDirection {
+    /// Return the direction a patch runs after it has been inverted.
+    pub(super) const fn inverse(self) -> Self {
+        match self {
+            Self::Forward => Self::Inverse,
+            Self::Inverse => Self::Forward,
+        }
+    }
+
+    /// Order a step's source and candidate as (original, edited).
+    const fn original_and_edited<'a>(
+        self,
+        source: &'a Package,
+        candidate: &'a Package,
+    ) -> (&'a Package, &'a Package) {
+        match self {
+            Self::Forward => (source, candidate),
+            Self::Inverse => (candidate, source),
+        }
+    }
+}
+
 /// Verify that a chart-axis rewrite touched only its selected component and
 /// permitted root rendering previews. This is independent of the semantic
 /// value being edited, so title and value-axis owners share one locality proof.
@@ -1529,6 +1566,7 @@ pub(super) fn verify_package_locality(
     source: &Package,
     candidate: &Package,
     selection: &AxisSelection,
+    direction: PatchDirection,
     previews_must_be_absent: bool,
     budget: &mut dyn AxisSupportBudget,
 ) -> Result<(), AxisSupportError> {
@@ -1536,6 +1574,7 @@ pub(super) fn verify_package_locality(
         source,
         candidate,
         selection,
+        direction,
         previews_must_be_absent,
         None,
         budget,
@@ -1591,6 +1630,7 @@ pub(super) fn verify_package_locality_with_expected_message(
     source: &Package,
     candidate: &Package,
     selection: &AxisSelection,
+    direction: PatchDirection,
     previews_must_be_absent: bool,
     expected_selected_message: Option<&[u8]>,
     budget: &mut dyn AxisSupportBudget,
@@ -1601,6 +1641,7 @@ pub(super) fn verify_package_locality_with_expected_message(
         &selection.axis_component_name,
         selection.axis_identifier,
         selection.axis_message_index,
+        direction,
         previews_must_be_absent,
         expected_selected_message,
         budget,
@@ -1614,13 +1655,16 @@ pub(super) fn verify_package_locality_with_expected_message(
 /// unselected object/message must remain source-authoritative. When the caller
 /// supplies `Some` expected bytes, the selected message must match those bytes
 /// exactly; `None` retains the semantic-only compatibility behavior used by
-/// older axis owners.
+/// older axis owners. `direction` says which of the two packages is the
+/// original artifact; the selected object's framing is proved from it toward
+/// the edited one during both application and undo.
 pub(super) fn verify_package_locality_for_component<B: LocalityBudget + ?Sized>(
     source: &Package,
     candidate: &Package,
     selected_component_name: &str,
     selected_identifier: u64,
     selected_message_index: usize,
+    direction: PatchDirection,
     previews_must_be_absent: bool,
     expected_selected_message: Option<&[u8]>,
     budget: &mut B,
@@ -1785,9 +1829,10 @@ pub(super) fn verify_package_locality_for_component<B: LocalityBudget + ?Sized>(
             }
         }
     }
+    let (original, edited) = direction.original_and_edited(source, candidate);
     verify_selected_archive_info_framing(
-        source,
-        candidate,
+        original,
+        edited,
         selected_component_name,
         selected_identifier,
         selected_message_index,

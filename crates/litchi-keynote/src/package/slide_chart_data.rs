@@ -22,7 +22,7 @@ use litchi_iwa_protos::chart_data_codec::{self, DecodeOptions, LabelList};
 use thiserror::Error as ThisError;
 
 use super::Package;
-use super::chart_axis_support::{self, AxisSupportBudget, AxisSupportError};
+use super::chart_axis_support::{self, AxisSupportBudget, AxisSupportError, PatchDirection};
 use super::edit::{OwnedChartSelector, OwnedSlideSelector, SelectorError};
 use super::slide_chart_title::{
     self, ChartGraphScanBudget, ChartSelection, Error as ChartTitleError,
@@ -316,6 +316,8 @@ pub struct Patch {
     after: Arc<ChartData>,
     source_payload: Option<Arc<[u8]>>,
     target_payload: Option<Arc<[u8]>>,
+    /// Whether this patch publishes the edit or undoes it.
+    direction: PatchDirection,
 }
 
 impl fmt::Debug for Patch {
@@ -389,6 +391,7 @@ impl Patch {
             after: Arc::clone(&self.before),
             source_payload: self.target_payload.as_ref().map(Arc::clone),
             target_payload: self.source_payload.as_ref().map(Arc::clone),
+            direction: self.direction.inverse(),
         }
     }
 }
@@ -636,6 +639,7 @@ impl Package {
             &candidate,
             &selection,
             patch.target_payload.as_deref(),
+            patch.direction,
             false,
             &mut budget,
         )?;
@@ -710,6 +714,7 @@ fn commit_data_edit(edit: Edit<'_>) -> Result<Commit, Error> {
                 after: Arc::clone(&before),
                 source_payload: None,
                 target_payload: None,
+                direction: PatchDirection::Forward,
             },
             diagnostics: Diagnostics::unchanged(),
         });
@@ -780,6 +785,7 @@ fn commit_data_edit(edit: Edit<'_>) -> Result<Commit, Error> {
         &candidate,
         &selection,
         Some(target_payload),
+        PatchDirection::Forward,
         true,
         &mut budget,
     )?;
@@ -798,6 +804,7 @@ fn commit_data_edit(edit: Edit<'_>) -> Result<Commit, Error> {
             after: Arc::new(after),
             source_payload: Some(source_payload),
             target_payload: Some(target_payload),
+            direction: PatchDirection::Forward,
         },
         diagnostics: Diagnostics::published(deleted_previews),
     })
@@ -1366,6 +1373,7 @@ fn verify_chart_candidate(
     candidate: &Package,
     source_selection: &ChartSelection,
     expected_payload: Option<&[u8]>,
+    direction: PatchDirection,
     previews_must_be_absent: bool,
     budget: &mut ChartGraphScanBudget,
 ) -> Result<(), Error> {
@@ -1407,6 +1415,7 @@ fn verify_chart_candidate(
         &source_selection.slide_component_name,
         source_selection.chart_identifier,
         message_index,
+        direction,
         previews_must_be_absent,
         expected_payload,
         budget,

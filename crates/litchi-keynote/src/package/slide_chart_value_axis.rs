@@ -27,6 +27,7 @@ use litchi_iwa_protos::keynote_chart_axis_value_settings_codec::{
 use litchi_iwa_style::value_axis;
 use thiserror::Error as ThisError;
 
+use super::chart_axis_support::PatchDirection;
 use super::{Package, PhysicalSource, ReadError, SemanticLimitKind};
 use crate::chart::axis::{Bounds, Scale, Steps, ValueAxisSettings};
 use crate::{ChartSelector, SlideSelector};
@@ -1271,6 +1272,7 @@ impl<'a> Edit<'a> {
             self.source,
             &package,
             &source_selection,
+            PatchDirection::Forward,
             true,
             Some(after_message.as_ref()),
             &mut budget,
@@ -1395,6 +1397,16 @@ impl Patch {
             preview_count: self.preview_count,
             target_requires_invalidated_previews: !self.artifacts.is_byte_noop()
                 && !self.target_requires_invalidated_previews,
+        }
+    }
+
+    /// Return whether this patch publishes the edit or undoes it. Only a
+    /// step that publishes the edit must invalidate the rendering previews.
+    const fn direction(&self) -> PatchDirection {
+        if self.target_requires_invalidated_previews {
+            PatchDirection::Forward
+        } else {
+            PatchDirection::Inverse
         }
     }
 }
@@ -1587,25 +1599,14 @@ impl Package {
         {
             return Err(Error::Verification);
         }
-        // Verify the original encoding against the edited encoding in both
-        // directions. Undo restores the original width of each length field.
-        let (original, edited, original_selection, edited_message) =
-            if patch.target_requires_invalidated_previews {
-                (self, &candidate, &selection, &patch.after_message)
-            } else {
-                (
-                    &candidate,
-                    self,
-                    &candidate_selection,
-                    &patch.before_message,
-                )
-            };
-        let expected_selected_message = edited_message.as_deref().ok_or(Error::InvalidSource)?;
+        let expected_selected_message =
+            patch.after_message.as_deref().ok_or(Error::InvalidSource)?;
         super::chart_axis_support::verify_package_locality_with_expected_message(
-            original,
-            edited,
-            original_selection,
-            true,
+            self,
+            &candidate,
+            &selection,
+            patch.direction(),
+            patch.target_requires_invalidated_previews,
             Some(expected_selected_message),
             &mut budget,
         )

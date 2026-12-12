@@ -27,6 +27,9 @@ use prost::Message as _;
 #[path = "support/chart_axis_fixture.rs"]
 mod chart_fixture;
 
+#[path = "support/archive_framing.rs"]
+mod archive_framing;
+
 use chart_fixture::{
     CHART_MESSAGE_TYPE, CHART_NON_STYLE_MESSAGE_TYPE, CHART_NON_STYLES, CHARTS, DOCUMENT_MEMBER,
     FOREIGN_MEMBER, PREVIEWS, TITLES,
@@ -1125,5 +1128,70 @@ fn arrangement_public_types_are_send_sync_and_debug_is_redacted() -> TestResult<
         .slide_chart_arrangement("missing", 0usize)
         .expect_err("missing selector should produce a redacted error");
     error_is_redacted(&error);
+    Ok(())
+}
+
+/// Commit `target` on the first chart of `source`, then check that the patch
+/// applies to a fresh copy of the source and that its inverse restores the
+/// exact source from the reopened edited package.
+fn assert_arrangement_round_trips(source: &[u8], target: ChartArrangement) -> TestResult<Vec<u8>> {
+    let commit = commit_arrangement(&Package::from_bytes(source)?, 0usize, 0usize, target)?;
+    let edited = exact_bytes(commit.package())?;
+    let applied = Package::from_bytes(source)?.apply_slide_chart_arrangement(commit.patch())?;
+    assert_eq!(exact_bytes(applied.package())?, edited);
+    let reopened = Package::from_bytes(&edited)?;
+    assert_eq!(arrangement(&reopened, 0usize, 0usize)?, target);
+    let restored = reopened.apply_slide_chart_arrangement(&commit.patch().inverse())?;
+    assert_eq!(exact_bytes(restored.package())?, source);
+    let redone = Package::from_bytes(source)?
+        .apply_slide_chart_arrangement(&commit.patch().inverse().inverse())?;
+    assert_eq!(exact_bytes(redone.package())?, edited);
+    Ok(edited)
+}
+
+fn chart_framing(package: &[u8]) -> TestResult<(usize, usize)> {
+    archive_framing::message_length_framing(package, DOCUMENT_MEMBER, CHARTS[0], CHART_MESSAGE_TYPE)
+}
+
+fn arrangement_source(base: &[u8], length: usize, width: usize) -> TestResult<Vec<u8>> {
+    let padded = archive_framing::with_message_length(
+        base,
+        DOCUMENT_MEMBER,
+        CHARTS[0],
+        CHART_MESSAGE_TYPE,
+        length,
+    )?;
+    let source = archive_framing::with_message_length_width(
+        &padded,
+        DOCUMENT_MEMBER,
+        CHARTS[0],
+        CHART_MESSAGE_TYPE,
+        width,
+    )?;
+    exact_bytes(&Package::from_bytes(&source)?)
+}
+
+#[test]
+fn arrangement_edits_cross_length_prefix_widths_in_both_directions() -> TestResult<()> {
+    // Present arrangement flags keep their width whatever their value, so
+    // only an edit that adds them changes the message length. Its undo is
+    // the shortening step.
+    let absent = synthetic_package_with_states([(None, None), (None, None)], false, false)?;
+    for boundary in archive_framing::VARINT_BOUNDARIES {
+        for extra_width in [0, 1] {
+            let length = boundary - 1;
+            let width = archive_framing::canonical_width(length) + extra_width;
+            let source = arrangement_source(&absent, length, width)?;
+            let edited =
+                assert_arrangement_round_trips(&source, ChartArrangement::new(true, true))?;
+            let (edited_length, edited_width) = chart_framing(&edited)?;
+            assert!(edited_length > boundary, "{boundary}: {edited_length}");
+            let retained = if extra_width == 0 { 0 } else { width };
+            assert_eq!(
+                edited_width,
+                archive_framing::canonical_width(edited_length).max(retained)
+            );
+        }
+    }
     Ok(())
 }
