@@ -638,10 +638,13 @@ impl<'a> Formats<'a> {
             border: (xf.border != 0).then(|| book.styles.borders[xf.border as usize]),
             number_format,
         };
-        if self
-            .styles
-            .get("table-cell", style)
-            .is_some_and(|node| !conditional_properties_supported(node, &dxf))
+        // Calc resolves apply-style-name against common cell styles.
+        // An automatic style can exist in the XML but have no native effect.
+        if !self.named_xfs.contains_key(style)
+            || self
+                .styles
+                .get("table-cell", style)
+                .is_some_and(|node| !conditional_properties_supported(node, &dxf))
         {
             rec.degraded(
                 Category::ConditionalFormatting,

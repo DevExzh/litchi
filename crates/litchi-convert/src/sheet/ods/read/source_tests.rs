@@ -1685,3 +1685,32 @@ fn general_clocks_preserve_padded_hours_and_optional_precision_is_reported() {
             .is_some()
     );
 }
+
+#[test]
+fn dotted_defined_names_report_the_biff_identifier_change() {
+    let src = ods(
+        r#"<table:table table:name="S"><table:table-row><table:table-cell office:value-type="float" office:value="51"/></table:table-row></table:table><table:named-expressions><table:named-range table:name="Sale.Q1.Net" table:base-cell-address="$S.$A$1" table:cell-range-address="$S.$A$1"/></table:named-expressions>"#,
+    );
+    let report = convert(&src, FileFormat::Xls, &Options::new())
+        .unwrap()
+        .report;
+    assert!(report.findings_in(Category::DefinedNames).next().is_some());
+}
+
+#[test]
+fn automatic_conditional_destinations_are_not_assumed_to_be_named_styles() {
+    let input = sample(
+        Kind::Spreadsheet,
+        r#"<style:style style:name="X" style:family="table-cell"><style:map style:condition="cell-content()&gt;0" style:apply-style-name="Y"/></style:style><style:style style:name="Y" style:family="table-cell"><style:text-properties fo:font-weight="bold"/></style:style>"#,
+        r#"<table:calculation-settings table:case-sensitive="false"/><table:table table:name="S"><table:table-row><table:table-cell table:style-name="X" office:value-type="float" office:value="3"/></table:table-row></table:table>"#,
+    );
+    let report = convert(&input, FileFormat::Xlsx, &Options::new())
+        .unwrap()
+        .report;
+    assert!(
+        report
+            .findings_in(Category::ConditionalFormatting)
+            .next()
+            .is_some()
+    );
+}

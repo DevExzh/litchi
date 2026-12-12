@@ -370,6 +370,14 @@ pub(in crate::sheet) fn read_for_target(
         }
     }
     names(body, NameScope::Workbook, &mut book, rec)?;
+    if target == FileFormat::Xls && book.names.iter().any(|n| n.name.contains('.')) {
+        // BIFF8 readers can expose dotted names as different identifiers.
+        rec.degraded(
+            Category::DefinedNames,
+            Location::Document,
+            Reason::Approximated,
+        )?;
+    }
     if let Some(loc) = ambiguous_outline {
         let sensitive = |expr: &Expr| {
             let mut found = false;
