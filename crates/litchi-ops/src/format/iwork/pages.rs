@@ -524,6 +524,33 @@ fn template_of(ordinal: u32) -> Template {
     }
 }
 
+/// A note selector must distinguish absent notes from an unreadable
+/// placement. The other document elements remain independently readable.
+pub(super) fn check_note_placement(file: &Iwork) -> Result<()> {
+    if let Some(package) = file.pages() {
+        package
+            .body_note_kind()
+            .map_err(|error| failure(LeafError::PagesSettings(error)))?;
+    }
+    Ok(())
+}
+
+pub(super) fn check_note_query(file: &Iwork, plan: &crate::query::Plan<'_>) -> Result<()> {
+    const NOTES: u128 = (1 << Kind::Footnotes as u8)
+        | (1 << Kind::Footnote as u8)
+        | (1 << Kind::Endnotes as u8)
+        | (1 << Kind::Endnote as u8);
+    if plan.format() == FileFormat::Pages
+        && plan
+            .compounds
+            .iter()
+            .any(|compound| !compound.any && compound.kinds & NOTES != 0)
+    {
+        check_note_placement(file)?;
+    }
+    Ok(())
+}
+
 /// Build the tree of `package` without the section headers and footers:
 /// reading them decodes every page template, so they join the tree the
 /// first time a read reaches a section's children ([`build_full`]).
@@ -1705,6 +1732,13 @@ fn add_note(
     node: &NewNode<'_>,
     limits: &SemanticLimits,
 ) -> Result<(Commit, Path<'static>)> {
+    if !matches!(node.placement(), None | Some(crate::Placement::End)) {
+        return Err(refusal(
+            Code::UnsupportedCapability,
+            "Pages notes are anchored at the end of the selected paragraph",
+        )
+        .with_suggestion("omit the placement and select the paragraph that should hold the note"));
+    }
     let endnote = node.kind_name().eq_ignore_ascii_case("endnote");
     let (element, group) = if endnote {
         ("endnote", "endnotes")
@@ -1762,10 +1796,17 @@ fn add_note(
     let error = |error| failure(LeafError::PagesFootnotes(error));
     let mut chain = Chain::new(package.clone());
     let settings = package.prepare_body_notes(kind).map_err(settings_error)?;
-    if !settings.patch().is_noop() {
+    // Both patches retain the same intermediate package. Charge it once
+    // when the formatter changes and the original snapshot cannot be reused.
+    let intermediate = if settings.patch().is_noop() {
+        0
+    } else {
         let (next, patch) = settings.into_parts();
+        let size = super::write::snapshot_size(&Owner::Pages(next.clone()))?;
+        bound(LimitKind::SnapshotBytes, size, limits.max_snapshot_bytes())?;
         push(&mut chain, next, Patch::Settings(patch));
-    }
+        size
+    };
     let commit = chain
         .package
         .insert_body_footnote(position, &value, mark.as_deref())
@@ -1785,13 +1826,19 @@ fn add_note(
         ));
     }
     push(&mut chain, next, Patch::Footnotes(patch));
-    let commit = finish(
+    let mut commit = finish(
         file,
         chain.changed,
         Owner::Pages(chain.package),
         chain.patches,
         1,
         limits,
+    )?;
+    commit.snapshot_bytes = commit.snapshot_bytes.saturating_add(intermediate);
+    bound(
+        LimitKind::SnapshotBytes,
+        commit.snapshot_bytes,
+        limits.max_snapshot_bytes(),
     )?;
     let path = Path::parse(&format!("/{group}/{element}[{}]", ordinal + 1))?.into_owned();
     Ok((commit, path))

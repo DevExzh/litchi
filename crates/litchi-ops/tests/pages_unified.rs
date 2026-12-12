@@ -1365,3 +1365,132 @@ fn endnotes_follow_the_native_document_or_section_placement() {
         before
     );
 }
+
+#[test]
+fn note_placement_is_checked_before_editing() {
+    let file = read("pages/basic.pages");
+    let first = file
+        .add(
+            "/body/p[1]",
+            NewNode::wire("endnote").prop(litchi_ops::Key::wire("text"), "Alpha"),
+        )
+        .unwrap()
+        .file;
+    let before = first.to_bytes().unwrap();
+    for placement in [
+        Placement::Start,
+        Placement::Position(litchi_ops::path::Position::new(777)),
+        Placement::before("/endnotes/endnote[1]").unwrap(),
+        Placement::after("/endnotes/endnote[99]").unwrap(),
+    ] {
+        let node = NewNode::wire("endnote")
+            .prop(litchi_ops::Key::wire("text"), "Beta")
+            .at(placement);
+        assert_eq!(
+            first.add("/endnotes", node).unwrap_err().code(),
+            Code::UnsupportedCapability
+        );
+        assert_eq!(first.to_bytes().unwrap(), before);
+    }
+    let second = first
+        .add(
+            "/endnotes",
+            NewNode::wire("endnote")
+                .prop(litchi_ops::Key::wire("text"), "Beta")
+                .at(Placement::End),
+        )
+        .unwrap();
+    assert_eq!(
+        text(&reopen(&second.file), "/endnotes/endnote[2]").as_deref(),
+        Some("Beta")
+    );
+}
+
+#[test]
+fn first_endnote_charges_settings_and_final_snapshot() {
+    use litchi_ops::transaction::SemanticLimits;
+    let file = read("pages/basic.pages");
+    let before = file.to_bytes().unwrap();
+    let settings = litchi_pages::Package::from_bytes(&before)
+        .unwrap()
+        .prepare_body_notes(litchi_pages::footnote::Kind::DocumentEndnotes)
+        .unwrap();
+    let middle = settings.package().to_bytes().unwrap().len();
+    let node = || NewNode::wire("endnote").prop(litchi_ops::Key::wire("text"), "Alpha");
+    let add = |budget| {
+        file.edit_with_options(
+            litchi_ops::EditOptions::new().semantic_limits(
+                SemanticLimits::builder()
+                    .max_snapshot_bytes(budget)
+                    .unwrap()
+                    .build()
+                    .unwrap(),
+            ),
+            |e| e.add("/body/p[1]", node()),
+        )
+    };
+    let final_size = file
+        .add("/body/p[1]", node())
+        .unwrap()
+        .file
+        .to_bytes()
+        .unwrap()
+        .len();
+    let total = middle + final_size;
+    for budget in [final_size + 1, total - 1] {
+        assert_eq!(add(budget).unwrap_err().code(), Code::LimitExceeded);
+    }
+    let added = add(total).unwrap();
+    assert_eq!(added.diagnostics().snapshot_bytes(), total);
+    let second = added.file().edit(|e| e.add("/body/p[2]", node())).unwrap();
+    assert_eq!(
+        second.diagnostics().snapshot_bytes(),
+        second.file().to_bytes().unwrap().len()
+    );
+    assert_eq!(file.to_bytes().unwrap(), before);
+}
+
+#[test]
+fn unknown_note_placement_refuses_note_reads_only() {
+    use litchi_ops::format::iwork::LeafError;
+    use litchi_ops::query::{Plan, Query};
+    use litchi_pages::{document_settings, footnote};
+    let package = litchi_pages::Package::new().unwrap();
+    let note = package
+        .insert_body_footnote(
+            footnote::body::Position::from_utf16_index(0).unwrap(),
+            "note text",
+            None,
+        )
+        .unwrap()
+        .into_package();
+    let edit = note.edit_document_settings().unwrap();
+    let mut settings = edit.settings();
+    let mut notes = settings.footnotes();
+    notes.kind = Some(footnote::Kind::Unknown(17));
+    settings.set_footnotes(notes).unwrap();
+    let unknown = edit.set(settings).commit().unwrap().into_package();
+    assert_eq!(unknown.body_footnotes().unwrap().len(), 1);
+    let file = open_bytes(unknown.to_bytes().unwrap()).unwrap();
+    let refused = |err: litchi_ops::Error| {
+        assert_eq!(err.code(), Code::UnsupportedCapability);
+        assert!(matches!(
+            err.leaf(),
+            litchi_ops::error::Source::Iwork(LeafError::PagesSettings(
+                document_settings::Error::Refused(document_settings::Refusal::UnknownNoteKind)
+            ))
+        ));
+    };
+    for (group, kind) in [("/footnotes", "footnote"), ("/endnotes", "endnote")] {
+        let path = format!("{group}/{kind}[1]");
+        refused(file.get(group).err().unwrap());
+        refused(file.find(&path[..]).err().unwrap());
+        refused(file.query(kind).err().unwrap());
+        let query = Query::parse(kind).unwrap();
+        let plan = Plan::compile(&query, FileFormat::Pages).unwrap();
+        refused(file.query(&plan).err().unwrap());
+    }
+    assert!(file.get("/body/p[1]").is_ok());
+    assert_eq!(file.query("p").unwrap().count(), 1);
+    assert_eq!(file.query("p:contains(endnote)").unwrap().count(), 0);
+}

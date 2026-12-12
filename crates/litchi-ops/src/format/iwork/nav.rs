@@ -80,6 +80,15 @@ impl<'f, F: Flavor> Navigate<'f> for Nav<'f, F> {
         step: &Resolved<'_, F::Kind>,
     ) -> Result<Lookup<Node<'f>, GapSpec>> {
         let kind = step.kind;
+        #[cfg(feature = "pages")]
+        if F::FORMAT == FileFormat::Pages
+            && matches!(
+                kind.name(),
+                "footnotes" | "footnote" | "endnotes" | "endnote"
+            )
+        {
+            super::pages::check_note_placement(self.file)?;
+        }
         if let Some(gap) = F::SPEC.elements[usize::from(kind.ordinal())].gap {
             return Ok(Lookup::Gap(gap));
         }
