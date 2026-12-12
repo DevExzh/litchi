@@ -170,6 +170,42 @@ impl CharacterProperties {
         Ok((chp, source, selects_style))
     }
 
+    // Keep the two uncommon reset operations out of the per-modifier decoder.
+    // sprmCDefault clears only the basic character effects.
+    #[cold]
+    fn reset_to_default(&mut self, source: &mut CharacterSource) {
+        source.ordered |= FormatChecks::overrides(self)
+            & (FormatChecks::BOLD
+                | FormatChecks::ITALIC
+                | FormatChecks::HIDDEN
+                | FormatChecks::UNDERLINE
+                | FormatChecks::COLOR);
+        self.is_bold = Some(false);
+        self.is_italic = Some(false);
+        self.is_outline = Some(false);
+        self.is_strikethrough = Some(false);
+        self.is_shadow = Some(false);
+        self.is_small_caps = Some(false);
+        self.is_all_caps = Some(false);
+        self.is_vanish = Some(false);
+        self.underline = UnderlineStyle::None;
+        source.unmodeled_underline = None;
+        self.color = None;
+    }
+
+    // sprmCPlain resets all character properties except fSpec.
+    #[cold]
+    fn reset_to_plain(&mut self, source: &mut CharacterSource) {
+        *source = CharacterSource {
+            ordered: source.ordered | FormatChecks::overrides(self),
+            ..Default::default()
+        };
+        *self = Self {
+            is_spec: self.is_spec,
+            ..Self::default()
+        };
+    }
+
     /// Apply a single SPRM operation to character properties.
     ///
     /// Based on Apache POI's `CharacterSprmUncompressor.unCompressCHPOperation()`.
@@ -333,39 +369,8 @@ impl CharacterProperties {
                 source.ordered = FormatChecks::all();
                 // Style permutation for fast saves
             },
-            // Operation 0x32: sprmCDefault - Reset to default
-            0x32 => {
-                source.ordered |= FormatChecks::overrides(chp)
-                    & (FormatChecks::BOLD
-                        | FormatChecks::ITALIC
-                        | FormatChecks::HIDDEN
-                        | FormatChecks::UNDERLINE
-                        | FormatChecks::COLOR);
-                // Reset formatting to defaults
-                chp.is_bold = Some(false);
-                chp.is_italic = Some(false);
-                chp.is_outline = Some(false);
-                chp.is_strikethrough = Some(false);
-                chp.is_shadow = Some(false);
-                chp.is_small_caps = Some(false);
-                chp.is_all_caps = Some(false);
-                chp.is_vanish = Some(false);
-                chp.underline = UnderlineStyle::None;
-                source.unmodeled_underline = None;
-                chp.color = None;
-            },
-            // Operation 0x33: sprmCPlain - Plain text (reset all)
-            0x33 => {
-                // Reset to plain - preserve fSpec
-                let preserve_spec = chp.is_spec;
-                let ordered = source.ordered | FormatChecks::overrides(chp);
-                *chp = Self::default();
-                *source = CharacterSource {
-                    ordered,
-                    ..Default::default()
-                };
-                chp.is_spec = preserve_spec;
-            },
+            0x32 => chp.reset_to_default(source),
+            0x33 => chp.reset_to_plain(source),
             // Operation 0x34: sprmCKcd - Keyboard code
             0x34 => {
                 // Keyboard code - not commonly used
