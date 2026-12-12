@@ -3,9 +3,7 @@ use litchi_rtf::{Error, Package};
 
 fn limit(body: String, maximum: usize) {
     let input = format!(r"{{\rtf1\ansi {body}}}");
-    let err = Package::from_bytes(input.as_bytes())
-        .err()
-        .expect("over limit");
+    let err = Package::from_bytes(input.as_bytes()).expect_err("over limit");
     assert!(
         matches!(err,Error::LimitExceeded{observed,limit,..} if observed==limit+1 && limit==maximum),
         "{err}"
@@ -39,9 +37,7 @@ fn note_text_accumulates_across_story_boundaries() {
     let chunk = "N".repeat(16_383);
     let body = format!(r"X{{\footnote {chunk}}}").repeat(1024);
     let input = format!(r"{{\rtf1\ansi {body}X{{\footnote Z}}}}");
-    let err = Package::from_bytes(input.as_bytes())
-        .err()
-        .expect("over limit");
+    let err = Package::from_bytes(input.as_bytes()).expect_err("over limit");
     assert!(
         matches!(err,Error::LimitExceeded{observed,limit,..} if observed==limit+2 && limit==16*1024*1024),
         "{err}"
