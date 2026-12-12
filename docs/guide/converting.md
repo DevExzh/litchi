@@ -72,14 +72,26 @@ fidelity check. The report still includes losses found while reading the source
 and writing the target. A loss visible only in the generated output can go
 unreported, including under `ConversionOnLoss::Fail`.
 
-For ODS and ODP sources, strict conversion also requires a rendering match
-for the combination of source features and target format. The verified cases
-are deliberately narrow. They cover a single empty sheet with explicitly
-hidden rows and columns, and a single 25 cm by 18 cm slide with a solid
-background and no objects exported to PPTX. Populated sheets, slide objects
-and legacy PPT exports receive findings. Use the default policy to export
-these documents and inspect their reports. Disabling output verification
-does not disable this source check.
+For ODS and ODP sources, strict conversion also checks the source layout
+against combinations verified by rendering tests. This runs even when you
+disable output verification. Conversion itself does not launch an office
+application.
+
+- Calc can export multiple sheets, including populated grids on a fixed
+  Letter page with a blank master. XLSX also supports A4. The checked grids
+  use explicit column widths, row heights, fonts and alignment. They can
+  contain text, numbers, dates, direct arithmetic on earlier numeric cells,
+  simple horizontal merges and hidden bands. XLS has narrower limits on
+  padding, font sizes, colours and print margins.
+- Impress can export multiple solid-background slides to PPTX on supported
+  standard and widescreen pages. Checked combinations include positioned PNG
+  pictures, painted rectangular custom shapes, title and body placeholders
+  with explicit leading, and speaker text that fits the default notes slot.
+
+Support for each feature individually does not guarantee that a combination
+will pass. For example, inherited formats, sheet outlines, implicit drawing
+styles, bullets, tables and legacy PPT exports can still cause a refusal.
+Use the default policy to export these documents and inspect the findings.
 
 For DOC to DOCX, this opt-out also skips re-reading the generated DOCX. A
 read-back error normally stops conversion, and the loss policy applies to
