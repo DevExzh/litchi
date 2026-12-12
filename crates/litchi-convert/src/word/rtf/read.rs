@@ -77,13 +77,23 @@ fn plain(s: &str, p: &RunProps, budget: &mut Budget) -> Result<Vec<Block>> {
 }
 
 fn field(
-    f: &r::Field<'_>,
-    fields: &[r::Field<'_>],
-    p: &RunProps,
+    index: usize,
+    raw: &r::Tree<'_>,
+    styles: &Styles,
     rec: &mut Recorder<'_>,
     depth: usize,
     budget: &mut Budget,
 ) -> Result<Vec<Inline>> {
+    let Some(f) = raw.fields().get(index) else {
+        unsupported(rec, Category::Fields)?;
+        return Ok(Vec::new());
+    };
+    let p = &if let Some(format) = raw.field_character_format(index) {
+        audit_run(format, rec)?;
+        styles.run(format, raw)
+    } else {
+        RunProps::default()
+    };
     let xml_character = |c: char| matches!(c,'\t'|'\r'|'\n'|' '..='\u{d7ff}'|'\u{e000}'..='\u{fffd}'|'\u{10000}'..='\u{10ffff}');
     if f.status != Default::default() {
         unsupported(rec, Category::Fields)?;
@@ -127,16 +137,10 @@ fn field(
         let mut cursor = 0;
         for event in &f.result_events {
             let (position, inlines) = match event {
-                r::StoryEvent::Field(nested) => {
-                    let Some(child) = fields.get(nested.field_index) else {
-                        unsupported(rec, Category::Fields)?;
-                        continue;
-                    };
-                    (
-                        nested.position,
-                        field(child, fields, p, rec, depth + 1, budget)?,
-                    )
-                },
+                r::StoryEvent::Field(nested) => (
+                    nested.position,
+                    field(nested.field_index, raw, styles, rec, depth + 1, budget)?,
+                ),
                 r::StoryEvent::PageBreak(b) => {
                     budget.charge(size_of::<Inline>() + retained::run_heap(p))?;
                     (
@@ -383,7 +387,7 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
             &mut events,
             (
                 (at, source.table_body_order(i).unwrap_or_default()),
-                Event::Table(table(t, source, explicit_left, rec, budget)?),
+                Event::Table(table(t, source, &styles, explicit_left, rec, budget)?),
             ),
             budget,
         )?;
@@ -570,7 +574,7 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
         .enumerate()
         .filter(|(_, f)| f.owner == r::FieldOwner::Body)
     {
-        for i in field(f, source.fields(), &p, rec, 0, budget)? {
+        for i in field(index, raw, &styles, rec, 0, budget)? {
             budget.reserve(&mut events, 1)?;
             events.push(((f.position, order(Anchor::Field, index)), Event::Inline(i)));
         }
@@ -1215,6 +1219,7 @@ fn table_model_bytes(tables: &[litchi_rtf::table::Table<'_>]) -> usize {
 fn table(
     t: &litchi_rtf::table::Table<'_>,
     source: &litchi_rtf::Package,
+    styles: &Styles,
     explicit_left: bool,
     rec: &mut Recorder<'_>,
     budget: &mut Budget,
@@ -1367,6 +1372,7 @@ fn table(
                                     Event::Table(self::table(
                                         &v.table,
                                         source,
+                                        styles,
                                         explicit_left,
                                         rec,
                                         budget,
@@ -1377,10 +1383,8 @@ fn table(
                         }
                     },
                     CellStoryEvent::Field(f) => {
-                        if let Some(v) = source.fields().get(f.field_index) {
-                            for i in
-                                field(v, source.fields(), &RunProps::default(), rec, 0, budget)?
-                            {
+                        if f.field_index < source.fields().len() {
+                            for i in field(f.field_index, source.raw(), styles, rec, 0, budget)? {
                                 budget.reserve(&mut events, 1)?;
                                 events.push((f.position, Event::Inline(i)));
                             }
@@ -1566,10 +1570,10 @@ fn section_props(
             budget.reserve(&mut additions, 1)?;
             match *e {
                 r::StoryEvent::Field(f) => {
-                    if let Some(v) = raw.fields().get(f.field_index) {
+                    if f.field_index < raw.fields().len() {
                         additions.push((
                             f.position,
-                            field(v, raw.fields(), &RunProps::default(), rec, 0, budget)?,
+                            field(f.field_index, raw, styles, rec, 0, budget)?,
                         ));
                     }
                 },

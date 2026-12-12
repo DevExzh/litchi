@@ -769,3 +769,44 @@ fn stale_equation_annotations_cannot_replace_presentation_content() {
         loss(&input, target, Category::Equations);
     }
 }
+
+#[test]
+fn field_results_keep_character_formatting_in_every_story() {
+    for (story, part) in [
+        ("", "document"),
+        (r"\header ", "header1"),
+        (r"\footer ", "footer1"),
+    ] {
+        for (control, element, value) in [
+            ("fs48", "sz", "48"),
+            ("b", "b", "1"),
+            ("strike", "strike", "1"),
+            ("super", "vertAlign", "superscript"),
+            ("sub", "vertAlign", "subscript"),
+            ("i", "i", "1"),
+        ] {
+            let input = format!(
+                r"{{\rtf1\ansi {{{story}Begin{{\{control}{{\field{{\*\fldinst AUTHOR}}{{\fldrslt Blue}}}}}}End}}Main}}"
+            );
+            let text = xml(input.as_bytes(), &format!("/word/{part}.xml"));
+            let tree = roxmltree::Document::parse(&text).unwrap();
+            let run = tree
+                .descendants()
+                .find(|n| n.is_text() && n.text() == Some("Blue"))
+                .unwrap()
+                .ancestors()
+                .find(|n| n.tag_name().name() == "r")
+                .unwrap();
+            assert!(
+                run.descendants().any(|n| n.tag_name().name() == element
+                    && n.attribute((
+                        "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
+                        "val"
+                    ))
+                    .unwrap_or("1")
+                        == value),
+                "{input} {text}"
+            );
+        }
+    }
+}

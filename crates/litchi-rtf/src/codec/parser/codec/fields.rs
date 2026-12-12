@@ -17,6 +17,7 @@ impl Parser<'_> {
         }
         self.field_nesting_depth += 1;
         let state = self.current_state()?;
+        let field_format = state.formatting;
         let enclosing_destination = state.destination;
         let field_in_table = state.in_table;
         let table_level = state.table_nesting_level.max(1);
@@ -448,6 +449,11 @@ impl Parser<'_> {
                 });
             }
             let field_index = self.fields.len();
+            if field_format != Default::default() {
+                self.text_provenance
+                    .field_formats
+                    .insert(field_index, field_format);
+            }
             if !line_breaks.is_empty() {
                 self.text_provenance
                     .field_lines

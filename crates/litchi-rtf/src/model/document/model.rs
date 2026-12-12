@@ -1162,6 +1162,13 @@ impl<'a> Tree<'a> {
             .collect()
     }
 
+    /// Inherited character formatting at the opening of a parsed field.
+    /// The index refers to the field collection, including nested results.
+    #[must_use]
+    pub fn field_character_format(&self, index: usize) -> Option<&crate::raw::Formatting> {
+        self.text_provenance.field_formats.get(&index)
+    }
+
     /// Source provenance of destination text stories.
     pub(crate) fn text_provenance(&self) -> &crate::model::provenance::TextProvenance {
         &self.text_provenance

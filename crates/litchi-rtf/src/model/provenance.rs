@@ -38,7 +38,8 @@ pub(crate) struct TextProvenance {
     header_footer_paragraphs: Vec<(StoryParagraphKey, StorySource)>,
     notes: Vec<(usize, StorySource)>,
     annotations: Vec<(usize, StorySource)>,
-    /// Byte offsets of manual line breaks in decoded field results and note bodies.
+    /// Non-default character format at each field opening, indexed in completion order.
+    pub(crate) field_formats: std::collections::BTreeMap<usize, crate::Formatting>,
     pub(crate) field_lines: std::collections::BTreeMap<usize, Vec<usize>>,
     pub(crate) note_lines: std::collections::BTreeMap<usize, Vec<usize>>,
     /// Body text offset of each picture opened directly in the main story.
