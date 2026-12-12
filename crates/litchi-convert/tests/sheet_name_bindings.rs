@@ -1150,3 +1150,39 @@ fn binary_defined_name_comments_roundtrip_with_scope_and_builtin_identity() {
     assert_eq!(defs[0].comment.as_deref(), Some(comment));
     assert_eq!(defs[2].comment.as_deref(), Some("Header rows"));
 }
+
+#[test]
+fn forward_sheet_aliases_use_indexed_biff_names_at_every_depth() {
+    for depth in [0, 1, 3] {
+        for tab in [0, 1] {
+            let mut book = alias_book("37");
+            book.sheets.push(xml::Sheet::new("West"));
+            let local = TABS[tab];
+            for i in 0..=depth {
+                let target = if i == depth {
+                    format!("{local}!UnitCost+1")
+                } else {
+                    format!("CostAlias{}", i + 1)
+                };
+                if i == 0 {
+                    book.names[0].formula = Some(text::parse(&target).unwrap());
+                } else {
+                    book.names.push(declaration(
+                        &format!("CostAlias{i}"),
+                        xml::NameScope::Workbook,
+                        &target,
+                    ));
+                }
+            }
+            book.names
+                .push(declaration("UnitCost", xml::NameScope::Sheet(tab), "36"));
+            let bytes = strict_export(&xlsx_bytes(&book), FileFormat::Xls);
+            let pkg = litchi_xls::Package::from_bytes(&bytes).unwrap();
+            let names = pkg.reader_ref().unwrap().defined_name_records();
+            let owner = &names[if depth == 0 { 0 } else { depth + 1 }];
+            let operand = &owner.formula_tokens;
+            assert_eq!(operand[0] & 0x1f, 3, "a forward local alias needs PtgName");
+            assert_eq!(usize::from(operand[1]), names.len());
+        }
+    }
+}

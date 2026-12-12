@@ -592,11 +592,9 @@ impl EncodeContext for Links<'_> {
                     self.syntax,
                 )?;
                 let index = u16::try_from(binding.ordinal + 1).ok()?;
-                if name.scope == SheetScope::Local {
-                    Some(NameToken::Name(index))
-                } else {
-                    Some(NameToken::NameX(self.ixti(&name.scope)?, index))
-                }
+                // The NAME ordinal already selects the exact local scope.
+                // Internal PtgNameX can fail on forward references in NAME bodies.
+                Some(NameToken::Name(index))
             },
             SheetScope::External { book, first, .. } => {
                 let book_index = self.external_book(*book)?;
