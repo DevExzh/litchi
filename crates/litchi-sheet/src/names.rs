@@ -261,6 +261,11 @@ impl NameTable {
         self.find(scope, false, &NameKey::Builtin(builtin), None)
     }
 
+    /// Look up a declaration by scope and by user or built-in identity.
+    pub fn declaration(&self, entry: &NameBinding) -> Option<&NameBinding> {
+        self.find(entry.scope, false, &entry.key(), None)
+    }
+
     /// Match the declaration after mapping its sheet to this catalog.
     /// A bare user spelling cannot substitute for a built-in, and procedure
     /// flags are part of the dependency even when the body bytes match.
@@ -348,6 +353,39 @@ impl NameTable {
             },
             _ => None,
         }
+    }
+
+    /// Compare the binding of every name operand in unchanged formula text.
+    /// Surviving declarations may move to another ordinal. A scope, built-in
+    /// or kind change is observable even when both declarations spell alike.
+    pub fn changes_formula(
+        &self,
+        after: &Self,
+        formula: &str,
+        from: NameScope,
+        to: NameScope,
+        sheet_index: impl Fn(&str) -> Option<usize> + Copy,
+    ) -> bool {
+        let Ok(expr) = crate::formula::text::parse(formula) else {
+            // Conservatively protect spellings whose binding is uncertain.
+            return [(self, after), (after, self)].into_iter().any(|(a, b)| {
+                a.entries().iter().any(|entry| {
+                    (from != to || b.equivalent(entry, entry.scope).is_none())
+                        && mentions(formula, &entry.formula_spelling())
+                })
+            });
+        };
+        let mut differs = false;
+        expr.walk(&mut |node| {
+            let old = self.node_binding(node, from, sheet_index);
+            let new = after.node_binding(node, to, sheet_index);
+            differs |= match (old, new) {
+                (Some(a), Some(b)) => !a.same_identity(b) || a.kind != b.kind,
+                (None, None) => false,
+                _ => true,
+            };
+        });
+        differs
     }
 
     /// PtgName is interoperable for a workbook declaration. Excel-compatible
@@ -674,6 +712,19 @@ pub fn unavailable_names(
         }
     }
     unavailable
+}
+
+fn mentions(text: &str, name: &str) -> bool {
+    if name.is_empty() {
+        return false;
+    }
+    if text.is_ascii() && name.is_ascii() {
+        text.as_bytes()
+            .windows(name.len())
+            .any(|s| s.eq_ignore_ascii_case(name.as_bytes()))
+    } else {
+        text.to_lowercase().contains(&name.to_lowercase())
+    }
 }
 
 /// Whether `name` is a valid SpreadsheetML defined name: a letter,

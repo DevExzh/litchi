@@ -1787,3 +1787,44 @@ fn replay_rechecks_formula_bindings_on_the_recipient() {
     let commit = edit.commit().unwrap();
     assert!(open(target).apply_defined_names(commit.patch()).is_err());
 }
+
+#[test]
+fn binary_name_edit_guards_chart_bindings_and_disambiguates_user_spelling() {
+    use litchi_xlsb::builder::chart::{Anchor, Chart};
+    use litchi_xlsb::named_ranges::Definition;
+    let mut builder = Builder::new();
+    builder.add_named_range(
+        Definition::new("ChartValues".into(), None).with_formula(vec![0x1e, 13, 0]),
+    );
+    builder.add_builtin_named_range(
+        Definition::new("Criteria".into(), None).with_formula(vec![0x1e, 7, 0]),
+    );
+    let mut sheet = Worksheet::new("Data");
+    sheet
+        .add_chart(
+            Chart::bar_chart(
+                "Values",
+                "Data!$A$1:$A$2",
+                "Data!$B$1:$B$2",
+                Anchor::new(0, 0, 7, 12),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    builder.add_worksheet(sheet);
+    let bytes = builder.build().unwrap().to_bytes().unwrap();
+    let bytes = edit_part(&bytes, "/xl/charts/chart1.xml", |part| {
+        let xml = String::from_utf8(std::mem::take(part)).unwrap();
+        let changed = xml.replace("Data!$B$1:$B$2", "ChartValues");
+        assert_ne!(xml, changed);
+        *part = changed.into_bytes();
+    });
+    let package = litchi_xlsb::Package::from_bytes(&bytes).unwrap();
+    let mut edit = package.edit().unwrap();
+    assert!(edit.remove_defined_name("ChartValues", None).is_err());
+    edit.remove_defined_name("Criteria", None).unwrap();
+    let out = edit.commit().unwrap().into_package();
+    let entries = out.workbook().unwrap().defined_name_entries().unwrap();
+    assert_eq!(entries.len(), 2);
+    assert!(entries[1].built_in);
+}

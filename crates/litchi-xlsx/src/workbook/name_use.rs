@@ -3,15 +3,14 @@
 use super::{Workbook, cell_search};
 use crate::conditional_formatting::{Payload, Rule, ValueKind};
 use crate::data_validation::ListSource;
-use crate::error::{Result, invalid, malformed};
+use crate::error::{Result, invalid};
 use crate::raw::{self, DefinedName};
 use crate::source_payload::SourcePayload;
 use litchi_opc::{
-    OpcPackage, PackURI, Relationships, SourceBackedPackage,
-    constants::{content_type as ct, relationship_type as rt},
+    OpcPackage, PackURI, Relationships, SourceBackedPackage, constants::relationship_type as rt,
 };
-use litchi_sheet::formula::text::parse;
 use litchi_sheet::names::{NameScope, NameTable};
+use litchi_spreadsheet_drawing::chart::{any_formula, is_chart};
 
 pub(crate) fn table(names: &[DefinedName]) -> NameTable {
     let mut table = NameTable::default();
@@ -136,26 +135,8 @@ impl<'a> CatalogChange<'a> {
                 .position(|s| s.name.to_lowercase() == name.to_lowercase())
         };
         let changed = |from: NameScope, to: NameScope, formula: &str| {
-            let Ok(expr) = parse(formula) else {
-                // An opaque formula may still contain an operand whose
-                // identity is being changed.
-                return self
-                    .old
-                    .iter()
-                    .chain(self.new)
-                    .any(|name| mentions(formula, &name.name));
-            };
-            let mut differs = false;
-            expr.walk(&mut |node| {
-                let a = self.before.node_binding(node, from, index);
-                let b = self.after.node_binding(node, to, index);
-                differs |= match (a, b) {
-                    (Some(a), Some(b)) => !a.same_identity(b) || a.kind != b.kind,
-                    (None, None) => false,
-                    _ => true,
-                };
-            });
-            differs
+            self.before
+                .changes_formula(&self.after, formula, from, to, index)
         };
         for (i, tab) in tabs.iter().enumerate() {
             let rel = rels
@@ -199,7 +180,7 @@ impl<'a> CatalogChange<'a> {
             // Unqualified chart formulas use the workbook directory,
             // independently of the sheet that owns the drawing.
             if let Some(payload) = read(&uri)?
-                && chart_changed(payload.as_bytes(), |f| {
+                && any_formula(payload.as_bytes(), |f| {
                     changed(NameScope::Workbook, NameScope::Workbook, f)
                 })?
             {
@@ -247,41 +228,6 @@ fn check(path: Option<String>) -> Result<()> {
     Ok(())
 }
 
-fn is_chart(content_type: &str) -> bool {
-    matches!(
-        content_type,
-        ct::DML_CHART | "application/vnd.ms-office.chartex+xml"
-    )
-}
-
-fn chart_changed(xml: &[u8], used: impl Fn(&str) -> bool) -> Result<bool> {
-    use quick_xml::events::Event;
-    let mut reader = quick_xml::Reader::from_reader(xml);
-    let mut text = String::new();
-    let mut inside = false;
-    loop {
-        match reader.read_event().map_err(malformed)? {
-            Event::Start(e) if e.local_name().as_ref() == b"f" => {
-                inside = true;
-                text.clear();
-            },
-            Event::Text(e) if inside => text.push_str(&e.decode().map_err(malformed)?),
-            Event::CData(e) if inside => text.push_str(&e.decode().map_err(malformed)?),
-            Event::GeneralRef(e) if inside => {
-                text.push_str(&litchi_ooxml_common::xml::decode_xml_reference(&e)?)
-            },
-            Event::End(e) if inside && e.local_name().as_ref() == b"f" => {
-                if used(&text) {
-                    return Ok(true);
-                }
-                inside = false;
-            },
-            Event::Eof => return Ok(false),
-            _ => {},
-        }
-    }
-}
-
 fn rule_formulas(rule: &Rule) -> impl Iterator<Item = &str> {
     let thresholds = match rule.payload.as_ref() {
         Some(Payload::ColorScale(c)) => c.thresholds.as_slice(),
@@ -296,19 +242,6 @@ fn rule_formulas(rule: &Rule) -> impl Iterator<Item = &str> {
             .filter(|v| v.kind == ValueKind::Formula)
             .filter_map(|v| v.formula.as_deref().or(v.value.as_deref())),
     )
-}
-
-fn mentions(text: &str, name: &str) -> bool {
-    if name.is_empty() {
-        return false;
-    }
-    if text.is_ascii() && name.is_ascii() {
-        text.as_bytes()
-            .windows(name.len())
-            .any(|s| s.eq_ignore_ascii_case(name.as_bytes()))
-    } else {
-        text.to_lowercase().contains(&name.to_lowercase())
-    }
 }
 
 /// A positional edit can verify a part with no formula-bearing elements

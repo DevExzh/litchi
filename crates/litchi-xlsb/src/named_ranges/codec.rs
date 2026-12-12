@@ -212,6 +212,25 @@ fn complete(
 }
 
 impl Definition {
+    pub(crate) fn binding(&self, ordinal: usize, flags: u32) -> litchi_sheet::names::NameBinding {
+        let builtin = (flags & 0x20 != 0)
+            .then(|| litchi_sheet::names::BuiltinName::from_name(&self.name))
+            .flatten();
+        let mut binding = litchi_sheet::names::NameBinding::new(
+            ordinal,
+            litchi_sheet::names::NameScope::from_sheet(self.sheet_id.map(|i| i as usize)),
+            builtin,
+            self.name.clone(),
+        );
+        binding.hidden = self.hidden;
+        binding.kind = litchi_sheet::names::NameKind {
+            function: flags & 2 != 0,
+            vb_procedure: flags & 4 != 0,
+            xlm: flags & 8 != 0 && flags & 4 == 0,
+        };
+        binding
+    }
+
     /// Parse one complete `BrtName` payload.
     pub fn parse(data: &[u8], limits: Limits) -> Result<Self> {
         parse(data, limits)

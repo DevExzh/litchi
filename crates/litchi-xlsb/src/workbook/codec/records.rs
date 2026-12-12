@@ -300,24 +300,8 @@ impl Workbook {
                             "BrtName has invalid sheet scope",
                         ));
                     }
-                    let builtin = (flags & 0x20 != 0)
-                        .then(|| litchi_sheet::names::BuiltinName::from_name(&named_range.name))
-                        .flatten();
-                    let mut binding = litchi_sheet::names::NameBinding::new(
-                        defined_names.len(),
-                        litchi_sheet::names::NameScope::from_sheet(
-                            named_range.sheet_id.map(|i| i as usize),
-                        ),
-                        builtin,
-                        named_range.name.clone(),
-                    );
-                    binding.hidden = named_range.hidden;
-                    binding.kind = litchi_sheet::names::NameKind {
-                        function: flags & 2 != 0,
-                        vb_procedure: flags & 4 != 0,
-                        xlm: flags & 8 != 0 && flags & 4 == 0,
-                    };
-                    info.name_bindings.push_binding(binding);
+                    info.name_bindings
+                        .push_binding(named_range.binding(defined_names.len(), flags));
                     defined_names.push(named_range.name);
                 },
                 _ => {
