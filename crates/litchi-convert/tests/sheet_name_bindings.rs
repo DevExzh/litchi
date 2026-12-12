@@ -1585,3 +1585,18 @@ fn mixed_stop_rules_use_one_worksheet_priority_order() {
         }
     }
 }
+
+#[cfg(feature = "ods")]
+#[test]
+fn ods_cannot_reinterpret_function_or_procedure_operands_as_values() {
+    let input = xlsx_bytes(&alias_book("37"));
+    for attr in ["vbProcedure", "xlm", "function"] {
+        let source = edit_part(&input, "/xl/workbook.xml", |bytes| {
+            let raw = String::from_utf8(std::mem::take(bytes)).unwrap();
+            *bytes = raw
+                .replace("name=\"Price\"", &format!("name=\"Price\" {attr}=\"1\""))
+                .into_bytes();
+        });
+        assert_unavailable_consumers(&source, FileFormat::Ods);
+    }
+}

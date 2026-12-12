@@ -93,7 +93,7 @@ pub(crate) fn read(
     let mut indexed_operands = Vec::new();
     let projection = match target {
         FileFormat::Xls => Some(source.project_formulas(litchi_sheet::names::NameOutput::Xls)),
-        FileFormat::Xlsx => Some(source.spreadsheetml_formulas()),
+        FileFormat::Xlsx | FileFormat::Ods => Some(source.spreadsheetml_formulas()),
         _ => None,
     }
     .transpose()

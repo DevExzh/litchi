@@ -338,7 +338,7 @@ fn read_workbook(
             workbook.external_books.push(book);
         }
     }
-    if target != FileFormat::Ods {
+    if target != FileFormat::Ods || bindings.entries().iter().any(|b| b.kind.is_procedure()) {
         super::super::names::check_consumers(&mut workbook, &bindings, &external_links, recorder)?;
     }
     let mut model = crate::sheet::ir::Model::from(workbook);
