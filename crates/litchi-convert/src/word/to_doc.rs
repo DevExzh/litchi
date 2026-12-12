@@ -47,8 +47,12 @@ fn write_error(error: litchi_doc::writer::WriteError) -> Error {
 }
 
 /// Writes `model` as a DOC package.
-pub(crate) fn write(model: Document, recorder: &mut Recorder<'_>) -> Result<litchi_doc::Package> {
-    let (builder, pending_equations, sections) = prepare(model, recorder)?;
+pub(crate) fn write(
+    model: Document,
+    resources: super::model::CompositionResources,
+    recorder: &mut Recorder<'_>,
+) -> Result<litchi_doc::Package> {
+    let (builder, pending_equations, sections) = prepare(model, resources, recorder)?;
     let edit = builder.into_finalizer().map_err(write_error)?;
     let edit = apply_equations(edit, &pending_equations, recorder)?;
     apply_sections(edit, &sections, recorder)?
@@ -59,6 +63,7 @@ pub(crate) fn write(model: Document, recorder: &mut Recorder<'_>) -> Result<litc
 /// Release the source stories and picture cache before rendering the CFB.
 fn prepare(
     model: Document,
+    resources: super::model::CompositionResources,
     recorder: &mut Recorder<'_>,
 ) -> Result<(litchi_doc::Builder, Vec<PendingEquation>, Vec<SectionProps>)> {
     let mut writer = Writer {
@@ -73,7 +78,14 @@ fn prepare(
         pending_equations: Vec::new(),
         comment_ranges: HashMap::new(),
     };
-    for font in model.font_faces.iter() {
+    if !resources.picture_titles.is_empty() {
+        writer.loss_once(
+            Category::Images,
+            Location::Document,
+            Reason::NotRepresentable,
+        )?;
+    }
+    for font in resources.font_faces.iter() {
         use litchi_doc::parts::fonts::{FontFamily as Out, FontPitch};
         use litchi_docx::font::{Family, Pitch};
         let family = match font.family() {
@@ -107,7 +119,7 @@ fn prepare(
             )?;
         }
     }
-    if model.latent_styles.is_some() {
+    if resources.latent_styles.is_some() {
         writer.loss_once(
             Category::Styles,
             Location::Document,
@@ -855,7 +867,7 @@ impl Writer<'_, '_, '_> {
                     continue;
                 },
                 Inline::Picture(picture) => {
-                    if picture.title.is_some() || picture.description.is_some() {
+                    if picture.description.is_some() {
                         self.loss_once(Category::Images, location, Reason::NotRepresentable)?;
                     }
                     let Some(doc) = self.picture(picture.image, location)? else {

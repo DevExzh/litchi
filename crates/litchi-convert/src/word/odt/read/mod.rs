@@ -101,7 +101,7 @@ fn open_options(rec: &Recorder<'_>) -> Result<litchi_odf_common::OpenOptions> {
     Ok(OpenOptions::new().source_limits(bounds))
 }
 
-pub(in crate::word) fn read(bytes: &[u8], rec: &mut Recorder<'_>) -> Result<Document> {
+pub(in crate::word) fn read(bytes: &[u8], rec: &mut Recorder<'_>) -> Result<Composition> {
     let options = open_options(rec)?;
     if bytes.starts_with(litchi_core::detection::utils::ZIP_SIGNATURE) {
         let package =
@@ -159,6 +159,7 @@ pub(in crate::word) fn read(bytes: &[u8], rec: &mut Recorder<'_>) -> Result<Docu
 
 struct Reader<'a, 'r, 'o> {
     doc: Document,
+    resources: CompositionResources,
     rec: &'r mut Recorder<'o>,
     package: Option<&'a litchi_odt::Document>,
     styles: styles::Catalog<'a>,
@@ -173,7 +174,7 @@ struct Reader<'a, 'r, 'o> {
     expanding_changes: HashMap<&'a str, ()>,
     active_changes: Vec<(&'a str, Revision)>,
     nested_note_refs: Vec<Inline>,
-    image_ids: HashMap<&'a str, usize>,
+    image_ids: HashMap<(&'a str, Option<&'a str>), usize>,
     masters: Vec<Element<'a>>,
     layouts: HashMap<&'a str, Element<'a>>,
     section_starts: Vec<(usize, Option<Element<'a>>, Option<Element<'a>>)>,
@@ -190,7 +191,7 @@ fn lower<'a>(
     metadata: Metadata,
     package: Option<&'a litchi_odt::Document>,
     rec: &mut Recorder<'_>,
-) -> Result<Document> {
+) -> Result<Composition> {
     let mut reader = Reader::new(metadata, package, rec);
     reader
         .budget
@@ -219,7 +220,7 @@ fn lower<'a>(
         dom.finish(reader.rec)?;
     }
     bridge::count(&reader.doc, reader.rec);
-    Ok(reader.doc)
+    Ok((reader.doc, reader.resources))
 }
 
 impl<'a, 'r, 'o> Reader<'a, 'r, 'o> {
@@ -229,6 +230,7 @@ impl<'a, 'r, 'o> Reader<'a, 'r, 'o> {
         rec: &'r mut Recorder<'o>,
     ) -> Self {
         Self {
+            resources: Default::default(),
             doc: Document {
                 metadata,
                 ..Default::default()
@@ -323,7 +325,11 @@ impl<'a, 'r, 'o> Reader<'a, 'r, 'o> {
                                             Pitch::Variable
                                         });
                                     }
-                                    self.budget.font(&mut self.doc.font_faces, face, self.rec)?;
+                                    self.budget.font(
+                                        &mut self.resources.font_faces,
+                                        face,
+                                        self.rec,
+                                    )?;
                                 } else {
                                     self.loss(Category::Fonts)?;
                                 }

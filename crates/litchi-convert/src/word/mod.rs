@@ -17,6 +17,7 @@ mod to_doc;
 /// The neutral word-processing model: the leaf crate's composition model.
 mod model {
     pub(crate) use litchi_docx::compose::*;
+    pub(crate) type Composition = (Document, CompositionResources);
 }
 
 use litchi_core::FileFormat;
@@ -102,12 +103,12 @@ pub fn doc_to_docx(
     let mut recorder = Recorder::new(options);
     let document = from_doc::read(source, &mut recorder)?;
     audit_source_doc_shape(source, &document, &mut recorder)?;
-    let package = write_docx(document, &mut recorder)?;
+    let package = write_docx((document, Default::default()), &mut recorder)?;
     Ok(recorder.finish(package))
 }
 
 fn write_docx(
-    mut document: model::Document,
+    (mut document, mut resources): model::Composition,
     recorder: &mut Recorder<'_>,
 ) -> Result<litchi_docx::Package> {
     prepare_images(&mut document, recorder)?;
@@ -116,27 +117,28 @@ fn write_docx(
     let compose_options = litchi_docx::compose::Options::new()
         .max_xml_attributes(recorder.options().limits.max_xml_attributes)
         .map_err(|error| Error::write(FileFormat::Docx, error))?;
-    let written = match litchi_docx::compose::write_with_options(&document, compose_options) {
-        Err(litchi_docx::Error::FontLimit {
-            kind: litchi_docx::font::LimitKind::XmlAttributeBytes,
-            actual,
-            maximum,
-        }) if !document.font_faces.is_empty() => {
-            recorder.degraded(
-                Category::Fonts,
-                Location::Document,
-                Reason::ExceedsTargetLimit {
-                    limit: crate::report::TargetLimit::RecordSize,
-                    value: actual as u64,
-                    maximum: maximum as u64,
-                },
-            )?;
-            fit_font_table(&mut document.font_faces)?;
-            litchi_docx::compose::write_with_options(&document, compose_options)
-        },
-        result => result,
-    }
-    .map_err(|error| Error::write(FileFormat::Docx, error))?;
+    let written =
+        match litchi_docx::compose::write_with_resources(&document, compose_options, &resources) {
+            Err(litchi_docx::Error::FontLimit {
+                kind: litchi_docx::font::LimitKind::XmlAttributeBytes,
+                actual,
+                maximum,
+            }) if !resources.font_faces.is_empty() => {
+                recorder.degraded(
+                    Category::Fonts,
+                    Location::Document,
+                    Reason::ExceedsTargetLimit {
+                        limit: crate::report::TargetLimit::RecordSize,
+                        value: actual as u64,
+                        maximum: maximum as u64,
+                    },
+                )?;
+                fit_font_table(&mut resources.font_faces)?;
+                litchi_docx::compose::write_with_resources(&document, compose_options, &resources)
+            },
+            result => result,
+        }
+        .map_err(|error| Error::write(FileFormat::Docx, error))?;
     bridge::record(&written.notices, recorder)?;
     audit_compose_shape(document, &written.package, recorder)?;
     Ok(written.package)
@@ -236,17 +238,17 @@ pub fn docx_to_doc(
 fn read_docx(
     source: &litchi_docx::Package,
     recorder: &mut Recorder<'_>,
-) -> Result<model::Document> {
-    let (document, notices) =
-        litchi_docx::compose::read_with_limits(source, &recorder.options().equation_limits)
+) -> Result<model::Composition> {
+    let (document, resources, notices) =
+        litchi_docx::compose::read_with_resources(source, &recorder.options().equation_limits)
             .map_err(|error| Error::read(FileFormat::Docx, error))?;
     bridge::record(&notices, recorder)?;
     bridge::count(&document, recorder);
-    Ok(document)
+    Ok((document, resources))
 }
 
 fn finish_doc(
-    document: model::Document,
+    document: model::Composition,
     mut recorder: Recorder<'_>,
 ) -> Result<Converted<litchi_doc::Package>> {
     let package = write_doc(document, &mut recorder)?;
@@ -254,14 +256,14 @@ fn finish_doc(
 }
 
 fn write_doc(
-    document: model::Document,
+    (document, resources): model::Composition,
     recorder: &mut Recorder<'_>,
 ) -> Result<litchi_doc::Package> {
     let expected = recorder
         .options()
         .verify_output
         .then(|| DocContent::from_model(&document));
-    let package = to_doc::write(document, recorder)?;
+    let package = to_doc::write(document, resources, recorder)?;
     if let Some(expected) = expected {
         audit_doc_shape(expected, &package, recorder)?;
     }
@@ -302,8 +304,8 @@ fn audit_compose_shape(
 
     #[cfg(test)]
     OUTPUT_READS.with(|reads| reads.set(reads.get() + 1));
-    let (target, notices) =
-        litchi_docx::compose::read_with_limits(package, &recorder.options().equation_limits)
+    let (target, _, notices) =
+        litchi_docx::compose::read_with_resources(package, &recorder.options().equation_limits)
             .map_err(|error| Error::read(FileFormat::Docx, error))?;
     bridge::record(&notices, recorder)?;
     for (story, text) in stories.into_iter().zip(expected) {
@@ -876,7 +878,7 @@ pub(crate) fn read_ir(
     target: FileFormat,
     input: &[u8],
     recorder: &mut Recorder<'_>,
-) -> Result<model::Document> {
+) -> Result<model::Composition> {
     match source {
         FileFormat::Doc => {
             let package = litchi_doc::Package::from_bytes_with_options(
@@ -894,7 +896,7 @@ pub(crate) fn read_ir(
             for category in [Category::Fields, Category::Images, Category::Shapes] {
                 recorder.converted(category, counts.converted(category));
             }
-            Ok(document)
+            Ok((document, Default::default()))
         },
         FileFormat::Docx => {
             let package = litchi_docx::Package::from_bytes_with_options(
@@ -914,16 +916,16 @@ pub(crate) fn read_ir(
 
 #[cfg(any(feature = "odt", feature = "rtf"))]
 pub(crate) fn write_ir(
-    document: model::Document,
+    document: model::Composition,
     source: FileFormat,
     target: FileFormat,
     recorder: &mut Recorder<'_>,
 ) -> Result<Vec<u8>> {
     match target {
         #[cfg(feature = "odt")]
-        FileFormat::Odt => odt::write::write(&document, recorder),
+        FileFormat::Odt => odt::write::write(&document.0, &document.1, recorder),
         #[cfg(feature = "rtf")]
-        FileFormat::Rtf => rtf::write::write(&document, recorder),
+        FileFormat::Rtf => rtf::write::write(&document.0, &document.1, recorder),
         FileFormat::Docx => {
             let options = recorder.options();
             let output = write_docx(document, recorder)?;

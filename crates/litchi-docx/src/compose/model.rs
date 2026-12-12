@@ -9,6 +9,21 @@
 
 use litchi_core::{Metadata, RGBColor};
 
+/// Optional Word resources for the extended composition entry points.
+///
+/// The basic document and picture literals remain independent of these
+/// resources. Use a distinct image index for each distinct accessible title.
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct CompositionResources {
+    /// Font substitution and classification information supplied by source readers.
+    pub font_faces: crate::font::Table,
+    /// Default properties of built-in styles and their named exceptions.
+    pub latent_styles: Option<Box<LatentStyles>>,
+    /// Accessible titles keyed by index into the document image collection.
+    pub picture_titles: std::collections::HashMap<usize, String>,
+}
+
 /// A whole document.
 #[derive(Debug, Clone, Default)]
 pub struct Document {
@@ -16,10 +31,6 @@ pub struct Document {
     /// Document-wide run and paragraph defaults.
     pub defaults: Defaults,
     pub styles: Vec<Style>,
-    /// Font substitution and classification information supplied by source readers.
-    pub font_faces: crate::font::Table,
-    /// Default properties of built-in styles and their named exceptions.
-    pub latent_styles: Option<Box<LatentStyles>>,
     pub numbering: Numbering,
     /// The main story, in order.
     pub body: Vec<Block>,
@@ -218,8 +229,6 @@ pub struct Picture {
     pub height: i64,
     /// `None` for an inline picture.
     pub floating: Option<Floating>,
-    /// Accessible title of this placement.
-    pub title: Option<String>,
     /// Accessible description of this placement.
     pub description: Option<String>,
     pub props: RunProps,

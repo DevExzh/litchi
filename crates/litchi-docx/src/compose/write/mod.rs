@@ -10,7 +10,7 @@ use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 use litchi_opc::{BlobPart, OpcPackage, PackURI, Part};
 
 use crate::Result;
-use crate::compose::model::{Document, ImageKind};
+use crate::compose::model::{CompositionResources, Document, ImageKind};
 use crate::compose::notice::{Notice, Place, Recorder};
 
 /// Default per-part XML attribute ceiling used by [`write()`].
@@ -87,8 +87,20 @@ pub fn write(model: &Document) -> Result<Written> {
 /// ceiling. Conversion callers that have a larger, explicitly authorized
 /// XML budget can use this entry point without weakening the default.
 pub fn write_with_options(model: &Document, options: Options) -> Result<Written> {
+    write_with_resources(model, options, &CompositionResources::default())
+}
+
+/// Builds a package with optional font definitions, latent styles and picture titles.
+///
+/// # Errors
+/// Returns the same serialization and resource errors as [write_with_options].
+pub fn write_with_resources(
+    model: &Document,
+    options: Options,
+    resources: &CompositionResources,
+) -> Result<Written> {
     let mut recorder = Recorder::default();
-    let package = write_package(model, &mut recorder, options)?;
+    let package = write_package(model, &mut recorder, options, resources)?;
     Ok(Written {
         package,
         notices: recorder.notices,
@@ -108,9 +120,11 @@ fn write_package(
     model: &Document,
     recorder: &mut Recorder,
     options: Options,
+    resources: &CompositionResources,
 ) -> Result<crate::Package> {
     let mut writer = Writer {
         model,
+        resources,
         recorder: &mut *recorder,
         parts: Vec::new(),
         media: vec![None; model.images.len()],
@@ -265,6 +279,7 @@ struct PendingPart {
 pub(super) struct Writer<'m, 'r> {
     table_cells: usize,
     pub(super) model: &'m Document,
+    resources: &'m CompositionResources,
     pub(super) recorder: &'r mut Recorder,
     parts: Vec<PendingPart>,
     /// The `word/`-relative target of each image, once written; `Some("")`

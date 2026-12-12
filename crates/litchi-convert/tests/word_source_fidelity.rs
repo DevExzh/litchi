@@ -139,6 +139,15 @@ fn picture_title_and_description_survive_docx_and_are_audited_for_doc() {
         .unwrap();
     assert_eq!(props.attribute("title"), Some("Cultivar"));
     assert_eq!(props.attribute("descr"), Some("Red apple"));
+    let strict = convert(&input, F::Docx, &Options::new().on_loss(OnLoss::Fail)).unwrap();
+    let package = Package::from_bytes(&strict.output).unwrap();
+    let (_, extra, notices) =
+        litchi_docx::compose::read_with_resources(&package, &Default::default()).unwrap();
+    assert_eq!(
+        extra.picture_titles.get(&0).map(String::as_str),
+        Some("Cultivar")
+    );
+    assert!(notices.is_empty());
     for metadata in ["<v:title>Cultivar</v:title>", "<v:desc>Red apple</v:desc>"] {
         loss(
             &image("", r#"t:anchor-type="as-char""#, metadata),

@@ -137,47 +137,60 @@ impl<'a> Reader<'a, '_, '_> {
             return Ok(());
         }
         if let Some(image) = child(n, DRAWNS, "image") {
+            let title = child(n, SVGNS, "title")
+                .and_then(|n| n.text())
+                .filter(|s| !s.is_empty());
             let path = image.attribute((XLINKNS, "href")).and_then(local_path);
-            let index = if let Some(index) = path.and_then(|v| self.image_ids.get(v)).copied() {
-                index
-            } else {
-                let bytes = if let (Some(path), Some(package)) = (path, self.package) {
-                    package.member_data(path).map_err(read_error)?
-                } else if let Some(data) =
-                    child(image, OFFICENS, "binary-data").and_then(|n| n.text())
-                {
-                    let mut cleaned = Vec::new();
-                    let encoded = data.bytes().filter(|b| !b.is_ascii_whitespace());
-                    self.budget.reserve(&mut cleaned, encoded.clone().count())?;
-                    cleaned.extend(encoded);
-                    let mut decoded = Vec::new();
-                    self.budget
-                        .reserve(&mut decoded, base64::decoded_len_estimate(cleaned.len()))?;
-                    let valid = base64::engine::general_purpose::STANDARD
-                        .decode_vec(&cleaned, &mut decoded)
-                        .is_ok();
-                    self.budget.used -= cleaned.capacity() + decoded.capacity();
-                    valid.then_some(decoded)
+            let index =
+                if let Some(index) = path.and_then(|v| self.image_ids.get(&(v, title))).copied() {
+                    index
                 } else {
-                    None
+                    let bytes = if let (Some(path), Some(package)) = (path, self.package) {
+                        package.member_data(path).map_err(read_error)?
+                    } else if let Some(data) =
+                        child(image, OFFICENS, "binary-data").and_then(|n| n.text())
+                    {
+                        let mut cleaned = Vec::new();
+                        let encoded = data.bytes().filter(|b| !b.is_ascii_whitespace());
+                        self.budget.reserve(&mut cleaned, encoded.clone().count())?;
+                        cleaned.extend(encoded);
+                        let mut decoded = Vec::new();
+                        self.budget
+                            .reserve(&mut decoded, base64::decoded_len_estimate(cleaned.len()))?;
+                        let valid = base64::engine::general_purpose::STANDARD
+                            .decode_vec(&cleaned, &mut decoded)
+                            .is_ok();
+                        self.budget.used -= cleaned.capacity() + decoded.capacity();
+                        valid.then_some(decoded)
+                    } else {
+                        None
+                    };
+                    let Some(bytes) = bytes else {
+                        return self.rec.dropped(
+                            Category::Images,
+                            self.location(),
+                            Reason::UnreadableSource,
+                        );
+                    };
+                    self.budget.reserve(&mut self.doc.images, 1)?;
+                    self.charge(bytes.capacity())?;
+                    let kind = bridge::model_kind(crate::shared::image::sniff(&bytes));
+                    let index = self.doc.images.len();
+                    self.doc.images.push(ImageData { bytes, kind });
+                    if let Some(title) = title {
+                        self.budget.charge(title.len())?;
+                        self.budget.insert(
+                            &mut self.resources.picture_titles,
+                            index,
+                            title.to_owned(),
+                        )?;
+                    }
+                    if let Some(path) = path {
+                        self.budget
+                            .insert(&mut self.image_ids, (path, title), index)?;
+                    }
+                    index
                 };
-                let Some(bytes) = bytes else {
-                    return self.rec.dropped(
-                        Category::Images,
-                        self.location(),
-                        Reason::UnreadableSource,
-                    );
-                };
-                self.budget.reserve(&mut self.doc.images, 1)?;
-                self.charge(bytes.capacity())?;
-                let kind = bridge::model_kind(crate::shared::image::sniff(&bytes));
-                let index = self.doc.images.len();
-                self.doc.images.push(ImageData { bytes, kind });
-                if let Some(path) = path {
-                    self.budget.insert(&mut self.image_ids, path, index)?;
-                }
-                index
-            };
             let width = n.attribute((SVGNS, "width")).and_then(emu);
             let height = n.attribute((SVGNS, "height")).and_then(emu);
             if width.is_none() || height.is_none() {
@@ -190,9 +203,6 @@ impl<'a> Reader<'a, '_, '_> {
                     width: width.unwrap_or(914400).max(1),
                     height: height.unwrap_or(914400).max(1),
                     floating,
-                    title: child(n, SVGNS, "title")
-                        .and_then(|v| v.text())
-                        .map(str::to_owned),
                     description: child(n, SVGNS, "desc")
                         .and_then(|n| n.text())
                         .map(str::to_owned),

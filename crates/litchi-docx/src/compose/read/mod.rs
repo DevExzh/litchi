@@ -15,7 +15,6 @@ use litchi_opc::{OpcPackage, PackURI};
 use self::dom::Node;
 use self::props::Ids;
 use crate::Result;
-use crate::compose::model::ImageKind;
 use crate::compose::model::{
     Block, BreakKind, BuiltinStyle, Cell, Comment, CommentDate, Defaults, Document, Floating,
     HeaderFooterSet, HorizontalFrom, ImageData, Inline, LevelAlignment, LevelSuffix, LevelText,
@@ -23,6 +22,7 @@ use crate::compose::model::{
     Picture, Protection, Revision, RevisionKind, Row, RunProps, Section, Settings, Style,
     StyleKind, Table, VerticalFrom, Wrap,
 };
+use crate::compose::model::{CompositionResources, ImageKind};
 use crate::compose::notice::{Aspect, Cause, Notice, Place, Recorder, StoryKind};
 use crate::compose::vocab;
 
@@ -34,7 +34,7 @@ use crate::compose::vocab;
 /// model cannot hold are listed as notices.
 pub fn read(package: &crate::Package) -> Result<(Document, Vec<Notice>)> {
     let mut recorder = Recorder::default();
-    let document = read_document(package, &mut recorder, default_equation_limits())?;
+    let document = read_document(package, &mut recorder, default_equation_limits(), None)?;
     Ok((document, recorder.notices))
 }
 
@@ -45,8 +45,30 @@ pub fn read_with_limits(
     equation_limits: &litchi_equation::Limits,
 ) -> Result<(Document, Vec<Notice>)> {
     let mut recorder = Recorder::default();
-    let document = read_document(package, &mut recorder, *equation_limits)?;
+    let document = read_document(package, &mut recorder, *equation_limits, None)?;
     Ok((document, recorder.notices))
+}
+
+/// Reads a document and collects accessible picture titles by image index.
+///
+/// A shared image with inconsistent placement titles produces a notice.
+///
+/// # Errors
+/// Returns the same document errors as [read_with_limits].
+#[cfg(feature = "equation")]
+pub fn read_with_resources(
+    package: &crate::Package,
+    equation_limits: &litchi_equation::Limits,
+) -> Result<(Document, CompositionResources, Vec<Notice>)> {
+    let mut resources = CompositionResources::default();
+    let mut recorder = Recorder::default();
+    let document = read_document(
+        package,
+        &mut recorder,
+        *equation_limits,
+        Some(&mut resources),
+    )?;
+    Ok((document, resources, recorder.notices))
 }
 
 #[cfg(feature = "equation")]
@@ -69,6 +91,7 @@ fn read_document(
     package: &crate::Package,
     recorder: &mut Recorder,
     equation_limits: EquationLimits,
+    resources: Option<&mut CompositionResources>,
 ) -> Result<Document> {
     #[cfg(not(feature = "equation"))]
     let _equation_limits = equation_limits;
@@ -81,6 +104,7 @@ fn read_document(
         opc,
         recorder,
         model: Document::default(),
+        resources,
         ids: Ids {
             styles: HashMap::new(),
             lists: HashMap::new(),
@@ -138,6 +162,7 @@ struct Reader<'p, 'r> {
     opc: &'p OpcPackage,
     recorder: &'r mut Recorder,
     model: Document,
+    resources: Option<&'r mut CompositionResources>,
     ids: Ids,
     /// Image part name to model image index (`None` when unreadable).
     images: HashMap<String, Option<usize>>,
@@ -1034,22 +1059,35 @@ impl Reader<'_, '_> {
                     .dropped(category, location, Cause::NotSupported)?;
                 continue;
             };
+            let previous_images = self.model.images.len();
             let Some(image) = self.image(context.part, embed) else {
                 self.recorder
                     .dropped(Aspect::Images, location, Cause::Unreadable)?;
                 continue;
             };
+            let title = frame
+                .child("docPr")
+                .and_then(|p| p.attr("title"))
+                .filter(|s| !s.is_empty());
+            if let Some(resources) = self.resources.as_deref_mut() {
+                if image >= previous_images {
+                    if let Some(title) = title {
+                        resources.picture_titles.insert(image, title.to_owned());
+                    }
+                } else if title != resources.picture_titles.get(&image).map(String::as_str) {
+                    self.recorder
+                        .dropped(Aspect::Images, location, Cause::NotSupported)?;
+                }
+            } else if title.is_some() {
+                self.recorder
+                    .dropped(Aspect::Images, location, Cause::NotSupported)?;
+            }
             let floating = anchored.then(|| anchor(frame));
             inlines.push(Inline::Picture(Picture {
                 image,
                 width: size("cx"),
                 height: size("cy"),
                 floating,
-                title: frame
-                    .child("docPr")
-                    .and_then(|p| p.attr("title"))
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned),
                 description: frame
                     .child("docPr")
                     .and_then(|properties| properties.attr("descr"))
@@ -1093,7 +1131,6 @@ impl Reader<'_, '_> {
             width,
             height,
             floating: None,
-            title: None,
             description: None,
             props: props.clone(),
         }));

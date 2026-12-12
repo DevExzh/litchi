@@ -13,10 +13,10 @@ use litchi_core::Metadata;
 use litchi_rtf::raw as r;
 use std::collections::{HashMap, VecDeque};
 
-pub(in crate::word) fn read(bytes: &[u8], rec: &mut Recorder<'_>) -> Result<Document> {
+pub(in crate::word) fn read(bytes: &[u8], rec: &mut Recorder<'_>) -> Result<Composition> {
     let source = super::coverage::open(bytes, rec)?;
     let doc = lower(&source, rec)?;
-    bridge::count(&doc, rec);
+    bridge::count(&doc.0, rec);
     Ok(doc)
 }
 
@@ -171,7 +171,7 @@ fn unsupported(rec: &mut Recorder<'_>, category: Category) -> Result<()> {
     rec.degraded(category, Location::Document, Reason::NotYetSupported)
 }
 
-pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Result<Document> {
+pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Result<Composition> {
     let raw = source.raw();
     let budget = &mut Budget::new(crate::FileFormat::Rtf);
     let estimate = raw
@@ -267,7 +267,8 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
         }
     }
     let mut styles = Styles::default();
-    resources(source, &mut styles, &mut doc, rec, budget)?;
+    let mut extra = CompositionResources::default();
+    resources(source, &mut styles, &mut doc, &mut extra, rec, budget)?;
     let default = raw.default_formatting();
     let mut formatting = default
         .character()
@@ -434,7 +435,6 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
             width,
             height,
             floating: None,
-            title: None,
             description: None,
             props: p.clone(),
         };
@@ -901,7 +901,7 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
         budget.charge(section.props.columns.explicit.capacity() * size_of::<(u32, u32)>())?;
         doc.sections.push(section);
     }
-    Ok(doc)
+    Ok((doc, extra))
 }
 
 fn packed_date(
@@ -940,6 +940,7 @@ fn resources(
     source: &litchi_rtf::Package,
     styles: &mut Styles,
     doc: &mut Document,
+    extra: &mut CompositionResources,
     rec: &mut Recorder<'_>,
     budget: &mut Budget,
 ) -> Result<()> {
@@ -976,7 +977,7 @@ fn resources(
                 unsupported(rec, Category::Fonts)?;
             }
         }
-        budget.font(&mut doc.font_faces, face, rec)?;
+        budget.font(&mut extra.font_faces, face, rec)?;
     }
     if let Some(styles) = source.raw().latent_styles() {
         budget.charge(size_of::<LatentStyles>())?;
@@ -995,7 +996,7 @@ fn resources(
                 },
             ));
         }
-        doc.latent_styles = Some(Box::new(LatentStyles {
+        extra.latent_styles = Some(Box::new(LatentStyles {
             count: styles.max_style_index,
             exceptions,
             defaults: LatentProperties {

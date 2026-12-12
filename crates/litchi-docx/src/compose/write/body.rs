@@ -348,7 +348,7 @@ impl StoryWriter<'_, '_, '_> {
             }
         }
         let description = picture.description.as_deref().unwrap_or("");
-        if let Some(title) = &picture.title {
+        if let Some(title) = self.writer.resources.picture_titles.get(&picture.image) {
             xml.empty(
                 "wp:docPr",
                 &[

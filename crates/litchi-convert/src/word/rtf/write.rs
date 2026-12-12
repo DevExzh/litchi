@@ -15,10 +15,14 @@ fn io_error(e: std::io::Error) -> Error {
     Error::write(FileFormat::Rtf, litchi_core::Error::Io(e))
 }
 
-pub(in crate::word) fn write(doc: &Document, rec: &mut Recorder<'_>) -> Result<Vec<u8>> {
+pub(in crate::word) fn write(
+    doc: &Document,
+    extra: &CompositionResources,
+    rec: &mut Recorder<'_>,
+) -> Result<Vec<u8>> {
     let bytes = write_limited(
         rec.options(),
-        |out| Writer::new(doc, rec, out).document(),
+        |out| Writer::new(doc, extra, rec, out).document(),
         |e| e,
     )?;
     let reopened = super::open(&bytes, rec.options()).map_err(|e| match e {
@@ -46,7 +50,7 @@ pub(in crate::word) fn write(doc: &Document, rec: &mut Recorder<'_>) -> Result<V
                     crate::word::compose_story_content_as(d, s, crate::word::Form::Written)
                 }
             };
-            crate::word::record_written_loss(s, &story(doc), &story(&other), rec)?;
+            crate::word::record_written_loss(s, &story(doc), &story(&other.0), rec)?;
         }
     }
     Ok(bytes)
@@ -140,10 +144,10 @@ impl Resources {
             }
         }
     }
-    fn collect(d: &Document) -> Self {
+    fn collect(d: &Document, extra: &CompositionResources) -> Self {
         let mut r = Self::default();
         r.run(&d.defaults.run);
-        for font in d.font_faces.iter() {
+        for font in extra.font_faces.iter() {
             let index = r.fonts.len();
             r.fonts.entry(font.name().to_owned()).or_insert(index);
         }
@@ -201,6 +205,7 @@ fn highlight(v: Highlight) -> Option<RGBColor> {
 
 struct Writer<'a, 'r, 'o> {
     doc: &'a Document,
+    extra: &'a CompositionResources,
     rec: &'r mut Recorder<'o>,
     out: &'r mut LimitedOutput,
     res: Resources,
@@ -210,12 +215,18 @@ struct Writer<'a, 'r, 'o> {
     story: Story,
 }
 impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
-    fn new(doc: &'a Document, rec: &'r mut Recorder<'o>, out: &'r mut LimitedOutput) -> Self {
+    fn new(
+        doc: &'a Document,
+        extra: &'a CompositionResources,
+        rec: &'r mut Recorder<'o>,
+        out: &'r mut LimitedOutput,
+    ) -> Self {
         Self {
             doc,
+            extra,
             rec,
             out,
-            res: Resources::collect(doc),
+            res: Resources::collect(doc, extra),
             fields: Vec::new(),
             comments: HashSet::new(),
             notes: BTreeSet::new(),
@@ -257,7 +268,7 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
             self.raw("\\deff0{\\fonttbl")?;
             for (n, i) in self.res.fonts.clone() {
                 use litchi_docx::font::{Family, Pitch};
-                let face = self.doc.font_faces.iter().find(|face| face.name() == n);
+                let face = self.extra.font_faces.iter().find(|face| face.name() == n);
                 let family = match face.and_then(|face| face.family()) {
                     Some(Family::Roman) => "froman",
                     Some(Family::Swiss) => "fswiss",
@@ -1266,7 +1277,10 @@ impl Writer<'_, '_, '_> {
                 );
             },
         };
-        if p.floating.is_some() || p.description.is_some() || p.title.is_some() {
+        if p.floating.is_some()
+            || p.description.is_some()
+            || self.extra.picture_titles.contains_key(&p.image)
+        {
             self.loss(Category::Images)?;
         }
         // In a secondary story the pictures are carried in an ignorable

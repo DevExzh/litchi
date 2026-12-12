@@ -438,7 +438,7 @@ mod tests {
         };
         let options = Options::new();
         let mut rec = Recorder::new(&options);
-        let bytes = write(&source, &mut rec).unwrap();
+        let bytes = write(&source, &Default::default(), &mut rec).unwrap();
         assert!(
             rec.finish(())
                 .report

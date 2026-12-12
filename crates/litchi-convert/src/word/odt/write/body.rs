@@ -373,7 +373,7 @@ impl Writer<'_, '_, '_> {
                         ),
                         "",
                     );
-                    if let Some(title) = &p.title {
+                    if let Some(title) = self.extra.picture_titles.get(&p.image) {
                         drawing.push_str(&element("svg:title", "", &escaped(title)));
                     }
                     if let Some(desc) = &p.description {

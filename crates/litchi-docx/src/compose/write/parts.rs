@@ -32,12 +32,12 @@ impl Writer<'_, '_> {
             styles,
             Rels::default(),
         );
-        if !self.model.font_faces.is_empty() {
+        if !self.resources.font_faces.is_empty() {
             rels.add(rt::FONT_TABLE, "fontTable.xml", false);
             self.add_part(
                 "/word/fontTable.xml".into(),
                 ct::WML_FONT_TABLE,
-                self.model.font_faces.xml(
+                self.resources.font_faces.xml(
                     crate::font::Conformance::Transitional,
                     &crate::font::Limits::default(),
                 )?,
@@ -167,7 +167,7 @@ impl Writer<'_, '_> {
         )?;
         xml.close("w:pPrDefault");
         xml.close("w:docDefaults");
-        if let Some(styles) = &model.latent_styles {
+        if let Some(styles) = &self.resources.latent_styles {
             let attrs = |p: crate::compose::LatentProperties, defaults: bool| {
                 let mut pairs = Vec::new();
                 for (name, def, v) in [
