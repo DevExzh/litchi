@@ -931,7 +931,11 @@ fn generic_shape_value<'a>(
     key: &str,
 ) -> Option<Value<'a>> {
     if let Some(axis) = axis(key) {
-        return common_properties(shape).map(|props| placed(space, property_box(props), axis));
+        let bounds = match shape {
+            ShapeEnum::Line(line) => line_bounds(line)?,
+            _ => property_box(common_properties(shape)?),
+        };
+        return Some(placed(space, bounds, axis));
     }
     match key {
         "id" => shape_id(shape).map(|id| Value::Int(i64::from(id))),

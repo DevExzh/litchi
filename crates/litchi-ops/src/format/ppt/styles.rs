@@ -188,7 +188,7 @@ pub(super) fn admit(changes: &mut Vec<Change>, key: &str, value: Option<Scalar<'
                 },
                 (Fixed(scale), crate::value::Scalar::Number(n)) => fixed(n, *scale)?,
                 (Unit::Brightness, crate::value::Scalar::Int(n)) if (-100..=100).contains(&n) => {
-                    ((n as f64 * 32768.0 / 100.0).round() as i32).min(32767)
+                    (n as f64 * 32768.0 / 100.0).round() as i32
                 },
                 // OfficeArt contrast is a gain. Above neutral the UI
                 // percentage is reciprocal, with the endpoint saturated.
@@ -247,7 +247,7 @@ pub(super) fn read(
                 ))))
             },
             Fixed(scale) => Value::number(f64::from(n) * scale / 65536.0),
-            Unit::Brightness if (-32768..=32767).contains(&n) => {
+            Unit::Brightness if (-32768..=32768).contains(&n) => {
                 Some(Value::Int((f64::from(n) * 100.0 / 32768.0).round() as i64))
             },
             Unit::Contrast if n >= 0 => {

@@ -411,7 +411,7 @@ impl Fields<'_> {
                     | Id::BlipCropFromTop
                     | Id::BlipCropFromBottom => -65536..=65535,
                     Id::Rotation => -23_592_960..=23_592_960,
-                    Id::PictureBrightness => -32768..=32767,
+                    Id::PictureBrightness => -32768..=32768,
                     Id::PictureContrast => 0..=i32::MAX,
                     _ => {
                         return Err(unsupported(
