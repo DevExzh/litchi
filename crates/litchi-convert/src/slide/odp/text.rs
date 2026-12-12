@@ -343,7 +343,7 @@ pub(super) fn read(parent: Node<'_, '_>, styles: &Styles<'_>) -> Result<TextBody
             continue;
         }
         p.consumed();
-        let name = p.attribute((TEXTNS, "style-name")).unwrap_or("");
+        let name = p.copied((TEXTNS, "style-name")).unwrap_or("");
         let mut para = Paragraph {
             props: paragraph_props(styles, "paragraph", name),
             ..Default::default()
@@ -364,16 +364,16 @@ pub(super) fn read(parent: Node<'_, '_>, styles: &Styles<'_>) -> Result<TextBody
             para.props.level = (lists.len() - 1).min(8) as u8;
             let def = lists
                 .iter()
-                .find_map(|l| styles.get("list-style", l.attribute((TEXTNS, "style-name"))?))
+                .find_map(|l| styles.get("list-style", l.copied((TEXTNS, "style-name"))?))
                 .or_else(|| {
                     parent.ancestors().find_map(|n| {
                         if n.tag_name().namespace() != Some(DRAWNS) {
                             return None;
                         }
-                        if let Some(name) = n.attribute((PRESENTATIONNS, "style-name")) {
+                        if let Some(name) = n.copied((PRESENTATIONNS, "style-name")) {
                             drawing_list(styles, "presentation", name)
                         } else {
-                            drawing_list(styles, "graphic", n.attribute((DRAWNS, "style-name"))?)
+                            drawing_list(styles, "graphic", n.copied((DRAWNS, "style-name"))?)
                         }
                     })
                 });
@@ -392,9 +392,9 @@ pub(super) fn read(parent: Node<'_, '_>, styles: &Styles<'_>) -> Result<TextBody
                 if n.tag_name().namespace() != Some(DRAWNS) {
                     return None;
                 }
-                n.attribute((PRESENTATIONNS, "style-name"))
+                n.copied((PRESENTATIONNS, "style-name"))
                     .map(|s| ("presentation", s))
-                    .or_else(|| n.attribute((DRAWNS, "style-name")).map(|s| ("graphic", s)))
+                    .or_else(|| n.copied((DRAWNS, "style-name")).map(|s| ("graphic", s)))
             })
             .map_or_else(RunProps::default, |(family, name)| {
                 props(RunProps::default(), styles, family, name)
@@ -430,13 +430,11 @@ pub(super) fn read(parent: Node<'_, '_>, styles: &Styles<'_>) -> Result<TextBody
                 {
                     a.consumed();
                 }
-                if let Some(name) = a.attribute((TEXTNS, "style-name")) {
+                if let Some(name) = a.copied((TEXTNS, "style-name")) {
                     rp = props(rp, styles, "text", name);
                 }
                 if a.has_tag_name((TEXTNS, "a")) {
-                    rp.link = a
-                        .attribute((XLINKNS, "href"))
-                        .map(|s| Link::Url(s.to_owned()));
+                    rp.link = a.copied((XLINKNS, "href")).map(|s| Link::Url(s.to_owned()));
                 }
                 if a.has_tag_name((TEXTNS, "page-number")) {
                     field = Some(FieldKind::SlideNumber);
@@ -554,17 +552,20 @@ fn apply_level(para: &mut ParaProps, level: Option<Node<'_, '_>>, styles: &Style
                 || n.has_tag_name((TEXTNS, "list-level-style-number"))
         })
         .map(Node::consumed);
+    if let Some(n) = level {
+        n.accept((TEXTNS, "level"));
+    }
     if let Some(props) = level.and_then(|n| child(n, STYLENS, "list-level-properties")) {
         if let Some(align) = child(props, STYLENS, "list-level-label-alignment") {
             if para.margin_left.is_none() {
-                para.margin_left = length(align.attribute((FONS, "margin-left")));
+                para.margin_left = length(align.copied((FONS, "margin-left")));
             }
             if para.indent.is_none() {
-                para.indent = length(align.attribute((FONS, "text-indent")));
+                para.indent = length(align.copied((FONS, "text-indent")));
             }
         } else {
-            let start = length(props.attribute((TEXTNS, "space-before")));
-            let width = length(props.attribute((TEXTNS, "min-label-width")));
+            let start = length(props.copied((TEXTNS, "space-before")));
+            let width = length(props.copied((TEXTNS, "min-label-width")));
             if start.is_some() || width.is_some() {
                 para.margin_left
                     .get_or_insert(start.unwrap_or(0).saturating_add(width.unwrap_or(0)));
@@ -576,8 +577,8 @@ fn apply_level(para: &mut ParaProps, level: Option<Node<'_, '_>>, styles: &Style
     para.bullet =
         if let Some(n) = level.filter(|n| n.has_tag_name((TEXTNS, "list-level-style-number"))) {
             let scheme = match (
-                n.attribute((STYLENS, "num-format")),
-                n.attribute((STYLENS, "num-suffix")),
+                n.copied((STYLENS, "num-format")),
+                n.copied((STYLENS, "num-suffix")),
             ) {
                 (Some("I"), _) => Numbering::RomanUpperPeriod,
                 (Some("i"), _) => Numbering::RomanLowerPeriod,
@@ -590,31 +591,30 @@ fn apply_level(para: &mut ParaProps, level: Option<Node<'_, '_>>, styles: &Style
             Bullet::Number {
                 scheme,
                 start_at: n
-                    .attribute((TEXTNS, "start-value"))
-                    .and_then(|v| v.parse().ok())
+                    .map_attribute((TEXTNS, "start-value"), |v| v.parse().ok())
                     .unwrap_or(1),
             }
         } else {
             let bullet = level.and_then(|n| child(n, STYLENS, "text-properties"));
             Bullet::Char {
                 character: level
-                    .and_then(|n| n.attribute((TEXTNS, "bullet-char")))
+                    .and_then(|n| n.copied((TEXTNS, "bullet-char")))
                     .and_then(|s| s.chars().next())
                     .unwrap_or('•'),
                 font: bullet
                     .and_then(|p| {
                         styles.font_family(
-                            p.attribute((STYLENS, "font-name")),
-                            p.attribute((FONS, "font-family")),
+                            p.copied((STYLENS, "font-name")),
+                            p.copied((FONS, "font-family")),
                         )
                     })
                     .map(|f| f.trim_matches(['\'', '"']).to_owned()),
                 size: bullet
-                    .and_then(|p| p.attribute((FONS, "font-size")))
+                    .and_then(|p| p.copied((FONS, "font-size")))
                     .and_then(|s| s.strip_suffix('%'))
                     .and_then(|v| v.parse::<u32>().ok())
                     .and_then(|v| v.checked_mul(1000)),
-                color: bullet.and_then(|p| read::rgb(p.attribute((FONS, "color")))),
+                color: bullet.and_then(|p| read::rgb(p.copied((FONS, "color")))),
             }
         };
 }
@@ -630,7 +630,7 @@ fn drawing_list<'a>(styles: &Styles<'a>, family: &str, name: &str) -> Option<Nod
             return Some(list);
         }
         current = style
-            .attribute((STYLENS, "parent-style-name"))
+            .copied((STYLENS, "parent-style-name"))
             .and_then(|p| styles.get(family, p));
     }
     None
@@ -642,9 +642,9 @@ pub(super) fn master_text(master: Node<'_, '_>, styles: &Styles<'_>, role: &str)
         .children()
         .find(|n| {
             n.has_tag_name((DRAWNS, "frame"))
-                && n.raw.attribute((PRESENTATIONNS, "class")) == Some(role)
+                && n.attribute((PRESENTATIONNS, "class")) == Some(role)
         })
-        .and_then(|n| n.attribute((PRESENTATIONNS, "style-name")))
+        .and_then(|n| n.copied((PRESENTATIONNS, "style-name")))
     else {
         return out;
     };
@@ -664,8 +664,7 @@ pub(super) fn master_text(master: Node<'_, '_>, styles: &Styles<'_>, role: &str)
             .or(list);
         let entry = per_level.and_then(|l| {
             l.children().find(|n| {
-                n.raw
-                    .attribute((TEXTNS, "level"))
+                n.attribute((TEXTNS, "level"))
                     .and_then(|v| v.parse::<usize>().ok())
                     == Some(level)
             })
@@ -676,7 +675,7 @@ pub(super) fn master_text(master: Node<'_, '_>, styles: &Styles<'_>, role: &str)
         let style = named.unwrap_or(name);
         let mut para = paragraph_props(styles, "presentation", style);
         if let Some(entry) = entry {
-            entry.attribute((TEXTNS, "level"));
+            entry.accept((TEXTNS, "level"));
             apply_level(&mut para, Some(entry), styles);
         }
         out.levels.push((

@@ -1226,3 +1226,23 @@ fn excel_sheet_name_restrictions_are_reported_and_references_follow_the_sheet() 
         assert!(convert(&ods(body), target, &Options::new()).is_ok());
     }
 }
+
+#[test]
+fn inspecting_sheet_fields_cannot_consume_an_attribute_on_a_different_element() {
+    let rows = r#"<table:table table:name="S"><table:table-row table:display="false"><table:table-cell office:value-type="float" office:value="2"/></table:table-row></table:table>"#;
+    let style = r##"<style:style style:name="X" style:family="table-cell" draw:name="extra"><style:table-cell-properties fo:background-color="#54be45"/></style:style>"##;
+    let good = rows.replace(r#" table:display="false""#, "").replace(
+        "office:value-type",
+        r#"table:style-name="X" office:value-type"#,
+    );
+    for (src, field) in [
+        (ods(rows), "}display"),
+        (sample(Kind::Spreadsheet, style, &good), "}name"),
+    ] {
+        let options = Options::new();
+        let mut rec = Recorder::new(&options);
+        read(&src, &mut rec).unwrap();
+        let report = rec.finish(()).report;
+        assert!(report.findings().iter().any(|f|matches!(&f.reason,Reason::UnmappedOdf{attribute:Some(a),..} if a.ends_with(field))),"{report:?}");
+    }
+}

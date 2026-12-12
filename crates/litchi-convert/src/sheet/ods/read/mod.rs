@@ -53,7 +53,7 @@ pub(in crate::sheet) fn read_for_target(
         })?;
     body.consumed();
     book.protection.structure = matches!(
-        body.attribute((TABLENS, "structure-protected")),
+        body.copied((TABLENS, "structure-protected")),
         Some("true" | "1")
     );
     if has_verifier(body) {
@@ -74,7 +74,7 @@ pub(in crate::sheet) fn read_for_target(
     let settings = child(body, TABLENS, "calculation-settings");
     let epoch = settings
         .and_then(|n| child(n, TABLENS, "null-date"))
-        .and_then(|n| n.attribute((TABLENS, "date-value")));
+        .and_then(|n| n.copied((TABLENS, "date-value")));
     book.date1904 = epoch == Some("1904-01-01");
     if !matches!(epoch, None | Some("1899-12-30" | "1904-01-01")) {
         rec.degraded(
@@ -109,10 +109,10 @@ pub(in crate::sheet) fn read_for_target(
         table.consumed();
         let i = book.sheets.len();
         let loc = Location::Sheet { sheet: i };
-        let mut sheet = Sheet::new(table.attribute((TABLENS, "name")).unwrap_or("Sheet"));
+        let mut sheet = Sheet::new(table.copied((TABLENS, "name")).unwrap_or("Sheet"));
         if formats.styles.property(
             "table",
-            table.attribute((TABLENS, "style-name")).unwrap_or(""),
+            table.copied((TABLENS, "style-name")).unwrap_or(""),
             "table-properties",
             TABLENS,
             "display",
@@ -121,7 +121,7 @@ pub(in crate::sheet) fn read_for_target(
             sheet.visibility = Visibility::Hidden;
         }
         sheet.protection.protected =
-            matches!(table.attribute((TABLENS, "protected")), Some("true" | "1"));
+            matches!(table.copied((TABLENS, "protected")), Some("true" | "1"));
         if has_verifier(table)
             || table
                 .children()
@@ -143,7 +143,7 @@ pub(in crate::sheet) fn read_for_target(
                 rec.degraded(Category::Dimensions, loc, Reason::NotRepresentable)?;
             }
             if end > first {
-                let style = col.attribute((TABLENS, "style-name")).unwrap_or("");
+                let style = col.copied((TABLENS, "style-name")).unwrap_or("");
                 let width = formats
                     .styles
                     .property(
@@ -157,7 +157,7 @@ pub(in crate::sheet) fn read_for_target(
                     .and_then(|l| l.emu())
                     .map(|v| v.value as f64 / (9525.0 * 7.0));
                 let xf = col
-                    .attribute((TABLENS, "default-cell-style-name"))
+                    .copied((TABLENS, "default-cell-style-name"))
                     .map(|s| formats.xf(s, 0, &mut book, loc, rec))
                     .transpose()?;
                 sheet.columns.push(ColumnInfo {
@@ -167,7 +167,7 @@ pub(in crate::sheet) fn read_for_target(
                     xf,
                     hidden: collapsed
                         || col
-                            .attribute((TABLENS, "visibility"))
+                            .copied((TABLENS, "visibility"))
                             .is_some_and(|s| s != "visible"),
                     outline: outline.min(7) as u8,
                     collapsed: false,
@@ -187,7 +187,11 @@ pub(in crate::sheet) fn read_for_target(
             *heights
                 .entry(row_height(&formats.styles, row))
                 .or_insert(0u32) += count;
-            if row_hidden(row) || grouping(row, table, "table-row-group").1 {
+            if row
+                .attribute((TABLENS, "visibility"))
+                .is_some_and(|v| v != "visible")
+                || grouping(row, table, "table-row-group").1
+            {
                 hidden_rows += count;
             }
             if covered == litchi_sheet::formula::MAX_ROW + 1 {
@@ -233,7 +237,10 @@ pub(in crate::sheet) fn read_for_target(
             let closed = n
                 .ancestors()
                 .take_while(|a| *a != table)
-                .filter(|a| a.attribute((TABLENS, "display")) == Some("false"))
+                .filter(|a| {
+                    a.has_tag_name((TABLENS, "table-row-group"))
+                        && a.attribute((TABLENS, "display")) == Some("false")
+                })
                 .count();
             let group = RowInfo {
                 outline: outline.min(7) as u8,
@@ -300,8 +307,8 @@ pub(in crate::sheet) fn read_for_target(
             .filter(|n| n.has_tag_name((CALCEXTNS, "conditional-format")))
         {
             let ranges = n
-                .attribute((CALCEXTNS, "target-range-address"))
-                .and_then(cell_range)
+                .consumed()
+                .map_attribute((CALCEXTNS, "target-range-address"), cell_range)
                 .into_iter()
                 .collect::<Vec<_>>();
             for rule in n.children().filter(Node::is_element) {
@@ -438,7 +445,7 @@ fn grouping(n: Node<'_, '_>, table: Node<'_, '_>, tag: &str) -> (usize, bool) {
             g.consumed();
             (
                 depth + 1,
-                collapsed || g.attribute((TABLENS, "display")) == Some("false"),
+                collapsed || g.copied((TABLENS, "display")) == Some("false"),
             )
         })
 }
@@ -475,8 +482,7 @@ fn members<'a>(table: Node<'a, 'a>, tag: &'static str) -> impl Iterator<Item = N
 }
 
 fn repeat(n: Node<'_, '_>, attr: &str) -> u32 {
-    n.attribute((TABLENS, attr))
-        .and_then(|s| s.parse::<u64>().ok())
+    n.map_attribute((TABLENS, attr), |s| s.parse::<u64>().ok())
         .map(|v| v.clamp(1, u64::from(u32::MAX)) as u32)
         .unwrap_or(1)
 }
@@ -509,6 +515,16 @@ fn audit_calculation(
         || boolean("use-regular-expressions", true)
         || !boolean("search-criteria-must-apply-to-whole-cell", true);
     let explicit_loss = settings.is_some_and(|n| {
+        for key in [
+            "case-sensitive",
+            "use-wildcards",
+            "use-regular-expressions",
+            "search-criteria-must-apply-to-whole-cell",
+        ] {
+            if n.attribute((TABLENS, key)).is_some() {
+                n.accept((TABLENS, key));
+            }
+        }
         n.attributes().any(|a| match a.name() {
             "precision-as-shown"
             | "case-sensitive"
@@ -522,7 +538,7 @@ fn audit_calculation(
         }) || n.children().filter(Node::is_element).any(|c| {
             !(c.has_tag_name((TABLENS, "null-date"))
                 || (c.has_tag_name((TABLENS, "iteration"))
-                    && c.attribute((TABLENS, "status")) == Some("disable")))
+                    && c.consumed().copied((TABLENS, "status")) == Some("disable")))
         })
     });
     let sensitive = |expr: &Expr| {
@@ -649,23 +665,20 @@ fn names(
             let loc = Location::DefinedName {
                 index: book.names.len(),
             };
-            let name = n.attribute((TABLENS, "name")).unwrap_or("");
+            let name = n.copied((TABLENS, "name")).unwrap_or("");
             let expr = (|| {
                 let base = n
-                    .attribute((TABLENS, "base-cell-address"))
+                    .copied((TABLENS, "base-cell-address"))
                     .map(formula::address)
                     .transpose()?;
                 let base_sheet = base.as_ref().and_then(|r| match &r.scope {
                     litchi_sheet::formula::SheetScope::Sheet(s) => Some(s.as_str()),
                     _ => None,
                 });
-                let mut expr = if let Some(s) = n.attribute((TABLENS, "cell-range-address")) {
+                let mut expr = if let Some(s) = n.copied((TABLENS, "cell-range-address")) {
                     formula::address_at(s, base_sheet).map(Expr::Reference)?
                 } else {
-                    formula::parse_at(
-                        n.attribute((TABLENS, "expression")).unwrap_or(""),
-                        base_sheet,
-                    )?
+                    formula::parse_at(n.copied((TABLENS, "expression")).unwrap_or(""), base_sheet)?
                 };
                 if let Some(base) = base {
                     let Target::Cell(origin) = base.target else {
@@ -774,7 +787,7 @@ fn cell_range(s: &str) -> Option<Range> {
 }
 
 fn row_hidden(n: Node<'_, '_>) -> bool {
-    n.attribute((TABLENS, "visibility"))
+    n.copied((TABLENS, "visibility"))
         .is_some_and(|v| v != "visible")
 }
 
@@ -782,7 +795,7 @@ fn row_height(styles: &Styles<'_>, row: Node<'_, '_>) -> Option<u16> {
     styles
         .property(
             "table-row",
-            row.attribute((TABLENS, "style-name")).unwrap_or(""),
+            row.copied((TABLENS, "style-name")).unwrap_or(""),
             "table-row-properties",
             STYLENS,
             "row-height",
@@ -821,7 +834,7 @@ impl Grid<'_, '_, '_> {
         let last = row
             .saturating_add(count)
             .min(litchi_sheet::formula::MAX_ROW + 1);
-        if n.raw.attribute((TABLENS, "visibility")) == Some("filter") {
+        if n.attribute((TABLENS, "visibility")) == Some("filter") {
             // SUBTOTAL excludes filtered rows even in its include-hidden mode.
             // The worksheet model records only manual visibility.
             self.rec
@@ -831,7 +844,7 @@ impl Grid<'_, '_, '_> {
         let height =
             (source_height != sheet.default_row_height).then(|| source_height.unwrap_or(300));
         let xf = n
-            .attribute((TABLENS, "default-cell-style-name"))
+            .copied((TABLENS, "default-cell-style-name"))
             .map(|s| self.formats.xf(s, 0, self.book, loc, self.rec))
             .transpose()?;
         let info = RowInfo {
@@ -874,7 +887,7 @@ impl Grid<'_, '_, '_> {
                 };
                 // A covered position can override the fill, border and lock
                 // even when another cell uses the same style definition.
-                if let Some(style) = cell.raw.attribute((TABLENS, "style-name")) {
+                if let Some(style) = cell.attribute((TABLENS, "style-name")) {
                     let category = if sheet.protection.protected
                         && self
                             .formats
@@ -895,8 +908,8 @@ impl Grid<'_, '_, '_> {
                     self.rec.dropped(category, loc, Reason::NotYetSupported)?;
                 }
                 if cell.children().any(|c| c.is_element())
-                    || cell.raw.attribute((OFFICENS, "value-type")).is_some()
-                    || cell.raw.attribute((TABLENS, "formula")).is_some()
+                    || cell.attribute((OFFICENS, "value-type")).is_some()
+                    || cell.attribute((TABLENS, "formula")).is_some()
                 {
                     self.rec
                         .dropped(Category::Cells, loc, Reason::NotRepresentable)?;
@@ -904,7 +917,7 @@ impl Grid<'_, '_, '_> {
                 col = col.saturating_add(columns);
                 continue;
             }
-            let style = cell.attribute((TABLENS, "style-name"));
+            let style = cell.copied((TABLENS, "style-name"));
             if style.is_some()
                 || cell.children().any(|n| n.is_element())
                 || cell.attributes().any(|a| {
@@ -995,7 +1008,7 @@ impl Grid<'_, '_, '_> {
         let expansion = &self.formats.styles.expansion;
         let (mut value, fallback) = value(n, expansion, self.book, loc, self.rec)?;
         let formula = n
-            .attribute((TABLENS, "formula"))
+            .copied((TABLENS, "formula"))
             .map(formula::parse)
             .transpose();
         let formula = match formula {
@@ -1057,7 +1070,9 @@ impl Grid<'_, '_, '_> {
             .filter(|p| p.has_tag_name((TEXTNS, "p")))
             .flat_map(|p| p.descendants())
             .filter(|a| a.has_tag_name((TEXTNS, "a")));
-        let link = anchors.next().and_then(|a| a.attribute((XLINKNS, "href")));
+        let link = anchors
+            .next()
+            .and_then(|a| a.consumed().copied((XLINKNS, "href")));
         if anchors.next().is_some() {
             self.rec
                 .degraded(Category::Hyperlinks, loc, Reason::NotRepresentable)?;
@@ -1156,10 +1171,8 @@ impl Grid<'_, '_, '_> {
                 shift(&mut expr, 0, column - c);
                 Box::new(Formula {
                     expr,
-                    kind: if n
-                        .attribute((TABLENS, "number-matrix-rows-spanned"))
-                        .is_none()
-                        && n.attribute((TABLENS, "number-matrix-columns-spanned"))
+                    kind: if n.copied((TABLENS, "number-matrix-rows-spanned")).is_none()
+                        && n.copied((TABLENS, "number-matrix-columns-spanned"))
                             .is_none()
                     {
                         FormulaKind::Normal
@@ -1234,11 +1247,11 @@ fn value(
     loc: Location,
     rec: &mut Recorder<'_>,
 ) -> Result<(Value, u16)> {
-    let attr = |k| n.attribute((OFFICENS, k));
+    let attr = |k| n.copied((OFFICENS, k));
     let ty = n
-        .attribute((CALCEXTNS, "value-type"))
+        .copied((CALCEXTNS, "value-type"))
         .or_else(|| attr("value-type"));
-    if ty == n.raw.attribute((OFFICENS, "value-type")) {
+    if ty == n.attribute((OFFICENS, "value-type")) {
         attr("value-type");
     }
     if matches!(

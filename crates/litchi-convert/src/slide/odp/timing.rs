@@ -262,7 +262,7 @@ pub(super) fn read(
     let loc = Location::Slide { slide };
     let is_effect = |n: &Node<'_, '_>| {
         matches!(
-            n.raw.attribute((PRESENTATIONNS, "node-type")),
+            n.attribute((PRESENTATIONNS, "node-type")),
             Some("on-click" | "with-previous" | "after-previous")
         )
     };
@@ -295,16 +295,15 @@ pub(super) fn read(
                     && n.attribute((SMILNS, "to")) == Some(to)
             })
         };
-        let exit = match node.attribute((PRESENTATIONNS, "preset-class")) {
+        let exit = match node.copied((PRESENTATIONNS, "preset-class")) {
             Some("exit") => true,
             Some("entrance") => false,
             _ => {
-                filter.is_some_and(|f| f.attribute((SMILNS, "mode")) == Some("out"))
-                    || sets("hidden")
+                filter.is_some_and(|f| f.copied((SMILNS, "mode")) == Some("out")) || sets("hidden")
             },
         };
         let class = if exit { "exit" } else { "entr" };
-        let id = match filter.map(|f| f.attribute((SMILNS, "type"))) {
+        let id = match filter.map(|f| f.copied((SMILNS, "type"))) {
             None => 1,
             Some(Some("fade")) => 10,
             Some(Some("barWipe")) => 22,
@@ -318,7 +317,7 @@ pub(super) fn read(
             == usize::from(filter.is_some())
                 + usize::from(sets(if exit { "hidden" } else { "visible" }));
         let known = matches!(
-            node.attribute((PRESENTATIONNS, "preset-class")),
+            node.copied((PRESENTATIONNS, "preset-class")),
             None | Some("entrance" | "exit")
         );
         if !known
@@ -330,17 +329,16 @@ pub(super) fn read(
         }
         let Some(&shape) = behaviors
             .first()
-            .and_then(|n| n.attribute((SMILNS, "targetElement")))
+            .and_then(|n| n.copied((SMILNS, "targetElement")))
             .and_then(|n| ids.get(n))
         else {
             rec.dropped(Category::Animations, loc, Reason::UnreadableSource)?;
             continue;
         };
-        if behaviors.iter().any(|n| {
-            n.attribute((SMILNS, "targetElement"))
-                .and_then(|t| ids.get(t))
-                != Some(&shape)
-        }) {
+        if behaviors
+            .iter()
+            .any(|n| n.copied((SMILNS, "targetElement")).and_then(|t| ids.get(t)) != Some(&shape))
+        {
             rec.degraded(Category::Animations, loc, Reason::Approximated)?;
         }
         let effect = match (class, id) {
@@ -351,18 +349,15 @@ pub(super) fn read(
             (class, id) => Effect::Custom(format!("{class}:{id}")),
         };
         let mut a = EffectInstance::new(shape, effect);
-        a.trigger = match node.attribute((PRESENTATIONNS, "node-type")) {
+        a.trigger = match node.copied((PRESENTATIONNS, "node-type")) {
             Some("with-previous") => Trigger::WithPrevious,
             Some("after-previous") => Trigger::AfterPrevious,
             _ => Trigger::OnClick,
         };
-        a.delay = node
-            .attribute((SMILNS, "begin"))
-            .and_then(millis)
-            .unwrap_or(0);
+        a.delay = node.copied((SMILNS, "begin")).and_then(millis).unwrap_or(0);
         if let Some(dur) = filter
             .or_else(|| behaviors.first())
-            .and_then(|n| n.attribute((SMILNS, "dur")))
+            .and_then(|n| n.copied((SMILNS, "dur")))
         {
             a.duration = millis(dur).map_or(Duration::Indefinite, Duration::Finite);
         }
@@ -384,58 +379,60 @@ pub(super) fn read(
             if parent.has_tag_name((ANIMNS, "par")) || parent.has_tag_name((ANIMNS, "seq")) {
                 parent.consumed();
                 if matches!(
-                    parent.raw.attribute((PRESENTATIONNS, "node-type")),
+                    parent.attribute((PRESENTATIONNS, "node-type")),
                     Some("timing-root" | "main-sequence")
                 ) {
-                    parent.attribute((PRESENTATIONNS, "node-type"));
+                    parent.accept((PRESENTATIONNS, "node-type"));
                 }
-                match parent.raw.attribute((SMILNS, "begin")) {
+                match parent.attribute((SMILNS, "begin")) {
                     Some("next") if a.trigger == Trigger::OnClick => {
-                        parent.attribute((SMILNS, "begin"));
+                        parent.accept((SMILNS, "begin"));
                     },
                     Some(v) if millis(v) == Some(0) => {
-                        parent.attribute((SMILNS, "begin"));
+                        parent.accept((SMILNS, "begin"));
                     },
                     _ => {},
                 }
             }
         }
-        if node.raw.attribute((SMILNS, "fill")) == Some("hold") {
-            node.attribute((SMILNS, "fill"));
+        if node.attribute((SMILNS, "fill")) == Some("hold") {
+            node.accept((SMILNS, "fill"));
         }
         if matches!(
-            (node.raw.attribute((PRESENTATIONNS, "preset-id")), class, id),
+            (node.attribute((PRESENTATIONNS, "preset-id")), class, id),
             (Some("ooo-entrance-fade-in"), "entr", 10)
                 | (Some("ooo-exit-fade-out"), "exit", 10)
                 | (Some("ooo-entrance-appear"), "entr", 1)
                 | (Some("ooo-exit-disappear"), "exit", 1)
         ) {
-            node.attribute((PRESENTATIONNS, "preset-id"));
+            node.accept((PRESENTATIONNS, "preset-id"));
         }
         for behavior in &behaviors {
             behavior.consumed();
             if behavior.has_tag_name((ANIMNS, "set")) {
+                behavior.accept((SMILNS, "attributeName"));
+                behavior.accept((SMILNS, "to"));
                 let when = if exit {
                     a.duration.as_milliseconds()
                 } else {
                     Some(0)
                 };
-                if behavior.raw.attribute((SMILNS, "begin")).and_then(millis) == when {
-                    behavior.attribute((SMILNS, "begin"));
+                if behavior.attribute((SMILNS, "begin")).and_then(millis) == when {
+                    behavior.accept((SMILNS, "begin"));
                 }
-                if behavior.raw.attribute((SMILNS, "dur")).and_then(millis) == Some(1) {
-                    behavior.attribute((SMILNS, "dur"));
+                if behavior.attribute((SMILNS, "dur")).and_then(millis) == Some(1) {
+                    behavior.accept((SMILNS, "dur"));
                 }
-                if behavior.raw.attribute((SMILNS, "fill")) == Some("hold") {
-                    behavior.attribute((SMILNS, "fill"));
+                if behavior.attribute((SMILNS, "fill")) == Some("hold") {
+                    behavior.accept((SMILNS, "fill"));
                 }
             } else if behavior.has_tag_name((ANIMNS, "transitionFilter")) {
                 let mode = if exit { "out" } else { "in" };
-                if behavior.raw.attribute((SMILNS, "mode")) == Some(mode) {
-                    behavior.attribute((SMILNS, "mode"));
+                if behavior.attribute((SMILNS, "mode")) == Some(mode) {
+                    behavior.accept((SMILNS, "mode"));
                 }
-                if id == 10 && behavior.raw.attribute((SMILNS, "subtype")) == Some("crossfade") {
-                    behavior.attribute((SMILNS, "subtype"));
+                if id == 10 && behavior.attribute((SMILNS, "subtype")) == Some("crossfade") {
+                    behavior.accept((SMILNS, "subtype"));
                 }
             }
         }
@@ -448,14 +445,14 @@ pub(super) fn read(
 }
 
 fn pptx_filter(n: Node<'_, '_>) -> Option<&'static str> {
-    let forward = match n.attribute((SMILNS, "direction")) {
+    let forward = match n.copied((SMILNS, "direction")) {
         Some("reverse") => false,
         None | Some("forward") => true,
         _ => return None,
     };
     match (
-        n.attribute((SMILNS, "type"))?,
-        n.attribute((SMILNS, "subtype")),
+        n.copied((SMILNS, "type"))?,
+        n.copied((SMILNS, "subtype")),
         forward,
     ) {
         ("fade", None | Some("crossfade"), _) => Some("fade"),

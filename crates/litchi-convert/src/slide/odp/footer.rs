@@ -21,7 +21,7 @@ pub(super) fn declarations<'a>(body: Node<'a, '_>) -> HashMap<(&'a str, &'a str)
         }
         if let (Some(kind), Some(name)) = (
             n.tag_name().name().strip_suffix("-decl"),
-            n.attribute((PRESENTATIONNS, "name")),
+            n.copied((PRESENTATIONNS, "name")),
         ) {
             decl.insert(
                 (kind, name),
@@ -45,8 +45,7 @@ pub(super) fn resolve(
     rec: &mut Recorder<'_>,
 ) -> Result<()> {
     for (kind, ph) in KINDS {
-        let Some(name) = page.attribute((PRESENTATIONNS, format!("use-{kind}-name").as_str()))
-        else {
+        let Some(name) = page.copied((PRESENTATIONNS, format!("use-{kind}-name").as_str())) else {
             continue;
         };
         let Some(value) = declarations.get(&(kind, name)) else {
@@ -57,7 +56,7 @@ pub(super) fn resolve(
             )?;
             continue;
         };
-        let style = page.attribute((DRAWNS, "style-name")).unwrap_or("");
+        let style = page.copied((DRAWNS, "style-name")).unwrap_or("");
         if styles.property(
             "drawing-page",
             style,

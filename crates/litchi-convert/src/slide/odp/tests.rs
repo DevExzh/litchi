@@ -989,3 +989,24 @@ fn unresolved_page_links_report_loss_instead_of_creating_external_urls() {
             .is_none()
     );
 }
+
+#[test]
+fn group_dimensions_line_type_and_notes_stacking_remain_unmapped() {
+    for (page, attr) in [
+        (
+            r#"<draw:g svg:width="2cm" svg:height="3cm"><draw:rect svg:x="1cm" svg:y="1cm" svg:width="1cm" svg:height="1cm"/></draw:g>"#,
+            "}width",
+        ),
+        (
+            r#"<draw:line draw:type="curve" svg:x1="0cm" svg:x2="3cm" svg:y1="0cm" svg:y2="1cm"/>"#,
+            "}type",
+        ),
+        (
+            r#"<presentation:notes draw:z-index="2"><draw:frame presentation:class="notes"><draw:text-box><text:p>hint</text:p></draw:text-box></draw:frame></presentation:notes>"#,
+            "}z-index",
+        ),
+    ] {
+        let (_, report) = deck_of(&odp("", page));
+        assert!(report.findings().iter().any(|f|matches!(&f.reason,crate::Reason::UnmappedOdf{attribute:Some(a),..} if a.ends_with(attr))),"{report:?}");
+    }
+}

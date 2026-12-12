@@ -60,7 +60,7 @@ pub(super) fn settings(
     rec: &mut Recorder<'_>,
 ) -> Result<()> {
     let loc = Location::Sheet { sheet: index };
-    if matches!(table.attribute((TABLENS, "print")), Some("false" | "0")) {
+    if matches!(table.copied((TABLENS, "print")), Some("false" | "0")) {
         rec.dropped(Category::PrintSettings, loc, Reason::NotRepresentable)?;
     }
     if target == FileFormat::Xlsb
@@ -83,7 +83,7 @@ pub(super) fn settings(
             formula: Some(expr),
         })
     };
-    if let Some(ranges) = table.attribute((TABLENS, "print-ranges")) {
+    if let Some(ranges) = table.copied((TABLENS, "print-ranges")) {
         let mut quoted = false;
         let mut expr = None;
         for (i, area) in ranges

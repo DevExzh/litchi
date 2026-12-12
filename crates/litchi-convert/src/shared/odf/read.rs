@@ -124,9 +124,15 @@ impl<'a> Definition<'a> {
     fn read(&self) -> Node<'a, 'a> {
         let n = self.node;
         if !self.used.replace(true) {
-            n.attribute((STYLENS, "family"));
-            n.attribute((STYLENS, "name"));
-            n.attribute((litchi_odf_common::namespace::DRAWNS, "name"));
+            use litchi_odf_common::namespace::DRAWNS;
+            if n.tag_name().namespace() == Some(DRAWNS) {
+                n.accept((DRAWNS, "name"));
+            } else {
+                n.accept((STYLENS, "name"));
+                if matches!(n.tag_name().name(), "style" | "default-style") {
+                    n.accept((STYLENS, "family"));
+                }
+            }
             n.consumed();
         }
         n
@@ -152,7 +158,7 @@ impl<'a> Styles<'a> {
                     let tag = n.tag_name();
                     match (tag.namespace(), tag.name()) {
                         (Some(STYLENS), "style" | "default-style") => {
-                            let Some(family) = n.raw.attribute((STYLENS, "family")) else {
+                            let Some(family) = n.attribute((STYLENS, "family")) else {
                                 continue;
                             };
                             if !matches!(
@@ -169,7 +175,7 @@ impl<'a> Styles<'a> {
                             ) {
                                 continue;
                             }
-                            let name = n.raw.attribute((STYLENS, "name")).unwrap_or("");
+                            let name = n.attribute((STYLENS, "name")).unwrap_or("");
                             if !name.is_empty()
                                 && n.parent() == Some(group)
                                 && group.has_tag_name((OFFICENS, "automatic-styles"))
@@ -201,7 +207,7 @@ impl<'a> Styles<'a> {
                             | "font-face"
                             | "master-page",
                         ) => {
-                            if let Some(name) = n.raw.attribute((STYLENS, "name")) {
+                            if let Some(name) = n.attribute((STYLENS, "name")) {
                                 named.insert(
                                     (tag.name(), name),
                                     Definition::new((tag.name(), name), n),
@@ -209,7 +215,7 @@ impl<'a> Styles<'a> {
                             }
                         },
                         (Some(DRAWNS), "gradient" | "fill-image") => {
-                            if let Some(name) = n.raw.attribute((DRAWNS, "name")) {
+                            if let Some(name) = n.attribute((DRAWNS, "name")) {
                                 named.insert(
                                     (tag.name(), name),
                                     Definition::new((tag.name(), name), n),
@@ -330,7 +336,7 @@ impl<'a> Styles<'a> {
     {
         let declared = face
             .and_then(|id| self.get("font-face", id))
-            .and_then(|n| n.attribute((litchi_odf_common::namespace::SVGNS, "font-family")));
+            .and_then(|n| n.copied((litchi_odf_common::namespace::SVGNS, "font-family")));
         declared.or(family).or(face)
     }
 
@@ -350,17 +356,17 @@ impl<'a> Styles<'a> {
             } else {
                 child(node, STYLENS, element)
             })
-            .and_then(|p| p.attribute((ns, attr)))
+            .and_then(|p| p.copied((ns, attr)))
             {
                 return Some(value);
             }
-            style = node
-                .attribute((STYLENS, "parent-style-name"))
-                .and_then(|parent| self.get(family, parent));
+            style = node.map_attribute((STYLENS, "parent-style-name"), |parent| {
+                self.get(family, parent)
+            });
         }
         self.get(family, "")
             .and_then(|n| child(n, STYLENS, element))?
-            .attribute((ns, attr))
+            .copied((ns, attr))
     }
 }
 
@@ -420,9 +426,10 @@ pub(crate) fn paragraph(
 
 /// The spaces a `text:s` element stands for.
 pub(crate) fn space_count(n: Node<'_, '_>) -> u64 {
-    n.attribute((litchi_odf_common::namespace::TEXTNS, "c"))
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(1)
+    n.map_attribute((litchi_odf_common::namespace::TEXTNS, "c"), |v| {
+        v.parse().ok()
+    })
+    .unwrap_or(1)
 }
 
 /// Visit auxiliary parts through the same bounded parser as content and styles.

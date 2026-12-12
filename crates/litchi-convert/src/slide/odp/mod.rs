@@ -44,7 +44,7 @@ fn length(v: Option<&str>) -> Option<i64> {
 }
 
 fn transform(n: Node<'_, '_>) -> Option<Xfrm> {
-    let coord = |s| length(n.attribute((SVGNS, s)));
+    let coord = |s| n.map_attribute((SVGNS, s), |v| length(Some(v)));
     if matches!(n.tag_name().name(), "circle" | "ellipse")
         && ["r", "rx", "ry", "cx", "cy"]
             .iter()

@@ -23,7 +23,7 @@ pub(super) fn read(
         return Ok(None);
     };
     let kind = match chart
-        .attribute((CHARTNS, "class"))
+        .copied((CHARTNS, "class"))
         .and_then(|s| s.rsplit(':').next())
     {
         Some("bar") => Kind::Column,
@@ -55,7 +55,7 @@ pub(super) fn read(
         }
         rows.push(row);
     }
-    let table_name = table.attribute((TABLENS, "name")).unwrap_or("local-table");
+    let table_name = table.copied((TABLENS, "name")).unwrap_or("local-table");
     let cells = |addr: &str| -> Option<Vec<Node<'_, '_>>> {
         let (a, b) = addr
             .split_once(':')
@@ -104,7 +104,7 @@ pub(super) fn read(
     let categories = chart
         .descendants()
         .find(|n| n.has_tag_name((CHARTNS, "categories")))
-        .and_then(|n| n.consumed().attribute((TABLENS, "cell-range-address")))
+        .and_then(|n| n.consumed().copied((TABLENS, "cell-range-address")))
         .and_then(cells);
     if let Some(cats) = categories {
         spec = spec.with_categories(cats.into_iter().map(text).collect::<Result<Vec<_>>>()?);
@@ -115,14 +115,14 @@ pub(super) fn read(
     {
         series.consumed();
         let name = series
-            .attribute((CHARTNS, "label-cell-address"))
+            .copied((CHARTNS, "label-cell-address"))
             .and_then(cells)
             .and_then(|v| v.first().copied())
             .map(text)
             .transpose()?
             .unwrap_or_default();
         let Some(values) = series
-            .attribute((CHARTNS, "values-cell-range-address"))
+            .copied((CHARTNS, "values-cell-range-address"))
             .and_then(cells)
         else {
             return Ok(None);
@@ -131,7 +131,7 @@ pub(super) fn read(
             .into_iter()
             .map(|c| {
                 c.consumed()
-                    .attribute((OFFICENS, "value"))?
+                    .copied((OFFICENS, "value"))?
                     .parse::<f64>()
                     .ok()
                     .filter(|v| v.is_finite())

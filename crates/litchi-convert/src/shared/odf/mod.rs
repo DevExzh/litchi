@@ -7,6 +7,8 @@ pub(crate) mod consumption;
 mod consumption_values;
 pub(crate) mod meta;
 pub(crate) mod names;
+#[cfg(any(feature = "ods", feature = "odp"))]
+mod owners;
 pub(crate) mod package;
 #[cfg(any(feature = "ods", feature = "odp"))]
 pub(crate) mod read;

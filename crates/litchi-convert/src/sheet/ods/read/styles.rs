@@ -104,12 +104,12 @@ impl<'a> Formats<'a> {
             };
             for n in common.children().filter(|n| {
                 n.has_tag_name((STYLENS, "style"))
-                    && n.raw.attribute((STYLENS, "family")) == Some("table-cell")
+                    && n.attribute((STYLENS, "family")) == Some("table-cell")
             }) {
-                let Some(name) = n.attribute((STYLENS, "name")) else {
+                let Some(name) = n.copied((STYLENS, "name")) else {
                     continue;
                 };
-                let display = n.attribute((STYLENS, "display-name")).unwrap_or(name);
+                let display = n.copied((STYLENS, "display-name")).unwrap_or(name);
                 if name == "Default" && display == "Default" {
                     // Calc writes explicit Default cells across the unused grid.
                     // They have the same identity as an unstyled cell.
@@ -284,7 +284,7 @@ impl<'a> Formats<'a> {
                 parent = self
                     .styles
                     .get("table-cell", current)
-                    .and_then(|n| n.attribute((STYLENS, "parent-style-name")));
+                    .and_then(|n| n.copied((STYLENS, "parent-style-name")));
             }
         }
         xf.border = intern(
@@ -469,8 +469,7 @@ impl<'a> Formats<'a> {
                 let count = if leaf.is_text() {
                     leaf.text().unwrap_or("").encode_utf16().count() as u32
                 } else if leaf.has_tag_name((TEXTNS, "s")) {
-                    leaf.attribute((TEXTNS, "c"))
-                        .and_then(|s| s.parse().ok())
+                    leaf.map_attribute((TEXTNS, "c"), |s| s.parse().ok())
                         .unwrap_or(1)
                 } else if leaf.has_tag_name((TEXTNS, "tab"))
                     || leaf.has_tag_name((TEXTNS, "line-break"))
@@ -490,7 +489,7 @@ impl<'a> Formats<'a> {
                         if n.has_tag_name((TEXTNS, "span")) || n.has_tag_name((TEXTNS, "a")) {
                             n.consumed();
                         }
-                        n.attribute((TEXTNS, "style-name"))
+                        n.copied((TEXTNS, "style-name"))
                     })
                     .collect();
                 for name in chain.into_iter().rev() {
@@ -522,12 +521,12 @@ impl<'a> Formats<'a> {
         rec: &mut Recorder<'_>,
     ) -> Result<()> {
         let value = rule
-            .attribute((CALCEXTNS, "value"))
-            .or_else(|| rule.attribute((STYLENS, "condition")))
+            .copied((CALCEXTNS, "value"))
+            .or_else(|| rule.copied((STYLENS, "condition")))
             .unwrap_or("");
         let style = rule
-            .attribute((CALCEXTNS, "apply-style-name"))
-            .or_else(|| rule.attribute((STYLENS, "apply-style-name")))
+            .copied((CALCEXTNS, "apply-style-name"))
+            .or_else(|| rule.copied((STYLENS, "apply-style-name")))
             .unwrap_or("");
         let cond = if let Some(s) = value
             .strip_prefix("is-true-formula(")
@@ -567,6 +566,9 @@ impl<'a> Formats<'a> {
                 loc,
                 Reason::NotYetSupported,
             );
+        }
+        if rule.has_tag_name((STYLENS, "map")) || rule.has_tag_name((CALCEXTNS, "condition")) {
+            rule.consumed();
         }
         let xf = self.xf(style, 0, book, loc, rec)?;
         let xf = &book.styles.cell_xfs[xf as usize];
@@ -630,11 +632,11 @@ fn number_format(n: Node<'_, '_>) -> (String, bool) {
     let mut out = String::new();
     let mut loss = false;
     for p in n.children().filter(Node::is_element) {
-        let a = |k| p.attribute((NUMBERNS, k));
+        let a = |k| p.copied((NUMBERNS, k));
         if p.tag_name().namespace() == Some(NUMBERNS) {
             p.consumed();
         }
-        let long = a("style") == Some("long");
+        let long = || a("style") == Some("long");
         let tag = p.tag_name().name();
         match (p.tag_name().namespace(), tag) {
             (Some(NUMBERNS), "number" | "scientific-number") => {
@@ -709,27 +711,29 @@ fn number_format(n: Node<'_, '_>) -> (String, bool) {
                     literal(&mut out, s);
                 }
             },
-            (Some(NUMBERNS), "day") => out.push_str(if long { "dd" } else { "d" }),
-            (Some(NUMBERNS), "month") => out.push_str(match (a("textual") == Some("true"), long) {
-                (true, true) => "mmmm",
-                (true, false) => "mmm",
-                (false, true) => "mm",
-                _ => "m",
-            }),
-            (Some(NUMBERNS), "year") => out.push_str(if long { "yyyy" } else { "yy" }),
-            (Some(NUMBERNS), "day-of-week") => out.push_str(if long { "dddd" } else { "ddd" }),
+            (Some(NUMBERNS), "day") => out.push_str(if long() { "dd" } else { "d" }),
+            (Some(NUMBERNS), "month") => {
+                out.push_str(match (a("textual") == Some("true"), long()) {
+                    (true, true) => "mmmm",
+                    (true, false) => "mmm",
+                    (false, true) => "mm",
+                    _ => "m",
+                })
+            },
+            (Some(NUMBERNS), "year") => out.push_str(if long() { "yyyy" } else { "yy" }),
+            (Some(NUMBERNS), "day-of-week") => out.push_str(if long() { "dddd" } else { "ddd" }),
             (Some(NUMBERNS), "hours") => out.push_str(
-                if n.attribute((NUMBERNS, "truncate-on-overflow")) == Some("false") {
+                if n.copied((NUMBERNS, "truncate-on-overflow")) == Some("false") {
                     "[h]"
-                } else if long {
+                } else if long() {
                     "hh"
                 } else {
                     "h"
                 },
             ),
-            (Some(NUMBERNS), "minutes") => out.push_str(if long { "mm" } else { "m" }),
+            (Some(NUMBERNS), "minutes") => out.push_str(if long() { "mm" } else { "m" }),
             (Some(NUMBERNS), "seconds") => {
-                out.push_str(if long { "ss" } else { "s" });
+                out.push_str(if long() { "ss" } else { "s" });
                 let places = a("decimal-places")
                     .and_then(|v| v.parse().ok())
                     .unwrap_or(0usize)

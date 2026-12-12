@@ -168,7 +168,9 @@ impl<'input> Document<'input> {
                 {
                     continue;
                 }
-                let mapped = consumed(i + ATTRIBUTES)
+                let mapped = claimed
+                    && consumed(i + ATTRIBUTES)
+                    && super::owners::accepts(part, format, n, a)
                     && super::consumption_values::mapped(n, a)
                     && styles.is_none_or(|s| s.resolves(n, a));
                 if !(mapped || irrelevant(n, a, part)) {
@@ -303,15 +305,39 @@ impl<'a, 'input> Node<'a, 'input> {
     pub(crate) fn has_tag_name(self, name: (&str, &str)) -> bool {
         self.raw.has_tag_name(name)
     }
+    /// Inspect a value without claiming it, including in selectors and validation.
     #[inline]
-    pub(crate) fn attribute(self, (ns, key): (&str, &str)) -> Option<&'a str> {
+    pub(crate) fn attribute(self, name: (&str, &str)) -> Option<&'a str> {
+        self.raw.attribute(name)
+    }
+
+    /// A successful conversion nominates this occurrence for coverage. The
+    /// part, owning element, value domain and reference are checked in finish.
+    #[inline]
+    pub(crate) fn map_attribute<T>(
+        self,
+        (ns, key): (&str, &str),
+        convert: impl FnOnce(&'a str) -> Option<T>,
+    ) -> Option<T> {
         let (i, a) = self
             .raw
             .attributes()
             .enumerate()
             .find(|(_, a)| a.name() == key && a.namespace() == Some(ns))?;
+        let result = convert(a.value())?;
         self.mark(i + ATTRIBUTES);
-        Some(a.value())
+        Some(result)
+    }
+
+    /// Use a string verbatim in the model or as the key of a mapped definition.
+    #[inline]
+    pub(crate) fn copied(self, key: (&str, &str)) -> Option<&'a str> {
+        self.map_attribute(key, Some)
+    }
+
+    /// Acknowledge a switch or identifier after its handler has used it.
+    pub(crate) fn accept(self, key: (&str, &str)) {
+        self.map_attribute(key, |_| Some(()));
     }
     pub(crate) fn is_element(&self) -> bool {
         self.raw.is_element()
@@ -517,4 +543,28 @@ fn category(n: XmlNode<'_, '_>, part: &str, format: FileFormat) -> Category {
         return cat;
     }
     Category::Other
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Options, shared::odf::read::document};
+
+    #[test]
+    fn reading_an_attribute_does_not_claim_its_value() {
+        let xml = format!(
+            r#"<office:document-content xmlns:office="{OFFICENS}" xmlns:table="{TABLENS}"><table:table-row table:visibility="collapse"/></office:document-content>"#
+        );
+        let doc = document(&xml, FileFormat::Ods).unwrap();
+        let row = doc.root().children().next().unwrap().consumed();
+        assert_eq!(row.attribute((TABLENS, "visibility")), Some("collapse"));
+        let opts = Options::new();
+        let mut rec = Recorder::new(&opts);
+        doc.finish("content.xml", FileFormat::Ods, None, &mut rec)
+            .unwrap();
+        let report = rec.finish(()).report;
+        assert!(
+            matches!(report.findings(),[f] if matches!(&f.reason,Reason::UnmappedOdf{attribute:Some(a),occurrences:1,..} if a.ends_with("}visibility")))
+        );
+    }
 }

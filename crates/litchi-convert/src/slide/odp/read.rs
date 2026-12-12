@@ -40,7 +40,7 @@ pub(in crate::slide) fn read(
                 n.has_tag_name((DRAWNS, "layer"))
                     && n.attribute((DRAWNS, "display")) == Some("none")
             })
-            .filter_map(|n| n.attribute((DRAWNS, "name")))
+            .filter_map(|n| n.copied((DRAWNS, "name")))
             .collect(),
     };
     let mut deck = Deck {
@@ -59,10 +59,10 @@ pub(in crate::slide) fn read(
             n.consumed();
             let i = deck.masters.len();
             let loc = Location::Master { index: i };
-            if let Some(name) = n.attribute((STYLENS, "name")) {
+            if let Some(name) = n.copied((STYLENS, "name")) {
                 master_ids.insert(name, i);
             }
-            let style = n.attribute((DRAWNS, "style-name")).unwrap_or("");
+            let style = n.copied((DRAWNS, "style-name")).unwrap_or("");
             if let Some(size) = size(n, &styles) {
                 if i == 0 {
                     (deck.width, deck.height) = size;
@@ -79,10 +79,10 @@ pub(in crate::slide) fn read(
                 if n.children().any(|p| {
                     p.has_tag_name((DRAWNS, "frame"))
                         && matches!(
-                            p.raw.attribute((PRESENTATIONNS, "class")),
+                            p.attribute((PRESENTATIONNS, "class")),
                             Some("title" | "outline")
                         )
-                        && p.raw.attribute((PRESENTATIONNS, "style-name")).is_some()
+                        && p.attribute((PRESENTATIONNS, "style-name")).is_some()
                 }) {
                     reader
                         .rec
@@ -153,19 +153,18 @@ pub(in crate::slide) fn read(
         n.consumed();
         let i = deck.slides.len();
         let loc = Location::Slide { slide: i };
-        if let Some(name) = n.attribute((DRAWNS, "name")) {
+        if let Some(name) = n.copied((DRAWNS, "name")) {
             pages.add(name, i);
             if !name.is_empty() {
                 names.push((i, name.to_owned()));
             }
         }
         let master = n
-            .attribute((DRAWNS, "master-page-name"))
-            .and_then(|m| master_ids.get(m))
+            .map_attribute((DRAWNS, "master-page-name"), |name| master_ids.get(name))
             .copied()
             .unwrap_or(0);
         let mut layout = None;
-        if let Some(name) = n.attribute((PRESENTATIONNS, "presentation-page-layout-name")) {
+        if let Some(name) = n.copied((PRESENTATIONNS, "presentation-page-layout-name")) {
             if let Some(&j) = layout_ids.get(&(master, name)) {
                 layout = Some(j);
             } else if let Some(l) = styles.get("presentation-page-layout", name) {
@@ -174,10 +173,10 @@ pub(in crate::slide) fn read(
                     .children()
                     .filter(|n| n.has_tag_name((PRESENTATIONNS, "placeholder")))
                 {
-                    if let Some(kind) = ph
-                        .attribute((PRESENTATIONNS, "object"))
-                        .and_then(placeholder_kind)
+                    if let Some(kind) =
+                        ph.map_attribute((PRESENTATIONNS, "object"), placeholder_kind)
                     {
+                        ph.consumed();
                         let id = shapes.len() as u32 + 2;
                         let mut s = Shape::new(id, ShapeKind::Shape { text_box: true });
                         s.xfrm = transform(ph);
@@ -194,7 +193,7 @@ pub(in crate::slide) fn read(
                 layouts.push(Layout {
                     hide_master_shapes: false,
                     name: Some(
-                        l.attribute((STYLENS, "display-name"))
+                        l.copied((STYLENS, "display-name"))
                             .unwrap_or(name)
                             .to_owned(),
                     ),
@@ -210,7 +209,7 @@ pub(in crate::slide) fn read(
         }
         reader.ids.clear();
         reader.next = 2;
-        let style = n.attribute((DRAWNS, "style-name")).unwrap_or("");
+        let style = n.copied((DRAWNS, "style-name")).unwrap_or("");
         let mut slide = Slide {
             master,
             layout,
@@ -224,7 +223,7 @@ pub(in crate::slide) fn read(
                     PRESENTATIONNS,
                     "visibility",
                 )
-                .or_else(|| n.attribute((PRESENTATIONNS, "visibility")))
+                .or_else(|| n.copied((PRESENTATIONNS, "visibility")))
                 == Some("hidden"),
             hide_master_shapes: styles.property(
                 "drawing-page",
@@ -244,7 +243,7 @@ pub(in crate::slide) fn read(
             for drawing in notes.children().filter(Node::is_element) {
                 if drawing.has_tag_name((DRAWNS, "frame"))
                     && drawing
-                        .attribute((PRESENTATIONNS, "class"))
+                        .copied((PRESENTATIONNS, "class"))
                         .is_none_or(|s| s == "notes")
                     && let Some(t) = child(drawing, DRAWNS, "text-box")
                 {
@@ -277,6 +276,7 @@ pub(in crate::slide) fn read(
             .children()
             .filter(|n| n.has_tag_name((OFFICENS, "annotation")))
         {
+            a.consumed();
             let text = a
                 .children()
                 .filter(|t| t.has_tag_name((TEXTNS, "p")))
@@ -291,8 +291,8 @@ pub(in crate::slide) fn read(
                 text,
                 initials: String::new(),
                 date: None,
-                x: length(a.attribute((SVGNS, "x"))).unwrap_or(0),
-                y: length(a.attribute((SVGNS, "y"))).unwrap_or(0),
+                x: length(a.copied((SVGNS, "x"))).unwrap_or(0),
+                y: length(a.copied((SVGNS, "y"))).unwrap_or(0),
             });
         }
         footer::resolve(
@@ -311,11 +311,7 @@ pub(in crate::slide) fn read(
         .filter(|n| n.has_tag_name((PRESENTATIONNS, "show")))
     {
         let mut slides = Vec::new();
-        for name in n
-            .attribute((PRESENTATIONNS, "pages"))
-            .unwrap_or("")
-            .split(',')
-        {
+        for name in n.copied((PRESENTATIONNS, "pages")).unwrap_or("").split(',') {
             if let Some(i) = pages.index(name) {
                 slides.push(i);
             } else {
@@ -327,10 +323,7 @@ pub(in crate::slide) fn read(
             }
         }
         deck.custom_shows.push(CustomShow {
-            name: n
-                .attribute((PRESENTATIONNS, "name"))
-                .unwrap_or("")
-                .to_owned(),
+            name: n.copied((PRESENTATIONNS, "name")).unwrap_or("").to_owned(),
             slides,
         });
     }
@@ -355,11 +348,11 @@ pub(in crate::slide) fn read(
 }
 
 fn size(n: Node<'_, '_>, styles: &Styles<'_>) -> Option<(i64, i64)> {
-    let page = styles.get("page-layout", n.attribute((STYLENS, "page-layout-name"))?)?;
+    let page = styles.get("page-layout", n.copied((STYLENS, "page-layout-name"))?)?;
     let p = child(page, STYLENS, "page-layout-properties")?;
     Some((
-        length(p.attribute((FONS, "page-width")))?,
-        length(p.attribute((FONS, "page-height")))?,
+        length(p.copied((FONS, "page-width")))?,
+        length(p.copied((FONS, "page-height")))?,
     ))
 }
 
@@ -439,7 +432,7 @@ fn drawings<'a>(parent: Node<'a, 'a>, depth: u64) -> Result<Vec<Drawing<'a>>> {
             n.consumed();
             stack.push((
                 n.children(),
-                n.attribute((XLINKNS, "href")).or(href),
+                n.copied((XLINKNS, "href")).or(href),
                 depth + 1,
             ));
         } else {
@@ -511,17 +504,18 @@ impl Reader<'_, '_, '_> {
                 self.rec
                     .degraded(Category::Shapes, loc, Reason::UnreadableSource)?;
             }
+            n.accept((DRAWNS, "z-index"));
             let id = self.next;
             self.next += 1;
-            if let Some(key) = n
-                .attribute((XMLNS, "id"))
-                .or_else(|| n.attribute((DRAWNS, "id")))
-            {
+            if let Some(key) = n.copied((XMLNS, "id")).or_else(|| n.copied((DRAWNS, "id"))) {
                 self.ids.insert(key.to_owned(), id);
             }
-            let x = transform(n);
+            let x = match n.tag_name().name() {
+                "line" | "connector" | "g" => None,
+                _ => transform(n),
+            };
             if matches!(n.tag_name().name(), "circle" | "ellipse")
-                && (x.is_none() || n.attribute((DRAWNS, "kind")).is_some_and(|k| k != "full"))
+                && (x.is_none() || n.copied((DRAWNS, "kind")).is_some_and(|k| k != "full"))
             {
                 self.rec
                     .degraded(Category::Shapes, loc, Reason::NotRepresentable)?;
@@ -583,7 +577,7 @@ impl Reader<'_, '_, '_> {
                         })
                     };
                     if n.has_tag_name((DRAWNS, "rect"))
-                        && let Some(raw) = n.attribute((DRAWNS, "corner-radius"))
+                        && let Some(raw) = n.copied((DRAWNS, "corner-radius"))
                     {
                         match (length(Some(raw)), x.map(|b| b.cx.min(b.cy))) {
                             (Some(0), _) => {},
@@ -617,7 +611,12 @@ impl Reader<'_, '_, '_> {
                 },
                 "line" | "connector" => {
                     body = Some(text::read(n, self.styles)?);
-                    let preset = match (n.tag_name().name(), n.attribute((DRAWNS, "type"))) {
+                    let connector_type = if n.has_tag_name((DRAWNS, "connector")) {
+                        n.copied((DRAWNS, "type"))
+                    } else {
+                        None
+                    };
+                    let preset = match (n.tag_name().name(), connector_type) {
                         ("line", _) => Preset::Line,
                         (_, Some("line")) => Preset::StraightConnector1,
                         (_, Some("curve")) => Preset::CurvedConnector3,
@@ -659,7 +658,10 @@ impl Reader<'_, '_, '_> {
                 });
             }
             if matches!(s.kind, ShapeKind::Connector) {
-                let coord = |k| length(n.attribute((SVGNS, k))).unwrap_or(0);
+                let coord = |k| {
+                    n.map_attribute((SVGNS, k), |s| length(Some(s)))
+                        .unwrap_or(0)
+                };
                 let (x, y, xx, yy) = (coord("x1"), coord("y1"), coord("x2"), coord("y2"));
                 s.xfrm = Some(Xfrm {
                     x: x.min(xx),
@@ -674,18 +676,19 @@ impl Reader<'_, '_, '_> {
             if let Some(g) = child(n, DRAWNS, "enhanced-geometry")
                 && let Some(x) = &mut s.xfrm
             {
-                x.flip_h ^= g.attribute((DRAWNS, "mirror-horizontal")) == Some("true");
-                x.flip_v ^= g.attribute((DRAWNS, "mirror-vertical")) == Some("true");
+                x.flip_h ^= g.copied((DRAWNS, "mirror-horizontal")) == Some("true");
+                x.flip_v ^= g.copied((DRAWNS, "mirror-vertical")) == Some("true");
             }
             if let Some(t) = n.attribute((DRAWNS, "transform")) {
                 if let Some(x) = read_transform(t, s.xfrm.unwrap_or_default()) {
+                    n.accept((DRAWNS, "transform"));
                     s.xfrm = Some(x);
                 } else {
                     self.rec
                         .degraded(Category::Shapes, loc, Reason::Approximated)?;
                 }
             }
-            s.name = n.attribute((DRAWNS, "name")).map(str::to_owned);
+            s.name = n.copied((DRAWNS, "name")).map(str::to_owned);
             if self.target == FileFormat::Ppt
                 && s.name.as_ref().is_some_and(|name| !name.is_empty())
             {
@@ -696,19 +699,18 @@ impl Reader<'_, '_, '_> {
                 .and_then(|v| v.text())
                 .map(str::to_owned);
             s.placeholder = n
-                .attribute((PRESENTATIONNS, "class"))
-                .and_then(placeholder_kind)
+                .map_attribute((PRESENTATIONNS, "class"), placeholder_kind)
                 .map(|kind| Placeholder {
                     kind,
                     index: shapes.len() as u32,
                 });
-            s.hidden = n.attribute((DRAWNS, "display")) == Some("none")
+            s.hidden = n.copied((DRAWNS, "display")) == Some("none")
                 || n.attribute((DRAWNS, "layer"))
                     .is_some_and(|l| self.hidden_layers.contains(&l));
-            let (family, name) = if let Some(s) = n.attribute((PRESENTATIONNS, "style-name")) {
+            let (family, name) = if let Some(s) = n.copied((PRESENTATIONNS, "style-name")) {
                 ("presentation", s)
             } else {
-                ("graphic", n.attribute((DRAWNS, "style-name")).unwrap_or(""))
+                ("graphic", n.copied((DRAWNS, "style-name")).unwrap_or(""))
             };
             s.fill = image_fill
                 .or(self.fill(family, name, "graphic-properties", loc)?)
@@ -785,7 +787,7 @@ impl Reader<'_, '_, '_> {
         let image = child(n, DRAWNS, "image");
         let mut category = Category::EmbeddedObjects;
         if let Some(obj) = object {
-            let href = obj.attribute((XLINKNS, "href")).unwrap_or("");
+            let href = obj.copied((XLINKNS, "href")).unwrap_or("");
             let path = href
                 .strip_prefix("./")
                 .unwrap_or(href)
@@ -863,10 +865,10 @@ impl Reader<'_, '_, '_> {
     }
     fn image(&mut self, n: Node<'_, '_>, loc: Location) -> Result<Option<ImageRef>> {
         let path = n
-            .attribute((XLINKNS, "href"))
+            .copied((XLINKNS, "href"))
             .unwrap_or("")
             .strip_prefix("./")
-            .unwrap_or_else(|| n.attribute((XLINKNS, "href")).unwrap_or(""));
+            .unwrap_or_else(|| n.copied((XLINKNS, "href")).unwrap_or(""));
         if let Some(&i) = self.paths.get(path) {
             return Ok(Some(i));
         }
@@ -930,17 +932,17 @@ impl Reader<'_, '_, '_> {
                 if let Some(g) =
                     p(DRAWNS, "fill-gradient-name").and_then(|s| self.styles.get("gradient", s))
                     && let (Some(a), Some(b)) = (
-                        rgb(g.attribute((DRAWNS, "start-color"))),
-                        rgb(g.attribute((DRAWNS, "end-color"))),
+                        rgb(g.copied((DRAWNS, "start-color"))),
+                        rgb(g.copied((DRAWNS, "end-color"))),
                     )
                 {
-                    if g.attribute((DRAWNS, "style")) != Some("linear")
+                    if g.copied((DRAWNS, "style")) != Some("linear")
                         || g.children().any(|n| n.is_element())
                     {
                         self.rec
                             .degraded(Category::Backgrounds, loc, Reason::Approximated)?;
                     }
-                    let degrees = match g.attribute((DRAWNS, "angle")) {
+                    let degrees = match g.copied((DRAWNS, "angle")) {
                         None => 0.,
                         Some(v) => match v
                             .parse::<f64>()
@@ -995,7 +997,7 @@ impl Reader<'_, '_, '_> {
         let dimension = |node: Node<'_, '_>, family, key| {
             length(self.styles.property(
                 family,
-                node.attribute((TABLENS, "style-name")).unwrap_or(""),
+                node.copied((TABLENS, "style-name")).unwrap_or(""),
                 &format!("{family}-properties"),
                 STYLENS,
                 key,
@@ -1057,8 +1059,8 @@ impl Reader<'_, '_, '_> {
                     || n.has_tag_name((TABLENS, "covered-table-cell"))
             }) {
                 c.consumed();
-                if c.raw.attribute((OFFICENS, "value-type")) == Some("string") {
-                    c.attribute((OFFICENS, "value-type"));
+                if c.attribute((OFFICENS, "value-type")) == Some("string") {
+                    c.accept((OFFICENS, "value-type"));
                 }
                 let cols = repeat(c, "number-columns-repeated")?;
                 total = total.saturating_add(repeats.saturating_mul(cols));
@@ -1070,12 +1072,11 @@ impl Reader<'_, '_, '_> {
                     if covered {
                         0
                     } else {
-                        c.attribute((TABLENS, k))
-                            .and_then(|v| v.parse().ok())
+                        c.map_attribute((TABLENS, k), |v| v.parse().ok())
                             .unwrap_or(1)
                     }
                 };
-                let style = c.attribute((TABLENS, "style-name")).unwrap_or("");
+                let style = c.copied((TABLENS, "style-name")).unwrap_or("");
                 let p = |k| {
                     self.styles
                         .property("table-cell", style, "table-cell-properties", FONS, k)
@@ -1278,8 +1279,7 @@ fn table_limit(n: usize) -> Error {
 }
 fn repeat(n: Node<'_, '_>, key: &str) -> Result<usize> {
     let count = n
-        .attribute((TABLENS, key))
-        .and_then(|s| s.parse().ok())
+        .map_attribute((TABLENS, key), |s| s.parse().ok())
         .unwrap_or(1usize);
     if count > 1_048_576 {
         return Err(table_limit(count));

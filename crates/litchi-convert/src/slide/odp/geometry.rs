@@ -154,14 +154,14 @@ pub(super) fn write(g: &Geometry, flip_h: bool, flip_v: bool) -> (String, bool) 
 
 /// Reads the geometry of a custom shape, and whether its modifiers were left out.
 pub(super) fn read(n: Node<'_, '_>) -> Option<(Geometry, bool)> {
-    let ty = n.attribute((DRAWNS, "type")).unwrap_or("");
+    let ty = n.copied((DRAWNS, "type")).unwrap_or("");
     let preset = TYPES
         .iter()
         .find(|(_, t)| *t == ty)
         .map_or_else(|| ty.strip_prefix("ooxml-").unwrap_or(ty), |(p, _)| *p);
     if let Ok(preset) = preset.parse::<Preset>() {
         let modifiers = n
-            .attribute((DRAWNS, "modifiers"))
+            .copied((DRAWNS, "modifiers"))
             .map(|m| m.split_whitespace().collect::<Vec<_>>())
             .unwrap_or_default();
         let mut adjust = vec![];
@@ -181,9 +181,9 @@ pub(super) fn read(n: Node<'_, '_>) -> Option<(Geometry, bool)> {
         }
         return Some((Geometry::Preset { preset, adjust }, loss));
     }
-    let data = n.attribute((DRAWNS, "enhanced-path"))?;
+    let data = n.copied((DRAWNS, "enhanced-path"))?;
     let view = n
-        .attribute((SVGNS, "viewBox"))
+        .copied((SVGNS, "viewBox"))
         .unwrap_or("0 0 21600 21600")
         .split_whitespace()
         .map(str::parse::<i64>)

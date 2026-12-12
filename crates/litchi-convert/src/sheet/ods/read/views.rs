@@ -11,23 +11,22 @@ impl<'a> Fields<'a> {
             parent
                 .children()
                 .filter(|n| n.has_tag_name((CONFIGNS, "config-item")))
-                .filter_map(|n| Some((n.raw.attribute((CONFIGNS, "name"))?, n)))
+                .filter_map(|n| Some((n.attribute((CONFIGNS, "name"))?, n)))
                 .collect(),
         )
     }
 
     fn field(&self, key: &str, types: &[&str]) -> Option<Node<'a, 'a>> {
         self.0.get(key).copied().filter(|n| {
-            n.raw
-                .attribute((CONFIGNS, "type"))
+            n.attribute((CONFIGNS, "type"))
                 .is_some_and(|v| types.contains(&v))
         })
     }
 
     fn accept(n: Node<'a, 'a>) {
         n.consumed();
-        n.attribute((CONFIGNS, "name"));
-        n.attribute((CONFIGNS, "type"));
+        n.accept((CONFIGNS, "name"));
+        n.accept((CONFIGNS, "type"));
     }
 
     fn number(&self, key: &str) -> Option<u32> {
@@ -93,22 +92,22 @@ pub(super) fn read(
 ) -> Result<()> {
     for config in doc.descendants().filter(|n| {
         n.has_tag_name((CONFIGNS, "config-item-set"))
-            && n.raw.attribute((CONFIGNS, "name")) == Some("ooo:configuration-settings")
+            && n.attribute((CONFIGNS, "name")) == Some("ooo:configuration-settings")
     }) {
-        config.consumed().attribute((CONFIGNS, "name"));
+        config.consumed().accept((CONFIGNS, "name"));
         Fields::new(config).display(&mut book.sheets);
     }
     if let Some(views) = doc.descendants().find(|n| {
         n.has_tag_name((CONFIGNS, "config-item-map-indexed"))
-            && n.raw.attribute((CONFIGNS, "name")) == Some("Views")
+            && n.attribute((CONFIGNS, "name")) == Some("Views")
     }) && let Some(view) = child(views, CONFIGNS, "config-item-map-entry")
     {
-        views.consumed().attribute((CONFIGNS, "name"));
+        views.consumed().accept((CONFIGNS, "name"));
         if let Some(set) = views.parent().filter(|p| {
             p.has_tag_name((CONFIGNS, "config-item-set"))
-                && p.raw.attribute((CONFIGNS, "name")) == Some("ooo:view-settings")
+                && p.attribute((CONFIGNS, "name")) == Some("ooo:view-settings")
         }) {
-            set.consumed().attribute((CONFIGNS, "name"));
+            set.consumed().accept((CONFIGNS, "name"));
         }
         let fields = Fields::new(view);
         fields.display(&mut book.sheets);
@@ -123,21 +122,22 @@ pub(super) fn read(
         }
         if let Some(tabs) = view.children().find(|n| {
             n.has_tag_name((CONFIGNS, "config-item-map-named"))
-                && n.raw.attribute((CONFIGNS, "name")) == Some("Tables")
+                && n.attribute((CONFIGNS, "name")) == Some("Tables")
         }) {
-            tabs.consumed().attribute((CONFIGNS, "name"));
+            tabs.consumed().accept((CONFIGNS, "name"));
             for tab in tabs
                 .children()
                 .filter(|n| n.has_tag_name((CONFIGNS, "config-item-map-entry")))
             {
-                let Some((i, s)) =
-                    book.sheets.iter_mut().enumerate().find(|(_, s)| {
-                        Some(s.name.as_str()) == tab.raw.attribute((CONFIGNS, "name"))
-                    })
+                let Some((i, s)) = book
+                    .sheets
+                    .iter_mut()
+                    .enumerate()
+                    .find(|(_, s)| Some(s.name.as_str()) == tab.attribute((CONFIGNS, "name")))
                 else {
                     continue;
                 };
-                tab.consumed().attribute((CONFIGNS, "name"));
+                tab.consumed().accept((CONFIGNS, "name"));
                 let f = Fields::new(tab);
                 f.display(std::slice::from_mut(s));
                 let (h, v) = (
