@@ -1262,11 +1262,24 @@ fn sheet_data_xml<'a>(
         }
         xml.push('>');
         let styled_row = info.is_some_and(|row| row.xf.is_some());
+        let mut next_column = None;
         while let Some(cell) = cells.next_if(|cell| cell.row == row) {
             let write_style = cell.xf != 0
                 || styled_row
                 || styled_columns.get(cell.column as usize) == Some(&true);
-            cell_xml(xml, workbook, cell, strings, &row_digits, write_style);
+            // SpreadsheetML infers the next column when r is absent. Keep
+            // blank format resets to one attribute even in very large runs.
+            if next_column == Some(cell.column)
+                && write_style
+                && cell.xf == 0
+                && cell.formula.is_none()
+                && cell.value == Value::Blank
+            {
+                xml.push_str(r#"<c s="0"/>"#);
+            } else {
+                cell_xml(xml, workbook, cell, strings, &row_digits, write_style);
+            }
+            next_column = cell.column.checked_add(1);
         }
         xml.push_str("</row>");
     }

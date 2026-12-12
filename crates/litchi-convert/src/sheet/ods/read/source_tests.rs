@@ -1282,3 +1282,41 @@ fn a_general_time_formula_carries_a_clock_format_into_binary_workbooks() {
     let xf = book.sheets[0].cells[0].xf;
     assert_eq!(book.styles.cell_xfs[xf as usize].number_format, 19);
 }
+
+#[test]
+fn repeated_blank_format_resets_keep_one_attribute_per_contiguous_cell() {
+    let input = sample(
+        Kind::Spreadsheet,
+        r#"<style:style style:name="Open" style:family="table-cell"><style:table-cell-properties style:cell-protect="none"/></style:style><style:style style:name="Locked" style:family="table-cell"><style:table-cell-properties style:cell-protect="protected"/></style:style>"#,
+        r#"<table:table table:name="S" table:protected="true">
+        <table:table-column table:number-columns-repeated="2" table:default-cell-style-name="Open"/>
+        <table:table-column/>
+        <table:table-column table:number-columns-repeated="3" table:default-cell-style-name="Open"/>
+        <table:table-row><table:table-cell table:style-name="Locked" table:number-columns-repeated="2"/>
+        <table:table-cell/>
+        <table:table-cell table:style-name="Locked" table:number-columns-repeated="2"/>
+        <table:table-cell office:value-type="float" office:value="42"/></table:table-row></table:table>"#,
+    );
+    let options = Options::new();
+    let bytes = convert(&input, FileFormat::Xlsx, &options).unwrap().output;
+    let pkg = litchi_xlsx::Package::from_bytes(&bytes).unwrap();
+    let book = crate::sheet::xlsx::read::read(&pkg, &mut Recorder::new(&options)).unwrap();
+    let cells = &book.sheets[0].cells;
+    let positions = cells
+        .iter()
+        .map(|c| (c.column, book.styles.cell_xfs[c.xf as usize].locked))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        positions,
+        [(0, true), (1, true), (3, true), (4, true), (5, false)]
+    );
+    assert_eq!(cells[4].value, Value::Number(42.));
+    let package = pkg.into_plain_opc();
+    let part = package
+        .try_iter_parts()
+        .map(|p| p.unwrap())
+        .find(|p| p.partname().as_str() == "/xl/worksheets/sheet1.xml")
+        .unwrap();
+    let xml = std::str::from_utf8(part.blob()).unwrap();
+    assert_eq!(xml.matches(r#"<c s="0"/>"#).count(), 2, "{xml}");
+}
