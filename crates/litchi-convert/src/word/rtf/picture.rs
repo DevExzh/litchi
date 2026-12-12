@@ -20,13 +20,21 @@ pub(super) fn extent(
         ImageKind::Tiff => Some(image::ImageFormat::Tiff),
         _ => None,
     };
+    // A zero (or invalid negative) goal requests the natural size on
+    // that axis. The other axis may still have a usable explicit goal.
+    let width = pic.goal_width.filter(|&v| v > 0);
+    let height = pic.goal_height.filter(|&v| v > 0);
+    let needs_size = width.is_none() || height.is_none();
     let mut intrinsic = None;
     if let Some(format) = format
-        && (pic.goal_width.is_none() || pic.goal_height.is_none())
+        && needs_size
     {
         let dims = image::ImageReader::with_format(Cursor::new(&image.bytes), format)
             .into_dimensions()
             .ok();
+        if dims.is_none() {
+            rec.degraded(Category::Images, Location::Document, Reason::Approximated)?;
+        }
         let dpi = match format {
             image::ImageFormat::Png => png_dpi(&image.bytes),
             image::ImageFormat::Jpeg => jpeg_dpi(&image.bytes),
@@ -46,6 +54,7 @@ pub(super) fn extent(
         let emu = |pixels: Option<u32>, declared: Option<i32>, dpi: f64| {
             pixels
                 .or_else(|| declared.and_then(|v| u32::try_from(v).ok()))
+                .filter(|&v| v > 0)
                 .map_or(914400, |v| {
                     (f64::from(v) * EMU_PER_INCH / dpi).round() as i64
                 })
@@ -54,29 +63,21 @@ pub(super) fn extent(
             emu(dims.map(|v| v.0), pic.width, x),
             emu(dims.map(|v| v.1), pic.height, y),
         ));
+    } else if needs_size {
+        rec.degraded(Category::Images, Location::Document, Reason::Approximated)?;
     }
     let axis =
         |goal: Option<i32>, natural: Option<i32>, physical: Option<i64>, scale: Option<i32>| {
             goal.map(|v| i64::from(v) * 635)
                 .or(physical)
-                .unwrap_or_else(|| i64::from(natural.unwrap_or(1440)) * 635)
+                .unwrap_or_else(|| i64::from(natural.filter(|&v| v > 0).unwrap_or(1440)) * 635)
                 .saturating_mul(i64::from(scale.unwrap_or(100)))
                 .div_euclid(100)
                 .max(1)
         };
     Ok((
-        axis(
-            pic.goal_width,
-            pic.width,
-            intrinsic.map(|v| v.0),
-            pic.scale_x,
-        ),
-        axis(
-            pic.goal_height,
-            pic.height,
-            intrinsic.map(|v| v.1),
-            pic.scale_y,
-        ),
+        axis(width, pic.width, intrinsic.map(|v| v.0), pic.scale_x),
+        axis(height, pic.height, intrinsic.map(|v| v.1), pic.scale_y),
     ))
 }
 

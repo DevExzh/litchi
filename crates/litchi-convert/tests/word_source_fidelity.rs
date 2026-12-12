@@ -1352,3 +1352,27 @@ fn unicode_fallback_counts_controls_and_stops_at_group_boundaries() {
         "{out}"
     );
 }
+
+#[test]
+fn nonpositive_picture_goals_use_intrinsic_dimensions_per_axis() {
+    let original = include_bytes!(
+        "../../../test-data/libreoffice-core/sw/qa/extras/rtfexport/data/n192129.rtf"
+    );
+    let source = std::str::from_utf8(original).unwrap();
+    for (goals, expected) in [
+        (r"\picwgoal0 \pichgoal0", (152400, 152400)),
+        (r"\picwgoal-1 \pichgoal1440", (152400, 914400)),
+        (r"\picwgoal720 \pichgoal0", (457200, 152400)),
+    ] {
+        let data = source.replace(r"\picwgoal0 \pichgoal0", goals);
+        let out = xml(data.as_bytes(), "/word/document.xml");
+        let doc = roxmltree::Document::parse(&out).unwrap();
+        let extent = doc
+            .descendants()
+            .find(|n| n.tag_name().name() == "extent")
+            .unwrap();
+        let axis = |key| extent.attribute(key).unwrap().parse::<i64>().unwrap();
+        assert_eq!((axis("cx"), axis("cy")), expected);
+        loss(data.as_bytes(), F::Docx, Category::Images);
+    }
+}
