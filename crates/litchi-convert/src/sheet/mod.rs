@@ -134,8 +134,8 @@ pub fn xlsx_to_xls(
     options: &Options,
 ) -> Result<Converted<litchi_xls::Package>> {
     let mut recorder = Recorder::new(options);
-    let workbook = xlsx::read::read(source, FileFormat::Xls, &mut recorder)?;
-    finish_xls(workbook, &[], recorder)
+    let model = xlsx::read::read(source, FileFormat::Xls, &mut recorder)?;
+    finish_xls(model.workbook, &[], &model.external_links, recorder)
 }
 
 /// Converts an XLSB package into an XLS workbook.
@@ -150,7 +150,12 @@ pub fn xlsb_to_xls(
 ) -> Result<Converted<litchi_xls::Package>> {
     let mut recorder = Recorder::new(options);
     let model = xlsb::read::read(source, FileFormat::Xls, &mut recorder)?;
-    finish_xls(model.workbook, &model.indexed_operands, recorder)
+    finish_xls(
+        model.workbook,
+        &model.indexed_operands,
+        &model.external_links,
+        recorder,
+    )
 }
 
 /// Converts an XLSX package into an XLSB package.
@@ -164,8 +169,8 @@ pub fn xlsx_to_xlsb(
     options: &Options,
 ) -> Result<Converted<litchi_xlsb::Package>> {
     let mut recorder = Recorder::new(options);
-    let workbook = xlsx::read::read(source, FileFormat::Xlsb, &mut recorder)?;
-    let package = xlsb::write::write(&workbook, &[], &mut recorder)?;
+    let model = xlsx::read::read(source, FileFormat::Xlsb, &mut recorder)?;
+    let package = xlsb::write::write(&model.workbook, &[], &mut recorder)?;
     Ok(recorder.finish(package))
 }
 
@@ -218,9 +223,10 @@ fn write_and_open_xlsx(
 fn finish_xls(
     workbook: model::Workbook,
     indexed_operands: &[(usize, String)],
+    external_links: &[Option<litchi_xls::writer::book::ExternalLink>],
     mut recorder: Recorder<'_>,
 ) -> Result<Converted<litchi_xls::Package>> {
-    let bytes = xls::write::write(&workbook, indexed_operands, &mut recorder)?;
+    let bytes = xls::write::write(&workbook, indexed_operands, external_links, &mut recorder)?;
     let package =
         litchi_xls::Package::from_bytes_with_options(&bytes, xls_open_options(recorder.options())?)
             .map_err(|error| Error::write(FileFormat::Xls, error))?;

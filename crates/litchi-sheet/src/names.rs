@@ -1,6 +1,6 @@
 //! Workbook name tables. Binary formulas select a declaration by ordinal;
 //! formula text selects the same declaration by spelling and lexical scope.
-use crate::formula::{NameRef, SheetScope};
+use crate::formula::{Expr, Function, NameRef, SheetScope};
 use std::collections::{HashMap, HashSet};
 /// The scope of a defined name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -251,6 +251,23 @@ impl NameTable {
         match syntax {
             NameSyntax::SpreadsheetMl => self.lookup(&operand.name, scope, global),
             NameSyntax::Biff => self.lookup_biff(&operand.name, scope, global),
+        }
+    }
+
+    /// Resolve one node visited by an expression walker. A named call can
+    /// refer to a workbook function as well as to a native Excel function.
+    pub fn node_binding(
+        &self,
+        node: &Expr,
+        current: NameScope,
+        sheet_index: impl FnOnce(&str) -> Option<usize>,
+    ) -> Option<&NameBinding> {
+        match node {
+            Expr::Name(operand) | Expr::Call(Function::Custom(operand), _) => {
+                self.resolve(operand, current, sheet_index, NameSyntax::SpreadsheetMl)
+            },
+            Expr::Call(Function::Named(spelling), _) => self.lookup(spelling, current, true),
+            _ => None,
         }
     }
 

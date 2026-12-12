@@ -875,3 +875,121 @@ fn hidden_filter_references_use_a_live_ordinary_range() {
         .1;
     assert!(matches!(cell,litchi_xlsx::Cell::Formula(f) if f.text().contains(&live.name)));
 }
+
+fn edit_part(bytes: &[u8], path: &str, change: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
+    let mut package = litchi_opc::OpcPackage::from_bytes(bytes, Default::default()).unwrap();
+    let uri = litchi_opc::PackURI::new(path).unwrap();
+    let mut data = package.get_part(&uri).unwrap().blob().to_vec();
+    change(&mut data);
+    package.replace_part_payloads(vec![(uri, data)]).unwrap();
+    let mut output = Vec::new();
+    package.write_to(&mut output).unwrap();
+    output
+}
+
+fn assert_unavailable_consumers(bytes: &[u8], target: FileFormat) {
+    assert!(matches!(
+        convert(bytes, target, &Options::new().on_loss(OnLoss::Fail)),
+        Err(Error::LossRefused { .. })
+    ));
+    let output = convert(bytes, target, &Options::new()).unwrap();
+    let findings = output.report.findings();
+    for column in 0..2 {
+        assert!(
+            findings.iter().any(|f| f.category == Category::Formulas
+                && f.location
+                    == Location::Cell {
+                        sheet: 0,
+                        row: 0,
+                        column
+                    }),
+            "{findings:?}"
+        );
+    }
+    for category in [
+        Category::DataValidation,
+        Category::ConditionalFormatting,
+        Category::DefinedNames,
+    ] {
+        assert!(
+            findings.iter().any(|f| f.category == category),
+            "{findings:?}"
+        );
+    }
+    if target == FileFormat::Xls {
+        let pkg = litchi_xls::Package::from_bytes(&output.output).unwrap();
+        let sheet = pkg.reader_ref().unwrap().xls_worksheet(0).unwrap();
+        for (column, value) in [(0, 37.), (1, 41.)] {
+            assert_eq!(number(sheet.get_cell(0, column).unwrap().value()), value);
+        }
+    }
+}
+
+fn alias_book(operand: &str) -> xml::Workbook {
+    let mut book = xml::Workbook::default();
+    book.names
+        .push(declaration("Price", xml::NameScope::Workbook, operand));
+    book.names.push(declaration(
+        "TotalPrice",
+        xml::NameScope::Workbook,
+        "Price+4",
+    ));
+    let mut sheet = xml::Sheet::new("East");
+    sheet.cells.push(operand_cell(0, "Price", 37.));
+    sheet.cells.push(operand_cell(1, "TotalPrice", 41.));
+    add_rules(&mut sheet, "TotalPrice");
+    book.sheets.push(sheet);
+    book
+}
+
+#[test]
+fn external_names_and_cells_propagate_through_aliases_to_caches_and_rules() {
+    for operand in ["'[1]Data'!$C$1", "[1]!Outside"] {
+        let mut book = alias_book(operand);
+        book.external_books.push(xml::ExternalBook {
+            target: "source-data.xlsx".into(),
+            sheets: vec!["Data".into()],
+            names: vec!["Outside".into()],
+        });
+        let input = edit_part(
+            &xlsx_bytes(&book),
+            "/xl/externalLinks/externalLink1.xml",
+            |bytes| {
+                let source = String::from_utf8(std::mem::take(bytes)).unwrap();
+                *bytes=source.replace("name=\"Outside\"/>","name=\"Outside\" refersTo=\"Data!$C$1\"/>")
+             .replace("</externalBook>",r#"<sheetDataSet><sheetData sheetId="0"><row r="1"><cell r="C1" t="n"><v>37</v></cell></row></sheetData></sheetDataSet></externalBook>"#).into_bytes();
+            },
+        );
+        let bytes = strict_export(&input, FileFormat::Xls);
+        let pkg = litchi_xls::Package::from_bytes(&bytes).unwrap();
+        let links = pkg.reader_ref().unwrap().external_links();
+        let sheet = &links.external_workbooks().next().unwrap().sheets()[0];
+        assert_eq!(
+            sheet.cache_rows()[0].values(),
+            &[litchi_xls::CachedValue::Number(37.)]
+        );
+        let litchi_xls::NameBody::ExternalDefinedName { formula_bytes, .. } =
+            links.external_names()[0].body()
+        else {
+            panic!()
+        };
+        assert_eq!(formula_bytes, &[0x3a, 0, 0, 0, 0, 0, 0, 2, 0]);
+        let back = strict_export(&bytes, FileFormat::Xlsx);
+        let restored = litchi_xlsx::Package::from_bytes(&back).unwrap();
+        let mut links = restored.edit_external_links().unwrap();
+        let entries = links.entries().unwrap();
+        let litchi_xlsx::external_links::Link::Workbook(link) = &entries[0].link else {
+            panic!()
+        };
+        assert_eq!(
+            link.defined_names[0].refers_to.as_deref(),
+            Some("Data!$C$1")
+        );
+        assert_eq!(
+            link.cached_sheets[0].rows[0].cells[0].raw_value.as_deref(),
+            Some("37")
+        );
+        assert_unavailable_consumers(&input, FileFormat::Xlsb);
+        assert_unavailable_consumers(&xlsx_bytes(&book), FileFormat::Xls);
+    }
+}

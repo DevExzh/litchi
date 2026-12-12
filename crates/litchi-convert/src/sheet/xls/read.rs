@@ -48,6 +48,32 @@ pub(crate) fn read(
     let tabs = reader.sheets();
     let sheet_names: Vec<String> = tabs.iter().map(|tab| tab.name().to_owned()).collect();
     let mut context = Context::new(reader, &sheet_names, target);
+    if target == FileFormat::Xlsx {
+        let links = reader.external_links();
+        for (sup, source) in links.supporting_books().iter().enumerate() {
+            let SupportingBook::ExternalWorkbook(book) = source else {
+                continue;
+            };
+            let Some(index) = context.book_of[sup] else {
+                continue;
+            };
+            let position = index as usize - 1;
+            let names = links
+                .external_names()
+                .iter()
+                .filter(|name| usize::from(name.supporting_book_index()) == sup);
+            if super::external::publish(&mut parts, position, &context.books[position], book, names)
+                .is_none()
+            {
+                context.book_of[sup] = None;
+                recorder.dropped(
+                    Category::ExternalLinks,
+                    Location::Document,
+                    Reason::NotRepresentable,
+                )?;
+            }
+        }
+    }
     let indexed_operands = read_names(reader, &mut context, &mut workbook, recorder)?;
 
     workbook.date1904 = matches!(reader.date_system(), litchi_xls::DateSystem::Excel1904);

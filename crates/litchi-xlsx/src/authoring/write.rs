@@ -223,7 +223,11 @@ pub fn write_to_with_parts<W: Write>(
         parts.push(PartSpec {
             name: format!("/xl/externalLinks/externalLink{number}.xml"),
             content_type: CT_EXTERNAL_LINK,
-            data: external_link_xml(book).into_bytes().into(),
+            data: objects
+                .external_links
+                .remove(&index)
+                .unwrap_or_else(|| external_link_xml(book).into_bytes())
+                .into(),
             rels: vec![Rel {
                 id: "rId1".to_owned(),
                 kind: opc::REL_EXTERNAL_LINK_PATH,

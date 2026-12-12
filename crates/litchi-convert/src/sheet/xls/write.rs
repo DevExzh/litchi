@@ -14,10 +14,12 @@ use crate::sheet::model;
 pub(crate) fn write(
     workbook: &model::Workbook,
     indexed_operands: &[(usize, String)],
+    external_links: &[Option<leaf::ExternalLink>],
     recorder: &mut Recorder<'_>,
 ) -> Result<Vec<u8>> {
     let book = translate_book(workbook, recorder)?;
-    let written = leaf::write_projected(&book, indexed_operands).map_err(map_write_error)?;
+    let written =
+        leaf::write_projected(&book, indexed_operands, external_links).map_err(map_write_error)?;
     for finding in written.findings {
         map_finding(finding, recorder)?;
     }

@@ -19,7 +19,9 @@
 //! decision is returned as a [`crate::writer::book::Finding`], so the written file always stays
 //! valid.
 
+mod external;
 mod model;
+pub use external::ExternalLink;
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -278,7 +280,11 @@ pub(crate) fn write_with_property_streams(
     options: crate::OpenOptions<'_>,
     property_streams_override: Option<Vec<(&'static str, Vec<u8>)>>,
 ) -> Result<Written, WriteError> {
-    publish(Writer::new(book, None), options, property_streams_override)
+    publish(
+        Writer::new(book, None, &[]),
+        options,
+        property_streams_override,
+    )
 }
 
 /// Write SpreadsheetML operands, retaining any explicitly selected binary
@@ -287,9 +293,10 @@ pub(crate) fn write_with_property_streams(
 pub fn write_projected(
     book: &Book,
     indexed_operands: &[(usize, String)],
+    links: &[Option<ExternalLink>],
 ) -> Result<Written, WriteError> {
     publish(
-        Writer::new(book, Some(indexed_operands)),
+        Writer::new(book, Some(indexed_operands), links),
         crate::OpenOptions::default(),
         None,
     )
@@ -443,6 +450,7 @@ enum SupBook {
 
 /// The workbook-wide link tables formulas are encoded against.
 struct Links<'a> {
+    prepared: &'a [Option<ExternalLink>],
     book: &'a Book,
     books: Vec<SupBook>,
     xti: Vec<(u16, i16, i16)>,
@@ -501,7 +509,7 @@ impl Links<'_> {
         };
         let index = sheets
             .iter()
-            .position(|held| held == sheet)
+            .position(|held| crate::sheet_name::equivalent(held, sheet))
             .unwrap_or_else(|| {
                 sheets.push(sheet.to_owned());
                 sheets.len() - 1
@@ -585,8 +593,15 @@ impl EncodeContext for Links<'_> {
                     Some(NameToken::NameX(self.ixti(&name.scope)?, index))
                 }
             },
-            SheetScope::External { book, .. } => {
+            SheetScope::External { book, first, .. } => {
                 let book_index = self.external_book(*book)?;
+                if let Some(prepared) = self.prepared.get((*book as usize).checked_sub(1)?) {
+                    let index = prepared
+                        .as_ref()?
+                        .name_index(first.as_deref(), &name.name)?;
+                    let ixti = self.xti((book_index, -2, -2));
+                    return Some(NameToken::NameX(ixti, u16::try_from(index + 1).ok()?));
+                }
                 let Some(SupBook::External { names, .. }) =
                     self.books.get_mut(usize::from(book_index))
                 else {
@@ -824,7 +839,11 @@ struct Writer<'a> {
 }
 
 impl<'a> Writer<'a> {
-    fn new(book: &'a Book, projected: Option<&[(usize, String)]>) -> Self {
+    fn new(
+        book: &'a Book,
+        projected: Option<&[(usize, String)]>,
+        prepared: &'a [Option<ExternalLink>],
+    ) -> Self {
         let palette: Vec<RGBColor> = match &book.palette {
             Some(palette) => palette.to_vec(),
             None => crate::palette::DEFAULT_PALETTE
@@ -838,6 +857,7 @@ impl<'a> Writer<'a> {
             summary: Summary::default(),
             links: Links {
                 book,
+                prepared,
                 books: Vec::new(),
                 xti: Vec::new(),
                 names: Vec::new(),
@@ -864,6 +884,11 @@ impl<'a> Writer<'a> {
         };
         writer.sheet_names();
         writer.layout_xfs();
+        for (i, link) in prepared.iter().enumerate() {
+            if link.is_some() {
+                writer.links.external_book((i + 1) as u32);
+            }
+        }
         writer.encode_names(projected.unwrap_or_default());
         writer.encode_formulas();
         writer
@@ -1653,6 +1678,12 @@ impl<'a> Writer<'a> {
                     sheets,
                     names,
                 } => {
+                    if let Some(Some(link)) =
+                        self.links.prepared.get((*book as usize).saturating_sub(1))
+                    {
+                        records.data.extend_from_slice(&link.data);
+                        continue;
+                    }
                     let target = self
                         .book
                         .external_books

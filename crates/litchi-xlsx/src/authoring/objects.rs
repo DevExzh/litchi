@@ -82,6 +82,7 @@ impl SheetObjects {
 #[derive(Default)]
 #[non_exhaustive]
 pub struct ObjectParts {
+    pub(super) external_links: BTreeMap<usize, Vec<u8>>,
     pub(super) sheets: BTreeMap<usize, SheetObjects>,
     pub(super) macro_enabled: bool,
     pub(super) workbook_code_name: Option<String>,
@@ -89,6 +90,32 @@ pub struct ObjectParts {
 }
 
 impl ObjectParts {
+    /// Retain inert names and cell caches for an external workbook directory
+    /// at the given zero-based position in the authored workbook.
+    pub fn set_external_link_data(
+        &mut self,
+        index: usize,
+        book: &super::model::ExternalBook,
+        defined_names: Vec<crate::external_links::DefinedName>,
+        cached_sheets: Vec<crate::external_links::SheetData>,
+    ) -> Result<(), crate::external_links::Error> {
+        use crate::external_links::{Link, Target, Workbook};
+        let link = Link::Workbook(Workbook {
+            target: Target {
+                relationship_id: "rId1".into(),
+                target: book.target.clone(),
+                relationship_type: super::opc::REL_EXTERNAL_LINK_PATH.into(),
+            },
+            sheet_names: book.sheets.clone(),
+            defined_names,
+            cached_sheets,
+            alternate_urls: None,
+        });
+        let data = link.to_xml(&litchi_opc::SourceLimits::default())?;
+        self.external_links.insert(index, data);
+        Ok(())
+    }
+
     /// Select the macro-enabled SpreadsheetML main part even for an empty project.
     pub fn set_macro_enabled(&mut self, enabled: bool) {
         self.macro_enabled = enabled;

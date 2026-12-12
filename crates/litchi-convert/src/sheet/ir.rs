@@ -19,6 +19,7 @@ use crate::options::Options;
 use crate::report::{Converted, Recorder};
 
 pub(super) struct Model {
+    pub(super) external_links: Vec<Option<litchi_xls::writer::book::ExternalLink>>,
     pub(super) indexed_operands: Vec<(usize, String)>,
     objects: litchi_xlsx::authoring::ObjectParts,
     pub(super) workbook: Workbook,
@@ -30,6 +31,7 @@ pub(super) struct Model {
 impl From<Workbook> for Model {
     fn from(workbook: Workbook) -> Self {
         Self {
+            external_links: Vec::new(),
             indexed_operands: Vec::new(),
             objects: Default::default(),
             workbook,
@@ -117,13 +119,14 @@ fn read(
                 })?;
                 super::ods::source::opc(&package.into_plain_opc(), source, &workbook, recorder)?;
                 return Ok(Model {
+                    external_links: Vec::new(),
                     indexed_operands: Vec::new(),
                     objects: Default::default(),
                     workbook,
                     iso_dates,
                 });
             }
-            xlsx::read::read(&package, target, recorder).map(Model::from)
+            xlsx::read::read(&package, target, recorder)
         },
         FileFormat::Xlsb => {
             let package = litchi_xlsb::Package::from_bytes_with_options(
@@ -168,15 +171,19 @@ fn write(
                 )
             })
         },
-        FileFormat::Xls => {
-            finish_xls(workbook, &model.indexed_operands, recorder)?.try_map(|output| {
-                write_limited(
-                    options,
-                    |sink| output.write_to(sink),
-                    |error| Error::write(target, error),
-                )
-            })
-        },
+        FileFormat::Xls => finish_xls(
+            workbook,
+            &model.indexed_operands,
+            &model.external_links,
+            recorder,
+        )?
+        .try_map(|output| {
+            write_limited(
+                options,
+                |sink| output.write_to(sink),
+                |error| Error::write(target, error),
+            )
+        }),
         FileFormat::Xlsb => {
             let package = xlsb::write::write(&workbook, &model.indexed_operands, &mut recorder)?;
             recorder.finish(package).try_map(|output| {

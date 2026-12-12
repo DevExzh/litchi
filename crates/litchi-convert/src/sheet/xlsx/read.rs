@@ -112,7 +112,7 @@ pub(crate) fn read(
     package: &Package,
     target: FileFormat,
     recorder: &mut Recorder<'_>,
-) -> Result<Workbook> {
+) -> Result<crate::sheet::ir::Model> {
     read_workbook(package, target, recorder, |_| {})
 }
 
@@ -123,7 +123,7 @@ pub(in crate::sheet) fn read_for_ods(
     recorder: &mut Recorder<'_>,
     record_date: impl FnMut(u32),
 ) -> Result<Workbook> {
-    read_workbook(package, FileFormat::Ods, recorder, record_date)
+    read_workbook(package, FileFormat::Ods, recorder, record_date).map(|m| m.workbook)
 }
 
 fn read_workbook(
@@ -131,7 +131,7 @@ fn read_workbook(
     target: FileFormat,
     recorder: &mut Recorder<'_>,
     mut record_date: impl FnMut(u32),
-) -> Result<Workbook> {
+) -> Result<crate::sheet::ir::Model> {
     let mut styles = StyleReader {
         resolve_defaults: target == FileFormat::Ods,
     };
@@ -217,7 +217,7 @@ fn read_workbook(
         }
         workbook.sheets.push(sheet);
     }
-    read_names(&source, &mut workbook, recorder)?;
+    let bindings = read_names(&source, &mut workbook, recorder)?;
     audit_extensions(package, recorder)?;
     for index in 0..workbook.sheets.len() {
         let location = Location::Sheet { sheet: index };
@@ -263,14 +263,39 @@ fn read_workbook(
             Reason::NotYetSupported,
         )?;
     }
+    let mut external_links = Vec::new();
     if let Ok(mut links) = package.edit_external_links()
         && let Ok(entries) = links.entries()
     {
-        let mut entries: Vec<_> = entries.to_vec();
+        let mut entries: Vec<_> = entries.iter().collect();
         entries.sort_by_key(|entry| entry.index);
         for entry in entries {
+            let link = match (&entry.link, target) {
+                (litchi_xlsx::external_links::Link::Workbook(book), FileFormat::Xls) => {
+                    super::external::prepare(book)
+                },
+                _ => None,
+            };
+            if target != FileFormat::Ods
+                && link.is_none()
+                && matches!(entry.link, litchi_xlsx::external_links::Link::Workbook(_))
+            {
+                recorder.dropped(
+                    Category::ExternalLinks,
+                    Location::Document,
+                    Reason::NotRepresentable,
+                )?;
+            }
+            external_links.push(link);
             let book = match &entry.link {
                 litchi_xlsx::external_links::Link::Workbook(book) => {
+                    if target == FileFormat::Xls && book.alternate_urls.is_some() {
+                        recorder.degraded(
+                            Category::ExternalLinks,
+                            Location::Document,
+                            Reason::NotRepresentable,
+                        )?;
+                    }
                     crate::sheet::model::ExternalBook {
                         target: book.target.target.clone(),
                         sheets: book.sheet_names.clone(),
@@ -293,7 +318,12 @@ fn read_workbook(
             workbook.external_books.push(book);
         }
     }
-    Ok(workbook)
+    if target != FileFormat::Ods {
+        super::super::names::check_consumers(&mut workbook, &bindings, &external_links, recorder)?;
+    }
+    let mut model = crate::sheet::ir::Model::from(workbook);
+    model.external_links = external_links;
+    Ok(model)
 }
 
 enum ReadError {
@@ -973,9 +1003,11 @@ fn read_names(
     source: &litchi_xlsx::Workbook,
     workbook: &mut Workbook,
     recorder: &mut Recorder<'_>,
-) -> Result<()> {
+) -> Result<litchi_sheet::names::NameTable> {
+    let mut bindings = litchi_sheet::names::NameTable::default();
     for (index, name) in source.defined_names().iter().enumerate() {
         let binding = name.binding(index);
+        bindings.push_binding(binding.clone());
         let formula = text::parse(&name.reference).ok();
         if formula.is_none() {
             recorder.dropped(
@@ -994,7 +1026,7 @@ fn read_names(
             formula,
         });
     }
-    Ok(())
+    Ok(bindings)
 }
 
 /// The value of attribute `name` in the first element of `xml` that has it.

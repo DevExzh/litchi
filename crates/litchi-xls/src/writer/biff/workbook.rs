@@ -739,7 +739,7 @@ fn write_unicode_string<W: Write>(writer: &mut W, value: &str, include_count: bo
     Ok(())
 }
 
-fn write_external_supbook<W: Write>(
+pub(crate) fn write_external_supbook<W: Write>(
     writer: &mut W,
     book: &crate::writer::core::ExternalWorkbookOptions,
     names: &[crate::writer::core::ExternalDefinedNameOptions],
