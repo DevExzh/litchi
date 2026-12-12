@@ -321,7 +321,12 @@ fn tables_and_explicit_spaces_use_bounded_expansion() {
         Err(Error::LimitExceeded { .. })
     ));
     let output = convert(&source(), F::Docx, &Options::new()).unwrap();
-    assert_eq!(output.report.findings_in(Category::Comments).count(), 0);
+    let mut comments = output.report.findings_in(Category::Comments);
+    assert_eq!(
+        comments.next().unwrap().reason,
+        litchi_convert::Reason::UnverifiedRendering
+    );
+    assert!(comments.next().is_none());
 }
 
 #[test]
