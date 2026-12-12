@@ -41,6 +41,7 @@ impl Builder {
             footer_even: None,
             footer_odd: None,
             footer_first: None,
+            facing_pages: None,
             section_header_footers: Vec::new(),
             footnotes: Vec::new(),
             endnotes: Vec::new(),
@@ -833,6 +834,12 @@ impl Builder {
         }
 
         self.add_paragraph_runs(runs, para_fmt)
+    }
+
+    /// Choose whether even pages use their own header and footer stories.
+    /// By default, supplying an even header or footer enables facing pages.
+    pub fn set_facing_pages(&mut self, enabled: bool) {
+        self.facing_pages = Some(enabled);
     }
 
     /// Set the odd-page header text (`HeaderStories` index 7)

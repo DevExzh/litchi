@@ -843,7 +843,14 @@ impl Builder {
         if self.footer_first.is_some() {
             doc_grpf_ihdt |= 0x20;
         }
-        let facing_pages = self.header_even.is_some() || self.footer_even.is_some();
+        let facing_pages = self.facing_pages.unwrap_or_else(|| {
+            self.header_even.is_some()
+                || self.footer_even.is_some()
+                || self
+                    .section_header_footers
+                    .iter()
+                    .any(|section| section.even_header.is_some() || section.even_footer.is_some())
+        });
         let mut dop_data = crate::writer::dop::generate_dop(
             facing_pages,
             doc_grpf_ihdt,

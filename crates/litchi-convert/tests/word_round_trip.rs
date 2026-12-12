@@ -339,6 +339,50 @@ fn docx_to_doc_preserves_multiple_sections() {
 }
 
 #[test]
+fn section_headers_follow_the_document_even_page_setting() {
+    use litchi_docx::compose::{self, Block, HeaderFooterSet, Inline, Paragraph, Section};
+    let story = |label: &str| {
+        vec![Block::Paragraph(Paragraph {
+            inlines: vec![Inline::Text {
+                text: label.to_owned(),
+                props: Default::default(),
+            }],
+            ..Default::default()
+        })]
+    };
+    for (enabled, even_footer) in [(true, true), (true, false), (false, true)] {
+        let mut model = compose::Document::default();
+        model.settings.even_and_odd_headers = enabled;
+        model.body = story("Body");
+        model.sections.push(Section {
+            end: 1,
+            props: Default::default(),
+            headers: HeaderFooterSet {
+                default: Some(story("Odd header")),
+                ..Default::default()
+            },
+            footers: HeaderFooterSet {
+                even: even_footer.then(|| story("Even footer")),
+                ..Default::default()
+            },
+        });
+        let bytes = compose::write(&model).unwrap().package.to_bytes().unwrap();
+        let strict = Options::new().on_loss(OnLoss::Fail);
+        let doc = convert(&bytes, FileFormat::Doc, &strict).unwrap();
+        let reader = litchi_doc::Package::from_bytes(&doc.output)
+            .unwrap()
+            .document();
+        let properties = reader.document_properties().unwrap().unwrap();
+        assert_eq!(properties.base().facing_pages(), enabled);
+        let docx = convert(&doc.output, FileFormat::Docx, &Options::new()).unwrap();
+        let reopened = litchi_docx::Package::from_bytes(&docx.output).unwrap();
+        let (round_trip, _) = compose::read(&reopened).unwrap();
+        assert_eq!(round_trip.settings.even_and_odd_headers, enabled);
+        assert_eq!(round_trip.sections[0].footers.even.is_some(), even_footer);
+    }
+}
+
+#[test]
 fn section_page_numbers_and_direction_survive_docx_round_trip() {
     use litchi_core::Position;
     use litchi_doc::body_text::SectionValue;

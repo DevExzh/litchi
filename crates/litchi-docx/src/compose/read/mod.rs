@@ -453,7 +453,7 @@ impl<'p> Reader<'p, '_> {
             return;
         };
         let mut settings = Settings {
-            even_and_odd_headers: root.child("evenAndOddHeaders").is_some(),
+            even_and_odd_headers: props::toggle(&root, "evenAndOddHeaders").unwrap_or(false),
             default_tab_stop: root
                 .child_val("defaultTabStop")
                 .and_then(|value| value.parse().ok()),

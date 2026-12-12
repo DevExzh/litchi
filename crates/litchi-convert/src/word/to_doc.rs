@@ -562,6 +562,8 @@ impl Writer<'_, '_, '_> {
     }
 
     fn settings(&mut self) -> Result<()> {
+        self.builder
+            .set_facing_pages(self.model.settings.even_and_odd_headers);
         if let Some(protection) = self.model.settings.protection {
             let settings = match protection {
                 litchi_docx::compose::Protection::ReadOnly

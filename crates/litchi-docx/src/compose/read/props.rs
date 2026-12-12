@@ -24,7 +24,7 @@ pub(super) struct Ids {
 }
 
 /// An on/off property: present without `w:val`, or with a true value.
-fn toggle(node: &Node, name: &str) -> Option<bool> {
+pub(super) fn toggle(node: &Node, name: &str) -> Option<bool> {
     let element = node.child(name)?;
     Some(!matches!(element.attr("val"), Some("0" | "false" | "off")))
 }
