@@ -80,8 +80,7 @@ impl PartDraft {
         // A legacy hyperlink can contain a literal control character. Keep its
         // octets in the URI, including when the XML attribute would normalize
         // whitespace. Existing percent escapes already identify their octets.
-        let needs_escape =
-            |ch: char| ch.is_ascii_control() || matches!(ch, '\u{fffe}' | '\u{ffff}');
+        let needs_escape = |ch: char| ch.is_control() || matches!(ch, '\u{fffe}' | '\u{ffff}');
         if !url.contains(needs_escape) {
             return self.relate(rt::HYPERLINK, url, true);
         }
