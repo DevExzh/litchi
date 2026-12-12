@@ -27,7 +27,7 @@ use crate::package::formula::{Context, SupportingLink};
 use crate::raw::{Records, kind};
 
 use crate::formula::ParsedFormula;
-use litchi_sheet::names::NameScope;
+use litchi_sheet::names::{BuiltinName, NameScope, NameTable};
 use std::collections::HashSet;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -353,34 +353,85 @@ fn xti_identity_eq(left: &XtiIdentity, right: &XtiIdentity) -> bool {
     }
 }
 
+fn external_book(context: &Context, xti: usize) -> Option<&crate::external_link::Link> {
+    let sheet = context.external_sheets.get(xti)?;
+    let link = context
+        .supporting_links
+        .get(usize::try_from(sheet.external_link).ok()?)?;
+    let SupportingLink::ExternalWorkbook(index) = link else {
+        return None;
+    };
+    let book = context
+        .external_books
+        .get(usize::try_from(*index).ok()?)?
+        .metadata_ref();
+    book.is_workbook().then_some(book)
+}
+
+fn external_bindings(book: &crate::external_link::Link) -> Result<NameTable> {
+    let mut names = NameTable::default();
+    for entry in book.defined_names() {
+        let scope = NameScope::from_sheet(entry.scope_sheet_index().map(usize::from));
+        let builtin = if entry.is_built_in() {
+            Some(
+                BuiltinName::from_name(entry.name())
+                    .ok_or_else(|| dependency_error("external built-in", entry.name()))?,
+            )
+        } else {
+            None
+        };
+        names.push(scope, builtin, entry.name().to_owned());
+    }
+    Ok(names)
+}
+
 fn map_external_name(
     source: &Context,
     target: &Context,
     xti: u16,
     name: u32,
 ) -> Result<(u16, u32)> {
-    let identity = Resolution::external_name(source, xti, name).map_err(formula_error)?;
-    let maximum_names = target
-        .external_books
-        .iter()
-        .map(|book| book.metadata_ref().defined_names().len())
-        .max()
-        .unwrap_or(0);
+    let absent = || dependency_error("external name", "external declaration");
+    let ordinal = usize::try_from(name)
+        .ok()
+        .and_then(|n| n.checked_sub(1))
+        .ok_or_else(absent)?;
+    let book = external_book(source, usize::from(xti)).ok_or_else(absent)?;
+    let names = external_bindings(book)?;
+    let binding = names
+        .indexed(ordinal)
+        .filter(|_| names.unique(ordinal))
+        .ok_or_else(absent)?;
     let mut candidates = Vec::new();
-    for candidate_xti in 0..target.external_sheets.len() {
-        let candidate_xti = u16::try_from(candidate_xti)
-            .map_err(|_| Error::InvalidFormula("target external XTI overflow"))?;
-        for candidate_name in 1..=maximum_names {
-            let candidate_name = u32::try_from(candidate_name)
-                .map_err(|_| Error::InvalidFormula("target external-name index overflow"))?;
-            if Resolution::external_name(target, candidate_xti, candidate_name)
-                .is_ok_and(|value| value.eq_ignore_ascii_case(&identity))
-            {
-                candidates.push((candidate_xti, candidate_name));
-            }
+    for i in 0..target.external_sheets.len() {
+        let Some(candidate) = external_book(target, i) else {
+            continue;
+        };
+        // External name formulas address the link's sheet directory by index.
+        if book.source() != candidate.source() || book.sheet_names() != candidate.sheet_names() {
+            continue;
+        }
+        let table = external_bindings(candidate)?;
+        let Some(mapped) = table.equivalent(binding, binding.scope) else {
+            continue;
+        };
+        if book.defined_names()[ordinal].formula()
+            == candidate.defined_names()[mapped.ordinal].formula()
+        {
+            candidates.push((
+                u16::try_from(i)
+                    .map_err(|_| Error::InvalidFormula("target external XTI overflow"))?,
+                u32::try_from(mapped.ordinal + 1)
+                    .map_err(|_| Error::InvalidFormula("target external name index overflow"))?,
+            ));
         }
     }
-    choose(candidates, Some((xti, name)), "external name", &identity)
+    choose(
+        candidates,
+        Some((xti, name)),
+        "external name",
+        &binding.spelling,
+    )
 }
 
 fn map_table(
