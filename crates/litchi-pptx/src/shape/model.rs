@@ -778,16 +778,23 @@ fn read_non_visual(tag: &[u8]) -> Result<NonVisual<'_>> {
         if attribute.key.prefix().is_some() {
             continue;
         }
+        let read = |key: &'static [u8]| {
+            // Borrow the value from the original tag, independent of the parsed start event.
+            let value = Attribute {
+                key: QName(key),
+                value: Cow::Borrowed(raw_in(tag, &attribute)?),
+            };
+            litchi_drawingml::lexical::decode(b"cNvPr", &value, element.decoder())
+                .map_err(|_| Error::Invalid("malformed shape attribute XML".into()))
+        };
         match attribute.key.local_name().as_ref() {
-            b"descr" => {
-                values.description = Some(decode_attribute_value(raw_in(tag, &attribute)?)?);
-            },
-            b"title" => values.title = Some(decode_attribute_value(raw_in(tag, &attribute)?)?),
+            b"descr" => values.description = Some(read(b"descr")?),
+            b"title" => values.title = Some(read(b"title")?),
             b"hidden" => {
-                let value = decode_attribute_value(raw_in(tag, &attribute)?)?;
-                let hidden = litchi_drawingml::text::parse_bool(&value)
-                    .map_err(|_| Error::Invalid("invalid shape hidden flag".into()))?;
-                values.hidden = Some(hidden);
+                values.hidden = Some(
+                    litchi_drawingml::lexical::boolean(&read(b"hidden")?)
+                        .ok_or_else(|| Error::Invalid("invalid shape hidden flag".into()))?,
+                );
             },
             _ => {},
         }

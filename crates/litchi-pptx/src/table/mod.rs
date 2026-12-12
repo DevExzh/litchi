@@ -72,13 +72,15 @@ impl Merge {
         };
         let flag = |name| -> crate::Result<bool> {
             let value = attribute(tag, name, tag.decoder())?;
-            match value.as_deref().map(str::trim) {
-                None | Some("false" | "0") => Ok(false),
-                Some("true" | "1") => Ok(true),
-                _ => Err(crate::Error::Invalid(
-                    "invalid table cell merge flag".into(),
-                )),
-            }
+            value
+                .as_deref()
+                .map(|v| {
+                    litchi_drawingml::lexical::boolean(v).ok_or_else(|| {
+                        crate::Error::Invalid("invalid table cell merge flag".into())
+                    })
+                })
+                .transpose()
+                .map(Option::unwrap_or_default)
         };
         Ok(Self {
             grid_span: span(b"gridSpan")?,

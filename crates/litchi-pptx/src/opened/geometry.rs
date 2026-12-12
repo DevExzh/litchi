@@ -14,7 +14,6 @@ use litchi_core::Position;
 use litchi_core::xml::ReaderOrigin;
 use litchi_drawingml::coordinate::{Coordinate, Extent};
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
-use quick_xml::XmlVersion;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
 use quick_xml::reader::NsReader;
@@ -776,10 +775,13 @@ fn parse_coordinate(
                     "opened-presentation geometry coordinate attribute is duplicated".into(),
                 ));
             }
-            let value = attribute
-                .decoded_and_normalized_value(XmlVersion::Explicit1_0, decoder)
-                .map_err(|_| malformed_geometry_xml())?
-                .into_owned();
+            let value = litchi_drawingml::lexical::decode(
+                element.local_name().as_ref(),
+                &attribute,
+                decoder,
+            )
+            .map_err(|_| malformed_geometry_xml())?
+            .into_owned();
             let parsed = crate::shape::transform_coordinate(name, &value).map_err(|_| {
                 Error::Invalid("invalid opened-presentation geometry coordinate".into())
             })?;

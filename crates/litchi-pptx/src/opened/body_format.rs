@@ -78,7 +78,21 @@ pub(super) fn rewrite(element: &[u8], format: &TextFrameFormat, strict: bool) ->
         .insets
         .map(|v| v.map(|sides| sides.map(|v| v.to_string())));
     if let Some(ref values) = insets {
-        for (i, key) in [b"lIns", b"tIns", b"rIns", b"bIns"].into_iter().enumerate() {
+        let keys = [b"lIns".as_slice(), b"tIns", b"rIns", b"bIns"];
+        // An authored inset vector reports the default on unspecified sides.
+        let defaults = [91440, 45720, 91440, 45720];
+        let existing = keys
+            .map(|key| super::element_attribute(element, key))
+            .into_iter()
+            .collect::<Result<Vec<_>>>()?;
+        let any = existing.iter().any(Option::is_some);
+        for (i, key) in keys.into_iter().enumerate() {
+            if any
+                && existing[i].is_none()
+                && format.insets.flatten().is_some_and(|v| v[i] == defaults[i])
+            {
+                continue;
+            }
             attrs.push((key, values.as_ref().map(|sides| sides[i].as_bytes())));
         }
     }

@@ -9,7 +9,7 @@ use litchi_ooxml_common::relationships::{
 };
 use litchi_ooxml_common::xml::{
     DRAWINGML_CHART_NAMESPACE, DRAWINGML_NAMESPACE, STRICT_DRAWINGML_CHART_NAMESPACE,
-    STRICT_DRAWINGML_NAMESPACE, decode_xml_reference, unqualified_attribute_value,
+    STRICT_DRAWINGML_NAMESPACE, decode_xml_reference,
 };
 use quick_xml::{
     XmlVersion,
@@ -944,10 +944,10 @@ impl<'a> Scanner<'a> {
             }
             active.seen_non_visual = true;
             let index = active.index as usize;
-            let name = unqualified_attribute_value(element, b"name", decoder)?;
+            let name = litchi_drawingml::lexical::attribute(element, b"name", decoder)?;
             // An unparseable ID is non-structural metadata the record
             // already models as absent.
-            let id = match unqualified_attribute_value(element, b"id", decoder)? {
+            let id = match litchi_drawingml::lexical::attribute(element, b"id", decoder)? {
                 Some(value) => {
                     let parsed = value.parse::<u32>().ok();
                     if parsed.is_none() {
@@ -982,9 +982,9 @@ impl<'a> Scanner<'a> {
             active.seen_placeholder = true;
             let owner = active.index;
             let record_index = owner as usize;
-            let kind = unqualified_attribute_value(element, b"type", decoder)?;
+            let kind = litchi_drawingml::lexical::attribute(element, b"type", decoder)?;
             // An unparseable index falls back to the schema default `0`.
-            let index = match unqualified_attribute_value(element, b"idx", decoder)? {
+            let index = match litchi_drawingml::lexical::attribute(element, b"idx", decoder)? {
                 Some(value) => value.parse::<u32>().unwrap_or_else(|_err| {
                     let id = shape_id(&self.records, owner);
                     self.tolerance
@@ -2162,9 +2162,9 @@ fn coordinate_pair(
         if slot.is_some() {
             return Err(Error::Invalid("duplicate transform coordinate".into()));
         }
-        let value = attribute
-            .decoded_and_normalized_value(XmlVersion::Explicit1_0, decoder)
-            .map_err(|e| Error::Xml(e.to_string()))?;
+        let value =
+            litchi_drawingml::lexical::decode(element.local_name().as_ref(), &attribute, decoder)
+                .map_err(|e| Error::Xml(e.to_string()))?;
         *slot = Some(crate::shape::transform_coordinate(key, &value).ok());
     }
     Ok(x.flatten().zip(y.flatten()))
@@ -2193,7 +2193,7 @@ fn read_extension_owner(
     element: &BytesStart<'_>,
     decoder: quick_xml::encoding::Decoder,
 ) -> Result<ExtensionOwner> {
-    let uri = unqualified_attribute_value(element, b"uri", decoder)?;
+    let uri = litchi_drawingml::lexical::attribute(element, b"uri", decoder)?;
     let mut conforms = true;
     let mut seen_non_namespace = false;
     for attribute in element.checked_attributes() {

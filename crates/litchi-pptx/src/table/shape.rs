@@ -8,7 +8,6 @@ use litchi_core::xml::ReaderOrigin;
 use litchi_ooxml_common::mce::{InScopeNamespaces, Limits as MceLimits};
 use litchi_ooxml_common::xml::{
     DRAWINGML_NAMESPACE, STRICT_DRAWINGML_NAMESPACE, decode_xml_reference,
-    unqualified_attribute_value,
 };
 use quick_xml::XmlVersion;
 use quick_xml::events::Event;
@@ -1288,7 +1287,7 @@ impl<'a> Row<'a> {
                 .map_err(|_| invalid("malformed table row XML"))?
             {
                 Event::Start(start) | Event::Empty(start) => {
-                    return unqualified_attribute_value(&start, b"h", reader.decoder())?
+                    return litchi_drawingml::lexical::attribute(&start, b"h", reader.decoder())?
                         .map(|s| grid_coordinate(&s))
                         .transpose();
                 },
@@ -1683,18 +1682,8 @@ pub(super) fn grid_coordinate(value: &str) -> Result<i64> {
 }
 
 pub(crate) fn parse_rgb(value: &[u8]) -> Result<[u8; 3]> {
-    let value = value.trim_ascii();
-    if value.len() != 6 {
-        return Err(invalid("table cell colour is not six hexadecimal digits"));
-    }
-    let mut rgb = [0u8; 3];
-    for (index, slot) in rgb.iter_mut().enumerate() {
-        let pair = std::str::from_utf8(&value[index * 2..index * 2 + 2])
-            .map_err(|_| invalid("table cell colour is not hexadecimal"))?;
-        *slot = u8::from_str_radix(pair, 16)
-            .map_err(|_| invalid("table cell colour is not hexadecimal"))?;
-    }
-    Ok(rgb)
+    let value = std::str::from_utf8(value).map_err(|_| invalid("invalid table cell colour"))?;
+    Ok(litchi_drawingml::color::Rgb::parse(litchi_drawingml::lexical::scalar(value))?.into())
 }
 
 pub(super) fn invalid(message: impl Into<String>) -> Error {
@@ -2040,9 +2029,9 @@ fn on_off(
     name: &[u8],
     decoder: quick_xml::encoding::Decoder,
 ) -> Result<bool> {
-    match unqualified_attribute_value(element, name, decoder)? {
+    match litchi_drawingml::lexical::attribute(element, name, decoder)? {
         None => Ok(false),
-        Some(value) => match value.trim_matches([' ', '\t', '\r', '\n']) {
+        Some(value) => match value.as_str() {
             "true" | "1" | "on" => Ok(true),
             "false" | "0" | "off" => Ok(false),
             _ => Err(invalid(format!("invalid table property value '{value}'"))),

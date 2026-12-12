@@ -142,11 +142,11 @@ pub(super) fn cell_merge(xml: &[u8]) -> Result<[Option<i64>; 4]> {
             .map(i64::from))
     };
     let merged = |key| -> Result<Option<i64>> {
-        Ok(matches!(
-            attr(&tag, key)?.as_deref().map(str::trim),
-            Some("1" | "true")
-        )
-        .then_some(1))
+        Ok(attr(&tag, key)?
+            .as_deref()
+            .and_then(litchi_drawingml::lexical::boolean)
+            .filter(|v| *v)
+            .map(|_| 1))
     };
     Ok([
         span(b"gridSpan")?,

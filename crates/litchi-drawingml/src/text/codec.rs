@@ -277,11 +277,7 @@ impl Underline {
 /// Returns an error when input violates DrawingML constraints, exceeds a configured
 /// bound, or an underlying XML, MCE, I/O, or formatting operation fails.
 pub fn parse_bool(value: &str) -> Result<bool, ParseError> {
-    match value.trim_matches(xsd_whitespace) {
-        "true" | "1" => Ok(true),
-        "false" | "0" => Ok(false),
-        _ => Err(ParseError::InvalidBool),
-    }
+    crate::lexical::boolean(value).ok_or(ParseError::InvalidBool)
 }
 
 /// Parse `WordprocessingML` `ST_OnOff`, including transitional `on`/`off`.

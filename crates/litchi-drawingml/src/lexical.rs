@@ -24,7 +24,7 @@ enum Domain {
 fn domain(element: &[u8], name: &[u8]) -> Domain {
     match (element, name) {
         (b"srgbClr", b"val") | (b"sysClr", b"lastClr") => Domain::Color,
-        (b"spcPts", b"val") => Domain::Integer,
+        (b"spcPts", b"val") | (b"cNvPr", b"id") | (b"ph", b"idx") => Domain::Integer,
         (
             b"spcPct" | b"alpha" | b"alphaMod" | b"alphaOff" | b"shade" | b"tint" | b"lumMod"
             | b"lumOff" | b"satMod" | b"satOff",
@@ -81,11 +81,58 @@ pub fn boolean(value: &str) -> Option<bool> {
 /// # Errors
 /// Returns an error for an invalid or out-of-range lexical form.
 pub fn percentage(value: &str) -> Result<i32> {
-    crate::color::parse_scaled(scalar(value), "percentage")
+    let value = scalar(value);
+    crate::color::parse_scaled(value, "percentage").or_else(|error| {
+        let scaled = (percent_value(value).ok_or(error)? * 1000.0).round();
+        if (f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&scaled) {
+            Ok(scaled as i32)
+        } else {
+            Err(Error::Invalid(
+                "DrawingML percentage is out of range".into(),
+            ))
+        }
+    })
+}
+
+/// Read a percentage in percent units, retaining fractional precision.
+pub fn percent_value(value: &str) -> Option<f64> {
+    let v = scalar(value);
+    let n = match v.strip_suffix('%') {
+        Some(decimal) => {
+            let digits = decimal.strip_prefix(['+', '-']).unwrap_or(decimal);
+            let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
+            if digits.is_empty()
+                || (whole.is_empty() && fraction.is_empty())
+                || !whole
+                    .bytes()
+                    .chain(fraction.bytes())
+                    .all(|c| c.is_ascii_digit())
+            {
+                return None;
+            }
+            decimal.parse::<f64>().ok()?
+        },
+        None => f64::from(v.parse::<i32>().ok()?) / 1000.0,
+    };
+    n.is_finite().then_some(n)
 }
 
 fn normalize<'a>(element: &[u8], name: &[u8], value: Cow<'a, str>) -> Cow<'a, str> {
-    if domain(element, name) == Domain::String || scalar(&value).len() == value.len() {
+    let kind = domain(element, name);
+    if kind == Domain::String {
+        return value;
+    }
+    let trimmed = scalar(&value);
+    if kind == Domain::Token && (trimmed.contains("  ") || trimmed.contains(['\t', '\r', '\n'])) {
+        return Cow::Owned(
+            trimmed
+                .split([' ', '\t', '\r', '\n'])
+                .filter(|word| !word.is_empty())
+                .collect::<Vec<_>>()
+                .join(" "),
+        );
+    }
+    if trimmed.len() == value.len() {
         return value;
     }
     match value {

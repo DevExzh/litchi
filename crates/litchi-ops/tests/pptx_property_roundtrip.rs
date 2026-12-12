@@ -43,7 +43,7 @@ fn value(file: &File, path: &str, key: &str) -> Option<String> {
         .format()
         .unwrap()
         .find(|p| p.key() == key)
-        .map(|p| p.value().to_string())
+        .map(|p| p.to_string())
 }
 
 fn assert_reapply(bytes: &[u8], path: &str, key: &str) {
@@ -141,4 +141,15 @@ fn reapplying_system_theme_colors_keeps_their_bindings() {
     for key in ["theme.color.dk1", "theme.color.lt1"] {
         assert_reapply(&bytes, "/", key);
     }
+}
+#[test]
+fn equivalent_line_width_leaves_the_package_intact() {
+    let bytes = edit_part(&fixture(SHAPES), SLIDE, |xml| {
+        replace(
+            xml,
+            "<a:noFill/></p:spPr>",
+            r#"<a:noFill/><a:ln w="0038100"/></p:spPr>"#,
+        )
+    });
+    assert_reapply(&bytes, SHAPE, "lineWidth");
 }

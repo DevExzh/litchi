@@ -46,8 +46,7 @@ use litchi_ooxml_common::XmlError;
 
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use litchi_ooxml_common::xml::{
-    DRAWINGML_NAMESPACE, STRICT_DRAWINGML_NAMESPACE, decode_xml_reference,
-    unqualified_attribute_value, xsd_token_atom,
+    DRAWINGML_NAMESPACE, STRICT_DRAWINGML_NAMESPACE, decode_xml_reference, xsd_token_atom,
 };
 use quick_xml::XmlVersion;
 use quick_xml::encoding::Decoder;
@@ -292,34 +291,34 @@ pub(super) fn apply_body_properties(
     element: &BytesStart<'_>,
     decoder: Decoder,
 ) -> Result<()> {
-    if let Some(value) = unqualified_attribute_value(element, b"lIns", decoder)? {
+    if let Some(value) = crate::lexical::attribute(element, b"lIns", decoder)? {
         properties.insets.left = parse_value(&value, "left text inset")?;
     }
-    if let Some(value) = unqualified_attribute_value(element, b"tIns", decoder)? {
+    if let Some(value) = crate::lexical::attribute(element, b"tIns", decoder)? {
         properties.insets.top = parse_value(&value, "top text inset")?;
     }
-    if let Some(value) = unqualified_attribute_value(element, b"rIns", decoder)? {
+    if let Some(value) = crate::lexical::attribute(element, b"rIns", decoder)? {
         properties.insets.right = parse_value(&value, "right text inset")?;
     }
-    if let Some(value) = unqualified_attribute_value(element, b"bIns", decoder)? {
+    if let Some(value) = crate::lexical::attribute(element, b"bIns", decoder)? {
         properties.insets.bottom = parse_value(&value, "bottom text inset")?;
     }
-    if let Some(value) = unqualified_attribute_value(element, b"anchor", decoder)? {
+    if let Some(value) = crate::lexical::attribute(element, b"anchor", decoder)? {
         properties.vertical_anchor = parse_value(&value, "text anchor")?;
     }
-    if let Some(value) = unqualified_attribute_value(element, b"anchorCtr", decoder)? {
+    if let Some(value) = crate::lexical::attribute(element, b"anchorCtr", decoder)? {
         properties.anchor_center = parse_dml_bool(&value, "anchorCtr")?;
     }
-    if let Some(value) = unqualified_attribute_value(element, b"vert", decoder)? {
+    if let Some(value) = crate::lexical::attribute(element, b"vert", decoder)? {
         properties.direction = parse_value(&value, "text direction")?;
     }
-    if let Some(value) = unqualified_attribute_value(element, b"wrap", decoder)? {
+    if let Some(value) = crate::lexical::attribute(element, b"wrap", decoder)? {
         properties.wrap = parse_value(&value, "text wrap")?;
     }
-    if let Some(value) = unqualified_attribute_value(element, b"numCol", decoder)? {
+    if let Some(value) = crate::lexical::attribute(element, b"numCol", decoder)? {
         properties.column_count = parse_value(&value, "text column count")?;
     }
-    if let Some(value) = unqualified_attribute_value(element, b"spcFirstLastPara", decoder)? {
+    if let Some(value) = crate::lexical::attribute(element, b"spcFirstLastPara", decoder)? {
         properties.space_first_last_paragraph = parse_dml_bool(&value, "spcFirstLastPara")?;
     }
     Ok(())
@@ -1296,7 +1295,7 @@ impl<'x> Builder<'x> {
         name: &[u8],
         parse: impl FnOnce(&str) -> Result<T>,
     ) -> Result<Option<T>> {
-        let value = unqualified_attribute_value(element, name, decoder)
+        let value = crate::lexical::attribute(element, name, decoder)
             .map_err(Error::from)
             .and_then(|value| {
                 value.ok_or_else(|| {
@@ -1508,9 +1507,9 @@ impl<'x> Builder<'x> {
     ) -> Result<Option<Hyperlink>> {
         let relationship_id = relationship_attribute(element, b"id", decoder, resolver)
             .map_err(|error| redact(error.into()))?;
-        let action = unqualified_attribute_value(element, b"action", decoder)
+        let action = crate::lexical::attribute(element, b"action", decoder)
             .map_err(|error| redact(error.into()))?;
-        let tooltip = unqualified_attribute_value(element, b"tooltip", decoder)
+        let tooltip = crate::lexical::attribute(element, b"tooltip", decoder)
             .map_err(|error| redact(error.into()))?;
         Ok(Some(Hyperlink {
             relationship_id,
@@ -1528,7 +1527,7 @@ impl<'x> Builder<'x> {
             }
         })?;
         let kind = self
-            .checked(unqualified_attribute_value(element, b"type", decoder).map_err(Error::from))?;
+            .checked(crate::lexical::attribute(element, b"type", decoder).map_err(Error::from))?;
         Ok(Field {
             id: id.unwrap_or_default(),
             kind: kind.flatten(),
@@ -1544,7 +1543,7 @@ impl<'x> Builder<'x> {
         };
         let start_at = self
             .checked(
-                unqualified_attribute_value(element, b"startAt", decoder)
+                crate::lexical::attribute(element, b"startAt", decoder)
                     .map_err(Error::from)
                     .and_then(|value| {
                         value
@@ -1561,7 +1560,7 @@ impl<'x> Builder<'x> {
     fn tab_stop(&self, element: &BytesStart<'_>, decoder: Decoder) -> Result<TabStop> {
         let position = self
             .checked(
-                unqualified_attribute_value(element, b"pos", decoder)
+                crate::lexical::attribute(element, b"pos", decoder)
                     .map_err(Error::from)
                     .and_then(|value| {
                         value
@@ -1572,7 +1571,7 @@ impl<'x> Builder<'x> {
             .flatten();
         let alignment = self
             .checked(
-                unqualified_attribute_value(element, b"algn", decoder)
+                crate::lexical::attribute(element, b"algn", decoder)
                     .map_err(Error::from)
                     .and_then(|value| {
                         value

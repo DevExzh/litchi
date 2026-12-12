@@ -3,10 +3,12 @@ pub(crate) mod coalesce;
 mod find;
 pub(crate) mod merge;
 mod notes;
+mod paint;
 pub(crate) mod refresh;
 mod slides;
 pub(super) mod text;
 mod transition;
+
 use super::node::Item;
 use super::spec::{Kind, SHAPE_WRITE_TABLE, ShapeSetter};
 use super::{Editable, Nav, Pptx};
@@ -316,11 +318,8 @@ impl Pptx {
                         // retaining the canonical empty patch.
                         let operations = commit.operations;
                         drop(commit);
-                        let mut commit = canonical_signed_noop(
-                            self,
-                            operations,
-                            native_snapshot_budget(limits),
-                        )?;
+                        let mut commit =
+                            canonical_noop(self, operations, native_snapshot_budget(limits))?;
                         commit.snapshot_bytes = commit.snapshot_bytes.max(staged_snapshot_bytes);
                         let snapshot_bytes = commit.snapshot_bytes();
                         if snapshot_bytes > limits.max_snapshot_bytes() {
@@ -348,6 +347,9 @@ impl Pptx {
         props: Props<'_>,
         limits: &SemanticLimits,
     ) -> Result<Commit> {
+        if let Some(commit) = self.keep_reported_paints(&target, &props, limits)? {
+            return Ok(commit);
+        }
         if let Some(commit) = self.try_set_root_theme(&target, &props, limits)? {
             return Ok(commit);
         }
@@ -661,7 +663,7 @@ impl Pptx {
     }
 }
 
-fn canonical_signed_noop(base: &Pptx, operations: usize, max_patch_bytes: usize) -> Result<Commit> {
+fn canonical_noop(base: &Pptx, operations: usize, max_patch_bytes: usize) -> Result<Commit> {
     let source = base.original_owner_for_noop()?;
     match &source {
         Editable::Source(package) => {

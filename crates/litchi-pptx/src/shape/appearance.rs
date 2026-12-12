@@ -247,18 +247,11 @@ impl Appearance {
                         _ => "round",
                     }));
                     if join == b"miter"
-                        && let Some(n) = attr(&tag, b"lim")?.and_then(|v| {
-                            if let Some(pct) = v.strip_suffix('%') {
-                                let n = pct.parse::<f64>().ok()? * 1000.0;
-                                (0.0..=f64::from(i32::MAX))
-                                    .contains(&n)
-                                    .then(|| n.round() as i64)
-                            } else {
-                                v.parse().ok()
-                            }
-                        })
+                        && let Some(n) = attr(&tag, b"lim")?
+                            .and_then(|v| litchi_drawingml::lexical::percentage(&v).ok())
+                            .filter(|n| *n >= 0)
                     {
-                        result.attributes.push(Attribute::MiterLimit(n));
+                        result.attributes.push(Attribute::MiterLimit(i64::from(n)));
                     }
                     Part::Other
                 },
@@ -348,5 +341,6 @@ impl Appearance {
 }
 
 fn percentage(s: &str) -> Result<f64> {
-    Ok(f64::from(litchi_drawingml::lexical::percentage(s)?) / 1000.0)
+    litchi_drawingml::lexical::percent_value(s)
+        .ok_or_else(|| malformed("invalid drawing percentage"))
 }

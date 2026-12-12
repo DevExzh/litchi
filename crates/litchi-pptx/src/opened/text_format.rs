@@ -27,6 +27,10 @@ use quick_xml::name::NamespaceResolver;
 use crate::table::{CellBorder, CellEdge};
 use crate::{Error, Result};
 
+#[path = "property_compare.rs"]
+mod property_compare;
+use property_compare::same_property_element;
+
 #[path = "drawing_format.rs"]
 mod drawing_format;
 pub use drawing_format::DrawingFormat;
@@ -738,7 +742,10 @@ fn stage_admitted_text_edits(
                     ),
                     _ => rewrite_scoped_cell(current, &edit.properties, Some(inherited)),
                 }?;
-                if rewritten.as_slice() != current {
+                if rewritten.as_slice() != current
+                    && (edit.properties.text.is_some()
+                        || !same_property_element(current, &rewritten, Some(inherited))?)
+                {
                     cells.rewritten.insert((row, column), rewritten);
                     changed += 1;
                     mark(&mut changes);
@@ -773,7 +780,9 @@ fn stage_admitted_text_edits(
                 match local {
                     Some((paragraph, run, span)) => {
                         if !bodies.contains_key(&slot) {
-                            let located = ShapeParagraphs::locate(element)?;
+                            let inherited =
+                                crate::table::shape::inherited_scope(xml, elements[slot].1.start)?;
+                            let located = ShapeParagraphs::locate(element, &inherited)?;
                             bodies.try_reserve(1).map_err(|source| Error::Allocation {
                                 resource: "opened-presentation text property bodies",
                                 source,
@@ -785,7 +794,14 @@ fn stage_admitted_text_edits(
                         };
                         let current = located.paragraph(element, paragraph)?;
                         let rewritten = rewrite_paragraph(current, run, span, &edit.properties)?;
-                        if rewritten.as_slice() != current {
+                        if rewritten.as_slice() != current
+                            && (edit.properties.text.is_some()
+                                || !same_property_element(
+                                    current,
+                                    &rewritten,
+                                    Some(&located.scope),
+                                )?)
+                        {
                             located.rewritten.insert(paragraph, rewritten);
                             changed += 1;
                             mark(&mut changes);
@@ -806,6 +822,12 @@ fn stage_admitted_text_edits(
         };
         let element = &elements[slot].2;
         if replacement != *element {
+            if edit.properties.text.is_none() {
+                let scope = crate::table::shape::inherited_scope(xml, elements[slot].1.start)?;
+                if same_property_element(element, &replacement, Some(&scope))? {
+                    continue;
+                }
+            }
             elements[slot].2 = replacement;
             changed += 1;
             mark(&mut changes);
@@ -1318,28 +1340,29 @@ fn element_attribute(element: &[u8], key: &[u8]) -> Result<Option<String>> {
     let (Event::Start(tag) | Event::Empty(tag)) = reader.read_event()? else {
         return Err(invalid("missing properties element"));
     };
-    Ok(litchi_ooxml_common::xml::unqualified_attribute_value(
+    Ok(litchi_drawingml::lexical::attribute(
         &tag,
         key,
         reader.decoder(),
     )?)
 }
 
-fn attributes_match(tag: &[u8], changes: &[(&[u8], Option<&[u8]>)]) -> Result<bool> {
+type AttributeEdit<'a> = (&'a [u8], Option<&'a [u8]>);
+
+fn changed_attributes<'a>(
+    tag: &[u8],
+    changes: &[AttributeEdit<'a>],
+) -> Result<Vec<AttributeEdit<'a>>> {
+    let mut result = Vec::new();
     if changes.is_empty() {
-        return Ok(true);
+        return Ok(result);
     }
     let mut reader = Reader::from_reader(tag);
-    let (Event::Start(tag) | Event::Empty(tag)) = reader
-        .read_event()
-        .map_err(|_| invalid("invalid property element"))?
-    else {
+    let (Event::Start(tag) | Event::Empty(tag)) = reader.read_event()? else {
         return Err(invalid("missing property element"));
     };
-    for (name, value) in changes {
-        let old =
-            litchi_ooxml_common::xml::unqualified_attribute_value(&tag, name, reader.decoder())?;
-        // Replacements are already escaped for insertion in a double-quoted attribute.
+    for &(key, value) in changes {
+        let old = litchi_drawingml::lexical::attribute(&tag, key, reader.decoder())?;
         let requested = value
             .map(|v| {
                 let text =
@@ -1347,11 +1370,18 @@ fn attributes_match(tag: &[u8], changes: &[(&[u8], Option<&[u8]>)]) -> Result<bo
                 quick_xml::escape::unescape(text).map_err(|_| invalid("invalid property reference"))
             })
             .transpose()?;
-        if old.as_deref() != requested.as_deref() {
-            return Ok(false);
+        let same = match (old.as_deref(), requested.as_deref()) {
+            (Some(old), Some(new)) => {
+                litchi_drawingml::lexical::equivalent(tag.local_name().as_ref(), key, old, new)
+            },
+            (None, None) => true,
+            _ => false,
+        };
+        if !same {
+            result.push((key, value));
         }
     }
-    Ok(true)
+    Ok(result)
 }
 
 /// Rewrite a start tag, setting (`Some`) or removing (`None`) attributes.
@@ -1361,7 +1391,9 @@ fn rewrite_start_tag(
     changes: &[(&[u8], Option<&[u8]>)],
     empty: bool,
 ) -> Result<Vec<u8>> {
-    if empty == tag.ends_with(b"/>") && attributes_match(tag, changes)? {
+    let changed = changed_attributes(tag, changes)?;
+    let changes = changed.as_slice();
+    if empty == tag.ends_with(b"/>") && changes.is_empty() {
         return Ok(tag.to_vec());
     }
     let body_end = if tag.ends_with(b"/>") {
@@ -1633,25 +1665,34 @@ fn rewrite_scoped_properties(
 ) -> Result<Vec<u8>> {
     let node = root(element)?;
     let kids = drawing_children(element, &node, inherited)?;
-    let children_match = child_changes.iter().all(|change| {
+    let child_scope = inherited
+        .map(|scope| element_scope(element, &node, scope))
+        .transpose()?;
+    let mut pending = Vec::new();
+    for change in child_changes {
         let mut matching = kids
             .iter()
             .filter(|kid| rank(kid.local(element)) == change.rank);
         let existing = matching.next().map(|kid| &element[kid.span.clone()]);
-        existing == change.bytes.as_deref() && matching.next().is_none()
-    });
-    if children_match {
-        let start = &element[node.span.start..node.open_end];
-        if attributes_match(start, attributes)? {
-            return Ok(element.to_vec());
+        let same = match (existing, change.bytes.as_deref()) {
+            (Some(old), Some(new)) => same_property_element(old, new, child_scope.as_ref())?,
+            (None, None) => true,
+            _ => false,
+        };
+        if !same || matching.next().is_some() {
+            pending.push(change);
         }
     }
-    let has_new_children = child_changes.iter().any(|change| change.bytes.is_some());
+    let start = &element[node.span.start..node.open_end];
+    if pending.is_empty() && changed_attributes(start, attributes)?.is_empty() {
+        return Ok(element.to_vec());
+    }
+    let has_new_children = pending.iter().any(|change| change.bytes.is_some());
     let remaining = kids
         .iter()
         .filter(|kid| {
             let kid_rank = rank(kid.local(element));
-            !child_changes.iter().any(|change| change.rank == kid_rank)
+            !pending.iter().any(|change| change.rank == kid_rank)
         })
         .count();
     // The gaps between indexed elements can contain comments or processing
@@ -1671,7 +1712,6 @@ fn rewrite_scoped_properties(
     }
     let mut output = Vec::with_capacity(element.len() + 64);
     output.extend_from_slice(&start_tag);
-    let mut pending: Vec<&ChildChange> = child_changes.iter().collect();
     pending.sort_by_key(|change| change.rank);
     let mut cursor = node.open_end;
     let mut pending_index = 0;
@@ -1688,7 +1728,7 @@ fn rewrite_scoped_properties(
         }
         output.extend_from_slice(&element[cursor..kid.span.start]);
         cursor = kid.span.end;
-        if let Some(change) = child_changes.iter().find(|change| change.rank == kid_rank) {
+        if let Some(change) = pending.iter().find(|change| change.rank == kid_rank) {
             // The first matching kid takes the replacement; later ones of the
             // same rank are dropped.
             if pending_index < pending.len() && pending[pending_index].rank == kid_rank {
@@ -2521,6 +2561,7 @@ fn rewrite_shape(
 /// A shape's `a:p` elements, located once, and the paragraphs a batch has
 /// rewritten so far.
 struct ShapeParagraphs {
+    scope: NamespaceResolver,
     /// The paragraph spans in the shape element.
     spans: Vec<Range<usize>>,
     /// The rewritten paragraphs, by position.
@@ -2528,7 +2569,7 @@ struct ShapeParagraphs {
 }
 
 impl ShapeParagraphs {
-    fn locate(shape: &[u8]) -> Result<Self> {
+    fn locate(shape: &[u8], inherited: &NamespaceResolver) -> Result<Self> {
         let node = root(shape)?;
         let kids = children(shape, &node)?;
         let body = child(shape, &kids, b"txBody").ok_or(Error::refused(
@@ -2536,12 +2577,15 @@ impl ShapeParagraphs {
             "set_text_properties",
             "the shape has no text body",
         ))?;
+        let shape_scope = element_scope(shape, &node, inherited)?;
+        let scope = element_scope(shape, body, &shape_scope)?;
         let spans = children(shape, body)?
             .into_iter()
             .filter(|kid| kid.local(shape) == b"p")
             .map(|paragraph| paragraph.span)
             .collect();
         Ok(Self {
+            scope,
             spans,
             rewritten: std::collections::HashMap::new(),
         })

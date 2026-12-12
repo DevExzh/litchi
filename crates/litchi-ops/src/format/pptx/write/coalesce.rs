@@ -572,6 +572,9 @@ fn shape_plan(
     limits: &SemanticLimits,
     scene_cache: &mut Option<(usize, CachedScene)>,
 ) -> Result<Option<Plan>> {
+    if super::paint::has_rich_color(props) {
+        return Ok(None);
+    }
     let Some(path) = target.path() else {
         return Ok(None);
     };

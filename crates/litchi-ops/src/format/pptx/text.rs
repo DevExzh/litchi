@@ -187,6 +187,7 @@ pub(crate) fn table_cells(handle: &ShapeHandle) -> Result<Vec<String>> {
 /// bold or italic; the first paragraph's mark properties when it has no
 /// run; and the first paragraph's properties.
 pub(crate) struct Facts<'a> {
+    body: &'a Body,
     first: Option<&'a RunProperties>,
     /// The first paragraph's `a:endParaRPr`, for a shape without runs.
     end: Option<&'a RunProperties>,
@@ -218,6 +219,7 @@ impl<'a> Facts<'a> {
         }
         let paragraph = body.paragraphs.first();
         Self {
+            body,
             first,
             end: if first.is_none() {
                 paragraph.and_then(|paragraph| paragraph.end_properties.as_deref())
@@ -230,6 +232,18 @@ impl<'a> Facts<'a> {
             mixed_italic,
             paragraph: paragraph.map(|paragraph| &paragraph.properties),
         }
+    }
+
+    fn uniform_run_value(&self, first: &'a RunProperties, key: RunKey) -> Option<Value<'a>> {
+        let reported = run_value(first, key)?;
+        self.body
+            .paragraphs
+            .iter()
+            .flat_map(|p| &p.runs)
+            .filter(|run| run.is_text())
+            .skip(1)
+            .all(|run| run_value(&run.properties, key).as_ref() == Some(&reported))
+            .then_some(reported)
     }
 
     /// The value of a shape key read from the text.
@@ -248,24 +262,34 @@ impl<'a> Facts<'a> {
                 _ => None,
             };
             if let Some(paragraph_key) = paragraph_key {
-                return paragraph_properties_value(paragraph, paragraph_key);
+                let reported = paragraph_properties_value(paragraph, paragraph_key)?;
+                return self
+                    .body
+                    .paragraphs
+                    .iter()
+                    .skip(1)
+                    .all(|p| {
+                        paragraph_properties_value(&p.properties, paragraph_key).as_ref()
+                            == Some(&reported)
+                    })
+                    .then_some(reported);
             }
         }
         if let Some(first) = self.first {
             return match key {
                 ShapeKey::Font | ShapeKey::FontLatin => run_value(first, RunKey::FontLatin),
-                ShapeKey::Lang => run_value(first, RunKey::Lang),
-                ShapeKey::Kern => run_value(first, RunKey::Kern),
-                ShapeKey::FontEa => run_value(first, RunKey::FontEa),
-                ShapeKey::FontCs => run_value(first, RunKey::FontCs),
+                ShapeKey::Lang => self.uniform_run_value(first, RunKey::Lang),
+                ShapeKey::Kern => self.uniform_run_value(first, RunKey::Kern),
+                ShapeKey::FontEa => self.uniform_run_value(first, RunKey::FontEa),
+                ShapeKey::FontCs => self.uniform_run_value(first, RunKey::FontCs),
                 ShapeKey::Size if !self.mixed_size => run_value(first, RunKey::Size),
                 ShapeKey::Bold if !self.mixed_bold => run_value(first, RunKey::Bold),
                 ShapeKey::Italic if !self.mixed_italic => run_value(first, RunKey::Italic),
-                ShapeKey::Cap => run_value(first, RunKey::Cap),
+                ShapeKey::Cap => self.uniform_run_value(first, RunKey::Cap),
                 ShapeKey::Underline => run_value(first, RunKey::Underline),
                 ShapeKey::Strike => run_value(first, RunKey::Strike),
-                ShapeKey::Highlight => run_value(first, RunKey::Highlight),
-                ShapeKey::Spacing => run_value(first, RunKey::Spacing),
+                ShapeKey::Highlight => self.uniform_run_value(first, RunKey::Highlight),
+                ShapeKey::Spacing => self.uniform_run_value(first, RunKey::Spacing),
                 ShapeKey::Color if !self.mixed_color => run_value(first, RunKey::Color),
                 _ => None,
             };
@@ -304,7 +328,14 @@ pub(crate) fn paragraph_value(paragraph: &Paragraph, key: ParagraphKey) -> Optio
             .find(|r| r.is_text())
             .map(|r| &r.properties)
             .or(paragraph.end_properties.as_deref())?;
-        return run_value(run, RunKey::Lang);
+        let reported = run_value(run, RunKey::Lang)?;
+        return paragraph
+            .runs
+            .iter()
+            .filter(|r| r.is_text())
+            .skip(1)
+            .all(|r| run_value(&r.properties, RunKey::Lang).as_ref() == Some(&reported))
+            .then_some(reported);
     }
     if key == ParagraphKey::Size {
         // An empty paragraph's mark size: a spacer line's height (OfficeCLI).
@@ -536,8 +567,8 @@ pub(crate) fn drawing_color(value: &drawing::Value) -> Option<Color> {
                         }
                         (TransformKind::Alpha, alpha)
                     },
-                    // OfficeCLI encodes only the transforms above.
-                    _ => continue,
+                    // The wire descriptor must account for every color transform.
+                    _ => return None,
                 };
                 if let Some(transform) = Transform::new(kind, value) {
                     color = color.with_transform(transform)?;

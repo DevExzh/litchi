@@ -2,7 +2,6 @@
 
 use litchi_core::edit::RefusalKind;
 use litchi_drawingml::line::PresetDash;
-use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::{Reader, events::Event};
 
 use super::{
@@ -312,29 +311,8 @@ pub(super) fn crop(
             effective[i] = i64::from(value);
             continue;
         }
-        if let Some(value) = tag
-            .checked_attributes()
-            .find_map(|a| a.ok().filter(|a| a.key.as_ref() == *key))
-        {
-            let decoded = value
-                .decoded_and_normalized_value(quick_xml::XmlVersion::Explicit1_0, tag.decoder())
-                .map_err(|_| invalid("invalid crop percentage"))?;
-            let s = decoded.trim();
-            effective[i] = if let Some(s) = s.strip_suffix('%') {
-                let n = s
-                    .parse::<f64>()
-                    .map_err(|_| invalid("invalid crop percentage"))?
-                    * 1000.0;
-                if !n.is_finite() || !(f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&n) {
-                    return Err(invalid("invalid crop percentage"));
-                }
-                n.round() as i64
-            } else {
-                i64::from(
-                    s.parse::<i32>()
-                        .map_err(|_| invalid("invalid crop percentage"))?,
-                )
-            };
+        if let Some(value) = litchi_drawingml::lexical::attribute(&tag, key, tag.decoder())? {
+            effective[i] = i64::from(litchi_drawingml::lexical::percentage(&value)?);
         }
     }
     if effective[0] + effective[2] >= 100_000 || effective[1] + effective[3] >= 100_000 {
@@ -343,11 +321,18 @@ pub(super) fn crop(
         ));
     }
     let values = sides.map(|v| v.map(|n| super::percent_lexical(i64::from(n), strict)));
-    let attrs: Vec<_> = keys
-        .into_iter()
-        .zip(&values)
-        .filter_map(|(k, v)| v.as_ref().map(|s| (k, Some(s.as_bytes()))))
-        .collect();
+    let mut attrs = Vec::new();
+    for ((key, requested), side) in keys.into_iter().zip(&values).zip(sides) {
+        if let Some(requested) = requested {
+            if existing.is_some()
+                && *side == Some(0)
+                && litchi_drawingml::lexical::attribute(&tag, key, tag.decoder())?.is_none()
+            {
+                continue;
+            }
+            attrs.push((key, Some(requested.as_bytes())));
+        }
+    }
     let after = rewrite_properties(base, &attrs, &[], |_| 0)?;
     if let Some(existing) = existing {
         splices.replace(existing.span.clone(), after);
