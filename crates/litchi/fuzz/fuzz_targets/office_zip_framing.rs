@@ -80,6 +80,12 @@ fn options(format: FileFormat, members: usize, expanded: u64, slack: i64) -> Opt
             .ok()?
             .max_archive_total_entries(count)
             .ok()?
+            // Part and relationship-part ceilings may not exceed the member
+            // ceiling, so they follow it down.
+            .max_parts(count)
+            .ok()?
+            .max_relationship_parts(count)
+            .ok()?
             .max_aggregate_bytes(total)
             .ok()?
             .build()
@@ -123,6 +129,10 @@ fuzz_target!(|data: &[u8]| {
     let bound = (64 << 20) + 32 * (bytes.len() + expanded as usize);
     budget::within(bound, "framing", || {
         let Some(options) = options(format, members.len(), expanded, slack) else {
+            assert!(
+                slack < 0,
+                "limits at the declared {format:?} members refused"
+            );
             return;
         };
         let opened = contract::facade(&bytes, &options, sibling);
