@@ -17,7 +17,7 @@ impl CharacterLayer<'_> {
     }
 
     pub(crate) fn finish(&self, properties: &CharacterProperties, source: &mut CharacterSource) {
-        source.disputed = self.office.disputed(Self::toggle_values(properties));
+        source.toggles = self.office.resolve(Self::toggle_values(properties));
     }
 
     fn toggle_values(style: &CharacterProperties) -> FormatChecks {
@@ -47,7 +47,7 @@ impl CharacterLayer<'_> {
         let (base, inherited) = self
             .paragraph
             .unwrap_or((&empty, CharacterSource::default()));
-        let mut changed = Self::toggle_values(before) ^ Self::toggle_values(base);
+        let mut changed = FormatChecks::empty();
         changed.set(
             FormatChecks::UNDERLINE,
             before.underline != base.underline
@@ -102,9 +102,6 @@ impl CharacterLayer<'_> {
         source
             .relative
             .set(property, self.toggles.is_some() && operand > 1);
-        if !matches!(operand, 0 | 1 | 0x80 | 0x81) {
-            source.ordered.insert(property);
-        }
         let baseline = self
             .toggles
             .map(|style| style.contains(property))
@@ -498,7 +495,7 @@ impl CharacterProperties {
             // Operation 0x31: sprmCIstdPermute - Style permutation
             0x31 => {
                 layer.office.unsupported();
-                source.ordered = FormatChecks::all();
+                source.ordered = FormatChecks::all() - super::toggles::TOGGLES;
                 // Style permutation for fast saves
             },
             0x32 => chp.reset_to_default(source, layer),
@@ -524,7 +521,7 @@ impl CharacterProperties {
             0x37 => {
                 // Single and double strike share one display slot in
                 // LibreOffice. Even a single-strike off clears double strike.
-                layer.office.apply(FormatChecks::DOUBLE_STRIKE, 0);
+                layer.office.single_strike();
                 if let Some(val) = sprm.operand_byte() {
                     chp.is_strikethrough = Some(Self::get_toggle_value(val, chp.is_strikethrough));
                 }
@@ -676,7 +673,7 @@ impl CharacterProperties {
             // Operation 0x47: sprmCMajority - Majority formatting
             0x47 => {
                 layer.office.unsupported();
-                source.ordered = FormatChecks::all();
+                source.ordered = FormatChecks::all() - super::toggles::TOGGLES;
                 // Complex majority formatting - not commonly used
             },
             // Operation 0x48: sprmCIss - Superscript/subscript
@@ -714,7 +711,7 @@ impl CharacterProperties {
             // Operation 0x4C: sprmCMajority50 - Majority formatting (Word 6.0)
             0x4C => {
                 layer.office.unsupported();
-                source.ordered = FormatChecks::all();
+                source.ordered = FormatChecks::all() - super::toggles::TOGGLES;
                 // Complex majority formatting
             },
             // The legacy sprmCHpsMul operand is a signed growth percentage.

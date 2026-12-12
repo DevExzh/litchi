@@ -76,7 +76,7 @@ fn first_runs(bytes: &[u8]) -> Vec<(String, [bool; 4])> {
 
 #[test]
 fn split_runs_keep_their_addresses_and_edit_scope() {
-    for i in 0..4 {
+    for (i, key) in KEYS.into_iter().enumerate() {
         for (case, (left, right)) in pairs(i).into_iter().enumerate() {
             for (first, rest) in [(&left, &right), (&right, &left)] {
                 let bytes = split(first, rest);
@@ -85,13 +85,32 @@ fn split_runs_keep_their_addresses_and_edit_scope() {
                 let end = if separate { 2 } else { PARAGRAPH.len() };
                 assert_eq!(runs.len(), 1 + usize::from(separate), "{i} {case}");
                 assert_eq!(runs[0].0, &PARAGRAPH[..end]);
-                let file = open_bytes(bytes).unwrap();
+                let file = open_bytes(bytes.clone()).unwrap();
                 assert_eq!(
                     file.get(RUN).unwrap().view().text().unwrap().unwrap(),
                     &PARAGRAPH[..end]
                 );
                 if separate {
                     assert_eq!(runs[1].0, &PARAGRAPH[end..]);
+                }
+                // The unsupported modifier and majority records require a
+                // literal unless an explicit operand supersedes them. In the
+                // last plain-reset case the two readers disagree on the span
+                // with the reset, whichever side of the split it occupies.
+                let uncertain = matches!(case, 2..=6) || case == 11 && first == &right;
+                let current = runs[0].1[i];
+                for value in [current, !current] {
+                    let prop = props! {Key::wire(key)=>value};
+                    let result = file.set(RUN, prop.clone()).unwrap().to_bytes().unwrap();
+                    assert_eq!(
+                        result == bytes,
+                        value == current && !uncertain,
+                        "{i} {case} {first:?} {value}"
+                    );
+                    let output = first_runs(&result);
+                    assert_eq!(output[0].1[i], value);
+                    let reopened = open_bytes(result.clone()).unwrap();
+                    assert!(reopened.set(RUN, prop).unwrap().to_bytes().unwrap() == result);
                 }
                 let index = (i + 1) % 4;
                 let changed = file

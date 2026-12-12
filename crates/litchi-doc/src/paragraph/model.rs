@@ -641,6 +641,17 @@ impl Run {
         self.source.checks()
     }
 
+    /// Whether both Word and LibreOffice resolve a Boolean character
+    /// property to `value` throughout the run. Accepts a single bold, italic,
+    /// hidden or double-strike flag. Unknown operands cannot prove a match.
+    #[must_use]
+    pub fn has_toggle_value(&self, property: FormatChecks, value: bool) -> bool {
+        self.source
+            .spans()
+            .iter()
+            .all(|span| span.toggles.matches(property, value))
+    }
+
     /// Direct toggles whose original operand cannot be represented by a
     /// simple on/off value in a reversible formatting change.
     #[must_use]

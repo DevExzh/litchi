@@ -47,8 +47,7 @@ bitflags::bitflags! {
 pub(crate) struct CharacterSource {
     pub(crate) legacy_complex_script_language: bool,
     pub(crate) ordered: FormatChecks,
-    /// Edit uncertainty alone must not introduce a visible run boundary.
-    pub(crate) disputed: FormatChecks,
+    pub(crate) toggles: super::toggles::ToggleValues,
     /// Nonliteral direct toggles require exact byte-patch undo.
     pub(crate) relative: FormatChecks,
     /// A legacy size adjustment after the last reliable absolute size.
@@ -59,7 +58,7 @@ pub(crate) struct CharacterSource {
 
 impl CharacterSource {
     pub(crate) fn checks(self) -> FormatChecks {
-        self.ordered | self.disputed
+        self.ordered | self.toggles.checks()
     }
 }
 

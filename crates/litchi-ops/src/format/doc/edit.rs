@@ -47,11 +47,8 @@ impl Format {
     /// Whether `run` already reads as this value.
     fn holds(&self, run: &litchi_doc::Run, font: Option<&str>) -> bool {
         let (check, matches) = match self {
-            Self::Bold(value) => (FormatChecks::BOLD, run.bold().unwrap_or(false) == *value),
-            Self::Italic(value) => (
-                FormatChecks::ITALIC,
-                run.italic().unwrap_or(false) == *value,
-            ),
+            Self::Bold(value) => return run.has_toggle_value(FormatChecks::BOLD, *value),
+            Self::Italic(value) => return run.has_toggle_value(FormatChecks::ITALIC, *value),
             Self::Size(value) => (FormatChecks::SIZE, run.font_size() == Some(*value)),
             Self::Color(value) => (
                 FormatChecks::COLOR,
@@ -421,14 +418,8 @@ fn holds_run_value(run: &litchi_doc::Run, value: RunValue) -> bool {
             FormatChecks::COMPLEX_SCRIPT_LANGUAGE,
             p.language_id_bidi == Some(id) && !run.has_legacy_complex_script_language(),
         ),
-        RunValue::Hidden(v) => (
-            FormatChecks::HIDDEN,
-            p.is_vanish.or(p.is_hidden).unwrap_or(false) == v,
-        ),
-        RunValue::DoubleStrike(v) => (
-            FormatChecks::DOUBLE_STRIKE,
-            p.is_double_strikethrough.unwrap_or(false) == v,
-        ),
+        RunValue::Hidden(v) => return run.has_toggle_value(FormatChecks::HIDDEN, v),
+        RunValue::DoubleStrike(v) => return run.has_toggle_value(FormatChecks::DOUBLE_STRIKE, v),
     };
     matches && !run.ordered_format_checks().contains(check)
 }

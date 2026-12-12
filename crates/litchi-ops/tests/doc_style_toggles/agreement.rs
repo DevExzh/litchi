@@ -373,3 +373,5 @@ fn a_disputed_subrange_does_not_split_identically_formatted_text() {
     assert_eq!(text(&reopened), text(&file));
     assert!(reopened.set(RUN, assignment).unwrap().to_bytes().unwrap() == edited);
 }
+
+mod sequences;

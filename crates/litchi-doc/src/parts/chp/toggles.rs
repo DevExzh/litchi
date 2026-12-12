@@ -2,10 +2,33 @@
 //! reader continues to expose the MS-DOC style cascade.
 use super::FormatChecks as Flags;
 
-const TOGGLES: Flags = Flags::BOLD
+pub(super) const TOGGLES: Flags = Flags::BOLD
     .union(Flags::ITALIC)
     .union(Flags::HIDDEN)
     .union(Flags::DOUBLE_STRIKE);
+
+/// Independent results for one physical span. Unknown attributes are
+/// neither true nor false for the purpose of skipping a write.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct ToggleValues {
+    pub(crate) native: Flags,
+    office: Flags,
+    unknown: Flags,
+}
+
+impl ToggleValues {
+    pub(crate) fn matches(self, flag: Flags, value: bool) -> bool {
+        TOGGLES.contains(flag)
+            && flag.bits().is_power_of_two()
+            && !self.unknown.contains(flag)
+            && self.native.contains(flag) == value
+            && self.office.contains(flag) == value
+    }
+
+    pub(crate) fn checks(self) -> Flags {
+        (self.native ^ self.office) | self.unknown
+    }
+}
 
 /// An omitted style property inherits for display. An explicit off does not.
 #[derive(Clone, Copy, Default)]
@@ -22,6 +45,9 @@ struct Values {
 pub(crate) struct OfficeToggles {
     /// None while resolving the parent-first list of a style hierarchy.
     paragraph: Option<Flags>,
+    // The double-strike bit remains available to relative operands
+    // after single strike has taken over the displayed strike setting.
+    reference: Flags,
     first_style: Option<Flags>,
     last_style: Values,
     /// For a relative operand, the enabled bit means invert the reference.
@@ -34,6 +60,7 @@ impl OfficeToggles {
     pub(crate) fn run(paragraph: Self) -> Self {
         Self {
             paragraph: Some(paragraph.assignments.enabled),
+            reference: paragraph.reference,
             unknown: paragraph.unknown,
             ..Self::default()
         }
@@ -42,8 +69,7 @@ impl OfficeToggles {
     pub(crate) fn select(&mut self, character: Self) {
         // The character hierarchy alone supplies the reference. Omitted
         // properties start off here even when enabled on the paragraph.
-        self.first_style
-            .get_or_insert(character.assignments.enabled);
+        self.first_style.get_or_insert(character.reference);
         self.last_style = character.assignments;
         self.unknown |= character.unknown;
     }
@@ -55,7 +81,7 @@ impl OfficeToggles {
                 operand != 0
             },
             0x80 | 0x81 if self.paragraph.is_none() => {
-                self.assignments.enabled.contains(flag) ^ (operand == 0x81)
+                self.reference.contains(flag) ^ (operand == 0x81)
             },
             0x80 | 0x81 => operand == 0x81,
             _ => {
@@ -63,6 +89,9 @@ impl OfficeToggles {
                 return;
             },
         };
+        if self.paragraph.is_none() {
+            self.reference.set(flag, value);
+        }
         self.relative.set(flag, operand > 1);
         self.assignments.defined.insert(flag);
         self.assignments.enabled.set(flag, value);
@@ -70,17 +99,29 @@ impl OfficeToggles {
         self.last_style.defined.remove(flag);
     }
 
+    pub(crate) fn single_strike(&mut self) {
+        let flag = Flags::DOUBLE_STRIKE;
+        self.assignments.defined.insert(flag);
+        self.assignments.enabled.remove(flag);
+        self.relative.remove(flag);
+        self.last_style.defined.remove(flag);
+    }
+
     pub(crate) fn unsupported(&mut self) {
         self.unknown = TOGGLES;
     }
 
-    pub(crate) fn disputed(&self, native: Flags) -> Flags {
+    pub(crate) fn resolve(&self, native: Flags) -> ToggleValues {
         let paragraph = self.paragraph.unwrap_or_default();
-        let reference = self.first_style.unwrap_or(paragraph);
+        let reference = self.first_style.unwrap_or(self.reference);
         let direct = self.assignments.enabled ^ (reference & self.relative);
         let inherited = (paragraph - self.assignments.defined) | direct;
         let displayed = (inherited - self.last_style.defined)
             | (self.last_style.enabled & self.last_style.defined);
-        (native ^ displayed) | self.unknown
+        ToggleValues {
+            native,
+            office: displayed,
+            unknown: self.unknown,
+        }
     }
 }

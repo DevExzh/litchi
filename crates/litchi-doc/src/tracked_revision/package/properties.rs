@@ -30,9 +30,9 @@ pub(crate) struct BookmarkRange {
 }
 
 impl RevisionEditor {
-    /// A matching literal must also survive every subsequent modifier.
-    /// Check the staged CHPX for each range, including modifiers of other
-    /// properties that can occupy the same display slot.
+    /// Check each physical group against the staged properties. A literal
+    /// after the last style switch is independent of the style hierarchy.
+    /// Inherited and relative values need the full paragraph cascade.
     pub(crate) fn has_direct_character_value(
         &self,
         start: u32,
@@ -50,22 +50,70 @@ impl RevisionEditor {
             [op::SPRM_C_F_D_STRIKE] => Some(FormatChecks::DOUBLE_STRIKE),
             _ => None,
         };
+        let mut baseline = None;
         for group in self.character_groups(start, end)? {
-            if super::select_sprms(group, opcodes)? != direct {
-                return Ok(false);
-            }
-            if let Some(property) = toggle {
-                // select_sprms already proved there is one literal after
-                // the last style, reset and active revision wall. It
-                // therefore supplies its own value regardless of ancestry.
-                let (_, source, _) =
-                    CharacterProperties::decode_chpx(group, &mut Default::default())?;
-                if source.checks().contains(property) {
+            let selected = super::select_sprms(group, opcodes)?;
+            let Some(property) = toggle else {
+                if selected != direct {
                     return Ok(false);
                 }
+                continue;
+            };
+            let source = if selected == direct {
+                CharacterProperties::decode_chpx(group, &mut Default::default())?.1
+            } else {
+                if baseline.is_none() {
+                    baseline = self.toggle_baseline(start, end)?;
+                }
+                let Some((styles, paragraph)) = &baseline else {
+                    return Ok(false);
+                };
+                let mut source = crate::parts::chp::CharacterSource::default();
+                crate::parts::paragraph_extractor::cascade_character_properties_with_table(
+                    Some(styles),
+                    &[],
+                    paragraph,
+                    &CharacterProperties::default(),
+                    group,
+                    &mut source,
+                )?;
+                source
+            };
+            if !source.toggles.matches(property, direct[2] == 1) {
+                return Ok(false);
             }
         }
         Ok(true)
+    }
+
+    fn toggle_baseline(&self, start: u32, end: u32) -> Result<Option<(StyleSheet, Vec<u8>)>> {
+        // Ordinary text targets have one paragraph style. A table's
+        // conditional style or a joined paragraph requires its own context.
+        let Some(papx) = self.paragraph_papx_of_text(start) else {
+            return Ok(None);
+        };
+        if papx.in_table()
+            || self
+                .decode_text_range(start, end)?
+                .contains(['\r', '\x0c', '\x07'])
+        {
+            return Ok(None);
+        }
+        let style = u16_at(&papx.grpprl, 0)?;
+        let body = &papx.grpprl[2..];
+        let length = papx_grpprl(body)?.iter().map(|s| s.size).sum::<usize>();
+        let styles = self.stylesheet()?;
+        let properties = crate::parts::pap::ParagraphProperties::cascade_styles(
+            Some(style),
+            &body[..length],
+            &styles,
+            &mut Default::default(),
+        )?;
+        let Some(index) = properties.style_index else {
+            return Ok(None);
+        };
+        let (_, _, paragraph) = styles.resolve_paragraph_style_sprms(index)?;
+        Ok(Some((styles, paragraph)))
     }
 
     /// The document's stylesheet, parsed from the current table stream.

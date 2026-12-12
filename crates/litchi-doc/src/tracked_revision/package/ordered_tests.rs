@@ -164,7 +164,7 @@ fn character_spacing_preserves_independent_size_and_toggle_assignments() {
     group.extend_from_slice(&[0x33, 0x2a, 0]);
     let (_, reset, _) = CharacterProperties::decode_chpx(&group, &mut Default::default()).unwrap();
     assert!(
-        reset.ordered.contains(
+        reset.checks().contains(
             crate::parts::chp::FormatChecks::BOLD | crate::parts::chp::FormatChecks::SIZE
         )
     );
