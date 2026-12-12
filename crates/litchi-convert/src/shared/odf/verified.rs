@@ -147,7 +147,8 @@ impl Rendering {
             },
             (Some(TABLENS), "table-cell") if calc && parent(TABLENS, "table-row") => {
                 self.cells = self.cells.saturating_add(1);
-                if !n.attributes().is_empty() || n.has_children() || self.cells > self.columns {
+                if n.attributes().next().is_some() || n.has_children() || self.cells > self.columns
+                {
                     if n.attribute((TABLENS, "formula")).is_some() {
                         return Err(Category::Formulas);
                     }
