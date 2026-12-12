@@ -40,6 +40,9 @@ impl Styles {
                 .character_style
                 .and_then(|v| self.characters.get(&v).copied()),
             bold: Some(f.bold),
+            bold_cs: f.associated.bold,
+            italic_cs: f.associated.italic,
+            size_cs: f.associated.font_size.map(|size| size.get()),
             italic: Some(f.italic),
             underline: Some(underline(f.underline)),
             strike: Some(f.strike),
@@ -68,6 +71,11 @@ impl Styles {
             fonts: Fonts {
                 ascii: font.clone(),
                 high_ansi: font,
+                complex_script: f
+                    .associated
+                    .font_ref
+                    .and_then(|id| raw.font_table().get(id))
+                    .map(|font| font.name.to_string()),
                 ..Default::default()
             },
             color: Some(color(f.color_ref)),
@@ -87,7 +95,7 @@ impl Styles {
             language: Languages {
                 latin: f.language.map(|v| v.value()),
                 east_asia: f.east_asian_language.map(|v| v.value()),
-                bidi: None,
+                bidi: f.associated.language.map(|lang| lang.value()),
             },
             right_to_left: f.direction.map(|v| v == r::TextDirection::RightToLeft),
             complex_script: f.complex_script,

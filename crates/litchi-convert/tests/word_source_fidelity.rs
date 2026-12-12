@@ -193,3 +193,77 @@ fn equal_offset_rtf_events_preserve_their_source_order() {
         assert_eq!(order, expected);
     }
 }
+
+#[test]
+fn rtf_font_definitions_round_trip_through_both_word_tables() {
+    let input = br"{\rtf1\ansi{\fonttbl{\f0\fswiss\fcharset0\fprq2 Orchard;}}\f0 Pear}";
+    let output = convert(input, F::Docx, &Options::new().on_loss(OnLoss::Fail)).unwrap();
+    let pkg = Package::from_bytes(&output.output).unwrap();
+    let fonts = pkg.fonts().unwrap().unwrap();
+    let face = fonts.get("Orchard").unwrap().unwrap();
+    assert_eq!(face.family(), Some(litchi_docx::font::Family::Swiss));
+    assert_eq!(face.pitch(), Some(litchi_docx::font::Pitch::Variable));
+    let out = convert(input, F::Doc, &Options::new()).unwrap();
+    let pkg = litchi_doc::Package::from_bytes(&out.output).unwrap();
+    let doc = pkg.document();
+    let face = doc
+        .font_table()
+        .unwrap()
+        .unwrap()
+        .iter()
+        .find(|f| f.name() == "Orchard")
+        .unwrap();
+    assert_eq!(face.family(), litchi_doc::parts::fonts::FontFamily::Swiss);
+    assert_eq!(face.pitch(), litchi_doc::parts::fonts::FontPitch::Variable);
+}
+
+#[test]
+fn rtf_latent_style_defaults_and_exceptions_have_a_docx_representation() {
+    let input=br"{\rtf1{\*\latentstyles\lsdstimax156\lsdlockeddef0\lsdsemihiddendef1\lsdunhideuseddef1\lsdqformatdef0\lsdprioritydef99{\lsdlockedexcept \lsdqformat1\lsdpriority0 Normal;}}Body}";
+    let out = convert(input, F::Docx, &Options::new().on_loss(OnLoss::Fail)).unwrap();
+    let pkg = Package::from_bytes(&out.output).unwrap();
+    let styles = pkg.part_xml("/word/styles.xml").unwrap().unwrap();
+    let tree = roxmltree::Document::parse(std::str::from_utf8(&styles).unwrap()).unwrap();
+    let latent = tree
+        .descendants()
+        .find(|n| n.tag_name().name() == "latentStyles")
+        .unwrap();
+    let ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    assert_eq!(latent.attribute((ns, "defSemiHidden")), Some("1"));
+    let exception = latent.first_element_child().unwrap();
+    assert_eq!(exception.attribute((ns, "name")), Some("Normal"));
+    assert_eq!(exception.attribute((ns, "uiPriority")), Some("0"));
+    loss(input, F::Doc, Category::Styles);
+}
+
+#[test]
+fn unvisited_source_items_cannot_pass_strict_conversion() {
+    for input in [
+        odt(
+            r#"<o:meta><dc:extension>custodian</dc:extension></o:meta>"#,
+            "<t:p>Body</t:p>",
+        ),
+        odt(
+            r#"<o:settings><t:unknown/></o:settings>"#,
+            "<t:p>Body</t:p>",
+        ),
+        odt(
+            r#"<o:automatic-styles><s:style s:name="G" s:family="graphic"><s:graphic-properties s:unhandled="yes"/></s:style></o:automatic-styles>"#,
+            "<t:p>Body</t:p>",
+        ),
+        odt("", "<t:p xmlns:ext='urn:test' ext:hidden='true'>Body</t:p>"),
+        br"{\rtf1\ansi Before{\*\futurecontrol1 data}After}".to_vec(),
+    ] {
+        let out = convert(&input, F::Docx, &Options::new()).unwrap();
+        assert!(
+            out.report
+                .findings()
+                .iter()
+                .any(|f| matches!(f.reason, litchi_convert::Reason::UnmappedSourceItem { .. }))
+        );
+        assert!(matches!(
+            convert(&input, F::Docx, &Options::new().on_loss(OnLoss::Fail)),
+            Err(Error::LossRefused { .. })
+        ));
+    }
+}

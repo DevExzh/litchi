@@ -73,6 +73,47 @@ fn prepare(
         pending_equations: Vec::new(),
         comment_ranges: HashMap::new(),
     };
+    for font in model.font_faces.iter() {
+        use litchi_doc::parts::fonts::{FontFamily as Out, FontPitch};
+        use litchi_docx::font::{Family, Pitch};
+        let family = match font.family() {
+            Some(Family::Roman) => Out::Roman,
+            Some(Family::Swiss) => Out::Swiss,
+            Some(Family::Modern) => Out::Modern,
+            Some(Family::Script) => Out::Script,
+            Some(Family::Decorative) => Out::Decorative,
+            _ => Out::Unspecified,
+        };
+        let pitch = match font.pitch() {
+            Some(Pitch::Fixed) => FontPitch::Fixed,
+            Some(Pitch::Variable) => FontPitch::Variable,
+            _ => FontPitch::Default,
+        };
+        if !writer
+            .builder
+            .define_font(litchi_doc::writer::font_table::FontDefinition {
+                name: font.name(),
+                alternate: font.alt(),
+                family,
+                pitch,
+                charset: font.charset().map_or(0, |v| v.legacy_code()),
+                panose: font.panose().copied().unwrap_or_default(),
+            })
+        {
+            writer.loss_once(
+                Category::Fonts,
+                Location::Document,
+                Reason::NotRepresentable,
+            )?;
+        }
+    }
+    if model.latent_styles.is_some() {
+        writer.loss_once(
+            Category::Styles,
+            Location::Document,
+            Reason::NotYetSupported,
+        )?;
+    }
     writer.styles()?;
     writer.lists()?;
     writer.custom_properties()?;

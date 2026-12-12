@@ -11,6 +11,7 @@ use zeroize::Zeroizing;
 ///
 /// Provides methods to create and modify DOC files.
 pub struct Builder {
+    pub(in crate::writer::core) font_definitions: std::collections::BTreeMap<String, Vec<u8>>,
     /// Paragraphs in the document
     pub(in crate::writer::core) paragraphs: Vec<WritableParagraph>,
     /// Tables in the document

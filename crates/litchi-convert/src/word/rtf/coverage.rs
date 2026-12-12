@@ -19,6 +19,9 @@ enum Destination {
     #[default]
     Text,
     Fonts,
+    FontDetail,
+    LatentStyles,
+    LatentException,
     Colors,
     Styles,
     Info,
@@ -111,6 +114,9 @@ impl Tracker {
         let next = match (f.dest, name) {
             (D::Text, "rtf") if self.stack.len() == 1 && arg == Some("1") => D::Text,
             (D::Text, "fonttbl") if body => D::Fonts,
+            (D::Fonts, "falt" | "panose") => D::FontDetail,
+            (D::Text, "latentstyles") if body => D::LatentStyles,
+            (D::LatentStyles, "lsdlockedexcept") => D::LatentException,
             (D::Text, "colortbl") if body => D::Colors,
             (D::Text, "stylesheet") if body => D::Styles,
             (D::Text, "revtbl") if body => D::Authors,
@@ -166,6 +172,28 @@ impl Tracker {
         let f = &mut self.state;
         // Encoding controls affect decoding; they are not document styling.
         if matches!(name, "uc" | "u") && f.dest != D::Unknown {
+            return true;
+        }
+        if matches!(
+            f.dest,
+            D::Text | D::Instruction | D::Result | D::MetadataText
+        ) && matches!(
+            name,
+            "emdash"
+                | "endash"
+                | "emspace"
+                | "enspace"
+                | "qmspace"
+                | "bullet"
+                | "lquote"
+                | "rquote"
+                | "ldblquote"
+                | "rdblquote"
+                | "ltrmark"
+                | "rtlmark"
+                | "zwj"
+                | "zwnj"
+        ) {
             return true;
         }
         match f.dest {
@@ -240,10 +268,31 @@ impl Tracker {
             D::Text if f.story == Story::Body && !f.cell && !f.deleted && section_control(name) => {
                 true
             },
-            D::Fonts => {
-                matches!(name, "f" | "fcharset" | "cpg" | "uc" | "u" | "fnil")
-                    || (name == "fprq" && arg == Some("0"))
-            },
+            D::Fonts => matches!(
+                name,
+                "f" | "fcharset"
+                    | "cpg"
+                    | "fnil"
+                    | "froman"
+                    | "fswiss"
+                    | "fmodern"
+                    | "fdecor"
+                    | "fscript"
+                    | "fprq"
+            ),
+            D::LatentStyles => matches!(
+                name,
+                "lsdstimax"
+                    | "lsdlockeddef"
+                    | "lsdsemihiddendef"
+                    | "lsdunhideuseddef"
+                    | "lsdqformatdef"
+                    | "lsdprioritydef"
+            ),
+            D::LatentException => matches!(
+                name,
+                "lsdlocked" | "lsdsemihidden" | "lsdunhideused" | "lsdqformat" | "lsdpriority"
+            ),
             D::Colors => matches!(name, "red" | "green" | "blue"),
             D::Styles => {
                 run_control(name)
@@ -321,7 +370,8 @@ impl Tracker {
     fn unmapped(&self, name: &str, rec: &mut Recorder<'_>) -> Result<()> {
         let f = self.state;
         let category = match f.dest {
-            Destination::Fonts => Category::Fonts,
+            Destination::Fonts | Destination::FontDetail => Category::Fonts,
+            Destination::LatentStyles | Destination::LatentException => Category::Styles,
             Destination::Colors | Destination::Styles => Category::Styles,
             Destination::Lists
             | Destination::List
@@ -362,7 +412,12 @@ impl Tracker {
 fn run_control(name: &str) -> bool {
     matches!(
         name,
-        "b" | "i"
+        "ab" | "ai"
+            | "af"
+            | "afs"
+            | "alang"
+            | "b"
+            | "i"
             | "f"
             | "fs"
             | "cf"

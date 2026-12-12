@@ -280,14 +280,42 @@ impl<'a, 'r, 'o> Reader<'a, 'r, 'o> {
                             )?,
                             (STYLENS, "font-face") => {
                                 definition.consume();
-                                self.budget.insert(
-                                    &mut self.styles.fonts,
-                                    name,
-                                    definition
-                                        .attribute((SVGNS, "font-family"))
-                                        .unwrap_or(name)
-                                        .trim_matches('\''),
-                                )?;
+                                use litchi_docx::font::{Family, Font, Pitch};
+                                let family = definition
+                                    .attribute((SVGNS, "font-family"))
+                                    .unwrap_or(name)
+                                    .trim_matches('\'');
+                                self.budget.insert(&mut self.styles.fonts, name, family)?;
+                                if let Ok(mut face) = Font::new(family) {
+                                    let generic = match definition
+                                        .raw
+                                        .attribute((STYLENS, "font-family-generic"))
+                                    {
+                                        Some("roman") => Some(Family::Roman),
+                                        Some("swiss") => Some(Family::Swiss),
+                                        Some("modern") => Some(Family::Modern),
+                                        Some("script") => Some(Family::Script),
+                                        Some("decorative") => Some(Family::Decorative),
+                                        _ => None,
+                                    };
+                                    if let Some(generic) = generic {
+                                        definition.attribute((STYLENS, "font-family-generic"));
+                                        face = face.with_family(generic);
+                                    }
+                                    if let Some(pitch @ ("fixed" | "variable")) =
+                                        definition.raw.attribute((STYLENS, "font-pitch"))
+                                    {
+                                        definition.attribute((STYLENS, "font-pitch"));
+                                        face = face.with_pitch(if pitch == "fixed" {
+                                            Pitch::Fixed
+                                        } else {
+                                            Pitch::Variable
+                                        });
+                                    }
+                                    self.budget.font(&mut self.doc.font_faces, face, self.rec)?;
+                                } else {
+                                    self.loss(Category::Fonts)?;
+                                }
                             },
                             (TEXTNS, "list-style") => self.list_definition(name, definition)?,
                             (STYLENS, "master-page") => {

@@ -10,7 +10,7 @@ use crate::package::{Error as PackageError, Result};
 /// `FibRgFcLcb97` index of `fcSttbfFfn`/`lcbSttbfFfn`.
 pub(crate) const FIB_INDEX: usize = 15;
 /// Largest `cData` a `SttbfFfn` may declare.
-const MAX_FONTS: usize = 0x7FF0;
+pub(crate) const MAX_FONTS: usize = 0x7FF0;
 /// Bytes of an `FFN` before its names: `ffid`, `wWeight`, `chs`,
 /// `ixchSzAlt`, `panose` and `fs`.
 const FFN_FIXED_BYTES: usize = 1 + 2 + 1 + 1 + 10 + 24;

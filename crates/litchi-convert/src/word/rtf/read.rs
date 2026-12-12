@@ -287,7 +287,9 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
         }
         doc.defaults.run.fonts.east_asia = font(c.double_byte_font);
     }
-    doc.defaults.run.fonts.complex_script = font(default.fonts.associated);
+    if let Some(name) = font(default.fonts.associated) {
+        doc.defaults.run.fonts.complex_script = Some(name);
+    }
     doc.defaults.paragraph = default
         .paragraph()
         .map(|p| styles.paragraph(&p.paragraph))
@@ -923,6 +925,70 @@ fn resources(
     rec: &mut Recorder<'_>,
     budget: &mut Budget,
 ) -> Result<()> {
+    use litchi_docx::font::{Charset, Family, Font, Pitch};
+    for f in source.fonts().iter() {
+        let Ok(mut face) = Font::new(f.name()) else {
+            unsupported(rec, Category::Fonts)?;
+            continue;
+        };
+        let family = match f.family() {
+            r::FontFamily::Roman => Family::Roman,
+            r::FontFamily::Swiss => Family::Swiss,
+            r::FontFamily::Modern => Family::Modern,
+            r::FontFamily::Decor => Family::Decorative,
+            r::FontFamily::Script => Family::Script,
+            r::FontFamily::Nil | r::FontFamily::Tech => Family::Auto,
+        };
+        let pitch = match f.pitch() {
+            r::FontPitch::Default => Pitch::Default,
+            r::FontPitch::Fixed => Pitch::Fixed,
+            r::FontPitch::Variable => Pitch::Variable,
+        };
+        face = face.with_family(family).with_pitch(pitch);
+        if let Some(c) = f.charset() {
+            face = face.with_charset(Charset::from_legacy(c.id()));
+        }
+        if let Some(p) = f.panose() {
+            face = face.with_panose(*p);
+        }
+        if let Some(alt) = f.alternate_name() {
+            if let Ok(other) = face.clone().with_alt(alt) {
+                face = other;
+            } else {
+                unsupported(rec, Category::Fonts)?;
+            }
+        }
+        budget.font(&mut doc.font_faces, face, rec)?;
+    }
+    if let Some(styles) = source.raw().latent_styles() {
+        budget.charge(size_of::<LatentStyles>())?;
+        let mut exceptions = Vec::new();
+        budget.reserve(&mut exceptions, styles.exceptions.len())?;
+        for e in &styles.exceptions {
+            budget.charge(e.name.len())?;
+            exceptions.push((
+                e.name.to_string(),
+                LatentProperties {
+                    locked: e.locked,
+                    semi_hidden: e.semi_hidden,
+                    unhide_when_used: e.unhide_when_used,
+                    quick_format: e.quick_format,
+                    priority: e.priority,
+                },
+            ));
+        }
+        doc.latent_styles = Some(Box::new(LatentStyles {
+            count: styles.max_style_index,
+            exceptions,
+            defaults: LatentProperties {
+                locked: styles.locked_default,
+                semi_hidden: styles.semi_hidden_default,
+                unhide_when_used: styles.unhide_when_used_default,
+                quick_format: styles.quick_format_default,
+                priority: styles.priority_default,
+            },
+        }));
+    }
     let mut defs = HashMap::new();
     for l in source.lists() {
         let mut levels = Vec::new();
@@ -1672,7 +1738,6 @@ fn audit_source(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Result<
         (t.window_caption().is_some(), Category::Metadata),
         (t.xsl_transform().is_some(), Category::CustomXml),
         (t.theme().is_some(), Category::Themes),
-        (t.latent_styles().is_some(), Category::Styles),
         (t.file_table().is_some(), Category::ExternalLinks),
         (t.mail_merge().is_some(), Category::Fields),
         (!t.document_variables().is_empty(), Category::Fields),
@@ -1715,12 +1780,20 @@ macro_rules! differs {($one:expr,$base:expr,$($k:ident),+) => {false $(|| $one.$
 
 fn audit_run(f: &r::Formatting, rec: &mut Recorder<'_>) -> Result<()> {
     let base = r::Formatting::default();
-    if f.underline == r::UnderlineStyle::Hairline
+    let unmapped_associated = r::AssociatedCharacterFormatting {
+        bold: None,
+        italic: None,
+        font_ref: None,
+        font_size: None,
+        language: None,
+        ..f.associated
+    };
+    if unmapped_associated != Default::default()
+        || f.underline == r::UnderlineStyle::Hairline
         || (f.background_color.is_some() && f.highlight_color.is_some())
         || differs!(
             f,
             base,
-            associated,
             animated_text,
             fit_text,
             emphasis_mark,

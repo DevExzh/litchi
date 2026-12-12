@@ -40,11 +40,49 @@ fn package_bytes(doc: &Document, rec: &mut Recorder<'_>) -> Result<Vec<u8>> {
     w.main_story(&mut body)?;
     w.check_references()?;
     w.prepend_changes(&mut body, doc.settings.track_revisions);
+    if doc.latent_styles.is_some() {
+        w.rec.degraded(
+            Category::Styles,
+            Location::Document,
+            Reason::NotRepresentable,
+        )?;
+    }
+    let mut faces = std::collections::BTreeMap::new();
+    for face in doc.font_faces.iter() {
+        if face.panose().is_some() || face.alt().is_some() || face.charset().is_some() {
+            w.rec.degraded(
+                Category::Fonts,
+                Location::Document,
+                Reason::NotRepresentable,
+            )?;
+        }
+        w.fonts.insert(face.name().to_owned());
+        faces.insert(face.name(), face);
+    }
     for font in &w.fonts {
+        use litchi_docx::font::{Family, Pitch};
+        let mut hints = String::new();
+        if let Some(face) = faces.get(font.as_str()) {
+            if let Some(family) = match face.family() {
+                Some(Family::Roman) => Some("roman"),
+                Some(Family::Modern) => Some("modern"),
+                Some(Family::Swiss) => Some("swiss"),
+                Some(Family::Script) => Some("script"),
+                Some(Family::Decorative) => Some("decorative"),
+                _ => None,
+            } {
+                attr(&mut hints, "style:font-family-generic", family);
+            }
+            match face.pitch() {
+                Some(Pitch::Fixed) => attr(&mut hints, "style:font-pitch", "fixed"),
+                Some(Pitch::Variable) => attr(&mut hints, "style:font-pitch", "variable"),
+                _ => {},
+            }
+        }
         let font = escaped(font);
         let _ = write!(
             shell.font_faces,
-            "<style:font-face style:name=\"{font}\" svg:font-family=\"{font}\"/>"
+            "<style:font-face style:name=\"{font}\" svg:font-family=\"{font}\"{hints}/>"
         );
     }
     let content = package::content_xml(Kind::Text, &shell.font_faces, &w.automatic_xml(), &body);

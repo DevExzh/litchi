@@ -104,6 +104,43 @@ impl Budget {
         Ok(map.insert(key, value))
     }
 
+    /// Keep font table classifications even for faces used only by a style.
+    pub(super) fn font(
+        &mut self,
+        table: &mut litchi_docx::font::Table,
+        face: litchi_docx::font::Font,
+        rec: &mut crate::report::Recorder<'_>,
+    ) -> Result<()> {
+        use crate::report::{Category, Location, Reason};
+        use litchi_docx::font::{Font, Limits};
+        if let Ok(Some(first)) = table.get(face.name()) {
+            if *first != face {
+                rec.degraded(Category::Fonts, Location::Document, Reason::Approximated)?;
+            }
+            return Ok(());
+        }
+        if table.len() >= Limits::DEFAULT.fonts() {
+            return rec.dropped(
+                Category::Fonts,
+                Location::Document,
+                Reason::NotRepresentable,
+            );
+        }
+        let old = table.capacity();
+        self.charge(face.name().len() + face.alt().map_or(0, str::len))?;
+        if old == table.len() {
+            self.check(self.used.saturating_add(old.max(4) * size_of::<Font>()))?;
+        }
+        if table.add(face).is_err() {
+            return rec.dropped(
+                Category::Fonts,
+                Location::Document,
+                Reason::NotRepresentable,
+            );
+        }
+        self.charge((table.capacity() - old) * size_of::<Font>())
+    }
+
     pub(super) fn reserve_text(&mut self, text: &mut String, extra: usize) -> Result<()> {
         let needed = text.len().saturating_add(extra);
         if needed > text.capacity() {

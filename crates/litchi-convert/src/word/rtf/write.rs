@@ -143,6 +143,10 @@ impl Resources {
     fn collect(d: &Document) -> Self {
         let mut r = Self::default();
         r.run(&d.defaults.run);
+        for font in d.font_faces.iter() {
+            let index = r.fonts.len();
+            r.fonts.entry(font.name().to_owned()).or_insert(index);
+        }
         for s in &d.styles {
             r.run(&s.run);
         }
@@ -252,7 +256,23 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
         if !self.res.fonts.is_empty() {
             self.raw("\\deff0{\\fonttbl")?;
             for (n, i) in self.res.fonts.clone() {
-                put!(self, "{{\\f{i}\\fnil ");
+                use litchi_docx::font::{Family, Pitch};
+                let face = self.doc.font_faces.iter().find(|face| face.name() == n);
+                let family = match face.and_then(|face| face.family()) {
+                    Some(Family::Roman) => "froman",
+                    Some(Family::Swiss) => "fswiss",
+                    Some(Family::Modern) => "fmodern",
+                    Some(Family::Script) => "fscript",
+                    Some(Family::Decorative) => "fdecor",
+                    _ => "fnil",
+                };
+                put!(self, "{{\\f{i}\\{family}");
+                match face.and_then(|f| f.pitch()) {
+                    Some(Pitch::Fixed) => self.raw("\\fprq1")?,
+                    Some(Pitch::Variable) => self.raw("\\fprq2")?,
+                    _ => {},
+                }
+                self.raw(" ")?;
                 self.name(&n)?;
                 self.raw(";}")?;
             }

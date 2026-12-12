@@ -16,6 +16,10 @@ pub struct Document {
     /// Document-wide run and paragraph defaults.
     pub defaults: Defaults,
     pub styles: Vec<Style>,
+    /// Font substitution and classification information supplied by source readers.
+    pub font_faces: crate::font::Table,
+    /// Default properties of built-in styles and their named exceptions.
+    pub latent_styles: Option<Box<LatentStyles>>,
     pub numbering: Numbering,
     /// The main story, in order.
     pub body: Vec<Block>,
@@ -33,6 +37,24 @@ pub struct Document {
     /// Typed OOXML custom properties retained for a target that can publish
     /// an equivalent property set.
     pub custom_props: Option<litchi_ooxml_common::custom::Props>,
+}
+
+/// A latent style's optional display and locking properties.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LatentProperties {
+    pub locked: Option<bool>,
+    pub semi_hidden: Option<bool>,
+    pub unhide_when_used: Option<bool>,
+    pub quick_format: Option<bool>,
+    pub priority: Option<u8>,
+}
+
+/// Built-in style metadata independent of the document's explicit styles.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LatentStyles {
+    pub count: u32,
+    pub defaults: LatentProperties,
+    pub exceptions: Vec<(String, LatentProperties)>,
 }
 
 /// Document-wide defaults.
