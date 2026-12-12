@@ -46,7 +46,7 @@ enum Format {
 impl Format {
     /// Whether `run` already reads as this value.
     fn holds(&self, run: &litchi_doc::Run, font: Option<&str>) -> bool {
-        if run.properties().requires_ordered_format_check {
+        if run.requires_ordered_format_check() {
             return false;
         }
         match self {
@@ -397,7 +397,7 @@ fn run_formatting(key: &str, value: &PropValue<'_>) -> Result<Option<RunValue>> 
 
 fn holds_run_value(run: &litchi_doc::Run, value: RunValue) -> bool {
     let p = run.properties();
-    if p.requires_ordered_format_check {
+    if run.requires_ordered_format_check() {
         return false;
     }
     match value {
@@ -407,7 +407,7 @@ fn holds_run_value(run: &litchi_doc::Run, value: RunValue) -> bool {
         RunValue::LatinLanguage(id) => p.language_id == Some(id),
         RunValue::EastAsianLanguage(id) => p.language_id_fe == Some(id),
         RunValue::ComplexScriptLanguage(id) => {
-            p.language_id_bidi == Some(id) && !p.legacy_complex_script_language
+            p.language_id_bidi == Some(id) && !run.has_legacy_complex_script_language()
         },
         RunValue::Hidden(v) => p.is_vanish.or(p.is_hidden).unwrap_or(false) == v,
         RunValue::DoubleStrike(v) => p.is_double_strikethrough.unwrap_or(false) == v,

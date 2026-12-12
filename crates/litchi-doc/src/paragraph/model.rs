@@ -1,7 +1,7 @@
 /// Paragraph and Run semantic models for legacy Word documents.
 use crate::cp_range::CpRange;
 use crate::package::Result;
-use crate::parts::chp::{CharacterProperties, UnderlineStyle, VerticalPosition};
+use crate::parts::chp::{CharacterProperties, CharacterSource, UnderlineStyle, VerticalPosition};
 use crate::parts::numbering::{ListLabel, ListLabelError};
 use crate::parts::revisions::RevisionAuthorTable;
 use crate::revision::{
@@ -416,6 +416,7 @@ pub struct Run {
     text: String,
     /// Character formatting properties
     properties: Arc<CharacterProperties>,
+    pub(crate) source: CharacterSource,
     /// The LaTeX of the embedded MTEF equation this run shows.
     mtef_equation_latex: Option<Arc<str>>,
     /// Embedded image (metadata only, data loaded lazily via `Document::image_data`)
@@ -438,6 +439,7 @@ impl Run {
         Self {
             text,
             properties: properties.into(),
+            source: CharacterSource::default(),
             mtef_equation_latex: None,
             image: None,
             insertion_revision: None,
@@ -457,6 +459,7 @@ impl Run {
         Self {
             text,
             properties: properties.into(),
+            source: CharacterSource::default(),
             mtef_equation_latex: Some(latex),
             image: None,
             insertion_revision: None,
@@ -476,6 +479,7 @@ impl Run {
         Self {
             text,
             properties: properties.into(),
+            source: CharacterSource::default(),
             mtef_equation_latex: None,
             image: Some(image),
             insertion_revision: None,
@@ -621,6 +625,18 @@ impl Run {
     #[must_use]
     pub fn properties(&self) -> &CharacterProperties {
         &self.properties
+    }
+
+    /// Whether direct formatting must account for ordered modifiers such as a reset.
+    #[must_use]
+    pub fn requires_ordered_format_check(&self) -> bool {
+        self.source.requires_ordered_format_check
+    }
+
+    /// Whether the effective complex-script language uses the obsolete 0x4A5F spelling.
+    #[must_use]
+    pub fn has_legacy_complex_script_language(&self) -> bool {
+        self.source.legacy_complex_script_language
     }
 
     /// Insertion revision metadata for this run.

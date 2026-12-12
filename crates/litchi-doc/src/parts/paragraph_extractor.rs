@@ -14,8 +14,8 @@
 //! properties of the following part.
 
 use super::super::package::Result;
-use super::chp::CharacterProperties;
-use super::chp_bin_table::{CharacterFormat, ChpBinTable};
+use super::chp::{CharacterProperties, CharacterSource};
+use super::chp_bin_table::{CharacterFormat, ChpBinTable, ResolvedCharacterFormat};
 use super::pap::ParagraphProperties;
 #[cfg(test)]
 use super::pap_bin_table::ParagraphRun;
@@ -76,6 +76,7 @@ pub(crate) struct SharedParagraph {
 pub(crate) struct SharedRun {
     pub(crate) text: String,
     pub(crate) properties: Arc<CharacterProperties>,
+    pub(crate) source: CharacterSource,
     pub(crate) range: CpRange,
 }
 
@@ -801,13 +802,14 @@ impl<'a> ParagraphExtractor<'a> {
                     continue;
                 }
 
-                let properties =
+                let format =
                     run.cascaded(self.stylesheet, table_style_chpx, &paragraph_style_chpx)?;
                 Self::push_run(
                     &mut runs,
                     SharedRun {
                         text: run_text,
-                        properties,
+                        properties: format.properties,
+                        source: format.source,
                         range: CpRange {
                             start: actual_start,
                             end: actual_end,
@@ -823,16 +825,19 @@ impl<'a> ParagraphExtractor<'a> {
             if !para_text.is_empty()
                 && let Some(range) = CpRange::new(para_start, para_end)
             {
+                let mut source = CharacterSource::default();
                 let properties = cascade_character_properties_with_table(
                     self.stylesheet,
                     table_style_chpx,
                     &paragraph_style_chpx,
                     &CharacterProperties::default(),
                     &[],
+                    &mut source,
                 )?;
                 runs.push(SharedRun {
                     text: para_text,
                     properties: Arc::new(properties),
+                    source,
                     range,
                 });
             }
@@ -845,6 +850,7 @@ impl<'a> ParagraphExtractor<'a> {
     /// revision and object metadata.
     fn push_run(runs: &mut Vec<SharedRun>, run: SharedRun) {
         if let Some(previous) = runs.last_mut()
+            && previous.source == run.source
             && previous.properties == run.properties
         {
             previous.text.push_str(&run.text);
@@ -861,7 +867,7 @@ impl CharacterFormat {
         stylesheet: Option<&StyleSheet>,
         table: &[u8],
         paragraph: &Arc<[u8]>,
-    ) -> Result<Arc<CharacterProperties>> {
+    ) -> Result<ResolvedCharacterFormat> {
         // With no direct style switch the bytes of the two style layers
         // completely determine the result. Cache one ordinary paragraph
         // style per direct format. Table conditions use their own cascade.
@@ -872,25 +878,32 @@ impl CharacterFormat {
             table.is_empty() && self.direct_only && paragraph.len() <= MAX_CACHED_STYLE_BYTES;
         if cacheable {
             if paragraph.is_empty() {
-                return Ok(Arc::clone(&self.properties));
+                return Ok(ResolvedCharacterFormat {
+                    properties: Arc::clone(&self.properties),
+                    source: self.source,
+                });
             }
             if let Some((bytes, resolved)) = self.styled.get()
                 && (Arc::ptr_eq(bytes, paragraph) || bytes.as_ref() == paragraph.as_ref())
             {
-                return Ok(Arc::clone(resolved));
+                return Ok(resolved.clone());
             }
         }
-        let resolved = Arc::new(cascade_character_properties_with_table(
+        let mut source = self.source;
+        let properties = cascade_character_properties_with_table(
             stylesheet,
             table,
             paragraph,
             &self.properties,
             &self.direct_grpprl,
-        )?);
+            &mut source,
+        )?;
+        let resolved = ResolvedCharacterFormat {
+            properties: Arc::new(properties),
+            source,
+        };
         if cacheable && self.styled.get().is_none() {
-            let _ = self
-                .styled
-                .set((Arc::clone(paragraph), Arc::clone(&resolved)));
+            let _ = self.styled.set((Arc::clone(paragraph), resolved.clone()));
         }
         Ok(resolved)
     }
@@ -1001,6 +1014,7 @@ pub(crate) fn cascade_character_properties(
         paragraph_style_chpx,
         direct_properties,
         direct_grpprl,
+        &mut CharacterSource::default(),
     )
 }
 
@@ -1010,6 +1024,7 @@ pub(crate) fn cascade_character_properties_with_table(
     paragraph_style_chpx: &[u8],
     direct_properties: &CharacterProperties,
     direct_grpprl: &[u8],
+    source: &mut CharacterSource,
 ) -> Result<CharacterProperties> {
     if stylesheet.is_none() && table_style_chpx.is_empty() && paragraph_style_chpx.is_empty() {
         return Ok(direct_properties.clone());
@@ -1019,11 +1034,18 @@ pub(crate) fn cascade_character_properties_with_table(
     // repair in the document report; this lazy cascade applies the same
     // repairs without recording them a second time.
     let mut repairs = crate::leniency::ToleranceReport::default();
-    let mut paragraph_baseline = CharacterProperties::from_sprm(table_style_chpx)?;
+    let (mut paragraph_baseline, mut baseline_source, _) =
+        CharacterProperties::decode_chpx(table_style_chpx, &mut repairs)?;
     for sprm in Grpprl::parse(paragraph_style_chpx)?.iter() {
-        CharacterProperties::apply_sprm(&mut paragraph_baseline, &sprm, &mut repairs)?;
+        CharacterProperties::apply_sprm(
+            &mut paragraph_baseline,
+            &mut baseline_source,
+            &sprm,
+            &mut repairs,
+        )?;
     }
     let mut current = paragraph_baseline.clone();
+    *source = baseline_source;
     let sprms = Grpprl::parse(direct_grpprl)?;
     for sprm in sprms.iter() {
         if get_sprm_type(sprm.opcode) != 2 {
@@ -1041,14 +1063,15 @@ pub(crate) fn cascade_character_properties_with_table(
                 .map(|(_, character)| character)
                 .unwrap_or_default();
             let mut styled = paragraph_baseline.clone();
+            *source = baseline_source;
             for style_sprm in Grpprl::parse(&style_chpx)?.iter() {
-                CharacterProperties::apply_sprm(&mut styled, &style_sprm, &mut repairs)?;
+                CharacterProperties::apply_sprm(&mut styled, source, &style_sprm, &mut repairs)?;
             }
             styled.style_index = Some(requested);
             preserve_character_style_state(&current, &mut styled);
             current = styled;
         } else {
-            CharacterProperties::apply_sprm(&mut current, &sprm, &mut repairs)?;
+            CharacterProperties::apply_sprm(&mut current, source, &sprm, &mut repairs)?;
         }
     }
     Ok(current)
@@ -1102,13 +1125,16 @@ mod tests {
         let italic: Arc<[u8]> = [0x36, 0x08, 1].into();
         let first = format.cascaded(None, &[], &bold).unwrap();
         let again = format.cascaded(None, &[], &bold).unwrap();
-        assert!(Arc::ptr_eq(&first, &again));
-        assert_eq!(first.is_bold, Some(true));
+        assert!(Arc::ptr_eq(&first.properties, &again.properties));
+        assert_eq!(first.properties.is_bold, Some(true));
         let other = format.cascaded(None, &[], &italic).unwrap();
-        assert_eq!(other.is_italic, Some(true));
-        assert_eq!(other.is_bold, None);
+        assert_eq!(other.properties.is_italic, Some(true));
+        assert_eq!(other.properties.is_bold, None);
         let table = format.cascaded(None, &italic, &bold).unwrap();
-        assert_eq!((table.is_bold, table.is_italic), (Some(true), Some(true)));
+        assert_eq!(
+            (table.properties.is_bold, table.properties.is_italic),
+            (Some(true), Some(true))
+        );
     }
 
     #[test]
@@ -1127,6 +1153,7 @@ mod tests {
         let run = |text: &str, properties: &CharacterProperties, start: u32| SharedRun {
             text: text.to_string(),
             properties: Arc::new(properties.clone()),
+            source: CharacterSource::default(),
             range: CpRange::new(start, start + text.len() as u32).unwrap(),
         };
         let consolidate = |source: Vec<SharedRun>| {
@@ -1307,6 +1334,7 @@ mod tests {
             &paragraph,
             &direct,
             &direct_grpprl,
+            &mut CharacterSource::default(),
         )
         .unwrap();
         assert_eq!(properties.is_bold, Some(false));

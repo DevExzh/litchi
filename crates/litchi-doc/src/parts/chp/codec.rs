@@ -3,8 +3,8 @@ use super::super::tap::TableStyleCondition;
 use super::{
     CharacterBorder, CharacterBorderStyle, CharacterColor, CharacterConditionalFormatting,
     CharacterPosition, CharacterProperties, CharacterScriptHint, CharacterShading,
-    CharacterShadingPattern, DisplayFieldRevisionProperties, HighlightColor, HresiOperand,
-    HyphenationMode, TextEffect, UnderlineStyle, VerticalPosition,
+    CharacterShadingPattern, CharacterSource, DisplayFieldRevisionProperties, HighlightColor,
+    HresiOperand, HyphenationMode, TextEffect, UnderlineStyle, VerticalPosition,
 };
 use crate::leniency::{ChpDefect, ToleranceReport};
 use crate::sprm::{Grpprl, SprmRef};
@@ -118,14 +118,15 @@ impl CharacterProperties {
         grpprl: &[u8],
         tolerance: &mut ToleranceReport,
     ) -> Result<Self> {
-        Self::decode_chpx(grpprl, tolerance).map(|(properties, _)| properties)
+        Self::decode_chpx(grpprl, tolerance).map(|(properties, _, _)| properties)
     }
 
-    /// Whether a direct character-style selection needs the surrounding stylesheet.
+    /// Decode the run and retain its source details and any style selection.
     pub(crate) fn decode_chpx(
         grpprl: &[u8],
         tolerance: &mut ToleranceReport,
-    ) -> Result<(Self, bool)> {
+    ) -> Result<(Self, CharacterSource, bool)> {
+        let mut source = CharacterSource::default();
         let mut selects_style = false;
         let mut chp = Self::default();
         let sprms = Grpprl::parse(grpprl)?;
@@ -133,11 +134,11 @@ impl CharacterProperties {
         for sprm in sprms.iter() {
             if get_sprm_type(sprm.opcode) == 2 {
                 selects_style |= sprm.opcode == crate::sprm_operations::SPRM_C_ISTD;
-                Self::apply_sprm(&mut chp, &sprm, tolerance)?;
+                Self::apply_sprm(&mut chp, &mut source, &sprm, tolerance)?;
             }
         }
 
-        Ok((chp, selects_style))
+        Ok((chp, source, selects_style))
     }
 
     /// Apply a single SPRM operation to character properties.
@@ -152,6 +153,7 @@ impl CharacterProperties {
     /// Operand repairs (see [`ChpDefect`]) are recorded into `tolerance`.
     pub(crate) fn apply_sprm(
         chp: &mut CharacterProperties,
+        source: &mut CharacterSource,
         sprm: &SprmRef<'_>,
         tolerance: &mut ToleranceReport,
     ) -> Result<()> {
@@ -297,12 +299,12 @@ impl CharacterProperties {
             },
             // Operation 0x31: sprmCIstdPermute - Style permutation
             0x31 => {
-                chp.requires_ordered_format_check = true;
+                source.requires_ordered_format_check = true;
                 // Style permutation for fast saves
             },
             // Operation 0x32: sprmCDefault - Reset to default
             0x32 => {
-                chp.requires_ordered_format_check = true;
+                source.requires_ordered_format_check = true;
                 // Reset formatting to defaults
                 chp.is_bold = Some(false);
                 chp.is_italic = Some(false);
@@ -320,7 +322,8 @@ impl CharacterProperties {
                 // Reset to plain - preserve fSpec
                 let preserve_spec = chp.is_spec;
                 *chp = Self::default();
-                chp.requires_ordered_format_check = true;
+                *source = CharacterSource::default();
+                source.requires_ordered_format_check = true;
                 chp.is_spec = preserve_spec;
             },
             // Operation 0x34: sprmCKcd - Keyboard code
@@ -389,7 +392,7 @@ impl CharacterProperties {
             },
             // Operation 0x3F: sprmCSizePos - Size and position (complex)
             0x3F => {
-                chp.requires_ordered_format_check = true;
+                source.requires_ordered_format_check = true;
                 if let Some(operand) = sprm.operand_dword() {
                     let hps = operand & 0xFF;
                     if hps != 0 {
@@ -455,7 +458,7 @@ impl CharacterProperties {
             },
             // Operation 0x44: sprmCHpsInc - Font size increment
             0x44 => {
-                chp.requires_ordered_format_check = true;
+                source.requires_ordered_format_check = true;
                 if let Some(inc) = sprm.operand_byte() {
                     let current = chp.font_size.unwrap_or(24);
                     chp.font_size = Some((i32::from(current) + i32::from(inc) * 2).max(2) as u16);
@@ -470,12 +473,12 @@ impl CharacterProperties {
             },
             // Operation 0x46: sprmCHpsPosAdj - Position adjustment
             0x46 => {
-                chp.requires_ordered_format_check = true;
+                source.requires_ordered_format_check = true;
                 // Position adjustment
             },
             // Operation 0x47: sprmCMajority - Majority formatting
             0x47 => {
-                chp.requires_ordered_format_check = true;
+                source.requires_ordered_format_check = true;
                 // Complex majority formatting - not commonly used
             },
             // Operation 0x48: sprmCIss - Superscript/subscript
@@ -491,14 +494,14 @@ impl CharacterProperties {
             },
             // Operation 0x49: sprmCHpsNew50 - Font size (Word 6.0)
             0x49 => {
-                chp.requires_ordered_format_check = true;
+                source.requires_ordered_format_check = true;
                 if let Some(hps) = sprm.operand_word() {
                     chp.font_size = Some(hps);
                 }
             },
             // Operation 0x4A: sprmCHpsInc1 - Font size increment
             0x4A => {
-                chp.requires_ordered_format_check = true;
+                source.requires_ordered_format_check = true;
                 if let Some(inc) = sprm.operand_i16() {
                     let current = chp.font_size.unwrap_or(24);
                     chp.font_size = Some((i32::from(current) + i32::from(inc)).max(8) as u16);
@@ -512,12 +515,12 @@ impl CharacterProperties {
             },
             // Operation 0x4C: sprmCMajority50 - Majority formatting (Word 6.0)
             0x4C => {
-                chp.requires_ordered_format_check = true;
+                source.requires_ordered_format_check = true;
                 // Complex majority formatting
             },
             // Operation 0x4D: sprmCHpsMul - Font size multiplier
             0x4D => {
-                chp.requires_ordered_format_check = true;
+                source.requires_ordered_format_check = true;
                 if let Some(multiplier) = sprm.operand_word() {
                     let percentage = f32::from(multiplier) / 100.0;
                     let current = chp.font_size.unwrap_or(24);
@@ -624,7 +627,7 @@ impl CharacterProperties {
             // Operation 0x5F: sprmCLidBi - Complex-script language.
             0x5F => {
                 chp.language_id_bidi = sprm.operand_word();
-                chp.legacy_complex_script_language = sprm.opcode == 0x4a5f;
+                source.legacy_complex_script_language = sprm.opcode == 0x4a5f;
             },
             // Operation 0x60: sprmCIcoBi - Complex-script indexed color.
             0x60 => chp.color_index_bidi = sprm.operand_word(),
