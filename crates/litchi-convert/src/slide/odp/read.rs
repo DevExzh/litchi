@@ -352,6 +352,17 @@ pub(in crate::slide) fn read(
         &mut rendering,
         |_, _| Ok(()),
     )?;
+    if rendering.fixed_canvas() {
+        // Impress stores the distance between the inclusive edges of an
+        // object. The DrawingML import path counts the last 1/100 mm in the
+        // extent. Only adjust a verified untransformed page with no groups.
+        for shape in deck.slides.iter_mut().flat_map(|s| &mut s.shapes) {
+            if let Some(bounds) = &mut shape.xfrm {
+                bounds.cx += 360;
+                bounds.cy += 360;
+            }
+        }
+    }
     rendering.finish(reader.rec)?;
     deck.images = reader.images;
     super::super::pptx::count(&deck, reader.rec);

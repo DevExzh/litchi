@@ -67,7 +67,66 @@ def accepted(folder):
     yield bill(folder, "regional", margin="1.5cm", hidden=True, second=True), ("xls",)
 
 
+    for name, options in [
+        ("title", dict(outline=False, shape=None)),
+        ("paragraph", dict(points=12, shape=None)),
+        ("rect", dict(points=14, end=True)),
+        ("photo", dict(picture=True, points=10, background="#fff5ee")),
+    ]:
+        yield deck(folder, name, **options), ("pptx",)
+
+
 def refused(folder):
+    yield deck(folder, "leading", line="100%"), ("pptx",)
+    yield deck(folder, "missing-paint", fill=None), ("pptx",)
+    yield deck(folder, "ellipse", shape="ellipse"), ("pptx",)
+    yield deck(folder, "off-grid", position="5cm"), ("pptx",)
     yield bill(folder, "computed", formula='INDIRECT("A2")+8'), ("xlsx",)
     yield bill(folder, "inherited", formula="[.D1]+[.B2]"), ("xlsx",)
     yield bill(folder, "oversize", width="8cm"), ("xlsx",)
+
+
+def deck(folder, name, *, title="Budget", text="Sales outlook", points=18, foreground="#213769",
+         background="#ffffff", position="2.54cm", line=None, picture=False, shape="rectangle",
+         outline=True, end=False, notes="", fill="solid"):
+    """A title and body with separate paragraph, character and graphic styles."""
+    styles = ('<style:style style:name="Page" style:family="drawing-page">'
+              f'<style:drawing-page-properties draw:fill="solid" draw:fill-color="{background}"/>'
+              '</style:style>'
+              '<style:style style:name="Box" style:family="presentation">'
+              '<style:graphic-properties draw:stroke="none" draw:fill="none" '
+              'draw:textarea-vertical-align="top" fo:padding="0cm"/></style:style>'
+              '<style:style style:name="P" style:family="paragraph">'
+              f'<style:paragraph-properties fo:text-align="start" fo:line-height="{line or str(points + 4) + "pt"}"/>'
+              '</style:style><style:style style:name="F" style:family="text">'
+              '<style:text-properties fo:font-family="Liberation Sans" '
+              f'fo:font-size="{points}pt" fo:color="{foreground}"/></style:style>')
+
+    def block(role, content, y):
+        return (f'<draw:frame presentation:class="{role}" presentation:style-name="Box" '
+                f'svg:x="2cm" svg:y="{y}" svg:width="18cm" svg:height="3cm">'
+                '<draw:text-box><text:p text:style-name="P">'
+                f'<text:span text:style-name="F">{content}</text:span></text:p>'
+                '</draw:text-box></draw:frame>')
+
+    items = block("title", title, position)
+    if outline:
+        items += block("outline", text, "7.62cm")
+    if shape:
+        paint = f'draw:fill="{fill}" draw:fill-color="#4488aa"' if fill else ""
+        styles += ('<style:style style:name="Ink" style:family="graphic">'
+                   f'<style:graphic-properties {paint} draw:stroke="solid" '
+                   'svg:stroke-color="#225566" svg:stroke-width="0.03cm"/></style:style>')
+        items += ('<draw:custom-shape draw:style-name="Ink" svg:x="2cm" svg:y="11cm" '
+                  'svg:width="6cm" svg:height="3cm">'
+                  f'<draw:enhanced-geometry draw:type="{shape}"/></draw:custom-shape>')
+    media = None
+    if picture:
+        media = ("Pictures/image.png", odf.png_sample())
+        items += ('<draw:frame svg:x="12cm" svg:y="11cm" svg:width="4cm" svg:height="3cm">'
+                  '<draw:image xlink:type="simple" xlink:href="Pictures/image.png"/></draw:frame>')
+    attrs = ' draw:style-name="Page"'
+    pages = odf.page(items + notes, title, attrs)
+    if end:
+        pages += odf.page(block("title", "Summary", position), "Summary", attrs)
+    return odf.package(folder / (name + ".odp"), pages, styles, media)

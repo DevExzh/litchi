@@ -152,6 +152,15 @@ def accepted(folder):
     yield package(folder / "two-slides.odp", pages, styles), ("pptx",)
 
 
+def png_sample():
+    def chunk(name, data):
+        return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
+
+    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0))
+           + chunk(b"IDAT", zlib.compress(b"\x00\xff\x00\x00")) + chunk(b"IEND", b""))
+    return png
+
+
 def controls(folder):
     """Each pair must differ in the semantic digest even if it prints identically."""
     def pair(name, *variants):
@@ -197,11 +206,7 @@ def controls(folder):
     yield pair("font.odp", *((page(frame(box('<text:span text:style-name="X">Title</text:span>'))),
                               font_style("text", size)) for size in (8, 22)))
 
-    def chunk(name, data):
-        return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
-
-    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0))
-           + chunk(b"IDAT", zlib.compress(b"\x00\xff\x00\x00")) + chunk(b"IEND", b""))
+    png = png_sample()
     image = '<draw:image xlink:type="simple" xlink:href="Pictures/image.png"/>'
     yield pair("image.odp", (page(frame(image)), "", ("Pictures/image.png", png)), (page(""),))
     chart = document("content", (

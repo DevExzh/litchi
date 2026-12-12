@@ -11,7 +11,12 @@ use litchi_odf_common::namespace::*;
 use roxmltree::{Attribute, Node};
 use std::collections::BTreeSet;
 
+#[cfg(feature = "odp")]
+mod frames;
+
 pub(crate) struct Rendering {
+    #[cfg(feature = "odp")]
+    frames: frames::Frames,
     source: FileFormat,
     target: FileFormat,
     uncertain: BTreeSet<Category>,
@@ -30,6 +35,8 @@ pub(crate) struct Rendering {
 impl Rendering {
     pub(crate) fn new(source: FileFormat, target: FileFormat) -> Self {
         Self {
+            #[cfg(feature = "odp")]
+            frames: frames::Frames::default(),
             source,
             target,
             uncertain: BTreeSet::new(),
@@ -89,6 +96,32 @@ impl Rendering {
     }
 
     fn odf(&mut self, part: &'static str, n: Node<'_, '_>) {
+        #[cfg(feature = "odp")]
+        if self.source == FileFormat::Odp
+            && self.target == FileFormat::Pptx
+            && part == "content.xml"
+        {
+            let parent =
+                |key: (&str, &str)| n.parent_element().is_some_and(|p| p.has_tag_name(key));
+            if n.has_tag_name((STYLENS, "style"))
+                && parent((OFFICENS, "automatic-styles"))
+                && n.attribute((STYLENS, "family")) != Some("drawing-page")
+            {
+                if self.frames.style(n).is_none() {
+                    self.uncertain.insert(Category::Styles);
+                }
+                return;
+            }
+            if n.has_tag_name((DRAWNS, "page")) {
+                self.frames.begin_page();
+            }
+            if (n.has_tag_name((DRAWNS, "frame")) || n.has_tag_name((DRAWNS, "custom-shape")))
+                && parent((DRAWNS, "page"))
+                && self.frames.object(n).is_some()
+            {
+                return;
+            }
+        }
         if let Err(feature) = self.element(part, n) {
             self.uncertain.insert(feature);
             return;
@@ -328,6 +361,15 @@ impl Rendering {
             },
             _ => false,
         }
+    }
+
+    #[cfg(feature = "odp")]
+    pub(crate) fn fixed_canvas(&self) -> bool {
+        self.target == FileFormat::Pptx
+            && self.masters == 1
+            && self.layouts == 1
+            && self.pages > 0
+            && self.uncertain.is_empty()
     }
 
     pub(crate) fn finish(mut self, rec: &mut Recorder<'_>) -> Result<()> {

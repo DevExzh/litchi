@@ -1151,3 +1151,32 @@ fn strict_pages_bind_each_background_and_master_independently() {
         assert_eq!(result.is_ok(), success, "{:?}", result.err());
     }
 }
+
+#[test]
+fn printed_canvas_binds_geometry_to_an_explicit_paint_style() {
+    use crate::shared::odf::package::{Kind, StylesXml, sample_with_styles};
+    let styles = StylesXml {
+        automatic_styles:r#"<style:page-layout style:name="L"><style:page-layout-properties fo:page-width="25cm" fo:page-height="18cm"/></style:page-layout>"#.into(),
+        master_styles:r#"<style:master-page style:name="M" style:page-layout-name="L"/>"#.into(),
+        ..Default::default()
+    };
+    let auto = r##"<style:style style:name="Bg" style:family="drawing-page"><style:drawing-page-properties draw:fill="solid" draw:fill-color="#ffffff"/></style:style>
+        <style:style style:name="Ink" style:family="graphic"><style:graphic-properties draw:fill="solid" draw:fill-color="#4488aa" draw:stroke="solid" svg:stroke-color="#225566" svg:stroke-width="0.03cm"/></style:style>"##;
+    let body = r#"<draw:page draw:name="Budget" draw:master-page-name="M" draw:style-name="Bg">
+        <draw:custom-shape draw:style-name="Ink" svg:x="2cm" svg:y="11cm" svg:width="6cm" svg:height="3cm">
+        <draw:enhanced-geometry draw:type="rectangle"/></draw:custom-shape></draw:page>"#;
+    let options = Options::new().on_loss(crate::OnLoss::Fail);
+    let input = sample_with_styles(Kind::Presentation, auto, body, &styles);
+    convert(&input, FileFormat::Pptx, &options).unwrap();
+    let source = super::read(&input, FileFormat::Pptx, &mut Recorder::new(&options)).unwrap();
+    let bounds = source.deck.slides[0].shapes[0].xfrm.unwrap();
+    assert_eq!((bounds.cx, bounds.cy), (2_160_360, 1_080_360));
+    for (from, to) in [("rectangle", "ellipse"), ("Ink", "Bg"), ("6cm", "26cm")] {
+        let changed =
+            sample_with_styles(Kind::Presentation, auto, &body.replace(from, to), &styles);
+        assert!(matches!(
+            convert(&changed, FileFormat::Pptx, &options),
+            Err(crate::Error::LossRefused { .. })
+        ));
+    }
+}
