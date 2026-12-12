@@ -689,6 +689,7 @@ fn arrangement_noop_is_byte_exact_and_reapplicable() -> TestResult<()> {
         .commit()?;
 
     assert!(noop.patch().is_noop());
+    assert_eq!(&noop.patch().inverse(), noop.patch());
     assert_eq!(noop.patch().before(), ChartArrangement::default());
     assert_eq!(noop.patch().after(), ChartArrangement::default());
     assert!(!noop.diagnostics().changed());

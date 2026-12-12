@@ -148,6 +148,7 @@ fn native_chart_data_transaction_rewrites_values_and_restores_exact_source() -> 
     assert!(format!("{edit:?}").contains("has_selection: false"));
     let noop = edit.set(before.clone()).commit()?;
     assert!(noop.patch().is_noop());
+    assert_eq!(&noop.patch().inverse(), noop.patch());
     assert!(!noop.diagnostics().changed());
     assert_eq!(exact_bytes(noop.package())?, source);
 

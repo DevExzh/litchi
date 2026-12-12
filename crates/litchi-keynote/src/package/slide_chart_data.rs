@@ -391,7 +391,12 @@ impl Patch {
             after: Arc::clone(&self.before),
             source_payload: self.target_payload.as_ref().map(Arc::clone),
             target_payload: self.source_payload.as_ref().map(Arc::clone),
-            direction: self.direction.inverse(),
+            // A byte no-op has nothing to invert; it stays equal to its inverse.
+            direction: if self.artifacts.is_byte_noop() {
+                self.direction
+            } else {
+                self.direction.inverse()
+            },
         }
     }
 }
