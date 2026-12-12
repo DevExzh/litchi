@@ -1,6 +1,7 @@
+use super::ceiling;
 use super::{
-    ControlWord, Cow, HeaderItem, MAX_REVISION_AUTHOR_BYTES, Parser, Token, control_symbol_text,
-    duplicate_mail_merge, nonnegative_mail_merge, set_mail_merge_text,
+    ControlWord, Cow, HeaderItem, Parser, Token, control_symbol_text, duplicate_mail_merge,
+    nonnegative_mail_merge, set_mail_merge_text,
 };
 
 impl<'a> Parser<'a> {
@@ -55,11 +56,7 @@ impl<'a> Parser<'a> {
                 None => break,
             }
             self.pos += 1;
-            if direct_text.len() > MAX_REVISION_AUTHOR_BYTES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF revision author exceeds the safety limit".to_string(),
-                ));
-            }
+            ceiling::REVISION_AUTHOR.check(direct_text.len())?;
             self.push_direct_revision_authors(&mut direct_text)?;
         }
         Err(crate::Error::UnexpectedEof)
@@ -89,13 +86,7 @@ impl<'a> Parser<'a> {
                             "RTF revision-save IDs must be positive signed integers".to_string(),
                         ));
                     }
-                    if self.revision_save_ids.len() >= crate::revision_save::MAX_REVISION_SAVE_IDS {
-                        return Err(crate::Error::LimitExceeded {
-                            resource: "revision-save ID count",
-                            observed: self.revision_save_ids.len() + 1,
-                            limit: crate::revision_save::MAX_REVISION_SAVE_IDS,
-                        });
-                    }
+                    ceiling::REVISION_SAVE_ID_COUNT.check(self.revision_save_ids.len() + 1)?;
                     if self.revision_save_ids.contains(&save_id) {
                         return Err(crate::Error::MalformedDocument(
                             "RTF revision-save IDs must be unique".to_string(),
@@ -288,11 +279,7 @@ impl<'a> Parser<'a> {
         expected: &ControlWord<'_>,
         depth: usize,
     ) -> crate::Result<Cow<'a, str>> {
-        if depth > crate::MAX_MAIL_MERGE_NESTING_DEPTH {
-            return Err(crate::Error::MalformedDocument(
-                "RTF mail-merge nesting depth exceeds the safety limit".to_string(),
-            ));
-        }
+        ceiling::MAIL_MERGE_NESTING_DEPTH.check(depth)?;
         self.expect_token(&Token::OpenBrace)?;
         if matches!(
             self.tokens.get(self.pos),
@@ -341,11 +328,7 @@ impl<'a> Parser<'a> {
                 },
                 None => return Err(crate::Error::UnexpectedEof),
             }
-            if value.len() > crate::MAX_MAIL_MERGE_STRING_BYTES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF mail-merge string exceeds the safety limit".to_string(),
-                ));
-            }
+            ceiling::MAIL_MERGE_STRING.check(value.len())?;
         }
     }
 
@@ -367,11 +350,7 @@ impl<'a> Parser<'a> {
         &mut self,
         depth: usize,
     ) -> crate::Result<crate::MailMergeDataSourceObject<'a>> {
-        if depth > crate::MAX_MAIL_MERGE_NESTING_DEPTH {
-            return Err(crate::Error::MalformedDocument(
-                "RTF mail-merge nesting depth exceeds the safety limit".to_string(),
-            ));
-        }
+        ceiling::MAIL_MERGE_NESTING_DEPTH.check(depth)?;
         self.expect_token(&Token::OpenBrace)?;
         self.expect_token(&Token::Control(ControlWord::IgnorableDestination))?;
         self.expect_token(&Token::Control(ControlWord::MailMergeDataSourceObject))?;
@@ -508,13 +487,8 @@ impl<'a> Parser<'a> {
                             "unique tag",
                         )?,
                         ControlWord::MailMergeRecipientData => {
-                            if object.recipient_data.len() >= crate::MAX_MAIL_MERGE_RECIPIENT_DATA {
-                                return Err(crate::Error::LimitExceeded {
-                                    resource: "mail-merge recipient-data count",
-                                    observed: object.recipient_data.len() + 1,
-                                    limit: crate::MAX_MAIL_MERGE_RECIPIENT_DATA,
-                                });
-                            }
+                            ceiling::MAIL_MERGE_RECIPIENT_DATA_COUNT
+                                .check(object.recipient_data.len() + 1)?;
                             let value = self.parse_mail_merge_text_destination(
                                 &ControlWord::MailMergeRecipientData,
                                 depth + 1,
@@ -522,13 +496,8 @@ impl<'a> Parser<'a> {
                             object.recipient_data.push(value);
                         },
                         ControlWord::MailMergeFieldMapData => {
-                            if object.field_mappings.len() >= crate::MAX_MAIL_MERGE_FIELD_MAPPINGS {
-                                return Err(crate::Error::LimitExceeded {
-                                    resource: "mail-merge field-mapping count",
-                                    observed: object.field_mappings.len() + 1,
-                                    limit: crate::MAX_MAIL_MERGE_FIELD_MAPPINGS,
-                                });
-                            }
+                            ceiling::MAIL_MERGE_FIELD_MAPPING_COUNT
+                                .check(object.field_mappings.len() + 1)?;
                             object
                                 .field_mappings
                                 .push(self.parse_mail_merge_field_mapping(depth + 1)?);
@@ -555,11 +524,7 @@ impl<'a> Parser<'a> {
         &mut self,
         depth: usize,
     ) -> crate::Result<crate::MailMergeFieldMapping<'a>> {
-        if depth > crate::MAX_MAIL_MERGE_NESTING_DEPTH {
-            return Err(crate::Error::MalformedDocument(
-                "RTF mail-merge nesting depth exceeds the safety limit".to_string(),
-            ));
-        }
+        ceiling::MAIL_MERGE_NESTING_DEPTH.check(depth)?;
         self.expect_token(&Token::OpenBrace)?;
         self.expect_token(&Token::Control(ControlWord::IgnorableDestination))?;
         self.expect_token(&Token::Control(ControlWord::MailMergeFieldMapData))?;
@@ -688,11 +653,7 @@ impl<'a> Parser<'a> {
                 },
                 None => return Err(crate::Error::UnexpectedEof),
             }
-            if data.len() > crate::data_store::MAX_DATA_STORE_BYTES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF data-store payload exceeds the safety limit".to_string(),
-                ));
-            }
+            ceiling::DATA_STORE_PAYLOAD.check(data.len())?;
         }
     }
 

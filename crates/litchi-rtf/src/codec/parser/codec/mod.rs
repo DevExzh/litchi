@@ -327,13 +327,7 @@ impl RtfEncoding {
                     .or_else(|| font.charset.and_then(FontCharset::page))
             })
             .map_or(self, Self::from_font_page);
-        if text.len() > MAX_TEXT_INTERMEDIATE_BYTES {
-            return Err(crate::Error::LimitExceeded {
-                resource: "RTF source-run text",
-                observed: text.len(),
-                limit: MAX_TEXT_INTERMEDIATE_BYTES,
-            });
-        }
+        ceiling::SOURCE_RUN_TEXT.check(text.len())?;
         let mut bytes = SmallVec::<[u8; 64]>::new();
         bytes
             .try_reserve_exact(text.len())
@@ -349,13 +343,7 @@ impl RtfEncoding {
         } else {
             bytes.len().saturating_mul(4)
         };
-        if worst_case > MAX_TEXT_INTERMEDIATE_BYTES {
-            return Err(crate::Error::LimitExceeded {
-                resource: "RTF decoded source-run text",
-                observed: worst_case,
-                limit: MAX_TEXT_INTERMEDIATE_BYTES,
-            });
-        }
+        ceiling::DECODED_SOURCE_RUN_TEXT.check(worst_case)?;
         Ok(encoding
             .decode_strict(&bytes, "source-run text")?
             .into_owned())
@@ -2857,6 +2845,12 @@ pub(crate) struct ParsedDocument<'a> {
 
 mod annotations;
 mod api;
+mod ceiling;
+
+/// Check the wire group depth before either parser stack grows.
+pub(crate) fn check_group_depth(observed: usize) -> crate::Result<()> {
+    ceiling::GROUP_NESTING_DEPTH.check(observed)
+}
 mod content;
 mod controls;
 mod dispatch;

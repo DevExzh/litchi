@@ -1,3 +1,4 @@
+use super::ceiling;
 use super::{
     Color, ControlWord, Cow, DeferredText, EmbeddedFont, EmbeddedFontFormat, Font, FontCharset,
     FontFamily, FontPage, FontPitch, FontRef, FontTheme, HeaderItem, InfoTextField, InfoTimeField,
@@ -198,11 +199,7 @@ impl<'a> Parser<'a> {
                 None => return Err(crate::Error::UnexpectedEof),
             }
             self.pos += 1;
-            if name.len() > crate::file_table::MAX_FILE_NAME_BYTES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF file-table name exceeds the safety limit".to_string(),
-                ));
-            }
+            ceiling::FILE_TABLE_NAME.check(name.len())?;
         }
         Err(crate::Error::UnexpectedEof)
     }
@@ -482,11 +479,7 @@ impl<'a> Parser<'a> {
                     self.pos += 1;
                 },
             }
-            if name.source_len() > 4_096 {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF font name exceeds the safety limit".to_string(),
-                ));
-            }
+            ceiling::FONT_NAME.check(name.source_len())?;
         }
 
         let font_num = font_num.ok_or_else(|| {
@@ -617,11 +610,7 @@ impl<'a> Parser<'a> {
             match self.tokens.get(self.pos) {
                 Some(Token::CloseBrace) => {
                     self.pos += 1;
-                    if value.source_len() > 4_096 {
-                        return Err(crate::Error::MalformedDocument(
-                            "oversized RTF alternate font name".to_string(),
-                        ));
-                    }
+                    ceiling::ALTERNATE_FONT_NAME.check(value.source_len())?;
                     return Ok(value);
                 },
                 Some(Token::Text(text)) => value.push_transport(text)?,
@@ -643,11 +632,7 @@ impl<'a> Parser<'a> {
                 None => return Err(crate::Error::UnexpectedEof),
             }
             self.pos += 1;
-            if value.source_len() > 4_096 {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF alternate font name exceeds the safety limit".to_string(),
-                ));
-            }
+            ceiling::ALTERNATE_FONT_NAME.check(value.source_len())?;
         }
         Err(crate::Error::UnexpectedEof)
     }
@@ -695,11 +680,7 @@ impl<'a> Parser<'a> {
                 None => return Err(crate::Error::UnexpectedEof),
             }
             self.pos += 1;
-            if digits.len() > 64 {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF panose payload exceeds the safety limit".to_string(),
-                ));
-            }
+            ceiling::PANOSE_PAYLOAD.check(digits.len())?;
         }
         Err(crate::Error::UnexpectedEof)
     }
@@ -789,11 +770,7 @@ impl<'a> Parser<'a> {
                         })?;
                         if let Some(high) = high_nibble.take() {
                             data.push((high << 4) | nibble);
-                            if data.len() > EmbeddedFont::MAX_DATA_BYTES {
-                                return Err(crate::Error::MalformedDocument(
-                                    "RTF embedded font data exceeds the safety limit".to_string(),
-                                ));
-                            }
+                            ceiling::EMBEDDED_FONT_DATA.check(data.len())?;
                         } else {
                             high_nibble = Some(nibble);
                         }
@@ -807,11 +784,7 @@ impl<'a> Parser<'a> {
                         ));
                     }
                     data.extend_from_slice(bytes);
-                    if data.len() > EmbeddedFont::MAX_DATA_BYTES {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF embedded font data exceeds the safety limit".to_string(),
-                        ));
-                    }
+                    ceiling::EMBEDDED_FONT_DATA.check(data.len())?;
                     self.pos += 1;
                 },
                 Token::Control(_) => self.pos += 1,
@@ -891,11 +864,7 @@ impl<'a> Parser<'a> {
                 None => return Err(crate::Error::UnexpectedEof),
             }
             self.pos += 1;
-            if name.source_len() > EmbeddedFont::MAX_FILE_NAME_BYTES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF embedded font file name exceeds the safety limit".to_string(),
-                ));
-            }
+            ceiling::EMBEDDED_FONT_FILE_NAME.check(name.source_len())?;
         }
         Err(crate::Error::UnexpectedEof)
     }

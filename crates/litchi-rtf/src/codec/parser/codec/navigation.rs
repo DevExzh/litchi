@@ -1,17 +1,12 @@
+use super::ceiling;
 use super::{
-    ControlWord, Cow, Destination, IndexEntry, IndexPageReference, MAX_NAVIGATION_ENTRIES,
-    MAX_NAVIGATION_ENTRY_DEPTH, MAX_NAVIGATION_ENTRY_TEXT_BYTES,
-    MAX_NAVIGATION_ENTRY_TEXT_TOTAL_BYTES, NavigationEntry, ParsedBodyStoryEvent, Parser,
-    TableOfContentsEntry, Token, control_symbol_text,
+    ControlWord, Cow, Destination, IndexEntry, IndexPageReference, NavigationEntry,
+    ParsedBodyStoryEvent, Parser, TableOfContentsEntry, Token, control_symbol_text,
 };
 
 impl<'a> Parser<'a> {
     pub(super) fn parse_navigation_entry_destination(&mut self) -> crate::Result<()> {
-        if self.navigation_entries.len() >= MAX_NAVIGATION_ENTRIES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF navigation-entry count limit exceeded".to_string(),
-            ));
-        }
+        ceiling::NAVIGATION_ENTRY_COUNT.check(self.navigation_entries.len().saturating_add(1))?;
         let state = self.prepare_revision_event()?;
         let entry = match self.tokens.get(self.pos) {
             Some(Token::Control(ControlWord::IndexEntry)) => self.parse_index_entry()?,
@@ -28,21 +23,15 @@ impl<'a> Parser<'a> {
             },
         };
         entry.validate()?;
-        let added = entry.text_bytes().ok_or_else(|| {
-            crate::Error::MalformedDocument("RTF navigation-entry size overflow".to_string())
-        })?;
+        let added = entry
+            .text_bytes()
+            .ok_or_else(|| ceiling::AGGREGATE_NAVIGATION_TEXT_BYTES.exceeded(usize::MAX))?;
         let position = entry.position();
         self.navigation_entry_text_bytes = self
             .navigation_entry_text_bytes
             .checked_add(added)
-            .ok_or_else(|| {
-                crate::Error::MalformedDocument("RTF navigation-entry size overflow".to_string())
-            })?;
-        if self.navigation_entry_text_bytes > MAX_NAVIGATION_ENTRY_TEXT_TOTAL_BYTES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF navigation-entry aggregate text limit exceeded".to_string(),
-            ));
-        }
+            .ok_or_else(|| ceiling::AGGREGATE_NAVIGATION_TEXT_BYTES.exceeded(usize::MAX))?;
+        ceiling::AGGREGATE_NAVIGATION_TEXT_BYTES.check(self.navigation_entry_text_bytes)?;
         let index = self.navigation_entries.len();
         self.navigation_entries.push(entry);
         if state.in_table || state.table_nesting_level >= 2 {
@@ -70,15 +59,7 @@ impl<'a> Parser<'a> {
                 "RTF generated list marker may occur only in the visible document body".to_string(),
             ));
         }
-        if self.generated_list_markers.len()
-            >= crate::generated_list_marker::MAX_GENERATED_LIST_MARKERS
-        {
-            return Err(crate::Error::LimitExceeded {
-                resource: "generated list-marker count",
-                observed: self.generated_list_markers.len() + 1,
-                limit: crate::generated_list_marker::MAX_GENERATED_LIST_MARKERS,
-            });
-        }
+        ceiling::GENERATED_LIST_MARKER_COUNT.check(self.generated_list_markers.len() + 1)?;
 
         let marker_start = self.pos.saturating_sub(1);
         self.pos += 1;
@@ -110,19 +91,9 @@ impl<'a> Parser<'a> {
                     self.generated_list_marker_text_bytes = self
                         .generated_list_marker_text_bytes
                         .checked_add(marker.text.len())
-                        .ok_or_else(|| {
-                            crate::Error::MalformedDocument(
-                                "RTF generated list-marker text size overflow".to_string(),
-                            )
-                        })?;
-                    if self.generated_list_marker_text_bytes
-                        > crate::generated_list_marker::MAX_GENERATED_LIST_MARKER_TOTAL_BYTES
-                    {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF generated list-marker text exceeds the aggregate safety limit"
-                                .to_string(),
-                        ));
-                    }
+                        .ok_or_else(|| ceiling::GENERATED_LIST_MARKER_TEXT.exceeded(usize::MAX))?;
+                    ceiling::GENERATED_LIST_MARKER_TEXT
+                        .check(self.generated_list_marker_text_bytes)?;
                     let index = self.generated_list_markers.len();
                     self.generated_list_markers.push(marker);
                     self.body_story_events.push(ParsedBodyStoryEvent::Resolved(
@@ -155,11 +126,9 @@ impl<'a> Parser<'a> {
                                 .to_string(),
                         ));
                     }
-                    depth = depth.checked_add(1).ok_or_else(|| {
-                        crate::Error::MalformedDocument(
-                            "RTF generated list-marker nesting depth overflow".to_string(),
-                        )
-                    })?;
+                    depth = depth
+                        .checked_add(1)
+                        .ok_or_else(|| ceiling::GROUP_NESTING_DEPTH.exceeded(usize::MAX))?;
                     self.pos += 1;
                 },
                 Some(Token::Control(ControlWord::Unicode(code))) => {
@@ -205,11 +174,7 @@ impl<'a> Parser<'a> {
                 },
                 None => return Err(crate::Error::UnexpectedEof),
             }
-            if text.len() > crate::generated_list_marker::MAX_GENERATED_LIST_MARKER_BYTES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF generated list marker exceeds the safety limit".to_string(),
-                ));
-            }
+            ceiling::GENERATED_LIST_MARKER.check(text.len())?;
         }
     }
 
@@ -503,11 +468,7 @@ impl<'a> Parser<'a> {
         visible: bool,
         depth: usize,
     ) -> crate::Result<()> {
-        if depth > MAX_NAVIGATION_ENTRY_DEPTH {
-            return Err(crate::Error::MalformedDocument(
-                "RTF navigation-entry nesting limit exceeded".to_string(),
-            ));
-        }
+        ceiling::NAVIGATION_ENTRY_NESTING_DEPTH.check(depth)?;
         self.pos += 1; // group open
         let state = self.current_state()?.clone();
         self.states.push(state);
@@ -641,16 +602,8 @@ impl<'a> Parser<'a> {
             let new_len = output
                 .len()
                 .checked_add(decoded_text.len())
-                .ok_or_else(|| {
-                    crate::Error::MalformedDocument(
-                        "RTF navigation-entry size overflow".to_string(),
-                    )
-                })?;
-            if new_len > MAX_NAVIGATION_ENTRY_TEXT_BYTES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF navigation-entry text limit exceeded".to_string(),
-                ));
-            }
+                .ok_or_else(|| ceiling::NAVIGATION_ENTRY_TEXT_BYTES.exceeded(usize::MAX))?;
+            ceiling::NAVIGATION_ENTRY_TEXT_BYTES.check(new_len)?;
             output.push_str(&decoded_text);
             if visible && !self.current_state()?.formatting.hidden {
                 self.append_semantic_text(&decoded_text)?;

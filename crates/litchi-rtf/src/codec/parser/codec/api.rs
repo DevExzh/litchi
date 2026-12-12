@@ -1,3 +1,4 @@
+use super::ceiling;
 use super::{
     Bump, ColorTable, ControlWord, Cow, DrawingStoryCapture, FontTable, HashMap, HashSet,
     HeaderItem, HeaderItems, MIN_BODY_BLOCK_RESERVE_SOURCE_BYTES, ParsedDocument, Parser, Range,
@@ -628,9 +629,7 @@ impl<'a> Parser<'a> {
             .checked_add(usize::from(
                 self.body_text_len > self.body_after_last_paragraph_break,
             ))
-            .ok_or_else(|| {
-                crate::Error::MalformedDocument("RTF body paragraph count overflow".to_string())
-            })?;
+            .ok_or_else(|| ceiling::BODY_SIZE.exceeded(usize::MAX))?;
         let body_story_events = self.finalize_body_story_events()?;
         self.resolve_document_page_defaults();
 

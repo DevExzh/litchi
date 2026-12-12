@@ -1,5 +1,6 @@
+use super::ceiling;
 use super::{
-    ControlWord, Destination, MAX_SECTIONS, ParsedBodyStoryEvent, Parser, TextDirection, Token,
+    ControlWord, Destination, ParsedBodyStoryEvent, Parser, TextDirection, Token,
     is_section_control, nonnegative_author_index, paper_source_bin, parser_classification_error,
     require_parameterless, section_style_reference,
 };
@@ -255,13 +256,7 @@ impl Parser<'_> {
     }
 
     pub(super) fn begin_section(&mut self) -> crate::Result<()> {
-        if self.sections.len() >= MAX_SECTIONS {
-            return Err(crate::Error::LimitExceeded {
-                resource: "section count",
-                observed: self.sections.len() + 1,
-                limit: MAX_SECTIONS,
-            });
-        }
+        ceiling::SECTION_COUNT.check(self.sections.len() + 1)?;
         let inherited = self
             .sections
             .last()

@@ -1,7 +1,7 @@
+use super::ceiling;
 use super::{
-    ControlWord, Cow, HashMap, MAX_ANNOTATION_TEXT_BYTES, MAX_ANNOTATIONS, MAX_BOOKMARK_NAME_BYTES,
-    ParsedBodyStoryEvent, Parser, Token, control_symbol_text, parser_classification_error,
-    require_parameterless,
+    ControlWord, Cow, HashMap, MAX_ANNOTATIONS, ParsedBodyStoryEvent, Parser, Token,
+    control_symbol_text, parser_classification_error, require_parameterless,
 };
 
 impl Parser<'_> {
@@ -15,11 +15,7 @@ impl Parser<'_> {
         if !self.annotation_ranges.contains_key(&reference)
             && self.annotation_ranges.len() >= MAX_ANNOTATIONS
         {
-            return Err(crate::Error::LimitExceeded {
-                resource: "annotation range count",
-                observed: self.annotation_ranges.len() + 1,
-                limit: MAX_ANNOTATIONS,
-            });
+            return Err(ceiling::ANNOTATION_RANGE_COUNT.exceeded(self.annotation_ranges.len() + 1));
         }
         if is_start {
             if self.annotation_ranges.contains_key(&reference) {
@@ -50,13 +46,7 @@ impl Parser<'_> {
     }
 
     pub(super) fn parse_annotation_destination(&mut self) -> crate::Result<()> {
-        if self.annotations.len() >= MAX_ANNOTATIONS {
-            return Err(crate::Error::LimitExceeded {
-                resource: "annotation count",
-                observed: self.annotations.len() + 1,
-                limit: MAX_ANNOTATIONS,
-            });
-        }
+        ceiling::ANNOTATION_COUNT.check(self.annotations.len() + 1)?;
         if !self.pending_annotation.mark {
             return Err(crate::Error::MalformedDocument(
                 "RTF annotation destination requires a preceding chatn marker".to_string(),
@@ -186,11 +176,7 @@ impl Parser<'_> {
                         .clone()
                         .map(char::len_utf8)
                         .try_fold(0usize, |total, length| total.checked_add(length))
-                        .ok_or_else(|| {
-                            crate::Error::MalformedDocument(
-                                "RTF annotation text size overflow".to_string(),
-                            )
-                        })?;
+                        .ok_or_else(|| ceiling::ANNOTATION_TEXT.exceeded(usize::MAX))?;
                     let mut remainder = String::new();
                     remainder
                         .try_reserve_exact(remainder_bytes)
@@ -200,18 +186,11 @@ impl Parser<'_> {
                         })?;
                     remainder.extend(tail);
                     let decoded = self.decode_transport_text(&remainder)?;
-                    let observed = text.len().checked_add(decoded.len()).ok_or_else(|| {
-                        crate::Error::MalformedDocument(
-                            "RTF annotation text size overflow".to_string(),
-                        )
-                    })?;
-                    if observed > MAX_ANNOTATION_TEXT_BYTES {
-                        return Err(crate::Error::LimitExceeded {
-                            resource: "RTF annotation text",
-                            observed,
-                            limit: MAX_ANNOTATION_TEXT_BYTES,
-                        });
-                    }
+                    let observed = text
+                        .len()
+                        .checked_add(decoded.len())
+                        .ok_or_else(|| ceiling::ANNOTATION_TEXT.exceeded(usize::MAX))?;
+                    ceiling::ANNOTATION_TEXT.check(observed)?;
                     text.try_reserve_exact(decoded.len()).map_err(|_error| {
                         crate::Error::AllocationFailed {
                             resource: "RTF annotation text",
@@ -276,11 +255,7 @@ impl Parser<'_> {
                 _ => {},
             }
             self.pos += 1;
-            if text.len() > MAX_ANNOTATION_TEXT_BYTES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF annotation text exceeds the safety limit".to_string(),
-                ));
-            }
+            ceiling::ANNOTATION_TEXT.check(text.len())?;
         }
         if depth != 0 {
             return Err(crate::Error::UnexpectedEof);
@@ -381,11 +356,7 @@ impl Parser<'_> {
                 None => break,
             }
             self.pos += 1;
-            if value.len() > MAX_BOOKMARK_NAME_BYTES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF annotation metadata exceeds the safety limit".to_string(),
-                ));
-            }
+            ceiling::ANNOTATION_METADATA.check(value.len())?;
         }
         if depth != 0 {
             return Err(crate::Error::UnexpectedEof);

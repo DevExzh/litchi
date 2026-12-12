@@ -1,3 +1,4 @@
+use super::ceiling;
 use super::{
     ControlWord, Cow, Destination, Parser, SmallVec, StyleBlock, Token, append_transport_bytes,
 };
@@ -216,12 +217,10 @@ impl Parser<'_> {
             } else {
                 let block =
                     StyleBlock::new(Cow::Borrowed(allocated), state.formatting, state.paragraph);
-                self.body_text_len =
-                    self.body_text_len
-                        .checked_add(allocated.len())
-                        .ok_or_else(|| {
-                            crate::Error::MalformedDocument("RTF body text length overflow".into())
-                        })?;
+                self.body_text_len = self
+                    .body_text_len
+                    .checked_add(allocated.len())
+                    .ok_or_else(|| ceiling::BODY_SIZE.exceeded(usize::MAX))?;
                 self.prepare_body_block_push()?;
                 self.push_body_block(block);
                 self.append_revision_text(&state, allocated, start, self.body_text_len)?;

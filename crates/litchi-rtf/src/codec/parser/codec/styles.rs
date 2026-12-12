@@ -1,19 +1,19 @@
+use super::ceiling;
 use super::{
     Alignment, CharacterType, ColorRef, ControlWord, Cow, DeferredText, Destination, FontRef,
-    Formatting, HeaderItem, LatentStyleExceptionBuilder, MAX_LIST_LEVELS, MAX_LIST_TABS,
-    MAX_LIST_TEXT_BYTES, MAX_LISTS, MAX_PARAGRAPH_DROP_CAP_LINES, MAX_REVISION_AUTHOR_BYTES,
-    MAX_REVISION_AUTHORS, MAX_STYLE_NAME_BYTES, MAX_STYLES, MAX_TEXT_INTERMEDIATE_BYTES, Paragraph,
-    ParagraphBorderSide, ParagraphDropCap, ParagraphDropCapKind, ParagraphFontAlignment,
-    ParagraphFrame, ParagraphFrameHorizontalPosition, ParagraphFrameHorizontalReference,
-    ParagraphFrameTextFlow, ParagraphFrameVerticalPosition, ParagraphFrameVerticalReference,
-    ParagraphFrameWrap, ParagraphWrapping, Parser, SmallVec, State, TextDirection, Token,
-    UnderlineStyle, animated_text, append_transport_bytes, apply_associated_character_control,
-    associated_font_ref, character_grid, character_style_reference, character_type_selector,
-    complex_script_selector, control_symbol_text, emphasis_mark, fit_text, font_size,
-    nonnegative_author_index, paragraph_style_reference, parser_classification_error,
-    require_parameterless, required_list_spacing, required_paragraph_bool,
-    required_paragraph_indent, required_table_value, section_style_reference,
-    strict_paragraph_selector, strict_paragraph_toggle, table_style_reference,
+    Formatting, HeaderItem, LatentStyleExceptionBuilder, MAX_PARAGRAPH_DROP_CAP_LINES,
+    MAX_TEXT_INTERMEDIATE_BYTES, Paragraph, ParagraphBorderSide, ParagraphDropCap,
+    ParagraphDropCapKind, ParagraphFontAlignment, ParagraphFrame, ParagraphFrameHorizontalPosition,
+    ParagraphFrameHorizontalReference, ParagraphFrameTextFlow, ParagraphFrameVerticalPosition,
+    ParagraphFrameVerticalReference, ParagraphFrameWrap, ParagraphWrapping, Parser, SmallVec,
+    State, TextDirection, Token, UnderlineStyle, animated_text, append_transport_bytes,
+    apply_associated_character_control, associated_font_ref, character_grid,
+    character_style_reference, character_type_selector, complex_script_selector,
+    control_symbol_text, emphasis_mark, fit_text, font_size, nonnegative_author_index,
+    paragraph_style_reference, parser_classification_error, require_parameterless,
+    required_list_spacing, required_paragraph_bool, required_paragraph_indent,
+    required_table_value, section_style_reference, strict_paragraph_selector,
+    strict_paragraph_toggle, table_style_reference,
 };
 use std::mem::size_of;
 
@@ -34,7 +34,9 @@ fn style_frame_nonnegative(value: Option<i32>, name: &str) -> crate::Result<u32>
     (value <= crate::MAX_PARAGRAPH_FRAME_TWIPS as u32)
         .then_some(value)
         .ok_or_else(|| {
-            crate::Error::MalformedDocument(format!("RTF {name} exceeds the safety limit"))
+            crate::Error::MalformedDocument(format!(
+                "RTF {name} is outside the supported coordinate range"
+            ))
         })
 }
 
@@ -45,7 +47,9 @@ fn style_frame_offset(value: Option<i32>, name: &str) -> crate::Result<i32> {
     (value.unsigned_abs() <= crate::MAX_PARAGRAPH_FRAME_TWIPS as u32)
         .then_some(value)
         .ok_or_else(|| {
-            crate::Error::MalformedDocument(format!("RTF {name} exceeds the safety limit"))
+            crate::Error::MalformedDocument(format!(
+                "RTF {name} is outside the supported coordinate range"
+            ))
         })
 }
 
@@ -135,7 +139,7 @@ impl<'a> Parser<'a> {
                             })?;
                             if max_index > crate::latent_style::MAX_LATENT_STYLE_INDEX {
                                 return Err(crate::Error::MalformedDocument(
-                                    "RTF lsdstimax exceeds 65535".to_string(),
+                                    "RTF lsdstimax must be in 0..=65535".to_string(),
                                 ));
                             }
                             set_once!(max_style_index, max_index, "lsdstimax");
@@ -281,12 +285,7 @@ impl<'a> Parser<'a> {
                                 &mut entries,
                                 &mut text_bytes,
                             )?;
-                            if name.len() > crate::latent_style::MAX_LATENT_STYLE_NAME_BYTES {
-                                return Err(crate::Error::MalformedDocument(
-                                    "RTF latent-style exception name exceeds the safety limit"
-                                        .to_string(),
-                                ));
-                            }
+                            ceiling::LATENT_STYLE_EXCEPTION_NAME.check(name.len())?;
                             continue;
                         },
                         ControlWord::UnicodeSkip(value) => {
@@ -326,11 +325,7 @@ impl<'a> Parser<'a> {
                 },
                 None => return Err(crate::Error::UnexpectedEof),
             }
-            if name.len() > crate::latent_style::MAX_LATENT_STYLE_NAME_BYTES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF latent-style exception name exceeds the safety limit".to_string(),
-                ));
-            }
+            ceiling::LATENT_STYLE_EXCEPTION_NAME.check(name.len())?;
         }
     }
 
@@ -365,23 +360,11 @@ impl<'a> Parser<'a> {
                 priority: builder.priority,
             };
             candidate.validate()?;
-            if entries.len() >= crate::latent_style::MAX_LATENT_STYLE_EXCEPTIONS {
-                return Err(crate::Error::LimitExceeded {
-                    resource: "latent-style exception count",
-                    observed: entries.len() + 1,
-                    limit: crate::latent_style::MAX_LATENT_STYLE_EXCEPTIONS,
-                });
-            }
-            let next_text_bytes = text_bytes.checked_add(entry_name.len()).ok_or_else(|| {
-                crate::Error::MalformedDocument(
-                    "RTF latent-style aggregate text size overflow".to_string(),
-                )
-            })?;
-            if next_text_bytes > crate::latent_style::MAX_LATENT_STYLE_TEXT_BYTES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF latent-style text exceeds the safety limit".to_string(),
-                ));
-            }
+            ceiling::LATENT_STYLE_EXCEPTION_COUNT.check(entries.len() + 1)?;
+            let next_text_bytes = text_bytes
+                .checked_add(entry_name.len())
+                .ok_or_else(|| ceiling::LATENT_STYLE_TEXT.exceeded(usize::MAX))?;
+            ceiling::LATENT_STYLE_TEXT.check(next_text_bytes)?;
             crate::error::try_reserve_one(entries, "latent-style exceptions")?;
             entries.push(crate::LatentStyleException {
                 name: Cow::Borrowed(self.arena.alloc_str(entry_name)),
@@ -490,11 +473,7 @@ impl<'a> Parser<'a> {
                 },
                 None => return Err(crate::Error::UnexpectedEof),
             }
-            if data.len() > limit {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF theme payload exceeds the safety limit".to_string(),
-                ));
-            }
+            ceiling::Ceiling::new("RTF theme payload", limit).check(data.len())?;
         }
     }
 
@@ -574,11 +553,7 @@ impl<'a> Parser<'a> {
                 },
                 None => return Err(crate::Error::UnexpectedEof),
             }
-            if value.len() > crate::MAX_WINDOW_CAPTION_BYTES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF window caption exceeds the resource limit".to_string(),
-                ));
-            }
+            ceiling::WINDOW_CAPTION.check(value.len())?;
         }
     }
 
@@ -627,11 +602,7 @@ impl<'a> Parser<'a> {
                 },
                 None => return Err(crate::Error::UnexpectedEof),
             }
-            if location.len() > crate::MAX_DOCUMENT_XSL_TRANSFORM_LOCATION_BYTES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF XSL transform location exceeds the resource limit".to_string(),
-                ));
-            }
+            ceiling::XSL_TRANSFORM_LOCATION.check(location.len())?;
         }
     }
 
@@ -688,11 +659,7 @@ impl<'a> Parser<'a> {
                 },
                 None => return Err(crate::Error::UnexpectedEof),
             }
-            if value.len() > 4 {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF style-list filter exceeds its four-digit resource bound".to_string(),
-                ));
-            }
+            ceiling::STYLE_LIST_FILTER.check(value.len())?;
         }
     }
 
@@ -750,11 +717,7 @@ impl<'a> Parser<'a> {
                 },
                 None => return Err(crate::Error::UnexpectedEof),
             }
-            if data.len() > crate::MAX_WRITE_RESERVATION_BYTES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF legacy write-reservation payload exceeds the resource limit".to_string(),
-                ));
-            }
+            ceiling::LEGACY_WRITE_RESERVATION_PAYLOAD.check(data.len())?;
         }
     }
 
@@ -821,11 +784,7 @@ impl<'a> Parser<'a> {
                 },
                 None => return Err(crate::Error::UnexpectedEof),
             }
-            if encoded.len() > crate::MAX_WRITE_RESERVATION_BYTES * 2 {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF write-reservation hash exceeds the resource limit".to_string(),
-                ));
-            }
+            ceiling::WRITE_RESERVATION_HASH.check(encoded.len())?;
         }
     }
 
@@ -889,13 +848,7 @@ impl<'a> Parser<'a> {
         value: &mut String,
         text: &str,
     ) -> crate::Result<()> {
-        if text.len() > MAX_TEXT_INTERMEDIATE_BYTES {
-            return Err(crate::Error::LimitExceeded {
-                resource: "RTF external document reference transport",
-                observed: text.len(),
-                limit: MAX_TEXT_INTERMEDIATE_BYTES,
-            });
-        }
+        ceiling::EXTERNAL_DOCUMENT_REFERENCE_TRANSPORT.check(text.len())?;
         let mut bytes = Vec::new();
         bytes
             .try_reserve_exact(text.len())
@@ -917,23 +870,12 @@ impl<'a> Parser<'a> {
             .filter(|character| !matches!(character, '\r' | '\n'))
             .map(char::len_utf8)
             .try_fold(0usize, |total, length| total.checked_add(length))
-            .ok_or_else(|| {
-                crate::Error::MalformedDocument(
-                    "RTF external document reference size overflow".to_string(),
-                )
-            })?;
-        let observed = value.len().checked_add(additional).ok_or_else(|| {
-            crate::Error::MalformedDocument(
-                "RTF external document reference size overflow".to_string(),
-            )
-        })?;
-        if observed > crate::MAX_DOCUMENT_EXTERNAL_REFERENCE_BYTES {
-            return Err(crate::Error::LimitExceeded {
-                resource: "RTF external document reference",
-                observed,
-                limit: crate::MAX_DOCUMENT_EXTERNAL_REFERENCE_BYTES,
-            });
-        }
+            .ok_or_else(|| ceiling::EXTERNAL_DOCUMENT_REFERENCE.exceeded(usize::MAX))?;
+        let observed = value
+            .len()
+            .checked_add(additional)
+            .ok_or_else(|| ceiling::EXTERNAL_DOCUMENT_REFERENCE.exceeded(usize::MAX))?;
+        ceiling::EXTERNAL_DOCUMENT_REFERENCE.check(observed)?;
         value
             .try_reserve_exact(additional)
             .map_err(|_error| crate::Error::AllocationFailed {
@@ -954,13 +896,7 @@ impl<'a> Parser<'a> {
         code: i32,
     ) -> crate::Result<()> {
         let observed = utf16.len().saturating_add(1).saturating_mul(4);
-        if observed > MAX_TEXT_INTERMEDIATE_BYTES {
-            return Err(crate::Error::LimitExceeded {
-                resource: "RTF Unicode fallback",
-                observed,
-                limit: MAX_TEXT_INTERMEDIATE_BYTES,
-            });
-        }
+        ceiling::UNICODE_FALLBACK.check(observed)?;
         utf16
             .try_reserve(1)
             .map_err(|_error| crate::Error::AllocationFailed {
@@ -984,13 +920,7 @@ impl<'a> Parser<'a> {
         resource: &'static str,
     ) -> crate::Result<String> {
         let worst_case = utf16.len().saturating_mul(4);
-        if worst_case > MAX_TEXT_INTERMEDIATE_BYTES {
-            return Err(crate::Error::LimitExceeded {
-                resource,
-                observed: worst_case,
-                limit: MAX_TEXT_INTERMEDIATE_BYTES,
-            });
-        }
+        ceiling::Ceiling::new(resource, MAX_TEXT_INTERMEDIATE_BYTES).check(worst_case)?;
         let mut decoded = String::new();
         decoded
             .try_reserve_exact(worst_case)
@@ -1036,13 +966,7 @@ impl<'a> Parser<'a> {
     }
 
     pub(super) fn parse_protection_user_entry(&mut self) -> crate::Result<()> {
-        if self.protection_users.len() >= crate::MAX_PROTECTION_USERS {
-            return Err(crate::Error::LimitExceeded {
-                resource: "protection-user count",
-                observed: self.protection_users.len() + 1,
-                limit: crate::MAX_PROTECTION_USERS,
-            });
-        }
+        ceiling::PROTECTION_USER_COUNT.check(self.protection_users.len() + 1)?;
         self.expect_token(&Token::OpenBrace)?;
         let mut name = String::new();
         let mut unicode_skip = self.current_state()?.unicode_skip.max(0);
@@ -1057,16 +981,10 @@ impl<'a> Parser<'a> {
                         .protection_user_text_bytes
                         .checked_add(user.name.len())
                         .ok_or_else(|| {
-                            crate::Error::MalformedDocument(
-                                "RTF protection-user aggregate size overflow".to_string(),
-                            )
+                            ceiling::PROTECTION_USER_AGGREGATE_TEXT.exceeded(usize::MAX)
                         })?;
-                    if self.protection_user_text_bytes > crate::MAX_PROTECTION_USER_TOTAL_BYTES {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF protection-user aggregate text exceeds the safety limit"
-                                .to_string(),
-                        ));
-                    }
+                    ceiling::PROTECTION_USER_AGGREGATE_TEXT
+                        .check(self.protection_user_text_bytes)?;
                     self.protection_users.push(user);
                     return Ok(());
                 },
@@ -1097,22 +1015,12 @@ impl<'a> Parser<'a> {
                 },
                 None => return Err(crate::Error::UnexpectedEof),
             }
-            if name.len() > crate::MAX_PROTECTION_USER_BYTES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF protection username exceeds the safety limit".to_string(),
-                ));
-            }
+            ceiling::PROTECTION_USERNAME.check(name.len())?;
         }
     }
 
     pub(super) fn parse_xml_namespace_entry(&mut self) -> crate::Result<()> {
-        if self.xml_namespaces.len() >= crate::xml_namespace::MAX_XML_NAMESPACES {
-            return Err(crate::Error::LimitExceeded {
-                resource: "XML namespace count",
-                observed: self.xml_namespaces.len() + 1,
-                limit: crate::xml_namespace::MAX_XML_NAMESPACES,
-            });
-        }
+        ceiling::XML_NAMESPACE_COUNT.check(self.xml_namespaces.len() + 1)?;
         self.expect_token(&Token::OpenBrace)?;
         let id = match self.tokens.get(self.pos) {
             Some(Token::Control(ControlWord::XmlNamespace(value))) => {
@@ -1155,17 +1063,9 @@ impl<'a> Parser<'a> {
                         .xml_namespace_text_bytes
                         .checked_add(entry.namespace.len())
                         .ok_or_else(|| {
-                            crate::Error::MalformedDocument(
-                                "RTF XML namespace aggregate size overflow".to_string(),
-                            )
+                            ceiling::XML_NAMESPACE_AGGREGATE_TEXT.exceeded(usize::MAX)
                         })?;
-                    if self.xml_namespace_text_bytes
-                        > crate::xml_namespace::MAX_XML_NAMESPACE_TOTAL_BYTES
-                    {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF XML namespace aggregate text exceeds the safety limit".to_string(),
-                        ));
-                    }
+                    ceiling::XML_NAMESPACE_AGGREGATE_TEXT.check(self.xml_namespace_text_bytes)?;
                     self.xml_namespaces.push(entry);
                     return Ok(());
                 },
@@ -1196,11 +1096,7 @@ impl<'a> Parser<'a> {
                 },
                 None => return Err(crate::Error::UnexpectedEof),
             }
-            if namespace.len() > crate::xml_namespace::MAX_XML_NAMESPACE_BYTES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF XML namespace identifier exceeds the safety limit".to_string(),
-                ));
-            }
+            ceiling::XML_NAMESPACE_IDENTIFIER.check(namespace.len())?;
         }
     }
 
@@ -1251,11 +1147,7 @@ impl<'a> Parser<'a> {
                 },
                 None => return Err(crate::Error::UnexpectedEof),
             }
-            if value.len() > crate::generator::MAX_GENERATOR_BYTES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF generator value exceeds the safety limit".to_string(),
-                ));
-            }
+            ceiling::GENERATOR_VALUE.check(value.len())?;
         }
     }
 
@@ -1300,11 +1192,7 @@ impl<'a> Parser<'a> {
                 None => break,
             }
             self.pos += 1;
-            if author.len() > MAX_REVISION_AUTHOR_BYTES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF revision author exceeds the safety limit".to_string(),
-                ));
-            }
+            ceiling::REVISION_AUTHOR.check(author.len())?;
         }
         Err(crate::Error::UnexpectedEof)
     }
@@ -1331,28 +1219,12 @@ impl<'a> Parser<'a> {
     }
 
     pub(super) fn push_revision_author(&mut self, author: &str) -> crate::Result<()> {
-        if self.revision_authors.len() >= MAX_REVISION_AUTHORS {
-            return Err(crate::Error::LimitExceeded {
-                resource: "revision author count",
-                observed: self.revision_authors.len() + 1,
-                limit: MAX_REVISION_AUTHORS,
-            });
-        }
+        ceiling::REVISION_AUTHOR_COUNT.check(self.revision_authors.len() + 1)?;
         let revision_author_text_bytes = self
             .revision_author_text_bytes
             .checked_add(author.len())
-            .ok_or_else(|| {
-                crate::Error::MalformedDocument(
-                    "RTF aggregate revision-author size overflow".to_string(),
-                )
-            })?;
-        if revision_author_text_bytes
-            > super::super::super::annotation::MAX_REVISION_AUTHOR_TEXT_TOTAL_BYTES
-        {
-            return Err(crate::Error::MalformedDocument(
-                "RTF aggregate revision-author text exceeds the safety limit".to_string(),
-            ));
-        }
+            .ok_or_else(|| ceiling::AGGREGATE_REVISION_AUTHOR_TEXT.exceeded(usize::MAX))?;
+        ceiling::AGGREGATE_REVISION_AUTHOR_TEXT.check(revision_author_text_bytes)?;
         crate::error::try_reserve_one(&mut self.revision_authors, "revision authors")?;
         let revision_author = super::super::super::annotation::RevisionAuthor::new(Cow::Borrowed(
             self.arena.alloc_str(author),
@@ -1475,13 +1347,7 @@ impl<'a> Parser<'a> {
                         ])
                     ) =>
                 {
-                    if indices.len() >= 65_536 {
-                        return Err(crate::Error::LimitExceeded {
-                            resource: "list-picture record count",
-                            observed: indices.len() + 1,
-                            limit: 65_536,
-                        });
-                    }
+                    ceiling::LIST_PICTURE_RECORD_COUNT.check(indices.len() + 1)?;
                     indices.push(Some(self.parse_list_shape_picture_destination()?));
                 },
                 Some(Token::OpenBrace)
@@ -1579,11 +1445,7 @@ impl<'a> Parser<'a> {
                         Some(Token::Control(ControlWord::ListLevel))
                     ) =>
                 {
-                    if list.levels.len() >= MAX_LIST_LEVELS {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF list exceeds the nine-level specification limit".to_string(),
-                        ));
-                    }
+                    ceiling::LIST_LEVEL_COUNT.check(list.levels.len().saturating_add(1))?;
                     let level = self.parse_list_level(list.levels.len() as u8)?;
                     list.add_level(level);
                     continue;
@@ -1653,13 +1515,7 @@ impl<'a> Parser<'a> {
             list.template_id = list.id;
         }
         if has_id {
-            if self.list_table.lists().len() >= MAX_LISTS {
-                return Err(crate::Error::LimitExceeded {
-                    resource: "list count",
-                    observed: self.list_table.lists().len() + 1,
-                    limit: MAX_LISTS,
-                });
-            }
+            ceiling::LIST_COUNT.check(self.list_table.lists().len() + 1)?;
             self.list_table.add(list);
         }
         Ok(())
@@ -1750,11 +1606,7 @@ impl<'a> Parser<'a> {
                                     .to_string(),
                             )
                         })?;
-                        if level.tabs.len() >= MAX_LIST_TABS {
-                            return Err(crate::Error::MalformedDocument(
-                                "RTF list level has too many tabs".to_string(),
-                            ));
-                        }
+                        ceiling::LIST_LEVEL_TAB_STOPS.check(level.tabs.len().saturating_add(1))?;
                         level.tabs.push(tab_position);
                     },
                     ControlWord::ListLevelTentative => level.tentative = true,
@@ -1826,11 +1678,7 @@ impl<'a> Parser<'a> {
                 Some(Token::Control(ControlWord::Unicode(first))) => {
                     let decoded = self.parse_style_unicode(*first, unicode_skip)?;
                     value.push_str(&decoded);
-                    if value.len() > MAX_LIST_TEXT_BYTES {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF list text exceeds the safety limit".to_string(),
-                        ));
-                    }
+                    ceiling::LIST_TEXT.check(value.len())?;
                     continue;
                 },
                 Some(Token::Control(ControlWord::UnicodeSkip(skip))) => {
@@ -1843,11 +1691,7 @@ impl<'a> Parser<'a> {
                 None => break,
             }
             self.pos += 1;
-            if value.len() > MAX_LIST_TEXT_BYTES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF list text exceeds the safety limit".to_string(),
-                ));
-            }
+            ceiling::LIST_TEXT.check(value.len())?;
         }
         Err(crate::Error::UnexpectedEof)
     }
@@ -1928,9 +1772,7 @@ impl<'a> Parser<'a> {
                     let mut has_format_override = false;
                     let mut level_start_at = None;
                     let override_index = u8::try_from(override_levels.len()).map_err(|_err| {
-                        crate::Error::MalformedDocument(
-                            "RTF list override has too many levels".to_string(),
-                        )
+                        ceiling::LIST_OVERRIDE_LEVELS.exceeded(override_levels.len() + 1)
                     })?;
                     while self.pos < self.tokens.len() {
                         match self.tokens.get(self.pos) {
@@ -1998,13 +1840,7 @@ impl<'a> Parser<'a> {
             return Err(crate::Error::UnexpectedEof);
         }
         if let (Some(list_index), Some(override_list_id)) = (index, list_id) {
-            if self.list_override_table.overrides().len() >= MAX_LISTS {
-                return Err(crate::Error::LimitExceeded {
-                    resource: "list override count",
-                    observed: self.list_override_table.overrides().len() + 1,
-                    limit: MAX_LISTS,
-                });
-            }
+            ceiling::LIST_OVERRIDE_COUNT.check(self.list_override_table.overrides().len() + 1)?;
             let mut entry =
                 super::super::super::list::ListOverride::new(list_index, override_list_id);
             entry.level_count_override = level_count;
@@ -2409,11 +2245,7 @@ impl<'a> Parser<'a> {
                                     "RTF defpap itap value must be in 0..=32".to_string(),
                                 )
                             })?;
-                            if nesting_depth > 32 {
-                                return Err(crate::Error::MalformedDocument(
-                                    "RTF defpap itap value must be in 0..=32".to_string(),
-                                ));
-                            }
+                            ceiling::TABLE_NESTING_DEPTH.check(usize::from(nesting_depth))?;
                             itap = Some(nesting_depth);
                         } else if let Some(key) = Self::default_paragraph_property_key(control) {
                             if !seen.insert(key) {
@@ -2424,7 +2256,7 @@ impl<'a> Parser<'a> {
                             if matches!(control,ControlWord::LeftIndent(value)|ControlWord::RightIndent(value)|ControlWord::FirstLineIndent(value)|ControlWord::SpaceBefore(value)|ControlWord::SpaceAfter(value)|ControlWord::SpaceBetween(value) if value.unsigned_abs()>10_000_000)
                             {
                                 return Err(crate::Error::MalformedDocument(
-                                    "RTF defpap layout value exceeds the safety limit".to_string(),
+                                    "RTF defpap layout value is outside the supported coordinate range".to_string(),
                                 ));
                             }
                             match control {
@@ -2554,11 +2386,7 @@ impl<'a> Parser<'a> {
                     saw_content_before_selector = true;
                     let decoded = self.parse_style_unicode(*first, state.unicode_skip)?;
                     Self::append_style_name(&mut name, &decoded, &mut name_complete);
-                    if name.len() > MAX_STYLE_NAME_BYTES {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF style name exceeds the safety limit".to_string(),
-                        ));
-                    }
+                    ceiling::STYLE_NAME.check(name.len())?;
                     continue;
                 },
                 Some(Token::Control(control)) => match control {
@@ -2783,11 +2611,7 @@ impl<'a> Parser<'a> {
                 None => break,
             }
             self.pos += 1;
-            if name.len() > MAX_STYLE_NAME_BYTES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF style name exceeds the safety limit".to_string(),
-                ));
-            }
+            ceiling::STYLE_NAME.check(name.len())?;
         }
 
         if style_type.is_none() && !starred && name_complete {
@@ -2808,13 +2632,7 @@ impl<'a> Parser<'a> {
                 "RTF non-paragraph style entries must be starred".to_string(),
             ));
         }
-        if self.stylesheet.styles().len() >= MAX_STYLES {
-            return Err(crate::Error::LimitExceeded {
-                resource: "style count",
-                observed: self.stylesheet.styles().len() + 1,
-                limit: MAX_STYLES,
-            });
-        }
+        ceiling::STYLE_COUNT.check(self.stylesheet.styles().len() + 1)?;
         let style_name = name.trim().to_string();
         let allocated = self.arena.alloc_str(&style_name);
         let mut style = match resolved_type {
@@ -2905,24 +2723,12 @@ impl<'a> Parser<'a> {
                             .clone()
                             .map(char::len_utf8)
                             .try_fold(0usize, |total, length| total.checked_add(length))
-                            .ok_or_else(|| {
-                                crate::Error::MalformedDocument(
-                                    "RTF Unicode fallback size overflow".to_string(),
-                                )
-                            })?;
-                        let observed =
-                            remainder.len().checked_add(additional).ok_or_else(|| {
-                                crate::Error::MalformedDocument(
-                                    "RTF Unicode fallback size overflow".to_string(),
-                                )
-                            })?;
-                        if observed > MAX_TEXT_INTERMEDIATE_BYTES {
-                            return Err(crate::Error::LimitExceeded {
-                                resource: "RTF Unicode fallback text",
-                                observed,
-                                limit: MAX_TEXT_INTERMEDIATE_BYTES,
-                            });
-                        }
+                            .ok_or_else(|| ceiling::UNICODE_FALLBACK_TEXT.exceeded(usize::MAX))?;
+                        let observed = remainder
+                            .len()
+                            .checked_add(additional)
+                            .ok_or_else(|| ceiling::UNICODE_FALLBACK_TEXT.exceeded(usize::MAX))?;
+                        ceiling::UNICODE_FALLBACK_TEXT.check(observed)?;
                         remainder.try_reserve_exact(additional).map_err(|_error| {
                             crate::Error::AllocationFailed {
                                 resource: "RTF Unicode fallback text",
@@ -2962,16 +2768,11 @@ impl<'a> Parser<'a> {
         let (mut decoded, remainder) =
             self.parse_unicode_with_remainder(first_code, unicode_skip)?;
         let fallback = self.decode_transport_text(&remainder)?;
-        let observed = decoded.len().checked_add(fallback.len()).ok_or_else(|| {
-            crate::Error::MalformedDocument("RTF Unicode fallback size overflow".to_string())
-        })?;
-        if observed > MAX_TEXT_INTERMEDIATE_BYTES {
-            return Err(crate::Error::LimitExceeded {
-                resource: "RTF Unicode fallback text",
-                observed,
-                limit: MAX_TEXT_INTERMEDIATE_BYTES,
-            });
-        }
+        let observed = decoded
+            .len()
+            .checked_add(fallback.len())
+            .ok_or_else(|| ceiling::UNICODE_FALLBACK_TEXT.exceeded(usize::MAX))?;
+        ceiling::UNICODE_FALLBACK_TEXT.check(observed)?;
         decoded
             .try_reserve_exact(fallback.len())
             .map_err(|_error| crate::Error::AllocationFailed {
@@ -3965,7 +3766,8 @@ impl<'a> Parser<'a> {
                         i32::try_from(style_frame_nonnegative(*value, "posx")?).map_err(
                             |_err| {
                                 crate::Error::MalformedDocument(
-                                    "RTF posx exceeds the safety limit".to_string(),
+                                    "RTF posx is outside the supported coordinate range"
+                                        .to_string(),
                                 )
                             },
                         )?,
@@ -4023,7 +3825,8 @@ impl<'a> Parser<'a> {
                         i32::try_from(style_frame_nonnegative(*value, "posy")?).map_err(
                             |_err| {
                                 crate::Error::MalformedDocument(
-                                    "RTF posy exceeds the safety limit".to_string(),
+                                    "RTF posy is outside the supported coordinate range"
+                                        .to_string(),
                                 )
                             },
                         )?,
@@ -4270,15 +4073,10 @@ impl<'a> Parser<'a> {
                 },
                 leader: state.pending_tab_leader.unwrap_or(TabLeader::None),
             };
-            state
-                .paragraph
-                .tab_stops
-                .set(tab)
-                .map_err(|_err| crate::Error::LimitExceeded {
-                    resource: "RTF paragraph tab stops",
-                    observed: crate::MAX_PARAGRAPH_TAB_STOPS.saturating_add(1),
-                    limit: crate::MAX_PARAGRAPH_TAB_STOPS,
-                })?;
+            state.paragraph.tab_stops.set(tab).map_err(|_err| {
+                ceiling::PARAGRAPH_TAB_STOPS
+                    .exceeded(crate::MAX_PARAGRAPH_TAB_STOPS.saturating_add(1))
+            })?;
             state.pending_tab_alignment = None;
             state.pending_tab_leader = None;
             Ok(())

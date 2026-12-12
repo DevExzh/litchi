@@ -1,7 +1,8 @@
+use super::ceiling;
 use super::{
-    ControlWord, Cow, Destination, DrawingStoryCapture, FormFieldBuilder, MAX_GROUP_NESTING_DEPTH,
-    ParsedBodyStoryEvent, Parser, SmallVec, Token, control_symbol_text,
-    parser_classification_error, require_parameterless,
+    ControlWord, Cow, Destination, DrawingStoryCapture, FormFieldBuilder, ParsedBodyStoryEvent,
+    Parser, SmallVec, Token, control_symbol_text, parser_classification_error,
+    require_parameterless,
 };
 
 impl Parser<'_> {
@@ -10,11 +11,7 @@ impl Parser<'_> {
     /// Fields in RTF have the format:
     /// {\field{\*\fldinst INSTRUCTION}{\fldrslt RESULT}}
     pub(super) fn parse_field(&mut self) -> crate::Result<()> {
-        if self.field_nesting_depth >= MAX_GROUP_NESTING_DEPTH {
-            return Err(crate::Error::MalformedDocument(
-                "RTF nested field depth exceeds the safety limit".to_string(),
-            ));
-        }
+        ceiling::GROUP_NESTING_DEPTH.check(self.field_nesting_depth.saturating_add(1))?;
         self.field_nesting_depth += 1;
         let state = self.current_state()?;
         let field_format = state.formatting;
@@ -344,10 +341,8 @@ impl Parser<'_> {
                                         _ => {
                                             nested_depth =
                                                 nested_depth.checked_add(1).ok_or_else(|| {
-                                                    crate::Error::MalformedDocument(
-                                                        "field instruction nesting depth overflow"
-                                                            .to_string(),
-                                                    )
+                                                    ceiling::GROUP_NESTING_DEPTH
+                                                        .exceeded(usize::MAX)
                                                 })?;
                                             self.pos += 1;
                                         },
@@ -368,10 +363,7 @@ impl Parser<'_> {
                                 Token::OpenBrace => {
                                     nested_depth =
                                         nested_depth.checked_add(1).ok_or_else(|| {
-                                            crate::Error::MalformedDocument(
-                                                "field instruction nesting depth overflow"
-                                                    .to_string(),
-                                            )
+                                            ceiling::GROUP_NESTING_DEPTH.exceeded(usize::MAX)
                                         })?;
                                     self.pos += 1;
                                 },
@@ -382,16 +374,7 @@ impl Parser<'_> {
                                 },
                             }
                             let longest = instruction.len().max(result.len());
-                            if longest
-                                > super::super::super::form_field::MAX_FORM_FIELD_STRING_BYTES
-                            {
-                                return Err(crate::Error::LimitExceeded {
-                                    resource: "RTF form-field instruction or result bytes",
-                                    observed: longest,
-                                    limit:
-                                        super::super::super::form_field::MAX_FORM_FIELD_STRING_BYTES,
-                                });
-                            }
+                            ceiling::FORM_FIELD_INSTRUCTION_OR_RESULT_BYTES.check(longest)?;
                         }
                     }
                 },
@@ -441,13 +424,7 @@ impl Parser<'_> {
             field.validate()?;
             let field_safety = crate::validation::classify_field(&field);
 
-            if self.fields.len() >= crate::field::MAX_GENERIC_FIELDS {
-                return Err(crate::Error::LimitExceeded {
-                    resource: "generic field count",
-                    observed: self.fields.len() + 1,
-                    limit: crate::field::MAX_GENERIC_FIELDS,
-                });
-            }
+            ceiling::GENERIC_FIELD_COUNT.check(self.fields.len() + 1)?;
             let field_index = self.fields.len();
             if field_format != Default::default() {
                 self.text_provenance
@@ -504,13 +481,7 @@ impl Parser<'_> {
         }
 
         if let Some(builder) = form_field {
-            if self.form_fields.len() >= super::super::super::form_field::MAX_FORM_FIELDS {
-                return Err(crate::Error::LimitExceeded {
-                    resource: "form-field count",
-                    observed: self.form_fields.len() + 1,
-                    limit: super::super::super::form_field::MAX_FORM_FIELDS,
-                });
-            }
+            ceiling::FORM_FIELD_COUNT.check(self.form_fields.len() + 1)?;
             let field_type = builder.field_type.ok_or_else(|| {
                 crate::Error::MalformedDocument(
                     "RTF formfield destination is missing fftype".to_string(),
@@ -561,26 +532,14 @@ impl Parser<'_> {
                 },
             };
             form_field.validate()?;
-            let added = form_field.text_bytes().ok_or_else(|| {
-                crate::Error::MalformedDocument(
-                    "RTF form-field aggregate size overflow".to_string(),
-                )
-            })?;
-            self.form_field_text_bytes =
-                self.form_field_text_bytes
-                    .checked_add(added)
-                    .ok_or_else(|| {
-                        crate::Error::MalformedDocument(
-                            "RTF form-field aggregate size overflow".to_string(),
-                        )
-                    })?;
-            if self.form_field_text_bytes
-                > super::super::super::form_field::MAX_FORM_FIELD_TOTAL_BYTES
-            {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF form-field aggregate text exceeds the safety limit".to_string(),
-                ));
-            }
+            let added = form_field
+                .text_bytes()
+                .ok_or_else(|| ceiling::FORM_FIELD_AGGREGATE_TEXT.exceeded(usize::MAX))?;
+            self.form_field_text_bytes = self
+                .form_field_text_bytes
+                .checked_add(added)
+                .ok_or_else(|| ceiling::FORM_FIELD_AGGREGATE_TEXT.exceeded(usize::MAX))?;
+            ceiling::FORM_FIELD_AGGREGATE_TEXT.check(self.form_field_text_bytes)?;
             let index = self.form_fields.len();
             self.form_fields.push(form_field);
             self.form_field_statuses.push(field_status);
@@ -672,13 +631,8 @@ impl Parser<'_> {
                         Some(ControlWord::FormFieldEntryMacro) => &mut builder.entry_macro,
                         Some(ControlWord::FormFieldExitMacro) => &mut builder.exit_macro,
                         Some(ControlWord::FormFieldListEntry) => {
-                            if builder.list_entries.len()
-                                >= super::super::super::form_field::MAX_FORM_FIELD_LIST_ENTRIES
-                            {
-                                return Err(crate::Error::MalformedDocument(
-                                    "RTF form-field list exceeds 25 entries".to_string(),
-                                ));
-                            }
+                            ceiling::FORM_FIELD_LIST_ENTRIES
+                                .check(builder.list_entries.len().saturating_add(1))?;
                             builder
                                 .list_entries
                                 .push(self.parse_form_field_text_destination()?);
@@ -699,11 +653,9 @@ impl Parser<'_> {
                             | ControlWord::FormFieldHasListBox(_),
                         ) => {
                             self.pos += 1;
-                            depth = depth.checked_add(1).ok_or_else(|| {
-                                crate::Error::MalformedDocument(
-                                    "RTF formfield nesting depth overflow".to_string(),
-                                )
-                            })?;
+                            depth = depth
+                                .checked_add(1)
+                                .ok_or_else(|| ceiling::GROUP_NESTING_DEPTH.exceeded(usize::MAX))?;
                             continue;
                         },
                         Some(_) => {
@@ -714,11 +666,9 @@ impl Parser<'_> {
                         },
                         None => {
                             self.pos += 1;
-                            depth = depth.checked_add(1).ok_or_else(|| {
-                                crate::Error::MalformedDocument(
-                                    "RTF formfield nesting depth overflow".to_string(),
-                                )
-                            })?;
+                            depth = depth
+                                .checked_add(1)
+                                .ok_or_else(|| ceiling::GROUP_NESTING_DEPTH.exceeded(usize::MAX))?;
                             continue;
                         },
                     };
@@ -853,11 +803,7 @@ impl Parser<'_> {
                 },
                 None => return Err(crate::Error::UnexpectedEof),
             }
-            if text.len() > super::super::super::form_field::MAX_FORM_FIELD_STRING_BYTES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF form-field string exceeds the safety limit".to_string(),
-                ));
-            }
+            ceiling::FORM_FIELD_STRING.check(text.len())?;
         }
     }
 
@@ -929,11 +875,7 @@ impl Parser<'_> {
                 },
                 None => return Err(crate::Error::UnexpectedEof),
             }
-            if data.len() > super::super::super::form_field::MAX_FORM_FIELD_DATA_BYTES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF datafield exceeds the safety limit".to_string(),
-                ));
-            }
+            ceiling::DATAFIELD.check(data.len())?;
         }
     }
 }

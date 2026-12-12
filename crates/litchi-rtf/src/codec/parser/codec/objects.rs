@@ -1,6 +1,6 @@
+use super::ceiling;
 use super::{
-    ControlWord, Cow, Destination, MAX_GROUP_NESTING_DEPTH, MAX_OBJECT_DATA_BYTES,
-    MAX_OBJECT_TEXT_BYTES, Parser, Token, control_symbol_text,
+    ControlWord, Cow, Destination, MAX_OBJECT_DATA_BYTES, Parser, Token, control_symbol_text,
 };
 
 #[derive(Default)]
@@ -199,11 +199,7 @@ impl<'a> Parser<'a> {
                     ));
                 },
                 Token::OpenBrace => {
-                    if depth >= MAX_GROUP_NESTING_DEPTH {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF object nesting depth exceeds the safety limit".to_string(),
-                        ));
-                    }
+                    ceiling::GROUP_NESTING_DEPTH.check(depth.saturating_add(1))?;
                     self.mark_unknown_syntax()?;
                     depth += 1;
                     self.pos += 1;
@@ -554,11 +550,7 @@ impl<'a> Parser<'a> {
         &mut self,
         output: &mut ObjectResult,
     ) -> crate::Result<()> {
-        if self.states.len() >= MAX_GROUP_NESTING_DEPTH {
-            return Err(crate::Error::MalformedDocument(
-                "RTF object-result nesting exceeds the safety limit".into(),
-            ));
-        }
+        ceiling::GROUP_NESTING_DEPTH.check(self.states.len().saturating_add(1))?;
         let mut state = self.current_state()?.clone();
         state.destination = Destination::Result;
         self.states.push(state);
@@ -664,11 +656,7 @@ impl<'a> Parser<'a> {
                     self.pos += 1;
                 },
             }
-            if output.text.len() > MAX_OBJECT_TEXT_BYTES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF object result text exceeds the safety limit".into(),
-                ));
-            }
+            ceiling::OBJECT_RESULT_TEXT.check(output.text.len())?;
         }
         Err(crate::Error::UnexpectedEof)
     }
@@ -768,11 +756,7 @@ impl<'a> Parser<'a> {
                     self.pos += 1;
                 },
             }
-            if text.len() > MAX_OBJECT_TEXT_BYTES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF embedded object metadata exceeds the safety limit".to_string(),
-                ));
-            }
+            ceiling::EMBEDDED_OBJECT_METADATA.check(text.len())?;
         }
         Err(crate::Error::UnexpectedEof)
     }
@@ -888,7 +872,6 @@ impl<'a> Parser<'a> {
             additional,
             MAX_OBJECT_DATA_BYTES,
             "RTF embedded object data",
-            "RTF embedded object data exceeds the safety limit",
         )
     }
 
@@ -897,12 +880,8 @@ impl<'a> Parser<'a> {
         additional: usize,
         limit: usize,
         resource: &'static str,
-        message: &'static str,
     ) -> crate::Result<()> {
-        let remaining = limit.saturating_sub(data.len());
-        if additional > remaining {
-            return Err(crate::Error::MalformedDocument(message.to_string()));
-        }
+        ceiling::Ceiling::new(resource, limit).check(data.len().saturating_add(additional))?;
         data.try_reserve_exact(additional)
             .map_err(|_err| crate::Error::AllocationFailed {
                 resource,
@@ -954,12 +933,7 @@ mod tests {
     #[test]
     fn object_payload_capacity_rejects_one_over_before_reserving() {
         let mut data = vec![0_u8, 1_u8];
-        assert!(
-            Parser::reserve_object_payload_with_limit(&mut data, 0, 2, "object", "object",).is_ok()
-        );
-        assert!(
-            Parser::reserve_object_payload_with_limit(&mut data, 1, 2, "object", "object",)
-                .is_err()
-        );
+        assert!(Parser::reserve_object_payload_with_limit(&mut data, 0, 2, "object",).is_ok());
+        assert!(Parser::reserve_object_payload_with_limit(&mut data, 1, 2, "object",).is_err());
     }
 }

@@ -1,7 +1,8 @@
+use super::ceiling;
 use super::{
-    BodyEvent, ControlWord, Cow, Destination, FontCharset, FontRef, MAX_REVISIONS,
-    MAX_TEXT_INTERMEDIATE_BYTES, ParsedBodyStoryEvent, Parser, RtfEncoding, SmallVec, State,
-    StyleBlock, Token, append_transport_bytes, control_symbol_text, parser_classification_error,
+    BodyEvent, ControlWord, Cow, Destination, FontCharset, FontRef, MAX_TEXT_INTERMEDIATE_BYTES,
+    ParsedBodyStoryEvent, Parser, RtfEncoding, SmallVec, State, StyleBlock, Token,
+    append_transport_bytes, control_symbol_text, parser_classification_error,
     require_parameterless,
 };
 
@@ -74,18 +75,14 @@ impl<'a> Parser<'a> {
                         self.body_boundaries
                             .push(crate::story::Boundary::new(self.body_text_len, kind));
                         if kind == crate::text::Break::Paragraph {
-                            self.body_paragraph_breaks =
-                                self.body_paragraph_breaks.checked_add(1).ok_or_else(|| {
-                                    crate::Error::MalformedDocument(
-                                        "RTF body paragraph count overflow".to_string(),
-                                    )
-                                })?;
-                            self.body_after_last_paragraph_break =
-                                self.body_text_len.checked_add(1).ok_or_else(|| {
-                                    crate::Error::MalformedDocument(
-                                        "RTF body paragraph position overflow".to_string(),
-                                    )
-                                })?;
+                            self.body_paragraph_breaks = self
+                                .body_paragraph_breaks
+                                .checked_add(1)
+                                .ok_or_else(|| ceiling::BODY_SIZE.exceeded(usize::MAX))?;
+                            self.body_after_last_paragraph_break = self
+                                .body_text_len
+                                .checked_add(1)
+                                .ok_or_else(|| ceiling::BODY_SIZE.exceeded(usize::MAX))?;
                         }
                     }
                     if let Some(table_level) = table_level {
@@ -561,9 +558,10 @@ impl<'a> Parser<'a> {
             return Ok(());
         }
         let block = StyleBlock::new(Cow::Borrowed(text), formatting, paragraph);
-        self.body_text_len = self.body_text_len.checked_add(text.len()).ok_or_else(|| {
-            crate::Error::MalformedDocument("RTF body text length overflow".to_string())
-        })?;
+        self.body_text_len = self
+            .body_text_len
+            .checked_add(text.len())
+            .ok_or_else(|| ceiling::BODY_SIZE.exceeded(usize::MAX))?;
         self.prepare_body_block_push()?;
         self.push_body_block(block);
         if !decoded_str.trim().is_empty() {
@@ -639,21 +637,9 @@ impl<'a> Parser<'a> {
         } else {
             bytes.len().saturating_mul(4)
         };
-        if worst_case > MAX_TEXT_INTERMEDIATE_BYTES {
-            return Err(crate::Error::LimitExceeded {
-                resource,
-                observed: worst_case,
-                limit: MAX_TEXT_INTERMEDIATE_BYTES,
-            });
-        }
+        ceiling::Ceiling::new(resource, MAX_TEXT_INTERMEDIATE_BYTES).check(worst_case)?;
         let decoded = encoding.decode(bytes)?;
-        if decoded.len() > MAX_TEXT_INTERMEDIATE_BYTES {
-            return Err(crate::Error::LimitExceeded {
-                resource,
-                observed: decoded.len(),
-                limit: MAX_TEXT_INTERMEDIATE_BYTES,
-            });
-        }
+        ceiling::Ceiling::new(resource, MAX_TEXT_INTERMEDIATE_BYTES).check(decoded.len())?;
         Ok(decoded)
     }
 
@@ -695,13 +681,7 @@ impl<'a> Parser<'a> {
         encoding: RtfEncoding,
         strict: bool,
     ) -> crate::Result<String> {
-        if text.len() > MAX_TEXT_INTERMEDIATE_BYTES {
-            return Err(crate::Error::LimitExceeded {
-                resource: "RTF transport text",
-                observed: text.len(),
-                limit: MAX_TEXT_INTERMEDIATE_BYTES,
-            });
-        }
+        ceiling::TRANSPORT_TEXT.check(text.len())?;
         let mut bytes = SmallVec::<[u8; 64]>::new();
         bytes
             .try_reserve_exact(text.len())
@@ -716,13 +696,7 @@ impl<'a> Parser<'a> {
             } else {
                 bytes.len().saturating_mul(4)
             };
-            if worst_case > MAX_TEXT_INTERMEDIATE_BYTES {
-                return Err(crate::Error::LimitExceeded {
-                    resource: "RTF decoded transport text",
-                    observed: worst_case,
-                    limit: MAX_TEXT_INTERMEDIATE_BYTES,
-                });
-            }
+            ceiling::DECODED_TRANSPORT_TEXT.check(worst_case)?;
             encoding.decode_strict(&bytes, "transport text")?
         } else {
             self.decode_transport_bytes_bounded_with_encoding(
@@ -731,13 +705,7 @@ impl<'a> Parser<'a> {
                 "RTF decoded transport text",
             )?
         };
-        if decoded.len() > MAX_TEXT_INTERMEDIATE_BYTES {
-            return Err(crate::Error::LimitExceeded {
-                resource: "RTF decoded transport text",
-                observed: decoded.len(),
-                limit: MAX_TEXT_INTERMEDIATE_BYTES,
-            });
-        }
+        ceiling::DECODED_TRANSPORT_TEXT.check(decoded.len())?;
         match decoded {
             Cow::Borrowed(value) => {
                 let mut owned = String::new();
@@ -772,9 +740,7 @@ impl<'a> Parser<'a> {
         self.body_text_len = self
             .body_text_len
             .checked_add(arena_text.len())
-            .ok_or_else(|| {
-                crate::Error::MalformedDocument("RTF body text length overflow".to_string())
-            })?;
+            .ok_or_else(|| ceiling::BODY_SIZE.exceeded(usize::MAX))?;
         self.prepare_body_block_push()?;
         self.push_body_block(StyleBlock::new(
             Cow::Borrowed(arena_text),
@@ -929,19 +895,8 @@ impl<'a> Parser<'a> {
         self.revision_text_bytes = self
             .revision_text_bytes
             .checked_add(text.len())
-            .ok_or_else(|| {
-                crate::Error::MalformedDocument(
-                    "RTF aggregate revision text size overflow".to_string(),
-                )
-            })?;
-        if self.revision_text_bytes > super::super::super::annotation::MAX_REVISION_TEXT_TOTAL_BYTES
-        {
-            return Err(crate::Error::LimitExceeded {
-                resource: "aggregate revision text bytes",
-                observed: self.revision_text_bytes,
-                limit: crate::annotation::MAX_REVISION_TEXT_TOTAL_BYTES,
-            });
-        }
+            .ok_or_else(|| ceiling::AGGREGATE_REVISION_TEXT_BYTES.exceeded(usize::MAX))?;
+        ceiling::AGGREGATE_REVISION_TEXT_BYTES.check(self.revision_text_bytes)?;
 
         let previous_event_revision = state
             .revision_event_id
@@ -958,15 +913,8 @@ impl<'a> Parser<'a> {
             && (revision_type != super::super::super::annotation::RevisionType::Deletion
                 || previous.position == start)
         {
-            if previous.content.len().saturating_add(text.len())
-                > super::super::super::annotation::MAX_REVISION_TEXT_BYTES
-            {
-                return Err(crate::Error::LimitExceeded {
-                    resource: "revision text bytes",
-                    observed: previous.content.len().saturating_add(text.len()),
-                    limit: crate::annotation::MAX_REVISION_TEXT_BYTES,
-                });
-            }
+            ceiling::REVISION_TEXT_BYTES
+                .check(previous.content.len().saturating_add(text.len()))?;
             if revision_type == crate::RevisionType::Deletion {
                 self.text_provenance.deletion_run(
                     previous_event_revision.unwrap_or_default(),
@@ -988,13 +936,7 @@ impl<'a> Parser<'a> {
             }
             return Ok(());
         }
-        if self.revisions.len() >= MAX_REVISIONS {
-            return Err(crate::Error::LimitExceeded {
-                resource: "revision count",
-                observed: self.revisions.len() + 1,
-                limit: MAX_REVISIONS,
-            });
-        }
+        ceiling::REVISION_COUNT.check(self.revisions.len() + 1)?;
         let revision = super::super::super::annotation::Revision {
             revision_type,
             author: author_name,

@@ -121,13 +121,7 @@ impl<'a> Lexer<'a> {
     pub(super) fn observe_group_token(&mut self, token: &Token<'a>) -> crate::Result<()> {
         match token {
             Token::OpenBrace => {
-                if self.binary_destinations.len() >= crate::codec::parser::MAX_GROUP_NESTING_DEPTH {
-                    return Err(crate::Error::LimitExceeded {
-                        resource: "group nesting depth",
-                        observed: self.binary_destinations.len() + 1,
-                        limit: crate::codec::parser::MAX_GROUP_NESTING_DEPTH,
-                    });
-                }
+                crate::codec::parser::check_group_depth(self.binary_destinations.len() + 1)?;
                 // The parser owns the format's 32-level structural-depth
                 // diagnostic as well as the destination-aware `binN` ceilings.
                 // Rejecting the next open brace here prevents malformed input

@@ -1,3 +1,4 @@
+use super::ceiling;
 use super::{
     ControlWord, Cow, Destination, LegacyPropertiesBuilder, LegacySimpleKind, LegacyTextBoxBuilder,
     Parser, Token, control_symbol_text, require_parameterless,
@@ -135,30 +136,15 @@ impl<'a> Parser<'a> {
                         direction: builder.direction.unwrap_or_default(),
                     };
                     text_box.validate()?;
-                    if self.legacy_text_boxes.len() >= crate::legacy_text_box::MAX_LEGACY_TEXT_BOXES
-                    {
-                        return Err(crate::Error::LimitExceeded {
-                            resource: "legacy text-box count",
-                            observed: self.legacy_text_boxes.len() + 1,
-                            limit: crate::legacy_text_box::MAX_LEGACY_TEXT_BOXES,
-                        });
-                    }
+                    ceiling::LEGACY_TEXT_BOX_COUNT.check(self.legacy_text_boxes.len() + 1)?;
                     self.legacy_text_box_text_bytes = self
                         .legacy_text_box_text_bytes
                         .checked_add(text_box.text.len())
                         .ok_or_else(|| {
-                            crate::Error::MalformedDocument(
-                                "RTF legacy text-box text size overflow".to_string(),
-                            )
+                            ceiling::AGGREGATE_LEGACY_TEXT_BOX_TEXT.exceeded(usize::MAX)
                         })?;
-                    if self.legacy_text_box_text_bytes
-                        > crate::legacy_text_box::MAX_LEGACY_TEXT_BOX_TOTAL_BYTES
-                    {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF legacy text-box text exceeds the aggregate safety limit"
-                                .to_string(),
-                        ));
-                    }
+                    ceiling::AGGREGATE_LEGACY_TEXT_BOX_TEXT
+                        .check(self.legacy_text_box_text_bytes)?;
                     return Ok(Some(text_box));
                 },
                 Some(Token::OpenBrace)
@@ -360,11 +346,7 @@ impl<'a> Parser<'a> {
                 },
                 None => return Err(crate::Error::UnexpectedEof),
             }
-            if text.len() > crate::legacy_text_box::MAX_LEGACY_TEXT_BOX_BYTES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF legacy text-box text exceeds the safety limit".to_string(),
-                ));
-            }
+            ceiling::LEGACY_TEXT_BOX_TEXT.check(text.len())?;
         }
     }
 
@@ -559,13 +541,7 @@ impl<'a> Parser<'a> {
             primitive,
         };
         drawing.validate()?;
-        if self.legacy_drawings.len() >= crate::MAX_LEGACY_DRAWINGS {
-            return Err(crate::Error::LimitExceeded {
-                resource: "legacy drawing top-level count",
-                observed: self.legacy_drawings.len() + 1,
-                limit: crate::MAX_LEGACY_DRAWINGS,
-            });
-        }
+        ceiling::LEGACY_DRAWING_TOP_LEVEL_COUNT.check(self.legacy_drawings.len() + 1)?;
         Ok(Some(drawing))
     }
 
@@ -639,20 +615,12 @@ impl<'a> Parser<'a> {
         &mut self,
         depth: usize,
     ) -> crate::Result<crate::LegacyDrawingPrimitive<'a>> {
-        if depth > crate::MAX_LEGACY_DRAWING_DEPTH {
-            return Err(Self::legacy_error("nesting exceeds the safety limit"));
-        }
+        ceiling::LEGACY_DRAWING_DEPTH.check(depth)?;
         self.legacy_drawing_primitives = self
             .legacy_drawing_primitives
             .checked_add(1)
-            .ok_or_else(|| Self::legacy_error("primitive count overflow"))?;
-        if self.legacy_drawing_primitives > crate::MAX_LEGACY_DRAWING_PRIMITIVES {
-            return Err(crate::Error::LimitExceeded {
-                resource: "legacy drawing primitive count",
-                observed: self.legacy_drawing_primitives,
-                limit: crate::MAX_LEGACY_DRAWING_PRIMITIVES,
-            });
-        }
+            .ok_or_else(|| ceiling::LEGACY_DRAWING_PRIMITIVE_COUNT.exceeded(usize::MAX))?;
+        ceiling::LEGACY_DRAWING_PRIMITIVE_COUNT.check(self.legacy_drawing_primitives)?;
         self.skip_legacy_whitespace();
         let control = self
             .tokens
@@ -776,13 +744,7 @@ impl<'a> Parser<'a> {
         if count == 0 {
             return Err(Self::legacy_error("polyline must have points"));
         }
-        if count > crate::MAX_LEGACY_DRAWING_POINTS {
-            return Err(crate::Error::LimitExceeded {
-                resource: "legacy drawing polyline point count",
-                observed: count,
-                limit: crate::MAX_LEGACY_DRAWING_POINTS,
-            });
-        }
+        ceiling::LEGACY_DRAWING_POLYLINE_POINT_COUNT.check(count)?;
         self.pos += 1;
         let mut points = Vec::with_capacity(count);
         for _ in 0..count {
@@ -791,14 +753,8 @@ impl<'a> Parser<'a> {
         self.legacy_drawing_points = self
             .legacy_drawing_points
             .checked_add(count)
-            .ok_or_else(|| Self::legacy_error("point count overflow"))?;
-        if self.legacy_drawing_points > crate::MAX_LEGACY_DRAWING_TOTAL_POINTS {
-            return Err(crate::Error::LimitExceeded {
-                resource: "legacy drawing aggregate point count",
-                observed: self.legacy_drawing_points,
-                limit: crate::MAX_LEGACY_DRAWING_TOTAL_POINTS,
-            });
-        }
+            .ok_or_else(|| ceiling::LEGACY_DRAWING_AGGREGATE_POINT_COUNT.exceeded(usize::MAX))?;
+        ceiling::LEGACY_DRAWING_AGGREGATE_POINT_COUNT.check(self.legacy_drawing_points)?;
         let (geometry, properties, _) =
             self.parse_legacy_simple_tail(LegacySimpleKind::Polyline)?;
         Ok(crate::LegacyDrawingPrimitive::Polyline {
@@ -891,13 +847,8 @@ impl<'a> Parser<'a> {
         self.legacy_text_box_text_bytes = self
             .legacy_text_box_text_bytes
             .checked_add(box_text.len())
-            .ok_or_else(|| Self::legacy_error("text-box text size overflow"))?;
-        if self.legacy_text_box_text_bytes > crate::legacy_text_box::MAX_LEGACY_TEXT_BOX_TOTAL_BYTES
-        {
-            return Err(Self::legacy_error(
-                "text-box text exceeds aggregate safety limit",
-            ));
-        }
+            .ok_or_else(|| ceiling::AGGREGATE_LEGACY_TEXT_BOX_TEXT.exceeded(usize::MAX))?;
+        ceiling::AGGREGATE_LEGACY_TEXT_BOX_TEXT.check(self.legacy_text_box_text_bytes)?;
         let text_box = crate::LegacyTextBox {
             text: Cow::Borrowed(self.arena.alloc_str(&box_text)),
             shapes,

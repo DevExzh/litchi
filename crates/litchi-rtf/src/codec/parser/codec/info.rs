@@ -1,6 +1,7 @@
+use super::ceiling;
 use super::{
-    ControlWord, Cow, Destination, DrawingStoryCapture, InfoTextField, InfoTimeField,
-    MAX_GROUP_NESTING_DEPTH, MAX_INFO_TEXT_BYTES, Parser, State, Token, control_symbol_text,
+    ControlWord, Cow, Destination, DrawingStoryCapture, InfoTextField, InfoTimeField, Parser,
+    State, Token, control_symbol_text,
 };
 use std::mem::size_of;
 
@@ -45,11 +46,7 @@ impl<'a> Parser<'a> {
         while self.pos < self.tokens.len() && depth > 0 {
             match self.tokens.get(self.pos) {
                 Some(Token::OpenBrace) => {
-                    if depth >= MAX_GROUP_NESTING_DEPTH {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF info nesting depth exceeds the safety limit".to_string(),
-                        ));
-                    }
+                    ceiling::GROUP_NESTING_DEPTH.check(depth + 1)?;
                     depth += 1;
                     self.pos += 1;
                 },
@@ -83,11 +80,7 @@ impl<'a> Parser<'a> {
                 Some(_) => self.pos += 1,
                 None => break,
             }
-            if value.len() > MAX_INFO_TEXT_BYTES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF info text exceeds the metadata safety limit".to_string(),
-                ));
-            }
+            ceiling::INFO_TEXT.check(value.len())?;
         }
         if depth != 0 {
             return Err(crate::Error::UnexpectedEof);
@@ -128,11 +121,7 @@ impl<'a> Parser<'a> {
         while self.pos < self.tokens.len() && depth > 0 {
             match self.tokens.get(self.pos) {
                 Some(Token::OpenBrace) => {
-                    if depth >= MAX_GROUP_NESTING_DEPTH {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF info nesting depth exceeds the safety limit".to_string(),
-                        ));
-                    }
+                    ceiling::GROUP_NESTING_DEPTH.check(depth + 1)?;
                     depth += 1;
                 },
                 Some(Token::CloseBrace) => depth -= 1,
@@ -247,15 +236,10 @@ impl<'a> Parser<'a> {
                 },
                 Token::Text(text) => {
                     encoded_len = encoded_len.checked_add(text.len()).ok_or_else(|| {
-                        crate::Error::MalformedDocument(
-                            "RTF modern protection password hash text size overflows".to_string(),
-                        )
+                        ceiling::Ceiling::new("password hash text", limit).exceeded(usize::MAX)
                     })?;
-                    if encoded_len > limit {
-                        return Err(crate::Error::MalformedDocument(format!(
-                            "RTF modern protection password hash text group exceeds {limit} bytes"
-                        )));
-                    }
+                    ceiling::Ceiling::new("RTF modern protection password hash text group", limit)
+                        .check(encoded_len)?;
                     for byte in text.bytes() {
                         if byte.is_ascii_whitespace() {
                             continue;
@@ -278,11 +262,7 @@ impl<'a> Parser<'a> {
                                         .to_string(),
                                 ));
                             }
-                            if bytes.len() >= crate::info::MAX_PASSWORD_HASH_BYTES {
-                                return Err(crate::Error::MalformedDocument(
-                                    "RTF passwordhash payload exceeds the safety limit".to_string(),
-                                ));
-                            }
+                            ceiling::PASSWORDHASH_PAYLOAD.check(bytes.len().saturating_add(1))?;
                             bytes.push((high << 4) | nibble);
                             if bytes.len() == crate::info::PASSWORD_HASH_HEADER_BYTES {
                                 let total = bytes
@@ -407,11 +387,7 @@ impl<'a> Parser<'a> {
         while self.pos < self.tokens.len() && depth > 0 {
             match self.tokens.get(self.pos) {
                 Some(Token::OpenBrace) => {
-                    if depth >= MAX_GROUP_NESTING_DEPTH {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF skipped info nesting depth exceeds the safety limit".to_string(),
-                        ));
-                    }
+                    ceiling::GROUP_NESTING_DEPTH.check(depth + 1)?;
                     depth += 1;
                 },
                 Some(Token::CloseBrace) => depth -= 1,
@@ -434,11 +410,7 @@ impl<'a> Parser<'a> {
             };
             match token {
                 Token::OpenBrace => {
-                    if depth >= MAX_GROUP_NESTING_DEPTH {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF skipped nesting depth exceeds the safety limit".to_string(),
-                        ));
-                    }
+                    ceiling::GROUP_NESTING_DEPTH.check(depth + 1)?;
                     depth += 1;
                 },
                 Token::CloseBrace => depth -= 1,
@@ -468,13 +440,7 @@ impl<'a> Parser<'a> {
             };
             match token {
                 Token::OpenBrace => {
-                    if depth >= MAX_GROUP_NESTING_DEPTH {
-                        return Err(crate::Error::LimitExceeded {
-                            resource: "group nesting depth",
-                            observed: depth + 1,
-                            limit: MAX_GROUP_NESTING_DEPTH,
-                        });
-                    }
+                    ceiling::GROUP_NESTING_DEPTH.check(depth + 1)?;
                     depth += 1;
                 },
                 Token::CloseBrace => depth -= 1,

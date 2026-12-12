@@ -1,7 +1,7 @@
+use super::ceiling;
 use super::{
-    ControlWord, Destination, HeaderItem, MAX_OBJECTS, MAX_SHAPE_GROUPS, MAX_SHAPES,
-    ParsedBodyStoryEvent, Parser, RootDrawingOwner, Token, parser_classification_error,
-    require_parameterless,
+    ControlWord, Destination, HeaderItem, ParsedBodyStoryEvent, Parser, RootDrawingOwner, Token,
+    parser_classification_error, require_parameterless,
 };
 
 impl Parser<'_> {
@@ -1035,13 +1035,7 @@ impl Parser<'_> {
                                     "RTF contains multiple background destinations".to_string(),
                                 ));
                             }
-                            if self.shapes.len() >= MAX_SHAPES {
-                                return Err(crate::Error::LimitExceeded {
-                                    resource: "shape count",
-                                    observed: self.shapes.len() + 1,
-                                    limit: MAX_SHAPES,
-                                });
-                            }
+                            ceiling::SHAPE_COUNT.check(self.shapes.len() + 1)?;
                             let shape = self.parse_background_destination()?;
                             self.background_shape_index = Some(self.shapes.len());
                             self.shapes.push(shape);
@@ -1240,13 +1234,7 @@ impl Parser<'_> {
                             .len(),
                         RootDrawingOwner::Body => self.shapes.len(),
                     };
-                    if count >= MAX_SHAPES {
-                        return Err(crate::Error::LimitExceeded {
-                            resource: "shape count",
-                            observed: count + 1,
-                            limit: MAX_SHAPES,
-                        });
-                    }
+                    ceiling::SHAPE_COUNT.check(count + 1)?;
                     let mut shape = self.parse_shape_destination(true)?;
                     match owner {
                         RootDrawingOwner::FieldResult => {
@@ -1378,13 +1366,7 @@ impl Parser<'_> {
                             .len(),
                         RootDrawingOwner::Body => self.shape_groups.len(),
                     };
-                    if count >= MAX_SHAPE_GROUPS {
-                        return Err(crate::Error::LimitExceeded {
-                            resource: "shape group count",
-                            observed: count + 1,
-                            limit: MAX_SHAPE_GROUPS,
-                        });
-                    }
+                    ceiling::SHAPE_GROUP_COUNT.check(count + 1)?;
                     let mut group = self.parse_shape_group_destination()?;
                     match owner {
                         RootDrawingOwner::FieldResult => {
@@ -1515,13 +1497,7 @@ impl Parser<'_> {
                     ));
                 },
                 Token::Control(ControlWord::Object) => {
-                    if self.objects.len() >= MAX_OBJECTS {
-                        return Err(crate::Error::LimitExceeded {
-                            resource: "embedded object count",
-                            observed: self.objects.len() + 1,
-                            limit: MAX_OBJECTS,
-                        });
-                    }
+                    ceiling::EMBEDDED_OBJECT_COUNT.check(self.objects.len() + 1)?;
                     let state = self.current_state()?;
                     if state.destination != Destination::DocumentBody || state.in_table {
                         // The read model holds embedded objects for the

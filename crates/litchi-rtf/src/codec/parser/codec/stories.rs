@@ -1,7 +1,7 @@
+use super::ceiling;
 use super::{
-    ControlWord, Cow, Formatting, MAX_STORY_GROUP_DEPTH, MAX_TEXT_INTERMEDIATE_BYTES,
-    ParsedBodyStoryEvent, Parser, RtfEncoding, SmallVec, State, Token, control_symbol_text,
-    is_section_control, require_parameterless,
+    ControlWord, Cow, Formatting, ParsedBodyStoryEvent, Parser, RtfEncoding, SmallVec, State,
+    Token, control_symbol_text, is_section_control, require_parameterless,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -556,24 +556,12 @@ impl<'a> Parser<'a> {
                             .clone()
                             .map(char::len_utf8)
                             .try_fold(0usize, |total, length| total.checked_add(length))
-                            .ok_or_else(|| {
-                                crate::Error::MalformedDocument(
-                                    "RTF Unicode fallback size overflow".to_string(),
-                                )
-                            })?;
-                        let observed =
-                            remainder.len().checked_add(additional).ok_or_else(|| {
-                                crate::Error::MalformedDocument(
-                                    "RTF Unicode fallback size overflow".to_string(),
-                                )
-                            })?;
-                        if observed > MAX_TEXT_INTERMEDIATE_BYTES {
-                            return Err(crate::Error::LimitExceeded {
-                                resource: "RTF Unicode fallback text",
-                                observed,
-                                limit: MAX_TEXT_INTERMEDIATE_BYTES,
-                            });
-                        }
+                            .ok_or_else(|| ceiling::UNICODE_FALLBACK_TEXT.exceeded(usize::MAX))?;
+                        let observed = remainder
+                            .len()
+                            .checked_add(additional)
+                            .ok_or_else(|| ceiling::UNICODE_FALLBACK_TEXT.exceeded(usize::MAX))?;
+                        ceiling::UNICODE_FALLBACK_TEXT.check(observed)?;
                         remainder.try_reserve_exact(additional).map_err(|_error| {
                             crate::Error::AllocationFailed {
                                 resource: "RTF Unicode fallback text",
@@ -603,16 +591,11 @@ impl<'a> Parser<'a> {
         }
         let mut decoded = self.decode_bounded_utf16(&utf16, "RTF destination Unicode")?;
         let fallback = self.decode_transport_text_strict_with_encoding(&remainder, encoding)?;
-        let observed = decoded.len().checked_add(fallback.len()).ok_or_else(|| {
-            crate::Error::MalformedDocument("RTF Unicode fallback size overflow".to_string())
-        })?;
-        if observed > MAX_TEXT_INTERMEDIATE_BYTES {
-            return Err(crate::Error::LimitExceeded {
-                resource: "RTF Unicode fallback text",
-                observed,
-                limit: MAX_TEXT_INTERMEDIATE_BYTES,
-            });
-        }
+        let observed = decoded
+            .len()
+            .checked_add(fallback.len())
+            .ok_or_else(|| ceiling::UNICODE_FALLBACK_TEXT.exceeded(usize::MAX))?;
+        ceiling::UNICODE_FALLBACK_TEXT.check(observed)?;
         decoded
             .try_reserve_exact(fallback.len())
             .map_err(|_error| crate::Error::AllocationFailed {
@@ -635,13 +618,7 @@ impl<'a> Parser<'a> {
                 .checked_sub(2)
                 .and_then(|index| self.states.get(index))
                 .is_some_and(|state| state.destination == super::Destination::DocumentBody);
-        if self.notes.len() >= super::super::super::section::MAX_NOTES {
-            return Err(crate::Error::LimitExceeded {
-                resource: "note count",
-                observed: self.notes.len() + 1,
-                limit: super::super::super::section::MAX_NOTES,
-            });
-        }
+        ceiling::NOTE_COUNT.check(self.notes.len() + 1)?;
         self.current_note_buffer.clear();
         self.current_note_shapes.clear();
         self.current_note_shape_groups.clear();
@@ -758,13 +735,7 @@ impl<'a> Parser<'a> {
             if self.current_note_buffer.len() != before {
                 self.observe_note_text(origin);
             }
-            if self.current_note_buffer.len() > super::super::super::section::MAX_NOTE_BODY_BYTES {
-                return Err(crate::Error::LimitExceeded {
-                    resource: "note text bytes",
-                    observed: self.current_note_buffer.len(),
-                    limit: crate::section::MAX_NOTE_BODY_BYTES,
-                });
-            }
+            ceiling::NOTE_TEXT_BYTES.check(self.current_note_buffer.len())?;
         }
 
         if !is_footnote && !explicit_reference {
@@ -799,13 +770,7 @@ impl<'a> Parser<'a> {
             .text_bytes()
             .and_then(|added| self.note_text_bytes.checked_add(added))
             .unwrap_or(usize::MAX);
-        if aggregate > crate::section::MAX_NOTE_TEXT_TOTAL_BYTES {
-            return Err(crate::Error::LimitExceeded {
-                resource: "aggregate note text bytes",
-                observed: aggregate,
-                limit: crate::section::MAX_NOTE_TEXT_TOTAL_BYTES,
-            });
-        }
+        ceiling::AGGREGATE_NOTE_TEXT_BYTES.check(aggregate)?;
         note.validate()?;
         self.note_text_bytes = aggregate;
         let index = self.notes.len();
@@ -852,11 +817,7 @@ impl<'a> Parser<'a> {
             self.pos += 1;
             return self.preserve_unknown_destination();
         }
-        if self.states.len() >= MAX_STORY_GROUP_DEPTH {
-            return Err(crate::Error::MalformedDocument(
-                "RTF note-story group nesting exceeds the safety limit".to_string(),
-            ));
-        }
+        ceiling::NOTE_STORY_GROUP_NESTING.check(self.states.len().saturating_add(1))?;
         let state = self.current_state()?.clone();
         self.states.push(state);
         self.pos += 1;
@@ -963,11 +924,7 @@ impl<'a> Parser<'a> {
             }
             if self.current_note_buffer.len() > super::super::super::section::MAX_NOTE_BODY_BYTES {
                 self.states.pop();
-                return Err(crate::Error::LimitExceeded {
-                    resource: "note text bytes",
-                    observed: self.current_note_buffer.len(),
-                    limit: crate::section::MAX_NOTE_BODY_BYTES,
-                });
+                return Err(ceiling::NOTE_TEXT_BYTES.exceeded(self.current_note_buffer.len()));
             }
         }
     }
