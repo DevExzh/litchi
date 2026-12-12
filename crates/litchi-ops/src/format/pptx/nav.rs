@@ -563,7 +563,7 @@ impl<'f> Nav<'f> {
                 if !identity.key.eq_ignore_ascii_case("id") {
                     return Ok(Lookup::NotApplicable);
                 }
-                let Ok(id) = value.trim().parse::<u32>() else {
+                let Ok(id) = litchi_drawingml::lexical::integer::<u32>(value) else {
                     return Ok(Lookup::Missing);
                 };
                 found = summary.series.iter().position(|series| series.index == id);

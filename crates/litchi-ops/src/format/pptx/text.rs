@@ -189,7 +189,9 @@ pub(crate) struct Facts<'a> {
 
 /// A broadcast edits every run, break and field. A paragraph without any
 /// runs targets its paragraph mark, even if the edit would create that mark.
-fn character_targets(paragraph: &Paragraph) -> impl Iterator<Item = Option<&RunProperties>> {
+pub(super) fn character_targets(
+    paragraph: &Paragraph,
+) -> impl Iterator<Item = Option<&RunProperties>> {
     let mark = paragraph
         .runs
         .is_empty()

@@ -30,7 +30,6 @@ impl DrawingKey {
     }
 
     pub(super) fn stage(self, format: &mut DrawingFormat, v: Option<Scalar<'_>>) -> Result<()> {
-        let invalid = || Error::new(Code::InvalidValue, "invalid drawing property value");
         if self.assigned(format) {
             return Err(Error::new(
                 Code::InvalidValue,
@@ -70,12 +69,7 @@ impl DrawingKey {
                 let mut count = 0;
                 for side in s.split(',') {
                     let side = side.trim();
-                    let n = side
-                        .strip_suffix('%')
-                        .unwrap_or(side)
-                        .parse()
-                        .map_err(|_| invalid())?;
-                    *edges.get_mut(count).ok_or_else(invalid)? = crop_percent(n)?;
+                    *edges.get_mut(count).ok_or_else(invalid)? = crop_percent(side)?;
                     count += 1;
                 }
                 let [l, t, r, b] = edges;
@@ -87,7 +81,7 @@ impl DrawingKey {
                 }
                 .map(Some);
             },
-            (Self::CropSide(i), Some(Scalar::Number(n))) => format.crop[i] = Some(crop_percent(n)?),
+            (Self::CropSide(i), Some(Scalar::Number(n))) => format.crop[i] = Some(crop_number(n)?),
             (Self::Line, Some(Scalar::Text(s))) => {
                 let mut parts = s.split(':');
                 let color = parts.next().ok_or_else(invalid)?;
@@ -143,7 +137,8 @@ impl DrawingKey {
                     if join != "miter" || format.miter_limit.is_some() {
                         return Err(invalid());
                     }
-                    format.miter_limit = Some(lim.trim().parse().map_err(|_| invalid())?);
+                    format.miter_limit =
+                        Some(litchi_drawingml::lexical::integer(lim).map_err(|_| invalid())?);
                 }
                 format.join = Some(join);
             },
@@ -160,7 +155,19 @@ impl DrawingKey {
     }
 }
 
-fn crop_percent(n: f64) -> Result<i32> {
+fn invalid() -> Error {
+    Error::new(Code::InvalidValue, "invalid drawing property value")
+}
+
+fn crop_percent(value: &str) -> Result<i32> {
+    if value.ends_with('%') {
+        return litchi_drawingml::lexical::percentage_in(value, 0, 100_000).map_err(|_| invalid());
+    }
+    let n = litchi_drawingml::lexical::number(value).map_err(|_| invalid())?;
+    crop_number(n)
+}
+
+fn crop_number(n: f64) -> Result<i32> {
     if !(0.0..=100.0).contains(&n) {
         return Err(Error::new(
             Code::InvalidValue,

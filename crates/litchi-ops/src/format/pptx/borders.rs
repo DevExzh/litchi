@@ -36,10 +36,7 @@ pub(super) fn parse(value: Scalar<'_>) -> Result<CellBorder> {
     let (width, dash, color) = if value.contains(';') {
         let mut parts = value.split(';').map(str::trim);
         let style = parts.next().ok_or_else(invalid)?;
-        let eighths: u32 = parts
-            .next()
-            .ok_or_else(invalid)?
-            .parse()
+        let eighths: u32 = litchi_drawingml::lexical::integer(parts.next().ok_or_else(invalid)?)
             .map_err(|_| invalid())?;
         let width = (i64::from(eighths) * 12_700 + 4) / 8;
         let color = parts.next().unwrap_or("000000");

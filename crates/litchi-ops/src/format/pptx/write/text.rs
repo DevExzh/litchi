@@ -192,7 +192,11 @@ impl TextValues {
         &self,
         run: &litchi_drawingml::text::body::Run,
     ) -> bool {
-        let properties = &run.properties;
+        self.text.as_deref().is_some_and(|text| text != run.text)
+            || self.character_changed(&run.properties)
+    }
+
+    fn character_changed(&self, properties: &litchi_drawingml::text::body::RunProperties) -> bool {
         fn face(font: &Option<litchi_drawingml::text::body::Font>) -> Option<&str> {
             font.as_ref().map(|font| font.typeface.as_str())
         }
@@ -205,8 +209,7 @@ impl TextValues {
                 },
                 _ => None,
             });
-        self.text.as_deref().is_some_and(|text| text != run.text)
-            || self.bold.is_some_and(|value| value != properties.bold)
+        self.bold.is_some_and(|value| value != properties.bold)
             || self.italic.is_some_and(|value| value != properties.italic)
             || self
                 .size
@@ -233,7 +236,7 @@ impl TextValues {
     }
 
     /// Whether the assignments change a paragraph: its alignment, or any of
-    /// its runs. Paragraph text is not coalesced.
+    /// its character targets, including the mark of an empty paragraph.
     pub(in crate::format::pptx) fn paragraph_changed(
         &self,
         paragraph: &litchi_drawingml::text::body::Paragraph,
@@ -245,7 +248,11 @@ impl TextValues {
         };
         self.align
             .is_some_and(|value| value != paragraph.properties.alignment)
-            || (!runs.is_empty() && paragraph.runs.iter().any(|run| runs.run_changed(run)))
+            || (!runs.is_empty()
+                && super::super::text::character_targets(paragraph).any(|target| match target {
+                    Some(properties) => runs.character_changed(properties),
+                    None => runs.character_changed(&Default::default()),
+                }))
     }
 
     /// The assigned text, if any.
@@ -802,16 +809,21 @@ fn scaled(value: f64, scale: f64, min: i32, max: i32) -> Result<i32> {
 }
 
 fn percent(s: &str) -> Result<u32> {
-    Ok(scaled(
-        s.trim()
-            .strip_suffix('%')
-            .unwrap_or(s.trim())
-            .parse()
-            .map_err(|_| invalid_format())?,
+    Ok(percent_input(s.trim(), 0, 100_000)? as u32)
+}
+
+// Unqualified editor values are whole percentages. Only the explicit
+// percent form shares the XML wire units.
+fn percent_input(s: &str, min: i32, max: i32) -> Result<i32> {
+    if s.ends_with('%') {
+        return litchi_drawingml::lexical::percentage_in(s, min, max).map_err(|_| invalid_format());
+    }
+    scaled(
+        litchi_drawingml::lexical::number(s).map_err(|_| invalid_format())?,
         1000.0,
-        0,
-        100_000,
-    )? as u32)
+        min,
+        max,
+    )
 }
 
 fn insets(s: &str) -> Result<[i32; 4]> {
@@ -835,15 +847,7 @@ fn baseline(value: &str) -> Result<i32> {
         "super" => Ok(30_000),
         "sub" => Ok(-25_000),
         "false" | "none" => Ok(0),
-        s => scaled(
-            s.strip_suffix('%')
-                .unwrap_or(s)
-                .parse()
-                .map_err(|_| invalid_format())?,
-            1000.0,
-            i32::MIN,
-            i32::MAX,
-        ),
+        s => percent_input(s, i32::MIN, i32::MAX),
     }
 }
 
@@ -851,19 +855,19 @@ fn line_spacing(value: &str) -> Result<Spacing> {
     let value = value.trim();
     if let Some(points) = value.strip_suffix("pt") {
         return Ok(Spacing::Points(scaled(
-            points.parse().map_err(|_| invalid_format())?,
+            litchi_drawingml::lexical::number(points).map_err(|_| invalid_format())?,
             100.0,
             0,
             158_400,
         )? as u32));
     }
-    let (amount, scale) = match value.strip_suffix('%') {
-        Some(pct) => (pct, 1000.0),
-        None => (value.strip_suffix('x').unwrap_or(value), 100_000.0),
-    };
+    if value.ends_with('%') {
+        return Ok(Spacing::Percent(percent_input(value, 0, 13_200_000)? as u32));
+    }
+    let amount = value.strip_suffix('x').unwrap_or(value);
     Ok(Spacing::Percent(scaled(
-        amount.parse().map_err(|_| invalid_format())?,
-        scale,
+        litchi_drawingml::lexical::number(amount).map_err(|_| invalid_format())?,
+        100_000.0,
         0,
         13_200_000,
     )? as u32))
