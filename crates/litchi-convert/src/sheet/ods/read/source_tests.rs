@@ -2144,3 +2144,18 @@ fn strict_fixed_grid_checks_styles_direct_references_and_covered_cells() {
         }
     }
 }
+
+#[test]
+fn format_resets_omitted_by_the_binary_writer_do_not_reserve_a_second_cell() {
+    let input = sample(
+        Kind::Spreadsheet,
+        r##"<style:style style:name="Tint" style:family="table-cell"><style:table-cell-properties fo:background-color="#aa1133"/></style:style><style:style style:name="Plain" style:family="table-cell"/>"##,
+        r#"<table:table table:name="Data"><table:table-column table:number-columns-repeated="10"/>
+        <table:table-row table:default-cell-style-name="Tint" table:number-rows-repeated="180000"><table:table-cell table:style-name="Plain" table:number-columns-repeated="10"/></table:table-row></table:table>"#,
+    );
+    let options = Options::new();
+    let book =
+        read_for_target(&input, FileFormat::Xlsb, None, &mut Recorder::new(&options)).unwrap();
+    assert_eq!(book.sheets[0].cells.len(), 1_800_000);
+    assert!(book.sheets[0].cells.iter().all(|c| c.xf == 0));
+}

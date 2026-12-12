@@ -99,6 +99,7 @@ pub(in crate::sheet) fn read_for_target(
     }
     formats.named_styles(common.iter().chain([&doc]), &mut book, target, rec)?;
     let mut retained = 0u64;
+    let mut binary_cells = 0u64;
     let mut ambiguous_outline = None;
     let mut cell_destinations = false;
     let mut has_formulas = false;
@@ -298,6 +299,7 @@ pub(in crate::sheet) fn read_for_target(
             rec,
             index: i,
             retained: &mut retained,
+            binary_cells: &mut binary_cells,
             hidden_default,
             target,
         };
@@ -1000,6 +1002,7 @@ struct Grid<'a, 'src, 'opts> {
     rec: &'a mut Recorder<'opts>,
     index: usize,
     retained: &'a mut u64,
+    binary_cells: &'a mut u64,
     cell_destinations: &'a mut bool,
     has_formulas: &'a mut bool,
     conditional_columns: Vec<(u32, u32, Node<'src, 'src>)>,
@@ -1313,6 +1316,37 @@ impl Grid<'_, '_, '_> {
             // Complete a row before repeating it so the writer can stream its cells in order.
             let width = end - first_cell;
             let extra_rows = last - row - 1;
+            if self.target == FileFormat::Xlsb {
+                // The binary builder retains the grid while the source cells
+                // remain live. It omits default blanks, including XF resets.
+                // Count the actual writer slots for one row before repeating it.
+                type BinaryRecord = (
+                    u32,
+                    u32,
+                    litchi_core::sheet::CellValue,
+                    u32,
+                    Option<litchi_xlsb::ParsedFormula>,
+                    u16,
+                );
+                let written = sheet.cells[first_cell..]
+                    .iter()
+                    .filter(|c| {
+                        c.xf != 0 || c.formula.is_some() || !matches!(c.value, Value::Blank)
+                    })
+                    .count() as u64;
+                *self.binary_cells += written * u64::from(last - row);
+                let bytes = *self.retained * size_of::<Cell>() as u64
+                    + *self.binary_cells * size_of::<BinaryRecord>() as u64;
+                let maximum = litchi_odf_common::SemanticLimits::default().max_content_bytes();
+                if bytes > maximum {
+                    return Err(limit(
+                        FORMAT,
+                        litchi_odf_common::SemanticLimitKind::ContentBytes,
+                        bytes,
+                        maximum,
+                    ));
+                }
+            }
             if extra_rows > 0 {
                 sheet.cells.reserve(extra_rows as usize * width);
                 for repeated in row + 1..last {
@@ -1535,30 +1569,6 @@ impl Grid<'_, '_, '_> {
                 .charge(cells.saturating_mul(size_of::<Cell>() as u64), FORMAT)?;
         }
         *self.retained = self.retained.saturating_add(cells);
-        // The XLSB builder retains a second grid while the source cells
-        // remain live. Count the key, value, XF and optional formula slot
-        // even for blank formatting overrides. These fixed records use the
-        // document content budget, independently of repeated text.
-        if self.target == FileFormat::Xlsb {
-            type BinaryRecord = (
-                u32,
-                u32,
-                litchi_core::sheet::CellValue,
-                u32,
-                Option<litchi_xlsb::ParsedFormula>,
-                u16,
-            );
-            let bytes = (size_of::<Cell>() + size_of::<BinaryRecord>()) as u64;
-            let limit_bytes = litchi_odf_common::SemanticLimits::default().max_content_bytes();
-            if *self.retained > limit_bytes / bytes {
-                return Err(limit(
-                    FORMAT,
-                    litchi_odf_common::SemanticLimitKind::ContentBytes,
-                    self.retained.saturating_mul(bytes),
-                    limit_bytes,
-                ));
-            }
-        }
         let maximum = litchi_odf_common::SemanticLimits::default().max_cached_cells();
         if *self.retained > maximum {
             return Err(Error::read(
