@@ -18,10 +18,10 @@ use crate::error::{Error, Result};
 use crate::options::Options;
 use crate::report::{Converted, Recorder};
 
-struct Model {
-    indexed_operands: Vec<(usize, String)>,
+pub(super) struct Model {
+    pub(super) indexed_operands: Vec<(usize, String)>,
     objects: litchi_xlsx::authoring::ObjectParts,
-    workbook: Workbook,
+    pub(super) workbook: Workbook,
     // SpreadsheetML ISO dates occupy string slots in the authoring model.
     #[cfg(feature = "ods")]
     iso_dates: std::collections::HashSet<u32>,
@@ -131,12 +131,12 @@ fn read(
                 xlsb_open_options(recorder.options())?,
             )
             .map_err(|error| Error::read(source, error))?;
-            let workbook = xlsb::read::read(&package, target, recorder)?;
+            let model = xlsb::read::read(&package, target, recorder)?;
             #[cfg(feature = "ods")]
             if target == FileFormat::Ods {
-                super::ods::source::opc(package.opc_package(), source, &workbook, recorder)?;
+                super::ods::source::opc(package.opc_package(), source, &model.workbook, recorder)?;
             }
-            Ok(Model::from(workbook))
+            Ok(model)
         },
         _ => Err(Error::not_implemented(source, target)),
     }
@@ -168,13 +168,15 @@ fn write(
                 )
             })
         },
-        FileFormat::Xls => finish_xls(workbook, recorder)?.try_map(|output| {
-            write_limited(
-                options,
-                |sink| output.write_to(sink),
-                |error| Error::write(target, error),
-            )
-        }),
+        FileFormat::Xls => {
+            finish_xls(workbook, &model.indexed_operands, recorder)?.try_map(|output| {
+                write_limited(
+                    options,
+                    |sink| output.write_to(sink),
+                    |error| Error::write(target, error),
+                )
+            })
+        },
         FileFormat::Xlsb => {
             let package = xlsb::write::write(&workbook, &model.indexed_operands, &mut recorder)?;
             recorder.finish(package).try_map(|output| {

@@ -335,6 +335,8 @@ pub enum NameOutput {
     SpreadsheetMl,
     /// Compile a shadowed workbook reference directly to its binary ordinal.
     Xlsb,
+    /// Compile a shadowed workbook reference directly to its BIFF8 ordinal.
+    Xls,
 }
 
 /// SpreadsheetML spelling of each original ordinal and any live alias
@@ -431,7 +433,7 @@ impl NameProjection {
                 let Some(local) = shadows.get(&p.reference.to_lowercase()) else {
                     continue;
                 };
-                if output == NameOutput::Xlsb {
+                if matches!(output, NameOutput::Xlsb | NameOutput::Xls) {
                     p.indexed_operand = true;
                 } else {
                     p.alias_sheet = grids.iter().copied().find(|i| !local.contains(i));

@@ -135,7 +135,7 @@ pub fn xlsx_to_xls(
 ) -> Result<Converted<litchi_xls::Package>> {
     let mut recorder = Recorder::new(options);
     let workbook = xlsx::read::read(source, FileFormat::Xls, &mut recorder)?;
-    finish_xls(workbook, recorder)
+    finish_xls(workbook, &[], recorder)
 }
 
 /// Converts an XLSB package into an XLS workbook.
@@ -149,8 +149,8 @@ pub fn xlsb_to_xls(
     options: &Options,
 ) -> Result<Converted<litchi_xls::Package>> {
     let mut recorder = Recorder::new(options);
-    let workbook = xlsb::read::read(source, FileFormat::Xls, &mut recorder)?;
-    finish_xls(workbook, recorder)
+    let model = xlsb::read::read(source, FileFormat::Xls, &mut recorder)?;
+    finish_xls(model.workbook, &model.indexed_operands, recorder)
 }
 
 /// Converts an XLSX package into an XLSB package.
@@ -180,9 +180,9 @@ pub fn xlsb_to_xlsx(
     options: &Options,
 ) -> Result<Converted<litchi_xlsx::Package>> {
     let mut recorder = Recorder::new(options);
-    let workbook = xlsb::read::read(source, FileFormat::Xlsx, &mut recorder)?;
+    let model = xlsb::read::read(source, FileFormat::Xlsx, &mut recorder)?;
     finish_xlsx(
-        workbook,
+        model.workbook,
         litchi_xlsx::authoring::PivotParts::default(),
         Default::default(),
         recorder,
@@ -217,9 +217,10 @@ fn write_and_open_xlsx(
 /// Writes `workbook` as XLS and reopens it with `litchi-xls`.
 fn finish_xls(
     workbook: model::Workbook,
+    indexed_operands: &[(usize, String)],
     mut recorder: Recorder<'_>,
 ) -> Result<Converted<litchi_xls::Package>> {
-    let bytes = xls::write::write(&workbook, &mut recorder)?;
+    let bytes = xls::write::write(&workbook, indexed_operands, &mut recorder)?;
     let package =
         litchi_xls::Package::from_bytes_with_options(&bytes, xls_open_options(recorder.options())?)
             .map_err(|error| Error::write(FileFormat::Xls, error))?;

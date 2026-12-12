@@ -770,3 +770,35 @@ fn xls_export_disambiguates_user_and_builtin_names_before_scope_fallback() {
         }
     }
 }
+
+#[test]
+fn xls_workbook_aliases_select_the_first_sheet_but_binary_ordinals_are_explicit() {
+    for builtin in [false, true] {
+        for shadow in 0..2 {
+            let case = Case {
+                shadow,
+                builtin,
+                local: false,
+                nested: true,
+            };
+            for source in [FileFormat::Xlsx, FileFormat::Xlsb] {
+                let input = if source == FileFormat::Xlsx {
+                    case.xlsx()
+                } else {
+                    case.native(source)
+                };
+                let bytes = strict_export(&input, FileFormat::Xls);
+                let pkg = litchi_xls::Package::from_bytes(&bytes).unwrap();
+                let defs = pkg.reader_ref().unwrap().defined_name_records();
+                let alias = defs.iter().find(|n| n.name == "FirstAlias").unwrap();
+                let expected = if source == FileFormat::Xlsx && shadow == 0 {
+                    2
+                } else {
+                    1
+                };
+                assert_eq!(alias.formula_tokens[0] & 0x1f, 3);
+                assert_eq!(alias.formula_tokens[1], expected, "{source:?} {case:?}");
+            }
+        }
+    }
+}

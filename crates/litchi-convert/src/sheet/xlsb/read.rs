@@ -86,14 +86,18 @@ pub(crate) fn read(
     package: &Package,
     target: FileFormat,
     recorder: &mut Recorder<'_>,
-) -> Result<Workbook> {
+) -> Result<crate::sheet::ir::Model> {
     let source = package
         .workbook()
         .map_err(|error| Error::read(FileFormat::Xlsb, error))?;
-    let projection = matches!(target, FileFormat::Xls | FileFormat::Xlsx)
-        .then(|| source.spreadsheetml_formulas())
-        .transpose()
-        .map_err(|e| Error::read(FileFormat::Xlsb, e))?;
+    let mut indexed_operands = Vec::new();
+    let projection = match target {
+        FileFormat::Xls => Some(source.project_formulas(litchi_sheet::names::NameOutput::Xls)),
+        FileFormat::Xlsx => Some(source.spreadsheetml_formulas()),
+        _ => None,
+    }
+    .transpose()
+    .map_err(|e| Error::read(FileFormat::Xlsb, e))?;
     let mut workbook = Workbook {
         date1904: source.is_1904_date_system(),
         active_sheet: source.active_catalog_position().unwrap_or(0),
@@ -513,10 +517,14 @@ pub(crate) fn read(
         };
         if let Some(p) = &projection {
             let plan = p.projection();
+            let declaration = plan.declaration(index).expect("known BrtName ordinal");
+            if let Some(operand) = declaration.indexed_operand() {
+                indexed_operands.push((workbook.names.len(), operand.to_owned()));
+            }
             super::super::names::publish(
                 &mut workbook,
                 &plan.table().entries()[index],
-                plan.declaration(index).expect("known BrtName ordinal"),
+                declaration,
                 definition,
                 recorder,
             )?;
@@ -524,5 +532,7 @@ pub(crate) fn read(
             workbook.names.push(definition);
         }
     }
-    Ok(workbook)
+    let mut model = crate::sheet::ir::Model::from(workbook);
+    model.indexed_operands = indexed_operands;
+    Ok(model)
 }

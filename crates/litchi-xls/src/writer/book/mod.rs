@@ -278,7 +278,29 @@ pub(crate) fn write_with_property_streams(
     options: crate::OpenOptions<'_>,
     property_streams_override: Option<Vec<(&'static str, Vec<u8>)>>,
 ) -> Result<Written, WriteError> {
-    let mut writer = Writer::new(book);
+    publish(Writer::new(book, None), options, property_streams_override)
+}
+
+/// Write SpreadsheetML operands, retaining any explicitly selected binary
+/// name ordinals. Each pair binds a reserved formula spelling to a zero-based
+/// declaration in `book.names`.
+pub fn write_projected(
+    book: &Book,
+    indexed_operands: &[(usize, String)],
+) -> Result<Written, WriteError> {
+    publish(
+        Writer::new(book, Some(indexed_operands)),
+        crate::OpenOptions::default(),
+        None,
+    )
+}
+
+fn publish(
+    mut writer: Writer<'_>,
+    options: crate::OpenOptions<'_>,
+    property_streams_override: Option<Vec<(&'static str, Vec<u8>)>>,
+) -> Result<Written, WriteError> {
+    let book = writer.book;
     let features = writer.features();
     let stream = writer.workbook_stream();
     let mut ole = litchi_cfb::writer::OleWriter::new();
@@ -427,6 +449,7 @@ struct Links<'a> {
     /// NAME records: the book's names first, then `_xlfn.` function names.
     names: Vec<NameRecord>,
     bindings: litchi_sheet::names::NameTable,
+    syntax: litchi_sheet::names::NameSyntax,
     /// The sheet whose formula is being encoded.
     current_sheet: Option<usize>,
 }
@@ -553,7 +576,7 @@ impl EncodeContext for Links<'_> {
                     name,
                     litchi_sheet::names::NameScope::from_sheet(self.current_sheet),
                     |sheet| self.book.sheet_index(sheet),
-                    litchi_sheet::names::NameSyntax::Biff,
+                    self.syntax,
                 )?;
                 let index = u16::try_from(binding.ordinal + 1).ok()?;
                 if name.scope == SheetScope::Local {
@@ -801,7 +824,7 @@ struct Writer<'a> {
 }
 
 impl<'a> Writer<'a> {
-    fn new(book: &'a Book) -> Self {
+    fn new(book: &'a Book, projected: Option<&[(usize, String)]>) -> Self {
         let palette: Vec<RGBColor> = match &book.palette {
             Some(palette) => palette.to_vec(),
             None => crate::palette::DEFAULT_PALETTE
@@ -819,6 +842,11 @@ impl<'a> Writer<'a> {
                 xti: Vec::new(),
                 names: Vec::new(),
                 bindings: Default::default(),
+                syntax: if projected.is_some() {
+                    litchi_sheet::names::NameSyntax::SpreadsheetMl
+                } else {
+                    litchi_sheet::names::NameSyntax::Biff
+                },
                 current_sheet: None,
             },
             formulas: Vec::new(),
@@ -836,7 +864,7 @@ impl<'a> Writer<'a> {
         };
         writer.sheet_names();
         writer.layout_xfs();
-        writer.encode_names();
+        writer.encode_names(projected.unwrap_or_default());
         writer.encode_formulas();
         writer
     }
@@ -939,7 +967,7 @@ impl<'a> Writer<'a> {
         self.xfs = XfLayout { style, cell, order };
     }
 
-    fn encode_names(&mut self) {
+    fn encode_names(&mut self, indexed_operands: &[(usize, String)]) {
         // Every name gets a NAME record first, so formulas can refer to
         // names defined later in the list.
         for name in &self.book.names {
@@ -963,14 +991,15 @@ impl<'a> Writer<'a> {
                 tokens: Encoded::default(),
             });
         }
+        for (ordinal, operand) in indexed_operands {
+            self.links.bindings.bind_indexed_operand(operand, *ordinal);
+        }
         for (index, name) in self.book.names.iter().enumerate() {
             let Some(formula) = &name.formula else {
                 continue;
             };
-            self.links.current_sheet = match name.scope {
-                NameScope::Workbook => None,
-                NameScope::Sheet(sheet) => Some(sheet),
-            };
+            self.links.current_sheet =
+                Some(self.links.bindings.entries()[index].scope.formula_sheet());
             match formula_expr::encode(&normalized(formula), Root::Name, &mut self.links) {
                 Ok(tokens) => self.links.names[index].tokens = tokens,
                 Err(error) => {

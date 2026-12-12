@@ -124,11 +124,20 @@ impl Workbook {
     pub fn spreadsheetml_formulas(
         &self,
     ) -> crate::package::error::Result<SpreadsheetMlFormulas<'_>> {
+        self.project_formulas(litchi_sheet::names::NameOutput::SpreadsheetMl)
+    }
+
+    /// Render indexed formula operands for a specific target. Binary targets
+    /// can bind the projected operand directly to a target name ordinal.
+    pub fn project_formulas(
+        &self,
+        output: litchi_sheet::names::NameOutput,
+    ) -> crate::package::error::Result<SpreadsheetMlFormulas<'_>> {
         let mut projection = Arc::new(litchi_sheet::names::NameProjection::new(
             (*self.formula_context.name_bindings).clone(),
             self.formula_context.worksheet_names.to_vec(),
             &self.worksheet_positions,
-            litchi_sheet::names::NameOutput::SpreadsheetMl,
+            output,
         ));
         let mut context = self.formula_context.clone();
         context.name_projection = Some(Arc::clone(&projection));
