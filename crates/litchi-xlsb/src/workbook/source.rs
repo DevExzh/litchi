@@ -1428,7 +1428,9 @@ impl SourceBackedWorksheet {
     /// Returns an error for a non-worksheet, malformed worksheet records,
     /// invalid row order or row numbers, an unreadable cached value, an
     /// invalid formula or related comments part, an unsupported worksheet
-    /// feature, a limit violation or a source failure.
+    /// feature, missing PivotTable formula context, a limit violation or a
+    /// source failure. Only completed walks publish worksheet repairs in
+    /// [`SourceBackedWorkbook::read_tolerance_report`].
     pub fn visit_cached_values<B>(
         &self,
         visit: impl FnMut(crate::binary_index::CellOffset, CellValue) -> ControlFlow<B>,
@@ -1854,11 +1856,6 @@ impl SourceBackedWorksheet {
     }
 
     fn parse_materialized(&self, partname: PackURI) -> Result<Worksheet> {
-        if self.inner.incomplete_formula_context {
-            return Err(Error::UnsupportedFeature(
-                "source-backed XLSB worksheet materialization requires deferred PivotTable formula owners",
-            ));
-        }
         let part = self.inner.package.part(&partname)?;
         let mut worksheet = Worksheet::new(self.metadata().name.clone());
         let (_, report) = self.walk_selected(&part, None, &mut worksheet)?;
@@ -1875,6 +1872,11 @@ impl SourceBackedWorksheet {
         scan_limits: Option<crate::binary_index::Limits>,
         sink: &mut S,
     ) -> Result<(ControlFlow<S::Break>, ToleranceReport)> {
+        if self.inner.incomplete_formula_context {
+            return Err(Error::UnsupportedFeature(
+                "source-backed XLSB worksheet materialization requires deferred PivotTable formula owners",
+            ));
+        }
         let context = SheetContext {
             sheet: self,
             loaded: OnceCell::new(),

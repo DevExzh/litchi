@@ -14,6 +14,8 @@ use std::ops::ControlFlow;
 
 #[path = "worksheet_value_parity/groups.rs"]
 mod groups;
+#[path = "worksheet_value_parity/mutations.rs"]
+mod mutations;
 #[path = "worksheet_value_parity/records.rs"]
 mod records;
 
@@ -70,11 +72,21 @@ fn package(sheet: &[u8], deflate: bool, hidden: bool) -> Vec<u8> {
 }
 
 fn repackage(source: &[u8], sheet: &[u8], deflate: bool, hidden: bool) -> Vec<u8> {
+    replace_part(source, SHEET, sheet, deflate, hidden)
+}
+
+fn replace_part(
+    source: &[u8],
+    target: &str,
+    payload: &[u8],
+    deflate: bool,
+    hidden: bool,
+) -> Vec<u8> {
     let archive = ArchiveReader::new(source, ArchiveLimits::default()).unwrap();
     let mut writer = StreamingArchiveWriter::new(StreamingArchiveLimits::default());
     for name in archive.file_names() {
         let bytes = match name {
-            SHEET => sheet.to_vec(),
+            name if name == target => payload.to_vec(),
             "xl/workbook.bin" if hidden => {
                 change(&archive.read(name).unwrap(), kind::BUNDLE_SH, |d| d[0] = 1)
             },
@@ -179,8 +191,8 @@ fn compare_with_limits(bytes: &[u8], limits: Limits) -> Result<Vec<(u16, u32)>, 
                     _ => assert_eq!(left, right, "cell ({r}, {c})"),
                 }
             }
+            assert_eq!(grid_report, stream_report);
             let repairs = extensions(&grid_report);
-            assert_eq!(repairs, extensions(&stream_report));
             Ok(repairs)
         },
         (Err(left), Err(right)) => {
@@ -475,5 +487,38 @@ fn a_bad_row_header_cannot_commit_the_buffered_row() {
         });
         assert!(result.is_err());
         assert_eq!(calls, 0);
+    }
+}
+
+#[test]
+fn repairs_are_published_once_after_complete_walks() {
+    let extended = change(&sheet(), kind::CELL_RK, |d| d.push(0));
+    for grid_first in [false, true] {
+        let book = SourceBackedWorkbook::from_reader(Cursor::new(package(&extended, true, false)))
+            .unwrap();
+        let sheet = book.worksheet_by_index(0).unwrap().unwrap();
+        let repairs = || extensions(&book.read_tolerance_report().unwrap());
+        assert!(
+            sheet
+                .visit_cached_values(|_, _| ControlFlow::Break(()))
+                .unwrap()
+                .is_break()
+        );
+        assert!(repairs().is_empty());
+        if grid_first {
+            sheet.grid().unwrap();
+        }
+        for _ in 0..2 {
+            assert!(
+                sheet
+                    .visit_cached_values(|_, _| ControlFlow::<()>::Continue(()))
+                    .unwrap()
+                    .is_continue()
+            );
+            assert_eq!(repairs(), [(kind::CELL_RK.get(), 1)]);
+        }
+        sheet.grid().unwrap();
+        assert_eq!(repairs(), [(kind::CELL_RK.get(), 1)]);
+        assert!(extensions(&book.tolerance_report()).is_empty());
     }
 }

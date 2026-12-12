@@ -29,7 +29,7 @@ pub(crate) fn decode_string_with(
 
 /// One record in the streaming reader's current window. Its payload is
 /// available until the next fetch, including across a lookahead.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct Frame {
     pub(crate) kind: Kind,
     pub(crate) offset: usize,
@@ -788,6 +788,44 @@ impl NameRecord {
 )]
 mod tests {
     use super::*;
+
+    #[test]
+    fn record_offsets_and_lookahead_survive_every_chunk_boundary() {
+        use crate::raw::{Encoder, Records};
+        let mut bytes = Vec::new();
+        let mut writer = Encoder::new(&mut bytes, Limits::DEFAULT);
+        writer.write_record(kind::BEGIN_SHEET_DATA, &[]).unwrap();
+        writer.write_record(kind::CELL_ST, &[7; 160]).unwrap();
+        writer.write_record(kind::END_SHEET_DATA, &[]).unwrap();
+        for split in 0..=bytes.len() {
+            let mut iter = Stream::new(bytes[..split].chain(&bytes[split..]), Limits::DEFAULT);
+            for expected in Records::new(&bytes, Limits::DEFAULT).map(|record| record.unwrap()) {
+                let peek = iter.peek().unwrap();
+                assert_eq!(peek.kind, expected.kind());
+                let frame = iter.next_record().unwrap();
+                assert_eq!(frame.offset, expected.offset());
+                assert_eq!(iter.payload(frame), expected.payload());
+            }
+            assert!(iter.try_read_type().unwrap().is_none());
+        }
+    }
+
+    #[test]
+    fn stopped_streams_need_not_decode_a_malformed_tail() {
+        let bytes = [0, 1, 0, 5, 8, 1];
+        let expected = Error::from(
+            crate::raw::Records::new(&bytes, Limits::DEFAULT)
+                .nth(1)
+                .unwrap()
+                .unwrap_err(),
+        )
+        .to_string();
+        for split in 0..=bytes.len() {
+            let mut iter = Stream::new(bytes[..split].chain(&bytes[split..]), Limits::DEFAULT);
+            assert_eq!(iter.next_record().unwrap().offset, 0);
+            assert_eq!(iter.next_record().unwrap_err().to_string(), expected);
+        }
+    }
 
     fn wide_string(value: &str) -> Vec<u8> {
         let mut data = (value.encode_utf16().count() as u32).to_le_bytes().to_vec();
