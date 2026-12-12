@@ -1612,3 +1612,115 @@ fn structured_numbers_views_refuse_unprojected_selections() {
         }
     }
 }
+
+#[test]
+fn imports_typed_csv_into_one_table_and_reverses_the_commit() {
+    use litchi_ops::capabilities::Verb;
+    use litchi_ops::import::Options as Import;
+    let file = create(FileFormat::Numbers).unwrap();
+    assert!(file.capabilities().verb(Verb::Import).is_supported());
+    assert!(!file.capabilities().verb(Verb::Evaluate).is_supported());
+    let original = file.to_bytes().unwrap();
+    let csv = b"\"City, State\",count,active,joined\r\nParis,-2.5,true,2001-01-01T00:01:00\r\n";
+    let path = "/sheet[1]/table[1]/B2";
+    let commit = file.import(path, csv, &Import::csv().header(true)).unwrap();
+    let summary = commit.value();
+    assert_eq!(
+        (
+            summary.cells(),
+            summary.numbers(),
+            summary.booleans(),
+            summary.dates()
+        ),
+        (8, 1, 1, 1)
+    );
+    assert_eq!(
+        (summary.sheet(), summary.row(), summary.column()),
+        (0, 1, 1)
+    );
+    let next = reopen(commit.file());
+    assert_eq!(prop(&next, path, "value").as_deref(), Some("City, State"));
+    for (address, kind) in [("C3", "number"), ("D3", "boolean"), ("E3", "date")] {
+        assert_eq!(
+            prop(&next, &format!("/sheet[1]/table[1]/{address}"), "type").as_deref(),
+            Some(kind)
+        );
+    }
+    assert_eq!(
+        prop(&next, "/sheet[1]/table[1]/E3", "value").as_deref(),
+        Some("60")
+    );
+    let unchanged = next.import(path, csv, &Import::csv().header(true)).unwrap();
+    assert!(unchanged.patch().is_noop());
+    assert_eq!(
+        unchanged.file().to_bytes().unwrap(),
+        next.to_bytes().unwrap()
+    );
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(&next)
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        original
+    );
+}
+
+#[test]
+fn csv_batch_and_transaction_validate_the_target_before_publication() {
+    use litchi_ops::import::Options as Import;
+    let file = create(FileFormat::Numbers).unwrap();
+    let before = file.to_bytes().unwrap();
+    let table = "/sheet[1]/table[1]";
+    assert!(
+        file.import(table, b"", &Import::csv())
+            .unwrap()
+            .patch()
+            .is_noop()
+    );
+    for (path, source, code) in [
+        ("/sheet[1]", "", Code::InvalidArgument),
+        (table, "\"unclosed", Code::InvalidInput),
+        ("/sheet[1]/table[1]/E10", "a,b", Code::OutOfRange),
+    ] {
+        assert_eq!(
+            file.import(path, source.as_bytes(), &Import::csv())
+                .unwrap_err()
+                .code(),
+            code
+        );
+    }
+    let items = litchi_ops::batch::from_bytes(
+        br#"[
+        {"command":"import","path":"/sheet[1]/table[1]","text":"name,value\nalpha,20"},
+        {"command":"import","path":"/sheet[1]/table[1]/B2","text":"=1+2"}
+    ]"#,
+        &Default::default(),
+    )
+    .unwrap();
+    let batch = file.batch(&items, BatchMode::Atomic).unwrap();
+    let tx = file
+        .edit(|edit| {
+            edit.import(table, b"name\tvalue\nalpha\t20", &Import::tsv())?;
+            edit.import("/sheet[1]/table[1]/B2", b"=1+2", &Import::csv())?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(
+        batch.file().to_bytes().unwrap(),
+        tx.file().to_bytes().unwrap()
+    );
+    assert_eq!(
+        prop(&reopen(batch.file()), "/sheet[1]/table[1]/B2", "type").as_deref(),
+        Some("text")
+    );
+    let mut broken = items.clone();
+    broken[1].text = Some("\"unclosed".into());
+    assert_eq!(
+        file.batch(&broken, BatchMode::Atomic).unwrap_err().code(),
+        Code::InvalidInput
+    );
+    assert_eq!(file.to_bytes().unwrap(), before);
+}

@@ -32,6 +32,7 @@
 //! `columnCount` give their extent).
 
 pub(crate) mod coalesce;
+pub(crate) mod import;
 
 use std::collections::BTreeMap;
 use std::fmt;

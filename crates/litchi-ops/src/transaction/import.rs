@@ -12,7 +12,8 @@ impl File {
     /// atomic commit. See [`crate::import`] for the text, type and limit
     /// rules.
     ///
-    /// Supported for XLSX, XLSB, XLS and ODS. Empty input is an exact no-op that
+    /// Supported for XLSX, XLSB, XLS, ODS and Numbers. For Numbers, use
+    /// a table (`/sheet[1]/table[1]`) or a cell within it (`/sheet[1]/table[1]/B2`). Empty input is an exact no-op that
     /// still validates the target.
     ///
     /// # Errors
@@ -67,6 +68,25 @@ impl File {
 }
 
 impl Edit {
+    #[cfg(feature = "numbers")]
+    pub(crate) fn import_numbers_csv(
+        &mut self,
+        path: crate::path::PathArg<'_>,
+        text: &str,
+    ) -> Result<()> {
+        if !matches!(self.current, File::Numbers(_)) {
+            return Err(self.poison(
+                crate::Error::new(
+                    Code::UnsupportedCapability,
+                    "inline CSV batch import requires a Numbers table",
+                ),
+                self.operations,
+            ));
+        }
+        self.import(path, text.as_bytes(), &Options::csv())
+            .map(|_| ())
+    }
+
     /// Import CSV or TSV text as one mutation of this transaction; see
     /// [`File::import`].
     ///
@@ -174,6 +194,14 @@ fn run(
             }
             Ok((steps, summary))
         },
+        #[cfg(feature = "numbers")]
+        File::Numbers(handle) => {
+            let (commit, summary) =
+                crate::format::iwork::numbers::import::import(handle, path, table, limits)
+                    .map_err(|error| error.with_format(litchi_core::FileFormat::Numbers))?;
+            let (step, summary) = super::wrap_iwork(handle, commit, summary)?;
+            Ok((vec![step], summary))
+        },
         #[cfg(feature = "ods")]
         File::Ods(handle) => {
             let (commit, summary) =
@@ -197,6 +225,8 @@ fn origin(file: &File, path: &crate::path::PathArg<'_>) -> Result<import::Origin
         File::Xlsb(handle) => crate::format::xlsb::write::import::origin(handle, path),
         #[cfg(feature = "xls")]
         File::Xls(handle) => crate::format::xls::write::import::origin(handle, path),
+        #[cfg(feature = "numbers")]
+        File::Numbers(handle) => crate::format::iwork::numbers::import::origin(handle, path),
         #[cfg(feature = "ods")]
         File::Ods(handle) => crate::format::ods::write::import::origin(handle, path),
         _ => {

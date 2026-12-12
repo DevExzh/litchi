@@ -469,6 +469,7 @@ impl File {
                     | Verb::Add
                     | Verb::Move
                     | Verb::Swap
+                    | Verb::Import
                     | Verb::ReadOnly
                     | Verb::Unknown => None,
                 };
@@ -527,6 +528,7 @@ enum Verb {
     Remove,
     Move,
     Swap,
+    Import,
     /// A known OfficeCLI command the batch result channel does not carry.
     ReadOnly,
     Unknown,
@@ -541,6 +543,7 @@ impl Verb {
             Some(BatchCommand::Move) => Self::Move,
             Some(BatchCommand::Swap) => Self::Swap,
             Some(BatchCommand::Meta) => Self::Meta,
+            Some(BatchCommand::Import) => Self::Import,
             Some(_) => Self::ReadOnly,
             None => Self::Unknown,
         }
@@ -574,6 +577,14 @@ impl Verb {
 pub enum BatchOp<'a> {
     /// A dump version 2 declaration: no edit.
     DumpVersion,
+    /// Import inline CSV at a Numbers table or cell with default inference.
+    #[cfg(feature = "numbers")]
+    Import {
+        /// Target table or origin cell.
+        path: PathArg<'a>,
+        /// UTF-8 CSV text.
+        text: &'a str,
+    },
     /// Set properties on the target.
     Set {
         /// The element path or scoped selector.
@@ -614,6 +625,8 @@ impl fmt::Debug for BatchOp<'_> {
         // Paths and values are authored input; name only the operation.
         let name = match self {
             Self::DumpVersion => "DumpVersion",
+            #[cfg(feature = "numbers")]
+            Self::Import { .. } => "Import",
             Self::Set { .. } => "Set",
             Self::Add { .. } => "Add",
             Self::Remove { .. } => "Remove",
@@ -642,6 +655,8 @@ impl Edit {
     pub fn apply(&mut self, op: BatchOp<'_>) -> Result<Option<Path<'static>>> {
         match op {
             BatchOp::DumpVersion => {},
+            #[cfg(feature = "numbers")]
+            BatchOp::Import { path, text } => self.import_numbers_csv(path, text)?,
             BatchOp::Set { target, props } => self.set_command(target, props.as_ref())?,
             BatchOp::Add { parent, node } => return self.add_command(parent, node).map(Some),
             BatchOp::Remove { target } => self.remove(target)?,
@@ -849,6 +864,19 @@ fn admit<'a>(verb: Verb, item: &'a BatchItem<'_>) -> Result<BatchOp<'a>> {
                 second: PathArg::parse(second)?,
             })
         },
+        #[cfg(feature = "numbers")]
+        Verb::Import => {
+            fields(item, &["path", "text"])?;
+            Ok(BatchOp::Import {
+                path: PathArg::parse(required(item.path.as_deref(), "import requires path")?)?,
+                text: item
+                    .text
+                    .as_deref()
+                    .ok_or_else(|| missing("import requires CSV text"))?,
+            })
+        },
+        #[cfg(not(feature = "numbers"))]
+        Verb::Import => Err(pending("inline CSV import requires the numbers feature")),
         Verb::ReadOnly => Err(pending(
             "this command is not integrated into the batch result channel",
         )),

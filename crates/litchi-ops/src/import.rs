@@ -5,7 +5,12 @@
 //! XLS or ODS workbook in **one** atomic native commit (XLS: chained chunks
 //! of one mutation), starting at the target cell
 //! (`/Sheet1/B2`) or at `A1` of the target sheet (`/Sheet1`). The original
-//! handle is never changed; empty input is an exact no-op.
+//! handle is never changed. Empty input preserves the original bytes.
+//!
+//! Numbers imports into one existing table at `/sheet[N]/table[M]` or an
+//! origin cell such as `/sheet[1]/table[1]/B2`. The fields must fit that
+//! table. Dates use native seconds since 2001-01-01. With formula inference
+//! enabled, formulas must be supported by the Numbers cell editor.
 //!
 //! ```
 //! # #[cfg(feature = "xlsx")]
