@@ -749,6 +749,8 @@ impl Snapshot {
     /// [`crate::Package::open`] or
     /// [`crate::Package::from_reader`]; borrowed graph-only ingress is refused
     /// because it cannot authorize discarded ZIP ordering and extras.
+    /// Planning also refuses a destination whose ZIP member encodings the
+    /// inverse patch cannot restore byte for byte.
     ///
     /// Each copied relationship-free, non-XML `image/*` member whose source
     /// member's bytes prove a bounded Store or Deflate encoding of it is
@@ -1496,6 +1498,27 @@ fn prepare_cross_slide_copy_for_slides(
         destination.presentation_name.clone(),
         limits,
     )?;
+    // The durable inverse carries logical part bytes, but rebuilding a
+    // changed ZIP member can produce a different stream. Prove physical
+    // restoration on a detached candidate before offering a plan.
+    if matches!(build.media, MediaPolicy::Classify) {
+        let (restored, _) = super::patch::applied_with_revision(
+            &candidate,
+            &patch.inverse(),
+            Some(destination.revision),
+            Some(destination),
+            destination.physical_source_provenance,
+            None,
+            destination.owner_state.semantic_limits.clone(),
+        )?;
+        if physical_package_fingerprint(&restored, limits)? != destination_physical_revision {
+            return Err(Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedContent,
+                "slide_copy",
+                "the inverse cannot restore the destination ZIP encoding exactly",
+            ));
+        }
+    }
     // `build_candidate` already captured this exact package, and a capture's
     // revision is `package_fingerprint` of the package it captured.
     let target_revision = candidate_revision;
