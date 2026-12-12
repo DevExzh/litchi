@@ -986,3 +986,18 @@ fn adjacent_and_terminal_manual_pages_have_distinct_paragraphs() {
         );
     }
 }
+
+#[test]
+fn binary_manual_page_approximation_starts_a_paragraph_per_page() {
+    for body in [r"A\par\page\page B", r"A\page\page"] {
+        let rtf = format!(r"{{\rtf1\ansi {body}}}");
+        loss(rtf.as_bytes(), F::Doc, Category::ParagraphFormatting);
+        let binary = convert(rtf.as_bytes(), F::Doc, &Options::new()).unwrap();
+        let content = xml(&binary.output, "/word/document.xml");
+        assert_eq!(
+            content.matches("<w:pageBreakBefore/>").count(),
+            2,
+            "{content}"
+        );
+    }
+}

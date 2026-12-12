@@ -34,7 +34,7 @@ pub(in crate::word) fn write(
     })?;
     if rec.options().verify_output {
         let options = rec.options().clone().on_loss(crate::OnLoss::Degrade);
-        let other = super::read::lower(&reopened, &mut Recorder::new(&options), false)?;
+        let other = super::read::lower(&reopened, &mut Recorder::new(&options), FileFormat::Rtf)?;
         for s in [
             Story::Main,
             Story::Footnote,

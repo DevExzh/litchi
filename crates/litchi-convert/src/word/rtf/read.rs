@@ -9,17 +9,17 @@ use crate::word::{
     model::*,
     retained::{self, Budget},
 };
-use litchi_core::Metadata;
+use litchi_core::{FileFormat, Metadata};
 use litchi_rtf::raw as r;
 use std::collections::{HashMap, VecDeque};
 
 pub(in crate::word) fn read(
     bytes: &[u8],
-    target: litchi_core::FileFormat,
+    target: FileFormat,
     rec: &mut Recorder<'_>,
 ) -> Result<Composition> {
     let source = super::coverage::open(bytes, rec)?;
-    let doc = lower(&source, rec, target == litchi_core::FileFormat::Docx)?;
+    let doc = lower(&source, rec, target)?;
     bridge::count(&doc.0, rec);
     Ok(doc)
 }
@@ -187,14 +187,32 @@ fn page_paragraphs(
     mut para: Paragraph,
     section_start: usize,
     budget: &mut Budget,
+    target: FileFormat,
+    rec: &mut Recorder<'_>,
 ) -> Result<()> {
     let page = |i: &Inline| matches!(i,Inline::Break{kind:BreakKind::Page,props} if props.revision.is_none());
-    if !para.inlines.last().is_some_and(page)
-        && !para.inlines.windows(2).any(|pair| pair.iter().all(page))
-    {
+    let binary = target == FileFormat::Doc;
+    let split_pages = match target {
+        FileFormat::Doc => para.inlines.iter().any(page),
+        FileFormat::Docx => {
+            para.inlines.last().is_some_and(page)
+                || para.inlines.windows(2).any(|pair| pair.iter().all(page))
+        },
+        _ => false,
+    };
+    if !split_pages {
         budget.reserve(body, 1)?;
         body.push(Block::Paragraph(para));
         return Ok(());
+    }
+    if binary {
+        // DOC consumers paginate on the paragraph flag. Preserve visible
+        // pagination and report the change from a manual break to a property.
+        rec.degraded(
+            Category::ParagraphFormatting,
+            Location::Document,
+            Reason::Approximated,
+        )?;
     }
     let mut depth = 0usize;
     let items = std::mem::take(&mut para.inlines);
@@ -212,12 +230,18 @@ fn page_paragraphs(
             && previous.mark.revision.is_none()
             && !previous.inlines.last().is_some_and(page)
         {
-            budget.reserve(&mut previous.inlines, 1)?;
-            previous.inlines.push(item);
+            if binary {
+                para.props.page_break_before = Some(true);
+            } else {
+                budget.reserve(&mut previous.inlines, 1)?;
+                previous.inlines.push(item);
+            }
             continue;
         }
-        budget.reserve(&mut para.inlines, 1)?;
-        para.inlines.push(item);
+        if !split || !binary {
+            budget.reserve(&mut para.inlines, 1)?;
+            para.inlines.push(item);
+        }
         if split {
             budget.reserve(body, 1)?;
             budget.charge(retained::para_heap(&para.props))?;
@@ -227,7 +251,7 @@ fn page_paragraphs(
                 ..Default::default()
             };
             continued.props.numbering = None;
-            continued.props.page_break_before = None;
+            continued.props.page_break_before = binary.then_some(true);
             body.push(Block::Paragraph(para));
             para = continued;
         }
@@ -240,10 +264,10 @@ fn page_paragraphs(
 pub(super) fn lower(
     source: &litchi_rtf::Package,
     rec: &mut Recorder<'_>,
-    paginate: bool,
+    target: FileFormat,
 ) -> Result<Composition> {
     let raw = source.raw();
-    let budget = &mut Budget::new(crate::FileFormat::Rtf);
+    let budget = &mut Budget::new(FileFormat::Rtf);
     let estimate = raw
         .blocks()
         .len()
@@ -254,7 +278,7 @@ pub(super) fn lower(
     let maximum = litchi_rtf::read::SourceLimits::DEFAULT_MAX_DECOMPRESSED_BYTES;
     if estimate > maximum {
         return Err(crate::Error::read(
-            crate::FileFormat::Rtf,
+            FileFormat::Rtf,
             litchi_rtf::Error::LimitExceeded {
                 resource: "Word composition bytes",
                 observed: estimate,
@@ -914,17 +938,14 @@ pub(super) fn lower(
         }
         if !separated || !paragraph.inlines.is_empty() {
             crate::word::revision::finish(&mut paragraph, revision.as_ref(), budget, rec)?;
-            if paginate {
-                page_paragraphs(
-                    &mut doc.body,
-                    paragraph,
-                    sections.last().map_or(0, |v| v.0),
-                    budget,
-                )?;
-            } else {
-                budget.reserve(&mut doc.body, 1)?;
-                doc.body.push(Block::Paragraph(paragraph));
-            }
+            page_paragraphs(
+                &mut doc.body,
+                paragraph,
+                sections.last().map_or(0, |v| v.0),
+                budget,
+                target,
+                rec,
+            )?;
         }
         position = position.saturating_add(1);
     }
@@ -956,17 +977,14 @@ pub(super) fn lower(
     }
     if !tail.inlines.is_empty() {
         crate::word::revision::finish(&mut tail, revision.as_ref(), budget, rec)?;
-        if paginate {
-            page_paragraphs(
-                &mut doc.body,
-                tail,
-                sections.last().map_or(0, |v| v.0),
-                budget,
-            )?;
-        } else {
-            budget.reserve(&mut doc.body, 1)?;
-            doc.body.push(Block::Paragraph(tail));
-        }
+        page_paragraphs(
+            &mut doc.body,
+            tail,
+            sections.last().map_or(0, |v| v.0),
+            budget,
+            target,
+            rec,
+        )?;
     }
     budget.reserve(&mut sections, 1)?;
     sections.push((doc.body.len(), current_section));
@@ -1965,7 +1983,7 @@ mod retained_tests {
 
     #[test]
     fn plain_story_charges_its_paragraph_buffer_capacity() {
-        let mut budget = Budget::new(crate::FileFormat::Rtf);
+        let mut budget = Budget::new(FileFormat::Rtf);
         let blocks = plain("Just a note", &RunProps::default(), &mut budget).unwrap();
         let Block::Paragraph(p) = &blocks[0] else {
             panic!()
@@ -1978,7 +1996,7 @@ mod retained_tests {
 
     #[test]
     fn formatted_text_charges_each_owned_font_before_adding_a_run() {
-        let mut budget = Budget::new(crate::FileFormat::Rtf);
+        let mut budget = Budget::new(FileFormat::Rtf);
         let mut out = Vec::new();
         let mut props = RunProps::default();
         props.fonts.ascii = Some("Long font name".repeat(20));
