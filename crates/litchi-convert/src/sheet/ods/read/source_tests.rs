@@ -94,7 +94,7 @@ fn hidden_unused_rows_become_sheet_defaults_with_visible_exceptions() {
 
 #[test]
 fn a_group_closing_on_a_hidden_tail_needs_one_summary_row() {
-    let body = r#"<table:table table:name="S"><table:table-row-group table:display="false"><table:table-row><table:table-cell/></table:table-row></table:table-row-group><table:table-row table:number-rows-repeated="1048575" table:visibility="collapse"><table:table-cell/></table:table-row></table:table>"#;
+    let body = r#"<table:table table:name="S"><table:table-row-group table:display="false"><table:table-row table:visibility="collapse"><table:table-cell/></table:table-row></table:table-row-group><table:table-row table:number-rows-repeated="1048575" table:visibility="collapse"><table:table-cell/></table:table-row></table:table>"#;
     let (book, _) = workbook(body);
     let rows = &book.sheets[0].rows;
     assert_eq!(rows.len(), 2);
@@ -285,7 +285,7 @@ fn outline_groups_collapse_and_covered_text_is_reported() {
         assert_eq!(sheet.rows[&r].outline, 1);
         assert!(!sheet.rows[&r].hidden);
     }
-    assert!(sheet.rows[&3].collapsed);
+    assert!(!sheet.rows.get(&3).is_some_and(|row| row.collapsed));
     assert_eq!(sheet.columns[0].outline, 1);
     assert!(sheet.columns[0].hidden);
     assert!(
@@ -1436,7 +1436,7 @@ fn collapsed_outline_does_not_hide_subtotal_members() {
         let hidden = visibility.contains("collapse");
         let rows = &book.sheets[0].rows;
         assert_eq!(rows[&0].hidden, hidden);
-        assert!(rows[&1].collapsed);
+        assert_eq!(rows.get(&1).is_some_and(|row| row.collapsed), hidden);
         if !hidden {
             assert!(report.findings_in(Category::Calculation).next().is_some());
         }
@@ -1824,4 +1824,15 @@ fn last_formula_in_a_repeat_follows_the_same_reference_and_link_rules() {
         ]
     );
     assert_eq!(report.findings_in(Category::Hyperlinks).count(), 0);
+}
+
+#[test]
+fn mixed_visibility_outlines_do_not_emit_an_excel_hide_marker() {
+    let body = r#"<table:table table:name="S"><table:table-row-group table:display="false"><table:table-row><table:table-cell office:value-type="float" office:value="11"/></table:table-row><table:table-row table:visibility="collapse"><table:table-cell office:value-type="float" office:value="1"/></table:table-row></table:table-row-group><table:table-row><table:table-cell office:value-type="float" office:value="9"/></table:table-row></table:table>"#;
+    let (book, report) = workbook(body);
+    let rows = &book.sheets[0].rows;
+    assert!(!rows[&0].hidden);
+    assert!(rows[&1].hidden);
+    assert!(!rows.get(&2).is_some_and(|r| r.collapsed));
+    assert!(report.findings_in(Category::Dimensions).next().is_some());
 }

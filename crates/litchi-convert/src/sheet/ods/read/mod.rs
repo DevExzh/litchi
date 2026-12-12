@@ -264,33 +264,41 @@ pub(in crate::sheet) fn read_for_target(
             target,
         };
         let mut row = 0u32;
-        let mut folded = 0;
+        let mut folded = std::collections::HashMap::new();
         for n in members(table, "table-row") {
             let (outline, collapsed) = grouping(n, table, "table-row-group");
             if outline > 7 {
                 grid.rec
                     .degraded(Category::Dimensions, loc, Reason::NotRepresentable)?;
             }
-            // Excel marks the row after a collapsed group, where its button sits.
-            let closed = n
-                .ancestors()
-                .take_while(|a| *a != table)
-                .filter(|a| {
+            // In Excel a summary marker can hide the preceding group
+            // even if the members explicitly say hidden="0". Track each
+            // enclosing group until its last row, including nested groups.
+            if collapsed {
+                let hidden = row_hidden(n);
+                if !hidden {
+                    ambiguous_outline.get_or_insert(Location::Row { sheet: i, row });
+                }
+                for group in n.ancestors().take_while(|a| *a != table).filter(|a| {
                     a.has_tag_name((TABLENS, "table-row-group"))
                         && matches!(a.attribute((TABLENS, "display")), Some("false" | "0"))
-                })
-                .count();
-            // Calc can retain a collapsed outline button while still including
-            // visible members in SUBTOTAL. Visibility belongs to the row.
-            if collapsed && !row_hidden(n) {
-                ambiguous_outline.get_or_insert(Location::Row { sheet: i, row });
+                }) {
+                    let state = folded.entry(group.id()).or_insert((row, true));
+                    state.0 = row;
+                    state.1 &= hidden;
+                }
             }
+            let mut summary = false;
+            folded.retain(|_, (last, all_hidden)| {
+                let active = *last == row;
+                summary |= !active && *all_hidden;
+                active
+            });
             let group = RowInfo {
                 outline: outline.min(7) as u8,
-                collapsed: closed < folded,
+                collapsed: summary,
                 ..Default::default()
             };
-            folded = closed;
             if let Some((first, last, info)) = grid.row(&mut sheet, n, row, group)? {
                 row_records = row_records.saturating_add(u64::from(last - first));
                 if row_records > MAX_ROW_RECORDS {
