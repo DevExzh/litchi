@@ -192,7 +192,7 @@ impl<R: Read> Stream<R> {
     /// stream, including records outside the sheet-data and feature blocks.
     pub(crate) fn finish(&mut self) -> Result<Option<crate::package::scenarios::Manager>> {
         while self.fetch()?.is_some() {}
-        self.scenarios.finish(self.limits)
+        self.scenarios.finish()
     }
 }
 
