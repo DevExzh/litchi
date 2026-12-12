@@ -159,7 +159,12 @@ impl Parser<'_> {
                 | Some(
                     Token::OpenBrace | Token::CloseBrace | Token::Control(ControlWord::Unicode(_)),
                 ) => break,
-                Some(Token::Control(_) | Token::Binary(_)) => owed -= 1,
+                Some(Token::Control(_) | Token::Binary(_)) => {
+                    // Readers differ on whether a skipped control can
+                    // still affect following text, particularly visibility.
+                    self.text_provenance.unicode_fallback_control = true;
+                    owed -= 1;
+                },
                 Some(Token::Text(text)) => {
                     let mut characters = text.chars();
                     while owed > 0 && characters.next().is_some() {

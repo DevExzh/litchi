@@ -56,6 +56,7 @@ pub(crate) struct TextProvenance {
     deleted_formats: Vec<(usize, usize, crate::Formatting)>,
     pub(crate) formatted_cell_text: bool,
     pub(crate) mixed_story_formatting: bool,
+    pub(crate) unicode_fallback_control: bool,
     pub(crate) flattened_story_paragraphs: bool,
     pub(crate) discarded_field_result_controls: bool,
 }

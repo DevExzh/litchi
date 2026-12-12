@@ -613,6 +613,13 @@ impl<'a> Tree<'a> {
             use crate::read::SourceToken;
             for (token, span) in tokens.iter().zip(&token_spans) {
                 let raw = input.get(span.clone()).unwrap_or_default();
+                // Line wrapping in the transport contributes no story
+                // characters. Escaped newlines are still control symbols.
+                if matches!(token, Token::Text(_))
+                    && raw.bytes().all(|c| matches!(c, b'\r' | b'\n'))
+                {
+                    continue;
+                }
                 let item = match token {
                     Token::OpenBrace => SourceToken::GroupStart,
                     Token::CloseBrace => SourceToken::GroupEnd,

@@ -338,6 +338,14 @@ impl Package {
         self.inner.model.text_provenance().formatted_cell_text
     }
 
+    /// Whether a Unicode fallback in a text story consumed a control.
+    /// Some readers apply formatting controls such as visibility even
+    /// though they count as a skipped character under "\ucN".
+    #[must_use]
+    pub fn has_unicode_fallback_control(&self) -> bool {
+        self.inner.model.text_provenance().unicode_fallback_control
+    }
+
     /// Whether a header, footer or note contained multiple character formats
     /// within text represented by a single format in the read model.
     #[must_use]
