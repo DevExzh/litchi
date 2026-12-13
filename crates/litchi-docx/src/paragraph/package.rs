@@ -97,12 +97,19 @@ impl OpaqueInline {
             _ => return Ok(None),
         };
         let source = self.xml_ref();
-        let lease = source.namespace_resolver()?;
-        let inherited = crate::namespace::resolver_bindings(&lease)?;
-        lease.check()?;
+        let lease;
+        let recovered;
+        let inherited = if let Some(namespaces) = &self.namespaces {
+            namespaces
+        } else {
+            lease = source.namespace_resolver()?;
+            recovered = crate::namespace::resolver_bindings(&lease)?;
+            lease.check()?;
+            &recovered
+        };
         super::codec::parse_inlines(
             source,
-            &inherited,
+            inherited,
             root,
             &[b"smartTagPr", b"customXmlPr", b"fldData"],
         )

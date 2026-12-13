@@ -8,6 +8,7 @@ mod codec;
 pub(crate) mod edit;
 pub(crate) mod lane;
 mod model;
+pub(crate) mod scalar;
 pub(crate) mod selected;
 mod semantic;
 mod validation;
@@ -462,6 +463,11 @@ pub(crate) fn parse<'a, F>(content: &[u8], strings: F) -> Result<Store>
 where
     F: FnOnce() -> Result<Option<&'a [Text]>>,
 {
+    if content.len() >= 16 * 1024
+        && let Some(store) = scalar::parse(content)
+    {
+        return Ok(store);
+    }
     parse_with_repairs(content, strings, Repairs::Apply)
 }
 

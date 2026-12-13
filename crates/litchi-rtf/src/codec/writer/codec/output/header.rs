@@ -21,6 +21,10 @@ use super::super::{
 impl<W: Write> Writer<W> {
     /// Write document header
     ///
+    /// The header ends with a delimiting space, so text written next starts
+    /// a new token even when it begins with a digit or a space. Do not write
+    /// a delimiter of your own after it: an extra space becomes body text.
+    ///
     /// # Errors
     /// Returns an error when writing to the underlying output fails.
     pub fn write_document_header(&mut self) -> io::Result<()> {
@@ -28,7 +32,8 @@ impl<W: Write> Writer<W> {
             DefaultTabWidthPolicy::PreserveDocument => None,
             DefaultTabWidthPolicy::Override(width) => Some(width),
         };
-        self.write_document_header_with_origin(None, default_tab_width, None)
+        self.write_document_header_with_origin(None, default_tab_width, None)?;
+        self.write_str(" ")
     }
 
     pub(in super::super) fn write_document_header_with_origin(

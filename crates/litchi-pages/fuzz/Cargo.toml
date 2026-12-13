@@ -9,6 +9,69 @@ license = "Apache-2.0"
 [package.metadata]
 cargo-fuzz = true
 
+[[bin]]
+name = "pages_body_table_sort_order"
+path = "fuzz_targets/pages_body_table_sort_order.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pages_body_table_appearance"
+path = "fuzz_targets/pages_body_table_appearance.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pages_body_table_name"
+path = "fuzz_targets/pages_body_table_name.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pages_page_layout"
+path = "fuzz_targets/pages_page_layout.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pages_document_settings"
+path = "fuzz_targets/pages_document_settings.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pages_section_text"
+path = "fuzz_targets/pages_section_text.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pages_section_pagination"
+path = "fuzz_targets/pages_section_pagination.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pages_body_footnote_lifecycle"
+path = "fuzz_targets/pages_body_footnote_lifecycle.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pages_header_footer_lifecycle"
+path = "fuzz_targets/pages_header_footer_lifecycle.rs"
+test = false
+doc = false
+bench = false
+
 [dependencies]
 libfuzzer-sys = "0.4.13"
 litchi-iwa-archive = { path = "../../litchi-iwa-archive" }

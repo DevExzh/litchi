@@ -108,6 +108,37 @@ fn xlsx_to_xls_matches_native_twins() {
 }
 
 #[test]
+fn xlsx_to_xls_publishes_the_same_bounded_bytes_from_both_sources() {
+    let bytes = common::pairs(FileFormat::Xlsx, FileFormat::Xls)[0].source_bytes();
+    let book = litchi_xlsx::Package::from_bytes(&bytes).unwrap();
+    let opened = |options: &Options| {
+        litchi_convert::opened::Package::Xlsx(&book).convert(FileFormat::Xls, options)
+    };
+    let expected = convert(&bytes, FileFormat::Xls, &Options::new())
+        .unwrap()
+        .output;
+    for limit in [expected.len(), expected.len() - 1] {
+        let options =
+            Options::new().limits(litchi_convert::Limits::new().max_output_bytes(limit as u64));
+        let from_bytes = convert(&bytes, FileFormat::Xls, &options);
+        let from_handle = opened(&options);
+        if limit == expected.len() {
+            assert_eq!(from_bytes.unwrap().output, expected);
+            assert_eq!(from_handle.unwrap().output, expected);
+        } else {
+            assert!(matches!(
+                from_bytes,
+                Err(litchi_convert::Error::LimitExceeded { .. })
+            ));
+            assert!(matches!(
+                from_handle,
+                Err(litchi_convert::Error::LimitExceeded { .. })
+            ));
+        }
+    }
+}
+
+#[test]
 fn xls_to_xlsb_matches_native_twins() {
     check_direction(FileFormat::Xls, FileFormat::Xlsb);
 }

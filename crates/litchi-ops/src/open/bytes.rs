@@ -290,26 +290,13 @@ fn ooxml(
     // Keep a reclaimable owner, so a ZIP that is not OOXML continues to the
     // lower-precedence candidates without a copy.
     let shared = Arc::new(bytes);
-    let source: Arc<dyn litchi_core::ReadAt> =
-        Arc::new(litchi_core::OwnedSource::from_arc(Arc::clone(&shared)));
     #[cfg(any(test, feature = "test-support"))]
     crate::detect::record_opc_probe();
-    let probe = match options.ooxml_cache {
-        Some(cache) => litchi_opc::SourceBackedPackage::from_read_at(
-            source,
-            limits,
-            cache,
-            litchi_opc::SourceReadPolicy::exact(),
-            None,
-        ),
-        None => litchi_opc::SourceBackedPackage::from_read_at(
-            source,
-            limits,
-            litchi_opc::SourceCacheLimits::default(),
-            litchi_opc::SourceReadPolicy::exact(),
-            None,
-        ),
-    };
+    let probe = litchi_opc::SourceBackedPackage::from_shared_vec(
+        Arc::clone(&shared),
+        limits,
+        options.ooxml_cache.unwrap_or_default(),
+    );
     match probe {
         Ok(package) => {
             match crate::detect::ooxml::try_detect_ooxml_format_from_source_backed_package(

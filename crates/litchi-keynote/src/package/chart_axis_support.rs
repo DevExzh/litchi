@@ -1522,6 +1522,43 @@ impl package_metadata_codec::PackageMetadataVisitor for AxisMetadataAuthorityVis
     }
 }
 
+/// Which way a reversible patch step runs relative to the edit that made it.
+///
+/// The archive writer chooses the edited object's varint widths from the
+/// original artifact's header, so physical framing is always proved from the
+/// original artifact toward the edited one, whichever way the step runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum PatchDirection {
+    /// The step publishes the edit: the source is the original artifact and
+    /// the candidate is the edited one.
+    Forward,
+    /// The step undoes the edit: the source is the edited artifact and the
+    /// candidate restores the original one.
+    Inverse,
+}
+
+impl PatchDirection {
+    /// Return the direction a patch runs after it has been inverted.
+    pub(super) const fn inverse(self) -> Self {
+        match self {
+            Self::Forward => Self::Inverse,
+            Self::Inverse => Self::Forward,
+        }
+    }
+
+    /// Order a step's source and candidate as (original, edited).
+    const fn original_and_edited<'a>(
+        self,
+        source: &'a Package,
+        candidate: &'a Package,
+    ) -> (&'a Package, &'a Package) {
+        match self {
+            Self::Forward => (source, candidate),
+            Self::Inverse => (candidate, source),
+        }
+    }
+}
+
 /// Verify that a chart-axis rewrite touched only its selected component and
 /// permitted root rendering previews. This is independent of the semantic
 /// value being edited, so title and value-axis owners share one locality proof.
@@ -1529,6 +1566,7 @@ pub(super) fn verify_package_locality(
     source: &Package,
     candidate: &Package,
     selection: &AxisSelection,
+    direction: PatchDirection,
     previews_must_be_absent: bool,
     budget: &mut dyn AxisSupportBudget,
 ) -> Result<(), AxisSupportError> {
@@ -1536,6 +1574,7 @@ pub(super) fn verify_package_locality(
         source,
         candidate,
         selection,
+        direction,
         previews_must_be_absent,
         None,
         budget,
@@ -1591,6 +1630,7 @@ pub(super) fn verify_package_locality_with_expected_message(
     source: &Package,
     candidate: &Package,
     selection: &AxisSelection,
+    direction: PatchDirection,
     previews_must_be_absent: bool,
     expected_selected_message: Option<&[u8]>,
     budget: &mut dyn AxisSupportBudget,
@@ -1601,6 +1641,7 @@ pub(super) fn verify_package_locality_with_expected_message(
         &selection.axis_component_name,
         selection.axis_identifier,
         selection.axis_message_index,
+        direction,
         previews_must_be_absent,
         expected_selected_message,
         budget,
@@ -1614,13 +1655,16 @@ pub(super) fn verify_package_locality_with_expected_message(
 /// unselected object/message must remain source-authoritative. When the caller
 /// supplies `Some` expected bytes, the selected message must match those bytes
 /// exactly; `None` retains the semantic-only compatibility behavior used by
-/// older axis owners.
+/// older axis owners. `direction` says which of the two packages is the
+/// original artifact; the selected object's framing is proved from it toward
+/// the edited one during both application and undo.
 pub(super) fn verify_package_locality_for_component<B: LocalityBudget + ?Sized>(
     source: &Package,
     candidate: &Package,
     selected_component_name: &str,
     selected_identifier: u64,
     selected_message_index: usize,
+    direction: PatchDirection,
     previews_must_be_absent: bool,
     expected_selected_message: Option<&[u8]>,
     budget: &mut B,
@@ -1785,9 +1829,10 @@ pub(super) fn verify_package_locality_for_component<B: LocalityBudget + ?Sized>(
             }
         }
     }
+    let (original, edited) = direction.original_and_edited(source, candidate);
     verify_selected_archive_info_framing(
-        source,
-        candidate,
+        original,
+        edited,
         selected_component_name,
         selected_identifier,
         selected_message_index,
@@ -2068,12 +2113,18 @@ fn verify_selected_archive_info_framing<B: LocalityBudget + ?Sized>(
         .get(selected_message_index)
         .ok_or(AxisSupportError::InvalidSource)?
         .length;
+    // The archive writer keeps the source varint widths only when it retains
+    // a noncanonical source header; otherwise it publishes canonical widths.
+    let retained_widths = source_object
+        .source_headers()
+        .is_some_and(|(original, canonical)| original != canonical);
     compare_archive_info_headers(
         source_header,
         candidate_header,
         selected_message_index,
         source_length,
         candidate_length,
+        retained_widths,
         source.wire_limits().map_err(map_wire_error)?,
         budget,
     )
@@ -2099,6 +2150,7 @@ fn compare_archive_info_headers<B: LocalityBudget + ?Sized>(
     selected_message_index: usize,
     source_length: u32,
     candidate_length: u32,
+    retained_widths: bool,
     limits: WireLimits,
     budget: &mut B,
 ) -> Result<(), AxisSupportError> {
@@ -2128,6 +2180,7 @@ fn compare_archive_info_headers<B: LocalityBudget + ?Sized>(
                     candidate,
                     source_length,
                     candidate_length,
+                    retained_widths,
                     limits,
                     budget,
                 )?;
@@ -2158,6 +2211,7 @@ fn compare_selected_message_info<B: LocalityBudget + ?Sized>(
     candidate: &[u8],
     source_length: u32,
     candidate_length: u32,
+    retained_widths: bool,
     limits: WireLimits,
     budget: &mut B,
 ) -> Result<(), AxisSupportError> {
@@ -2175,6 +2229,7 @@ fn compare_selected_message_info<B: LocalityBudget + ?Sized>(
         candidate_field,
         source_payload.len(),
         candidate_payload.len(),
+        retained_widths,
     )?;
     budget.charge_wire_vector(source_payload.len())?;
     budget.charge_wire_vector(candidate_payload.len())?;
@@ -2246,10 +2301,12 @@ fn compare_selected_message_info<B: LocalityBudget + ?Sized>(
                 candidate_field
                     .payload(candidate_payload)
                     .map_err(map_wire_error)?,
-                source_field
-                    .payload(source_payload)
-                    .map_err(map_wire_error)?
-                    .len(),
+                source_width(
+                    retained_widths,
+                    source_field
+                        .payload(source_payload)
+                        .map_err(map_wire_error)?,
+                ),
             )
         {
             return Err(AxisSupportError::InvalidSource);
@@ -2265,6 +2322,7 @@ fn compare_length_prefix(
     candidate_field: WireField,
     source_payload_length: usize,
     candidate_payload_length: usize,
+    retained_widths: bool,
 ) -> Result<(), AxisSupportError> {
     let source_prefix = source
         .get(source_field.key_end()..source_field.payload_start())
@@ -2289,7 +2347,7 @@ fn compare_length_prefix(
     } else if !varint_matches_source_width(
         u64::try_from(candidate_payload_length).map_err(|_| AxisSupportError::InvalidSource)?,
         candidate_prefix,
-        source_prefix.len(),
+        source_width(retained_widths, source_prefix),
     ) {
         return Err(AxisSupportError::InvalidSource);
     }
@@ -2299,6 +2357,12 @@ fn compare_length_prefix(
 fn exact_varint(bytes: &[u8]) -> Option<u64> {
     let (value, width) = decode_varint_from_bytes(bytes).ok()?;
     (width == bytes.len()).then_some(value)
+}
+
+/// The width a rewritten varint must keep: the source width when the writer
+/// retains a noncanonical header, otherwise none beyond the canonical width.
+fn source_width(retained_widths: bool, source: &[u8]) -> usize {
+    if retained_widths { source.len() } else { 0 }
 }
 
 fn varint_matches_source_width(value: u64, bytes: &[u8], source_width: usize) -> bool {

@@ -112,7 +112,28 @@ fn native_ordinary_worksheet_edit_keeps_macro_part_and_workbook_kind() {
         .filter(|(n, b)| changed[*n] != **b)
         .map(|(n, _)| n.as_str())
         .collect::<Vec<_>>();
-    assert_eq!(diffs, ["xl/workbook.xml", "xl/worksheets/sheet1.xml"]);
+    assert_eq!(
+        diffs,
+        [
+            "xl/sharedStrings.xml",
+            "xl/workbook.xml",
+            "xl/worksheets/sheet1.xml"
+        ]
+    );
+    // The macro sheet contributes three references to the workbook-wide count.
+    let table = std::str::from_utf8(&original["xl/sharedStrings.xml"])
+        .unwrap()
+        .replacen(
+            r#"count="7" uniqueCount="7""#,
+            r#"count="8" uniqueCount="8""#,
+            1,
+        )
+        .replacen(
+            "</sst>",
+            r#"<si><t xml:space="preserve">Reviewed ordinary worksheet</t></si></sst>"#,
+            1,
+        );
+    assert_eq!(changed["xl/sharedStrings.xml"], table.as_bytes());
     assert_eq!(
         workbook_events_without_calculation_properties(&original["xl/workbook.xml"]),
         workbook_events_without_calculation_properties(&changed["xl/workbook.xml"])

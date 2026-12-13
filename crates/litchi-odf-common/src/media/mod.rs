@@ -9,3 +9,6 @@ mod tests;
 
 pub use model::{Image, Source};
 pub use reader::{scan_content, scan_flat, scan_package};
+
+#[doc(hidden)]
+pub use reader::{ContentObserver, scan_package_with_observer};

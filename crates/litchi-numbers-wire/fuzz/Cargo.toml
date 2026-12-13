@@ -25,7 +25,43 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "formula_render_events"
+path = "fuzz_targets/formula_render_events.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "formula_envelope"
+path = "fuzz_targets/formula_envelope.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "table_merges"
+path = "fuzz_targets/table_merges.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cell_value"
+path = "fuzz_targets/cell_value.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "table_data_list"
+path = "fuzz_targets/table_data_list.rs"
+test = false
+doc = false
+bench = false
+
 [dependencies]
+litchi-iwa-common = { path = "../../litchi-iwa-common" }
 libfuzzer-sys = "0.4.13"
 litchi-iwa-protos = { path = "../../litchi-iwa-protos" }
 litchi-numbers-wire = { path = ".." }

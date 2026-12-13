@@ -1,4 +1,7 @@
-target
-corpus
-artifacts
-coverage
+/target/
+/artifacts/
+/coverage/
+/corpus/**
+!/corpus/**/
+!/corpus/parse_docx/comment.docx
+!/corpus/parse_docx/table-indent.docx

@@ -76,6 +76,27 @@ impl PartDraft {
         guid
     }
 
+    pub(super) fn hyperlink(&mut self, url: &str) -> String {
+        // A legacy hyperlink can contain a literal control character. Keep its
+        // octets in the URI, including when the XML attribute would normalize
+        // whitespace. Existing percent escapes already identify their octets.
+        let needs_escape = |ch: char| ch.is_control() || matches!(ch, '\u{fffe}' | '\u{ffff}');
+        if !url.contains(needs_escape) {
+            return self.relate(rt::HYPERLINK, url, true);
+        }
+        let mut target = String::with_capacity(url.len());
+        for ch in url.chars() {
+            if needs_escape(ch) {
+                for byte in ch.encode_utf8(&mut [0; 4]).bytes() {
+                    write!(target, "%{byte:02X}").expect("writing to a string");
+                }
+            } else {
+                target.push(ch);
+            }
+        }
+        self.relate(rt::HYPERLINK, target, true)
+    }
+
     /// Adds a relationship and returns its id.
     pub(super) fn relate(
         &mut self,
@@ -1478,7 +1499,7 @@ fn body_pr(props: &BodyProps) -> String {
 fn link_xml(element: &str, link: &Link, part: &mut PartDraft) -> String {
     match link {
         Link::Url(url) => {
-            let id = part.relate(rt::HYPERLINK, url.clone(), true);
+            let id = part.hyperlink(url);
             format!("<{element} r:id=\"{id}\"/>")
         },
         Link::Slide(index) => {

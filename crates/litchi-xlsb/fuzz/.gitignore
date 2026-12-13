@@ -1,0 +1,7 @@
+/target/
+/artifacts/
+/coverage/
+/corpus/**
+!/corpus/**/
+!/corpus/parse_xlsb/date.xlsb
+!/corpus/parse_xlsb/comments.xlsb
