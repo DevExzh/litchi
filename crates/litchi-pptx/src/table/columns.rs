@@ -434,6 +434,7 @@ impl CellIndex {
 }
 
 pub(crate) fn cell_index(xml: &[u8], frame: Range<usize>) -> Result<CellIndex> {
+    super::shape::check_table_target(xml, frame.clone())?;
     let scope = super::shape::inherited_scope(xml, frame.start)?;
     let fragment = &xml[frame];
     let origin = ReaderOrigin::of(fragment);
@@ -522,7 +523,7 @@ pub(crate) fn cell_index(xml: &[u8], frame: Range<usize>) -> Result<CellIndex> {
 }
 
 fn read_grid(xml: &[u8], frame: Range<usize>) -> Result<Grid> {
-    read_grid_with_fragment_fallback(xml, frame, false, NsReader::strict(xml))
+    read_physical_grid(xml, frame, NsReader::strict(xml))
 }
 
 /// Measurements for a native grid edit. Use the identity scan on both
@@ -541,6 +542,9 @@ pub(crate) fn edit_grid(
     change: Change<'_>,
     staged: bool,
 ) -> Result<EditGrid> {
+    if !staged {
+        super::shape::check_table_target(xml, frame.clone())?;
+    }
     if !staged && !matches!(change, Change::UniformRowHeight(_) | Change::Widths(_)) {
         crate::namespace::positions::check(
             xml,
@@ -553,7 +557,26 @@ pub(crate) fn edit_grid(
             "edit_table",
         )?;
     }
-    let grid = read_grid(xml, frame)?;
+    let grid = read_grid(xml, frame.clone())?;
+    if !staged
+        && matches!(
+            change,
+            Change::Width { .. } | Change::Remove { .. } | Change::Insert { .. }
+        )
+    {
+        let projected = projected_columns(xml, frame, false)?;
+        if projected
+            .iter()
+            .map(|c| c.0)
+            .ne(grid.columns.iter().map(|c| c.0.start))
+        {
+            return Err(Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedContent,
+                "edit_table",
+                "column navigation and the direct table grid select different columns",
+            ));
+        }
+    }
     let widths = if change.height_only() {
         Vec::new()
     } else {
@@ -576,19 +599,15 @@ pub(crate) fn edit_grid(
     })
 }
 
-fn read_grid_with_fragment_fallback(
+fn read_physical_grid(
     xml: &[u8],
     frame: Range<usize>,
-    allow_fragment_fallback: bool,
     mut reader: NsReader<&[u8]>,
 ) -> Result<Grid> {
     let origin = ReaderOrigin::of(xml);
     reader.config_mut().check_end_names = true;
     let mut stack: Vec<(GridNode, usize)> = Vec::new();
     let mut grid = Grid::default();
-    // Only the standalone table projection may inherit an undeclared prefix
-    // from its admitted table root. Source edits always require real bindings.
-    let mut fragment_prefix: Option<Option<Vec<u8>>> = None;
     loop {
         let before = origin
             .offset(reader.buffer_position())
@@ -596,22 +615,7 @@ fn read_grid_with_fragment_fallback(
         let (namespace, event) = reader
             .read_resolved_event()
             .map_err(|error| Error::Xml(error.to_string()))?;
-        if allow_fragment_fallback
-            && before == frame.start
-            && !matches!(namespace, ResolveResult::Bound(_))
-            && let Event::Start(element) | Event::Empty(element) = &event
-            && element.local_name().as_ref() == b"tbl"
-        {
-            fragment_prefix = Some(element.name().prefix().map(|p| p.into_inner().to_vec()));
-        }
-        let dml = is_ns(&namespace, [DML, STRICT_DML])
-            || match &namespace {
-                ResolveResult::Unknown(prefix) => {
-                    fragment_prefix.as_ref().and_then(Option::as_deref) == Some(prefix.as_slice())
-                },
-                ResolveResult::Unbound => fragment_prefix == Some(None),
-                ResolveResult::Bound(_) => false,
-            };
+        let dml = is_ns(&namespace, [DML, STRICT_DML]);
         let pml = is_ns(&namespace, [PML, STRICT_PML]);
         let after = origin
             .offset(reader.buffer_position())
@@ -833,17 +837,48 @@ fn new_cell(prefix: &str, text: &str) -> String {
 #[cfg(test)]
 fn change(xml: &[u8], frame: Range<usize>, change: Change<'_>) -> Result<Option<Vec<u8>>> {
     let grid = read_grid(xml, frame)?;
-    change_at(xml, &grid, change)
+    Ok(change_at(xml, &grid, change)?.map(|splice| splice.xml))
+}
+
+/// Byte identity of an inserted grid element in the staged slide, including
+/// any length change to frame attributes before it.
+pub(crate) struct Splice {
+    pub(crate) xml: Vec<u8>,
+    pub(crate) inserted: Option<usize>,
 }
 
 impl EditGrid {
+    /// Map the actual emitted tag to its public path, independently of the
+    /// requested insertion index.
+    pub(crate) fn inserted_position(
+        &self,
+        change: Change<'_>,
+        offset: usize,
+    ) -> Result<litchi_core::Position> {
+        match change {
+            Change::Insert { .. } => self
+                .physical
+                .columns
+                .iter()
+                .position(|(span, _)| span.start == offset),
+            Change::InsertRow { .. } => self
+                .physical
+                .rows
+                .iter()
+                .position(|row| row.span.start == offset),
+            _ => None,
+        }
+        .map(litchi_core::Position::new)
+        .ok_or_else(|| invalid("the inserted grid element is missing from the staged table"))
+    }
+
     /// Reuse the exact row, cell and column ranges admitted before staging.
-    pub(crate) fn apply(&self, xml: &[u8], change: Change<'_>) -> Result<Option<Vec<u8>>> {
+    pub(crate) fn apply(&self, xml: &[u8], change: Change<'_>) -> Result<Option<Splice>> {
         change_at(xml, &self.physical, change)
     }
 }
 
-fn change_at(xml: &[u8], grid: &Grid, change: Change<'_>) -> Result<Option<Vec<u8>>> {
+fn change_at(xml: &[u8], grid: &Grid, change: Change<'_>) -> Result<Option<Splice>> {
     for extent in [&grid.extent, &grid.extent_height].into_iter().flatten() {
         extent.emu()?;
     }
@@ -872,6 +907,7 @@ fn change_at(xml: &[u8], grid: &Grid, change: Change<'_>) -> Result<Option<Vec<u
     // (range, replacement) edits, applied in ascending order.
     let mut edits: Vec<(Range<usize>, Vec<u8>)> = Vec::new();
     let mut measures = Vec::new();
+    let mut insertion = None;
     let mut next_widths = widths.clone();
     // The row heights after the edit, when rows change.
     let mut next_heights: Option<Vec<i64>> = None;
@@ -971,11 +1007,17 @@ fn change_at(xml: &[u8], grid: &Grid, change: Change<'_>) -> Result<Option<Vec<u
             let grid_name = tag_name(&xml[grid_tag.clone()])?;
             let grid_prefix = grid_name.rsplit_once(':').map_or("", |(p, _)| p);
             let column = format!("<{} w=\"{width}\"/>", qualify(grid_prefix, "gridCol"));
-            match (grid.columns.get(position), grid_end) {
-                (Some((span, _)), _) => edits.push((span.start..span.start, column.into_bytes())),
-                (None, Some(end)) => edits.push((end..end, column.into_bytes())),
-                (None, None) => edits.push((grid_tag.clone(), expanded(&xml[grid_tag], &column)?)),
-            }
+            let (range, replacement, inner) = match (grid.columns.get(position), grid_end) {
+                (Some((span, _)), _) => (span.start..span.start, column.into_bytes(), 0),
+                (None, Some(end)) => (end..end, column.into_bytes(), 0),
+                (None, None) => {
+                    let replacement = expanded(&xml[grid_tag.clone()], &column)?;
+                    let inner = grid_tag.len() - 1; // '/>' becomes '>' before the child.
+                    (grid_tag, replacement, inner)
+                },
+            };
+            insertion = Some((range.start, inner));
+            edits.push((range, replacement));
             for row in &grid.rows {
                 let tag = &xml[row.tag.clone()];
                 let row_name = tag_name(tag)?;
@@ -1120,6 +1162,7 @@ fn change_at(xml: &[u8], grid: &Grid, change: Change<'_>) -> Result<Option<Vec<u
                 (None, None, Some(end)) => end,
                 (None, None, None) => return Err(invalid("the table has no end tag")),
             };
+            insertion = Some((at, 0));
             edits.push((at..at, row.into_bytes()));
             heights.insert(position, height);
             next_heights = Some(heights);
@@ -1271,13 +1314,135 @@ fn change_at(xml: &[u8], grid: &Grid, change: Change<'_>) -> Result<Option<Vec<u
     }
     let mut out = Vec::with_capacity(xml.len() + 256);
     let mut cursor = 0;
+    let mut inserted = None;
     for (range, replacement) in edits {
         out.extend_from_slice(&xml[cursor..range.start]);
+        if let Some((at, inner)) = insertion
+            && range.start == at
+        {
+            inserted = Some(out.len() + inner);
+        }
         out.extend_from_slice(&replacement);
         cursor = range.end;
     }
     out.extend_from_slice(&xml[cursor..]);
-    Ok(Some(out))
+    Ok(Some(Splice { xml: out, inserted }))
+}
+
+/// The document view recognizes a column by its immediate parent. Edits
+/// also check the entire ancestry before accepting a positional address.
+fn projected_columns(
+    xml: &[u8],
+    frame: Range<usize>,
+    allow_fragment_fallback: bool,
+) -> Result<Vec<(usize, Option<Range<usize>>)>> {
+    let origin = ReaderOrigin::of(xml);
+    let mut reader = quick_xml::reader::NsReader::from_reader(xml);
+    reader.config_mut().check_end_names = true;
+    // The open elements inside the frame: (local name, start of element,
+    // is DrawingML, is PresentationML).
+    let mut stack: Vec<(Vec<u8>, usize, bool, bool)> = Vec::new();
+    let mut columns = Vec::new();
+    // Only the standalone table projection may inherit an undeclared prefix
+    // from its admitted table root. Source edits always require real bindings.
+    let mut fragment_prefix: Option<Option<Vec<u8>>> = None;
+    loop {
+        let before = origin
+            .offset(reader.buffer_position())
+            .ok_or_else(|| invalid("offset overflow"))?;
+        let (namespace, event) = reader
+            .read_resolved_event()
+            .map_err(|error| Error::Xml(error.to_string()))?;
+        if allow_fragment_fallback
+            && before == frame.start
+            && !matches!(namespace, ResolveResult::Bound(_))
+            && let Event::Start(element) | Event::Empty(element) = &event
+            && element.local_name().as_ref() == b"tbl"
+        {
+            fragment_prefix = Some(element.name().prefix().map(|p| p.into_inner().to_vec()));
+        }
+        let dml = is_ns(&namespace, [DML, STRICT_DML])
+            || match &namespace {
+                ResolveResult::Unknown(prefix) => {
+                    fragment_prefix.as_ref().and_then(Option::as_deref) == Some(prefix.as_slice())
+                },
+                ResolveResult::Unbound => fragment_prefix == Some(None),
+                ResolveResult::Bound(_) => false,
+            };
+        let pml = is_ns(&namespace, [PML, STRICT_PML]);
+        let after = origin
+            .offset(reader.buffer_position())
+            .ok_or_else(|| invalid("offset overflow"))?;
+        if matches!(event, Event::Eof) {
+            break;
+        }
+        if before < frame.start {
+            continue;
+        }
+        if before >= frame.end {
+            break;
+        }
+        match &event {
+            Event::Start(element) | Event::Empty(element) => {
+                let local = element.local_name().as_ref().to_vec();
+                let tag = before..after;
+                let parent = stack
+                    .last()
+                    .map(|(name, _, dml, pml)| (name.as_slice(), *dml, *pml));
+
+                match (local.as_slice(), parent) {
+                    (b"gridCol", Some((b"tblGrid", true, _))) if dml => {
+                        let width = attribute_value(&xml[tag.clone()], b"w")
+                            .map(|value| value.start + tag.start..value.end + tag.start);
+                        columns.push((tag.start, width));
+                    },
+                    (b"tc", Some((b"tr", true, _))) if dml => {
+                        // These spans were checked during grid enumeration,
+                        // before validating the collected widths.
+                        for key in [b"gridSpan".as_slice(), b"rowSpan"] {
+                            number_attribute(&xml[tag.clone()], key, 1)?;
+                        }
+                    },
+                    _ => {},
+                }
+                if matches!(event, Event::Start(_)) {
+                    if stack.len() >= MAX_DEPTH {
+                        return Err(invalid("the table is nested too deeply"));
+                    }
+                    stack.push((local, tag.start, dml, pml));
+                }
+            },
+            Event::End(_) => {
+                stack.pop();
+                if stack.is_empty() {
+                    break;
+                }
+            },
+            _ => {},
+        }
+    }
+    Ok(columns)
+}
+
+fn number_attribute(tag: &[u8], name: &[u8], default: u32) -> Result<u32> {
+    match attribute_value(tag, name) {
+        None => Ok(default),
+        Some(value) => std::str::from_utf8(&tag[value])
+            .ok()
+            .and_then(|value| value.trim().parse::<u32>().ok())
+            .ok_or_else(|| invalid("a cell span is not a non-negative integer")),
+    }
+}
+
+fn projected_width(xml: &[u8], range: &Option<Range<usize>>) -> Result<i64> {
+    let range = range
+        .clone()
+        .ok_or_else(|| invalid("a grid column has no width"))?;
+    std::str::from_utf8(&xml[range])
+        .ok()
+        .and_then(|value| value.trim().parse::<i64>().ok())
+        .filter(|value| *value >= 0)
+        .ok_or_else(|| invalid("a grid column width is not a non-negative integer"))
 }
 
 /// The widths of the grid columns of the table element at `table` in `xml`,
@@ -1287,27 +1452,9 @@ pub(crate) fn widths(
     table: Range<usize>,
     allow_fragment_fallback: bool,
 ) -> Result<Vec<i64>> {
-    let grid = read_grid_with_fragment_fallback(
-        xml,
-        table,
-        allow_fragment_fallback,
-        NsReader::from_reader(xml),
-    )?;
-    grid.columns
+    projected_columns(xml, table, allow_fragment_fallback)?
         .iter()
-        .map(|(_, width)| {
-            // Preserve the original integer-only column projection. Layout
-            // and edit measurements can additionally resolve physical units.
-            let span = &width
-                .as_ref()
-                .ok_or_else(|| invalid("a grid column has no width"))?
-                .span;
-            std::str::from_utf8(&xml[span.clone()])
-                .ok()
-                .and_then(|value| value.trim().parse::<i64>().ok())
-                .filter(|v| *v >= 0)
-                .ok_or_else(|| invalid("a grid column width is not a non-negative integer"))
-        })
+        .map(|(_, range)| projected_width(xml, range))
         .collect()
 }
 
@@ -1320,7 +1467,21 @@ mod tests {
         let extension = r#"<a:tblPr><a:extLst><a:ext uri="example"><v:data xmlns:v="urn:example"><a:tblGrid><a:gridCol w="111"/></a:tblGrid><a:tbl><a:tblGrid><a:gridCol w="222"/></a:tblGrid><a:tr h="44"><a:tc/></a:tr></a:tbl></v:data></a:ext></a:extLst></a:tblPr>"#;
         let xml = FRAME.replace("<a:tblPr/>", extension);
         let table = crate::table::Table::from_graphic_frame(xml.as_bytes()).unwrap();
-        assert_eq!(table.grid_columns().unwrap(), [100, 100]);
+        // The legacy reader chooses the first completed table, here
+        // the nested one. No positional write can safely use that address.
+        assert_eq!(table.grid_columns().unwrap(), [222]);
+        assert!(cell_index(xml.as_bytes(), 0..xml.len()).is_err());
+        let grid = read_grid(xml.as_bytes(), 0..xml.len()).unwrap();
+        assert_eq!(grid.columns.len(), 2);
+        assert!(
+            edit_grid(
+                xml.as_bytes(),
+                0..xml.len(),
+                Change::Remove { column: 0 },
+                false
+            )
+            .is_err()
+        );
         let output = apply(&xml, Change::Widths(&[200, 300])).unwrap();
         assert!(output.contains(extension));
         assert!(output.contains(r#"cx="500" cy="50""#));

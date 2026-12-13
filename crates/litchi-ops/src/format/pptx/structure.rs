@@ -290,17 +290,17 @@ impl Pptx {
         // notes writes promote it.
         let shorthand = title.is_some() || body.is_some();
         let native_limit = native_snapshot_budget(limits);
-        let (target, proof, after) = match &source {
+        let (target, proof, after, inserted) = match &source {
             Editable::Source(_) | Editable::Eager(_) if shorthand => {
                 let package = self.eager_base(&source)?;
                 let mut edit = package
                     .edit_with_options(opened_edit_options(native_limit))
                     .map_err(super::write::native_error)?;
-                let _ = edit.insert_slide(Position::new(index), &layout)?;
-                edit.set_slide_properties(index, name.as_deref(), hidden)?;
+                let (_, inserted) = edit.insert_slide_located(Position::new(index), &layout)?;
+                edit.set_slide_properties(inserted, name.as_deref(), hidden)?;
                 if let Some(title) = &title {
                     let _ = edit.put_placeholder_text(
-                        index,
+                        inserted,
                         litchi_pptx::PlaceholderKind::Title,
                         None,
                         title,
@@ -309,7 +309,7 @@ impl Pptx {
                 if let Some(body) = &body {
                     // OfficeCLI's content slot: `type="body" idx="1"`.
                     let _ = edit.put_placeholder_text(
-                        index,
+                        inserted,
                         litchi_pptx::PlaceholderKind::Body,
                         Some(1),
                         body,
@@ -318,32 +318,46 @@ impl Pptx {
                 let (target, patch) = edit.commit()?.into_parts();
                 let target = Arc::new(target);
                 let after = self.adopt_eager(Arc::clone(&target));
-                (Editable::Eager(target), Proof::Eager(patch), after)
+                (
+                    Editable::Eager(target),
+                    Proof::Eager(patch),
+                    after,
+                    inserted,
+                )
             },
             Editable::Source(package) => {
                 let mut edit = package
                     .edit_with_options(source_edit_options(native_limit))
                     .map_err(super::write::native_error)?;
-                let _ = edit.insert_slide(Position::new(index), &layout)?;
-                edit.set_slide_properties(Position::new(index), name.as_deref(), hidden)?;
+                let (_, inserted) = edit.insert_slide_located(Position::new(index), &layout)?;
+                edit.set_slide_properties(inserted, name.as_deref(), hidden)?;
                 let (target, patch) = edit.commit()?.into_parts();
                 let after = self.adopt_source(target.clone())?;
-                (Editable::Source(target), Proof::Source(patch), after)
+                (
+                    Editable::Source(target),
+                    Proof::Source(patch),
+                    after,
+                    inserted,
+                )
             },
             Editable::Eager(package) => {
                 let mut edit = package
                     .edit_with_options(opened_edit_options(native_limit))
                     .map_err(super::write::native_error)?;
-                let _ = edit.insert_slide(Position::new(index), &layout)?;
-                edit.set_slide_properties(Position::new(index), name.as_deref(), hidden)?;
+                let (_, inserted) = edit.insert_slide_located(Position::new(index), &layout)?;
+                edit.set_slide_properties(inserted, name.as_deref(), hidden)?;
                 let (target, patch) = edit.commit()?.into_parts();
                 let target = Arc::new(target);
                 let after = self.adopt_eager(Arc::clone(&target));
-                (Editable::Eager(target), Proof::Eager(patch), after)
+                (
+                    Editable::Eager(target),
+                    Proof::Eager(patch),
+                    after,
+                    inserted,
+                )
             },
         };
-        let path =
-            Path::from_steps([Step::new("slide").with(Predicate::Index(Position::new(index)))]);
+        let path = Path::from_steps([Step::new("slide").with(Predicate::Index(inserted))]);
         Ok((Commit::new(after, source, target, proof, 1), path))
     }
 }

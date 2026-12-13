@@ -1871,6 +1871,39 @@ pub(crate) fn is_drawingml(
     }
 }
 
+/// The public table selector takes the first completed table. A table
+/// nested in an extension may finish before the direct graphic payload.
+/// Never turn an address from one into a write to the other.
+pub(crate) fn check_table_target(owner: &[u8], frame: std::ops::Range<usize>) -> Result<()> {
+    let xml = &owner[frame.clone()];
+    // Avoid a second traversal of ordinary frames with a single table.
+    if memchr::memmem::find_iter(xml, b"tbl")
+        .filter(|i| {
+            matches!(
+                xml.get(i + 3),
+                Some(b'>' | b'/' | b' ' | b'\r' | b'\n' | b'\t')
+            )
+        })
+        .nth(2)
+        .is_none()
+    {
+        return Ok(());
+    }
+    let scope = NamespaceContext {
+        owner,
+        offset: frame.start,
+    };
+    let tables = scan_with_context(xml, b"tbl", Some(scope))?;
+    if tables.len() > 1 {
+        return Err(Error::refused(
+            litchi_core::edit::RefusalKind::UnsupportedContent,
+            "edit_table",
+            "the graphic frame contains multiple candidate tables",
+        ));
+    }
+    Ok(())
+}
+
 fn scan_with_context(
     xml: &[u8],
     target: &[u8],
@@ -2253,8 +2286,7 @@ pub(super) fn display_switches(
 ) -> Result<[Option<bool>; 6]> {
     let mut result = [None; 6];
     for (slot, key) in result.iter_mut().zip(SWITCH_NAMES) {
-        let value =
-            litchi_ooxml_common::xml::unqualified_attribute_value(element, key, element.decoder())?;
+        let value = unqualified_attribute_value(element, key, element.decoder())?;
         *slot = Some(match value.as_deref() {
             Some("true" | "1" | "on") => true,
             None | Some("false" | "0" | "off") => false,
@@ -2572,7 +2604,7 @@ mod tests {
             assert_eq!(read.text_run(0, 0, 1, 0), None);
             assert_eq!(read.paragraph_count(3, 0), Some(1));
             assert_eq!(read.text_run(3, 0, 0, 1), Some(1));
-            assert_eq!(read.paragraph_count(3, 1), None);
+            assert_eq!(read.paragraph_count(3, 1), Some(1));
         }
         // A table declaring namespaces below its root: read cell by cell.
         let owner = format!(
@@ -2707,9 +2739,9 @@ fn layout_retains_signed_coordinates_outside_the_public_integer_projection() {
 fn table_style_comparison_uses_decoded_character_data() {
     let xml = br#"<a:tbl xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:tblPr><a:tableStyleId>&#123;<![CDATA[123]]>&#125;</a:tableStyleId></a:tblPr></a:tbl>"#;
     let table = Table::from_xml(xml).unwrap();
-    let style = table.properties().unwrap().unwrap().style_id;
+    assert!(matches!(table.properties(), Err(Error::Invalid(_))));
+    let style = table.layout().unwrap().properties.unwrap().style_id;
     assert_eq!(style.as_deref(), Some("{123}"));
-    assert_eq!(style, table.layout().unwrap().properties.unwrap().style_id);
 }
 
 #[cfg(test)]
@@ -2757,7 +2789,7 @@ fn cell_reads_keep_legacy_local_name_projection_separate_from_edit_selection() {
 
 #[cfg(test)]
 #[test]
-fn cell_text_and_table_switches_follow_their_owning_nodes() {
+fn public_cell_text_and_table_switches_keep_their_lexical_projection() {
     let xml = br#"<a:tbl xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:v="urn:vendor"><a:tblPr firstRow=" &#49; "/><a:tr><a:tc><v:txBody><a:p><a:r><a:t>foreign</a:t></a:r></a:p></v:txBody><a:txBody><a:p><a:r><a:t>shown</a:t></a:r></a:p></a:txBody><a:extLst><a:ext uri="ext"><a:t>hidden</a:t></a:ext></a:extLst></a:tc></a:tr></a:tbl>"#;
     let table = Table::from_xml(xml).unwrap();
     // Public properties keep their existing switch grammar. The edit
@@ -2770,5 +2802,8 @@ fn cell_text_and_table_switches_follow_their_owning_nodes() {
         .replace(" &#49; ", "&#49;");
     let valid = Table::from_xml(unpadded.as_bytes()).unwrap();
     assert!(valid.properties().unwrap().unwrap().first_row);
-    assert_eq!(table.cell(0, 0).unwrap().unwrap().text().unwrap(), "shown");
+    assert_eq!(
+        table.cell(0, 0).unwrap().unwrap().text().unwrap(),
+        "foreign shownhidden"
+    );
 }

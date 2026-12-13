@@ -2059,7 +2059,7 @@ fn scan_shape_tree(xml: &[u8], before_extensions: bool) -> Result<(usize, usize,
                 return Err(Error::refused(
                     litchi_core::edit::RefusalKind::UnsupportedContent,
                     "append_shape",
-                    "the shape tree contains content after its extension list",
+                    "the shape tree contains content after p:extLst; regenerate the slide with the extension list last",
                 ));
             }
             if element.local_name().as_ref() == b"extLst" {

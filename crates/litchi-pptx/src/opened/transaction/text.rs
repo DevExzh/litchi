@@ -67,9 +67,8 @@ impl Edit {
             },
         )
         .and_then(|inserted| {
-            inserted.ok_or_else(|| {
-                crate::Error::Invalid("a text insertion did not produce a position".into())
-            })
+            inserted
+                .ok_or_else(|| Error::Invalid("a text insertion did not produce a position".into()))
         })
     }
 
@@ -140,9 +139,8 @@ impl Edit {
             },
         )
         .and_then(|inserted| {
-            inserted.ok_or_else(|| {
-                crate::Error::Invalid("a text insertion did not produce a position".into())
-            })
+            inserted
+                .ok_or_else(|| Error::Invalid("a text insertion did not produce a position".into()))
         })
     }
 

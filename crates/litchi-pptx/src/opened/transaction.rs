@@ -388,6 +388,17 @@ impl Edit {
         position: litchi_core::Position,
         layout_name: &str,
     ) -> Result<Slide> {
+        self.insert_slide_located(position, layout_name)
+            .map(|(slide, _)| slide)
+    }
+
+    /// Insert a slide and locate its new package identity in the staged order.
+    #[doc(hidden)]
+    pub fn insert_slide_located(
+        &mut self,
+        position: litchi_core::Position,
+        layout_name: &str,
+    ) -> Result<(Slide, litchi_core::Position)> {
         self.ensure_ready()?;
         let (limits, physical_source_provenance) = {
             let source = self.source_ref()?;
@@ -412,12 +423,23 @@ impl Edit {
         let selected = published
             .slides
             .get(position.get())
+            .filter(|inserted| {
+                !self
+                    .slides
+                    .iter()
+                    .any(|prior| prior.id == inserted.id || prior.part_name == inserted.part_name)
+            })
             .cloned()
-            .ok_or_else(|| invalid("slide insertion lost its checked position"))?;
+            .ok_or_else(|| invalid("slide insertion lost its new slide identity"))?;
+        let location = published
+            .slides
+            .iter()
+            .position(|slide| slide.id == selected.id)
+            .ok_or_else(|| invalid("the inserted slide is missing from the staged order"))?;
         self.working = Working::Owned(Box::new(working));
         self.slides = published.slides.as_ref().clone();
         self.slide_name_index = Some(published.slide_name_index.as_ref().clone());
-        Ok(selected)
+        Ok((selected, litchi_core::Position::new(location)))
     }
 
     /// Move a slide selected by exact name or position to a checked slot.
@@ -3015,7 +3037,7 @@ impl Edit {
         &mut self,
         slide: impl Into<crate::slide::Selector<'s>>,
         id: u32,
-    ) -> Result<(Position, Position)> {
+    ) -> Result<(litchi_core::Position, litchi_core::Position)> {
         let selected = self.resolve_slide(slide.into())?;
         let xml = self.working.get_part(&selected.part_name)?.blob();
         inserted_location(xml, id, self.semantic_limits().shape())
@@ -3026,7 +3048,7 @@ impl Edit {
         slide: &Slide,
         shape_id: u32,
         fragment: &[u8],
-    ) -> Result<Position> {
+    ) -> Result<litchi_core::Position> {
         let shape_limits = self.semantic_limits().shape();
         let xml = super::xml::append_shape_with_limit(
             self.working.get_part(&slide.part_name)?.blob(),
@@ -3698,7 +3720,7 @@ pub(crate) fn inserted_location(
     xml: &[u8],
     id: u32,
     limits: crate::shape::Limits,
-) -> Result<(Position, Position)> {
+) -> Result<(litchi_core::Position, litchi_core::Position)> {
     let scene = crate::shape::Scene::read(xml, limits)?;
     let mut roots = scene.roots().filter(|shape| shape.id() == Some(id));
     let found = roots
@@ -3713,7 +3735,10 @@ pub(crate) fn inserted_location(
         .take_while(|s| s.common().index() != index)
         .filter(|s| std::mem::discriminant(s) == std::mem::discriminant(&found))
         .count();
-    Ok((Position::new(index), Position::new(ordinal)))
+    Ok((
+        litchi_core::Position::new(index),
+        litchi_core::Position::new(ordinal),
+    ))
 }
 
 pub(super) fn ensure_shape_id(

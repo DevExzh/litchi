@@ -133,7 +133,7 @@ impl Edit {
         }) {
             return Err(invalid("table cell text contains a character XML cannot carry"));
         }
-        self.change_table_columns(
+        self.splice_grid(
             slide.into(),
             shape.into(),
             Change::Insert {
@@ -142,12 +142,10 @@ impl Edit {
                 text,
             },
         )
-        .and_then(|changed| {
-            if changed {
-                Ok(position)
-            } else {
-                Err(invalid("table insertion did not publish its selected slot"))
-            }
+        .and_then(|outcome| {
+            outcome
+                .1
+                .ok_or_else(|| invalid("table insertion did not publish its selected slot"))
         })
     }
 
@@ -231,7 +229,7 @@ impl Edit {
         }) {
             return Err(invalid("table cell text contains a character XML cannot carry"));
         }
-        self.change_table_columns(
+        self.splice_grid(
             slide.into(),
             shape.into(),
             Change::InsertRow {
@@ -240,12 +238,10 @@ impl Edit {
                 texts,
             },
         )
-        .and_then(|changed| {
-            if changed {
-                Ok(position)
-            } else {
-                Err(invalid("table insertion did not publish its selected slot"))
-            }
+        .and_then(|outcome| {
+            outcome
+                .1
+                .ok_or_else(|| invalid("table insertion did not publish its selected slot"))
         })
     }
 
@@ -348,6 +344,7 @@ impl Edit {
             return Err(invalid("the selected shape is not a table"));
         };
         let span = target_shape.common().span()?.range(xml.len())?;
+        crate::table::shape::check_table_target(xml, span.clone())?;
         let layout = frame_table(xml, span.clone())?.layout()?;
         // The change callback works on effective flags. Compare only the
         // flags it changes so that invalid siblings keep their exact bytes.
@@ -471,6 +468,16 @@ impl Edit {
         key: crate::shape::Key<'_>,
         change: Change<'_>,
     ) -> Result<bool> {
+        self.splice_grid(slide, key, change)
+            .map(|(changed, _)| changed)
+    }
+
+    fn splice_grid(
+        &mut self,
+        slide: crate::slide::Selector<'_>,
+        key: crate::shape::Key<'_>,
+        change: Change<'_>,
+    ) -> Result<(bool, Option<Position>)> {
         let selected = self.resolve_slide(slide)?;
         let owner = self.working.get_part(&selected.part_name)?;
         crate::parts::validate_content_type(owner, litchi_opc::constants::content_type::PML_SLIDE)?;
@@ -511,9 +518,10 @@ impl Edit {
                 "the grid must have one column per table cell in each row",
             ));
         }
-        let Some(next) = grid.apply(xml, change)? else {
-            return Ok(false);
+        let Some(splice) = grid.apply(xml, change)? else {
+            return Ok((false, None));
         };
+        let next = splice.xml;
         let staged = crate::shape::Scene::read(&next, shape_limits)?;
         let column_delta = |count: usize| match change {
             Change::Insert { .. } => count.checked_add(1),
@@ -547,6 +555,14 @@ impl Edit {
             change,
             true,
         )?;
+        let inserted = splice
+            .inserted
+            .map(|offset| grid.inserted_position(change, offset))
+            .transpose()?;
+        if matches!(change, Change::Insert { .. } | Change::InsertRow { .. }) && inserted.is_none()
+        {
+            return Err(invalid("the table insertion produced no grid element"));
+        }
         let widths = grid.widths;
         let staged_cells: Vec<_> = grid.cells.into_iter().map(Some).collect();
         let dimensions_match = match change {
@@ -593,7 +609,7 @@ impl Edit {
             .get_part_mut(&selected.part_name)?
             .set_blob(next);
         self.note_scene_read(&selected.part_name);
-        Ok(true)
+        Ok((true, inserted))
     }
 }
 

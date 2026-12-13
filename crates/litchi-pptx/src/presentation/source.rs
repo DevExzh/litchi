@@ -3389,7 +3389,7 @@ impl SourceBackedSlideEdit {
         &mut self,
         body: crate::opened::TextBody,
         change: &crate::opened::TextChange<'_>,
-    ) -> Result<Option<Position>> {
+    ) -> Result<Option<litchi_core::Position>> {
         self.check_execution()?;
         self.refuse_enclosed("text_structure")?;
         if matches!(body, crate::opened::TextBody::Notes { .. }) {

@@ -413,7 +413,7 @@ fn insert_pictures(
             && let Event::Start(tag) | Event::Empty(tag) = &event
         {
             if extension.is_some() {
-                return Err(crate::Error::refused(
+                return Err(Error::refused(
                     litchi_core::edit::RefusalKind::UnsupportedContent,
                     "add_media",
                     "the shape tree contains content after its extension list",

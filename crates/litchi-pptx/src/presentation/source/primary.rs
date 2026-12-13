@@ -1712,17 +1712,34 @@ impl Edit {
     /// signed package, and a failed resource admission leave this edit's
     /// previous staged state unchanged.
     pub fn insert_slide(&mut self, position: Position, layout_name: &str) -> Result<Slide> {
+        self.insert_slide_located(position, layout_name)
+            .map(|(slide, _)| slide)
+    }
+
+    /// Insert a slide and locate its stable key in the staged order.
+    #[doc(hidden)]
+    pub fn insert_slide_located(
+        &mut self,
+        position: Position,
+        layout_name: &str,
+    ) -> Result<(Slide, Position)> {
         self.working.check()?;
         let topology_budget =
             topology::topology_patch_budget(self.max_patch_bytes, self.shape_removals)?;
         let candidate = topology::insert(&self.working, position, layout_name, topology_budget)
             .map_err(insertion::map_error)?;
         let slide = candidate.presentation()?.slide(position)?;
+        let location = candidate
+            .order
+            .iter()
+            .position(|key| key == &slide.key)
+            .filter(|_| !self.working.order.contains(&slide.key))
+            .ok_or_else(|| Error::Invalid("slide insertion lost its new slide identity".into()))?;
         self.inserted.try_reserve(1).map_err(allocation)?;
         self.inserted
             .insert(slide.key.clone(), slide.snapshot.clone());
         self.working = candidate;
-        Ok(slide)
+        Ok((slide, Position::new(location)))
     }
 
     /// Add one plain DrawingML text box to an existing effective slide.
@@ -2272,9 +2289,8 @@ impl Edit {
             },
         )
         .and_then(|inserted| {
-            inserted.ok_or_else(|| {
-                crate::Error::Invalid("a text insertion did not produce a position".into())
-            })
+            inserted
+                .ok_or_else(|| Error::Invalid("a text insertion did not produce a position".into()))
         })
     }
 
@@ -2341,9 +2357,8 @@ impl Edit {
             },
         )
         .and_then(|inserted| {
-            inserted.ok_or_else(|| {
-                crate::Error::Invalid("a text insertion did not produce a position".into())
-            })
+            inserted
+                .ok_or_else(|| Error::Invalid("a text insertion did not produce a position".into()))
         })
     }
 
