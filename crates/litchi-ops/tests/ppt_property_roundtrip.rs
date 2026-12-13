@@ -1391,7 +1391,7 @@ fn empty_first_paragraph_can_create_a_missing_textbox() {
 }
 
 #[test]
-fn invalid_character_size_keeps_paragraph_addresses_but_blocks_writes() {
+fn invalid_character_size_preserves_addresses_and_allows_drawing_edits() {
     let mut bytes = set(&open(SHAPES), RUN, &["size=33pt"]).to_bytes().unwrap();
     // Nine characters with only fontSize, then the implicit last mark.
     let run = [9, 0, 0, 0, 0, 0, 2, 0, 33, 0, 1, 0, 0, 0, 0, 0, 0, 0];
@@ -1468,6 +1468,8 @@ fn disjoint_paragraph_changes_keep_the_middle_paragraph_style() {
         ("ABC\rKeep\rD\rEF", "QR"),
         ("AB\rKeep\rC\rDEF", "Different"),
         ("\rKeep\r\rLast\r", "K"),
+        ("小📊\rKeep\r📊\r項", "🔺"),
+        ("Long\rKeep\rShort\rLast", ""),
     ] {
         let source = set(&open(SHAPES), RECT, &[&format!("text={seed}")]);
         let middle = format!("{RECT}/paragraph[2]");
@@ -1618,9 +1620,12 @@ fn replace_blank_and_mixed_run_paragraphs_together() {
     )
     .unwrap();
     let original = edit.commit().unwrap().into_package().to_bytes().unwrap();
-    let source = litchi_ops::open_bytes(original.clone()).unwrap();
+    let source = litchi_ops::open_bytes(original).unwrap();
     let scope = "/slide[1]/shape[1]";
     assert_eq!(text(&source, &format!("{scope}/paragraph[1]/run[2]")), "📊");
+    let tail = format!("{scope}/paragraph[3]");
+    let source = set(&source, &tail, &["size=30pt", "align=right"]);
+    let original = source.to_bytes().unwrap();
     for value in ["X", "書📊"] {
         let bytes = replace_paragraphs(&source, scope, value).unwrap();
         let changed = litchi_ops::open_bytes(bytes.clone()).unwrap();
@@ -1633,6 +1638,8 @@ fn replace_blank_and_mixed_run_paragraphs_together() {
                 Some("true")
             );
         }
+        assert_eq!(props(&changed, &tail)["align"], "right");
+        assert_eq!(props(&changed, &format!("{tail}/run[1]"))["size"], "30pt");
         assert_eq!(replace_paragraphs(&changed, scope, value).unwrap(), bytes);
         assert_eq!(source.to_bytes().unwrap(), original);
     }
