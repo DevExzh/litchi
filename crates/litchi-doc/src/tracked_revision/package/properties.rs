@@ -115,6 +115,7 @@ impl RevisionEditor {
         start: u32,
         end: u32,
         pattern: crate::parts::chp::UnderlineStyle,
+        staged_style: Option<u16>,
     ) -> Result<crate::formatting::underline::UnderlineEdit> {
         use crate::formatting::underline::UnderlineEdit;
         use crate::parts::chp::UnderlineStyle;
@@ -124,11 +125,10 @@ impl RevisionEditor {
             Some(p) if p.in_table => document.formatting_table_at(start, p)?,
             _ => Vec::new(),
         };
-        let baseline = self.toggle_baseline(start, end)?;
-        let (styles, style) = match &baseline {
-            Some((sheet, index)) => (Some(sheet), Some(*index)),
-            None => (document.stylesheet(), owner.and_then(|p| p.style_index)),
-        };
+        // Use the same paragraph and stylesheet as verification. A strict
+        // second PAPX parse can reject a tolerated, unrelated list operand.
+        let styles = document.stylesheet();
+        let style = staged_style.or_else(|| owner.and_then(|p| p.style_index));
         let intervals = self.fc_intervals(start, end)?;
         let mut runs = self.chpx.clone();
         let mut semantic = matches!(pattern, UnderlineStyle::None | UnderlineStyle::Single)

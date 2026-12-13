@@ -74,9 +74,33 @@ impl Edit {
     ) -> Result<()> {
         use crate::formatting::underline::UnderlineEdit;
         let (start, end) = self.direct_character_range(target)?;
+        // Only an earlier paragraph-style assignment can change the
+        // baseline of the admitted document in this formatting batch.
+        let mut styles = self
+            .changes
+            .iter()
+            .rev()
+            .filter_map(|change| match change {
+                body_text::Change::Mark(super::MarkChange::ParagraphStyle {
+                    position,
+                    after,
+                    ..
+                }) => Some((*position, *after)),
+                _ => None,
+            })
+            .peekable();
+        let staged_style = if styles.peek().is_some() {
+            let paragraphs = body_text::source_paragraphs(&self.editor)?;
+            styles.find_map(|(position, index)| {
+                let p = paragraphs.get(position.get())?;
+                (p.start_cp <= start && end <= p.end_cp).then_some(index)
+            })
+        } else {
+            None
+        };
         match self
             .editor
-            .stage_underline(&package.document(), start, end, pattern)
+            .stage_underline(&package.document(), start, end, pattern, staged_style)
             .map_err(Error::Invalid)?
         {
             UnderlineEdit::Unchanged => Ok(()),

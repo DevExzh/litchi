@@ -387,14 +387,38 @@ impl State {
             };
             return Err(unsupported(property));
         }
+        // Writer can suppress direct character formatting that ends at
+        // a TOC start and includes the preceding paragraph mark. Splitting
+        // that CHPX can expose previously hidden colour and vanish operands.
+        let office = if !group.is_empty() && doc.ends_at_contents_field(cp) {
+            let inherited = resolve_with_table(styles, paragraph, &[], true, &table)?;
+            Display::office(styles, paragraph, &[], &inherited, &table)?
+        } else {
+            Display::office(styles, paragraph, group, &span, &table)?
+        };
         Ok(Self {
-            office: Display::office(styles, paragraph, group, &span, &table)?,
+            office,
             native: Display::native(&span),
         })
     }
 }
 
 impl Document {
+    fn ends_at_contents_field(&self, cp: u32) -> bool {
+        use crate::parts::fields::{FieldStory, FieldType};
+
+        let Some(table) = self.fields_table() else {
+            return false;
+        };
+        let Some((range, _)) = self.formatting_group_at(cp) else {
+            return false;
+        };
+        self.formatting_mark(range.end() - 1).is_some()
+            && table.fields(FieldStory::Main).iter().any(|field| {
+                field.start_cp == range.end() && field.field_type == FieldType::TableOfContents
+            })
+    }
+
     /// Verify the effective properties of a staged character edit. Both
     /// documents must use the same stylesheet and font table. Supply the
     /// corresponding ranges in ascending order, without overlaps.

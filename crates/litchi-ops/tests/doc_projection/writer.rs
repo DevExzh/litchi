@@ -253,3 +253,46 @@ fn a_masked_legacy_east_asian_operand_is_replaced_in_a_combined_assignment() {
             == out
     );
 }
+
+#[test]
+fn an_underline_edit_reuses_the_admitted_paragraph_style() {
+    let mut bytes =
+        include_bytes!("../../../../test-data/ole/doc/HeaderFooterUnicode.doc").to_vec();
+    // The last paragraph operand of Normal is a four-byte spacing
+    // instruction. Substitute the reserved list override in older files.
+    let operand = &mut bytes[11418..11422];
+    assert_eq!(operand, [0x14, 0xa4, 0xc8, 0]);
+    operand.copy_from_slice(&[0x0b, 0x46, 0xff, 7]);
+    let file = open_bytes(bytes).unwrap();
+    let request = props! {Key::wire("underline")=>"double"};
+    let out = file.set(RUN, request.clone()).unwrap().to_bytes().unwrap();
+    assert!(first_group(&out).windows(3).any(|s| s == [0x3e, 0x2a, 3]));
+    let reopened = open_bytes(out.clone()).unwrap();
+    assert!(reopened.set(RUN, request).unwrap().to_bytes().unwrap() == out);
+}
+
+#[test]
+fn splitting_a_run_immediately_before_a_contents_field_cannot_reveal_hidden_formatting() {
+    // The first CHPX ends at the TOC begin marker and includes the CR.
+    // Writer displays the text as visible and automatic in this case.
+    // Splitting off the CR exposes the hidden red text on import.
+    let mut bytes = include_bytes!("../../../../test-data/ole/doc/hyperlink.doc").to_vec();
+    bytes[6872] = 13;
+    bytes[7396] = 22;
+    bytes[7404..7417]
+        .copy_from_slice(&[12, 0x3c, 8, 0x81, 0x42, 0x2a, 6, 0x70, 0x68, 0xff, 0, 0, 0]);
+    bytes[3027] = 13;
+    for (next, unit) in bytes[6876..6940]
+        .chunks_exact_mut(2)
+        .zip(format!("{:<32}", " TOC ").encode_utf16())
+    {
+        next.copy_from_slice(&unit.to_le_bytes());
+    }
+    let file = open_bytes(bytes.clone()).unwrap();
+    let err = file
+        .set(RUN, props! {Key::wire("underline")=>"double"})
+        .unwrap_err();
+    assert_eq!(err.code(), Code::UnsupportedCapability);
+    assert_eq!(err.property_wire(), Some("hidden"));
+    assert!(file.to_bytes().unwrap() == bytes);
+}
