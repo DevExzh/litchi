@@ -622,6 +622,12 @@ impl<'f> Navigate<'f> for Nav<'f> {
 impl<'f> Inspect<'f> for Nav<'f> {
     const SPEC: &'static FormatSpec<Kind> = &SPEC;
     const TOP: &'static [Kind] = &[Kind::Slide];
+    const EXPLICIT_ONLY: &'static [Kind] = &[
+        Kind::SlideMaster,
+        Kind::NotesMaster,
+        Kind::Animation,
+        Kind::Series,
+    ];
 
     fn kind(&self, node: &Node<'f>) -> Kind {
         // A legacy placeholder is stored in the native scene as a physical
