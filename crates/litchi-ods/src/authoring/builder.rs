@@ -442,7 +442,6 @@ pub(crate) fn validate_content_xml(xml: &str) -> Result<()> {
     )?;
     let mut reader = ResolvedReader::from_xml(xml, xml_limits)?;
     reader.config_mut().check_end_names = true;
-    let mut buffer = Vec::new();
     let mut depth = 0usize;
     let mut root_closed = false;
     let mut body_open = false;
@@ -450,11 +449,9 @@ pub(crate) fn validate_content_xml(xml: &str) -> Result<()> {
     let mut spreadsheet_seen = false;
 
     loop {
-        let (namespace, event) = reader
-            .read_resolved_event_into(&mut buffer)
-            .map_err(|error| {
-                litchi_odf_common::map_resolved_reader_error(error, "invalid ODS content.xml")
-            })?;
+        let (namespace, event) = reader.read_resolved_event().map_err(|error| {
+            litchi_odf_common::map_resolved_reader_error(error, "invalid ODS content.xml")
+        })?;
 
         match event {
             Event::Start(element) => {
@@ -636,7 +633,6 @@ pub(crate) fn validate_content_xml(xml: &str) -> Result<()> {
             | Event::Text(_)
             | Event::CData(_) => {},
         }
-        buffer.clear();
     }
 }
 
