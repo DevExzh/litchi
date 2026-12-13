@@ -62,12 +62,13 @@ impl Rendering {
         &mut self,
         doc: &Document<'_>,
         common: Option<&Document<'_>>,
+        resolved: &super::read::Styles<'_>,
     ) -> bool {
         if matches!(
             self.target,
             FileFormat::Xlsx | FileFormat::Xls | FileFormat::Xlsb
         ) && let Some(pages) =
-            common.and_then(|c| calc::verified(doc, c, self.target, &mut self.uncertain))
+            common.and_then(|c| calc::verified(doc, c, resolved, self.target, &mut self.uncertain))
         {
             self.pages = pages;
             self.rows = 1;

@@ -4,6 +4,7 @@
 //! still runs on every part and the destination checks still apply.
 
 use super::*;
+use crate::shared::odf::read::Styles as Resolved;
 use crate::shared::odf::units::parse_length;
 use std::collections::BTreeMap;
 
@@ -146,16 +147,16 @@ fn cell_style<'a>(
     mut n: Element<'a>,
     parents: &BTreeMap<&str, Element<'a>>,
     formats: &BTreeMap<&str, Display>,
+    resolved: &Resolved<'_>,
     target: FileFormat,
 ) -> Option<CellStyle> {
     let mut props = BTreeMap::new();
-    let mut data = None;
+    let data = resolved.cell_data_style(n.attribute(NAME)?);
     let mut chain = BTreeSet::new();
     loop {
         if !chain.insert(n.attribute(NAME)?) || !fields(n, &[NAME, FAMILY, DATA, PARENT]) {
             return None;
         }
-        data = data.or_else(|| n.attribute(DATA));
         let mut seen = BTreeSet::new();
         for p in children(n) {
             if p.tag_name().namespace() != Some(STYLENS) || !seen.insert(p.tag_name().name()) {
@@ -233,6 +234,7 @@ fn styles<'a>(
     n: Element<'a>,
     doc: &Document<'_>,
     common: Element<'a>,
+    resolved: &Resolved<'_>,
     master: &str,
     target: FileFormat,
 ) -> Option<Styles<'a>> {
@@ -249,7 +251,12 @@ fn styles<'a>(
         .chain(children(n).filter(|n| !doc.unused(*n)).map(|n| (n, true)))
     {
         let name = node.attribute(NAME)?;
-        if ids.len() >= 64 || !simple_name(name) || !ids.insert(name) {
+        let family = if node.tag_name().namespace() == Some(NUMBERNS) {
+            "data-style"
+        } else {
+            node.attribute(FAMILY)?
+        };
+        if ids.len() >= 64 || !simple_name(name) || !ids.insert((family, name)) {
             return None;
         }
         if node.tag_name().namespace() == Some(NUMBERNS) {
@@ -306,7 +313,7 @@ fn styles<'a>(
                 );
             },
             "table-cell" => {
-                let style = cell_style(node, &parents, &formats, target)?;
+                let style = cell_style(node, &parents, &formats, resolved, target)?;
                 result.cells.insert(name, style);
             },
             _ => return None,
@@ -550,6 +557,7 @@ fn sheet(
 pub(super) fn verified(
     doc: &Document<'_>,
     common: &Document<'_>,
+    resolved: &Resolved<'_>,
     target: FileFormat,
     uncertain: &mut BTreeSet<Category>,
 ) -> Option<usize> {
@@ -567,7 +575,14 @@ pub(super) fn verified(
         match (item.tag_name().namespace(), item.tag_name().name()) {
             (Some(OFFICENS), "font-face-decls") if leaf(item, &[]) => {},
             (Some(OFFICENS), "automatic-styles") if styleset.is_none() => {
-                styleset = Some(styles(item, doc, common.root().raw, master, target)?)
+                styleset = Some(styles(
+                    item,
+                    doc,
+                    common.root().raw,
+                    resolved,
+                    master,
+                    target,
+                )?)
             },
             (Some(OFFICENS), "body") if names.is_empty() => {
                 let grid = single(item, (OFFICENS, "spreadsheet"))?;

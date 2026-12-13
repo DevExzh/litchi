@@ -261,12 +261,7 @@ impl<'a> Formats<'a> {
         let xf = if let Some(&id) = self.named_xfs.get(name) {
             let mut xf = book.styles.style_xfs[id as usize].clone();
             xf.parent = Some(id);
-            if fallback != 0
-                && xf.number_format == 0
-                && self
-                    .styles
-                    .property("table-cell", name, "", STYLENS, "data-style-name")
-                    .is_none()
+            if fallback != 0 && xf.number_format == 0 && self.styles.cell_data_style(name).is_none()
             {
                 xf.number_format = fallback;
             }
@@ -425,7 +420,7 @@ impl<'a> Formats<'a> {
                 rec.degraded(Category::Protection, loc, Reason::NotRepresentable)?;
             }
         }
-        let data = prop("", STYLENS, "data-style-name");
+        let data = self.styles.cell_data_style(name);
         xf.number_format = fallback;
         if let Some(data) = data {
             let node = [

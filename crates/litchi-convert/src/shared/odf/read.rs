@@ -139,6 +139,47 @@ impl<'a> Definition<'a> {
     }
 }
 
+fn reference_family<'a>(
+    n: roxmltree::Node<'a, 'a>,
+    a: roxmltree::Attribute<'a, 'a>,
+) -> Option<&'a str> {
+    use litchi_odf_common::namespace::*;
+    Some(match (a.namespace(), a.name()) {
+        (Some(TABLENS), "style-name") => match n.tag_name().name() {
+            "table" => "table",
+            "table-cell" | "covered-table-cell" => "table-cell",
+            "table-row" => "table-row",
+            "table-column" => "table-column",
+            _ => return None,
+        },
+        (Some(TABLENS), "default-cell-style-name") => "table-cell",
+        (Some(DRAWNS), "style-name")
+            if n.has_tag_name((DRAWNS, "page")) || n.has_tag_name((STYLENS, "master-page")) =>
+        {
+            "drawing-page"
+        },
+        (Some(DRAWNS), "style-name") => "graphic",
+        (Some(PRESENTATIONNS), "style-name") => "presentation",
+        (Some(PRESENTATIONNS), "presentation-page-layout-name") => "presentation-page-layout",
+        (Some(DRAWNS | STYLENS), "master-page-name") => "master-page",
+        (Some(TEXTNS), "style-name") => match n.tag_name().name() {
+            "p" | "h" => "paragraph",
+            "list" => "list-style",
+            _ => "text",
+        },
+        (Some(STYLENS), "parent-style-name") => n.attribute((STYLENS, "family")).unwrap_or(""),
+        (Some(STYLENS), "page-layout-name") => "page-layout",
+        (Some(STYLENS), "font-name" | "font-name-asian" | "font-name-complex") => "font-face",
+        (Some(DRAWNS), "fill-gradient-name") => "gradient",
+        (Some(DRAWNS), "fill-image-name") => "fill-image",
+        (Some(STYLENS), "data-style-name") => "data-style",
+        (Some(STYLENS | CALCEXTNS), "apply-style-name") => "table-cell",
+        (Some(DRAWNS), "text-style-name") => "paragraph",
+        (Some(TEXTNS), "list-style-name") => "list-style",
+        _ => return None,
+    })
+}
+
 impl<'a> Styles<'a> {
     pub(crate) fn new(docs: impl IntoIterator<Item = &'a Document<'a>>) -> Self {
         use litchi_odf_common::namespace::{DRAWNS, NUMBERNS, OFFICENS, TEXTNS};
@@ -146,7 +187,7 @@ impl<'a> Styles<'a> {
         let mut defaults: Vec<(&str, Definition<'_>)> = Vec::new();
         let docs: Vec<_> = docs.into_iter().collect();
         let mut automatic = Vec::new();
-        for doc in &docs {
+        for (part, doc) in docs.iter().enumerate() {
             for group in doc.root().children().filter(|n| {
                 n.tag_name().namespace() == Some(OFFICENS)
                     && matches!(
@@ -161,6 +202,14 @@ impl<'a> Styles<'a> {
                             let Some(family) = n.attribute((STYLENS, "family")) else {
                                 continue;
                             };
+                            let name = n.attribute((STYLENS, "name")).unwrap_or("");
+                            if !name.is_empty()
+                                && n.parent() == Some(group)
+                                && group.has_tag_name((OFFICENS, "automatic-styles"))
+                                && tag.name() == "style"
+                            {
+                                automatic.push(((part, family, name), n));
+                            }
                             if !matches!(
                                 family,
                                 "table"
@@ -174,13 +223,6 @@ impl<'a> Styles<'a> {
                                     | "drawing-page"
                             ) {
                                 continue;
-                            }
-                            let name = n.attribute((STYLENS, "name")).unwrap_or("");
-                            if !name.is_empty()
-                                && n.parent() == Some(group)
-                                && group.has_tag_name((OFFICENS, "automatic-styles"))
-                            {
-                                automatic.push((name, n));
                             }
                             if n.has_tag_name((STYLENS, "default-style")) {
                                 if let Some((_, d)) =
@@ -211,9 +253,13 @@ impl<'a> Styles<'a> {
                                 if n.parent() == Some(group)
                                     && group.has_tag_name((OFFICENS, "automatic-styles"))
                                     && !name.is_empty()
-                                    && matches!(tag.namespace(), Some(NUMBERNS | TEXTNS))
                                 {
-                                    automatic.push((name, n));
+                                    let family = if tag.namespace() == Some(NUMBERNS) {
+                                        "data-style"
+                                    } else {
+                                        tag.name()
+                                    };
+                                    automatic.push(((part, family, name), n));
                                 }
                                 named.insert(
                                     (tag.name(), name),
@@ -234,15 +280,16 @@ impl<'a> Styles<'a> {
                 }
             }
         }
+        // Automatic styles are local to the declaring XML part and
+        // family. Track the dependency graph so an unused cell style
+        // cannot keep a number style alive, even through a cycle.
         let mut unreferenced = automatic
             .iter()
-            .map(|(name, _)| *name)
+            .map(|(key, _)| *key)
             .collect::<std::collections::HashSet<_>>();
-        // An unused automatic style may itself refer to a data style.
-        // Start at uses outside those definitions, then follow references
-        // from reachable definitions only, including across package parts.
-        let mut indirect = HashMap::<&str, Vec<&str>>::new();
-        'parts: for doc in docs {
+        let mut indirect = HashMap::<_, Vec<_>>::new();
+        let mut definitions = automatic.iter().peekable();
+        'parts: for (part, doc) in docs.iter().enumerate() {
             let mut owner = None;
             let mut end = 0;
             for n in doc.xml.descendants().filter(roxmltree::Node::is_element) {
@@ -251,31 +298,29 @@ impl<'a> Styles<'a> {
                 }
                 if n.id().get() > end {
                     owner = None;
-                    if n.parent_element()
-                        .is_some_and(|g| g.has_tag_name((OFFICENS, "automatic-styles")))
-                        && let Some(name) = n.attribute((STYLENS, "name"))
-                        && unreferenced.contains(name)
-                    {
-                        owner = Some(name);
-                        end = n.descendants().next_back().unwrap_or(n).id().get();
-                    }
                 }
-                let mut reference = |name: &'a str| {
+                if let Some((key, node)) = definitions.peek()
+                    && key.0 == part
+                    && node.raw == n
+                {
+                    owner = Some(*key);
+                    end = n.descendants().next_back().unwrap_or(n).id().get();
+                    definitions.next();
+                }
+                for a in n.attributes() {
+                    if !a.name().ends_with("-name") {
+                        continue;
+                    }
+                    let Some(family) = reference_family(n, a) else {
+                        continue;
+                    };
+                    let key = (part, family, a.value());
                     if let Some(source) = owner {
-                        if unreferenced.contains(name) {
-                            indirect.entry(source).or_default().push(name);
+                        if unreferenced.contains(&key) {
+                            indirect.entry(source).or_default().push(key)
                         }
                     } else {
-                        unreferenced.remove(name);
-                    }
-                };
-                for a in n.attributes() {
-                    if a.name().ends_with("-name") {
-                        reference(a.value());
-                    } else if a.name().ends_with("-names") {
-                        for name in a.value().split_whitespace() {
-                            reference(name);
-                        }
+                        unreferenced.remove(&key);
                     }
                 }
             }
@@ -286,12 +331,12 @@ impl<'a> Styles<'a> {
             .filter(|name| !unreferenced.contains(name))
             .collect::<Vec<_>>();
         while let Some(source) = pending.pop() {
-            if let Some(edges) = indirect.remove(source) {
+            if let Some(edges) = indirect.remove(&source) {
                 pending.extend(edges.into_iter().filter(|n| unreferenced.remove(n)));
             }
         }
-        for (name, node) in automatic {
-            if unreferenced.contains(name) {
+        for (key, node) in automatic {
+            if unreferenced.contains(&key) {
                 node.unused_automatic();
             }
         }
@@ -314,36 +359,22 @@ impl<'a> Styles<'a> {
         if !a.name().ends_with("name") {
             return true;
         }
-        let family = match (a.namespace(), a.name()) {
-            (Some(TABLENS), "style-name") => match n.tag_name().name() {
-                "table" => "table",
-                "table-cell" | "covered-table-cell" => "table-cell",
-                "table-row" => "table-row",
-                "table-column" => "table-column",
-                _ => return false,
-            },
-            (Some(TABLENS), "default-cell-style-name") => "table-cell",
-            (Some(DRAWNS), "style-name")
-                if n.has_tag_name((DRAWNS, "page")) || n.has_tag_name((STYLENS, "master-page")) =>
-            {
-                "drawing-page"
-            },
-            (Some(DRAWNS), "style-name") => "graphic",
-            (Some(PRESENTATIONNS), "style-name") => "presentation",
-            (Some(PRESENTATIONNS), "presentation-page-layout-name") => "presentation-page-layout",
-            (Some(DRAWNS | STYLENS), "master-page-name") => "master-page",
-            (Some(TEXTNS), "style-name") => match n.tag_name().name() {
-                "p" | "h" => "paragraph",
-                "list" => "list-style",
-                _ => "text",
-            },
-            (Some(STYLENS), "parent-style-name") => n.attribute((STYLENS, "family")).unwrap_or(""),
-            (Some(STYLENS), "page-layout-name") => "page-layout",
-            (Some(STYLENS), "font-name" | "font-name-asian" | "font-name-complex") => "font-face",
-            (Some(DRAWNS), "fill-gradient-name") => "gradient",
-            (Some(DRAWNS), "fill-image-name") => "fill-image",
-            _ => return true,
+        let Some(family) = reference_family(n, a) else {
+            return !(a.namespace() == Some(TABLENS) && a.name() == "style-name");
         };
+        if family == "data-style" {
+            return [
+                "number-style",
+                "date-style",
+                "time-style",
+                "percentage-style",
+                "currency-style",
+                "text-style",
+                "boolean-style",
+            ]
+            .iter()
+            .any(|tag| self.named.contains_key(&(*tag, a.value())));
+        }
         self.named.contains_key(&(family, a.value()))
     }
 
@@ -381,6 +412,21 @@ impl<'a> Styles<'a> {
             .and_then(|id| self.get("font-face", id))
             .and_then(|n| n.copied((litchi_odf_common::namespace::SVGNS, "font-family")));
         declared.or(family).or(face)
+    }
+
+    /// The named Calc Default supplies the number format when the
+    /// selected cell style has no data-style name on its parent chain.
+    /// Use this exact lookup for both display admission and emission.
+    #[cfg(feature = "ods")]
+    pub(crate) fn cell_data_style(&self, name: &str) -> Option<&'a str> {
+        let get = |key| self.property("table-cell", key, "", STYLENS, "data-style-name");
+        get(name).or_else(|| {
+            if name == "Default" {
+                None
+            } else {
+                get("Default")
+            }
+        })
     }
 
     pub(crate) fn property(

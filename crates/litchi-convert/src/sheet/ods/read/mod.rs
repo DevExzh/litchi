@@ -111,6 +111,7 @@ pub(in crate::sheet) fn read_for_target(
     if implicit_lock {
         book.styles.cell_xfs[0].locked = true;
     }
+    let digit_width = default_digit_width(&book.styles, target).unwrap_or(111);
     let mut retained = 0u64;
     let mut binary_cells = 0u64;
     let mut ambiguous_outline = None;
@@ -207,13 +208,15 @@ pub(in crate::sheet) fn read_for_target(
                     )
                     .and_then(parse_length)
                     .and_then(|length| {
-                        // Calc quantizes physical column widths to twips. Its
-                        // Excel import uses 111 twips per digit at 10 pt.
+                        // Calc quantizes physical widths to twips. Excel
+                        // expresses these in digits of the Normal font.
                         if physical_widths {
                             // BIFF8 truncates the character count to 1/256
                             // before conversion back to integral twips.
                             let bias = f64::from(target == FileFormat::Xls);
-                            length.twips().map(|v| (v.value as f64 + bias) / 111.0)
+                            length
+                                .twips()
+                                .map(|v| (v.value as f64 + bias) / f64::from(digit_width))
                         } else {
                             length.emu().map(|v| v.value as f64 / (9525.0 * 7.0))
                         }
@@ -530,7 +533,7 @@ pub(in crate::sheet) fn read_for_target(
         d.finish("styles.xml", FORMAT, Some(&formats.styles), rec)?;
     }
     let mut rendering = crate::shared::odf::verified::Rendering::new(FORMAT, target);
-    if !rendering.fixed_sheets(&doc, common.as_ref()) {
+    if !rendering.fixed_sheets(&doc, common.as_ref(), &formats.styles) {
         rendering.grid(
             book.sheets.iter().any(|s| !s.cells.is_empty()),
             has_formulas,
@@ -994,6 +997,29 @@ fn cell_range(s: &str) -> Option<Range> {
 fn row_hidden(n: Node<'_, '_>) -> bool {
     n.copied((TABLENS, "visibility"))
         .is_some_and(|v| v != "visible")
+}
+
+/// Advance of a digit in twips for the fonts in the print controls.
+/// BIFF writers use their own fixed Normal font. Unsupported metrics
+/// remain estimates and do not qualify for strict conversion.
+pub(in crate::sheet) fn default_digit_width(
+    styles: &crate::sheet::model::Styles,
+    target: FileFormat,
+) -> Option<u16> {
+    if matches!(target, FileFormat::Xls | FileFormat::Xlsb) {
+        return Some(111);
+    }
+    let xf = styles.cell_xfs.first()?;
+    let font = styles.fonts.get(xf.font as usize)?;
+    if !matches!(font.name.as_str(), "Arial" | "Liberation Sans") {
+        return None;
+    }
+    match font.height {
+        160 => Some(89),
+        180 => Some(100),
+        200 => Some(111),
+        _ => None,
+    }
 }
 
 fn row_height(styles: &Styles<'_>, row: Node<'_, '_>) -> Option<u16> {
