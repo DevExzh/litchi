@@ -72,7 +72,9 @@ pub(crate) mod runs;
 mod source_range;
 
 pub use family::{Commit, Diagnostics, Edit, LimitKind, Patch};
-pub use runs::{CharacterRun, RunFormat, TextLink, TextRuns};
+pub use runs::{
+    CharacterRun, ParagraphFormat, RunFormat, TextLink, TextRuns, TextStyle, paragraphs,
+};
 
 const PPT_HEADER_LEN: usize = 8;
 const OFFICEART_SP_CONTAINER: u16 = 0xF004;
@@ -2093,6 +2095,7 @@ pub(crate) struct RootPublication {
 /// records only the semantic target and exact before/after text in its patch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RootShapeTextChange {
+    native_shape_id: u32,
     target: Target,
     before: String,
     after: String,
@@ -2621,7 +2624,8 @@ fn resolve_shape_target_in_presentation(
 }
 
 #[derive(Debug)]
-struct BatchTextTarget {
+struct BatchTextTarget<'a> {
+    paragraphs: Option<&'a (Vec<usize>, usize)>,
     target: Target,
     replacement: String,
     slide_persist_id: u32,
@@ -2634,6 +2638,7 @@ struct BatchTextTarget {
 
 #[derive(Debug)]
 struct PreparedBatchText {
+    mapping: Option<body::TextChange>,
     resolved: Resolved,
     replacement: String,
     /// The encoding of `encoded` (see [`replacement_kind`]).
@@ -2667,7 +2672,7 @@ enum BodyChange {
 /// atom payload as its exact source precondition.
 pub(crate) fn replace_shape_texts_batch(
     source: Arc<[u8]>,
-    replacements: &[(Target, &str)],
+    replacements: &[(Target, &crate::slide_order::ShapeTextReplacement)],
     max_output_bytes: usize,
     opened: Option<&Presentation>,
 ) -> Result<Option<RootBatchPublication>> {
@@ -2675,7 +2680,7 @@ pub(crate) fn replace_shape_texts_batch(
         replacements
             .iter()
             .try_fold(0usize, |total, (_target, replacement)| {
-                total.checked_add(replacement.len()).ok_or_else(|| {
+                total.checked_add(replacement.text().len()).ok_or_else(|| {
                     PackageError::ResourceLimit(
                         "PPT shape-text batch replacement byte count overflow".into(),
                     )
@@ -2757,7 +2762,8 @@ pub(crate) fn replace_shape_texts_batch(
         };
         targets.push(BatchTextTarget {
             target: *target,
-            replacement: (*replacement).to_string(),
+            replacement: replacement.text().to_string(),
+            paragraphs: replacement.paragraphs.as_ref(),
             slide_persist_id,
             native_shape_id,
             slide_record,
@@ -2912,14 +2918,29 @@ pub(crate) fn replace_shape_texts_batch(
             )
             .into());
         }
-        let mut repairs = check_replacement(
-            resolved.kind,
-            &resolved.payload,
-            after_kind,
-            &encoded,
-            resolved.resize_blocker.as_ref(),
-            &resolved.pins,
-        )?;
+        let mapping = target
+            .paragraphs
+            .map(|(indices, units)| {
+                body::TextChange::paragraphs(
+                    &body::TextChange::units(resolved.kind, &resolved.payload),
+                    body::TextChange::units(after_kind, &encoded),
+                    indices,
+                    *units,
+                )
+            })
+            .transpose()?;
+        let mut repairs = if let Some(change) = &mapping {
+            check_change(change, resolved.resize_blocker.as_ref(), &resolved.pins)?
+        } else {
+            check_replacement(
+                resolved.kind,
+                &resolved.payload,
+                after_kind,
+                &encoded,
+                resolved.resize_blocker.as_ref(),
+                &resolved.pins,
+            )?
+        };
         if target.replacement != resolved.text {
             repairs.locate_from(
                 0,
@@ -2930,6 +2951,7 @@ pub(crate) fn replace_shape_texts_batch(
             );
             report.append(&repairs);
             prepared.push(PreparedBatchText {
+                mapping,
                 resolved,
                 replacement: target.replacement,
                 after_kind,
@@ -2948,6 +2970,9 @@ pub(crate) fn replace_shape_texts_batch(
         return Ok(None);
     }
 
+    drop(inspected_shapes);
+    drop(indexed_shapes);
+
     // Input order is retained in the semantic change list. Each native slide
     // drawing is rewritten exactly once after all of its shape replacements
     // succeed; the rewrite itself visits the OfficeArt tree once and applies
@@ -2963,6 +2988,7 @@ pub(crate) fn replace_shape_texts_batch(
                 after_kind: prepared.after_kind,
                 after: &prepared.encoded,
                 change: prepared.change,
+                mapping: prepared.mapping.as_ref(),
             };
             if outline
                 .insert((prepared.resolved.slide_persist_id, body), rewrite)
@@ -2984,6 +3010,7 @@ pub(crate) fn replace_shape_texts_batch(
                 after_kind: prepared.after_kind,
                 after: &prepared.encoded,
                 change: prepared.change,
+                mapping: prepared.mapping.as_ref(),
             });
     }
     let mut staged_slides = BTreeMap::<u32, Vec<u8>>::new();
@@ -3028,6 +3055,22 @@ pub(crate) fn replace_shape_texts_batch(
         editor.replace_persisted_record(document_persist_id, staged)?;
     }
 
+    drop(outline);
+    drop(original_slides);
+    drop(live_document);
+    // Keep only the patch endpoints and identities across CFB emission
+    // and readback. The source records and remapping tables are spent.
+    let changes: Vec<_> = prepared
+        .into_iter()
+        .map(|prepared| RootShapeTextChange {
+            native_shape_id: prepared.resolved.native_shape_id,
+            target: prepared.resolved.target,
+            before: prepared.resolved.text,
+            after: prepared.replacement,
+            slide_persist_id: prepared.resolved.slide_persist_id,
+        })
+        .collect();
+
     let candidate = editor.finish()?;
     crate::font::validate_unrelated_streams(&editor_source, &candidate)?;
     if !Arc::ptr_eq(&editor_source, &source) {
@@ -3041,13 +3084,13 @@ pub(crate) fn replace_shape_texts_batch(
     // is provably equivalent to parsing them again.
     let reopened = presentation_shared(output.clone())?;
     let reopened_slides = reopened.slides()?;
-    let targets = prepared
+    let targets = changes
         .iter()
-        .map(|prepared| readback::ReadbackTarget {
-            target: prepared.resolved.target,
-            slide_persist_id: prepared.resolved.slide_persist_id,
-            native_shape_id: prepared.resolved.native_shape_id,
-            replacement: &prepared.replacement,
+        .map(|change| readback::ReadbackTarget {
+            target: change.target,
+            slide_persist_id: change.slide_persist_id,
+            native_shape_id: change.native_shape_id,
+            replacement: &change.after,
         })
         .collect::<Vec<_>>();
     let verified = if document_changed {
@@ -3058,16 +3101,6 @@ pub(crate) fn replace_shape_texts_batch(
         readback::readback(&reopened_slides, &targets, &source_views)?
     };
     drop(targets);
-    let changes = prepared
-        .into_iter()
-        .map(|prepared| RootShapeTextChange {
-            target: prepared.resolved.target,
-            before: prepared.resolved.text,
-            after: prepared.replacement,
-            slide_persist_id: prepared.resolved.slide_persist_id,
-        })
-        .collect();
-
     Ok(Some(RootBatchPublication {
         report,
         source,
@@ -3143,6 +3176,7 @@ pub(crate) fn differential_readback_for_test(
             .entry(*persist_id)
             .or_default()
             .push(ShapeTextRewrite {
+                mapping: None,
                 shape_id: *shape_id,
                 kind: text.kind,
                 before: &text.payload,
@@ -3404,6 +3438,7 @@ pub(crate) fn replace_notes_text(
     let staged = rewrite_slide_grouped(
         &original,
         &[ShapeTextRewrite {
+            mapping: None,
             shape_id,
             kind: atom.kind,
             before: &atom.payload,
@@ -3470,6 +3505,7 @@ pub(crate) fn rewrite_shape_text_by_id(
     rewrite_slide_grouped(
         slide,
         &[ShapeTextRewrite {
+            mapping: None,
             shape_id,
             kind: atom.kind,
             before: &atom.payload,
@@ -3622,6 +3658,12 @@ pub(crate) fn replace_shape_anchor(
             before,
             after: replacement,
         });
+    }
+    let slide = source_presentation
+        .slide_at(target.slide().get())?
+        .ok_or(Error::Refused(Refusal::UnsupportedDependency))?;
+    if slide.is_attached_connector(location.shape_id)? {
+        return Err(Error::Refused(Refusal::UnsupportedDependency));
     }
     let rewritten = rewrite_anchor(
         &location.slide_record,
@@ -4159,20 +4201,28 @@ fn check_replacement(
     resize_blocker: Option<&Refusal>,
     pins: &[body::PositionedRange],
 ) -> Result<crate::leniency::ToleranceReport> {
-    let resized = text_units(kind, payload.len())? != text_units(after_kind, encoded.len())?;
-    if resized && let Some(refusal) = resize_blocker {
-        return Err(Error::Refused(refusal.clone()));
-    }
     let change = body::TextChange::between(
         &body::TextChange::units(kind, payload),
         &body::TextChange::units(after_kind, encoded),
     );
+    check_change(&change, resize_blocker, pins)
+}
+
+fn check_change(
+    change: &body::TextChange,
+    resize_blocker: Option<&Refusal>,
+    pins: &[body::PositionedRange],
+) -> Result<crate::leniency::ToleranceReport> {
+    let resized = change.resized();
+    if resized && let Some(refusal) = resize_blocker {
+        return Err(Error::Refused(refusal.clone()));
+    }
     let mut report = crate::leniency::ToleranceReport::default();
     let mut moved_field = false;
     for pin in pins {
         // Fields and links can lose their subject even if the length is unchanged.
         if (resized || !matches!(pin, body::PositionedRange::CoverageRepair { .. }))
-            && let Some((defect, record)) = pin.check(&change)?
+            && let Some((defect, record)) = pin.check(change)?
         {
             if matches!(pin, body::PositionedRange::Field { .. })
                 && std::mem::replace(&mut moved_field, true)
@@ -4257,6 +4307,7 @@ fn rewrite_slide(
 
 #[derive(Debug, Clone, Copy)]
 struct ShapeTextRewrite<'a> {
+    mapping: Option<&'a body::TextChange>,
     shape_id: u32,
     /// The encoding of the source text atom (`before`).
     kind: TextKind,
@@ -4411,6 +4462,7 @@ fn rewrite_shape_container_grouped(
                     replacement.before,
                     replacement.after_kind,
                     replacement.after,
+                    replacement.mapping,
                 )?,
                 BodyChange::InsertAtom => {
                     insert_into_textbox(&rewritten, replacement.after_kind, replacement.after)?
@@ -4754,7 +4806,7 @@ fn rewrite_shape_container(
             continue;
         }
         textbox_count += 1;
-        let rewritten = rewrite_textbox(child, kind, before, kind, after)?;
+        let rewritten = rewrite_textbox(child, kind, before, kind, after, None)?;
         replaced = true;
         data.extend_from_slice(&rewritten);
     }
@@ -4776,8 +4828,9 @@ fn rewrite_textbox(
     before: &[u8],
     after_kind: TextKind,
     after: &[u8],
+    mapping: Option<&body::TextChange>,
 ) -> Result<Vec<u8>> {
-    let data = rewrite_text_records(children(textbox)?, kind, before, after_kind, after)?;
+    let data = rewrite_text_records(children(textbox)?, kind, before, after_kind, after, mapping)?;
     rebuild(textbox, &data).map_err(Into::into)
 }
 
@@ -4792,15 +4845,30 @@ fn rewrite_text_records<'a>(
     before: &[u8],
     after_kind: TextKind,
     after: &[u8],
+    mapping: Option<&body::TextChange>,
 ) -> Result<Vec<u8>> {
-    let mut count = 0usize;
-    let mut data = Vec::with_capacity(after.len().saturating_add(64));
-    let old_text_units = text_units(kind, before.len())?;
-    let new_text_units = text_units(after_kind, after.len())?;
+    if let Some(change) = mapping {
+        return rewrite_changed_records(records, kind, before, after_kind, after, change);
+    }
     let change = body::TextChange::between(
         &body::TextChange::units(kind, before),
         &body::TextChange::units(after_kind, after),
     );
+    rewrite_changed_records(records, kind, before, after_kind, after, &change)
+}
+
+fn rewrite_changed_records<'a>(
+    records: impl Iterator<Item = PackageResult<&'a [u8]>>,
+    kind: TextKind,
+    before: &[u8],
+    after_kind: TextKind,
+    after: &[u8],
+    change: &body::TextChange,
+) -> Result<Vec<u8>> {
+    let mut count = 0usize;
+    let mut data = Vec::with_capacity(after.len().saturating_add(64));
+    let resized = change.resized();
+    let moved_field = !resized && change.moves_marker();
     let mut annotations = body::Annotations::default();
     let mut records = records.peekable();
     while let Some(child_result) = records.next() {
@@ -4831,10 +4899,9 @@ fn rewrite_text_records<'a>(
         {
             records.next();
         } else if count > 0
-            && (old_text_units != new_text_units
-                || (change.moves_marker() && body::field_record_name(record_type).is_some()))
+            && (resized || (moved_field && body::field_record_name(record_type).is_some()))
         {
-            data.extend_from_slice(&annotations.resize(child, &change)?);
+            data.extend_from_slice(&annotations.resize(child, change)?);
         } else {
             data.extend_from_slice(child);
         }
@@ -5074,6 +5141,7 @@ fn rewrite_outline_bodies(
                         rewrite.before,
                         rewrite.after_kind,
                         rewrite.after,
+                        rewrite.mapping,
                     )?,
                 };
                 list_data.extend_from_slice(&body);
@@ -5335,6 +5403,7 @@ mod tests {
         let grouped_plans = plans
             .iter()
             .map(|(shape_id, kind, before, after)| super::ShapeTextRewrite {
+                mapping: None,
                 shape_id: *shape_id,
                 kind: *kind,
                 before,
@@ -6093,7 +6162,16 @@ mod tests {
         let missing_shape = Target::new(Position::new(0), Position::new(1));
         let error = super::replace_shape_texts_batch(
             source,
-            &[(target(), "\0"), (missing_shape, "replacement")],
+            &[
+                (
+                    target(),
+                    &crate::slide_order::ShapeTextReplacement::new(target(), "\0"),
+                ),
+                (
+                    missing_shape,
+                    &crate::slide_order::ShapeTextReplacement::new(missing_shape, "replacement"),
+                ),
+            ],
             usize::MAX,
             None,
         )
@@ -7273,6 +7351,29 @@ mod tests {
     }
 
     #[test]
+    fn equal_total_length_still_moves_the_middle_paragraph_and_its_field() {
+        let before: Vec<_> = "ABC\r*\rD".encode_utf16().collect();
+        let after: Vec<_> = "QR\r*\rQR".encode_utf16().collect();
+        assert_eq!(before.len(), after.len());
+        let change = super::body::TextChange::paragraphs(&before, after, &[0, 2], 2).unwrap();
+        assert!(change.resized());
+        let mut annotations = super::body::Annotations::default();
+        assert_eq!(
+            annotations
+                .resize(&master_record(&[(4, 1), (2, 2), (2, 3)]), &change)
+                .unwrap(),
+            master_record(&[(3, 1), (2, 2), (3, 3)])
+        );
+        let field = crate::RecordType::DateTimeMCAtom;
+        assert_eq!(
+            annotations
+                .resize(&field_record(field, 4), &change)
+                .unwrap(),
+            field_record(field, 3)
+        );
+    }
+
+    #[test]
     fn annotation_resize_follows_the_minimal_edit() {
         // `multi_run_style_record` formats "a\rb": paragraph runs "a\r" and
         // "b" + mark, a bold "a" and a plain rest.
@@ -7441,6 +7542,7 @@ mod tests {
                 text,
                 TextKind::Bytes,
                 value,
+                None,
             )
             .unwrap();
             assert!(output.ends_with(&field_record(field, offset)));

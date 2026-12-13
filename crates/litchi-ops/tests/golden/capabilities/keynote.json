@@ -382,7 +382,7 @@
       "element": "notes",
       "parent": "slide",
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -402,7 +402,7 @@
       "properties": {
         "text": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         }

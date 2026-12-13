@@ -1258,7 +1258,11 @@ pub(crate) fn query<'f, 'q>(
     file.checked_tree()?;
     Ok(match file.format() {
         #[cfg(feature = "pages")]
-        FileFormat::Pages => Walks::Pages(crate::query::run(Nav::new(file), selector)?),
+        FileFormat::Pages => {
+            let walk = crate::query::run(Nav::new(file), selector)?;
+            pages::check_note_query(file, walk.plan())?;
+            Walks::Pages(walk)
+        },
         #[cfg(feature = "keynote")]
         FileFormat::Keynote => Walks::Keynote(crate::query::run(Nav::new(file), selector)?),
         #[cfg(feature = "numbers")]

@@ -28,7 +28,7 @@
 | Slide insertion, duplication, or fresh slide creation | 🟡 | N/A | 🟡 |
 | Existing title/body placeholder plain text | 🟡 | ✅ | 🟡 |
 | Existing speaker notes text | 🟡 | ✅ | 🟡 |
-| Creating absent speaker notes | ❌ | N/A | ❌ |
+| Creating absent speaker notes | 🟡 | N/A | 🟡 |
 | Per-slide placeholder visibility | 🟡 | ✅ | 🟡 |
 | Rich-text storage inspection and plain-text projection | 🟡 | ✅ | N/A |
 | Rich-text styles, lists, and links | 🟡 | 🟡 | 🟡 |

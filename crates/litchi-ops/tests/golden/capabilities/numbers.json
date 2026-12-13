@@ -17,8 +17,8 @@
     "evaluate": {
       "supported": false,
       "code": "unsupported_capability",
-      "followUp": "none: import and evaluation are worksheet operations",
-      "reason": "this format has no worksheets"
+      "followUp": "use the cached value of the Numbers cell",
+      "reason": "the evaluation engine does not evaluate Numbers formulas"
     },
     "set": {
       "supported": true
@@ -42,10 +42,7 @@
       "supported": true
     },
     "import": {
-      "supported": false,
-      "code": "unsupported_capability",
-      "followUp": "none: import and evaluation are worksheet operations",
-      "reason": "this format has no worksheets"
+      "supported": true
     },
     "merge": {
       "supported": false,

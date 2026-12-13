@@ -814,17 +814,22 @@ impl File {
         )
     }
 
-    /// Import CSV or TSV text into a worksheet; return the Commit.
+    /// Import CSV or TSV text into a worksheet or Numbers table.
     ///
-    /// ``target`` is a sheet ("/Sheet1", origin A1) or an origin cell
-    /// ("/Sheet1/B2") of an XLSX, XLSB, XLS or ODS workbook. Every field is
-    /// written in one atomic commit; empty input changes nothing. Numbers,
-    /// ISO dates and TRUE/FALSE are inferred unless ``infer`` is False;
-    /// fields starting with "=" become formulas only with ``formulas``. The
-    /// GIL is released while the data is parsed and written.
+    /// For XLSX, XLSB, XLS and ODS, select a sheet ("/Sheet1", origin A1)
+    /// or an origin cell ("/Sheet1/B2"). For Numbers, select an existing
+    /// table ("/sheet[1]/table[1]") or a cell in it ("/sheet[1]/table[1]/B2").
+    /// All fields must fit within the selected table. Numbers rejects inferred
+    /// numbers and formula literals that do not round-trip through binary64
+    /// and its shortest display. Pass ``infer=False`` with formulas off for text.
+    ///
+    /// The import is atomic. Empty input changes nothing. Numeric values,
+    /// ISO dates and TRUE/FALSE are inferred unless ``infer`` is False.
+    /// Fields starting with "=" become formulas only with ``formulas``.
+    /// The GIL is released while the data is parsed and written.
     ///
     /// Args:
-    ///     target: The sheet or origin cell path
+    ///     target: The sheet, Numbers table or origin cell path
     ///     data: The text, as bytes (any supported encoding) or str
     ///     delimiter: One ASCII character ("\\t" or "tab" for a tab); by
     ///         default the data's "sep=" line, else ","

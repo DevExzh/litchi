@@ -140,6 +140,32 @@ token_enum! {
     }
 }
 token_enum! {
+    /// The values of `cmpd`.
+    Cmpd {
+        /// `sng`
+        Sng => "sng",
+        /// `dbl`
+        Dbl => "dbl",
+        /// `thickThin`
+        ThickThin => "thickThin",
+        /// `thinThick`
+        ThinThick => "thinThick",
+        /// `tri`
+        Tri => "tri",
+    }
+}
+token_enum! {
+    /// The values of `print.colorMode`.
+    ColorMode {
+        /// `blackAndWhite`
+        BlackAndWhite => "blackAndWhite",
+        /// `grayscale`
+        Grayscale => "grayscale",
+        /// `color`
+        Color => "color",
+    }
+}
+token_enum! {
     /// The values of `direction`.
     Direction {
         /// `ltr`
@@ -219,6 +245,23 @@ token_enum! {
         Page => "page",
         /// `column`
         Column => "column",
+    }
+}
+token_enum! {
+    /// The values of `headEnd`, `tailEnd`.
+    HeadEnd {
+        /// `none`
+        None => "none",
+        /// `triangle`
+        Triangle => "triangle",
+        /// `stealth`
+        Stealth => "stealth",
+        /// `diamond`
+        Diamond => "diamond",
+        /// `oval`
+        Oval => "oval",
+        /// `arrow`
+        Arrow => "arrow",
     }
 }
 token_enum! {
@@ -333,6 +376,55 @@ token_enum! {
         MiddleDot => "middleDot",
         /// `equal`
         Equal => "equal",
+    }
+}
+token_enum! {
+    /// The values of `lineCap`.
+    LineCap {
+        /// `round`
+        Round => "round",
+        /// `square`
+        Square => "square",
+        /// `flat`
+        Flat => "flat",
+    }
+}
+token_enum! {
+    /// The values of `lineDash`.
+    LineDash {
+        /// `solid`
+        Solid => "solid",
+        /// `sysDash`
+        SysDash => "sysDash",
+        /// `sysDot`
+        SysDot => "sysDot",
+        /// `sysDashDot`
+        SysDashDot => "sysDashDot",
+        /// `sysDashDotDot`
+        SysDashDotDot => "sysDashDotDot",
+        /// `dot`
+        Dot => "dot",
+        /// `dash`
+        Dash => "dash",
+        /// `lgDash`
+        LgDash => "lgDash",
+        /// `dashDot`
+        DashDot => "dashDot",
+        /// `lgDashDot`
+        LgDashDot => "lgDashDot",
+        /// `lgDashDotDot`
+        LgDashDotDot => "lgDashDotDot",
+    }
+}
+token_enum! {
+    /// The values of `lineJoin`.
+    LineJoin {
+        /// `bevel`
+        Bevel => "bevel",
+        /// `miter`
+        Miter => "miter",
+        /// `round`
+        Round => "round",
     }
 }
 token_enum! {
@@ -598,6 +690,12 @@ token_enum! {
         TbRl => "tbRl",
         /// `tbRlV`
         TbRlV => "tbRlV",
+        /// `horizontal`
+        Horizontal => "horizontal",
+        /// `vertical90`
+        Vertical90 => "vertical90",
+        /// `vertical270`
+        Vertical270 => "vertical270",
     }
 }
 token_enum! {
@@ -619,6 +717,17 @@ token_enum! {
         MinorAscii => "minorAscii",
         /// `minorHAnsi`
         MinorHAnsi => "minorHAnsi",
+    }
+}
+token_enum! {
+    /// The values of `transitionSpeed`.
+    TransitionSpeed {
+        /// `slow`
+        Slow => "slow",
+        /// `medium`
+        Medium => "medium",
+        /// `fast`
+        Fast => "fast",
     }
 }
 token_enum! {
@@ -937,6 +1046,31 @@ token_enum! {
     }
 }
 token_enum! {
+    /// The values of `print.what`.
+    What {
+        /// `slides`
+        Slides => "slides",
+        /// `buildSlides`
+        BuildSlides => "buildSlides",
+        /// `handouts2`
+        Handouts2 => "handouts2",
+        /// `handouts3`
+        Handouts3 => "handouts3",
+        /// `handouts6`
+        Handouts6 => "handouts6",
+        /// `notes`
+        Notes => "notes",
+        /// `outline`
+        Outline => "outline",
+        /// `handouts4`
+        Handouts4 => "handouts4",
+        /// `handouts9`
+        Handouts9 => "handouts9",
+        /// `handouts1`
+        Handouts1 => "handouts1",
+    }
+}
+token_enum! {
     /// The values of `wrap`.
     Wrap {
         /// `topAndBottom`
@@ -983,6 +1117,12 @@ pub mod cell {
 
 pub mod comment {
     pub use super::Direction;
+}
+
+pub mod connector {
+    pub use super::HeadEnd;
+    pub use super::LineDash;
+    pub use super::LineJoin;
 }
 
 pub mod endnote {
@@ -1064,11 +1204,15 @@ pub mod placeholder {
     pub use super::Direction;
     pub use super::PhType;
     pub use super::Strike;
+    pub use super::TextDirection;
     pub use super::Underline;
 }
 
 pub mod presentation {
+    pub use super::ColorMode;
+    pub use super::Direction;
     pub use super::SlideSize;
+    pub use super::What;
 }
 
 pub mod range {
@@ -1121,10 +1265,16 @@ pub mod shape {
     pub use super::Align;
     pub use super::Anchor;
     pub use super::Cap;
+    pub use super::Cmpd;
     pub use super::Direction;
     pub use super::HRelative;
+    pub use super::HeadEnd;
+    pub use super::LineCap;
+    pub use super::LineDash;
+    pub use super::LineJoin;
     pub use super::PhType;
     pub use super::Strike;
+    pub use super::TextDirection;
     pub use super::Underline;
     pub use super::VRelative;
     pub use super::Wrap;
@@ -1132,6 +1282,10 @@ pub mod shape {
 
 pub mod sheet {
     pub use super::Visibility;
+}
+
+pub mod slide {
+    pub use super::TransitionSpeed;
 }
 
 pub mod slide_layout {
@@ -1161,7 +1315,9 @@ pub mod table {
 
 pub mod tc {
     pub use super::Align;
+    pub use super::Direction;
     pub use super::Strike;
+    pub use super::TextDirection;
     pub use super::Underline;
     pub use super::VAlign;
 }

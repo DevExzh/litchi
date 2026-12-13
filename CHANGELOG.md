@@ -12,6 +12,11 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 - The default conversion policy can import ODS into XLS, XLSX and XLSB, and convert between ODP and PPT or PPTX. These routes report fidelity findings. Strict conversion refuses them with `Reason::IndependentSourceVerificationUnavailable`, even when optional output verification is disabled. See the [conversion guide](docs/guide/converting.md).
 - `litchi_pptx::source::Slide::strict_shape_counts` returns the number of direct auto shapes and the total number of shapes, including group descendants.
+- Binary PowerPoint edits now support shape fills, outlines and rotation, picture cropping, brightness and contrast, text and table cell formatting, paragraph margins and indents, row values, hyperlinks, notes, slide timing, metadata and print settings.
+  In `litchi-ppt`, `Presentation::shared_shape_text_runs` shares decoded runs across queries and `ShapeEnum::paragraph_text` preserves leading blank paragraphs for addressing. Damaged character formatting blocks text edits but still allows paragraph navigation and changes to a shape’s appearance, name and position.
+  Replacing multiple paragraphs now creates one saved revision, including for selections with blank paragraphs or mixed formatting. Unselected paragraphs keep their text and formatting. Rust callers can build these edits with `ShapeTextReplacement::for_paragraphs`. You can also fill an empty shape or comment and format text saved by LibreOffice. Changing a paragraph level keeps explicitly requested formatting.
+  Reapplying a uniform value preserves the original bytes. The staging limit counts the final text once per shape, along with the selected paragraph indices. Keyword lists count like joined text. Attached connectors accept line formatting but reject changes to their position, size, rotation and flips.
+  Links over dynamic fields are rejected. Group links and tooltips, table cell text direction, placeholder and media names, and table names and descriptions are read-only because LibreOffice discards those edits.
 - XLSB worksheets expose `SourceBackedWorksheet::visit_cached_values` for sequential reads of stored cells and cached formula results. DOCX indexed blocks expose their owning container through `IndexedBlock::into_container`.
 - Generated-input fuzz targets exercise OPC packages, compound workbooks, OpenDocument spreadsheet grids, and RTF groups from open through publication.
 - Fuzz targets build ZIP packages and compound files whose headers, sector chains, directory links and stream sizes disagree, and generate package XML, OpenDocument XML, RTF groups, spreadsheet repeat counts and BIFF cell ranges at and just above their limits.
@@ -237,6 +242,11 @@ The format is based on [Keep a Changelog], and this project adheres to
   `capabilities` and `tolerance_report`. Family views cover Pages documents,
   Keynote presentations, Numbers workbooks and ODS worksheets, including
   cached formula values.
+- The unified API imports CSV and TSV into existing Numbers tables, edits
+  document and section endnotes in Pages, and adds speaker notes to Keynote
+  slides that have none. Numbers imports reject inferred numbers and formula
+  literals whose shortest binary64 display would change the decimal value.
+  Disable inference to preserve numeric fields as text.
 - Bounded family text sinks through `File::text_to` and lazy paragraph, table,
   slide and worksheet iterators.
 - Bounded view options for documents, presentations and workbooks, with
@@ -318,6 +328,12 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 - Source-backed PPTX edits reuse validated slide data for text-box additions and plain text replacements. Slide text and Markdown extraction share markup processing.
 - DOCX text, paragraph queries and Markdown export reuse XML and namespace data. XLSB worksheets store ordinary cells more compactly. OOXML readers resolve ordinary relative paths with a single allocation.
+- **Breaking** In `litchi_numbers_wire::formula_dependencies`, struct literals
+  for `ExecutionRequirements` now require `max_depth`. Exhaustive matches on
+  `LimitKind` must handle `Depth`.
+- iWork reads reuse stored package data. Pages stops scanning for section
+  boundaries at the last section start. Pages and Keynote stream text into
+  Markdown, and Numbers formats numeric cells directly into the text buffer.
 - Rasterizing an SVG that contains only shapes now skips system font loading.
 - XLSX opens and reads small workbooks faster and applies sparse cell edits across rows with Excel view and layout metadata. XLSB cell edits copy less data.
 - XLSX sparse edits preserve validated cell styles. Text stays inline when appending a shared string could resolve a dangling reference. Effective shared-string edits correct stale counts using resolved cell values.
@@ -936,6 +952,12 @@ The format is based on [Keep a Changelog], and this project adheres to
   output limits while preserving path and in-memory text termination behavior.
 - Caller-imposed RTF builder source limits surface through unified errors as
   `limit_exceeded` with the native cause retained.
+- Numbers imports refresh dependents beside unchanged formulas and report
+  limits reached during calculation or reopening. Formula rewrites account
+  for new dependency tiles, range references and nesting, and preserve the
+  order of cell and range tile references.
+- Pages checks note placement before editing and counts intermediate note
+  snapshots toward the transaction byte limit.
 - Pages table queries report a corrupt table catalog consistently with the
   table view, while unrelated readable charts remain queryable.
 - Office XML readers preserve predefined and numeric character references in

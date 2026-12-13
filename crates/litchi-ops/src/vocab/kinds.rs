@@ -46,9 +46,9 @@ element_kinds! {
     Drawing => "drawing",
     /// The `element` element (odf).
     Element => "element",
-    /// The `endnote` element (doc, docx, odm, odt, oth, rtf).
+    /// The `endnote` element (doc, docx, odm, odt, oth, pages, rtf).
     Endnote => "endnote",
-    /// The `endnotes` element (docx).
+    /// The `endnotes` element (docx, pages).
     Endnotes => "endnotes",
     /// The `equation` element (doc, docx, odm, odp, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx).
     Equation => "equation",

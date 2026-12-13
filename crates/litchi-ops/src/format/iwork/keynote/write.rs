@@ -1929,6 +1929,40 @@ pub(crate) fn add(
             let path = Path::parse(&format!("/slide[{}]", destination + 1))?.into_owned();
             Ok((commit, path))
         },
+        ("slide", "notes") => {
+            if !matches!(node.placement(), None | Some(Placement::End)) {
+                return Err(refusal(
+                    Code::InvalidArgument,
+                    "speaker notes have no placement within a slide",
+                ));
+            }
+            let mut text = None;
+            for (key, value) in node.props().iter() {
+                if key.as_str() != "text" {
+                    return Err(unwritable("notes", key.as_str()));
+                }
+                text = super::super::write::text(value, "text")?;
+            }
+            let text =
+                text.ok_or_else(|| refusal(Code::MissingProperty, "speaker notes require text"))?;
+            let slide = parent_node.item().leaf()[0] as usize;
+            let notes = package
+                .add_slide_notes(slide, &text)
+                .map_err(|error| failure(LeafError::KeynoteNotes(error)))?;
+            let (next, patch) = notes.into_parts();
+            let mut chain = Chain::new(package.clone());
+            push(&mut chain, next, Patch::Notes(patch));
+            let commit = finish(
+                file,
+                chain.changed,
+                Owner::Keynote(chain.package),
+                chain.patches,
+                1,
+                limits,
+            )?;
+            let path = Path::parse(&format!("/slide[{}]/notes", slide + 1))?.into_owned();
+            Ok((commit, path))
+        },
         ("slide", "shape" | "textbox" | "picture" | "image" | "img" | "pic" | "table" | "tbl") => {
             if !matches!(node.placement(), None | Some(Placement::End)) {
                 return Err(refusal(

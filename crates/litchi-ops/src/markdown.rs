@@ -100,10 +100,11 @@ impl ToMarkdown for File {
             #[cfg(feature = "odp")]
             Self::Odp(handle) => PresentationView::odp(handle).to_markdown_with_options(options),
             #[cfg(feature = "pages")]
-            Self::Pages(handle) => iwork::convert(self, handle, options)
-                .map_err(|error| in_format(error, FileFormat::Pages)),
+            Self::Pages(handle) => {
+                iwork::convert(handle, options).map_err(|error| in_format(error, FileFormat::Pages))
+            },
             #[cfg(feature = "keynote")]
-            Self::Keynote(handle) => iwork::convert(self, handle, options)
+            Self::Keynote(handle) => iwork::convert(handle, options)
                 .map_err(|error| in_format(error, FileFormat::Keynote)),
             #[cfg(feature = "xls")]
             Self::Xls(file) => crate::WorkbookView::xls(file).to_markdown_with_options(options),
@@ -152,8 +153,7 @@ impl ToMarkdown for DocumentView<'_> {
         match self.inner() {
             #[cfg(feature = "pages")]
             crate::view::document::Inner::Pages { handle, .. } => {
-                iwork::convert(&File::Pages(handle.clone()), handle, options)
-                    .map_err(|error| in_format(error, FileFormat::Pages))
+                iwork::convert(handle, options).map_err(|error| in_format(error, FileFormat::Pages))
             },
             #[cfg(any(feature = "doc", feature = "docx", feature = "rtf", feature = "odt"))]
             #[allow(
@@ -180,7 +180,7 @@ impl ToMarkdown for PresentationView<'_> {
         match self.inner() {
             #[cfg(feature = "keynote")]
             crate::view::presentation::Inner::Keynote { handle, .. } => {
-                iwork::convert(&File::Keynote(handle.clone()), handle, options)
+                iwork::convert(handle, options)
                     .map_err(|error| in_format(error, FileFormat::Keynote))
             },
             #[cfg(any(feature = "ppt", feature = "pptx", feature = "odp"))]

@@ -193,9 +193,11 @@ fn base64_encode(bytes: &[u8]) -> String {
 /// What a chart node reads: its frame and its first chart substream.
 #[derive(Debug)]
 pub(crate) struct ChartSummary {
+    pub(super) frame_index: Option<usize>,
     shape_id: u32,
+    alt: Option<String>,
     name: Option<String>,
-    bounds: Option<(i32, i32, i32, i32)>,
+    pub(super) bounds: Option<(i32, i32, i32, i32)>,
     chart_type: Option<&'static str>,
     title: Option<String>,
 }
@@ -259,7 +261,8 @@ pub(crate) fn slide_charts(file: &super::Ppt, slide: usize) -> Result<Vec<ChartS
         let Some(frame) = chart.info().frame() else {
             continue;
         };
-        let shape = shapes.iter().find(|shape| shape.id() == frame.shape());
+        let frame_index = shapes.iter().position(|shape| shape.id() == frame.shape());
+        let shape = frame_index.map(|i| &shapes[i]);
         let bounds = match shape {
             Some(litchi_ppt::shapes::ShapeEnum::Picture(picture)) => {
                 let properties = picture.properties();
@@ -274,7 +277,9 @@ pub(crate) fn slide_charts(file: &super::Ppt, slide: usize) -> Result<Vec<ChartS
         };
         let semantic = chart.semantic_chart(0).ok().flatten();
         out.push(ChartSummary {
+            frame_index,
             shape_id: frame.shape(),
+            alt: shape.and_then(|p| p.description()).map(str::to_owned),
             name: shape.and_then(super::node::shape_name).map(str::to_owned),
             bounds,
             chart_type: semantic
@@ -300,45 +305,32 @@ pub(crate) struct Piece {
 /// character-run boundaries. A paragraph is the text between `\r` marks;
 /// its mark belongs to no run, as a PPTX paragraph's end properties.
 pub(crate) fn pieces(body: &litchi_ppt::text_edit::TextRuns, paragraph: usize) -> Vec<Piece> {
-    let units = body.text().encode_utf16().collect::<Vec<_>>();
-    let mut start = 0usize;
-    for (index, part) in units.split(|unit| *unit == 0x000D).enumerate() {
-        if index == paragraph {
-            let end = start + part.len();
-            let mut out = Vec::new();
-            let mut segment = start;
-            let breaks = part
-                .iter()
-                .enumerate()
-                .filter(|(_, unit)| **unit == 0x000B)
-                .map(|(index, _)| start + index)
-                .chain(std::iter::once(end));
-            for offset in breaks {
-                for (format, run) in body.runs().iter().enumerate() {
-                    let piece_start = segment.max(run.start);
-                    let piece_end = offset.min(run.start + run.length);
-                    if piece_start < piece_end {
-                        out.push(Piece {
-                            start: piece_start,
-                            end: piece_end,
-                            format,
-                        });
-                    }
-                }
-                segment = offset + 1;
+    let Some((part, range)) = litchi_ppt::text_edit::paragraphs(body.text()).nth(paragraph) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut segment = range.start;
+    for line in part.split('\u{b}') {
+        let offset = segment + line.encode_utf16().count();
+        for (format, run) in body.runs().iter().enumerate() {
+            let piece_start = segment.max(run.start);
+            let piece_end = offset.min(run.start + run.length);
+            if piece_start < piece_end {
+                out.push(Piece {
+                    start: piece_start,
+                    end: piece_end,
+                    format,
+                });
             }
-            return out;
         }
-        start += part.len() + 1;
+        segment = offset + 1;
     }
-    Vec::new()
+    out
 }
 
-/// The number of line breaks in one paragraph of `text`.
-pub(crate) fn line_breaks(text: &str, paragraph: usize) -> usize {
-    text.split('\r')
-        .nth(paragraph)
-        .map_or(0, |part| part.matches('\u{b}').count())
+/// The number of line breaks in an already selected paragraph.
+pub(crate) fn line_breaks(text: &str) -> usize {
+    text.matches('\u{b}').count()
 }
 
 /// The values one element's `format` projection answers, in its property
@@ -447,7 +439,11 @@ impl Element {
         })
     }
 
-    pub(crate) fn values<'n>(&'n self, node: &'n Node<'_>) -> Result<Values<'n>> {
+    pub(crate) fn values<'n>(
+        &'n self,
+        node: &'n Node<'_>,
+        include_defaults: bool,
+    ) -> Result<Values<'n>> {
         let props = self.kind().spec().props;
         let values = match self {
             Self::LegacyShape { .. } => Vec::new(),
@@ -456,12 +452,16 @@ impl Element {
                 .map(|prop| comment_value(comment, prop.name))
                 .collect(),
             Self::Row { row, .. } => {
-                let heights = table(node)?.row_heights();
+                let table = table(node)?;
+                let heights = table.row_heights();
                 props
                     .iter()
-                    .map(|prop| match prop.name {
+                    .enumerate()
+                    .map(|(index, prop)| match prop.name {
                         "height" => heights.get(*row).copied().map(length),
-                        _ => None,
+                        _ => table
+                            .cell(*row, index - 1)
+                            .map(|s| Value::Text(Cow::Borrowed(s))),
                     })
                     .collect()
             },
@@ -475,8 +475,34 @@ impl Element {
                     })
                     .collect()
             },
-            Self::Cell { row, column, .. } => {
-                let span = table(node)?.cell_span(*row, *column);
+            Self::Cell { shape, row, column } => {
+                let table = table(node)?;
+                let span = table.cell_span(*row, *column);
+                let (style, paragraph) = if let Some(id) = table.cell_shape_id(*row, *column) {
+                    let slide = node
+                        .file()
+                        .reader()?
+                        .slide_at(shape.slide)?
+                        .ok_or_else(|| {
+                            crate::Error::new(
+                                crate::Code::PathNotFound,
+                                "the table slide is missing",
+                            )
+                        })?;
+                    (
+                        super::node::visual::ShapeStyle::read(&slide, id, node.file().reader()?)?,
+                        super::node::visual::ParagraphStyle::read(
+                            &slide,
+                            None,
+                            id,
+                            None,
+                            node.file(),
+                            include_defaults,
+                        )?,
+                    )
+                } else {
+                    Default::default()
+                };
                 props
                     .iter()
                     .map(|prop| {
@@ -484,7 +510,9 @@ impl Element {
                         match prop.name {
                             "colspan" if cols > 1 => Some(super::node::count(cols)),
                             "rowspan" if rows > 1 => Some(super::node::count(rows)),
-                            _ => None,
+                            _ => style
+                                .value(prop.name)
+                                .or_else(|| paragraph.value(prop.name)),
                         }
                     })
                     .collect()
@@ -498,6 +526,9 @@ impl Element {
                     .iter()
                     .map(|prop| match prop.name {
                         "id" => picture.map(|shape| Value::Int(i64::from(shape.id()))),
+                        "alt" => picture
+                            .and_then(|p| p.description())
+                            .map(|s| Value::Text(Cow::Borrowed(s))),
                         "name" => picture
                             .and_then(super::node::shape_name)
                             .map(|name| Value::Text(Cow::Borrowed(name))),
@@ -517,6 +548,7 @@ impl Element {
                 .iter()
                 .map(|prop| match prop.name {
                     "id" => Some(Value::Int(i64::from(chart.shape_id))),
+                    "alt" => chart.alt.as_deref().map(|s| Value::Text(Cow::Borrowed(s))),
                     "name" => chart
                         .name
                         .as_deref()
@@ -596,19 +628,28 @@ impl Element {
                     .collect()
             },
             Self::Run { body, piece, .. } => {
-                let format = &body.runs()[piece.format].format;
-                let font = match format.font_ref() {
-                    Some(index) => node
-                        .file()
-                        .reader()?
-                        .fonts()?
-                        .get_base(index)
-                        .map(|font| font.name.clone()),
-                    None => None,
+                let reader = node.file().reader()?;
+                let Some(slide) =
+                    reader.slide_at(node.slide_position().ok_or_else(super::node::vanished)?)?
+                else {
+                    return Err(super::node::vanished());
                 };
+                let range = piece.start..piece.end;
+                let style = body
+                    .common_style(reader, &slide, range.clone())
+                    .unwrap_or_default();
+                let format = CharacterStyle::common(body, range, &style, include_defaults);
+                let (font, east_asian) = fonts(node.file(), &style)?;
+                let click = run_click(node)?
+                    .filter(|((start, end), _)| *start == piece.start && *end == piece.end);
                 props
                     .iter()
-                    .map(|prop| run_value(format, font.as_deref(), prop.name))
+                    .map(|prop| {
+                        if super::spec::is_link_key(prop.name) {
+                            return link_value(click.as_ref().map(|(_, c)| c), prop.name);
+                        }
+                        run_value(&format, font.as_deref(), east_asian.as_deref(), prop.name)
+                    })
                     .collect()
             },
             Self::Hyperlink { click, .. } => props
@@ -707,55 +748,136 @@ pub(crate) fn shape_click(node: &Node<'_>) -> Result<Option<litchi_ppt::hyperlin
     let (Some(shape), Some(item)) = (node.shape(), node.shape_item()) else {
         return Ok(None);
     };
-    if item.kind != Kind::Shape {
+    if !matches!(
+        item.kind,
+        Kind::Shape | Kind::Picture | Kind::Group | Kind::Placeholder
+    ) {
         return Ok(None);
     }
     Ok(node.file().reader()?.shape_click(item.slide, shape.id())?)
 }
 
-fn run_value<'a>(
-    format: &litchi_ppt::text_format_exception::TextCFException,
-    font: Option<&str>,
+pub(super) fn link_value(
+    click: Option<&litchi_ppt::hyperlink::Click>,
     key: &str,
-) -> Option<Value<'a>> {
-    let style = format.font_style();
-    let flag = |mask: u32, value: fn(&litchi_ppt::text_format_exception::CFStyle) -> bool| {
-        (format.masks() & mask != 0).then(|| style.as_ref().is_some_and(value))
-    };
+) -> Option<Value<'static>> {
+    let click = click?;
     match key {
-        "font.latin" => font.map(|font| Value::Text(Cow::Owned(font.to_owned()))),
-        "size" => format
-            .font_size()
-            .map(|size| Value::Length(crate::value::Length::from_points(i32::from(size)))),
-        "bold" => flag(0x0001, litchi_ppt::text_format_exception::CFStyle::bold).map(Value::Bool),
-        "italic" => {
-            flag(0x0002, litchi_ppt::text_format_exception::CFStyle::italic).map(Value::Bool)
-        },
-        "underline" => flag(
-            0x0004,
-            litchi_ppt::text_format_exception::CFStyle::underline,
-        )
-        .map(|on| Value::Token(if on { "single" } else { "none" })),
-        "color" => format.color().and_then(|color| {
-            (color.kind == litchi_ppt::slide_show_settings::ColorIndexKind::Srgb)
-                .then(|| Value::Color(crate::value::Color::rgb(color.red, color.green, color.blue)))
-        }),
+        "link" => Some(Value::Text(Cow::Owned(
+            link_text(&click.target).into_owned(),
+        ))),
+        "tooltip" => click.tooltip.clone().map(|t| Value::Text(Cow::Owned(t))),
         _ => None,
     }
 }
 
+/// Local character settings exposed by both run and paragraph projections.
+#[derive(Clone, Copy, Default)]
+pub(super) struct CharacterStyle {
+    bold: Option<bool>,
+    italic: Option<bool>,
+    underline: Option<bool>,
+    size: Option<i16>,
+    rgb: Option<[u8; 3]>,
+    baseline: Option<i16>,
+}
+
+impl CharacterStyle {
+    pub(super) fn common(
+        body: &litchi_ppt::text_edit::TextRuns,
+        range: std::ops::Range<usize>,
+        s: &litchi_ppt::text_edit::TextStyle,
+        include_defaults: bool,
+    ) -> Self {
+        let masks = if include_defaults {
+            u32::MAX
+        } else {
+            body.runs()
+                .iter()
+                .filter(|r| r.start < range.end && r.start + r.length > range.start)
+                .fold(0, |m, r| m | r.format.masks())
+        };
+        let cf = s.character;
+        Self {
+            bold: cf.bold.filter(|v| *v || masks & 1 != 0),
+            italic: cf.italic.filter(|v| *v || masks & 2 != 0),
+            underline: cf.underline.filter(|v| *v || masks & 4 != 0),
+            size: cf.size.and_then(|n| i16::try_from(n).ok()),
+            baseline: s.baseline.filter(|v| *v != 0 || masks & 0x80000 != 0),
+            rgb: cf.color,
+        }
+    }
+
+    pub(super) fn value(&self, key: &str) -> Option<Value<'static>> {
+        match key {
+            "baseline" => self
+                .baseline
+                .map(|v| Value::Text(Cow::Owned(format!("{v}%")))),
+            "superscript" => self.baseline.map(|v| Value::Bool(v > 0)),
+            "subscript" => self.baseline.map(|v| Value::Bool(v < 0)),
+            "bold" => self.bold.map(Value::Bool),
+            "italic" => self.italic.map(Value::Bool),
+            "underline" => self
+                .underline
+                .map(|on| Value::Token(if on { "single" } else { "none" })),
+            "size" => self
+                .size
+                .map(|n| Value::Length(crate::value::Length::from_points(i32::from(n)))),
+            "color" => self
+                .rgb
+                .map(|[r, g, b]| Value::Color(crate::value::Color::rgb(r, g, b))),
+            _ => None,
+        }
+    }
+}
+
+pub(super) fn fonts(
+    file: &super::Ppt,
+    format: &litchi_ppt::text_edit::TextStyle,
+) -> Result<(Option<String>, Option<String>)> {
+    if format.font.is_none() && format.east_asian_font.is_none() {
+        return Ok((None, None));
+    }
+    let fonts = file.reader()?.base_fonts()?;
+    let name = |index| {
+        fonts
+            .as_ref()
+            .and_then(|base| base.get(index))
+            .map(|f| f.name.clone())
+    };
+    Ok((
+        format.font.and_then(name),
+        format.east_asian_font.and_then(name),
+    ))
+}
+
+fn run_value<'a>(
+    format: &CharacterStyle,
+    font: Option<&str>,
+    east_asian: Option<&str>,
+    key: &str,
+) -> Option<Value<'a>> {
+    if key == "font.ea" {
+        east_asian.map(|s| Value::Text(Cow::Owned(s.to_owned())))
+    } else if key == "font.latin" || key == "font" {
+        font.map(|f| Value::Text(Cow::Owned(f.to_owned())))
+    } else {
+        format.value(key)
+    }
+}
+
 /// The text runs of a shape node's text body, or `None`.
-pub(crate) fn shape_runs(node: &Node<'_>) -> Result<Option<litchi_ppt::text_edit::TextRuns>> {
+pub(crate) fn shape_runs(node: &Node<'_>) -> Result<Option<Arc<litchi_ppt::text_edit::TextRuns>>> {
     let (Some(shape), Some(item)) = (node.shape(), node.shape_item()) else {
         return Ok(None);
     };
     if item.kind != Kind::Shape {
         return Ok(None);
     }
-    let Some(slide) = node.file().reader()?.slide_at(item.slide)? else {
-        return Ok(None);
-    };
-    Ok(slide.shape_text_runs(shape.id())?)
+    Ok(node
+        .file()
+        .reader()?
+        .shared_shape_text_runs(item.slide, shape.id())?)
 }
 
 /// The click hyperlink of a run node: the text link whose range holds the

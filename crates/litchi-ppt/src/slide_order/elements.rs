@@ -12,7 +12,110 @@ use super::records::Replacement;
 use super::{Error, PackageError, Position, Refusal, Result, Transaction};
 use crate::comments::{CommentChange, NewComment};
 
+/// Updates to the existing presentation preferences. Omitted atoms keep
+/// their exact bytes, including unmodelled flags.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Preferences {
+    /// First number used for slide numbering, 0 through 9999.
+    pub first_slide_number: Option<u16>,
+    /// Presentation reading direction.
+    pub right_to_left: Option<bool>,
+    /// Complete print settings, inserted if absent.
+    pub print: Option<crate::PrintOptions>,
+    /// Existing slide show flags.
+    pub show: Option<crate::SlideShowFlags>,
+}
+
 impl Transaction {
+    pub(crate) fn set_preferences(&mut self, change: Preferences) -> Result<()> {
+        use crate::consts::RecordType;
+        let root = self.working.document.record();
+        let missing = |element| {
+            Error::Refused(Refusal::UnsupportedElement {
+                element,
+                reason: "the presentation lacks a unique editable preferences atom",
+            })
+        };
+        let doc = change.first_slide_number.is_some() || change.right_to_left.is_some();
+        if doc {
+            let current = root
+                .children
+                .get(
+                    self.working
+                        .document
+                        .structure()
+                        .document_atom_child_index(),
+                )
+                .ok_or_else(|| missing("document"))?;
+            crate::DocumentAtom::parse(current)?;
+            if change.first_slide_number.is_some_and(|n| n > 9999) {
+                return Err(Error::Refused(Refusal::InvalidElementValue {
+                    element: "first slide number",
+                    reason: "the maximum is 9999",
+                }));
+            }
+        }
+        let insert = change.print.is_some() && crate::PrintOptions::parse(root)?.is_none();
+        if change.show.is_some() && crate::SlideShowSettings::parse(root)?.is_none() {
+            return Err(missing("slide show"));
+        }
+        self.stage_records(None, true, |view| {
+            let original = view.document.ok_or_else(missing_record)?;
+            let mut output = original.to_vec();
+            let mut insertion = None;
+            let mut offset = crate::record_wire::HEADER_LEN;
+            for child in crate::record_wire::children(original)? {
+                let child = child?;
+                let data = &mut output[offset..offset + child.len()];
+                let ty = crate::record_wire::record_type(child)?;
+                // [MS-PPT] 2.4.1 places print options before the optional
+                // custom table styles and the final EndDocumentAtom.
+                if insert && matches!(ty, 0x0428 | 0x03ea) && insertion.is_none() {
+                    insertion = Some(offset);
+                }
+
+                if ty == RecordType::DocumentAtom.as_u16() && doc {
+                    if data.len() != 48 {
+                        return Err(missing("document"));
+                    }
+                    if let Some(n) = change.first_slide_number {
+                        data[40..42].copy_from_slice(&n.to_le_bytes());
+                    }
+                    if let Some(rtl) = change.right_to_left {
+                        data[46] = u8::from(rtl);
+                    }
+                } else if ty == RecordType::SlideShowDocInfoAtom.as_u16()
+                    && let Some(flags) = change.show
+                {
+                    let bits = data.get_mut(84..86).ok_or_else(|| missing("slide show"))?;
+                    let old = u16::from_le_bytes([bits[0], bits[1]]);
+                    bits.copy_from_slice(&flags.merge(old)?.to_le_bytes());
+                } else if ty == RecordType::PrintOptionsAtom.as_u16()
+                    && let Some(print) = change.print
+                {
+                    if data.len() != 13 {
+                        return Err(missing("print"));
+                    }
+                    data.copy_from_slice(&print.to_record_bytes());
+                }
+                offset += child.len();
+            }
+            if insert && let Some(print) = change.print {
+                let at = insertion.ok_or_else(|| missing("print"))?;
+                output.splice(at..at, print.to_record_bytes());
+                output = crate::record_wire::rebuild(
+                    original,
+                    &output[crate::record_wire::HEADER_LEN..],
+                )?;
+            }
+            Ok(Replacement {
+                document: (output != original).then_some(output),
+                slide: None,
+            })
+        })
+        .map(drop)
+    }
+
     /// The working artifact's presentation projection: the opened source
     /// while nothing is staged, else a parse of the working bytes.
     pub(super) fn working_presentation(&self) -> Result<crate::Presentation> {
@@ -99,21 +202,30 @@ impl Transaction {
                 picture.frame_kind() == crate::shapes::PictureFrameKind::Picture
             },
             crate::shapes::ShapeEnum::AutoShape(_)
+            | crate::shapes::ShapeEnum::Group(_)
+            | crate::shapes::ShapeEnum::Line(_)
             | crate::shapes::ShapeEnum::TextBox(_)
             | crate::shapes::ShapeEnum::Placeholder(_) => true,
             _ => false,
         };
         let shape_id = crate::text_edit::native_shape_id(shape);
+        let attached = slide.is_attached_connector(shape_id)?;
         self.stage_records(Some(position), false, |view| {
             let original = view.slide.ok_or_else(missing_record)?.bytes;
             let updated =
                 crate::hyperlink::edit::rewrite_slide_shape(original, shape_id, &mut |shape| {
                     set_fsp_flip(shape, horizontal, vertical, placeholder)
                 })?;
+            if attached && updated != original {
+                return Err(Error::Refused(Refusal::UnsupportedElement {
+                    element: "connector",
+                    reason: "a solver rule controls the connector endpoints",
+                }));
+            }
             if !supports_flip && updated != original {
                 return Err(Error::Refused(Refusal::UnsupportedElement {
                     element: "shape",
-                    reason: "only pictures, text boxes, AutoShapes and placeholders support this mirror edit",
+                    reason: "this frame does not support mirror edits",
                 }));
             }
             Ok(Replacement {
@@ -289,7 +401,7 @@ fn missing_record() -> Error {
 impl Transaction {
     /// The `OfficeArt` shape ID of the cell at `row`, `column` of the table
     /// at `target` in the working artifact.
-    fn table_cell_shape_id(
+    pub(super) fn table_cell_shape_id(
         &self,
         target: crate::text_edit::Target,
         row: Position,
@@ -408,6 +520,12 @@ impl Transaction {
                 .ok_or(Error::Refused(Refusal::ElementNotFound {
                     element: "shape",
                 }))?;
+        if matches!(shape, crate::shapes::ShapeEnum::Group(_)) {
+            return Err(Error::Refused(Refusal::UnsupportedElement {
+                element: "group",
+                reason: "group hyperlinks lose their destinations on import",
+            }));
+        }
         let shape_id = crate::text_edit::native_shape_id(shape);
         let hyperlinks = presentation.hyperlinks()?;
         let current = slide
@@ -582,6 +700,193 @@ impl Transaction {
         Ok((persist_id, shape_id, runs, presentation))
     }
 
+    pub(crate) fn replace_run(
+        &mut self,
+        target: crate::text_edit::Target,
+        range: std::ops::Range<usize>,
+        text: &str,
+        style: &crate::text_edit::TextStyle,
+    ) -> Result<()> {
+        self.require_position(target.slide())?;
+        if text.contains(['\r', '\n', '\u{b}'])
+            || (text.is_empty() && *style != Default::default())
+            || style.paragraph != Default::default()
+        {
+            return Err(Error::Refused(Refusal::InvalidElementValue {
+                element: "run",
+                reason: "run formatting requires a nonempty span within a single line",
+            }));
+        }
+        let (persist_id, id, _, _) = self.shape_runs(target)?;
+        let limits = crate::text_edit::runs::interaction_limits_for_source(self.source.limits());
+        self.stage_records(Some(target.slide()), true, |view| {
+            let (slide, document) = crate::text_edit::runs::rewrite(
+                view.slide.ok_or_else(missing_record)?.bytes,
+                view.document.ok_or_else(missing_record)?,
+                persist_id,
+                id,
+                &|records| {
+                    crate::text_edit::runs::replace_run(records, range.clone(), text, limits)
+                },
+            )?;
+            Ok(Replacement { slide, document })
+        })?;
+        if *style != Default::default() {
+            let end = range
+                .start
+                .checked_add(text.encode_utf16().count())
+                .ok_or_else(missing_record)?;
+            self.set_text_style(target, None, range.start..end, style)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn set_text_indentation(
+        &mut self,
+        target: crate::text_edit::Target,
+        paragraph: Option<Position>,
+        margin: Option<i16>,
+        indent: Option<i16>,
+    ) -> Result<()> {
+        self.require_position(target.slide())?;
+        if margin.is_some_and(|m| m < 0) {
+            return Err(Error::Refused(Refusal::InvalidElementValue {
+                element: "paragraph",
+                reason: "the left margin must be nonnegative",
+            }));
+        }
+        let (persist, id, body, presentation) = self.shape_runs(target)?;
+        let body = body.ok_or(Error::Refused(Refusal::UnsupportedElement {
+            element: "paragraph",
+            reason: "a ruler requires a local text body",
+        }))?;
+        let slide = presentation
+            .slides()?
+            .into_iter()
+            .find(|s| s.persist_id() == persist)
+            .ok_or_else(missing_record)?;
+        let index = paragraph.map(Position::get);
+        let (old, delta) = body.indentation(&presentation, &slide, index);
+        if margin.is_none_or(|m| Some(m) == old)
+            && indent.is_none_or(|d| Some(i32::from(d)) == delta)
+        {
+            return Ok(());
+        }
+        if body.text().is_empty() {
+            return Err(Error::Refused(Refusal::UnsupportedElement {
+                element: "paragraph",
+                reason: "a ruler on an empty text body is lost on import",
+            }));
+        }
+        let defaults = super::effective::Defaults::for_slide(&presentation, &slide);
+        self.stage_records(Some(target.slide()), false, |view| {
+            let bytes = view.slide.ok_or_else(missing_record)?.bytes;
+            let slide = crate::text_edit::runs::rewrite_ruler(
+                bytes, id, &body, &defaults, index, margin, indent,
+            )?;
+            Ok(Replacement {
+                slide,
+                document: None,
+            })
+        })
+        .map(drop)
+    }
+
+    pub(crate) fn set_text_style(
+        &mut self,
+        target: crate::text_edit::Target,
+        cell: Option<(Position, Position)>,
+        range: std::ops::Range<usize>,
+        style: &crate::text_edit::TextStyle,
+    ) -> Result<()> {
+        self.require_position(target.slide())?;
+        let invalid = |reason| {
+            Error::Refused(Refusal::InvalidElementValue {
+                element: "text format",
+                reason,
+            })
+        };
+        let pf = &style.paragraph;
+        if pf.level.is_some_and(|v| v > 4)
+            || [pf.line, pf.before, pf.after]
+                .into_iter()
+                .flatten()
+                .any(|v| v > 13200)
+            || pf
+                .bullet
+                .flatten()
+                .is_some_and(|c| c.len_utf16() != 1 || c.is_control())
+            || style.baseline.is_some_and(|v| !(-100..=100).contains(&v))
+            || style
+                .character
+                .size
+                .is_some_and(|v| !(1..=4000).contains(&v))
+        {
+            return Err(invalid("the requested format exceeds the native range"));
+        }
+        let persist_id = self.document.slides()?[target.slide().get()].persist_id();
+        let presentation = self.working_presentation()?;
+        if style.font.is_some() || style.east_asian_font.is_some() {
+            let fonts = presentation.base_fonts()?;
+            for index in [style.font, style.east_asian_font].into_iter().flatten() {
+                if fonts.as_ref().and_then(|base| base.get(index)).is_none() {
+                    return Err(invalid(
+                        "the requested font is absent from this presentation",
+                    ));
+                }
+            }
+        }
+        let index = self
+            .working
+            .document
+            .slides()
+            .iter()
+            .position(|s| s.persist_id() == persist_id)
+            .ok_or(Error::Refused(Refusal::UncommittedSlideDependency))?;
+        let slide = presentation.slide_at(index)?.ok_or_else(missing_record)?;
+        let defaults = super::effective::Defaults::for_slide(&presentation, &slide);
+        let id = if let Some((row, column)) = cell {
+            self.table_cell_shape_id(target, row, column)?
+        } else {
+            let shape = slide
+                .shapes()?
+                .get(target.shape().get())
+                .ok_or_else(missing_record)?;
+            if pf.bullet.is_some()
+                && shape
+                    .as_textbox()
+                    .and_then(|s| s.text_style_extension9())
+                    .is_some()
+            {
+                return Err(Error::Refused(Refusal::UnsupportedElement {
+                    element: "paragraph",
+                    reason: "extended bullet definitions require a separate style edit",
+                }));
+            }
+            crate::text_edit::native_shape_id(shape)
+        };
+        let limits = crate::text_edit::runs::interaction_limits_for_source(self.source.limits());
+        self.stage_records(Some(target.slide()), true, |view| {
+            let (slide, document) = crate::text_edit::runs::rewrite(
+                view.slide.ok_or_else(missing_record)?.bytes,
+                view.document.ok_or_else(missing_record)?,
+                persist_id,
+                id,
+                &|records| {
+                    crate::text_edit::runs::style_body(
+                        records,
+                        range.clone(),
+                        style,
+                        limits,
+                        &defaults,
+                    )
+                },
+            )?;
+            Ok(Replacement { slide, document })
+        })
+        .map(drop)
+    }
+
     /// Apply character formatting to the UTF-16 units `start..start +
     /// length` of the text of the top-level shape at `target`.
     ///
@@ -611,7 +916,7 @@ impl Transaction {
                 reason: "a font size is 1 to 4000 points",
             }));
         }
-        let (persist_id, shape_id, runs, _) = self.shape_runs(target)?;
+        let (_, _, runs, _) = self.shape_runs(target)?;
         let runs = runs.ok_or(Error::Refused(Refusal::ElementNotFound { element: "run" }))?;
         let end = start
             .checked_add(length)
@@ -620,29 +925,15 @@ impl Transaction {
                 element: "run",
                 reason: "the range is outside the shape's text",
             }))?;
-        let interaction_limits =
-            crate::text_edit::runs::interaction_limits_for_source(self.source.limits());
-        self.stage_records(Some(target.slide()), true, |view| {
-            let slide = view.slide.ok_or_else(missing_record)?;
-            let document = view.document.ok_or_else(missing_record)?;
-            let (slide, document) = crate::text_edit::runs::rewrite(
-                slide.bytes,
-                document,
-                persist_id,
-                shape_id,
-                &|records| {
-                    crate::text_edit::runs::format_body(
-                        records,
-                        start,
-                        end,
-                        format,
-                        interaction_limits,
-                    )
-                },
-            )?;
-            Ok(Replacement { slide, document })
-        })
-        .map(drop)
+        self.set_text_style(
+            target,
+            None,
+            start..end,
+            &crate::text_edit::TextStyle {
+                character: *format,
+                ..Default::default()
+            },
+        )
     }
 
     /// Set (`Some`) or remove (`None`) the click hyperlink over exactly the
@@ -769,7 +1060,13 @@ impl Transaction {
                 persist_id,
                 shape_id,
                 &|records| {
-                    crate::text_edit::runs::link_body(records, start, end, container.as_deref())
+                    crate::text_edit::runs::link_body(
+                        records,
+                        start,
+                        end,
+                        container.as_deref(),
+                        &source_limits,
+                    )
                 },
             )?;
             let document = match outline {

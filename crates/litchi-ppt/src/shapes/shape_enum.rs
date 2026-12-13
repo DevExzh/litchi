@@ -3,7 +3,7 @@
 //! Idiomatic Rust implementation using enum variants instead of trait objects.
 
 use super::picture::PictureShape;
-use super::shape::{Shape, ShapeType, SourceIdentity};
+use super::shape::{Shape, ShapeText, ShapeType, SourceIdentity};
 use super::{AutoShape, Placeholder, TextBox};
 use crate::package::Result;
 use crate::slide_extension::ShapeMetadata;
@@ -40,6 +40,20 @@ impl<'a> ShapeEnum<'a>
 where
     'a: 'static,
 {
+    /// Text for addressing this shape's paragraphs. Leading blank paragraphs
+    /// are retained even when [`Self::text`] suppresses outer whitespace.
+    /// Reading it does not require a valid character formatting table.
+    #[must_use]
+    pub fn paragraph_text(&self) -> Option<&str> {
+        match self {
+            Self::TextBox(shape) => Some(shape.text()),
+            Self::Placeholder(shape) => Some(shape.paragraph_text()),
+            Self::AutoShape(shape) => Some(shape.paragraph_text()),
+            Self::Line(line) if line.text().is_some() => Some(line.text.paragraphs()),
+            _ => None,
+        }
+    }
+
     pub(crate) fn mark_source_bound_recursive(&mut self) {
         match self {
             ShapeEnum::TextBox(shape) => shape.mark_source_bound(),
@@ -816,7 +830,7 @@ impl<'a> GroupShape<'a> {
 /// Represents a line or connector between two points.
 #[derive(Debug, Clone)]
 pub struct LineShape {
-    text: Option<String>,
+    text: ShapeText,
     kind: LineKind,
     /// Shape ID
     id: u32,
@@ -849,7 +863,7 @@ impl LineShape {
     pub fn new(id: u32, x1: i32, y1: i32, x2: i32, y2: i32) -> Self {
         Self {
             kind: LineKind::Line,
-            text: None,
+            text: ShapeText::Empty,
             id,
             x1,
             y1,
@@ -875,10 +889,10 @@ impl LineShape {
     /// Text of this line's OfficeArt client textbox, when present.
     #[must_use]
     pub fn text(&self) -> Option<&str> {
-        self.text.as_deref()
+        self.text.display()
     }
 
-    pub(crate) fn set_decoded_text(&mut self, text: Option<String>) {
+    pub(crate) fn set_decoded_text(&mut self, text: ShapeText) {
         self.text = text;
     }
 

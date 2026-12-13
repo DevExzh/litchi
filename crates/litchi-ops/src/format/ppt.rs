@@ -11,6 +11,13 @@
 //! Both retain the canonical immutable PPT owner and its owned presentation
 //! projection. The native owner preserves the original CFB index and source,
 //! so the first edit starts from it without reopening it.
+//!
+//! Paragraph paths follow native paragraph marks. In a shape containing
+//! `\rFirst\rSecond`, `paragraph[1]` is empty and `paragraph[2]` contains
+//! `First`. This rule also applies to runs, formatting and replacement.
+//! Aggregate text remains trimmed. Without a leading blank, existing
+//! addresses stay unchanged, including any suppressed trailing marks.
+//! Replacing a paragraph retains the unselected marks in the text atom.
 
 use std::io::{Cursor, Write};
 use std::mem::size_of;
@@ -32,6 +39,7 @@ mod metadata;
 mod nav;
 mod node;
 mod spec;
+mod styles;
 mod views;
 pub(crate) mod write;
 
@@ -50,6 +58,14 @@ use spec::{
 /// PPT elements the unified `set` verb writes.
 pub(crate) const SETTABLE: &[&str] = &[
     "presentation",
+    "table",
+    "group",
+    "connector",
+    "chart",
+    "ole",
+    "video",
+    "audio",
+    "media",
     "slide",
     "shape",
     "placeholder",
@@ -57,6 +73,7 @@ pub(crate) const SETTABLE: &[&str] = &[
     "notes",
     "paragraph",
     "comment",
+    "tr",
     "tc",
     "hyperlink",
     "run",
@@ -74,6 +91,14 @@ pub(crate) const REMOVABLE: &[&str] = &["slide", "comment", "hyperlink", "equati
 /// registry differs from its read table.
 pub(crate) fn capability_props(name: &str) -> Option<&'static [PropSpec]> {
     Some(match name {
+        "table" => const { &spec::TABLE_FRAME.readable() },
+        "group" => spec::GROUP_CAPABILITY_PROPS,
+        "connector" => const { &spec::CONNECTOR_FRAME.readable() },
+        "chart" => const { &spec::CHART_FRAME.readable() },
+        "ole" => const { &spec::OLE_FRAME.readable() },
+        "video" => const { &spec::MEDIA_FRAME.readable() },
+        "audio" => const { &spec::MEDIA_FRAME.readable() },
+        "media" => const { &spec::MEDIA_FRAME.readable() },
         "shape" => SHAPE_CAPABILITY_PROPS,
         "picture" => spec::PICTURE_CAPABILITY_PROPS,
         "placeholder" => PLACEHOLDER_CAPABILITY_PROPS,
@@ -81,6 +106,7 @@ pub(crate) fn capability_props(name: &str) -> Option<&'static [PropSpec]> {
         "notes" => NOTES_CAPABILITY_PROPS,
         "paragraph" => PARAGRAPH_CAPABILITY_PROPS,
         "comment" => COMMENT_CAPABILITY_PROPS,
+        "tr" => const { &spec::ROW_WRITE_TABLE.readable() },
         "tc" => CELL_CAPABILITY_PROPS,
         "hyperlink" => HYPERLINK_CAPABILITY_PROPS,
         "run" => RUN_CAPABILITY_PROPS,
@@ -93,13 +119,53 @@ pub(crate) fn capability_props(name: &str) -> Option<&'static [PropSpec]> {
 pub(crate) const WRITE_GAPS: &[GapSpec] = &[
     GapSpec {
         subject: Subject::OperationWire {
+            verb: "set",
+            element: "paragraph",
+            context: "shared-text-ruler",
+        },
+        code: Code::UnsupportedCapability,
+        follow_up: "Set marginLeft and indent on the containing shape to update all paragraphs",
+        reason: "A ruler edit requires a nonempty text body. A PPT text ruler stores one margin and first-line position per level. A paragraph cannot change offsets shared with unselected paragraphs. Both the margin and the resulting first-line position must fit nonnegative native coordinates.",
+    },
+    GapSpec {
+        subject: Subject::OperationWire {
+            verb: "set",
+            element: "presentation",
+            context: "print-options-creation",
+        },
+        code: Code::UnsupportedCapability,
+        follow_up: "Set all five properties together to create print settings",
+        reason: "A presentation without a PrintOptionsAtom needs print.what, print.colorMode, print.hiddenSlides, print.scaleToFitPaper and print.frameSlides in one set. Existing settings accept individual changes.",
+    },
+    GapSpec {
+        subject: Subject::OperationWire {
+            verb: "set",
+            element: "presentation",
+            context: "metadata-and-preferences",
+        },
+        code: Code::UnsupportedCapability,
+        follow_up: "Use separate set operations in one transaction",
+        reason: "OLE metadata and slide dimensions, print or slide show preferences have separate native owners and cannot be set in the same operation.",
+    },
+    GapSpec {
+        subject: Subject::OperationWire {
+            verb: "set",
+            element: "picture",
+            context: "media-frame-name",
+        },
+        code: Code::UnsupportedCapability,
+        follow_up: "Set the description with alt",
+        reason: "Media frame names are replaced on import, including when selected as pictures.",
+    },
+    GapSpec {
+        subject: Subject::OperationWire {
             verb: "add",
             element: "ole",
             context: "object-storage",
         },
         code: Code::UnsupportedCapability,
         follow_up: "PPT OLE object writes",
-        reason: "embedding an OLE object needs a new ExOleObjStg storage, an ExOleEmbedContainer and a picture frame with its preview; OLE frames are read (progId, linked, frame) only",
+        reason: "embedding an OLE object needs a new ExOleObjStg storage, an ExOleEmbedContainer and a picture frame with its preview; existing OLE frame bounds can be edited separately",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -109,7 +175,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "PPT OLE object writes",
-        reason: "OLE frame geometry and object replacement are not written; the frame is read only",
+        reason: "the native writer can move the OLE picture frame but cannot replace its embedded object",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -119,7 +185,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "PPT media writes",
-        reason: "a movie or sound needs an external-media object, its sound collection entry and a media picture frame; media frames are read only",
+        reason: "a movie or sound needs an external-media object, its sound collection entry and a media picture frame; the native writer can move existing media frames",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -129,7 +195,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "PPT media writes",
-        reason: "media frame geometry and playback are not written through the media element; the frame is read only",
+        reason: "the media element edits frame bounds; playback settings require the external media record",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -149,7 +215,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "PPT chart series and axes",
-        reason: "the embedded Graph object's chart stream is read through MS-OGRAPH; chart, series and axis writes are not integrated",
+        reason: "the embedded Graph object's chart stream is read through MS-OGRAPH; the native anchor edit changes the frame bounds; editing the embedded chart stream is unsupported",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -258,8 +324,8 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             context: "native-visibility-record",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "PPT visibility atom insertion",
-        reason: "slide visibility writes require one native-admitted SSSlideInfoAtom; insertion of missing timing records is not integrated",
+        follow_up: "PPT timing record insertion",
+        reason: "Slide visibility, automatic advance and transition effects require one editable SlideShowSlideInfoAtom.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -268,8 +334,8 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             context: "native-shape-preservation",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "PPT nested-shape and rich-text edits",
-        reason: "top-level shape, outline placeholder, paragraph and notes text and shape anchors require native closure admission: formatting and language runs follow the minimal edit of the text, and a changed text length refuses where it would cut a field metacharacter, bookmark or interaction range; nested groups and rich-text formatting remain unsupported",
+        follow_up: "PPT nested shape and dependent text edits",
+        reason: "Text and character formatting require an editable top-level text body. A text replacement that would cut a field, bookmark or interaction range is refused. Frame bounds require an editable client anchor.",
     },
     GapSpec {
         subject: Subject::OperationWire {

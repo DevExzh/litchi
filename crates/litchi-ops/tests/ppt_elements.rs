@@ -718,3 +718,602 @@ fn ole_and_media_frames_read_their_object_kinds() {
             .is_err()
     );
 }
+
+#[test]
+fn native_frames_keep_content_when_their_anchor_changes() {
+    use litchi_ops::props::wire_entries;
+    for (bytes, path) in [
+        (table_deck(), "/slide[1]/table[1]"),
+        (chart_deck(), "/slide[1]/chart[1]"),
+    ] {
+        each_owner(&bytes, |file| {
+            let before = file.to_bytes().unwrap();
+            let edited = file
+                .set(
+                    path,
+                    wire_entries(&["x=2in", "y=1in", "width=3in", "height=2in"][..]),
+                )
+                .unwrap();
+            for owner in [&edited, &reopen(&edited)] {
+                for (key, expected) in [
+                    ("x", "5.08cm"),
+                    ("y", "2.54cm"),
+                    ("width", "7.62cm"),
+                    ("height", "5.08cm"),
+                ] {
+                    assert_eq!(
+                        prop(owner, path, key).as_deref(),
+                        Some(expected),
+                        "{path} {key}"
+                    );
+                }
+            }
+            assert!(file.set(path, wire_entries(&["width=-1in"][..])).is_err());
+            assert_eq!(file.to_bytes().unwrap(), before);
+        });
+    }
+}
+
+#[test]
+fn slide_advance_and_transition_share_the_native_timing_record() {
+    use litchi_ops::props::wire_entries;
+    let mut writer = litchi_ppt::writer::Builder::new();
+    let slide = writer.add_slide().unwrap();
+    writer
+        .set_slide_timing(slide, litchi_ppt::writer::SlideTiming::default())
+        .unwrap();
+    let mut output = std::io::Cursor::new(Vec::new());
+    litchi_ppt::raw::encode(&mut writer, &mut output).unwrap();
+    each_owner(&output.into_inner(), |file| {
+        let f = file
+            .set(
+                "/slide[1]",
+                wire_entries(&["advanceTime=3250", "advanceClick=false", "transition=wipe"][..]),
+            )
+            .unwrap();
+        let f = reopen(&f);
+        for (key, want) in [
+            ("advanceTime", "3250"),
+            ("advanceClick", "false"),
+            ("transition", "wipe"),
+        ] {
+            assert_eq!(prop(&f, "/slide[1]", key).as_deref(), Some(want));
+        }
+        assert_eq!(
+            f.set(
+                "/slide[1]",
+                wire_entries(&["advanceClick=true", "advanceTime=86400001"][..])
+            )
+            .unwrap_err()
+            .code(),
+            Code::InvalidValue
+        );
+        assert_eq!(
+            prop(&f, "/slide[1]", "advanceClick").as_deref(),
+            Some("false")
+        );
+    });
+}
+
+#[test]
+fn a_level_connector_can_be_moved_without_changing_its_height() {
+    use litchi_ops::props::wire_entries;
+    let mut writer = litchi_ppt::writer::Builder::new();
+    let slide = writer.add_slide().unwrap();
+    writer.add_connector(slide, 10, 20, 110, 20).unwrap();
+    let mut out = std::io::Cursor::new(Vec::new());
+    litchi_ppt::raw::encode(&mut writer, &mut out).unwrap();
+    each_owner(&out.into_inner(), |file| {
+        let path = "/slide[1]/connector[1]";
+        let f = reopen(
+            &file
+                .set(path, wire_entries(&["x=1in", "y=2in"][..]))
+                .unwrap(),
+        );
+        for (key, want) in [("x", "2.54cm"), ("y", "5.08cm"), ("height", "0cm")] {
+            assert_eq!(prop(&f, path, key).as_deref(), Some(want));
+        }
+    });
+}
+
+#[test]
+fn binary_body_formatting_covers_the_selected_text_and_keeps_the_owner() {
+    use litchi_ops::props::wire_entries;
+    let mut writer = litchi_ppt::writer::Builder::new();
+    let slide = writer.add_slide().unwrap();
+    writer
+        .add_textbox(slide, 10, 10, 240, 40, "First\rSecond")
+        .unwrap();
+    let mut out = std::io::Cursor::new(Vec::new());
+    litchi_ppt::raw::encode(&mut writer, &mut out).unwrap();
+    each_owner(&out.into_inner(), |file| {
+        let shape = "/slide[1]/shape[1]";
+        let first = "/slide[1]/shape[1]/paragraph[1]";
+        let second = "/slide[1]/shape[1]/paragraph[2]";
+        let f = file
+            .edit(|tx| {
+                tx.set(
+                    shape,
+                    wire_entries(&["bold=true", "size=21pt", "color=336699", "x=1in"][..]),
+                )?;
+                tx.set(
+                    second,
+                    wire_entries(&["italic=true", "underline=single", "color=AA4400"][..]),
+                )?;
+                Ok(())
+            })
+            .unwrap()
+            .into_file();
+        let f = reopen(&f);
+        for (path, key, value) in [
+            (shape, "bold", "true"),
+            (first, "color", "#336699"),
+            (second, "italic", "true"),
+            (second, "underline", "single"),
+            (second, "color", "#AA4400"),
+            (first, "size", "21pt"),
+            (shape, "x", "2.54cm"),
+        ] {
+            assert_eq!(prop(&f, path, key).as_deref(), Some(value), "{path}.{key}");
+        }
+        assert_eq!(prop(&file, shape, "bold"), None);
+        assert_eq!(
+            f.set(second, wire_entries(&["bold=false", "size=13.5pt"][..]))
+                .unwrap_err()
+                .code(),
+            Code::InvalidValue
+        );
+        let before = f.to_bytes().unwrap();
+        assert_eq!(
+            f.set(shape, wire_entries(&["text=Replaced", "bold=true"][..]))
+                .unwrap_err()
+                .code(),
+            Code::InvalidValue
+        );
+        assert_eq!(f.to_bytes().unwrap(), before);
+    });
+}
+
+#[test]
+fn direct_shape_properties_round_trip_and_refuse_ambiguous_edits() {
+    use litchi_ops::Key;
+    let path = "/slide[1]/shape[1]";
+    each_owner(&table_deck(), |file| {
+        let original = file.to_bytes().unwrap();
+        let appearance = || {
+            props! {
+                Key::wire("name")=>"Quarter 📊",
+                Key::wire("alt")=>"Revenue by region",
+                Key::wire("fill")=>"#123456",
+                Key::wire("line")=>"#ABCDEF",
+                Key::wire("lineWidth")=>"2pt",
+                Key::wire("lineDash")=>"dash",
+                Key::wire("lineJoin")=>"round",
+                Key::wire("rotation")=>15,
+                Key::wire("opacity")=>75,
+                Key::wire("wrap")=>true,
+                Key::wire("valign")=>"middle"
+            }
+        };
+        let edited = reopen(&file.set(path, appearance()).unwrap());
+        for (key, want) in [
+            ("name", "Quarter 📊"),
+            ("alt", "Revenue by region"),
+            ("fill", "#123456"),
+            ("line", "#ABCDEF"),
+            ("lineDash", "dash"),
+            ("lineJoin", "round"),
+            ("rotation", "15"),
+            ("opacity", "75%"),
+            ("wrap", "true"),
+            ("valign", "center"),
+        ] {
+            assert_eq!(prop(&edited, path, key).as_deref(), Some(want), "{key}");
+        }
+        assert_eq!(text(&edited, path), "Title");
+        assert_eq!(
+            edited.set(path, appearance()).unwrap().to_bytes().unwrap(),
+            edited.to_bytes().unwrap()
+        );
+        let err = file
+            .set(
+                path,
+                props! {Key::wire("fill")=>"334455",Key::wire("name")=>"bad\0name"},
+            )
+            .unwrap_err();
+        assert_eq!(err.code(), Code::InvalidValue);
+        assert!(file.set(path, props! {Key::wire("opacity")=>101}).is_err());
+        assert_eq!(file.to_bytes().unwrap(), original);
+    });
+}
+
+#[test]
+fn row_updates_and_table_cell_styles_are_atomic() {
+    use litchi_ops::Key;
+    let row = "/slide[1]/table[1]/tr[2]";
+    let cell = "/slide[1]/table[1]/tr[2]/tc[1]";
+    each_owner(&table_deck(), |file| {
+        let before = file.to_bytes().unwrap();
+        let values = || props! {Key::wire("c3")=>"East",Key::wire("c1")=>"West"};
+        let style = || props! {Key::wire("fill")=>"AA7700",Key::wire("padding")=>"2pt",Key::wire("valign")=>"bottom",Key::wire("wrap")=>false};
+        let edited = file
+            .edit(|edit| {
+                edit.set(row, values())?;
+                edit.set(cell, style())
+            })
+            .unwrap();
+        let edited = reopen(edited.file());
+        assert_eq!(text(&edited, cell), "West");
+        for (key, value) in [("c1", "West"), ("c2", "B2"), ("c3", "East")] {
+            assert_eq!(prop(&edited, row, key).as_deref(), Some(value));
+        }
+        for (key, value) in [("fill", "#AA7700"), ("valign", "bottom"), ("wrap", "false")] {
+            assert_eq!(prop(&edited, cell, key).as_deref(), Some(value));
+        }
+        assert_eq!(
+            prop(&edited, cell, "padding"),
+            prop(&edited, cell, "padding.left")
+        );
+        assert!(prop(&edited, cell, "padding").is_some());
+        assert!(
+            edited
+                .edit(|edit| {
+                    edit.set(row, values())?;
+                    edit.set(cell, style())
+                })
+                .unwrap()
+                .patch()
+                .is_noop()
+        );
+        assert_eq!(
+            file.set(
+                row,
+                props! {Key::wire("c1")=>"changed",Key::wire("c4")=>"absent"}
+            )
+            .unwrap_err()
+            .code(),
+            Code::UnsupportedCapability
+        );
+        assert!(
+            file.set(
+                cell,
+                props! {Key::wire("padding")=>"1pt",Key::wire("padding.left")=>"2pt"}
+            )
+            .is_err()
+        );
+        assert_eq!(file.to_bytes().unwrap(), before);
+    });
+}
+
+#[test]
+fn paragraph_formats_keep_neighbors_and_support_cells_and_runs() {
+    use litchi_ops::props::wire_entries;
+    each_owner(&table_deck(), |file| {
+        let shape = "/slide[1]/shape[1]";
+        let first = "/slide[1]/shape[1]/paragraph[1]";
+        let second = "/slide[1]/shape[1]/paragraph[2]";
+        let run = "/slide[1]/shape[1]/paragraph[1]/run[1]";
+        let cell = "/slide[1]/table[1]/tr[1]/tc[1]";
+        let file = file
+            .set(
+                shape,
+                props! {litchi_ops::Key::wire("text")=>"First 📊\rSecond"},
+            )
+            .unwrap();
+        let before = file.to_bytes().unwrap();
+        let paragraph = [
+            "align=center",
+            "spaceBefore=6pt",
+            "spaceAfter=3pt",
+            "lineSpacing=120%",
+            "direction=rtl",
+            "level=2",
+            "list=dash",
+        ];
+        let style = [
+            "align=right",
+            "bold=true",
+            "italic=true",
+            "size=18pt",
+            "color=336699",
+            "baseline=10",
+            "fill=FFFF00",
+        ];
+        let change = |source: &File| {
+            source
+                .edit(|edit| {
+                    edit.set(second, wire_entries(&paragraph[..]))?;
+                    edit.set(cell, wire_entries(&style[..]))?;
+                    edit.set(run, wire_entries(&["superscript=true"][..]))?;
+                    Ok(())
+                })
+                .unwrap()
+        };
+        let edited = reopen(change(&file).file());
+        for assignment in paragraph {
+            let (key, want) = assignment.split_once('=').unwrap();
+            assert_eq!(prop(&edited, second, key).as_deref(), Some(want), "{key}");
+            assert_eq!(prop(&edited, first, key), prop(&file, first, key));
+        }
+        for (key, want) in [
+            ("color", "#336699"),
+            ("size", "18pt"),
+            ("bold", "true"),
+            ("fill", "#FFFF00"),
+            ("align", "right"),
+            ("baseline", "10%"),
+        ] {
+            assert_eq!(prop(&edited, cell, key).as_deref(), Some(want), "{key}");
+        }
+        assert_eq!(prop(&edited, run, "baseline").as_deref(), Some("30%"));
+        assert_eq!(text(&edited, shape), text(&file, shape));
+        assert!(change(&edited).patch().is_noop());
+        for assignment in [
+            "level=5",
+            "spaceBefore=1.2pt",
+            "list=numbered",
+            "font=Missing Typeface",
+        ] {
+            assert!(
+                file.set(second, wire_entries(&["bold=true", assignment][..]))
+                    .is_err()
+            );
+        }
+        assert_eq!(file.to_bytes().unwrap(), before);
+    });
+}
+
+#[test]
+fn presentation_metadata_print_and_show_preferences_round_trip() {
+    use litchi_ops::props::wire_entries;
+    each_owner(&fixture("poi/test-data/slideshow/41246-1.ppt"), |file| {
+        let before = file.to_bytes().unwrap();
+        let settings = [
+            "firstSlideNum=9",
+            "direction=rtl",
+            "print.what=notes",
+            "print.colorMode=grayscale",
+            "print.scaleToFitPaper=true",
+            "print.frameSlides=true",
+            "print.hiddenSlides=false",
+            "show.loop=true",
+            "show.animation=false",
+            "show.narration=false",
+            "show.useTimings=false",
+        ];
+        let metadata = [
+            "title=Report",
+            "subject=Results",
+            "author=Analyst",
+            "keywords=North, South",
+            "description=Quarterly data",
+            "category=Reports",
+            "revisionNumber=12",
+            "extended.company=New company",
+            "extended.manager=Manager",
+            "extended.application=Office",
+            "extended.template=Plain",
+            "lastModifiedBy=Editor",
+            "created=2023-01-02T03:04:05Z",
+            "modified=2023-02-03T04:05:06Z",
+        ];
+        let updated = file.set("/", wire_entries(&settings[..])).unwrap();
+        let updated = reopen(&updated.set("/", wire_entries(&metadata[..])).unwrap());
+        for assignment in settings.into_iter().chain(metadata) {
+            let (key, want) = assignment.split_once('=').unwrap();
+            assert_eq!(prop(&updated, "/", key).as_deref(), Some(want), "{key}");
+        }
+        assert_eq!(prop(&updated, "/", "rtl").as_deref(), Some("true"));
+        for assignments in [&settings[..], &metadata[..]] {
+            assert_eq!(
+                updated
+                    .set("/", wire_entries(assignments))
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                updated.to_bytes().unwrap()
+            );
+        }
+        for assignments in [
+            ["title=Discard", "rtl=false"],
+            ["show.loop=true", "firstSlideNum=10000"],
+            ["rtl=false", "direction=rtl"],
+        ] {
+            assert!(file.set("/", wire_entries(&assignments[..])).is_err());
+        }
+        assert_eq!(file.to_bytes().unwrap(), before);
+    });
+}
+
+#[test]
+fn click_properties_change_only_the_selected_owner() {
+    use litchi_ops::props::wire_entries;
+    for (bytes, path) in [
+        (table_deck(), "/slide[1]/shape[1]"),
+        (table_deck(), "/slide[1]/shape[1]/paragraph[1]/run[1]"),
+        (fixture("ole/ppt/ppt_with_png.ppt"), "/slide[1]/picture[1]"),
+        (
+            fixture("microsoft-office/powerpoint/powerpoint-visual-objects.ppt"),
+            "/slide[5]/group[1]",
+        ),
+    ] {
+        each_owner(&bytes, |source| {
+            let fields = ["link=https://example.com/", "tooltip=Report"];
+            if path == "/slide[5]/group[1]" {
+                let err = source.set(path, wire_entries(&fields[..])).unwrap_err();
+                assert_eq!(err.code(), Code::UnsupportedProperty);
+                assert_eq!(source.to_bytes().unwrap(), bytes);
+                return;
+            }
+            let f = reopen(&source.set(path, wire_entries(&fields[..])).unwrap());
+            assert_eq!(
+                prop(&f, path, "link").as_deref(),
+                Some("https://example.com/")
+            );
+            assert_eq!(prop(&f, path, "tooltip").as_deref(), Some("Report"));
+            assert_eq!(
+                f.set(path, wire_entries(&fields[..]))
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                f.to_bytes().unwrap()
+            );
+            assert!(
+                source
+                    .set(path, wire_entries(&["link=none", "tooltip=Bad"][..]))
+                    .is_err()
+            );
+            assert_eq!(source.to_bytes().unwrap(), bytes);
+        });
+    }
+}
+
+#[test]
+fn picture_crop_round_trips_and_rejects_empty_and_overlapping_edges() {
+    use litchi_ops::props::wire_entries;
+    let source = eager(&fixture("ole/ppt/ppt_with_png.ppt"));
+    let path = "/slide[1]/picture[1]";
+    let change = ["crop=10,20,30,40", "name=Photo", "alt=East region"];
+    let f = reopen(&source.set(path, wire_entries(&change[..])).unwrap());
+    for (key, want) in [
+        ("crop", "10.001,20,30,39.999"),
+        ("name", "Photo"),
+        ("alt", "East region"),
+    ] {
+        assert_eq!(prop(&f, path, key).as_deref(), Some(want));
+    }
+    for invalid in [
+        &["cropLeft=80", "cropRight=20"][..],
+        &["crop=1,2,3,4", "cropLeft=20"][..],
+    ] {
+        assert!(f.set(path, wire_entries(invalid)).is_err());
+    }
+    assert_eq!(
+        f.set(path, wire_entries(&change[..]))
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        f.to_bytes().unwrap()
+    );
+}
+
+#[test]
+fn slide_properties_update_existing_notes_and_effect_speed() {
+    use litchi_ops::props::wire_entries;
+    let mut writer = litchi_ppt::writer::Builder::new();
+    let slide = writer.add_slide().unwrap();
+    writer
+        .set_slide_timing(slide, litchi_ppt::writer::SlideTiming::default())
+        .unwrap();
+    writer.set_slide_notes(slide, "Before").unwrap();
+    let mut output = std::io::Cursor::new(Vec::new());
+    litchi_ppt::raw::encode(&mut writer, &mut output).unwrap();
+    each_owner(&output.into_inner(), |source| {
+        let fields = ["notes=New notes", "transition=wipe", "transitionSpeed=fast"];
+        let f = reopen(&source.set("/slide[1]", wire_entries(&fields[..])).unwrap());
+        assert_eq!(text(&f, "/slide[1]/notes"), "New notes");
+        assert_eq!(prop(&f, "/slide[1]", "notes").as_deref(), Some("New notes"));
+        assert_eq!(
+            prop(&f, "/slide[1]", "transitionSpeed").as_deref(),
+            Some("fast")
+        );
+        assert_eq!(
+            f.set("/slide[1]", wire_entries(&fields[..]))
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            f.to_bytes().unwrap()
+        );
+        assert!(
+            source
+                .set(
+                    "/slide[1]",
+                    wire_entries(&["notes=Discard", "transitionSpeed=fast", "transition=none"][..])
+                )
+                .is_err()
+        );
+        assert_eq!(text(&source, "/slide[1]/notes"), "Before");
+    });
+}
+
+#[test]
+fn preset_geometry_and_connector_strokes_preserve_the_other_shape() {
+    use litchi_ops::props::wire_entries;
+    let mut writer = litchi_ppt::writer::Builder::new();
+    let slide = writer.add_slide().unwrap();
+    writer.add_rectangle(slide, 20, 20, 200, 180).unwrap();
+    writer.add_connector(slide, 30, 40, 120, 130).unwrap();
+    let mut output = std::io::Cursor::new(Vec::new());
+    litchi_ppt::raw::encode(&mut writer, &mut output).unwrap();
+    each_owner(&output.into_inner(), |source| {
+        let shape = "/slide[1]/shape[1]";
+        let connector = "/slide[1]/connector[1]";
+        let changes = [
+            "geometry=ellipse",
+            "fill=none",
+            "hidden=true",
+            "line=001122",
+            "lineCap=flat",
+            "cmpd=dbl",
+            "lineOpacity=50",
+        ];
+        let stroke = [
+            "headEnd=oval",
+            "tailEnd=triangle",
+            "lineWidth=2pt",
+            "lineJoin=round",
+            "color=889900",
+            "lineDash=lgDash",
+            "flipH=true",
+        ];
+        let edited = source.set(shape, wire_entries(&changes[..])).unwrap();
+        let edited = reopen(&edited.set(connector, wire_entries(&stroke[..])).unwrap());
+        for (path, fields) in [(shape, &changes[..]), (connector, &stroke[..])] {
+            for value in fields {
+                let (key, want) = value.split_once('=').unwrap();
+                let got = prop(&edited, path, key).unwrap_or_else(|| panic!("{path} {key}"));
+                if key != "lineWidth" {
+                    assert_eq!(got.trim_start_matches('#'), want, "{key}");
+                }
+            }
+            assert_eq!(
+                edited
+                    .set(path, wire_entries(fields))
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                edited.to_bytes().unwrap()
+            );
+        }
+        assert!(
+            source
+                .set(shape, wire_entries(&["geometry=custom", "fill=123456"][..]))
+                .is_err()
+        );
+        assert_eq!(prop(&source, shape, "geometry").as_deref(), Some("rect"));
+    });
+}
+
+#[test]
+fn inserting_an_outline_style_preserves_later_slide_references() {
+    use litchi_ops::props::wire_entries;
+    let source = eager(&fixture("poi/test-data/slideshow/basic_test_ppt_file.ppt"));
+    let path = "/slide[1]/shape[1]";
+    let later = "/slide[2]/shape[1]";
+    let change = ["align=right", "spaceAfter=6pt"];
+    let edited = reopen(&source.set(path, wire_entries(&change[..])).unwrap());
+    assert_eq!(prop(&edited, path, "align").as_deref(), Some("right"));
+    assert_eq!(text(&edited, later), text(&source, later));
+    assert_eq!(
+        prop(&edited, "/slide[2]", "slideNumber"),
+        prop(&source, "/slide[2]", "slideNumber")
+    );
+    assert_eq!(
+        edited
+            .set(path, wire_entries(&change[..]))
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        edited.to_bytes().unwrap()
+    );
+}
