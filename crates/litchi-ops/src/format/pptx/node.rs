@@ -41,6 +41,7 @@ use litchi_pptx::presentation::modern_comments::{
 use litchi_pptx::presentation::related::{Comment, Comments};
 use litchi_pptx::shape::Shape;
 use litchi_pptx::shape::owned::{Handle, Handles, Scene as SharedScene};
+use litchi_pptx::table::Properties as TableProperties;
 
 use super::Pptx;
 use super::children::{Children, Listing};
@@ -378,9 +379,15 @@ pub(super) struct TreeItem {
 enum FramePart {
     Chart(Arc<Summary>),
     Diagram(Arc<Outline>),
-    /// A table frame's cell count per row, so resolving a
-    /// row and then a cell reads the table once.
-    Table(Arc<Vec<u32>>),
+    Table(Arc<TableRead>),
+}
+
+/// The public selectors for dimensions and row navigation have different
+/// rules for extension content. Cache each independent result once.
+#[derive(Default)]
+struct TableRead {
+    dimensions: OnceLock<Result<(usize, usize)>>,
+    grid: OnceLock<Result<Arc<Vec<u32>>>>,
 }
 
 impl TreeItem {
@@ -440,34 +447,40 @@ impl TreeItem {
         }
     }
 
-    /// A table frame's cell count per row, read on first use; `None` for
-    /// another element.
+    fn table_read(&self) -> &TableRead {
+        let part = self
+            .frame
+            .get_or_init(|| Ok(Some(FramePart::Table(Arc::default()))));
+        let Ok(Some(FramePart::Table(table))) = part else {
+            unreachable!("a table frame has its own projection cache")
+        };
+        table
+    }
+
     pub(super) fn table_grid(&self) -> Result<Option<Arc<Vec<u32>>>> {
         if self.kind != Kind::Table {
             return Ok(None);
         }
-        let read = self.frame.get_or_init(|| {
-            let table = self.handle.table().map_err(Error::from)?;
-            let counts = table.row_cell_counts().map_err(Error::from)?;
-            Ok(Some(FramePart::Table(Arc::new(
-                counts
-                    .into_iter()
-                    .map(|count| u32::try_from(count).unwrap_or(u32::MAX))
-                    .collect(),
-            ))))
-        });
-        match read {
-            Ok(Some(FramePart::Table(grid))) => Ok(Some(Arc::clone(grid))),
-            Ok(_) => Ok(None),
-            Err(error) => Err(error.clone()),
-        }
+        self.table_read()
+            .grid
+            .get_or_init(|| {
+                let counts = self.handle.table()?.row_cell_counts()?;
+                Ok(Arc::new(
+                    counts
+                        .into_iter()
+                        .map(|count| u32::try_from(count).unwrap_or(u32::MAX))
+                        .collect(),
+                ))
+            })
+            .clone()
+            .map(Some)
     }
 
-    /// Reuse the same row index for the preview, child count and navigation.
     pub(super) fn table_shape(&self) -> Result<(usize, usize)> {
-        Ok(self.table_grid()?.map_or((0, 0), |grid| {
-            (grid.len(), grid.first().copied().unwrap_or(0) as usize)
-        }))
+        self.table_read()
+            .dimensions
+            .get_or_init(|| text::table_shape(&self.handle))
+            .clone()
     }
 
     pub(super) const fn slide_position(&self) -> Option<u32> {
@@ -1448,11 +1461,19 @@ impl<'f> Node<'f> {
                     }
                 },
                 Kind::Table => {
-                    let layout = tree.handle.table()?.display_layout()?;
+                    let (rows, cols) = tree.table_shape()?;
+                    let properties = text::table_properties(&tree.handle)?;
+                    let frame = TreeProps::read(tree, false)?;
+                    // Only new descriptors need the direct-child projection.
+                    // Its absence must not make an existing table unreadable.
+                    let layout = tree.handle.table()?.display_layout().unwrap_or_default();
                     (
                         TABLE_PROPS,
                         PropKind::Table(Box::new(TableProps {
-                            tree: TreeProps::read(tree, false)?,
+                            tree: frame,
+                            rows,
+                            cols,
+                            properties,
                             layout,
                         })),
                     )
@@ -2168,13 +2189,16 @@ fn is_content(handle: &Handle) -> bool {
 /// style switches.
 struct TableProps<'a> {
     tree: TreeProps<'a>,
+    rows: usize,
+    cols: usize,
+    properties: Option<TableProperties>,
     layout: litchi_pptx::table::Layout,
 }
 
 impl<'a> TableProps<'a> {
     fn value(&self, key: TableKey) -> Option<Value<'a>> {
         let layout = &self.layout;
-        let [first_row, first_col, last_row, last_col, band_row, band_col] = layout.switches;
+        let properties = self.properties.as_ref();
         let switch = |on: bool| on.then_some(Value::Bool(true));
         match key {
             TableKey::Name => Some(self.tree.name()),
@@ -2196,18 +2220,18 @@ impl<'a> TableProps<'a> {
                 ))
             }),
             TableKey::Id => None,
-            TableKey::Rows => Some(count(layout.rows)),
-            TableKey::Cols => Some(count(layout.first_row_cells)),
-            TableKey::Style => super::rows::style_name(layout.style_id.as_deref()?)
+            TableKey::Rows => Some(count(self.rows)),
+            TableKey::Cols => Some(count(self.cols)),
+            TableKey::Style => super::rows::style_name(properties?.style_id.as_deref()?)
                 .map(|name| Value::Text(Cow::Borrowed(name))),
             // OfficeCLI always reports the header-row and banded-row switches
             // of a table with properties, and the others when they are on.
-            TableKey::FirstRow => first_row.map(Value::Bool),
-            TableKey::BandedRows => band_row.map(Value::Bool),
-            TableKey::LastRow => switch(last_row?),
-            TableKey::FirstCol => switch(first_col?),
-            TableKey::LastCol => switch(last_col?),
-            TableKey::BandedCols => switch(band_col?),
+            TableKey::FirstRow => properties.map(|properties| Value::Bool(properties.first_row)),
+            TableKey::BandedRows => properties.map(|properties| Value::Bool(properties.band_row)),
+            TableKey::LastRow => switch(properties?.last_row),
+            TableKey::FirstCol => switch(properties?.first_col),
+            TableKey::LastCol => switch(properties?.last_col),
+            TableKey::BandedCols => switch(properties?.band_col),
             TableKey::X => self.tree.x(),
             TableKey::Y => self.tree.y(),
             TableKey::Width => self.tree.width(),

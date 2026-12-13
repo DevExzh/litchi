@@ -456,3 +456,30 @@ fn existing_cell_projections_keep_local_names_and_raw_attribute_values() {
         }
     }
 }
+
+#[test]
+fn table_dimensions_and_query_filters_include_publicly_enumerated_descendants() {
+    const TABLE: &str = "/slide[1]/table[1]";
+    for (close, extension, rows, cols) in [
+        ("</a:tblPr>", r#"<a:tr h="1"><a:tc/></a:tr>"#, "3", "1"),
+        ("</a:tblPr>", r#"<a:tr h="1"/>"#, "3", "0"),
+        ("</a:tr>", "<a:tc/>", "2", "4"),
+    ] {
+        let bytes = variant(SHAPES, SLIDE, |xml| {
+            xml.replacen(close,&format!(r#"<a:extLst><a:ext uri="urn:probe"><v:payload xmlns:v="urn:test">{extension}</v:payload></a:ext></a:extLst>{close}"#),1)
+        });
+        for file in owners(&bytes) {
+            for (key, expect) in [("rows", rows), ("cols", cols)] {
+                assert_eq!(display(&file, TABLE, key).as_deref(), Some(expect));
+                let selector = format!("table[{key}={expect}]");
+                assert!(
+                    file.query(selector.as_str()).unwrap().any(|n| n
+                        .unwrap()
+                        .positional_path()
+                        .to_string()
+                        == TABLE)
+                );
+            }
+        }
+    }
+}
