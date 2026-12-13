@@ -1,0 +1,197 @@
+//! Byte compatibility of established strict routes. Each successful entry
+//! records the length and FNV-1a digest of the entire output package, using
+//! the same convention as the native route goldens.
+#![cfg(all(feature = "ods", feature = "odt"))]
+
+use litchi_convert::{Error, FileFormat, OnLoss, Options, convert};
+use litchi_opc::constants::{content_type as ct, relationship_type as rt};
+use litchi_opc::{BlobPart, OpcPackage, PackURI, PackageWriter};
+
+fn part(package: &mut OpcPackage, path: &str, content_type: &str, xml: String) {
+    let name = PackURI::new(path).unwrap();
+    package
+        .try_add_part(Box::new(BlobPart::new(
+            name,
+            content_type.to_owned(),
+            xml.into_bytes(),
+        )))
+        .unwrap();
+}
+
+fn properties(pkg: &mut OpcPackage, language: Option<&str>) {
+    let tag = language
+        .map(|value| format!("<dc:language>{value}</dc:language>"))
+        .unwrap_or_default();
+    part(
+        pkg,
+        "/docProps/core.xml",
+        ct::OPC_CORE_PROPERTIES,
+        format!(
+            r#"<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/">{tag}</cp:coreProperties>"#
+        ),
+    );
+    pkg.relate_to("docProps/core.xml", rt::CORE_PROPERTIES);
+}
+
+fn document(language: &str) -> Vec<u8> {
+    let mut pkg = OpcPackage::new();
+    part(&mut pkg, "/word/document.xml", ct::WML_DOCUMENT_MAIN, r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Example</w:t></w:r></w:p></w:body></w:document>"#.into());
+    pkg.relate_to("word/document.xml", rt::OFFICE_DOCUMENT);
+    properties(&mut pkg, Some(language));
+    PackageWriter::to_bytes(&pkg).unwrap()
+}
+
+fn workbook(case: &str, value: &str, parameter: &str) -> Vec<u8> {
+    let mut pkg = OpcPackage::new();
+    let name = if matches!(case, "name" | "local_name") {
+        let scope = if case == "local_name" {
+            r#" localSheetId="0""#
+        } else {
+            ""
+        };
+        format!(
+            r#"<definedNames><definedName name="MyRange"{scope}>{parameter}</definedName></definedNames>"#
+        )
+    } else {
+        String::new()
+    };
+    part(
+        &mut pkg,
+        "/xl/workbook.xml",
+        ct::SML_SHEET_MAIN,
+        format!(
+            r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="April" sheetId="1" r:id="rId1"/></sheets>{name}</workbook>"#
+        ),
+    );
+    pkg.relate_to("xl/workbook.xml", rt::OFFICE_DOCUMENT);
+    let formatted = matches!(case, "format" | "identifier" | "simple");
+    let mut number = String::new();
+    let mut local = String::new();
+    if formatted {
+        let code = parameter
+            .replace('&', "&amp;")
+            .replace('"', "&quot;")
+            .replace('<', "&lt;");
+        number =
+            format!(r#"<numFmts count="1"><numFmt numFmtId="164" formatCode="{code}"/></numFmts>"#);
+        local=r#"<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>"#.into();
+    }
+    let count = 1 + usize::from(formatted);
+    part(
+        &mut pkg,
+        "/xl/styles.xml",
+        ct::SML_STYLES,
+        format!(
+            concat!(
+                r#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">{}"#,
+                r#"<fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>"#,
+                r#"<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>"#,
+                r#"<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>"#,
+                r#"<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>"#,
+                r#"<cellXfs count="{}"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>{}</cellXfs>"#,
+                r#"<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>"#
+            ),
+            number, count, local
+        ),
+    );
+    let prefix = match case {
+        "identifier" | "format" => {
+            r#"<cols><col min="1" max="1" width="36" customWidth="1"/></cols>"#
+        },
+        "hidden" => r#"<sheetFormatPr defaultRowHeight="15" zeroHeight="1"/>"#,
+        "default_height" => parameter,
+        _ => "",
+    };
+    let rows = if case == "hidden" {
+        parameter.to_owned()
+    } else {
+        let style = if formatted { r#" s="1""# } else { "" };
+        let kind = if case == "error" { "e" } else { "n" };
+        let formula = if matches!(case, "error" | "zero") && !parameter.is_empty() {
+            format!("<f>{parameter}</f>")
+        } else {
+            String::new()
+        };
+        format!(r#"<row r="1"><c r="A1" t="{kind}"{style}>{formula}<v>{value}</v></c></row>"#)
+    };
+    part(
+        &mut pkg,
+        "/xl/worksheets/sheet1.xml",
+        ct::SML_WORKSHEET,
+        format!(
+            r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">{prefix}<sheetData>{rows}</sheetData></worksheet>"#
+        ),
+    );
+    let book = pkg
+        .get_part_mut(&PackURI::new("/xl/workbook.xml").unwrap())
+        .unwrap();
+    book.relate_to("worksheets/sheet1.xml", rt::WORKSHEET);
+    book.relate_to("styles.xml", rt::STYLES);
+    properties(&mut pkg, (case == "language").then_some(parameter));
+    PackageWriter::to_bytes(&pkg).unwrap()
+}
+
+fn outcome(bytes: &[u8], target: FileFormat, verify: bool) -> String {
+    let opts = Options::new().on_loss(OnLoss::Fail).verify_output(verify);
+    match convert(bytes, target, &opts) {
+        Ok(c) => {
+            let hash = c.output.iter().fold(0xcbf29ce484222325u64, |h, b| {
+                (h ^ u64::from(*b)).wrapping_mul(0x100000001b3)
+            });
+            format!("{}:{hash:016x}", c.output.len())
+        },
+        Err(Error::LossRefused { finding }) => format!("loss:{:?}", finding.category),
+        Err(e) if format!("{e:?}").contains("UnsupportedContent") => "UnsupportedContent".into(),
+        Err(e) => panic!("unexpected strict failure: {e:?}"),
+    }
+}
+
+#[test]
+fn existing_routes_keep_strict_bytes_and_rejections() {
+    let mut failures = Vec::new();
+    let mut count = 0;
+    for (i, line) in include_str!("goldens/strict_export_hashes.tsv")
+        .lines()
+        .enumerate()
+        .skip(1)
+    {
+        let values: Vec<_> = line.split('\t').collect();
+        let [case, value, parameter, odf, xls, xlsb] = values[..] else {
+            panic!("bad case on line {}", i + 1)
+        };
+        let word = case == "document";
+        let input = if word {
+            document(parameter)
+        } else {
+            workbook(case, value, parameter)
+        };
+        let odf_target = if word {
+            FileFormat::Odt
+        } else {
+            FileFormat::Ods
+        };
+        for (target, expected) in [
+            (odf_target, odf),
+            (FileFormat::Xls, xls),
+            (FileFormat::Xlsb, xlsb),
+        ] {
+            if word && target != FileFormat::Odt {
+                continue;
+            }
+            for verify in [true, false] {
+                let actual = outcome(&input, target, verify);
+                if expected != actual {
+                    failures.push(format!("line {} {case} {parameter:?} to {target:?}, verify={verify}, expected {expected}, got {actual}",i+1));
+                }
+                count += 1;
+            }
+        }
+    }
+    assert_eq!(count, 1130);
+    assert!(
+        failures.is_empty(),
+        "{} mismatches:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}

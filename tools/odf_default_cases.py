@@ -247,3 +247,45 @@ def inactive_parents(folder, controls):
                     data = parent.replace(b'applyProtection="1"', b'applyProtection="0"') + b"<cellXfs" + local
                 out.writestr(part, data)
         yield path
+
+
+def identifier_workbook(base, folder):
+    """Exercise the display masks from the strict export controls in a single column."""
+    from pathlib import Path
+    from xml.sax.saxutils import quoteattr
+
+    root = Path(__file__).resolve().parents[1]
+    table = root / "crates/litchi-convert/tests/goldens/strict_export_hashes.tsv"
+    masks = []
+    for line in table.read_text().splitlines()[1:]:
+        kind, value, code, *_ = line.split("\t")
+        if kind in ("identifier", "simple", "default_height"):
+            masks.append((value, "" if kind == "default_height" else code))
+    assert len(masks) == 77
+    ids = {code: i + 164 for i, code in enumerate(dict.fromkeys(c for _, c in masks if c))}
+    fields = "".join(f'<numFmt numFmtId="{index}" formatCode={quoteattr(code)}/>'
+                     for code, index in ids.items())
+    xfs = "".join(f'<xf numFmtId="{ids.get(code, 0)}" fontId="0" fillId="0" '
+                  'borderId="0" xfId="0" applyNumberFormat="1"/>' for _, code in masks)
+    rows = "".join(f'<row r="{n}"><c r="A{n}" s="{n}"><v>{value}</v></c></row>'
+                   for n, (value, _) in enumerate(masks, 1))
+    namespace = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    styles = (f'<styleSheet xmlns="{namespace}"><numFmts count="{len(ids)}">{fields}</numFmts>'
+              '<fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>'
+              '<fills count="2"><fill><patternFill patternType="none"/></fill>'
+              '<fill><patternFill patternType="gray125"/></fill></fills>'
+              '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
+              '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+              f'<cellXfs count="{len(masks)+1}"><xf numFmtId="0" fontId="0" fillId="0" '
+              f'borderId="0" xfId="0"/>{xfs}</cellXfs>'
+              '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
+              '</styleSheet>')
+    sheet = (f'<worksheet xmlns="{namespace}"><cols>'
+             '<col min="1" max="1" width="36" customWidth="1"/></cols>'
+             f'<sheetData>{rows}</sheetData></worksheet>')
+    path = folder / "identifiers.xlsx"
+    with ZipFile(base) as old, ZipFile(path, "w", ZIP_DEFLATED) as out:
+        changes = {"xl/styles.xml": styles, "xl/worksheets/sheet1.xml": sheet}
+        for part in old.namelist():
+            out.writestr(part, changes[part] if part in changes else old.read(part))
+    return path, masks

@@ -433,12 +433,25 @@ def ordinary_print_controls(cli, office, work, baseline):
         subprocess.run([cli, "convert", source, output], check=True, capture_output=True, timeout=120)
         return output
 
+    if __package__:
+        from .odf_default_cases import identifier_workbook
+    else:
+        from odf_default_cases import identifier_workbook
+    base = export(work / "layouts/explicit0.ods", "xlsx")
+    source, masks = identifier_workbook(base, work)
+    target = export(source, "ods")
+    for _, _, before, after in paired_digests([(source, [target])], office, work):
+        left, right = (snap["semantic"]["sheets"][0]["cells"] for snap in (before, after))
+        for row, (value, code) in enumerate(masks):
+            a, b = left[f"0,{row}"], right[f"0,{row}"]
+            assert a["display"] == b["display"], (code, value, a["display"], b["display"])
+            assert a["kind"] == b["kind"] == "VALUE" and a["value"] == b["value"]
+        print(json.dumps({"group": "identifiers", "checked": len(masks)}), flush=True)
     if baseline:
         if __package__:
             from . import test_odf_differential as differential
         else:
             import test_odf_differential as differential
-        base = export(work / "layouts/explicit0.ods", "xlsx")
         differential.compare_controls(cli, baseline, office, work, base)
     requests = []
     exponent = work / "num-exponent.ods"
