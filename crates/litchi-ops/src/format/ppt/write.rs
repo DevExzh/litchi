@@ -1539,11 +1539,8 @@ fn build_paragraph_plans(
         std::collections::BTreeMap::<(usize, usize), (NativeTarget, Vec<String>)>::new();
     let mut staged = 0usize;
     for node in nodes {
-        let (Some(target), Some(index), Some(shape)) = (
-            node.native_shape_target(),
-            node.paragraph_index(),
-            node.shape(),
-        ) else {
+        let (Some(target), Some(index)) = (node.native_shape_target(), node.paragraph_index())
+        else {
             return Err(unsupported_target(
                 "nested PPT group shape writes are not integrated",
             ));
@@ -1552,12 +1549,15 @@ fn build_paragraph_plans(
         let entry = match by_shape.entry(key) {
             std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::btree_map::Entry::Vacant(entry) => {
-                let current = shape.text().map_err(Error::from)?;
+                let body = super::elements::shape_runs(node)?.ok_or_else(|| {
+                    unsupported_target("the paragraph has no unique native text body")
+                })?;
+                let current = body.text();
                 staged = staged
                     .saturating_add(current.len())
                     .saturating_add(text.len());
                 bound(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
-                let paragraphs = super::node::paragraphs(&current)
+                let paragraphs = super::node::paragraphs(current)
                     .map(str::to_owned)
                     .collect::<Vec<_>>();
                 entry.insert((target, paragraphs))

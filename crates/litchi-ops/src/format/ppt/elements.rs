@@ -305,45 +305,32 @@ pub(crate) struct Piece {
 /// character-run boundaries. A paragraph is the text between `\r` marks;
 /// its mark belongs to no run, as a PPTX paragraph's end properties.
 pub(crate) fn pieces(body: &litchi_ppt::text_edit::TextRuns, paragraph: usize) -> Vec<Piece> {
-    let units = body.text().encode_utf16().collect::<Vec<_>>();
-    let mut start = 0usize;
-    for (index, part) in units.split(|unit| *unit == 0x000D).enumerate() {
-        if index == paragraph {
-            let end = start + part.len();
-            let mut out = Vec::new();
-            let mut segment = start;
-            let breaks = part
-                .iter()
-                .enumerate()
-                .filter(|(_, unit)| **unit == 0x000B)
-                .map(|(index, _)| start + index)
-                .chain(std::iter::once(end));
-            for offset in breaks {
-                for (format, run) in body.runs().iter().enumerate() {
-                    let piece_start = segment.max(run.start);
-                    let piece_end = offset.min(run.start + run.length);
-                    if piece_start < piece_end {
-                        out.push(Piece {
-                            start: piece_start,
-                            end: piece_end,
-                            format,
-                        });
-                    }
-                }
-                segment = offset + 1;
+    let Some((part, range)) = litchi_ppt::text_edit::paragraphs(body.text()).nth(paragraph) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut segment = range.start;
+    for line in part.split('\u{b}') {
+        let offset = segment + line.encode_utf16().count();
+        for (format, run) in body.runs().iter().enumerate() {
+            let piece_start = segment.max(run.start);
+            let piece_end = offset.min(run.start + run.length);
+            if piece_start < piece_end {
+                out.push(Piece {
+                    start: piece_start,
+                    end: piece_end,
+                    format,
+                });
             }
-            return out;
         }
-        start += part.len() + 1;
+        segment = offset + 1;
     }
-    Vec::new()
+    out
 }
 
-/// The number of line breaks in one paragraph of `text`.
-pub(crate) fn line_breaks(text: &str, paragraph: usize) -> usize {
-    text.split('\r')
-        .nth(paragraph)
-        .map_or(0, |part| part.matches('\u{b}').count())
+/// The number of line breaks in an already selected paragraph.
+pub(crate) fn line_breaks(text: &str) -> usize {
+    text.matches('\u{b}').count()
 }
 
 /// The values one element's `format` projection answers, in its property

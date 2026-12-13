@@ -1169,14 +1169,21 @@ fn check_paragraph_neighbors(
     name: &std::path::Path,
     only: Option<&str>,
 ) -> (usize, usize) {
-    let package = litchi_ppt::Package::from_bytes(raw).unwrap();
-    let presentation = package.presentation().unwrap();
     let mut groups = BTreeMap::<String, Vec<String>>::new();
-    for node in source.query("paragraph").unwrap() {
+    let paragraphs = match source.query("paragraph") {
+        Err(error) if error.code() == Code::DocumentProtected => return (0, 0),
+        result => result.unwrap(),
+    };
+    for node in paragraphs {
         let path = node.unwrap().path().to_string();
         let (parent, _) = path.rsplit_once('/').unwrap();
         groups.entry(parent.to_owned()).or_default().push(path);
     }
+    if groups.is_empty() {
+        return (0, 0);
+    }
+    let package = litchi_ppt::Package::from_bytes(raw).unwrap();
+    let presentation = package.presentation().unwrap();
     let (mut checked, mut edited) = (0, 0);
     for (shape, paths) in groups {
         if only.is_some_and(|filter| filter != shape) {
@@ -1271,7 +1278,7 @@ fn every_fixture_paragraph_and_its_neighbors_agree_with_the_native_body() {
         if path.is_dir() {
             for entry in std::fs::read_dir(path).unwrap() {
                 let entry = entry.unwrap();
-                if !entry.file_type().unwrap().is_symlink() {
+                if !entry.file_type().unwrap().is_symlink() || entry.path().is_file() {
                     pending.push(entry.path());
                 }
             }

@@ -164,7 +164,7 @@ impl<'f> Nav<'f> {
             },
             (Item::Paragraph(paragraph), Kind::LineBreak) => {
                 let text = parent.text_member()?.unwrap_or_default();
-                let count = super::elements::line_breaks(&text, 0);
+                let count = super::elements::line_breaks(&text);
                 Ok(match ordinal(step.select, count) {
                     Some(Some(index)) => Lookup::Found(Node::element_node(
                         parent.file(),
@@ -366,7 +366,7 @@ impl<'f> Nav<'f> {
         if !has_text_body(native) {
             return Ok(Lookup::NotApplicable);
         }
-        let count = paragraph_count(native)?;
+        let count = paragraph_count(parent)?;
         let index = match select {
             Select::None => (count > 0).then_some(0),
             Select::Ordinal(position) => (position.get() < count).then_some(position.get()),
@@ -494,7 +494,7 @@ impl<'f> Nav<'f> {
                 out.kind(Kind::Col.name(), table.columns());
             },
             Item::Shape(_) if parent.shape().is_some_and(has_text_body) => {
-                let count = parent.shape().map_or(Ok(0), paragraph_count)?;
+                let count = paragraph_count(parent)?;
                 out.kind(Kind::Paragraph.name(), count);
             },
             Item::Slide(_) | Item::Shape(_) => {

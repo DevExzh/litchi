@@ -24,6 +24,20 @@ use super::{
     rebuild, record_type, record_version, rewrite_ppt_record, shape_id_of, slide_list_of,
 };
 
+/// Walk the original text atom in native paragraph order. Each range
+/// counts UTF-16 units and includes the terminating CR or the implicit
+/// final mark. The borrowed text excludes that mark. Empty paragraphs,
+/// including those before the first printable character, occupy a slot.
+pub fn paragraphs(text: &str) -> impl Iterator<Item = (&str, std::ops::Range<usize>)> {
+    let mut start = 0;
+    text.split('\r').map(move |part| {
+        let end = start + part.encode_utf16().count() + 1;
+        let range = start..end;
+        start = end;
+        (part, range)
+    })
+}
+
 /// One character-formatting run of a text body.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CharacterRun {
@@ -127,13 +141,7 @@ impl TextRuns {
         let Some(index) = index else {
             return Some(0..self.text.encode_utf16().count() + 1);
         };
-        let mut parts = self.text.split('\r');
-        let start = parts
-            .by_ref()
-            .take(index)
-            .map(|p| p.encode_utf16().count() + 1)
-            .sum::<usize>();
-        Some(start..start + parts.next()?.encode_utf16().count() + 1)
+        paragraphs(&self.text).nth(index).map(|(_, range)| range)
     }
 
     /// Effective properties shared by every character and paragraph run in
@@ -726,9 +734,8 @@ pub(crate) fn rewrite_ruler(
     let styles = defaults.text(body.text_type);
     let mut selected = 0u8;
     let mut others = 0u8;
-    let mut offset = 0;
-    for (index, line) in body.text.split('\r').enumerate() {
-        let para = body.paragraph_style_at(offset);
+    for (index, (_, range)) in paragraphs(body.text()).enumerate() {
+        let para = body.paragraph_style_at(range.start);
         let level = para.map_or(0, |(l, _)| l);
         if level > 4 {
             return Err(Error::Refused(Refusal::DependencyClosure));
@@ -743,7 +750,6 @@ pub(crate) fn rewrite_ruler(
         } else {
             others |= 1 << level;
         }
-        offset += line.encode_utf16().count() + 1;
     }
     if selected == 0 || selected & others != 0 {
         return Err(Error::Refused(Refusal::DependencyClosure));

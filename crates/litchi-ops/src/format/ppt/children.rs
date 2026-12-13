@@ -348,7 +348,7 @@ impl<'f> Children<'f> {
         {
             match parent.text_member() {
                 Ok(text) => {
-                    let count = super::elements::line_breaks(&text.unwrap_or_default(), 0);
+                    let count = super::elements::line_breaks(&text.unwrap_or_default());
                     for index in 0..count {
                         extra.push(Node::element_node(
                             parent.file(),
@@ -471,8 +471,8 @@ impl<'f> Children<'f> {
                 }
             },
             Item::Shape(shape) if kinds.contains(Kind::Paragraph) => {
-                match parent.shape().map(paragraph_count) {
-                    Some(Ok(end)) if end > 0 => State::Paragraphs {
+                match paragraph_count(parent) {
+                    Ok(end) if end > 0 => State::Paragraphs {
                         parent: Arc::from(parent.steps().to_vec().into_boxed_slice()),
                         shape: shape.clone(),
                         next: 0,

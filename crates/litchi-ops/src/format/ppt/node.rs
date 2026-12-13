@@ -66,8 +66,8 @@ pub(crate) struct NotesItem {
 }
 
 /// A paragraph of a text shape: the shape it belongs to and its zero-based
-/// index among the shape's paragraphs. Its text is cut from the shape's
-/// aggregate text at the paragraph marks (`\r`) the binary format stores.
+/// index among the shape's original native paragraphs, including leading
+/// blank paragraphs. Shape text for bulk extraction can be trimmed.
 #[derive(Clone)]
 pub(crate) struct ParagraphItem {
     pub(crate) shape: ShapeItem,
@@ -351,6 +351,18 @@ impl<'f> Node<'f> {
         }
     }
 
+    /// Native text retains all delimiters. Aggregate shape text is only a
+    /// read fallback for shapes with no unambiguous text atom.
+    pub(crate) fn paragraph_source(&self) -> Result<String> {
+        if let Some(body) = super::elements::shape_runs(self)? {
+            return Ok(body.text().to_owned());
+        }
+        self.shape()
+            .ok_or_else(vanished)?
+            .text()
+            .map_err(Error::from)
+    }
+
     /// The zero-based paragraph index of a paragraph node.
     pub(crate) fn paragraph_index(&self) -> Option<usize> {
         match &self.item {
@@ -421,10 +433,7 @@ impl<'f> Node<'f> {
                 .map(|s| Cow::Owned(s.text()))),
             Item::Notes(notes) => Ok(Some(Cow::Borrowed(&notes.text))),
             Item::Paragraph(paragraph) => {
-                let Some(shape) = self.shape() else {
-                    return Err(vanished());
-                };
-                let text = shape.text().map_err(Error::from)?;
+                let text = self.paragraph_source()?;
                 Ok(Some(Cow::Owned(
                     paragraphs(&text)
                         .nth(paragraph.index)
@@ -478,7 +487,7 @@ impl<'f> Node<'f> {
                 .shape_count()?,
             Item::Shape(shape) => match resolve_shape(&shape.source, &shape.path) {
                 Some(ShapeEnum::Group(group)) => group.children().len(),
-                Some(native) => paragraph_count(native)?,
+                Some(_) => paragraph_count(self)?,
                 None => 0,
             },
             Item::Notes(_) | Item::Paragraph(_) => 0,
@@ -779,20 +788,32 @@ impl<'a> Props<'a> {
     }
 }
 
-/// The paragraphs of a shape's aggregate text, split at the paragraph marks
-/// (`\r`) of the binary text atom. A text shape always has at least one
-/// (possibly empty) paragraph.
-pub(crate) fn paragraphs(text: &str) -> std::str::Split<'_, char> {
-    text.split('\r')
+pub(crate) fn paragraphs(text: &str) -> impl Iterator<Item = &str> {
+    litchi_ppt::text_edit::paragraphs(text).map(|(part, _)| part)
 }
 
-/// The paragraph count of a text-capable shape; zero for other shapes.
-pub(crate) fn paragraph_count(shape: &ShapeEnum<'static>) -> Result<usize> {
-    if !has_text_body(shape) {
+/// Include leading blanks in the native ordinal. Keep the historical
+/// address surface at the end of a body, where trailing marks are not
+/// displayed. Those marks still participate in edits and ruler ownership.
+pub(crate) fn paragraph_count(node: &Node<'_>) -> Result<usize> {
+    if !node.shape().is_some_and(has_text_body) {
         return Ok(0);
     }
-    let text = shape.text().map_err(Error::from)?;
-    Ok(paragraphs(&text).count())
+    let visible = node
+        .shape()
+        .ok_or_else(vanished)?
+        .text()
+        .map_err(Error::from)?;
+    let Some(body) = super::elements::shape_runs(node)? else {
+        return Ok(paragraphs(&visible).count());
+    };
+    let text = body.text();
+    let leading = &text[..text.len() - text.trim_start().len()];
+    if leading.contains('\r') {
+        Ok(paragraphs(text).count())
+    } else {
+        Ok(paragraphs(&visible).count())
+    }
 }
 
 /// Whether a native shape holds a text body with paragraphs.

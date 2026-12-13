@@ -11,6 +11,13 @@
 //! Both retain the canonical immutable PPT owner and its owned presentation
 //! projection. The native owner preserves the original CFB index and source,
 //! so the first edit starts from it without reopening it.
+//!
+//! Paragraph paths follow native paragraph marks. In a shape containing
+//! `\rFirst\rSecond`, `paragraph[1]` is empty and `paragraph[2]` contains
+//! `First`. This rule also applies to runs, formatting and replacement.
+//! Aggregate text remains trimmed. Without a leading blank, existing
+//! addresses stay unchanged, including any suppressed trailing marks.
+//! Replacing a paragraph retains the unselected marks in the text atom.
 
 use std::io::{Cursor, Write};
 use std::mem::size_of;

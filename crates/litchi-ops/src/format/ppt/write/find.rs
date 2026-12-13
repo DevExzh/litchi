@@ -156,7 +156,7 @@ fn read(file: &Ppt) -> Result<Vec<Text>> {
                         continue;
                     };
                     if has_text_body(shape) {
-                        let text = shape.text().map_err(Error::from)?;
+                        let text = node.paragraph_source()?;
                         let target = node
                             .native_shape_target()
                             .map(|target| (target.slide().get(), target.shape().get()));
