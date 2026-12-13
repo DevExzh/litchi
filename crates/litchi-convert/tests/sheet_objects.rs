@@ -484,7 +484,7 @@ fn the_biff_target_reports_each_unwritten_visual_rule_at_its_range() {
 }
 
 #[test]
-fn chart_losses_identify_each_object_for_a_non_chart_target() {
+fn xlsb_embedded_charts_keep_their_data_with_findings_for_each_object() {
     let input = std::fs::read(fixture("ole/xls/WithThreeCharts.xls")).unwrap();
     let result = convert(&input, FileFormat::Xlsb, &Options::new()).unwrap();
     let charts: Vec<_> = result
@@ -493,7 +493,29 @@ fn chart_losses_identify_each_object_for_a_non_chart_target() {
         .iter()
         .filter(|f| f.category == Category::Charts)
         .collect();
-    assert_eq!(charts.len(), 3);
+    assert_eq!(result.report.converted(Category::Charts), 3);
+    assert!(
+        charts
+            .iter()
+            .all(|f| f.severity == litchi_convert::Severity::Degraded)
+    );
+    let binary = litchi_xlsb::Package::from_bytes(&result.output).unwrap();
+    let book = binary.workbook().unwrap();
+    let xlsx = open(
+        &convert(&input, FileFormat::Xlsx, &Options::new())
+            .unwrap()
+            .output,
+    );
+    let published = (0..3)
+        .flat_map(|i| book.drawing_charts(i).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(published.len(), 3);
+    for (i, chart) in published.iter().enumerate() {
+        assert_eq!(
+            chart.xml,
+            part(&xlsx, &format!("/xl/charts/chart{}.xml", i + 1))
+        );
+    }
     let locations: std::collections::BTreeSet<_> = charts.iter().map(|f| f.location).collect();
     assert_eq!(locations.len(), 3);
     assert!(
@@ -1100,7 +1122,7 @@ fn xlsb_inline_choices_reach_the_classic_validation_operand() {
 }
 
 #[test]
-fn edited_xls_chart_titles_reach_xlsx_and_xlsb_reports_the_chart_loss() {
+fn edited_xls_chart_titles_reach_xlsx_and_xlsb() {
     use litchi_convert::{Error, OnLoss};
     let bytes = std::fs::read(fixture("poi/test-data/spreadsheet/50939.xls")).unwrap();
     let source = litchi_xls::Package::from_bytes(&bytes).unwrap();
@@ -1119,7 +1141,12 @@ fn edited_xls_chart_titles_reach_xlsx_and_xlsb_reports_the_chart_loss() {
             .iter()
             .any(|f| f.category == Category::Charts)
     );
-    litchi_xlsb::workbook::Workbook::new(Cursor::new(xlsb.output)).unwrap();
+    let binary = litchi_xlsb::Package::from_bytes(&xlsb.output).unwrap();
+    let out = binary.workbook().unwrap();
+    assert_eq!(
+        out.drawing_charts(1).unwrap()[0].xml,
+        part(&package, "/xl/charts/chart1.xml")
+    );
     assert!(matches!(
         convert(
             input,
@@ -1176,10 +1203,22 @@ fn edited_xls_picture_anchor_preserves_markers_in_xlsx_and_reports_xlsb_loss() {
         drawing(&input)
     );
     let xlsb = convert(after, FileFormat::Xlsb, &Options::new()).unwrap();
-    litchi_xlsb::workbook::Workbook::new(Cursor::new(xlsb.output)).unwrap();
+    assert_eq!(xlsb.report.converted(Category::Images), 4);
+    let binary = litchi_xlsb::Package::from_bytes(&xlsb.output).unwrap();
+    assert_eq!(
+        binary
+            .workbook()
+            .unwrap()
+            .drawing_elements(0)
+            .unwrap()
+            .len(),
+        4
+    );
+    let opc = binary.into_opc();
+    assert_eq!(xml(&opc, "/xl/drawings/drawing1.xml"), edited);
     assert!(
         matches!(convert(after, FileFormat::Xlsb, &Options::new().on_loss(OnLoss::Fail)),
-        Err(Error::LossRefused { finding }) if finding.category == Category::Shapes)
+        Err(Error::LossRefused { finding }) if finding.category == Category::Images)
     );
 }
 
@@ -1227,4 +1266,103 @@ fn moved_xls_notes_keep_their_text_and_address_in_both_exports() {
         .unwrap();
     assert_eq!(note.text, old.text);
     assert_eq!(Some(&note.author), old.author.as_ref());
+}
+
+#[test]
+fn xls_document_links_keep_their_sheet_location_without_an_external_relationship() {
+    use litchi_xls::cell_values::Reference;
+    let mut builder = litchi_xls::Builder::new();
+    let index = builder.add_worksheet("Main").unwrap();
+    builder.write_string(index, 0, 0, "Jump").unwrap();
+    let other = builder.add_worksheet("Q4 Data").unwrap();
+    builder.write_number(other, 1, 1, 42.0).unwrap();
+    let book = builder.build().unwrap();
+    let mut edit = book.edit_sheet_features().unwrap();
+    edit.set_cell_link(
+        0,
+        Reference::new(0, 0).unwrap(),
+        Some("#'Q4 Data'!B2"),
+        Some("Open result"),
+    )
+    .unwrap();
+    let commit = edit.commit().unwrap();
+    let xls = commit.patch().after();
+    for target in [FileFormat::Xlsx, FileFormat::Xlsb] {
+        let result = convert(xls, target, &Options::new()).unwrap();
+        assert!(
+            !result
+                .report
+                .findings()
+                .iter()
+                .any(|f| f.category == Category::Hyperlinks)
+        );
+        let (package, worksheet) = if target == FileFormat::Xlsx {
+            let package = open(&result.output);
+            let sheet = xml(&package, "/xl/worksheets/sheet1.xml");
+            let link = sheet
+                .split_once("<hyperlink ")
+                .unwrap()
+                .1
+                .split_once("/>")
+                .unwrap()
+                .0;
+            assert!(
+                link.contains("location=") && link.contains("Q4 Data") && link.contains("!B2"),
+                "{link}"
+            );
+            assert!(link.contains("Open result") && !link.contains("r:id="));
+            (package, "/xl/worksheets/sheet1.xml")
+        } else {
+            let package = litchi_xlsb::Package::from_bytes(&result.output).unwrap();
+            let grid = package.workbook().unwrap().grid(0).unwrap().unwrap();
+            let link = &grid.worksheet().hyperlinks()[0];
+            assert!(link.r_id.is_empty());
+            assert_eq!(link.location.as_deref(), Some("'Q4 Data'!B2"));
+            assert_eq!(link.tooltip.as_deref(), Some("Open result"));
+            (package.into_opc(), "/xl/worksheets/sheet1.bin")
+        };
+        assert!(
+            !package
+                .get_part(&PackURI::new(worksheet).unwrap())
+                .unwrap()
+                .rels()
+                .iter()
+                .any(|r| r.reltype().ends_with("/hyperlink"))
+        );
+    }
+}
+
+#[test]
+fn xlsb_keeps_the_xls_picture_store_and_freeform_geometry_together() {
+    let input = std::fs::read(fixture("spreadsheet-drawings/freeform.xls")).unwrap();
+    let original = open(
+        &convert(&input, FileFormat::Xlsx, &Options::new())
+            .unwrap()
+            .output,
+    );
+    let result = convert(&input, FileFormat::Xlsb, &Options::new()).unwrap();
+    assert_eq!(result.report.converted(Category::Shapes), 1);
+    assert_eq!(result.report.converted(Category::Images), 1);
+    let target = litchi_xlsb::Package::from_bytes(&result.output).unwrap();
+    let drawing = target.workbook().unwrap().drawing_elements(0).unwrap();
+    assert_eq!(drawing.len(), 2);
+    let opc = target.into_opc();
+    for name in ["/xl/drawings/drawing1.xml", "/xl/media/image1.png"] {
+        assert_eq!(part(&original, name), part(&opc, name));
+    }
+}
+
+#[test]
+fn ordinary_drawing_and_legacy_notes_keep_independent_sheet_relationships() {
+    let bytes = std::fs::read(fixture("ole/xls/SimpleWithImages.xls")).unwrap();
+    let source = litchi_xls::Package::from_bytes(&bytes).unwrap();
+    let mut edit = source.edit_sheet_features().unwrap();
+    edit.add_note(0, 0, 0, "Pat", "Caption").unwrap();
+    let commit = edit.commit().unwrap();
+    let result = convert(commit.patch().after(), FileFormat::Xlsb, &Options::new()).unwrap();
+    let target = litchi_xlsb::Package::from_bytes(&result.output).unwrap();
+    let book = target.workbook().unwrap();
+    assert_eq!(book.drawing_elements(0).unwrap().len(), 4);
+    let grid = book.grid(0).unwrap().unwrap();
+    assert_eq!(grid.worksheet().comments()[0].text, "Caption");
 }

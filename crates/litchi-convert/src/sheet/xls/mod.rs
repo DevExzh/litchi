@@ -6,6 +6,7 @@ pub(crate) mod write;
 
 mod visual;
 
+pub(super) mod binary;
 mod charts;
 mod drawings;
 mod external;

@@ -583,6 +583,7 @@ pub(super) fn read(
     index: usize,
     book: &Workbook,
     anchors: &[litchi_xls::sheet_features::ChartAnchor],
+    binary: bool,
     context: &impl biff8::DecodeContext,
     rec: &mut Recorder<'_>,
 ) -> Result<Vec<(usize, draw::Drawing)>> {
@@ -606,6 +607,14 @@ pub(super) fn read(
             (!entry.chart.data_labels.is_empty(), ChartFeature::Labels),
             (details.unmapped_records > 0, ChartFeature::Records),
         ];
+        if binary && let src::Location::Embedded { object_id, .. } = entry.location {
+            // Several OfficeArt frames with the same Obj id would make
+            // the source position of the authored chart ambiguous.
+            if anchors.iter().filter(|a| a.object_id == object_id).count() > 1 {
+                rec.dropped(Category::Charts, loc, Reason::UnreadableSource)?;
+                continue;
+            }
+        }
         let width = i64::from(entry.chart.width) * 12700 / 65536;
         let height = i64::from(entry.chart.height) * 12700 / 65536;
         let absolute = draw::Anchor::Absolute {
@@ -639,6 +648,11 @@ pub(super) fn read(
             rec.dropped(Category::Charts, loc, Reason::NotYetSupported)?;
             continue;
         };
+        // A binary worksheet may retain different row heights and font
+        // metrics. Keep a layout finding even for a complete chart graph.
+        if binary && !lost && omissions.iter().all(|(omitted, _)| !omitted) {
+            rec.degraded(Category::Charts, loc, Reason::Approximated)?;
+        }
         for (omitted, feature) in omissions
             .into_iter()
             .chain([(lost, ChartFeature::DataOrLayout)])
