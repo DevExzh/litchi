@@ -318,7 +318,8 @@ fn register_styles(
 fn cell_value(workbook: &Workbook, value: &Value) -> CellValue {
     match value {
         Value::Blank => CellValue::Empty,
-        Value::Number(number) => CellValue::Float(*number),
+        // BIFF12 rejects a negative-zero Xnum, including in formula caches.
+        Value::Number(number) => CellValue::Float(if *number == 0.0 { 0.0 } else { *number }),
         Value::Text(index) => CellValue::String(
             workbook
                 .strings
@@ -754,4 +755,23 @@ pub(crate) fn write(
         )?;
     }
     Ok(package)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn binary_numbers_and_formula_caches_use_unsigned_zero() {
+        let book = Workbook::default();
+        for number in [-0.0, 0.0, -1.5] {
+            let CellValue::Float(actual) = cell_value(&book, &Value::Number(number)) else {
+                panic!("expected a floating point value")
+            };
+            assert_eq!(
+                actual.to_bits(),
+                if number == 0.0 { 0 } else { number.to_bits() }
+            );
+        }
+    }
 }
