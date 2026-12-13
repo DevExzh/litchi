@@ -447,6 +447,9 @@ pub(crate) fn shape_plan(
         litchi_core::Position::new(position),
     );
     let changed = text_changed || anchor.is_some();
+    if changed {
+        super::check_shape_text(file, slide, shape)?;
+    }
     Ok(Some(Plan {
         scene: None,
         target,

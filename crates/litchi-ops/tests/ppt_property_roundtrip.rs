@@ -1215,7 +1215,13 @@ fn check_paragraph_neighbors(
             .slide_at(node.slide().unwrap().get())
             .unwrap()
             .unwrap();
-        let Some(body) = slide.shape_text_runs(node.shape().unwrap().id()).unwrap() else {
+        let id = node.shape().unwrap().id();
+        let native = slide.shape_text_runs(id).unwrap();
+        let shared = presentation
+            .shared_shape_text_runs(node.slide().unwrap().get(), id)
+            .unwrap();
+        assert_eq!(shared.as_deref(), native.as_ref(), "{name:?} {shape}");
+        let Some(body) = native else {
             continue;
         };
         let parts = body.text().split('\r').collect::<Vec<_>>();
@@ -1411,12 +1417,12 @@ fn invalid_character_size_keeps_paragraph_addresses_but_blocks_writes() {
             .unwrap()
             .any(|item| item.is_err_and(|e| e.code() == Code::CorruptFile))
     );
-    for edit in ["text=Changed", "bold=true", "align=left", "marginLeft=24pt"] {
-        let err = file
-            .set(para.as_str(), wire_entries(&[edit][..]))
-            .unwrap_err();
-        assert_eq!(err.code(), Code::UnsupportedCapability, "{edit}: {err}");
-        assert_eq!(file.to_bytes().unwrap(), bytes);
+    for path in [para.as_str(), RECT] {
+        for edit in ["text=Changed", "bold=true", "align=left", "marginLeft=24pt"] {
+            let err = file.set(path, wire_entries(&[edit][..])).unwrap_err();
+            assert_eq!(err.code(), Code::UnsupportedCapability, "{edit}: {err}");
+            assert_eq!(file.to_bytes().unwrap(), bytes);
+        }
     }
 }
 
