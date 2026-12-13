@@ -40,7 +40,7 @@ const UNTITLED: &str = "(untitled)";
 pub struct Node<'f> {
     file: &'f Ppt,
     item: Item,
-    steps: Arc<[PathStep<'static>]>,
+    pub(super) steps: Arc<[PathStep<'static>]>,
 }
 
 /// The native-backed element carried by a node.
@@ -72,6 +72,7 @@ pub(crate) struct NotesItem {
 pub(crate) struct ParagraphItem {
     pub(crate) shape: ShapeItem,
     pub(crate) index: usize,
+    bytes: std::ops::Range<usize>,
 }
 
 /// A catalog position.  Slide positions are zero-based internally and are
@@ -159,23 +160,23 @@ impl<'f> Node<'f> {
         }
     }
 
-    /// Construct the paragraph at `index` of a text shape node.
-    pub(crate) fn paragraph_node(parent: &Self, shape: ShapeItem, index: usize) -> Self {
-        Self::paragraph_at(parent.file, &parent.steps, shape, index)
-    }
-
     /// Construct the paragraph at `index` of the text shape at `shape_steps`.
     pub(crate) fn paragraph_at(
         file: &'f Ppt,
         shape_steps: &[PathStep<'static>],
         shape: ShapeItem,
         index: usize,
+        bytes: std::ops::Range<usize>,
     ) -> Self {
         let mut steps = shape_steps.to_vec();
         steps.push(PathStep::at("paragraph", Position::new(index)));
         Self {
             file,
-            item: Item::Paragraph(ParagraphItem { shape, index }),
+            item: Item::Paragraph(ParagraphItem {
+                shape,
+                index,
+                bytes,
+            }),
             steps: Arc::from(steps.into_boxed_slice()),
         }
     }
@@ -353,7 +354,7 @@ impl<'f> Node<'f> {
 
     pub(crate) fn paragraph_source(&self) -> Result<ParagraphSource> {
         Ok(ParagraphSource {
-            body: super::elements::shape_runs(self)?,
+            body: super::elements::shape_runs(self).map_err(super::write::text_edit_error)?,
             display: self
                 .shape()
                 .ok_or_else(vanished)?
@@ -432,13 +433,12 @@ impl<'f> Node<'f> {
                 .map(|s| Cow::Owned(s.text()))),
             Item::Notes(notes) => Ok(Some(Cow::Borrowed(&notes.text))),
             Item::Paragraph(paragraph) => {
-                let text = self.paragraph_source()?;
-                Ok(Some(Cow::Owned(
-                    text.addressed()
-                        .nth(paragraph.index)
-                        .ok_or_else(vanished)?
-                        .to_owned(),
-                )))
+                let text = self
+                    .shape()
+                    .and_then(ShapeEnum::paragraph_text)
+                    .and_then(|text| text.get(paragraph.bytes.clone()))
+                    .ok_or_else(vanished)?;
+                Ok(Some(Cow::Borrowed(text)))
             },
             Item::Element(element) => element.text(self),
             _ => match self.shape() {
@@ -486,7 +486,7 @@ impl<'f> Node<'f> {
                 .shape_count()?,
             Item::Shape(shape) => match resolve_shape(&shape.source, &shape.path) {
                 Some(ShapeEnum::Group(group)) => group.children().len(),
-                Some(_) => paragraph_count(self)?,
+                Some(native) => paragraph_count(native),
                 None => 0,
             },
             Item::Notes(_) | Item::Paragraph(_) => 0,
@@ -795,7 +795,7 @@ pub(crate) fn paragraphs(text: &str) -> impl Iterator<Item = &str> {
 /// text records how the producer presented its outer whitespace and is the
 /// read fallback for a shape with no unique text atom.
 pub(crate) struct ParagraphSource {
-    body: Option<litchi_ppt::text_edit::TextRuns>,
+    body: Option<Arc<litchi_ppt::text_edit::TextRuns>>,
     display: String,
 }
 
@@ -814,37 +814,21 @@ impl ParagraphSource {
             None => None,
         }
     }
-
-    fn addressed(&self) -> impl Iterator<Item = &str> {
-        let text = self.original();
-        let prefix = &text[..text.len() - text.trim_start().len()];
-        // Preserve trimmed display only when it cannot shift a run to
-        // another paragraph. Unselected marks remain in the native body.
-        let trim = text != self.display && !prefix.contains('\r') && text.trim() == self.display;
-        let visible = if trim { text.trim_end() } else { text };
-        paragraphs(visible).enumerate().map(move |(index, part)| {
-            if index == 0 && trim {
-                part.trim_start()
-            } else {
-                part
-            }
-        })
-    }
 }
 
-pub(crate) fn paragraph_count(node: &Node<'_>) -> Result<usize> {
-    if !node.shape().is_some_and(has_text_body) {
-        return Ok(0);
-    }
-    Ok(node.paragraph_source()?.addressed().count())
+/// Byte bounds into the shape-owned text. The enumeration cursor advances
+/// over one mark at a time, including a leading or consecutive empty slot.
+pub(crate) fn paragraph_bytes(text: &str, start: usize) -> Option<std::ops::Range<usize>> {
+    let rest = text.get(start..)?;
+    Some(start..start + rest.find('\r').unwrap_or(rest.len()))
 }
 
-/// Whether a native shape holds a text body with paragraphs.
-pub(crate) fn has_text_body(shape: &ShapeEnum<'_>) -> bool {
-    matches!(
-        shape,
-        ShapeEnum::TextBox(_) | ShapeEnum::Placeholder(_) | ShapeEnum::AutoShape(_)
-    ) || matches!(shape, ShapeEnum::Line(line) if line.text().is_some())
+pub(crate) fn paragraph_count(shape: &ShapeEnum<'static>) -> usize {
+    shape.paragraph_text().map_or(0, |s| s.split('\r').count())
+}
+
+pub(crate) fn has_text_body(shape: &ShapeEnum<'static>) -> bool {
+    shape.paragraph_text().is_some()
 }
 
 pub(super) fn vanished() -> Error {

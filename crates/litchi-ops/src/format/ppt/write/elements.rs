@@ -1058,11 +1058,6 @@ pub(super) fn body_formats<'a>(
         let shape = n
             .shape()
             .ok_or_else(|| unsupported_target("the selected shape has no text body"))?;
-        let slide = n
-            .file()
-            .reader()?
-            .slide_at(target.slide().get())?
-            .ok_or_else(|| unsupported_target("the slide is missing"))?;
         let id = if let Some(Element::Cell { row, column, .. }) = n.element_item() {
             super::super::elements::table(n)?
                 .cell_shape_id(*row, *column)
@@ -1070,8 +1065,11 @@ pub(super) fn body_formats<'a>(
         } else {
             shape.id()
         };
-        let body = slide
-            .shape_text_runs(id)?
+        let body = n
+            .file()
+            .reader()?
+            .shared_shape_text_runs(target.slide().get(), id)
+            .map_err(|e| super::text_edit_error(e.into()))?
             .ok_or_else(|| unsupported_target("the selected shape has no local character runs"))?;
         let range = body
             .paragraph_range(n.paragraph_index())

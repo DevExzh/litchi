@@ -10,7 +10,7 @@ use std::sync::Arc;
 use litchi_ppt::shapes::{ShapeEnum, ShapeType};
 
 use super::Ppt;
-use super::node::{Item, Node, ShapeItem, paragraph_count};
+use super::node::{Item, Node, ShapeItem, paragraph_bytes};
 use super::spec::Kind;
 use crate::error::{Error, Result};
 use crate::path::navigate::KindSet;
@@ -64,7 +64,7 @@ enum State {
         parent: Arc<[crate::node::PathStep<'static>]>,
         shape: ShapeItem,
         next: usize,
-        end: usize,
+        start: usize,
     },
 }
 
@@ -372,7 +372,6 @@ impl<'f> Children<'f> {
             if kinds.contains(Kind::Run) {
                 match super::elements::shape_runs(parent) {
                     Ok(Some(body)) => {
-                        let body = Arc::new(body);
                         for (index, piece) in super::elements::pieces(&body, paragraph.index)
                             .into_iter()
                             .enumerate()
@@ -471,14 +470,15 @@ impl<'f> Children<'f> {
                 }
             },
             Item::Shape(shape) if kinds.contains(Kind::Paragraph) => {
-                match paragraph_count(parent) {
-                    Ok(end) if end > 0 => State::Paragraphs {
-                        parent: Arc::from(parent.steps().to_vec().into_boxed_slice()),
+                if parent.shape().is_some_and(super::node::has_text_body) {
+                    State::Paragraphs {
+                        parent: Arc::clone(&parent.steps),
                         shape: shape.clone(),
                         next: 0,
-                        end,
-                    },
-                    _ => State::Done,
+                        start: 0,
+                    }
+                } else {
+                    State::Done
                 }
             },
             Item::Shape(_) | Item::Notes(_) | Item::Paragraph(_) | Item::Element(_) => State::Done,
@@ -571,18 +571,22 @@ impl<'f> Children<'f> {
                 parent,
                 shape,
                 next,
-                end,
+                start,
             } => {
-                if next >= end {
-                    return Ok(None);
+                let text = resolve_shape(&shape.source, &shape.path)
+                    .and_then(ShapeEnum::paragraph_text)
+                    .ok_or_else(super::node::vanished)?;
+                let bytes = paragraph_bytes(text, start).ok_or_else(super::node::vanished)?;
+                let end = bytes.end;
+                let node = Node::paragraph_at(self.file, &parent, shape.clone(), next, bytes);
+                if end < text.len() {
+                    self.state = State::Paragraphs {
+                        parent,
+                        shape,
+                        next: next + 1,
+                        start: end + 1,
+                    };
                 }
-                let node = Node::paragraph_at(self.file, &parent, shape.clone(), next);
-                self.state = State::Paragraphs {
-                    parent,
-                    shape,
-                    next: next + 1,
-                    end,
-                };
                 Ok(Some(node))
             },
             State::Slides { next, end } => {

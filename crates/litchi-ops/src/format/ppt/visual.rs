@@ -191,7 +191,10 @@ impl ParagraphStyle {
         if shape.is_some_and(|s| !super::has_text_body(s)) {
             return Ok(Self::default());
         }
-        let Some(body) = slide.shape_text_runs(id)? else {
+        let Some(body) = file
+            .reader()?
+            .shared_shape_text_runs(slide.slide_number() - 1, id)?
+        else {
             return Ok(Self::default());
         };
         let Some(range) = body.paragraph_range(index) else {

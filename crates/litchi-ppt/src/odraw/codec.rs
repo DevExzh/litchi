@@ -859,6 +859,65 @@ pub(super) fn text_from_ppt_records(
     max_records: u32,
     max_depth: usize,
 ) -> Result<()> {
+    visit_ppt_text(data, max_records, max_depth, |piece, _| {
+        append_text(text, &piece)
+    })
+}
+
+fn append_text(text: &mut String, piece: &str) {
+    let trimmed = piece.trim();
+    if !trimmed.is_empty() {
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(trimmed);
+    }
+}
+
+/// Capture a leading blank while the atom is already being decoded. Multiple
+/// text atoms have only an aggregate projection, as in the run reader.
+pub(crate) fn shape_text_from_payload(
+    data: &[u8],
+    max_records: u32,
+    max_depth: usize,
+) -> Result<crate::shapes::shape::ShapeText> {
+    use crate::shapes::shape::ShapeText;
+    let mut first = None;
+    let mut display = String::new();
+    let mut multiple = false;
+    visit_ppt_text(data, max_records, max_depth, |piece, direct| {
+        if !multiple && direct && first.is_none() {
+            first = Some(piece);
+        } else {
+            multiple = true;
+            if let Some(original) = first.take() {
+                append_text(&mut display, &original);
+            }
+            append_text(&mut display, &piece);
+        }
+    })?;
+    if let Some(mut original) = first {
+        let start = original.len() - original.trim_start().len();
+        if original[..start].contains('\r') {
+            return Ok(ShapeText::Leading(original));
+        }
+        original.truncate(original.trim_end().len());
+        original.drain(..start.min(original.len()));
+        display = original;
+    }
+    Ok(if display.is_empty() {
+        ShapeText::Empty
+    } else {
+        ShapeText::Literal(display)
+    })
+}
+
+fn visit_ppt_text(
+    data: &[u8],
+    max_records: u32,
+    max_depth: usize,
+    mut emit: impl FnMut(String, bool),
+) -> Result<()> {
     let max_records_u32 = max_records;
     let max_records = usize::try_from(max_records_u32).unwrap_or(usize::MAX);
 
@@ -901,14 +960,10 @@ pub(super) fn text_from_ppt_records(
             _ => None,
         };
         if let Some(piece) = decoded {
-            let trimmed = piece.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            if !text.is_empty() && !text.ends_with('\n') {
-                text.push('\n');
-            }
-            text.push_str(trimmed);
+            emit(
+                piece,
+                pending.len() == 1 && matches!(record.kind, 4000 | 4008),
+            );
         }
     }
     Ok(())

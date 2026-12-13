@@ -627,12 +627,21 @@ impl Slide<'_> {
         let Some(drawing) = self.record.find_child(RecordType::PPDrawing) else {
             return Ok(None);
         };
-        match crate::text_edit::runs::read(
+        Self::read_text_runs(
             &drawing.data,
             self.outline_text_bodies,
             shape_id,
             self.source_limits,
-        ) {
+        )
+    }
+
+    pub(super) fn read_text_runs(
+        drawing: &[u8],
+        outline: &[crate::OutlineTextBody],
+        shape_id: u32,
+        limits: crate::SourceLimits,
+    ) -> Result<Option<crate::text_edit::TextRuns>> {
+        match crate::text_edit::runs::read(drawing, outline, shape_id, limits) {
             Ok(runs) => Ok(runs),
             // A body the run model does not cover (several text atoms, an
             // ambiguous textbox) has no run projection.

@@ -93,7 +93,78 @@ type ParsedShapes = (Arc<[ShapeEnum<'static>]>, crate::leniency::ToleranceReport
 /// materialized on the first hit, so a publication that nobody reads again pays
 /// nothing for the seed.
 #[derive(Default)]
-pub(crate) struct ShapeMemo(std::sync::Mutex<Option<(u32, MemoEntry)>>);
+pub(crate) struct ShapeMemo(
+    std::sync::Mutex<Option<(u32, MemoEntry)>>,
+    std::sync::Mutex<Option<Box<TextMemo>>>,
+);
+
+// Like the shape memo, this retains at most one slide. Consecutive
+// paragraphs of a shape also share their decoded runs. Keep the payload,
+// not a slide borrowing its owning presentation.
+struct TextMemo {
+    position: usize,
+    drawing: Option<crate::records::RecordPayload>,
+    last: Option<(u32, Option<Arc<crate::text_edit::TextRuns>>)>,
+}
+
+impl crate::Presentation {
+    /// Read a shape's runs, reusing the current slide drawing and the most
+    /// recently requested shape. The slide position is zero-based.
+    ///
+    /// # Errors
+    ///
+    /// Returns source, slide and text errors just like [`Slide::shape_text_runs`].
+    pub fn shared_shape_text_runs(
+        &self,
+        position: usize,
+        shape_id: u32,
+    ) -> crate::package::Result<Option<Arc<crate::text_edit::TextRuns>>> {
+        self.check_source()?;
+        let Some(entry) = self.slide_directory().entries().get(position) else {
+            return Ok(None);
+        };
+        let mut cache = self
+            .inner
+            .shape_memo
+            .1
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if cache.as_ref().is_none_or(|m| m.position != position) {
+            let Some(slide) = self.slide_at(position)? else {
+                return Ok(None);
+            };
+            let drawing = slide
+                .record
+                .find_child(crate::RecordType::PPDrawing)
+                .map(|r| r.data.clone());
+            *cache = Some(Box::new(TextMemo {
+                position,
+                drawing,
+                last: None,
+            }));
+        }
+        let Some(memo) = cache.as_mut() else {
+            return Ok(None);
+        };
+        if let Some((id, body)) = &memo.last
+            && *id == shape_id
+        {
+            return Ok(body.clone());
+        }
+        let Some(drawing) = &memo.drawing else {
+            return Ok(None);
+        };
+        let body = Slide::read_text_runs(
+            drawing,
+            entry.outline_text_bodies(),
+            shape_id,
+            self.inner.source_limits,
+        )?
+        .map(Arc::new);
+        memo.last = Some((shape_id, body.clone()));
+        Ok(body)
+    }
+}
 
 enum MemoEntry {
     Parsed(ParsedShapes),

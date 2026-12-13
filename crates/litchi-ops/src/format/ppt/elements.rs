@@ -867,17 +867,17 @@ fn run_value<'a>(
 }
 
 /// The text runs of a shape node's text body, or `None`.
-pub(crate) fn shape_runs(node: &Node<'_>) -> Result<Option<litchi_ppt::text_edit::TextRuns>> {
+pub(crate) fn shape_runs(node: &Node<'_>) -> Result<Option<Arc<litchi_ppt::text_edit::TextRuns>>> {
     let (Some(shape), Some(item)) = (node.shape(), node.shape_item()) else {
         return Ok(None);
     };
     if item.kind != Kind::Shape {
         return Ok(None);
     }
-    let Some(slide) = node.file().reader()?.slide_at(item.slide)? else {
-        return Ok(None);
-    };
-    Ok(slide.shape_text_runs(shape.id())?)
+    Ok(node
+        .file()
+        .reader()?
+        .shared_shape_text_runs(item.slide, shape.id())?)
 }
 
 /// The click hyperlink of a run node: the text link whose range holds the

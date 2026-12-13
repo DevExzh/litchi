@@ -262,25 +262,21 @@ impl Slide<'_> {
         escher_shape: &litchi_odraw::shape::Shape<'_>,
         outline: &[crate::OutlineTextBody],
         report: &mut crate::leniency::ToleranceReport,
-    ) -> Result<Option<String>> {
+    ) -> Result<crate::shapes::shape::ShapeText> {
         use crate::odraw::TextRecords;
 
         let Some(textbox) = crate::odraw::textbox(escher_shape)? else {
-            return Ok(None);
+            return Ok(Default::default());
         };
         let max_records = escher_shape.container().record().limits().max_records;
         let max_depth = usize::from(escher_shape.container().record().limits().max_depth);
         let unresolved =
             match crate::odraw::textbox_text_records(textbox.data(), outline, max_records)? {
                 TextRecords::Inline(payload) => {
-                    return crate::odraw::text_from_textbox_payload_bounded(
-                        payload,
-                        max_records,
-                        max_depth,
-                    );
+                    return crate::odraw::shape_text_from_payload(payload, max_records, max_depth);
                 },
                 TextRecords::Outline { index, body } => {
-                    match crate::odraw::text_from_textbox_payload_bounded(
+                    match crate::odraw::shape_text_from_payload(
                         body.records(),
                         max_records,
                         max_depth,
@@ -300,7 +296,7 @@ impl Slide<'_> {
                 shape_id: Some(escher_shape.id()),
             },
         );
-        Ok(None)
+        Ok(Default::default())
     }
 
     /// Convert one shape without its group children.
@@ -567,7 +563,7 @@ impl Slide<'_> {
                     table.set_cell_text(
                         row,
                         column,
-                        Self::shape_text(cell, outline, report)?.unwrap_or_default(),
+                        Self::shape_text(cell, outline, report)?.into_display(),
                     );
                 }
 
@@ -596,11 +592,7 @@ impl Slide<'_> {
                     escher_shape.native_kind().raw(),
                     escher_shape.props(),
                 );
-                if let Some(text) =
-                    Self::shape_text(escher_shape, outline, report)?.filter(|text| !text.is_empty())
-                {
-                    autoshape.set_decoded_text(text);
-                }
+                autoshape.set_decoded_text(Self::shape_text(escher_shape, outline, report)?);
                 Ok(Some(ShapeEnum::AutoShape(autoshape)))
             },
 
