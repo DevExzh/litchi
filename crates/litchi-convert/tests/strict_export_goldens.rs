@@ -102,7 +102,7 @@ fn workbook(case: &str, value: &str, parameter: &str) -> Vec<u8> {
         "default_height" => parameter,
         _ => "",
     };
-    let rows = if case == "hidden" {
+    let rows = if matches!(case, "hidden" | "string") {
         parameter.to_owned()
     } else {
         let style = if formatted { r#" s="1""# } else { "" };
@@ -200,4 +200,42 @@ fn existing_routes_keep_strict_bytes_and_rejections() {
         failures.len(),
         failures.join("\n")
     );
+}
+
+#[test]
+fn native_strings_and_formula_caches_keep_their_excel_spelling() {
+    let mut count = 0;
+    for line in include_str!("goldens/native_string_hashes.tsv")
+        .lines()
+        .skip(1)
+    {
+        let fields: Vec<_> = line.split('\t').collect();
+        let [kind, literal, xls, xlsb] = fields[..] else {
+            panic!("invalid row {line:?}")
+        };
+        let value = literal.replace("\\r", "\r").replace("\\t", "\t");
+        let row = match kind {
+            "plain" => format!(
+                r#"<row r="1"><c r="A1" t="inlineStr"><is><t>{}</t></is></c></row>"#,
+                value.replace("_x", "_x005F_x")
+            ),
+            "cache" => {
+                format!(r#"<row r="1"><c r="A1" t="str"><f>"{value}"</f><v>{value}</v></c></row>"#)
+            },
+            _ => panic!("unknown control type {kind}"),
+        };
+        let source = workbook("string", "", &row);
+        for (format, expected) in [(FileFormat::Xls, xls), (FileFormat::Xlsb, xlsb)] {
+            let native = convert(&source, format, &Options::new()).unwrap().output;
+            for verify in [true, false] {
+                let actual = outcome(&native, FileFormat::Xlsx, verify);
+                assert_eq!(
+                    actual, expected,
+                    "{format:?} {kind} {literal}, verify={verify}"
+                );
+                count += 1;
+            }
+        }
+    }
+    assert_eq!(count, 64);
 }

@@ -516,6 +516,14 @@ def controls(cli, office, work, baseline=None):
     outside = dict(profiles.refused(work))
     compare(cli, list(outside), office, work, "outside", outside)
     compare(cli, list(samples.regression_inputs(work)), office, work, "regressions")
+    # In OpenDocument, the characters of an Excel escape are ordinary text.
+    literal = work / "sheet-text-escapes.ods"
+    escaped = work / "sheet-text-escapes.xlsx"
+    subprocess.run([cli, "convert", literal, escaped], check=True, capture_output=True, timeout=120)
+    for _, _, before, after in paired_digests([(literal, [escaped])], office, work):
+        for digest in (before, after):
+            cell = digest["semantic"]["sheets"][0]["cells"]["0,0"]
+            assert cell["display"] == "_x0041__x0042__x0043_", cell
     compare(cli, layouts.generate(work / "layouts"), office, work, "layouts")
     ordinary_print_controls(cli, office, work, baseline)
 

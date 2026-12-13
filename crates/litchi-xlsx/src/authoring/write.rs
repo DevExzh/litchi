@@ -120,7 +120,10 @@ pub fn write_to_with_parts<W: Write>(
             })
         })?;
     let mut parts = Vec::new();
-    let mut strings = SharedStrings::default();
+    let mut strings = SharedStrings {
+        open_document: objects.open_document,
+        ..Default::default()
+    };
     let mut workbook_rels = Vec::new();
     let mut dxfs = workbook.styles.dxfs.clone();
     let mut drawings = super::drawing::Parts::default();
@@ -170,7 +173,7 @@ pub fn write_to_with_parts<W: Write>(
             )
         };
         if !sheet.comments.is_empty() {
-            let (comments, vml) = comments_xml(sheet);
+            let (comments, vml) = comments_xml(sheet, objects.open_document);
             parts.push(PartSpec {
                 name: format!("/xl/comments{number}.xml"),
                 content_type: CT_COMMENTS,
@@ -356,6 +359,7 @@ pub fn write_to_with_parts<W: Write>(
 /// The shared string table, deduplicated.
 #[derive(Default)]
 struct SharedStrings<'a> {
+    open_document: bool,
     list: Vec<&'a RichText>,
     index: HashMap<&'a RichText, usize>,
     count: usize,
@@ -381,7 +385,7 @@ impl<'a> SharedStrings<'a> {
         );
         for text in &self.list {
             xml.push_str("<si>");
-            rich_text_xml(&mut xml, text, styles);
+            rich_text_xml(&mut xml, text, styles, self.open_document);
             xml.push_str("</si>");
         }
         xml.push_str("</sst>");
@@ -390,9 +394,9 @@ impl<'a> SharedStrings<'a> {
 }
 
 /// The `<t>` or `<r>` runs (and phonetic runs) of a string item.
-fn rich_text_xml(xml: &mut String, text: &RichText, styles: &Styles) {
+fn rich_text_xml(xml: &mut String, text: &RichText, styles: &Styles, open_document: bool) {
     if text.runs.is_empty() {
-        push_t(xml, &text.text);
+        push_t(xml, &text.text, open_document);
     } else {
         let units: Vec<u16> = text.text.encode_utf16().collect();
         let mut runs = text.runs.clone();
@@ -403,6 +407,7 @@ fn rich_text_xml(xml: &mut String, text: &RichText, styles: &Styles) {
             push_t(
                 xml,
                 &String::from_utf16_lossy(&units[..first.min(units.len())]),
+                open_document,
             );
             xml.push_str("</r>");
         }
@@ -420,7 +425,11 @@ fn rich_text_xml(xml: &mut String, text: &RichText, styles: &Styles) {
                 font_body(xml, font, true);
                 xml.push_str("</rPr>");
             }
-            push_t(xml, &String::from_utf16_lossy(&units[start..end]));
+            push_t(
+                xml,
+                &String::from_utf16_lossy(&units[start..end]),
+                open_document,
+            );
             xml.push_str("</r>");
         }
     }
@@ -432,20 +441,30 @@ fn rich_text_xml(xml: &mut String, text: &RichText, styles: &Styles) {
                 .map(String::from_utf16_lossy)
                 .unwrap_or_default();
             let _ = write!(xml, "<rPh sb=\"{base_start}\" eb=\"{base_end}\">");
-            push_t(xml, &piece);
+            push_t(xml, &piece, open_document);
             xml.push_str("</rPh>");
         }
         let _ = write!(xml, "<phoneticPr fontId=\"{}\"/>", phonetic.font);
     }
 }
 
-fn push_t(xml: &mut String, text: &str) {
+// ODF has no SpreadsheetML escape layer. Only the OpenDocument
+// importer supplies literal strings requiring this extra protection.
+fn escaped_text(text: &str, open_document: bool) -> String {
+    if open_document {
+        opc::xstring(text)
+    } else {
+        escape(text)
+    }
+}
+
+fn push_t(xml: &mut String, text: &str, open_document: bool) {
     if text.starts_with(char::is_whitespace) || text.ends_with(char::is_whitespace) {
         xml.push_str("<t xml:space=\"preserve\">");
     } else {
         xml.push_str("<t>");
     }
-    xml.push_str(&opc::xstring(text));
+    xml.push_str(&escaped_text(text, open_document));
     xml.push_str("</t>");
 }
 
@@ -1345,7 +1364,11 @@ fn cell_xml<'a>(
             };
             let text = text_of(*index).unwrap_or(&EMPTY);
             if cell.formula.is_some() {
-                let _ = write!(xml, "<v>{}</v>", opc::xstring(&text.text));
+                let _ = write!(
+                    xml,
+                    "<v>{}</v>",
+                    escaped_text(&text.text, strings.open_document)
+                );
             } else {
                 let _ = write!(xml, "<v>{}</v>", strings.add(text));
             }
@@ -1446,7 +1469,7 @@ fn page_setup_xml(xml: &mut String, sheet: &Sheet) {
     }
 }
 
-fn comments_xml(sheet: &Sheet) -> (String, String) {
+fn comments_xml(sheet: &Sheet, open_document: bool) -> (String, String) {
     let mut authors: Vec<&str> = Vec::new();
     for comment in &sheet.comments {
         if !authors.contains(&comment.author.as_str()) {
@@ -1474,7 +1497,7 @@ fn comments_xml(sheet: &Sheet) -> (String, String) {
             "<comment ref=\"{}\" authorId=\"{author}\"><text>",
             cell_ref(comment.row, comment.column)
         );
-        push_t(&mut xml, &comment.text);
+        push_t(&mut xml, &comment.text, open_document);
         xml.push_str("</text></comment>");
         let _ = write!(
             vml,
