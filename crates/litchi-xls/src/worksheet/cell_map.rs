@@ -191,7 +191,10 @@ impl CellMap {
     /// Keep a long, strictly ascending blank range in its two-byte-per-cell wire form.
     /// Short runs stay in the ordinary vector, avoiding a chunk per border or empty cell pair.
     pub(super) fn append_blanks(&mut self, row: u16, first: u16, formats: &[[u8; 2]]) -> bool {
-        if formats.len() < 8 {
+        // Splitting a small cell vector for a short run can leave more
+        // allocator pages resident than the blank cells themselves. Once
+        // the sheet is large, avoid repeatedly growing that vector.
+        if formats.len() < 8 || (formats.len() < 16 && self.len() < 4096) {
             return false;
         }
         let start = (u32::from(row), u32::from(first));
