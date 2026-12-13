@@ -42,6 +42,17 @@ class RenderingTests(unittest.TestCase):
             self.assertEqual(inputs["japanese-implicit-size.rtf", "docx"], "ImplicitEastAsianSize")
             self.assertEqual(inputs["japanese-explicit-size-control.rtf", "docx"], "ImplicitLanguage")
 
+    def test_signed_lengths_are_refusals_for_both_word_targets(self):
+        with tempfile.TemporaryDirectory() as temp:
+            cases = {(path.name, target): result
+                     for path, target, result in gate.context_cases(Path(temp))
+                     if "numeric-layout" in path.parts}
+        self.assertEqual(len(cases), 10)
+        for name, target in cases:
+            self.assertIn((name, "docx"), cases)
+            self.assertIn((name, "doc"), cases)
+            self.assertEqual(cases[name, target], "refuse")
+
     def test_renderer_locale_is_independent_of_parent(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(gate, "extract"):
             for i, locale in enumerate(gate.LOCALES):

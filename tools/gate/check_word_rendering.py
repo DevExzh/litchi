@@ -442,6 +442,9 @@ def context_cases(directory):
 
 
 def application_expectation(name, target):
+    if (name.startswith("numeric-layout/") or
+            (name.startswith(("lengths/", "signed-lengths/")) and "-plus" in name)):
+        return "refuse"
     if name.startswith("layout-and-script/margin-shorthand-"):
         return "ImplicitPageMargins"
     if (name.startswith("layout-and-script/w-")

@@ -68,6 +68,13 @@ or `ImplicitWritingDirection`. Specify either `fo:margin` alone or all four
 individual side margins. Mixing these forms can change the page layout
 in different readers and produces `ImplicitPageMargins`.
 
+Use lower-case units such as `1in`, `2.54cm`, `25.4mm` or `72pt` for
+ODT page dimensions and margins. Strict export checks the original
+spelling. A leading plus sign, surrounding whitespace or exponent notation
+can cause another reader to ignore a length. Use whole points for font
+sizes, six hexadecimal digits after `#` for colours and explicit language
+and country codes.
+
 Declare paragraph direction and alignment separately because a reader's
 locale can override the page direction. An omitted alignment produces
 `ImplicitParagraphAlignment` in an otherwise supported paragraph.

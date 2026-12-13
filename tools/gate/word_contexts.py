@@ -253,6 +253,8 @@ def contexts(directory: Path):
             for target in ("docx", "doc"):
                 yield path, target, "required" if letter else "ImplicitLanguage"
 
+    yield from value_cases(directory, text, style)
+
     # A package must select the page from styles.xml. Its body can
     # declare the paragraph style in the content part.
     content = odf_part("document-content", (
@@ -275,3 +277,72 @@ def contexts(directory: Path):
         ))
     for target in ("docx", "doc"):
         yield path, target, "required"
+
+
+def value_cases(directory, text, style):
+    """Exercise spelling changes without altering unrelated style properties."""
+    long = "0" * 128
+    for name, value, expected in [
+        ("decimal", "1.5in", "required"), ("leading-dot", ".5in", "required"),
+        ("trailing-dot", "1.in", "required"), ("zeros", "01.0000in", "required"),
+        ("negative-zero", "-0in", "required"), ("plus", "+1in", "refuse"),
+        ("leading-space", " 1in", "refuse"), ("trailing-space", "1in ", "refuse"),
+        ("internal-space", "1 in", "refuse"), ("exponent", "1e0in", "refuse"),
+        ("upper", "1IN", "refuse"), ("missing-unit", "1", "refuse"),
+        ("infinite", "infin", "refuse"), ("nan", "NaNin", "refuse"),
+        ("long-integer", long + "1in", "refuse"),
+        ("long-fraction", "1." + long + "in", "refuse"),
+        ("percent", "100%", "refuse"),
+    ]:
+        path = directory / f"value-margin-{name}.fodt"
+        data = flat(text, style.replace('fo:margin="56.7pt"', f'fo:margin="{value}"'))
+        path.write_text(data, encoding="utf-8")
+        for target in ("docx", "doc"):
+            yield path, target, expected
+
+    for name, attribute, variants in [
+        ("size", "fo:font-size", ["+12pt", " 12pt", "12pt ", "1.2e1pt", ".5pt", "12.pt",
+                                 "12PT", "12", "infpt", "NaNpt", long + "12pt"]),
+        ("relative", "fo:font-size", ["100%", "+100%", "1e2%", "100.%", " 100%", long + "100%"]),
+        ("language", "fo:language", ["en ", " en", "EN", "en-US", "en_US", "+en"]),
+        ("country", "fo:country", ["us", "US ", " US", "USA", "00"]),
+        ("widows", "fo:widows", ["+2", "2.", "2e0", "2 ", long + "2"]),
+    ]:
+        for index, value in enumerate(variants):
+            begin, rest = style.split(f'{attribute}="', 1)
+            edited = begin + f'{attribute}="{value}"' + rest.split('"', 1)[1]
+            path = directory / f"value-{name}-{index}.fodt"
+            path.write_text(flat(text, edited), encoding="utf-8")
+            for target in ("docx", "doc"):
+                yield path, target, "refuse"
+
+    for index, value in enumerate(["#+00000", "#AA+0FF", "#00GG00", "#abc", "abcdef",
+                                   "#000000 ", " #000000", "#" + long]):
+        edited = style.replace("<style:text-properties ", f'<style:text-properties fo:color="{value}" ')
+        path = directory / f"value-color-{index}.fodt"
+        path.write_text(flat(text, edited), encoding="utf-8")
+        for target in ("docx", "doc"):
+            yield path, target, "refuse"
+
+    # RTF arguments stop at the first non-digit. A suffix is text, not
+    # part of a fractional or exponential control parameter.
+    for name, control, expected in [
+        ("plus", r"\fs+24", "refuse"), ("leading-space", r"\fs 24", "refuse"),
+        ("delimited", r"\fs24", "required"), ("leading-dot", r"\fs.5", "refuse"),
+        ("trailing-dot", r"\fs24.", "required"), ("unit", r"\fs24pt", "required"),
+        ("exponent", r"\fs24e0", "required"), ("percent", r"\fs24%", "required"),
+        ("nan", r"\fsNaN", "refuse"), ("infinite", r"\fsinf", "refuse"),
+        ("long-size", r"\fs" + long + "24", "refuse"),
+        ("long-margin", r"\margl" + long + "1440", "refuse"),
+        ("long-unicode", r"\u" + long + "233?", "refuse"),
+        ("long-language", r"\deflang" + long + "1033", "refuse"),
+        ("unknown-language", r"\deflang32767", "refuse"),
+        ("plus-language", r"\lang+1033", "refuse"),
+        ("oversized-color", r"{\colortbl;\red256\green0\blue0;}\cf1 Red\cf0", "refuse"),
+        ("long-color", r"{\colortbl;\red" + long + r"255\green0\blue0;}\cf1 Red\cf0", "refuse"),
+        ("color-plus", r"{\colortbl;\red+255\green0\blue0;}\cf1 Red\cf0", "refuse"),
+    ]:
+        path = directory / f"value-{name}.rtf"
+        path.write_text(r"{\rtf1\ansi " + control + " Example}", encoding="ascii")
+        for target in ("docx", "doc"):
+            yield path, target, expected
