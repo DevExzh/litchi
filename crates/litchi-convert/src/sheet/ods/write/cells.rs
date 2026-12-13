@@ -65,7 +65,7 @@ impl Cells<'_> {
             "table-cell"
         };
         let _ = write!(out, "<{tag}");
-        let (style, kind) = self.styles.cell(cell.xf);
+        let (style, kind) = self.styles.for_cell(cell);
         if !style.is_empty() && column_default.is_none_or(|xf| self.styles.cell(xf).0 != style) {
             let _ = write!(out, r#" t:style-name="{style}""#);
         }

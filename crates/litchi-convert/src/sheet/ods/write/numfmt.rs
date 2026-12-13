@@ -39,6 +39,7 @@ struct Section {
     extended: bool,
     number_seen: bool,
     scientific: bool,
+    split_percent: bool,
     incompatible: bool,
 }
 
@@ -57,6 +58,7 @@ impl Section {
     }
 
     fn number_field(&mut self) {
+        self.split_percent |= self.number_seen && self.kind == Kind::Percentage;
         self.incompatible |= self.number_seen
             || !matches!(
                 self.kind,
@@ -309,6 +311,7 @@ fn section(extended: bool) -> Section {
         incompatible: false,
         number_seen: false,
         scientific: false,
+        split_percent: false,
         color: None,
     }
 }
@@ -316,7 +319,14 @@ fn section(extended: bool) -> Section {
 /// Returns the cell's value kind and whether a display detail needed approximation.
 #[cfg(test)]
 pub(super) fn data_style(code: &str, name: &str, out: &mut String) -> (Kind, bool) {
-    export_style(code, name, out, true)
+    let style = export_style(code, name, out, true);
+    (style.kind, style.approximate)
+}
+
+pub(super) struct DisplayStyle {
+    pub kind: Kind,
+    pub approximate: bool,
+    pub split_percent: bool,
 }
 
 pub(super) fn export_style(
@@ -324,18 +334,22 @@ pub(super) fn export_style(
     name: &str,
     out: &mut String,
     extended: bool,
-) -> (Kind, bool) {
-    if let Some(digits) = match code {
-        "# ?/?" => Some(1),
-        "# ??/??" => Some(2),
+) -> DisplayStyle {
+    if let Some((whole, max)) = match code {
+        "# ?/?" => Some((0, 9)),
+        "# ??/??" => Some((0, 99)),
+        "0 ?/?" | "0 #/#" | "0 0/0" if extended => Some((1, 9)),
         _ => None,
     } {
-        let max = if digits == 1 { 9 } else { 99 };
         let _ = write!(
             out,
-            r#"<number:number-style style:name="{name}"><number:fraction number:min-integer-digits="0" number:min-numerator-digits="1" number:min-denominator-digits="1" number:max-denominator-value="{max}"/></number:number-style>"#
+            r#"<number:number-style style:name="{name}"><number:fraction number:min-integer-digits="{whole}" number:min-numerator-digits="1" number:min-denominator-digits="1" number:max-denominator-value="{max}"/></number:number-style>"#
         );
-        return (Kind::Number, false);
+        return DisplayStyle {
+            kind: Kind::Number,
+            approximate: false,
+            split_percent: false,
+        };
     }
     let mut sections = Vec::new();
     let mut current = section(extended);
@@ -476,5 +490,9 @@ pub(super) fn export_style(
         || sections
             .get(3)
             .is_some_and(|s| s.parts != "<number:text-content/>");
-    (default.kind, approximate)
+    DisplayStyle {
+        kind: default.kind,
+        approximate,
+        split_percent: extended && sections.iter().any(|s| s.split_percent),
+    }
 }

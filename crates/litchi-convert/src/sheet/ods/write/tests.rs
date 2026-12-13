@@ -1181,3 +1181,36 @@ fn strict_number_styles_keep_separate_literal_and_field_tokens() {
     numfmt::export_style("000-00-0000", "N", &mut xml, false);
     assert_eq!(xml.matches("<number:number ").count(), 3);
 }
+
+#[test]
+fn a_percent_between_digits_keeps_a_value_guarded_label() {
+    let mut sheet = Sheet::new("Values");
+    for (i, v) in [0.125, 0.125, 0.46].into_iter().enumerate() {
+        sheet.cells.push(cell(i as u32, 0, 1, Value::Number(v)));
+    }
+    let mut book = Workbook {
+        sheets: vec![sheet],
+        ..Default::default()
+    };
+    book.styles.cell_xfs.push(Xf {
+        number_format: 164,
+        ..Default::default()
+    });
+    book.styles
+        .number_formats
+        .push((164, r#"0% "of "0"#.into()));
+    let opts = Options::new();
+    let mut rec = Recorder::new(&opts);
+    let output = write(&book, &Default::default(), &mut rec).unwrap();
+    let styles = part(&output, "styles.xml");
+    assert_eq!(styles.matches(">1% of 3</number:text>").count(), 1);
+    assert!(styles.contains(">4% of 6</number:text>"));
+    assert!(styles.contains(r#"style:condition="value()=0.125""#));
+    assert!(part(&output, "content.xml").contains(r#"o:value="0.125""#));
+    assert!(
+        rec.finish(())
+            .report
+            .findings_in(Category::NumberFormats)
+            .any(|f| f.reason == Reason::Approximated)
+    );
+}
