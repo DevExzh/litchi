@@ -1003,3 +1003,27 @@ fn an_unknown_paragraph_level_cannot_select_a_ruler_slot() {
         assert_eq!(file.to_bytes().unwrap(), bytes);
     }
 }
+
+#[test]
+fn equal_fields_do_not_remove_conflicts_from_a_compound_edit() {
+    let deck = set(&open(SHAPES), RUN, &["baseline=12%"]);
+    let before = deck.to_bytes().unwrap();
+    for (path, fields) in [
+        (RUN, ["text=", "baseline=12%"]),
+        (RUN, ["baseline=12%", "subscript=true"]),
+        (RUN, ["subscript=false", "superscript=true"]),
+        (RECT, ["text=Rectangle", "align=right"]),
+    ] {
+        let result = deck.set(path, wire_entries(&fields[..]));
+        assert!(result.is_err(), "{path} {fields:?}");
+        assert_eq!(deck.to_bytes().unwrap(), before);
+    }
+    let pic = open(PNG);
+    let before = pic.to_bytes().unwrap();
+    let result = pic.set(
+        "/slide[1]/picture[1]",
+        wire_entries(&["cropLeft=0", "crop=0,0,1,2"][..]),
+    );
+    assert!(result.is_err());
+    assert_eq!(pic.to_bytes().unwrap(), before);
+}

@@ -149,6 +149,7 @@ struct NotesPlan {
 
 #[derive(Debug, Clone)]
 enum Plan {
+    Element(elements::Action),
     Ruler {
         target: NativeTarget,
         paragraph: Option<Position>,
@@ -249,26 +250,92 @@ pub(crate) fn set_with_snapshot_budget<'p, 'v>(
     if crate::format::ole_metadata::is_target(&target) {
         return file.set_metadata(&props, limits);
     }
-    let (nodes, masks) = resolve_nodes(file, &target, &props, limits)?;
-    if nodes.is_empty() {
-        return identity_commit(file, limits, snapshot_budget);
-    }
-    let pending = Assignments {
-        props: &props,
-        masks: &masks,
-    };
-    if let [root] = nodes.as_slice()
-        && root.element() == Kind::Presentation
+    let mut nodes = resolve_nodes(file, &target, limits)?;
+    // Metadata and equation inputs are validated in full by their own
+    // typed owners. Neither permits mixing with primary record changes.
+    let root_metadata = matches!(nodes.as_slice(), [root] if root.element() == Kind::Presentation)
         && props.iter().any(|(key, _)| {
             super::spec::METADATA_KEYS
                 .iter()
                 .any(|k| key.eq_ignore_ascii_case(k))
-        })
-    {
-        return file.set_root_metadata(&pending.at(0), limits);
+        });
+    let equations = nodes.iter().any(|node| node.element() == Kind::Equation);
+    if equations && nodes.iter().any(|node| node.element() != Kind::Equation) {
+        return Err(unsupported_target(
+            "one PPT write cannot mix equations with other targets",
+        ));
     }
-    if let Some(commit) = elements::set(file, &nodes, &pending, limits) {
-        return commit;
+    if props.len() > 1 {
+        if root_metadata {
+            return file.set_root_metadata(&props, limits);
+        }
+        if equations {
+            return equations::set_equations(file, &nodes, &props, limits);
+        }
+    }
+    // A matching property can still be part of an invalid combination.
+    // Resolve and admit every multi-property request on every target before
+    // comparing any values, without opening a mutable native transaction.
+    let all = if props.len() >= 128 {
+        u128::MAX
+    } else {
+        (1u128 << props.len()) - 1
+    };
+    let mut masks = vec![all; nodes.len()];
+    let complete = if props.len() > 1 {
+        Some(plan_set(file, &nodes, &props, &masks, limits)?)
+    } else {
+        None
+    };
+    for (mask, node) in masks.iter_mut().zip(&nodes) {
+        *mask = remaining(node, &props, limits)? & all;
+    }
+    if masks.iter().all(|&m| m == 0) {
+        return identity_commit(file, limits, snapshot_budget);
+    }
+    if root_metadata {
+        return file.set_root_metadata(&props, limits);
+    }
+    let prepared = if let Some(batch) = complete.filter(|_| masks.iter().all(|&m| m == all)) {
+        batch
+    } else {
+        let mut active = masks.iter();
+        nodes.retain(|_| active.next() != Some(&0));
+        masks.retain(|m| *m != 0);
+        if equations {
+            return equations::set_equations(file, &nodes, &props, limits);
+        }
+        plan_set(file, &nodes, &props, &masks, limits)?
+    };
+    let native = stage_plans(
+        file,
+        prepared.plans,
+        &prepared.spans,
+        limits,
+        snapshot_budget,
+    )?;
+    file.check_source_for_write()?;
+    finish_commit(file, native, limits)
+}
+
+struct Prepared {
+    plans: Vec<Plan>,
+    spans: Vec<elements::FormatSpan>,
+}
+
+fn plan_set(
+    file: &Ppt,
+    nodes: &[Node<'_>],
+    props: &Props<'_>,
+    masks: &[u128],
+    limits: &SemanticLimits,
+) -> Result<Prepared> {
+    let pending = Assignments { props, masks };
+    if let Some(result) = elements::plan(file, nodes, &pending, limits) {
+        return Ok(Prepared {
+            plans: result?,
+            spans: Vec::new(),
+        });
     }
     let class = TargetClass::of(&nodes[0]);
     if nodes.iter().any(|n| TargetClass::of(n) != class) {
@@ -279,7 +346,7 @@ pub(crate) fn set_with_snapshot_budget<'p, 'v>(
     // Keep paragraph replacements on the same body together, and prepare
     // each distinct subset against the original immutable presentation.
     let mut groups = std::collections::BTreeMap::<u128, Vec<Node<'_>>>::new();
-    for (node, mask) in nodes.into_iter().zip(masks.iter()) {
+    for (node, mask) in nodes.iter().cloned().zip(masks.iter()) {
         groups.entry(*mask).or_default().push(node);
     }
     let mut plans = Vec::new();
@@ -313,9 +380,7 @@ pub(crate) fn set_with_snapshot_budget<'p, 'v>(
         bound(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
         plans.extend(group);
     }
-    let native = stage_plans(file, plans, &spans, limits, snapshot_budget)?;
-    file.check_source_for_write()?;
-    finish_commit(file, native, limits)
+    Ok(Prepared { plans, spans })
 }
 
 /// Remove one slide or every slide selected by a scoped query.
@@ -583,15 +648,15 @@ impl Assignments<'_> {
     }
 }
 
-/// Do not filter an invalid assignment into a valid one. Combined setters
-/// with overlapping ownership still go through their normal admission.
+/// Compare each property only after admitting the complete assignment.
 fn remaining(node: &Node<'_>, props: &Props<'_>, limits: &SemanticLimits) -> Result<u128> {
     let kind = node.property_kind();
     let table = super::capability_props(kind.name()).unwrap_or(kind.spec().props);
     if props.is_empty() || props.len() > 128 || props.len() > table.len() {
         return Ok(u128::MAX);
     }
-    let mut seen = HashSet::new();
+    let mut level = None;
+    let mut dependent = 0u128;
     let mut current = None;
     let mut mask = 0;
     for (i, (key, requested)) in props.iter().enumerate() {
@@ -601,8 +666,10 @@ fn remaining(node: &Node<'_>, props: &Props<'_>, limits: &SemanticLimits) -> Res
         else {
             return Ok(u128::MAX);
         };
-        if !seen.insert(spec.name) {
-            return Ok(u128::MAX);
+        if spec.name == "level" {
+            level = Some(i);
+        } else if super::spec::is_character_key(spec.name) {
+            dependent |= 1 << i;
         }
         if let Some(text) = requested.as_text() {
             bound(
@@ -641,27 +708,11 @@ fn remaining(node: &Node<'_>, props: &Props<'_>, limits: &SemanticLimits) -> Res
             mask |= 1 << i;
         }
     }
-    if seen.len() > 1 {
-        let any = |check: fn(&str) -> bool| seen.iter().any(|k| check(k));
-        let count = |keys: &[&str]| keys.iter().filter(|k| seen.contains(**k)).count();
-        if (kind == Kind::Presentation && count(&["rtl", "direction"]) > 1)
-            || count(&["font", "font.latin"]) > 1
-            || count(&["baseline", "superscript", "subscript"]) > 1
-            || count(&["padding", "margin"]) > 1
-            || (count(&["padding", "margin"]) > 0 && any(|k| k.starts_with("padding.")))
-            || (seen.contains("crop") && any(|k| k.starts_with("crop") && k != "crop"))
-            || (kind != Kind::Run && seen.contains("text") && any(super::spec::is_character_key))
-            || (any(super::spec::is_link_key) && any(|k| !super::spec::is_link_key(k)))
-            || kind == Kind::Equation
-        {
-            return Ok(u128::MAX);
-        }
-        if kind == Kind::Presentation {
-            let metadata = count(super::spec::METADATA_KEYS);
-            if metadata > 0 && metadata != seen.len() {
-                return Ok(u128::MAX);
-            }
-        }
+    // A new level changes the source of inherited paragraph, character
+    // and ruler values. Their native owners compare with the destination
+    // style after resolving the level and before materializing an override.
+    if level.is_some_and(|i| mask & (1 << i) != 0) {
+        mask |= dependent;
     }
     Ok(mask)
 }
@@ -669,21 +720,17 @@ fn remaining(node: &Node<'_>, props: &Props<'_>, limits: &SemanticLimits) -> Res
 fn resolve_nodes<'f>(
     file: &'f Ppt,
     target: &TargetArg<'_>,
-    props: &Props<'_>,
     limits: &SemanticLimits,
-) -> Result<(Vec<Node<'f>>, Vec<u128>)> {
+) -> Result<Vec<Node<'f>>> {
     let mut nodes = Vec::new();
     let mut seen = HashSet::new();
     let nav = Nav::new(file);
     if let Some(path) = target.path() {
         let node = crate::path::resolve::get(&nav, path)?;
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
-        let mask = remaining(&node, props, limits)?;
-        if mask != 0 {
-            append_node(&mut nodes, &mut seen, node, limits)?;
-        }
-        file.check_source_for_write()?;
-        return Ok((nodes, vec![mask]));
+        // One path needs no target deduplication. The owner checks native
+        // editability if the requested value differs.
+        nodes.push(node);
     } else if let Some(query) = target.query() {
         let walk = crate::query::run(nav, query)?;
         if !walk.plan().diagnostics().is_empty() {
@@ -702,14 +749,7 @@ fn resolve_nodes<'f>(
                 .with_format(FileFormat::Ppt),
         );
     }
-    let mut masks = Vec::with_capacity(nodes.len());
-    for node in &nodes {
-        masks.push(remaining(node, props, limits)?);
-    }
-    let mut active = masks.iter();
-    nodes.retain(|_| active.next() != Some(&0));
-    masks.retain(|m| *m != 0);
-    Ok((nodes, masks))
+    Ok(nodes)
 }
 
 /// Resolve a removal target to its nodes, in selection order. Duplicates
@@ -1943,7 +1983,11 @@ fn stage_plans(
                     + usize::from(plan.advance.is_some())
                     + usize::from(plan.visual.is_some())
             },
-            Plan::Notes(_) | Plan::Dimensions(_) | Plan::Preferences(_) | Plan::Ruler { .. } => 1,
+            Plan::Notes(_)
+            | Plan::Dimensions(_)
+            | Plan::Preferences(_)
+            | Plan::Ruler { .. }
+            | Plan::Element(_) => 1,
         })
         .sum::<usize>()
         .saturating_add(spans.len());
@@ -2009,6 +2053,7 @@ fn stage_plans(
     }
     for plan in plans {
         match plan {
+            Plan::Element(action) => action.stage(&mut edit).map_err(native_edit_error)?,
             Plan::Shape(plan) => {
                 if let Some(text) = plan.text {
                     edit.set_shape_text(plan.target, text)

@@ -124,13 +124,67 @@ fn comment_target(node: &Node<'_>) -> Result<(Position, Position)> {
     }
 }
 
+/// One admitted native operation. Resolving all target-specific values first
+/// lets the caller check the complete request before eliding equal properties.
+#[derive(Debug, Clone)]
+pub(super) enum Action {
+    Comment(Position, Position, CommentChange),
+    CellText(super::NativeTarget, Position, Position, String),
+    CellStyle(
+        super::NativeTarget,
+        Position,
+        Position,
+        std::ops::Range<usize>,
+        litchi_ppt::text_edit::TextStyle,
+    ),
+    CellDrawing(
+        super::NativeTarget,
+        Position,
+        Position,
+        Vec<litchi_ppt::slide_order::DrawingChange>,
+    ),
+    Link(LinkOwner, Option<litchi_ppt::hyperlink::Click>),
+    Run(
+        super::NativeTarget,
+        std::ops::Range<usize>,
+        litchi_ppt::text_edit::TextStyle,
+        Option<String>,
+    ),
+}
+
+impl Action {
+    pub(super) fn stage(
+        self,
+        edit: &mut litchi_ppt::package::edit::Edit,
+    ) -> std::result::Result<(), litchi_ppt::package::edit::Error> {
+        match self {
+            Self::Comment(slide, comment, change) => edit.set_comment(slide, comment, &change),
+            Self::CellText(target, row, col, text) => {
+                edit.set_table_cell_text(target, row, col, &text)
+            },
+            Self::CellStyle(target, row, col, range, style) => {
+                edit.set_text_style(target, Some((row, col)), range, &style)
+            },
+            Self::CellDrawing(target, row, col, changes) => {
+                edit.set_drawing(target, Some((row, col)), &changes)
+            },
+            Self::Link(owner, click) => owner.stage(edit, click.as_ref()),
+            Self::Run(target, range, style, Some(text)) => {
+                edit.replace_run(target, range, &text, &style)
+            },
+            Self::Run(target, range, style, None) => {
+                edit.set_text_style(target, None, range, &style)
+            },
+        }
+    }
+}
+
 /// Set the text or anchor of every selected comment in one native edit.
-pub(super) fn set_comments(
-    file: &Ppt,
+fn plan_comments(
     nodes: &[Node<'_>],
     assignments: &super::Assignments<'_>,
     limits: &SemanticLimits,
-) -> Result<WriteCommit> {
+) -> Result<Vec<super::Plan>> {
     let mut targets = Vec::with_capacity(nodes.len());
     for (i, node) in nodes.iter().enumerate() {
         let values = admit_comment(&assignments.at(i), Operation::Set, limits)?;
@@ -144,14 +198,10 @@ pub(super) fn set_comments(
         ));
     }
     targets.sort_by_key(|t| t.0);
-    let native = stage_structural(file, targets.len(), limits, |edit| {
-        for ((slide, comment), change) in targets {
-            edit.set_comment(slide, comment, &change)?;
-        }
-        Ok(())
-    })?;
-    file.check_source()?;
-    finish_commit(file, native, limits)
+    Ok(targets
+        .into_iter()
+        .map(|((s, c), change)| super::Plan::Element(Action::Comment(s, c, change)))
+        .collect())
 }
 
 /// Remove every selected comment in one native edit, last first so each
@@ -260,12 +310,11 @@ pub(super) fn table_layout_refusal(verb: &'static str) -> Error {
 
 /// Row c1 through c20 select existing cells. Resolve all positions before
 /// staging any text, so a shorter row or covered cell fails the entire call.
-fn set_rows(
-    file: &Ppt,
+fn plan_rows(
     nodes: &[Node<'_>],
     assignments: &super::Assignments<'_>,
     limits: &SemanticLimits,
-) -> Result<WriteCommit> {
+) -> Result<Vec<super::Plan>> {
     let mut staged = 0usize;
     let mut targets = Vec::new();
     for (i, node) in nodes.iter().enumerate() {
@@ -312,24 +361,21 @@ fn set_rows(
         count,
         limits.max_expanded_targets(),
     )?;
-    let native = stage_structural(file, count, limits, |edit| {
-        for (target, row, col, text) in targets {
-            edit.set_table_cell_text(target, row, col, &text)?;
-        }
-        Ok(())
-    })?;
-    finish_commit(file, native, limits)
+    Ok(targets
+        .into_iter()
+        .map(|(target, row, col, text)| {
+            super::Plan::Element(Action::CellText(target, row, col, text))
+        })
+        .collect())
 }
 
 /// Set the text of every selected table cell in one native edit.
-pub(super) fn set_cells(
-    file: &Ppt,
+fn plan_cells(
     nodes: &[Node<'_>],
     assignments: &super::Assignments<'_>,
     limits: &SemanticLimits,
-) -> Result<WriteCommit> {
+) -> Result<Vec<super::Plan>> {
     let mut targets = Vec::with_capacity(nodes.len());
-    let mut count = 0usize;
     let mut staged = 0usize;
     for (i, node) in nodes.iter().enumerate() {
         let props = assignments.at(i);
@@ -353,35 +399,32 @@ pub(super) fn set_cells(
                 "nested PPT group table writes are not integrated",
             ));
         };
-        count = count.saturating_add(
-            usize::from(values.text.is_some())
-                + usize::from(!values.drawing.is_empty())
-                + spans.len(),
-        );
-        targets.push((
-            target,
-            Position::new(*row),
-            Position::new(*column),
-            values,
-            spans.first().copied(),
-        ));
-    }
-    let native = stage_structural(file, count, limits, |edit| {
-        for (target, row, column, values, span) in targets {
-            if let Some((_, start, len, format)) = &span {
-                edit.set_text_style(target, Some((row, column)), *start..*start + *len, format)?;
-            }
-            if let Some(text) = &values.text {
-                edit.set_table_cell_text(target, row, column, text)?;
-            }
-            if !values.drawing.is_empty() {
-                edit.set_drawing(target, Some((row, column)), &values.drawing)?;
-            }
+        let row = Position::new(*row);
+        let column = Position::new(*column);
+        if let Some((_, start, len, format)) = spans.first() {
+            targets.push(super::Plan::Element(Action::CellStyle(
+                target,
+                row,
+                column,
+                *start..*start + *len,
+                *format,
+            )));
         }
-        Ok(())
-    })?;
-    file.check_source()?;
-    finish_commit(file, native, limits)
+        if let Some(text) = values.text {
+            targets.push(super::Plan::Element(Action::CellText(
+                target, row, column, text,
+            )));
+        }
+        if !values.drawing.is_empty() {
+            targets.push(super::Plan::Element(Action::CellDrawing(
+                target,
+                row,
+                column,
+                values.drawing,
+            )));
+        }
+    }
+    Ok(targets)
 }
 
 const NAMED_JUMPS: [(&str, litchi_ppt::hyperlink::InteractionJump); 5] = [
@@ -524,10 +567,23 @@ fn admit_link(
 
 /// What one hyperlink write targets: a shape's click, or a click over a
 /// UTF-16 range of its text.
-#[derive(Clone, Copy)]
-struct LinkOwner {
+#[derive(Debug, Clone, Copy)]
+pub(super) struct LinkOwner {
     target: litchi_ppt::text_edit::Target,
     range: Option<(usize, usize)>,
+}
+
+impl LinkOwner {
+    fn stage(
+        self,
+        edit: &mut litchi_ppt::package::edit::Edit,
+        click: Option<&litchi_ppt::hyperlink::Click>,
+    ) -> std::result::Result<(), litchi_ppt::package::edit::Error> {
+        match self.range {
+            None => edit.set_shape_hyperlink(self.target, click),
+            Some((start, end)) => edit.set_text_hyperlink(self.target, start, end - start, click),
+        }
+    }
 }
 
 /// The native owner of one hyperlink node, or of a shape or run parent.
@@ -551,12 +607,7 @@ fn write_links(
 ) -> Result<WriteCommit> {
     let native = stage_structural(file, owners.len(), limits, |edit| {
         for (owner, click) in &owners {
-            match owner.range {
-                None => edit.set_shape_hyperlink(owner.target, click.as_ref())?,
-                Some((start, end)) => {
-                    edit.set_text_hyperlink(owner.target, start, end - start, click.as_ref())?;
-                },
-            }
+            owner.stage(edit, click.as_ref())?;
         }
         Ok(())
     })?;
@@ -566,12 +617,12 @@ fn write_links(
 
 /// Set `link` and/or `tooltip` of every selected hyperlink: `link=none`
 /// removes, a tooltip-only set keeps the target.
-pub(super) fn set_hyperlinks(
+fn plan_hyperlinks(
     file: &Ppt,
     nodes: &[Node<'_>],
     assignments: &super::Assignments<'_>,
     limits: &SemanticLimits,
-) -> Result<WriteCommit> {
+) -> Result<Vec<super::Plan>> {
     let mut owners = Vec::with_capacity(nodes.len());
     for (i, node) in nodes.iter().enumerate() {
         let assignment = admit_link(
@@ -617,9 +668,9 @@ pub(super) fn set_hyperlinks(
                 Some(click)
             },
         };
-        owners.push((link_owner(node)?, click));
+        owners.push(super::Plan::Element(Action::Link(link_owner(node)?, click)));
     }
-    write_links(file, owners, limits)
+    Ok(owners)
 }
 
 /// Remove every selected hyperlink.
@@ -832,6 +883,11 @@ fn admit_run(file: &Ppt, props: &Props<'_>, limits: &SemanticLimits) -> Result<R
             })
             .map_err(|error| error.with_format(FileFormat::Ppt))?;
     }
+    if text.as_deref() == Some("") && (script.is_some() || style != Default::default()) {
+        return Err(invalid(
+            "cannot apply run formatting to an empty replacement",
+        ));
+    }
     Ok(RunValues {
         style,
         text,
@@ -1033,12 +1089,12 @@ pub(super) fn body_formats<'a>(
 /// length follows the shape-text closure rules: the other runs keep their
 /// formatting, and a change that would cut a field, bookmark or hyperlink
 /// range is refused.
-pub(super) fn set_runs(
+fn plan_runs(
     file: &Ppt,
     nodes: &[Node<'_>],
     assignments: &super::Assignments<'_>,
     limits: &SemanticLimits,
-) -> Result<WriteCommit> {
+) -> Result<Vec<super::Plan>> {
     let mut ranges = Vec::with_capacity(nodes.len());
     let mut staged = 0usize;
     for (i, node) in nodes.iter().enumerate() {
@@ -1075,28 +1131,22 @@ pub(super) fn set_runs(
             std::cmp::Reverse(range.start),
         )
     });
-    let native = stage_structural(file, ranges.len(), limits, |edit| {
-        for (target, range, style, text) in ranges {
-            if let Some(text) = &text {
-                edit.replace_run(target, range, text, &style)?;
-            } else {
-                edit.set_text_style(target, None, range, &style)?;
-            }
-        }
-        Ok(())
-    })?;
-    file.check_source()?;
-    finish_commit(file, native, limits)
+    Ok(ranges
+        .into_iter()
+        .map(|(target, range, style, text)| {
+            super::Plan::Element(Action::Run(target, range, style, text))
+        })
+        .collect())
 }
 
 /// Dispatch a `set` whose targets are elements; `None` for other
 /// targets. One call's targets share one element kind.
-pub(super) fn set(
+pub(super) fn plan(
     file: &Ppt,
     nodes: &[Node<'_>],
     assignments: &super::Assignments<'_>,
     limits: &SemanticLimits,
-) -> Option<Result<WriteCommit>> {
+) -> Option<Result<Vec<super::Plan>>> {
     let props = assignments.props;
     if nodes.iter().any(|n| n.property_kind() == Kind::Group)
         && let Some((key, _)) = props
@@ -1127,12 +1177,12 @@ pub(super) fn set(
                 "set click links separately from other properties on one element kind",
             )));
         }
-        return Some(set_hyperlinks(file, nodes, assignments, limits));
+        return Some(plan_hyperlinks(file, nodes, assignments, limits));
     }
 
     if !matches!(
         kind,
-        Kind::Comment | Kind::Row | Kind::Cell | Kind::Hyperlink | Kind::Run | Kind::Equation
+        Kind::Comment | Kind::Row | Kind::Cell | Kind::Hyperlink | Kind::Run
     ) {
         return None;
     }
@@ -1142,11 +1192,10 @@ pub(super) fn set(
         )));
     }
     Some(match kind {
-        Kind::Comment => set_comments(file, nodes, assignments, limits),
-        Kind::Row => set_rows(file, nodes, assignments, limits),
-        Kind::Cell => set_cells(file, nodes, assignments, limits),
-        Kind::Hyperlink => set_hyperlinks(file, nodes, assignments, limits),
-        Kind::Equation => super::equations::set_equations(file, nodes, props, limits),
-        _ => set_runs(file, nodes, assignments, limits),
+        Kind::Comment => plan_comments(nodes, assignments, limits),
+        Kind::Row => plan_rows(nodes, assignments, limits),
+        Kind::Cell => plan_cells(nodes, assignments, limits),
+        Kind::Hyperlink => plan_hyperlinks(file, nodes, assignments, limits),
+        _ => plan_runs(file, nodes, assignments, limits),
     })
 }
