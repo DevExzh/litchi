@@ -1,5 +1,4 @@
-//! Independent Boolean resolution for the DOC edit shortcut. The public
-//! reader continues to expose the MS-DOC style cascade.
+//! LibreOffice toggle evaluation for explicit formatting assignments.
 use super::FormatChecks as Flags;
 
 pub(super) const TOGGLES: Flags = Flags::BOLD
@@ -17,6 +16,14 @@ pub(crate) struct ToggleValues {
 }
 
 impl ToggleValues {
+    pub(crate) fn literal(native: Flags) -> Self {
+        Self {
+            native,
+            office: native,
+            unknown: Flags::empty(),
+        }
+    }
+
     pub(crate) fn matches(self, flag: Flags, value: bool) -> bool {
         TOGGLES.contains(flag)
             && flag.bits().is_power_of_two()
@@ -48,6 +55,7 @@ pub(crate) struct OfficeToggles {
     // The double-strike bit remains available to relative operands
     // after single strike has taken over the displayed strike setting.
     reference: Flags,
+    inherited: Flags,
     first_style: Option<Flags>,
     last_style: Values,
     /// For a relative operand, the enabled bit means invert the reference.
@@ -66,6 +74,12 @@ impl OfficeToggles {
         }
     }
 
+    // A style publishes its reference only to its descendants. Earlier
+    // literals in the same UPX are never the base of a relative operand.
+    pub(crate) fn begin_style(&mut self) {
+        self.inherited = self.reference;
+    }
+
     pub(crate) fn select(&mut self, character: Self) {
         // The character hierarchy alone supplies the reference. Omitted
         // properties start off here even when enabled on the paragraph.
@@ -81,7 +95,7 @@ impl OfficeToggles {
                 operand != 0
             },
             0x80 | 0x81 if self.paragraph.is_none() => {
-                self.reference.contains(flag) ^ (operand == 0x81)
+                self.inherited.contains(flag) ^ (operand == 0x81)
             },
             0x80 | 0x81 => operand == 0x81,
             _ => {

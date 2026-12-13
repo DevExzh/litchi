@@ -109,7 +109,10 @@ fn matrix(data: &str, count: usize) {
                 let paragraphs = doc.paragraphs().unwrap();
                 let run = paragraphs[0].iter_runs().next().unwrap();
                 assert!(
-                    !run.ordered_format_checks().contains(CHECKS[i]),
+                    doc.formatting_spans(run)
+                        .unwrap()
+                        .iter()
+                        .all(|span| span.has_toggle_value(CHECKS[i], value)),
                     "{number} {row} {key}={value}"
                 );
                 assert!(

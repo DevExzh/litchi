@@ -327,28 +327,38 @@ impl Reader<'_, '_, '_> {
         let runs = paragraph.iter_runs();
         let run_count = runs.len();
         for (index, run) in runs.enumerate() {
-            if run.has_unresolved_font_size() {
-                self.recorder.degraded(
-                    Category::CharacterFormatting,
-                    location,
-                    Reason::NotRepresentable,
-                )?;
+            let converted = self
+                .document
+                .conversion_spans(run, pap.style_index)
+                .map_err(read_error)?;
+            let original = converted.is_empty().then_some((run, false));
+            for (run, unresolved_size) in original
+                .into_iter()
+                .chain(converted.iter().map(|(run, loss)| (run, *loss)))
+            {
+                if unresolved_size {
+                    self.recorder.degraded(
+                        Category::CharacterFormatting,
+                        location,
+                        Reason::NotRepresentable,
+                    )?;
+                }
+                let character_style = run.properties().style_index;
+                let own = super::props::run_props(run.properties(), &*self);
+                let mut run_props = match self.run_bases.get(&(style_index, character_style)) {
+                    Some(base) => own.minus(base),
+                    None => own.minus(&self.run_base(style_index, character_style)),
+                };
+                run_props.style = run
+                    .properties()
+                    .style_index
+                    .and_then(|index| self.styles.get(&index).copied());
+                run_props.revision = revision(run);
+                if index + 1 == run_count {
+                    mark.clone_from(&run_props);
+                }
+                self.run_inlines(run, run_props, context, &mut fields, location, &mut inlines)?;
             }
-            let character_style = run.properties().style_index;
-            let own = super::props::run_props(run.properties(), &*self);
-            let mut run_props = match self.run_bases.get(&(style_index, character_style)) {
-                Some(base) => own.minus(base),
-                None => own.minus(&self.run_base(style_index, character_style)),
-            };
-            run_props.style = run
-                .properties()
-                .style_index
-                .and_then(|index| self.styles.get(&index).copied());
-            run_props.revision = revision(run);
-            if index + 1 == run_count {
-                mark.clone_from(&run_props);
-            }
-            self.run_inlines(run, run_props, context, &mut fields, location, &mut inlines)?;
         }
         for inline in &inlines {
             if let Inline::FieldCode { code, .. } = inline {

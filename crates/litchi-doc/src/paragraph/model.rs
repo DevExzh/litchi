@@ -1,9 +1,7 @@
 /// Paragraph and Run semantic models for legacy Word documents.
 use crate::cp_range::CpRange;
 use crate::package::Result;
-use crate::parts::chp::{
-    CharacterProperties, FormatChecks, RunSources, UnderlineStyle, VerticalPosition,
-};
+use crate::parts::chp::{CharacterProperties, UnderlineStyle, VerticalPosition};
 use crate::parts::numbering::{ListLabel, ListLabelError};
 use crate::parts::revisions::RevisionAuthorTable;
 use crate::revision::{
@@ -172,20 +170,6 @@ impl Paragraph {
     /// Each run represents a region of text with uniform formatting.
     pub fn runs(&self) -> Result<Vec<Run>> {
         Ok(self.runs.clone())
-    }
-
-    /// Clone the runs with the sequential character formatting used by
-    /// inline text exporters. Style-relative edit checks still use the
-    /// resolved formatting of the original paragraph.
-    #[must_use]
-    pub fn inline_runs(&self) -> Vec<Run> {
-        let mut runs = self.runs.clone();
-        for run in &mut runs {
-            if let Some(inline) = run.inline.take() {
-                run.properties = inline;
-            }
-        }
-        runs
     }
 
     /// Borrow the paragraph's runs in document order.
@@ -432,8 +416,6 @@ pub struct Run {
     text: String,
     /// Character formatting properties
     properties: Arc<CharacterProperties>,
-    pub(crate) source: RunSources,
-    pub(crate) inline: Option<Arc<CharacterProperties>>,
     /// The LaTeX of the embedded MTEF equation this run shows.
     mtef_equation_latex: Option<Arc<str>>,
     /// Embedded image (metadata only, data loaded lazily via `Document::image_data`)
@@ -456,8 +438,6 @@ impl Run {
         Self {
             text,
             properties: properties.into(),
-            source: RunSources::default(),
-            inline: None,
             mtef_equation_latex: None,
             image: None,
             insertion_revision: None,
@@ -477,8 +457,6 @@ impl Run {
         Self {
             text,
             properties: properties.into(),
-            source: RunSources::default(),
-            inline: None,
             mtef_equation_latex: Some(latex),
             image: None,
             insertion_revision: None,
@@ -498,8 +476,6 @@ impl Run {
         Self {
             text,
             properties: properties.into(),
-            source: RunSources::default(),
-            inline: None,
             mtef_equation_latex: None,
             image: Some(image),
             insertion_revision: None,
@@ -645,72 +621,6 @@ impl Run {
     #[must_use]
     pub fn properties(&self) -> &CharacterProperties {
         &self.properties
-    }
-
-    /// Whether direct formatting must account for ordered modifiers such as a reset.
-    #[must_use]
-    pub fn requires_ordered_format_check(&self) -> bool {
-        !self.source.checks().is_empty()
-    }
-
-    /// The properties whose stored modifiers can invalidate a matching value.
-    #[must_use]
-    pub fn ordered_format_checks(&self) -> FormatChecks {
-        self.source.checks()
-    }
-
-    /// Whether both Word and LibreOffice resolve a Boolean character
-    /// property to `value` throughout the run. Accepts a single bold, italic,
-    /// hidden or double-strike flag. Unknown operands cannot prove a match.
-    #[must_use]
-    pub fn has_toggle_value(&self, property: FormatChecks, value: bool) -> bool {
-        self.source
-            .spans()
-            .iter()
-            .all(|span| span.toggles.matches(property, value))
-    }
-
-    /// Direct toggles whose original operand cannot be represented by a
-    /// simple on/off value in a reversible formatting change.
-    #[must_use]
-    pub fn relative_toggles(&self) -> FormatChecks {
-        self.source
-            .spans()
-            .iter()
-            .fold(FormatChecks::empty(), |flags, span| flags | span.relative)
-    }
-
-    /// Whether a legacy relative size leaves the displayed font size
-    /// uncertain. In that case `font_size` retains the last known size.
-    #[must_use]
-    pub fn has_unresolved_font_size(&self) -> bool {
-        self.source.spans().iter().any(|span| span.unresolved_size)
-    }
-
-    /// Whether the stored order must be checked for this run's size.
-    #[must_use]
-    pub fn requires_ordered_size_check(&self) -> bool {
-        self.source.checks().contains(FormatChecks::SIZE)
-    }
-
-    /// Whether the stored underline matches this style exactly, including
-    /// when the public style is an approximation of a richer Word pattern.
-    #[must_use]
-    pub fn has_underline_style(&self, style: UnderlineStyle) -> bool {
-        self.source
-            .spans()
-            .iter()
-            .all(|span| span.unmodeled_underline.is_none())
-            && self.properties.underline == style
-    }
-
-    /// Whether the effective complex-script language uses the obsolete 0x4A5F spelling.
-    #[must_use]
-    pub fn has_legacy_complex_script_language(&self) -> bool {
-        self.source
-            .spans()
-            .iter()
-            .any(|span| span.legacy_complex_script_language)
     }
 
     /// Insertion revision metadata for this run.
@@ -867,5 +777,27 @@ impl Run {
     #[must_use]
     pub fn image(&self) -> Option<&crate::image::Image> {
         self.image.as_ref()
+    }
+}
+
+impl Run {
+    /// A conversion fragment retains the source run's revisions and objects.
+    pub(crate) fn export_part(
+        &self,
+        text: &str,
+        range: CpRange,
+        properties: CharacterProperties,
+    ) -> Self {
+        Self {
+            text: text.to_owned(),
+            properties: Arc::new(properties),
+            cp_range: Some(range),
+            mtef_equation_latex: self.mtef_equation_latex.clone(),
+            image: self.image,
+            insertion_revision: self.insertion_revision.clone(),
+            deletion_revision: self.deletion_revision.clone(),
+            formatting_revision: self.formatting_revision.clone(),
+            display_field_revision: self.display_field_revision.clone(),
+        }
     }
 }

@@ -521,7 +521,14 @@ fn advertised_underline_patterns_decode_their_own_native_encoding() {
         (Wavy, 11),
     ] {
         assert_eq!(style.wire_code(), expected);
-        let properties = CharacterProperties::from_sprm(&[0x3e, 0x2a, style.wire_code()]).unwrap();
+        let properties = crate::formatting::resolution::resolve(
+            Option::None,
+            Option::None,
+            &[0x3e, 0x2a, style.wire_code()],
+            true,
+        )
+        .unwrap()
+        .properties;
         assert_eq!(properties.underline, style);
     }
 }

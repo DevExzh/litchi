@@ -1,5 +1,5 @@
 use super::bin_table::{BinRun, FormatCache, normalize};
-use super::chp::{CharacterProperties, CharacterSource};
+use super::chp::CharacterProperties;
 use super::fkp::{ChpxFkp, FkpEntryRef};
 use super::piece_table::PieceTable;
 /// `CHPBinTable` (Character Property Bin Table) parser.
@@ -39,20 +39,12 @@ pub struct CharacterRun {
 #[derive(Debug, Default)]
 pub(crate) struct CharacterFormat {
     pub(crate) properties: Arc<CharacterProperties>,
-    pub(crate) source: CharacterSource,
     /// A successfully decoded group without a character-style switch.
     pub(crate) direct_only: bool,
-    pub(crate) project_inline: bool,
     /// One paragraph-style cascade shared by runs with the same direct CHPX.
-    pub(crate) styled: OnceLock<(Arc<[u8]>, ResolvedCharacterFormat)>,
+    pub(crate) styled: OnceLock<(Arc<[u8]>, Arc<CharacterProperties>)>,
     pub(crate) direct_grpprl: Vec<u8>,
 }
-#[derive(Debug, Clone)]
-pub(crate) struct ResolvedCharacterFormat {
-    pub(crate) properties: Arc<CharacterProperties>,
-    pub(crate) source: CharacterSource,
-}
-
 type StoredRun = BinRun<Arc<CharacterFormat>>;
 
 /// `CHPBinTable` - manages character property bin table.
@@ -216,38 +208,24 @@ impl ChpBinTable {
         // Use the complete SPRM parser from CharacterProperties
         // This ensures all flags (is_spec, is_obj, is_data, etc.) are set correctly
         let mut run_repairs = ToleranceReport::default();
-        let (properties, source, clean, direct_only, project_inline) =
+        let (properties, clean, direct_only) =
             match CharacterProperties::decode_chpx(&direct, &mut run_repairs) {
-                Ok((properties, source, selects_style, project_inline)) => {
+                Ok((properties, selects_style)) => {
                     tolerance.append(&run_repairs);
-                    (
-                        properties,
-                        source,
-                        run_repairs.is_clean(),
-                        !selects_style,
-                        project_inline,
-                    )
+                    (properties, run_repairs.is_clean(), !selects_style)
                 },
                 Err(_) => {
                     tolerance.record(
                         ChpDefect::Run,
                         u16::try_from(page_index).unwrap_or(u16::MAX),
                     );
-                    (
-                        CharacterProperties::default(),
-                        CharacterSource::default(),
-                        false,
-                        false,
-                        false,
-                    )
+                    (CharacterProperties::default(), false, false)
                 },
             };
         (
             CharacterFormat {
                 properties: Arc::new(properties),
-                source,
                 direct_only,
-                project_inline,
                 styled: OnceLock::new(),
                 direct_grpprl: direct,
             },

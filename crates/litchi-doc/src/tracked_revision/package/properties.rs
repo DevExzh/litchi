@@ -40,7 +40,7 @@ impl RevisionEditor {
         opcodes: &[u16],
         direct: &[u8],
     ) -> Result<bool> {
-        use crate::parts::chp::{CharacterProperties, FormatChecks};
+        use crate::formatting::{FormatChecks, resolution::resolve};
         use crate::sprm_operations as op;
 
         let toggle = match opcodes {
@@ -60,7 +60,7 @@ impl RevisionEditor {
                 continue;
             };
             let source = if selected == direct {
-                CharacterProperties::decode_chpx(group, &mut Default::default())?.1
+                resolve(None, None, group, true)?
             } else {
                 if baseline.is_none() {
                     baseline = self.toggle_baseline(start, end)?;
@@ -68,16 +68,7 @@ impl RevisionEditor {
                 let Some((styles, paragraph)) = &baseline else {
                     return Ok(false);
                 };
-                let mut source = crate::parts::chp::CharacterSource::default();
-                crate::parts::paragraph_extractor::cascade_character_properties_with_table(
-                    Some(styles),
-                    &[],
-                    paragraph,
-                    &CharacterProperties::default(),
-                    group,
-                    &mut source,
-                )?;
-                source
+                resolve(Some(styles), Some(*paragraph), group, true)?
             };
             if !source.toggles.matches(property, direct[2] == 1) {
                 return Ok(false);
@@ -86,7 +77,7 @@ impl RevisionEditor {
         Ok(true)
     }
 
-    fn toggle_baseline(&self, start: u32, end: u32) -> Result<Option<(StyleSheet, Vec<u8>)>> {
+    fn toggle_baseline(&self, start: u32, end: u32) -> Result<Option<(StyleSheet, u16)>> {
         // Ordinary text targets have one paragraph style. A table's
         // conditional style or a joined paragraph requires its own context.
         let Some(papx) = self.paragraph_papx_of_text(start) else {
@@ -112,8 +103,7 @@ impl RevisionEditor {
         let Some(index) = properties.style_index else {
             return Ok(None);
         };
-        let (_, _, paragraph) = styles.resolve_paragraph_style_sprms(index)?;
-        Ok(Some((styles, paragraph)))
+        Ok(Some((styles, index)))
     }
 
     /// The document's stylesheet, parsed from the current table stream.

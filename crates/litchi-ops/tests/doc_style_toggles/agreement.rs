@@ -3,8 +3,8 @@
 use super::{KEYS, OPCODES, PLAIN, RUN, STYLE, replace_run_group, values};
 use litchi_core::Position;
 use litchi_doc::body_text::TextTarget;
+use litchi_doc::formatting::FormatChecks;
 use litchi_doc::formatting::{Assignment, RunValue};
-use litchi_doc::parts::chp::FormatChecks;
 use litchi_ops::{Key, open_bytes, props};
 
 const CHILD: &[u8] = &[0x30, 0x4a, 21, 0];
@@ -74,7 +74,10 @@ fn verify(bytes: Vec<u8>, index: usize, ms: bool, office: bool, case: &str) {
             let paragraphs = doc.paragraphs().unwrap();
             let run = paragraphs[0].iter_runs().next().unwrap();
             assert!(
-                !run.ordered_format_checks().contains(CHECKS[index]),
+                doc.formatting_spans(run)
+                    .unwrap()
+                    .iter()
+                    .all(|span| span.has_toggle_value(CHECKS[index], value)),
                 "{case} {key} still ambiguous"
             );
             assert!(reopened.set(RUN, assignment).unwrap().to_bytes().unwrap() == output);
@@ -271,7 +274,9 @@ fn character_style_toggle_baselines_are_independent_of_paragraph_defaults() {
             ("empty", empty, empty, invert, false, true),
             ("unrelated", &other, empty, invert, false, true),
             ("omitted", &other, empty, same, true, false),
-            ("relative parent", &invert, &other, invert, true, false),
+            // The parent's inversion starts with its base character style.
+            // The direct inversion then uses the published parent value.
+            ("relative parent", &invert, &other, invert, false, false),
             ("inherited parent", &on, &other, same, true, true),
         ] {
             let direct = [CHILD, &operand].concat();

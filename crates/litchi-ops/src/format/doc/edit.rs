@@ -19,7 +19,8 @@ use litchi_core::selector::{Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
 use litchi_doc::body_text::{CharacterProperty, CharacterValue, TextTarget};
 use litchi_doc::formatting::{Assignment as NativeFormatting, RunValue};
-use litchi_doc::parts::chp::{FormatChecks, HighlightColor, UnderlineStyle};
+use litchi_doc::formatting::{FormatChecks, RunFormatting};
+use litchi_doc::parts::chp::{HighlightColor, UnderlineStyle};
 
 use super::{Doc, Nav, Node, StepPatch, WriteCommit};
 use crate::error::{Code, Error, Result};
@@ -45,14 +46,20 @@ enum Format {
 
 impl Format {
     /// Whether `run` already reads as this value.
-    fn holds(&self, run: &litchi_doc::Run, font: Option<&str>) -> bool {
+    fn holds(&self, run: &RunFormatting, font: Option<&str>) -> bool {
         let (check, matches) = match self {
             Self::Bold(value) => return run.has_toggle_value(FormatChecks::BOLD, *value),
             Self::Italic(value) => return run.has_toggle_value(FormatChecks::ITALIC, *value),
-            Self::Size(value) => (FormatChecks::SIZE, run.font_size() == Some(*value)),
+            Self::Size(value) => (
+                FormatChecks::SIZE,
+                run.properties().font_size == Some(*value),
+            ),
             Self::Color(value) => (
                 FormatChecks::COLOR,
-                run.color().map(|(red, green, blue)| [red, green, blue]) == *value,
+                run.properties()
+                    .color
+                    .map(|(red, green, blue)| [red, green, blue])
+                    == *value,
             ),
             Self::Font(value) => (FormatChecks::FONT, font == Some(value.as_str())),
             Self::Style(istd) => (
@@ -400,7 +407,7 @@ fn run_formatting(key: &str, value: &PropValue<'_>) -> Result<Option<RunValue>> 
     Ok(Some(v))
 }
 
-fn holds_run_value(run: &litchi_doc::Run, value: RunValue) -> bool {
+fn holds_run_value(run: &RunFormatting, value: RunValue) -> bool {
     let p = run.properties();
     let (check, matches) = match value {
         RunValue::Underline(v) => (FormatChecks::UNDERLINE, run.has_underline_style(v)),
@@ -488,14 +495,14 @@ enum Target {
     Paragraph {
         position: Position,
         /// The formatting of each run, read when the assignment formats.
-        runs: Vec<(litchi_doc::Run, Option<String>)>,
+        runs: Vec<(RunFormatting, Option<String>)>,
     },
     Run {
         paragraph: Position,
         start: u32,
         end: u32,
         run: Box<litchi_doc::Run>,
-        font: Option<String>,
+        spans: Vec<(RunFormatting, Option<String>)>,
     },
 }
 
@@ -518,8 +525,7 @@ impl Target {
             if read_runs && let Some(paragraph) = node.native_paragraph()? {
                 check_field(paragraph.cp_range())?;
                 for run in paragraph.runs()? {
-                    let font = font_name(node.doc, &run)?;
-                    runs.push((run, font));
+                    runs.extend(formatting_spans(node.doc, &run)?);
                 }
             }
             return Ok(Self::Paragraph { position, runs });
@@ -530,7 +536,11 @@ impl Target {
                 paragraph,
                 start,
                 end,
-                font: font_name(node.doc, run)?,
+                spans: if read_runs {
+                    formatting_spans(node.doc, run)?
+                } else {
+                    Vec::new()
+                },
                 run: Box::new(run.clone()),
             });
         }
@@ -577,12 +587,12 @@ impl Target {
         };
         // The Boolean patch compares only the previous literal. The native
         // byte-patch path also verifies the rest of the modifier sequence.
-        let needs_patch = |run: &litchi_doc::Run| {
+        let needs_patch = |run: &RunFormatting| {
             (run.relative_toggles() | run.ordered_format_checks()).contains(flag)
         };
         let required = match self {
             Self::Paragraph { runs, .. } => runs.iter().any(|(r, _)| needs_patch(r)),
-            Self::Run { run, .. } => needs_patch(run),
+            Self::Run { spans, .. } => spans.len() > 1 || spans.iter().any(|(r, _)| needs_patch(r)),
         };
         required.then_some((property, value))
     }
@@ -596,16 +606,32 @@ impl Target {
                         .iter()
                         .all(|(run, font)| format.holds(run, font.as_deref()))
             },
-            Self::Run { run, font, .. } => format.holds(run, font.as_deref()),
+            Self::Run { spans, .. } => {
+                !spans.is_empty()
+                    && spans
+                        .iter()
+                        .all(|(r, font)| format.holds(r, font.as_deref()))
+            },
         }
     }
 }
 
-fn font_name(doc: &Doc, run: &litchi_doc::Run) -> Result<Option<String>> {
-    Ok(match run.font_index() {
-        Some(ftc) => doc.reader()?.font_name(ftc)?.map(str::to_owned),
-        None => None,
-    })
+fn formatting_spans(
+    doc: &Doc,
+    run: &litchi_doc::Run,
+) -> Result<Vec<(RunFormatting, Option<String>)>> {
+    let reader = doc.reader()?;
+    reader
+        .formatting_spans(run)?
+        .into_iter()
+        .map(|span| {
+            let font = match span.properties().font_index {
+                Some(ftc) => reader.font_name(ftc)?.map(str::to_owned),
+                None => None,
+            };
+            Ok((span, font))
+        })
+        .collect()
 }
 
 /// Resolve a path or scoped query to write targets, deduplicated.
@@ -879,7 +905,10 @@ impl Doc {
                             !runs.is_empty()
                                 && runs.iter().all(|(run, _)| holds_run_value(run, value))
                         },
-                        Target::Run { run, .. } => holds_run_value(run, value),
+                        Target::Run { spans, .. } => {
+                            !spans.is_empty()
+                                && spans.iter().all(|(r, _)| holds_run_value(r, value))
+                        },
                     };
                     if changed_style || !holds {
                         changes.push(NativeFormatting::Run(target.leaf(self)?, value));

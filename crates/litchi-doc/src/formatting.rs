@@ -6,7 +6,10 @@
 //! auxiliary changes and are refused by semantic-only patch replay.
 
 mod language;
+pub(crate) mod resolution;
+mod toggles;
 pub use language::{language_id, language_tag};
+pub use resolution::{FormatChecks, RunFormatting, RunValues};
 
 use litchi_core::Position;
 

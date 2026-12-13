@@ -210,7 +210,7 @@ impl<'d> DocContext<'d> {
         &self,
         paragraph: &litchi_doc::Paragraph,
     ) -> Result<(Vec<litchi_doc::Run>, Vec<(usize, Piece)>)> {
-        let runs = paragraph.inline_runs();
+        let runs = paragraph.runs()?;
         let paragraph_end = paragraph.cp_range().map(litchi_doc::CpRange::end);
         let mut output: Vec<(usize, Held)> = Vec::new();
         let mut stack: Vec<Frame<'_>> = Vec::new();

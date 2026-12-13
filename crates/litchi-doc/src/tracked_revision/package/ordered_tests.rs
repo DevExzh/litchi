@@ -148,13 +148,13 @@ fn run_edits_preserve_history_and_rejection_restores_it() {
 
 #[test]
 fn character_spacing_preserves_independent_size_and_toggle_assignments() {
-    use crate::parts::chp::CharacterProperties;
+    use crate::formatting::{FormatChecks, resolution::resolve};
     use crate::sprm_operations::SPRM_C_HPS;
 
     let mut group = vec![0x35, 0x08, 0x81, 0x43, 0x4a, 48, 0];
     group.extend_from_slice(&[0x40, 0x88, 50, 0]);
-    let (properties, source, _, _) =
-        CharacterProperties::decode_chpx(&group, &mut Default::default()).unwrap();
+    let source = resolve(None, None, &group, true).unwrap();
+    let properties = source.properties();
     assert_eq!(properties.is_bold, Some(true));
     assert_eq!(properties.char_spacing, Some(50));
     assert_eq!(properties.font_size, Some(48));
@@ -162,12 +162,11 @@ fn character_spacing_preserves_independent_size_and_toggle_assignments() {
     assert_eq!(select_sprms(&group, &[SPRM_C_HPS]).unwrap(), group[3..7]);
 
     group.extend_from_slice(&[0x33, 0x2a, 0]);
-    let (_, reset, _, _) =
-        CharacterProperties::decode_chpx(&group, &mut Default::default()).unwrap();
+    let reset = resolve(None, None, &group, true).unwrap();
     assert!(
-        reset.checks().contains(
-            crate::parts::chp::FormatChecks::BOLD | crate::parts::chp::FormatChecks::SIZE
-        )
+        reset
+            .ordered_format_checks()
+            .contains(FormatChecks::BOLD | FormatChecks::SIZE)
     );
     assert!(select_sprms(&group, &[SPRM_C_HPS]).unwrap().is_empty());
 }

@@ -1291,7 +1291,6 @@ fn foreign_sprms_in_a_character_set_are_dropped_and_recorded() {
 #[test]
 fn style_toggles_follow_ancestors_before_direct_run_modifiers() {
     use crate::parts::chp::CharacterProperties;
-    use crate::parts::paragraph_extractor::cascade_character_properties;
 
     let mut slots = vec![None; 19];
     slots[0] = Some(std_record(0, 1, NIL_STYLE, 0, "Normal", &[&[], &[]]));
@@ -1329,13 +1328,9 @@ fn style_toggles_follow_ancestors_before_direct_run_modifiers() {
     );
 
     let resolve = |direct: &[u8]| {
-        cascade_character_properties(
-            Some(&styles),
-            &paragraph,
-            &CharacterProperties::default(),
-            direct,
-        )
-        .unwrap()
+        crate::formatting::resolution::resolve(Some(&styles), Some(16), direct, true)
+            .unwrap()
+            .properties
     };
     let inherited = resolve(&[0x30, 0x4a, 18, 0]);
     assert_eq!(inherited.is_bold, Some(false));
