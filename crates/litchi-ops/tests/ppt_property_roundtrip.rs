@@ -1448,7 +1448,10 @@ fn disjoint_paragraph_changes_keep_the_middle_paragraph_style() {
                 assert_eq!(props(&reopened, &middle), props(&source, &middle));
                 assert_eq!(text(&reopened, &format!("{RECT}/paragraph[1]")), value);
             },
-            Err(e) => assert_eq!(e.code(), Code::UnsupportedCapability),
+            Err(e) => {
+                assert!(seed.starts_with('\r'), "{seed:?}: {e}");
+                assert_eq!(e.code(), Code::UnsupportedCapability);
+            },
         }
     }
 }
@@ -1496,5 +1499,35 @@ fn keyword_lists_and_joined_text_pay_the_same_staging_charge() {
                 Code::LimitExceeded
             );
         }
+    }
+}
+
+#[test]
+fn paragraph_queries_share_the_shape_text_and_decoded_runs() {
+    let source = set(&open(SHAPES), RECT, &["text=\rOne\rTwo\rThree"]);
+    let package = litchi_ppt::Package::from_bytes(&source.to_bytes().unwrap()).unwrap();
+    let presentation = package.presentation().unwrap();
+    let shape = source.get(RECT).unwrap();
+    let id = shape.as_ppt().unwrap().shape().unwrap().id();
+    let first = presentation.shared_shape_text_runs(0, id).unwrap().unwrap();
+    for _ in 0..3 {
+        let mut texts = Vec::new();
+        for node in source.query("paragraph").unwrap() {
+            let node = node.unwrap();
+            if node.path().to_string().starts_with(RECT) {
+                let native = node.as_ppt().unwrap().shape().unwrap();
+                let addressed = native.paragraph_text().unwrap();
+                assert_eq!(addressed, first.text());
+                let view = node.view();
+                let value = view.text().unwrap().unwrap();
+                assert!(matches!(value, std::borrow::Cow::Borrowed(_)));
+                texts.push(value.into_owned());
+                assert!(std::sync::Arc::ptr_eq(
+                    &first,
+                    &presentation.shared_shape_text_runs(0, id).unwrap().unwrap()
+                ));
+            }
+        }
+        assert_eq!(texts, ["", "One", "Two", "Three"]);
     }
 }

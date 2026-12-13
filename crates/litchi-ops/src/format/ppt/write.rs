@@ -1622,14 +1622,10 @@ fn build_notes_plans(
     Ok(plans)
 }
 
-/// One native shape-text replacement per shape that holds selected
-/// paragraphs: the shape's text with each selected paragraph replaced.
-///
-/// Paragraphs are the text between the binary format's paragraph marks
-/// (`\r`). Replacing one therefore rewrites its shape's whole text body under
-/// the native closure rules: formatting runs follow the minimal edit of the
-/// text, and a changed length that would cut a field, bookmark or hyperlink
-/// range is refused.
+/// A single paragraph can use the whole-body writer's minimal edit. For
+/// multiple replacements, splice separate UTF-16 ranges in reverse order so
+/// that each later edit still uses its original offsets and no edit includes
+/// the intervening paragraphs or their style records.
 fn build_paragraph_plans(
     nodes: &[Node<'_>],
     props: &Props<'_>,
@@ -1639,9 +1635,7 @@ fn build_paragraph_plans(
         return Ok(Vec::new());
     }
     let text = admit_text_prop(props, &PARAGRAPH_WRITE_TABLE, limits)?;
-    let mut by_shape =
-        std::collections::BTreeMap::<(usize, usize), (NativeTarget, Vec<String>)>::new();
-    let mut staged = 0usize;
+    let mut by_shape = std::collections::BTreeMap::new();
     for node in nodes {
         let (Some(target), Some(index)) = (node.native_shape_target(), node.paragraph_index())
         else {
@@ -1650,42 +1644,62 @@ fn build_paragraph_plans(
             ));
         };
         let key = (target.slide().get(), target.shape().get());
-        let entry = match by_shape.entry(key) {
-            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                let body = node.paragraph_source()?;
-                let current = body.replacement_source().ok_or_else(|| {
-                    unsupported_target("the paragraph has no unique native text body")
-                })?;
-                staged = staged
-                    .saturating_add(current.len())
-                    .saturating_add(text.len());
-                bound(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
-                let paragraphs = super::node::paragraphs(current)
-                    .map(str::to_owned)
-                    .collect::<Vec<_>>();
-                entry.insert((target, paragraphs))
-            },
-        };
-        let paragraph = entry.1.get_mut(index).ok_or_else(|| {
-            Error::new(Code::InternalError, "PPT paragraph vanished from its shape")
-                .with_format(FileFormat::Ppt)
-        })?;
-        paragraph.clear();
-        paragraph.push_str(&text);
+        by_shape
+            .entry(key)
+            .or_insert_with(|| (target, node, Vec::new()))
+            .2
+            .push(index);
     }
     let mut plans = Vec::new();
-    plans
-        .try_reserve_exact(by_shape.len())
-        .map_err(|source| allocation(source, "PPT paragraph plans"))?;
-    for (target, paragraphs) in by_shape.into_values() {
-        plans.push(Plan::Shape(ShapePlan {
-            target,
-            drawing: Vec::new(),
-            text: Some(paragraphs.join("\r")),
-            anchor: None,
-            flips: [None; 2],
-        }));
+    let mut staged = 0usize;
+    for (target, node, mut indices) in by_shape.into_values() {
+        let body = node.paragraph_source()?;
+        let current = body
+            .replacement_source()
+            .ok_or_else(|| unsupported_target("the paragraph has no unique native text body"))?;
+        staged = staged
+            .saturating_add(current.len())
+            .saturating_add(text.len().saturating_mul(indices.len()));
+        bound(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
+        indices.sort_unstable();
+        let mut selected = indices.into_iter().peekable();
+        let mut ranges = Vec::new();
+        for (index, (_, range)) in litchi_ppt::text_edit::paragraphs(current).enumerate() {
+            if selected.next_if_eq(&index).is_some() {
+                ranges.push((index, range.start..range.end - 1));
+            }
+        }
+        if selected.next().is_some() {
+            return Err(
+                Error::new(Code::InternalError, "PPT paragraph vanished from its shape")
+                    .with_format(FileFormat::Ppt),
+            );
+        }
+        if ranges.len() > 1 {
+            if text.contains(['\r', '\n', '\u{b}']) || ranges.iter().any(|(_, r)| r.is_empty()) {
+                return Err(unsupported_target(
+                    "set blank or multiline paragraphs separately to preserve formatting",
+                ));
+            }
+            for (_, range) in ranges.into_iter().rev() {
+                plans.push(Plan::Element(elements::Action::Run(
+                    target,
+                    range,
+                    Default::default(),
+                    Some(text.clone()),
+                )));
+            }
+        } else if let Some((index, _)) = ranges.pop() {
+            let mut parts = super::node::paragraphs(current).collect::<Vec<_>>();
+            parts[index] = &text;
+            plans.push(Plan::Shape(ShapePlan {
+                target,
+                drawing: Vec::new(),
+                text: Some(parts.join("\r")),
+                anchor: None,
+                flips: [None; 2],
+            }));
+        }
     }
     Ok(plans)
 }
