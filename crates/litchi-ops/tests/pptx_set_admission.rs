@@ -1473,3 +1473,146 @@ fn extension_rows_and_cells_are_readable_but_cannot_redirect_an_edit() {
         }
     }
 }
+
+#[test]
+fn retained_typed_values_reserve_their_registry_spelling() {
+    use base64::Engine as _;
+    use litchi_ops::{NewNode, PropValue, tokens};
+    let image = base64::engine::general_purpose::STANDARD
+        .decode(PICTURE_DATA.split_once(',').unwrap().1)
+        .unwrap()
+        .len();
+    let slide = "/slide[1]";
+    let paragraph = "/slide[1]/shape[1]/paragraph[1]";
+    let bytes = fixture("ooxml/pptx/shapes.pptx");
+    for file in owners(&bytes) {
+        for (kind, field, path, fixed, other) in [
+            ("table", "name", slide, 32, vec![]),
+            ("table", "data", slide, 32, vec![]),
+            ("table", "name", slide, 35, vec![("data", "A,B")]),
+            (
+                "chart",
+                "title",
+                slide,
+                52,
+                vec![
+                    ("chartType", "column"),
+                    ("categories", "Q1,Q2"),
+                    ("data", "Sales:1,2"),
+                ],
+            ),
+            (
+                "picture",
+                "alt",
+                slide,
+                32 + image,
+                vec![("src", PICTURE_DATA)],
+            ),
+            (
+                "shape",
+                "text",
+                slide,
+                32,
+                vec![("width", "2in"), ("height", "1in")],
+            ),
+            ("placeholder", "text", slide, 36, vec![("phType", "body")]),
+            ("smartart", "text", slide, 32, vec![]),
+            ("run", "text", paragraph, 64, vec![]),
+            ("paragraph", "text", SHAPE, 64, vec![]),
+            ("paragraph", "font.latin", SHAPE, 68, vec![("text", "Test")]),
+            ("tr", "c1", "/slide[1]/table[1]", 8, vec![]),
+            ("comment", "text", slide, 17, vec![("author", "R")]),
+            (
+                "media",
+                "name",
+                slide,
+                42 + image,
+                vec![
+                    ("poster", PICTURE_DATA),
+                    ("src", "data:audio/mpeg;base64,SUQzAwAAAAAAAA=="),
+                ],
+            ),
+        ] {
+            let typed = PropValue::from(1_234_567_890_123_456_789_i64);
+            let spelling = typed.to_string();
+            for value in [typed, PropValue::from(spelling.as_str())] {
+                for n in [fixed, fixed + spelling.len() - 1, fixed + spelling.len()] {
+                    let options = EditOptions::new().semantic_limits(
+                        SemanticLimits::builder()
+                            .max_staged_bytes(n)
+                            .unwrap()
+                            .build()
+                            .unwrap(),
+                    );
+                    let mut node = NewNode::wire(kind);
+                    for &(key, v) in &other {
+                        node = node.prop(Key::wire(key), v);
+                    }
+                    let node = node.prop(Key::wire(field), value.clone());
+                    let result = file.edit_with_options(options, |tx| tx.add(path, node));
+                    if n == fixed + spelling.len() {
+                        let commit =
+                            result.unwrap_or_else(|e| panic!("{kind}.{field} at {n}: {e}"));
+                        assert!(
+                            commit
+                                .file()
+                                .get(commit.value().to_string().as_str())
+                                .is_ok()
+                        );
+                    } else {
+                        assert_eq!(
+                            result.err().map(|e| e.code()),
+                            Some(Code::LimitExceeded),
+                            "{kind}.{field} at {n}"
+                        );
+                    }
+                }
+            }
+        }
+        for value in [
+            PropValue::from(true),
+            PropValue::from(15.25_f64),
+            PropValue::from(tokens::Align::Center),
+            PropValue::from(1_234_567_890_123_456_789_i64),
+        ] {
+            let wire = value.to_string();
+            for field in [value, PropValue::from(wire.as_str())] {
+                for n in [32 + wire.len() - 1, 32 + wire.len()] {
+                    let limits = SemanticLimits::builder()
+                        .max_staged_bytes(n)
+                        .unwrap()
+                        .build()
+                        .unwrap();
+                    let node = NewNode::wire("table").prop(Key::wire("name"), field.clone());
+                    let added = file
+                        .edit_with_options(EditOptions::new().semantic_limits(limits), |tx| {
+                            tx.add(slide, node)
+                        });
+                    if n < 32 + wire.len() {
+                        assert_eq!(added.err().map(|e| e.code()), Some(Code::LimitExceeded));
+                    } else {
+                        let commit = added.unwrap();
+                        assert_eq!(
+                            reported(commit.file(), &commit.value().to_string(), "name"),
+                            wire
+                        );
+                    }
+                }
+                let url = "https://example.org/";
+                let cost = url.len() + wire.len();
+                for n in [cost - 1, cost] {
+                    let fields = Props::new()
+                        .with(Key::wire("link"), url)
+                        .with(Key::wire("tooltip"), field.clone());
+                    let result = edit_at_limit(&file, SHAPE, fields, n);
+                    if n < cost {
+                        assert_eq!(result.err().map(|e| e.code()), Some(Code::LimitExceeded));
+                    } else {
+                        result.unwrap();
+                    }
+                }
+            }
+        }
+        assert!(file.to_bytes().unwrap() == bytes);
+    }
+}

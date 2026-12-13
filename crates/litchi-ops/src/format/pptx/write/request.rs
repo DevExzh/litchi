@@ -172,6 +172,28 @@ struct Field<'a> {
     value: &'a PropValue<'a>,
 }
 
+impl Field<'_> {
+    /// Use the registry's own text conversion, including its scratch buffer,
+    /// so a typed property reserves exactly the bytes a text setter retains.
+    fn with_text<T>(&self, f: impl FnOnce(Option<&str>) -> Result<T>) -> Result<T> {
+        if matches!(self.value, PropValue::List(_)) {
+            // Lists are reserved by metadata admission, not as scalars.
+            return f(None);
+        }
+        self.value
+            .with_coerced(crate::value::ValueType::Text, |value| match value {
+                Some(crate::value::Scalar::Text(text)) => f(Some(text)),
+                None => f(None),
+                _ => unreachable!("text coercion produces a text scalar"),
+            })
+            .map_err(|e| e.with_property_wire(self.key.to_owned()))
+    }
+
+    fn bytes(&self) -> Result<usize> {
+        self.with_text(|text| Ok(text.map_or(0, str::len)))
+    }
+}
+
 fn companion(field: &Field<'_>, required: &str) -> Result<bool> {
     if field.key.eq_ignore_ascii_case("autoFit") {
         // The registry also accepts aliases such as `shrink`.
@@ -181,10 +203,7 @@ fn companion(field: &Field<'_>, required: &str) -> Result<bool> {
             |_, v| Ok(matches!(v,Some(crate::value::Scalar::Token(t)) if t==required)),
         );
     }
-    Ok(field
-        .value
-        .as_text()
-        .is_some_and(|s| s.trim().eq_ignore_ascii_case(required)))
+    field.with_text(|text| Ok(text.is_some_and(|s| s.trim().eq_ignore_ascii_case(required))))
 }
 
 #[derive(Default)]
@@ -239,7 +258,7 @@ impl Request {
             }
         }
         if matches!(operation, Operation::Add) {
-            request.charge_insert(kind, &fields);
+            request.charge_insert(kind, &fields)?;
         } else {
             request.charge(kind, props, &fields)?;
         }
@@ -273,22 +292,24 @@ impl Request {
                 return Err(conflict(key, code));
             },
             Rule::Same(key, parts) => {
-                if let Some(all) = get(key)
-                    && parts
-                        .iter()
-                        .filter_map(|k| get(k))
-                        .any(|part| all.value != part.value)
-                {
-                    return Err(conflict(key, Code::InvalidValue));
+                if let Some(all) = get(key) {
+                    for part in parts.iter().filter_map(|k| get(k)) {
+                        if !all.with_text(|lhs| part.with_text(|rhs| Ok(lhs == rhs)))? {
+                            return Err(conflict(key, Code::InvalidValue));
+                        }
+                    }
                 }
             },
             Rule::Compound(key, parts) => {
-                if let Some(raw) = get(key).and_then(|v| v.value.as_text()) {
-                    for (_, part) in raw.split(':').skip(1).zip(parts) {
-                        if at(part).is_some() {
-                            return Err(conflict(part, Code::InvalidValue));
+                if let Some(field) = get(key) {
+                    field.with_text(|raw| {
+                        for (_, part) in raw.unwrap_or_default().split(':').skip(1).zip(parts) {
+                            if at(part).is_some() {
+                                return Err(conflict(part, Code::InvalidValue));
+                            }
                         }
-                    }
+                        Ok(())
+                    })?;
                 }
             },
             Rule::Requires(keys, key, required) => {
@@ -325,7 +346,7 @@ impl Request {
     /// Reserve every retained part of the insertion before any owner
     /// starts staging. The picture reader uses the balance for decoded
     /// image bytes, including when the source is a file rather than a URI.
-    fn charge_insert(&mut self, kind: Kind, fields: &[Field<'_>]) {
+    fn charge_insert(&mut self, kind: Kind, fields: &[Field<'_>]) -> Result<()> {
         if matches!(
             kind,
             Kind::Shape
@@ -340,7 +361,7 @@ impl Request {
         }
         let mut format = matches!(kind, Kind::Run | Kind::Paragraph);
         for field in fields {
-            let bytes = field.value.as_text().map_or(0, str::len);
+            let bytes = field.bytes()?;
             if matches!(
                 kind,
                 Kind::Chart | Kind::Table | Kind::Media | Kind::SmartArt | Kind::Placeholder
@@ -370,6 +391,7 @@ impl Request {
         if format {
             self.add(Owner::Body, text::FORMAT_BYTES);
         }
+        Ok(())
     }
 
     fn charge(&mut self, kind: Kind, props: &Props<'_>, fields: &[Field<'_>]) -> Result<()> {
@@ -380,7 +402,7 @@ impl Request {
         let mut geometry = false;
         for ((key, value), field) in props.iter().zip(fields) {
             let k = field.key;
-            let bytes = value.as_text().map_or(0, str::len);
+            let bytes = field.bytes()?;
             if kind == Kind::Presentation
                 && !ROOT_THEME
                     .iter()
@@ -436,7 +458,7 @@ impl Request {
                     },
                 }
             } else if kind == Kind::Table && k == "colWidths" {
-                let n = value.as_text().map_or(0, |v| v.split([',', ';']).count());
+                let n = field.with_text(|v| Ok(v.map_or(0, |v| v.split([',', ';']).count())))?;
                 self.add(Owner::Body, n.saturating_mul(size_of::<i64>()));
             } else if kind == Kind::Picture && k == "src" {
                 // The payload reader charges the decoded file against the balance.
