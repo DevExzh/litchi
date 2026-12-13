@@ -1029,7 +1029,7 @@ pub(crate) enum CfKey {
 keyed!(CfKey, CfKey, CF_TABLE, CF_PROPS, CF_KEYS, [
     entry(read("type", TEXT), Access::Add(CfKey::Type)) => Type,
     entry(read("ref", TEXT), Access::SetAndAdd(CfKey::Ref)) => Ref,
-    entry(read("priority", INT), Access::ReadOnly) => Priority,
+    entry(read("priority", INT), Access::Set(CfKey::Priority)) => Priority,
     entry(read("stopIfTrue", BOOL), Access::SetAndAdd(CfKey::StopIfTrue)) => StopIfTrue,
     entry(read("dxfId", INT), Access::ReadOnly) => DxfId,
     entry(read("operator", TEXT), Access::SetAndAdd(CfKey::Operator)) => Operator,

@@ -1422,3 +1422,70 @@ fn xls_value_scales_reach_binary_and_xml_drawings() {
         }
     }
 }
+
+#[test]
+fn binary_rule_styles_follow_priorities_when_ranges_coalesce() {
+    use litchi_convert::{Error, OnLoss, Severity};
+    use litchi_xls::sheet_features::{
+        Area,
+        edit::{Format, FormatRule, Style, compile_formula},
+    };
+    for future in [false, true] {
+        let source = litchi_xls::Package::new().unwrap();
+        let mut edit = source.edit_sheet_features().unwrap();
+        for (i, fill) in [10u8, 13, 11].into_iter().enumerate() {
+            edit.add_format(
+                0,
+                &Format {
+                    ranges: vec![Area::new(0, 0, 2, 0)],
+                    rule: FormatRule::CellIs {
+                        operator: 5,
+                        formulas: [compile_formula(&i.to_string()).unwrap(), vec![]],
+                    },
+                    style: Style {
+                        fill: Some(fill),
+                        ..Default::default()
+                    },
+                    stop_if_true: future,
+                },
+            )
+            .unwrap();
+        }
+        if future {
+            assert!(edit.set_format_priority(0, 3, 1).is_err());
+        } else {
+            edit.set_format_priority(0, 3, 1).unwrap();
+        }
+        let commit = edit.commit().unwrap();
+        let bytes = commit.patch().after();
+        let result = convert(bytes, FileFormat::Xlsb, &Options::new()).unwrap();
+        let package = litchi_xlsb::Package::from_bytes(&result.output).unwrap();
+        let held = package.edit_conditional_formats().unwrap();
+        let styles = held.differential_formats().unwrap();
+        let groups = held.formats(0).unwrap();
+        assert_eq!(groups.len(), 1);
+        let ordered = if future {
+            [(0, 0xff0000), (1, 0xffff00), (2, 0x00ff00)]
+        } else {
+            [(2, 0x00ff00), (0, 0xff0000), (1, 0xffff00)]
+        };
+        assert_eq!(groups[0].rules.len(), 3);
+        for (i, (rule, (expr, fill))) in groups[0].rules.iter().zip(ordered).enumerate() {
+            assert_eq!(rule.priority as usize, i + 1);
+            assert_eq!(rule.stop_if_true, future);
+            assert_eq!(rule.formula_texts, [expr.to_string()]);
+            assert_eq!(styles[rule.dxf_id.unwrap() as usize].fill, Some(fill));
+        }
+        assert!(
+            result
+                .report
+                .findings()
+                .iter()
+                .all(|f| f.category != Category::ConditionalFormatting
+                    || f.severity == Severity::Degraded)
+        );
+        assert!(
+            matches!(convert(bytes,FileFormat::Xlsb,&Options::new().on_loss(OnLoss::Fail)), Err(Error::LossRefused{finding}) if finding.category==Category::ConditionalFormatting)
+        );
+    }
+}

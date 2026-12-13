@@ -2492,6 +2492,36 @@ impl Xls {
                 "a conditional-format node holds no format",
             ));
         };
+        if props
+            .iter()
+            .any(|(key, _)| key.eq_ignore_ascii_case("priority"))
+        {
+            let request = admit(&features::CF_TABLE, Operation::Set, props)?;
+            let [(CfKey::Priority, name, arg)] = request.as_slice() else {
+                return Err(error(
+                    Code::InvalidArgument,
+                    "set conditional format priority separately",
+                ));
+            };
+            let priority = u16::try_from(arg.int(name)?)
+                .map_err(|_| invalid(name, "priority is outside the BIFF8 range"))?;
+            let current = cf
+                .rule
+                .as_ref()
+                .filter(|_| cf.rule_count == 1)
+                .ok_or_else(|| {
+                    error(
+                        Code::UnsupportedCapability,
+                        "only a single rule can be reordered",
+                    )
+                })?
+                .priority;
+            let (commit, ()) = publish!(self, limits, |edit| {
+                edit.set_format_priority(sheet, current, priority)
+                    .map_err(native)?;
+            });
+            return Ok(commit);
+        }
         let request = cf_request(Operation::Set, props)?;
         let index = feature.index as usize;
         // Ranges alone: the rules keep their bytes.

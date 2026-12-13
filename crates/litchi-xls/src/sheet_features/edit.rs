@@ -36,6 +36,7 @@ pub use objects::{
 
 mod links;
 mod names;
+mod priority;
 
 #[path = "objects.rs"]
 mod objects;

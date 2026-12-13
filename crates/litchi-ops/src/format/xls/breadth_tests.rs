@@ -730,3 +730,56 @@ fn numeric_chart_scale_preserves_other_objects_and_checks_all_limits_together() 
         }
     }
 }
+
+#[test]
+fn changing_classic_cf_priority_moves_the_header_with_its_formula_and_fill() {
+    let mut file = crate::create(litchi_core::FileFormat::Xls).unwrap();
+    for (threshold, color) in [(0, "FF0000"), (1, "FFFF00"), (2, "00FF00")] {
+        file = file
+            .add(
+                "/Sheet1",
+                NewNode::wire("cf")
+                    .prop(Key::wire("ref"), "A1:A3")
+                    .prop(Key::wire("type"), "cellIs")
+                    .prop(Key::wire("operator"), "greaterThan")
+                    .prop(Key::wire("value"), threshold)
+                    .prop(Key::wire("fill"), color),
+            )
+            .unwrap()
+            .file;
+    }
+    let before = file.to_bytes().unwrap();
+    let path = "/Sheet1/cf[3]";
+    let set = |p| file.set(path, props! {Key::wire("priority")=>p});
+    assert_eq!(set(3).unwrap().to_bytes().unwrap(), before);
+    for invalid in [0, 4, -1] {
+        assert!(set(invalid).is_err());
+    }
+    assert!(
+        file.set(
+            path,
+            props! {Key::wire("priority")=>1,Key::wire("value")=>5}
+        )
+        .is_err()
+    );
+    let changed = open_bytes(set(1).unwrap().to_bytes().unwrap()).unwrap();
+    for (i, (v, fill)) in [("2", "#00FF00"), ("0", "#FF0000"), ("1", "#FFFF00")]
+        .iter()
+        .enumerate()
+    {
+        let path = format!("/Sheet1/cf[{}]", i + 1);
+        assert_eq!(
+            property(&changed, &path, "priority"),
+            Some((i + 1).to_string())
+        );
+        assert_eq!(property(&changed, &path, "value").as_deref(), Some(*v));
+        assert_eq!(property(&changed, &path, "fill").as_deref(), Some(*fill));
+    }
+    assert_eq!(file.to_bytes().unwrap(), before);
+    let multiple = crate::open(fixture("biff8/shared-conditional-range.xls")).unwrap();
+    assert!(
+        multiple
+            .set("/sheet[1]/cf[1]", props! {Key::wire("priority")=>1})
+            .is_err()
+    );
+}
