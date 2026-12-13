@@ -236,9 +236,9 @@ fn parse_selected(xml: &[u8]) -> Result<Parsed> {
         }
         let start = position(&reader, origin)?;
         let decoder = reader.decoder();
-        let event = reader.read_event().map_err(xml_error)?.into_owned();
+        let event = reader.read_event().map_err(xml_error)?;
         let end = position(&reader, origin)?;
-        let resolver = reader.resolver().clone();
+        let resolver = reader.resolver();
         let (namespace, event) = resolver.resolve_event(event);
         reject_unknown_namespace(&namespace)?;
         if let Event::Start(element) | Event::Empty(element) = &event {

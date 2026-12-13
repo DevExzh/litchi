@@ -158,7 +158,7 @@ pub fn parse_worksheet_views(xml: &[u8]) -> Result<Option<Collection>> {
     };
     loop {
         let decoder = reader.decoder();
-        let event = reader.read_event().map_err(xml_error)?.into_owned();
+        let event = reader.read_event().map_err(xml_error)?;
         if matches!(event, Event::DocType(_) | Event::PI(_)) {
             return Err(invalid("DTD and processing instructions are rejected"));
         }
@@ -170,19 +170,19 @@ pub fn parse_worksheet_views(xml: &[u8]) -> Result<Option<Collection>> {
                 return Err(invalid("custom XML entities are rejected"));
             }
         }
-        let resolver = reader.resolver().clone();
+        let resolver = reader.resolver();
         if parser.sheet_view_capture.is_some() && !matches!(&event, Event::Eof) {
-            parser.capture_sheet_view_event(event.clone())?;
+            parser.capture_sheet_view_event(event.clone().into_owned())?;
         }
         if parser.capture.is_some() {
-            parser.observe_capture_event(&event, &resolver, decoder)?;
-            parser.capture_event(event)?;
+            parser.observe_capture_event(&event, resolver, decoder)?;
+            parser.capture_event(event.into_owned())?;
             continue;
         }
         let (namespace, event) = resolver.resolve_event(event);
         match event {
-            Event::Start(element) => parser.start(&namespace, &element, decoder, &resolver)?,
-            Event::Empty(element) => parser.empty(&namespace, &element, decoder, &resolver)?,
+            Event::Start(element) => parser.start(&namespace, &element, decoder, resolver)?,
+            Event::Empty(element) => parser.empty(&namespace, &element, decoder, resolver)?,
             Event::End(element) => parser.end(&namespace, element.local_name().as_ref())?,
             Event::Eof => break,
             Event::Text(_)
