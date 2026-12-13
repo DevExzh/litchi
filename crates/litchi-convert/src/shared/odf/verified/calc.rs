@@ -94,7 +94,7 @@ fn master<'a>(n: Element<'a>, target: FileFormat) -> Option<&'a str> {
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Display {
     General,
-    Numeric,
+    Numeric(u8),
     Date,
 }
 
@@ -109,7 +109,7 @@ fn display(n: Element<'_>) -> Option<Display> {
         return (leaf(a, &[digits, places])
             && a.attribute(digits)? == "1"
             && matches!(a.attribute(places)?, "0" | "2"))
-        .then_some(Display::Numeric);
+        .then_some(Display::Numeric(a.attribute(places)?.parse().ok()?));
     }
     if !n.has_tag_name((NUMBERNS, "date-style")) {
         return None;
@@ -195,11 +195,17 @@ fn cell_style(n: Element<'_>, target: FileFormat) -> bool {
         && (target != FileFormat::Xls || seen.contains("paragraph-properties"))
 }
 
+#[derive(Clone, Copy)]
+struct CellStyle {
+    display: Display,
+    points: u16,
+}
+
 #[derive(Default)]
 struct Styles<'a> {
     widths: BTreeMap<&'a str, i64>,
     heights: BTreeMap<&'a str, u16>,
-    cells: BTreeMap<&'a str, Display>,
+    cells: BTreeMap<&'a str, CellStyle>,
     tables: BTreeSet<&'a str>,
 }
 
@@ -261,7 +267,9 @@ fn styles<'a>(n: Element<'a>, master: &str, target: FileFormat) -> Option<Styles
                     Some(id) => *formats.get(id)?,
                     None => Display::General,
                 };
-                result.cells.insert(name, display);
+                let font = children(node).find(|p| p.has_tag_name((STYLENS, "text-properties")))?;
+                let points = positive_points(font.attribute((FONS, "font-size"))?, 8..=16)?;
+                result.cells.insert(name, CellStyle { display, points });
             },
             _ => return None,
         }
@@ -269,36 +277,76 @@ fn styles<'a>(n: Element<'a>, master: &str, target: FileFormat) -> Option<Styles
     Some(result)
 }
 
-// Operands must resolve to previously declared numeric cells in the same
-// grid. In particular a lexical reference to a date is not an ordinary
-// number, nor is a reference constructed from a string.
-fn arithmetic(formula: &str, numbers: &BTreeSet<(usize, usize)>) -> bool {
-    let Some(expr) = formula.strip_prefix("of:=") else {
-        return false;
-    };
-    let mut count = 0;
-    for term in expr.split(['+', '-', '*']) {
-        count += 1;
-        if count > 2 {
-            return false;
-        }
-        let Some(addr) = term.strip_prefix("[.").and_then(|s| s.strip_suffix(']')) else {
-            return false;
-        };
-        let Some(&c @ b'A'..=b'Z') = addr.as_bytes().first() else {
-            return false;
-        };
-        let Ok(r) = addr[1..].parse::<usize>() else {
-            return false;
-        };
-        if !numbers.contains(&(r, usize::from(c - b'A'))) {
-            return false;
-        }
-    }
-    true
+// Preserve the distinction between a valid reference and an exact
+// numeric result. Only the latter establishes print clearance in BIFF8.
+#[derive(Clone, Copy)]
+enum Number {
+    Exact(i64),
+    Uncertain,
 }
 
-fn sheet(n: Element<'_>, styles: &Styles<'_>, names: &mut BTreeSet<String>) -> Option<()> {
+type Numbers = BTreeMap<(usize, usize), Number>;
+
+fn arithmetic(formula: &str, numbers: &Numbers) -> Option<Number> {
+    let operand = |term: &str| {
+        let addr = term.strip_prefix("[.")?.strip_suffix(']')?;
+        let &c @ b'A'..=b'Z' = addr.as_bytes().first()? else {
+            return None;
+        };
+        let r = addr[1..].parse::<usize>().ok()?;
+        numbers.get(&(r, usize::from(c - b'A'))).copied()
+    };
+    let expr = formula.strip_prefix("of:=")?;
+    let Some(i) = expr.find(['+', '-', '*']) else {
+        return operand(expr);
+    };
+    let a = operand(&expr[..i])?;
+    let b = operand(&expr[i + 1..])?;
+    let (Number::Exact(a), Number::Exact(b)) = (a, b) else {
+        return Some(Number::Uncertain);
+    };
+    let result = match expr.as_bytes()[i] {
+        b'+' => a.checked_add(b),
+        b'-' => a.checked_sub(b),
+        _ => a.checked_mul(b),
+    };
+    // Keep integer arithmetic within Excel's exact decimal precision.
+    Some(match result {
+        Some(v) if v.unsigned_abs() < 1_000_000_000_000_000 => Number::Exact(v),
+        _ => Number::Uncertain,
+    })
+}
+
+fn number_slots(n: Number, display: Display) -> Option<usize> {
+    let Number::Exact(value) = n else { return None };
+    let suffix = match display {
+        Display::General if value.unsigned_abs() < 1_000_000_000 => 0,
+        Display::Numeric(0) => 0,
+        Display::Numeric(d) => usize::from(d) + 1,
+        _ => return None,
+    };
+    Some(value.to_string().len() + suffix)
+}
+
+/// Bound ink by the effective font and visible portion of the merge.
+/// The two admitted typefaces fit an ASCII glyph in 1.1 em including
+/// italic overhang, and digits, signs and separators in 0.65 em. Reserve
+/// both BIFF cell insets plus rounding clearance at the clipped edge.
+fn fits(width: i64, points: u16, glyphs: usize, text: bool) -> bool {
+    let hundredths = if text { 110 } else { 65 };
+    let ink = i64::try_from(glyphs)
+        .unwrap_or(i64::MAX)
+        .saturating_mul(i64::from(points) * hundredths * 127);
+    ink.saturating_add(6 * 12700) <= width
+}
+
+fn sheet(
+    n: Element<'_>,
+    styles: &Styles<'_>,
+    names: &mut BTreeSet<String>,
+    target: FileFormat,
+    uncertain: &mut BTreeSet<Category>,
+) -> Option<()> {
     if !n.has_tag_name((TABLENS, "table"))
         || !fields(n, &[(TABLENS, "name"), STYLE])
         || !unique(names, n.attribute((TABLENS, "name")))
@@ -307,7 +355,8 @@ fn sheet(n: Element<'_>, styles: &Styles<'_>, names: &mut BTreeSet<String>) -> O
         return None;
     }
     let (mut cols, mut rows, mut width, mut height) = (0usize, 0, 0, 0u32);
-    let mut numbers = BTreeSet::new();
+    let mut numbers = Numbers::new();
+    let mut widths = [0_i64; 16];
     for band in children(n) {
         if !matches!(band.attribute(VIS), None | Some("visible" | "collapse")) {
             return None;
@@ -333,6 +382,9 @@ fn sheet(n: Element<'_>, styles: &Styles<'_>, names: &mut BTreeSet<String>) -> O
             }
             if cols > 16 || width > 5_760_000 {
                 return None;
+            }
+            if band.attribute(VIS) != Some("collapse") {
+                widths[cols - count..cols].fill(step);
             }
             continue;
         }
@@ -372,7 +424,14 @@ fn sheet(n: Element<'_>, styles: &Styles<'_>, names: &mut BTreeSet<String>) -> O
                 }
                 covered = span - 1;
             }
-            let fmt = *styles.cells.get(c.attribute(STYLE)?)?;
+            let cell = *styles.cells.get(c.attribute(STYLE)?)?;
+            let fmt = cell.display;
+            let visible = &widths[col..=col + covered];
+            let available = visible.iter().sum();
+            let biff = target == FileFormat::Xls;
+            if biff && covered > 0 && visible.contains(&0) {
+                uncertain.insert(Category::Dimensions);
+            }
             match c.attribute(TYPE)? {
                 "string" if fmt == Display::General && fields(c, &[TYPE, STYLE, SPAN]) => {
                     let p = single(c, (TEXTNS, "p"))?;
@@ -381,6 +440,9 @@ fn sheet(n: Element<'_>, styles: &Styles<'_>, names: &mut BTreeSet<String>) -> O
                         || !plain(p.text()?, 64)
                     {
                         return None;
+                    }
+                    if biff && !fits(available, cell.points, p.text()?.len(), true) {
+                        uncertain.insert(Category::Dimensions);
                     }
                 },
                 "float"
@@ -399,17 +461,33 @@ fn sheet(n: Element<'_>, styles: &Styles<'_>, names: &mut BTreeSet<String>) -> O
                     {
                         return None;
                     }
-                    if let Some(f) = c.attribute((TABLENS, "formula"))
-                        && !arithmetic(f, &numbers)
+                    let formula = c.attribute((TABLENS, "formula"));
+                    let effective = if let Some(f) = formula {
+                        arithmetic(f, &numbers)?
+                    } else {
+                        value
+                            .parse::<i64>()
+                            .map_or(Number::Uncertain, Number::Exact)
+                    };
+                    if biff
+                        && number_slots(effective, fmt)
+                            .is_none_or(|slots| !fits(available, cell.points, slots, false))
                     {
-                        return None;
+                        uncertain.insert(if formula.is_some() {
+                            Category::Formulas
+                        } else {
+                            Category::Dimensions
+                        });
                     }
-                    numbers.insert((rows, col));
+                    numbers.insert((rows, col), effective);
                 },
                 "date"
                     if fmt == Display::Date
                         && leaf(c, &[TYPE, STYLE, SPAN, (OFFICENS, "date-value")]) =>
                 {
+                    if biff && !fits(available, cell.points, 10, false) {
+                        uncertain.insert(Category::Dimensions);
+                    }
                     let v = c.attribute((OFFICENS, "date-value"))?;
                     if v.len() != 10
                         || !("1901-01-01"..="9999-12-31").contains(&v)
@@ -432,6 +510,7 @@ pub(super) fn verified(
     doc: &Document<'_>,
     common: &Document<'_>,
     target: FileFormat,
+    uncertain: &mut BTreeSet<Category>,
 ) -> Option<usize> {
     let master = master(common.root().raw, target)?;
     let n = doc.root().raw;
@@ -455,11 +534,32 @@ pub(super) fn verified(
                     return None;
                 }
                 for t in children(grid) {
-                    sheet(t, styleset.as_ref()?, &mut names)?;
+                    sheet(t, styleset.as_ref()?, &mut names, target, uncertain)?;
                 }
             },
             _ => return None,
         }
     }
     (!names.is_empty()).then_some(names.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn biff_clearance_follows_chained_arithmetic_and_all_visible_columns() {
+        let mut numbers = Numbers::from([
+            ((1, 0), Number::Exact(999_999_999)),
+            ((1, 1), Number::Exact(10_000)),
+        ]);
+        let product = arithmetic("of:=[.A1]*[.B1]", &numbers).unwrap();
+        let required = number_slots(product, Display::Numeric(2)).unwrap();
+        assert_eq!(required, 16);
+        assert!(!fits(1_123_200, 10, required, false));
+        numbers.insert((1, 2), product);
+        let square = arithmetic("of:=[.C1]*[.C1]", &numbers).unwrap();
+        assert!(number_slots(square, Display::Numeric(2)).is_none());
+        assert!(fits(2_160_000, 10, "West 27".len(), true));
+        assert!(!fits(2_160_000, 10, "WWWWWWWWWWWWWWWWWW".len(), true));
+    }
 }

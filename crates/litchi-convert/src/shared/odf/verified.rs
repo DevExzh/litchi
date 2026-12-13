@@ -66,7 +66,8 @@ impl Rendering {
         if matches!(
             self.target,
             FileFormat::Xlsx | FileFormat::Xls | FileFormat::Xlsb
-        ) && let Some(pages) = common.and_then(|c| calc::verified(doc, c, self.target))
+        ) && let Some(pages) =
+            common.and_then(|c| calc::verified(doc, c, self.target, &mut self.uncertain))
         {
             self.pages = pages;
             self.rows = 1;
