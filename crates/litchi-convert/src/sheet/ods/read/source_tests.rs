@@ -2159,3 +2159,27 @@ fn format_resets_omitted_by_the_binary_writer_do_not_reserve_a_second_cell() {
     assert_eq!(book.sheets[0].cells.len(), 1_800_000);
     assert!(book.sheets[0].cells.iter().all(|c| c.xf == 0));
 }
+
+#[test]
+fn scientific_values_keep_space_for_the_exponent_and_sign() {
+    let input = sample(
+        Kind::Spreadsheet,
+        r#"<number:number-style style:name="N"><number:scientific-number number:decimal-places="2" number:min-exponent-digits="3"/></number:number-style>
+        <style:style style:name="X" style:family="table-cell" style:data-style-name="N"/>
+        <style:style style:name="W" style:family="table-column"><style:table-column-properties style:column-width="4cm"/></style:style>"#,
+        r#"<table:table table:name="Data"><table:table-column table:number-columns-repeated="4"/><table:table-column table:style-name="W"/>
+        <table:table-row><table:table-cell office:value-type="float" office:value="12" table:style-name="X"/>
+        <table:table-cell office:value-type="float" office:value="12345" table:style-name="X"/>
+        <table:table-cell office:value-type="float" office:value="0" table:style-name="X"/>
+        <table:table-cell/><table:table-cell office:value-type="float" office:value="12" table:style-name="X"/></table:table-row></table:table>"#,
+    );
+    let opts = Options::new();
+    for target in [FileFormat::Xls, FileFormat::Xlsx, FileFormat::Xlsb] {
+        let book = read_for_target(&input, target, None, &mut Recorder::new(&opts)).unwrap();
+        let cols = &book.sheets[0].columns;
+        assert_eq!((cols[0].first, cols[0].last), (0, 2));
+        assert!(cols[0].width.unwrap() >= 12.0);
+        assert_eq!(cols[1].width, None);
+        assert_eq!(cols[2].width, Some(1_440_000.0 / (9525.0 * 7.0)));
+    }
+}

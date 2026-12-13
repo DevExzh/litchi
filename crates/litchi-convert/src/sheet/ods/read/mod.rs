@@ -418,6 +418,7 @@ pub(in crate::sheet) fn read_for_target(
                 Reason::NotRepresentable,
             )?;
         }
+        formats.fit_exponents(&mut sheet, &book.styles);
         disjoint_merges(&mut sheet.merges, i, rec)?;
         print::settings(table, i, &sheet.name, titles, target, &mut book, rec)?;
         names(table, NameScope::Sheet(i), &mut book, rec)?;

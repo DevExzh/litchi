@@ -16,6 +16,7 @@ pub(super) struct Formats<'a> {
     resolved: HashMap<String, Vec<(u16, u32)>>,
     named_xfs: HashMap<String, u32>,
     fallback_formats: HashMap<(u32, u16), u32>,
+    scientific: HashMap<u16, u8>,
     clock: Option<u16>,
     timestamp: Option<u16>,
     audited: HashSet<Node<'a, 'a>>,
@@ -28,11 +29,60 @@ impl<'a> Formats<'a> {
             resolved: HashMap::new(),
             named_xfs: HashMap::new(),
             fallback_formats: HashMap::new(),
+            scientific: HashMap::new(),
             clock: None,
             timestamp: None,
             audited: HashSet::new(),
         }
     }
+    /// Excel's implicit columns can be narrower than Calc's. Size only
+    /// columns which actually display a scientific number and which have
+    /// no explicit width. Split repeated bands without widening their peers.
+    pub(super) fn fit_exponents(&self, sheet: &mut Sheet, styles: &crate::sheet::model::Styles) {
+        if self.scientific.is_empty() {
+            return;
+        }
+        let mut widths = Vec::<u8>::new();
+        for c in &sheet.cells {
+            if !matches!(c.value, Value::Number(_)) {
+                continue;
+            }
+            let format = styles.cell_xfs[c.xf as usize].number_format;
+            if let Some(&width) = self.scientific.get(&format) {
+                let col = c.column as usize;
+                if widths.len() <= col {
+                    widths.resize(col + 1, 0);
+                }
+                widths[col] = widths[col].max(width);
+            }
+        }
+        if widths.is_empty() {
+            return;
+        }
+        for mut band in std::mem::take(&mut sheet.columns) {
+            if band.width.is_none() {
+                while let Some(&width) = widths.get(band.first as usize) {
+                    let mut last = band.first;
+                    while last < band.last && widths.get(last as usize + 1) == Some(&width) {
+                        last += 1
+                    }
+                    sheet.columns.push(ColumnInfo {
+                        last,
+                        width: (width > 0).then_some(f64::from(width)),
+                        ..band
+                    });
+                    band.first = last + 1;
+                    if band.first > band.last {
+                        break;
+                    }
+                }
+            }
+            if band.first <= band.last {
+                sheet.columns.push(band);
+            }
+        }
+    }
+
     /// Check only properties effective on a style actually used by an exported cell or span.
     fn audit_style(
         &mut self,
@@ -393,6 +443,16 @@ impl<'a> Formats<'a> {
                 }
                 if !code.is_empty() {
                     xf.number_format = format_id(&mut book.styles, &code);
+                    if node
+                        .children()
+                        .any(|c| c.has_tag_name((NUMBERNS, "scientific-number")))
+                    {
+                        // Reserve a sign, both exponent punctuation characters
+                        // and the digit padding used by the binary writers.
+                        let digits = code.bytes().filter(|c| matches!(c, b'0' | b'#')).count();
+                        let width = u8::try_from(digits.saturating_add(6)).unwrap_or(u8::MAX);
+                        self.scientific.insert(xf.number_format, width);
+                    }
                 }
             } else {
                 rec.dropped(Category::NumberFormats, loc, Reason::UnreadableSource)?;
