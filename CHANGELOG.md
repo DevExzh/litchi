@@ -325,6 +325,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- XML escaping uses vector scans on supported x86-64, AArch64 and WebAssembly targets. XML validation skips a second attribute scan when it can prove the names are distinct, the count fits the limits and no `xml:space` value needs decoding.
 - Source-backed PPTX edits reuse validated slide data for text-box additions and plain text replacements. Slide text and Markdown extraction share markup processing.
 - DOCX text, paragraph queries and Markdown export reuse XML and namespace data. XLSB worksheets store ordinary cells more compactly. OOXML readers resolve ordinary relative paths with a single allocation.
 - **Breaking** In `litchi_numbers_wire::formula_dependencies`, struct literals
