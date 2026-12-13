@@ -43,6 +43,14 @@ pub struct Node<'f> {
     pub(super) steps: Arc<[PathStep<'static>]>,
 }
 
+fn child_steps(parent: &[PathStep<'static>], child: PathStep<'static>) -> Arc<[PathStep<'static>]> {
+    parent
+        .iter()
+        .cloned()
+        .chain(std::iter::once(child))
+        .collect()
+}
+
 /// The native-backed element carried by a node.
 #[derive(Clone)]
 pub(crate) enum Item {
@@ -131,8 +139,6 @@ impl<'f> Node<'f> {
         source: Arc<[ShapeEnum<'static>]>,
         path: Arc<[usize]>,
     ) -> Self {
-        let mut steps = parent_steps.to_vec();
-        steps.push(PathStep::at(kind.name(), Position::new(ordinal)));
         Self {
             file,
             item: Item::Shape(ShapeItem {
@@ -141,7 +147,10 @@ impl<'f> Node<'f> {
                 source,
                 path,
             }),
-            steps: Arc::from(steps.into_boxed_slice()),
+            steps: child_steps(
+                parent_steps,
+                PathStep::at(kind.name(), Position::new(ordinal)),
+            ),
         }
     }
 
@@ -168,8 +177,6 @@ impl<'f> Node<'f> {
         index: usize,
         bytes: std::ops::Range<usize>,
     ) -> Self {
-        let mut steps = shape_steps.to_vec();
-        steps.push(PathStep::at("paragraph", Position::new(index)));
         Self {
             file,
             item: Item::Paragraph(ParagraphItem {
@@ -177,7 +184,7 @@ impl<'f> Node<'f> {
                 index,
                 bytes,
             }),
-            steps: Arc::from(steps.into_boxed_slice()),
+            steps: child_steps(shape_steps, PathStep::at("paragraph", Position::new(index))),
         }
     }
 
@@ -188,12 +195,10 @@ impl<'f> Node<'f> {
         step: PathStep<'static>,
         element: Element,
     ) -> Self {
-        let mut steps = parent_steps.to_vec();
-        steps.push(step);
         Self {
             file,
             item: Item::Element(Box::new(element)),
-            steps: Arc::from(steps.into_boxed_slice()),
+            steps: child_steps(parent_steps, step),
         }
     }
 

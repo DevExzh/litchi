@@ -567,6 +567,50 @@ fn outline_index(textbox: &[u8]) -> Result<Option<usize>> {
     Ok(found)
 }
 
+/// Index each shape's record span once when a second shape on the same
+/// slide needs runs. A failed index build leaves lookup to the original
+/// ordered search, which can still read shapes before a malformed sibling.
+pub(crate) struct ShapeSpans(std::collections::HashMap<u32, std::ops::Range<usize>>);
+
+impl ShapeSpans {
+    pub(crate) fn build(drawing: &[u8], maximum: usize) -> Option<Self> {
+        let mut spans = std::collections::HashMap::new();
+        let mut pending = vec![super::ChildrenWithOffsets {
+            payload: drawing,
+            payload_offset: 0,
+            offset: 0,
+        }];
+        let mut remaining = maximum;
+        while let Some(records) = pending.last_mut() {
+            let Some(next) = records.next() else {
+                pending.pop();
+                continue;
+            };
+            let (offset, record) = next.ok()?;
+            remaining = remaining.checked_sub(1)?;
+            if pending.len() > 128 {
+                return None;
+            }
+            if record_type(record).ok()? == OFFICEART_SP_CONTAINER
+                && let Some(id) = shape_id_of(record).ok()?
+            {
+                spans.try_reserve(1).ok()?;
+                spans
+                    .entry(id)
+                    .or_insert(offset..offset.checked_add(record.len())?);
+            }
+            if record_version(record).ok()? == 0x0f {
+                pending.push(super::children_with_offsets(record, offset).ok()?);
+            }
+        }
+        Some(Self(spans))
+    }
+
+    pub(crate) fn shape<'a>(&self, drawing: &'a [u8], id: u32) -> Option<&'a [u8]> {
+        drawing.get(self.0.get(&id)?.clone())
+    }
+}
+
 /// Read the runs of the shape with `shape_id` from a slide's drawing payload
 /// and its slide-list bodies; `None` for a shape without a text body.
 pub(crate) fn read(

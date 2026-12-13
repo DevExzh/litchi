@@ -104,6 +104,7 @@ pub(crate) struct ShapeMemo(
 struct TextMemo {
     position: usize,
     drawing: Option<crate::records::RecordPayload>,
+    spans: OnceCell<Option<crate::text_edit::runs::ShapeSpans>>,
     last: Option<(u32, Option<Arc<crate::text_edit::TextRuns>>)>,
 }
 
@@ -140,6 +141,7 @@ impl crate::Presentation {
             *cache = Some(Box::new(TextMemo {
                 position,
                 drawing,
+                spans: OnceCell::new(),
                 last: None,
             }));
         }
@@ -154,8 +156,22 @@ impl crate::Presentation {
         let Some(drawing) = &memo.drawing else {
             return Ok(None);
         };
+        let mut records = drawing.as_slice();
+        if memo.last.is_some()
+            && let Some(spans) = memo.spans.get_or_init(|| {
+                crate::text_edit::runs::ShapeSpans::build(
+                    records,
+                    self.inner.source_limits.max_events(),
+                )
+            })
+        {
+            let Some(shape) = spans.shape(records, shape_id) else {
+                return Ok(None);
+            };
+            records = shape;
+        }
         let body = Slide::read_text_runs(
-            drawing,
+            records,
             entry.outline_text_bodies(),
             shape_id,
             self.inner.source_limits,

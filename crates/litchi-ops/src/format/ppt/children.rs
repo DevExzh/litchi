@@ -116,9 +116,7 @@ impl ShapeSource {
             Self::Slide(_) => return None,
             Self::Tree { path, .. } => path,
         };
-        let mut child = path.to_vec();
-        child.push(index);
-        Some(Arc::from(child.into_boxed_slice()))
+        Some(path.iter().copied().chain(std::iter::once(index)).collect())
     }
 }
 
@@ -172,7 +170,7 @@ impl<'f> Children<'f> {
             Item::Shape(shape) if shape.kind == Kind::Table && kinds.contains(Kind::Row) => {
                 if let Ok(table) = super::elements::table(parent) {
                     children.state = State::Bands(Box::new(Bands {
-                        parent: Arc::from(parent.steps().to_vec().into_boxed_slice()),
+                        parent: Arc::clone(&parent.steps),
                         shape: shape.clone(),
                         row: None,
                         next: 0,
@@ -185,7 +183,7 @@ impl<'f> Children<'f> {
                     && let Ok(table) = super::elements::table(parent)
                 {
                     children.state = State::Bands(Box::new(Bands {
-                        parent: Arc::from(parent.steps().to_vec().into_boxed_slice()),
+                        parent: Arc::clone(&parent.steps),
                         shape: shape.clone(),
                         row: Some(*row),
                         next: 0,
@@ -440,7 +438,7 @@ impl<'f> Children<'f> {
             Item::Presentation => State::Done,
             Item::Slide(slide) if wants_shapes(kinds) => State::Shapes {
                 slide: slide.position,
-                parent: Arc::from(parent.steps().to_vec().into_boxed_slice()),
+                parent: Arc::clone(&parent.steps),
                 source: ShapeSource::Slide(slide.position),
                 next: 0,
                 counters: [0; COUNTER_COUNT],
@@ -460,7 +458,7 @@ impl<'f> Children<'f> {
                 if source.direct().is_some() {
                     State::Shapes {
                         slide: shape.slide,
-                        parent: Arc::from(parent.steps().to_vec().into_boxed_slice()),
+                        parent: Arc::clone(&parent.steps),
                         source,
                         next: 0,
                         counters: [0; COUNTER_COUNT],
