@@ -35,6 +35,10 @@ pub struct RunFormatting {
     pub(crate) properties: CharacterProperties,
     pub(crate) legacy_complex_script_language: bool,
     pub(crate) ordered: FormatChecks,
+    // The complete direct group, independent of the resolved style state.
+    mentioned: FormatChecks,
+    literal: FormatChecks,
+    masked_latin: Option<u16>,
     pub(crate) toggles: super::toggles::ToggleValues,
     /// Nonliteral direct toggles require exact byte-patch undo.
     pub(crate) relative: FormatChecks,
@@ -48,7 +52,7 @@ impl RunFormatting {
     /// Attributes for which the modifier sequence prevents a safe no-op.
     #[must_use]
     pub fn ordered_format_checks(&self) -> FormatChecks {
-        self.ordered | self.toggles.checks()
+        self.ordered | self.toggles.checks() | (self.mentioned - self.literal)
     }
 }
 
@@ -59,10 +63,24 @@ impl RunFormatting {
         &self.properties
     }
 
+    /// Whether a final literal for this property follows all relevant
+    /// style selections, resets and relative operands in this span.
+    #[must_use]
+    pub fn has_literal(&self, property: FormatChecks) -> bool {
+        self.literal.contains(property)
+    }
+
+    /// Whether the selected character style prevents this language
+    /// from taking effect even with a final language assignment.
+    #[must_use]
+    pub fn masks_latin_language(&self, language: u16) -> bool {
+        self.masked_latin == Some(language)
+    }
+
     /// Whether both interpretations agree on a single Boolean property.
     #[must_use]
     pub fn has_toggle_value(&self, property: FormatChecks, value: bool) -> bool {
-        self.toggles.matches(property, value)
+        self.toggles.matches(property, value) && !self.ordered_format_checks().contains(property)
     }
 
     /// Direct relative operands need an exact byte patch for undo.
@@ -453,6 +471,7 @@ pub(crate) fn resolve(
     }
     if let Some(office) = direct.office {
         current.toggles = office.resolve(toggle_values(&current.properties));
+        current.check_operands(styles, base.properties.language_id, group)?;
     }
     Ok(current)
 }
@@ -465,9 +484,9 @@ impl crate::Document {
     ///
     /// Returns the format error if the selected modifiers cannot be decoded.
     pub fn formatting_spans(&self, run: &crate::Run) -> Result<Vec<RunFormatting>> {
+        let style = self.formatting_paragraph(run)?.and_then(|p| p.style_index);
         let mut spans = Vec::new();
-        for (range, group) in self.character_groups(run) {
-            let style = self.paragraph_style_at(range.start());
+        for (_, group) in self.character_groups(run) {
             spans.push(resolve(self.stylesheet(), style, group, true)?);
         }
         if spans.is_empty() {
@@ -531,11 +550,118 @@ impl crate::Document {
     ///
     /// Returns the format error if the selected modifiers cannot be decoded.
     pub fn run_values(&self, run: &crate::Run) -> Result<RunValues> {
-        if let Some((range, group)) = self.character_groups(run).next() {
-            let style = self.paragraph_style_at(range.start());
+        let paragraph = self.formatting_paragraph(run)?;
+        // A table style can include conditional row and column formatting.
+        // The inline reader has already applied that complete cascade.
+        if paragraph.is_some_and(|p| p.in_table) {
+            return Ok(RunValues::from(run.properties()));
+        }
+        if let Some((_, group)) = self.character_groups(run).next() {
+            let style = paragraph.and_then(|p| p.style_index);
             let span = resolve(self.stylesheet(), style, group, false)?;
             return Ok(RunValues::from(&span.properties));
         }
         Ok(RunValues::from(run.properties()))
     }
+}
+
+impl RunFormatting {
+    // Style selection and resets may hide an operand without cancelling
+    // its effect in another reader. Only a later literal proves the value.
+    fn check_operands(
+        &mut self,
+        styles: Option<&StyleSheet>,
+        paragraph_latin: Option<u16>,
+        group: &[u8],
+    ) -> Result<()> {
+        use crate::sprm_operations as op;
+        use FormatChecks as F;
+
+        let mut latin = paragraph_latin;
+        for sp in Grpprl::parse(group)?
+            .iter()
+            .filter(|sp| get_sprm_type(sp.opcode) == 2)
+        {
+            let code = get_sprm_operation(sp.opcode);
+            let property = match code {
+                0x30 | 0x31 | 0x32 | 0x33 | 0x47 | 0x4c => {
+                    self.mentioned = F::all();
+                    self.literal = F::empty();
+                    if sp.opcode == SPRM_C_ISTD {
+                        self.literal.insert(F::STYLE);
+                        if let Some((sheet, index)) = styles.zip(sp.operand_word()) {
+                            self.masked_latin = masked_latin(sheet, index, paragraph_latin, latin)?;
+                        }
+                    }
+                    continue;
+                },
+                0x83 if sp.operand_byte() == Some(1) => {
+                    // A saved literal belongs to the revision's before image.
+                    self.literal = F::empty();
+                    continue;
+                },
+                0x35 => F::BOLD,
+                0x36 => F::ITALIC,
+                0x37 | 0x53 => F::DOUBLE_STRIKE,
+                0x0c => F::HIGHLIGHT,
+                0x3e => F::UNDERLINE,
+                0x3d | 0x4f => F::FONT,
+                0x3f | 0x43 | 0x44 | 0x46 | 0x49 | 0x4a | 0x4d => F::SIZE,
+                0x40 => F::SPACING,
+                0x41 | 0x6d | 0x73 => {
+                    if matches!(code, 0x6d | 0x73) {
+                        latin = sp.operand_word();
+                    }
+                    F::LATIN_LANGUAGE
+                },
+                0x5f => F::COMPLEX_SCRIPT_LANGUAGE,
+                0x6e | 0x74 => F::EAST_ASIAN_LANGUAGE,
+                0x42 | 0x70 => F::COLOR,
+                0x3c => F::HIDDEN,
+                _ => continue,
+            };
+            self.mentioned.insert(property);
+            let literal = match code {
+                0x35 | 0x36 | 0x3c | 0x53 => matches!(sp.operand_byte(), Some(0 | 1)),
+                0x37 | 0x3d | 0x3f | 0x41 | 0x44 | 0x46 | 0x49 | 0x4a | 0x4d => false,
+                0x5f => sp.opcode == op::SPRM_C_LID_BI,
+                0x40 => sp.opcode == op::SPRM_C_DXA_SPACE,
+                _ => true,
+            };
+            self.literal.set(property, literal);
+        }
+        Ok(())
+    }
+}
+
+// Writer can discard a post-selection language as redundant when it
+// matches the language before sprmCIstd. An active character-style LID
+// then wins. The older sprmCLid is not a character-style LID in Writer.
+fn masked_latin(
+    styles: &StyleSheet,
+    index: u16,
+    paragraph: Option<u16>,
+    before: Option<u16>,
+) -> Result<Option<u16>> {
+    use crate::sprm_operations::{SPRM_C_RG_LID0, SPRM_C_RG_LID0_80};
+    let Some(style) = styles.get(index).filter(|s| s.kind == StyleKind::Character) else {
+        return Ok(None);
+    };
+    let mut selected = None;
+    let mut changed = false;
+    for layer in styles.style_chain(style) {
+        if let Some(data) = layer.character_properties() {
+            for sp in Grpprl::parse(data)?.iter() {
+                if matches!(sp.opcode, SPRM_C_RG_LID0 | SPRM_C_RG_LID0_80) {
+                    selected = sp.operand_word();
+                    changed |= selected != paragraph;
+                }
+            }
+        }
+    }
+    Ok(if changed && selected != before {
+        before
+    } else {
+        None
+    })
 }

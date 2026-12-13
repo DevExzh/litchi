@@ -48,6 +48,8 @@ pub enum Assignment {
     /// Replace a style-relative toggle with a literal value. An exact
     /// byte patch retains the previous operand for undo.
     Toggle(TextTarget, crate::body_text::CharacterProperty, bool),
+    /// Set automatic character color with a direct, reversible operand.
+    AutomaticColor(TextTarget),
     /// Select a character style before applying direct character formatting.
     CharacterStyle(TextTarget, u16),
     /// Apply a native paragraph style before other direct formatting.

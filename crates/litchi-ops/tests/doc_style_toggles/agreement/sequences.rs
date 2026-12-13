@@ -78,7 +78,7 @@ fn matrix(data: &str, count: usize) {
                 let result = input.set(RUN, prop.clone()).unwrap().to_bytes().unwrap();
                 assert_eq!(
                     bytes == result,
-                    native[i] == value && office[i] == value,
+                    native[i] == value && office[i] == value && super::super::can_skip(&bytes, i),
                     "{number} {row} {key}={value}"
                 );
                 let assignment = match i {
@@ -130,7 +130,7 @@ fn single_strike_does_not_redefine_the_double_strike_reference() {
 }
 
 #[test]
-fn resets_do_not_disqualify_a_matching_value() {
+fn resets_require_a_subsequent_literal() {
     matrix(include_str!("reset.cases"), 200);
 }
 

@@ -48,6 +48,17 @@ impl Edit {
                 };
                 self.set_direct_run_value(target, &[opcode], &[u8::from(enabled)])?
             },
+            Assignment::AutomaticColor(target) => {
+                // A palette reset alone leaves a preceding RGB operand
+                // active in Writer. Set cvAuto and its palette fallback.
+                use crate::sprm_operations::{SPRM_C_CV, SPRM_C_ICO};
+                let [lo, hi] = SPRM_C_ICO.to_le_bytes();
+                self.set_direct_run_value(
+                    target,
+                    &[SPRM_C_CV, SPRM_C_ICO],
+                    &[0xff, 0xff, 0xff, 0xff, lo, hi, 0],
+                )?
+            },
             Assignment::CharacterStyle(target, style) => {
                 return self.set_character_value(target, body_text::CharacterValue::Style(style));
             },
@@ -123,16 +134,32 @@ impl Edit {
         if span.start_cp == span.end_cp {
             return Err(Error::Refused(Refusal::EmptyParagraph));
         }
-        if let Some(dependency) = body_text::drawing_dependency(&span.text) {
+        // A leading section break can belong to the following paragraph.
+        // Formatting that run leaves its text and section table untouched.
+        let content = if matches!(target, TextTarget::BodySpan { start: 0, .. }) {
+            span.text.strip_prefix('\x0c').unwrap_or(&span.text)
+        } else {
+            &span.text
+        };
+        if let Some(dependency) = body_text::drawing_dependency(content) {
             return Err(Error::Refused(Refusal::DrawingDependency { dependency }));
         }
-        if body_text::has_structural_content(&span.text) {
+        if content.is_empty() || body_text::has_structural_content(content) {
             return Err(Error::Refused(Refusal::StructuralContent));
         }
         if text_revision_intersects(&self.editor, span.start_cp, span.end_cp)? {
             return Err(Error::Refused(Refusal::TrackedText));
         }
 
+        if opcodes.first() == Some(&crate::sprm_operations::SPRM_C_RG_LID0)
+            && let [lo, hi] = operand
+            && !self
+                .editor
+                .accepts_latin_language(span.start_cp, span.end_cp, u16::from_le_bytes([*lo, *hi]))
+                .map_err(Error::Invalid)?
+        {
+            return Err(Error::Refused(Refusal::FormattingDependency));
+        }
         // Replace historical synonyms too. The first opcode is the one
         // emitted by the writer for a fresh Word 97 document.
         let mut direct = opcodes[0].to_le_bytes().to_vec();

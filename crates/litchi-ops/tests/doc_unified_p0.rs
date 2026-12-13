@@ -820,7 +820,6 @@ fn relative_size_keeps_unrelated_effective_values_byte_identical() {
             .set(
                 path,
                 props! {
-                    litchi_ops::Key::wire("bold") => true,
                     litchi_ops::Key::wire("italic") => false,
                     litchi_ops::Key::wire("hidden") => false,
                     litchi_ops::Key::wire("highlight") => "none",
@@ -830,7 +829,20 @@ fn relative_size_keeps_unrelated_effective_values_byte_identical() {
                 },
             )
             .unwrap();
-        assert_eq!(edited.to_bytes().unwrap(), bytes);
+        assert!(edited.to_bytes().unwrap() == bytes);
+        // The relative bold operand needs a direct literal on first set.
+        let literal = props! {litchi_ops::Key::wire("bold")=>true};
+        let bold = file.set(path, literal.clone()).unwrap().to_bytes().unwrap();
+        assert!(bold != bytes);
+        assert!(
+            open_bytes(bold.clone())
+                .unwrap()
+                .set(path, literal)
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == bold
+        );
     }
     let path = "/body/p[1]/r[1]";
     let size = props! { litchi_ops::Key::wire("size") => "16pt" };
@@ -868,7 +880,7 @@ fn doc_with_run_modifiers(group: [u8; 10]) -> Vec<u8> {
 }
 
 #[test]
-fn formatting_no_ops_follow_the_last_reset_of_each_property() {
+fn formatting_no_ops_require_a_literal_after_a_reset() {
     let run = "/body/p[1]/r[1]";
     // Plain, a style-relative bold toggle, then a font size multiplier.
     let bytes = doc_with_run_modifiers([0x33, 0x2a, 0, 0x35, 8, 0x81, 0x4d, 0x4a, 100, 0]);
@@ -878,7 +890,13 @@ fn formatting_no_ops_follow_the_last_reset_of_each_property() {
             let edited = file
                 .set(path, props! { litchi_ops::Key::wire(key) => value })
                 .unwrap();
-            assert_eq!(edited.to_bytes().unwrap(), bytes);
+            let output = edited.to_bytes().unwrap();
+            assert!(output != bytes);
+            let repeat = open_bytes(output.clone())
+                .unwrap()
+                .set(path, props! {litchi_ops::Key::wire(key)=>value})
+                .unwrap();
+            assert!(repeat.to_bytes().unwrap() == output);
         }
     }
 

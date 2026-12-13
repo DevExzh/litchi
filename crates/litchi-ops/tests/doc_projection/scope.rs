@@ -176,3 +176,41 @@ fn repeating_a_set_cannot_format_an_unselected_neighbor() {
     }
     assert_eq!(refused, 36);
 }
+
+#[test]
+fn a_leading_section_mark_keeps_the_heading_editable() {
+    let row = include_str!("paper.cases")
+        .lines()
+        .find(|line| line.starts_with("pap-0-2-bold-single\t"))
+        .unwrap();
+    let (_, mut bytes) = case(row);
+    assert_eq!(bytes[2560..2562], *b"T\0");
+    bytes[2560..2562].copy_from_slice(&[0x0c, 0]);
+    let file = open_bytes(bytes.clone()).unwrap();
+    assert_eq!(property(&file, FIRST, "bold").as_deref(), Some("true"));
+    let assignment = props! {Key::wire("bold")=>false};
+    let edited = file.set(FIRST, assignment.clone()).unwrap();
+    assert_eq!(file.text().unwrap(), edited.text().unwrap());
+    let out = edited.to_bytes().unwrap();
+    assert!(out != bytes);
+    let reopened = open_bytes(out.clone()).unwrap();
+    assert_eq!(property(&reopened, FIRST, "bold").as_deref(), Some("false"));
+    assert!(reopened.set(FIRST, assignment).unwrap().to_bytes().unwrap() == out);
+}
+
+#[test]
+fn a_late_language_conflict_rolls_back_the_transaction() {
+    let row = include_str!("locale.cases")
+        .lines()
+        .find(|line| line.starts_with("locale-6d48-6d48-0-1\t"))
+        .unwrap();
+    let (_, bytes) = case(row);
+    let file = open_bytes(bytes.clone()).unwrap();
+    let result = file.edit(|edit| {
+        edit.set("/body/p[2]", props! {Key::wire("italic")=>true})?;
+        edit.set(FIRST, props! {Key::wire("lang.latin")=>"en-US"})?;
+        Ok(())
+    });
+    assert_eq!(result.unwrap_err().code(), Code::UnsupportedCapability);
+    assert!(file.to_bytes().unwrap() == bytes);
+}

@@ -93,11 +93,11 @@ fn split_runs_keep_their_addresses_and_edit_scope() {
                 if separate {
                     assert_eq!(runs[1].0, &PARAGRAPH[end..]);
                 }
-                // The unsupported modifier and majority records require a
+                // Relative, unsupported and majority operands require a
                 // literal unless an explicit operand supersedes them. In the
                 // last plain-reset case the two readers disagree on the span
                 // with the reset, whichever side of the split it occupies.
-                let uncertain = matches!(case, 2..=6) || case == 11 && first == &right;
+                let uncertain = matches!(case, 0..=6) || case == 11 && first == &right;
                 let current = runs[0].1[i];
                 for value in [current, !current] {
                     let prop = props! {Key::wire(key)=>value};

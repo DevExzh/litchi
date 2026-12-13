@@ -407,6 +407,19 @@ fn run_formatting(key: &str, value: &PropValue<'_>) -> Result<Option<RunValue>> 
     Ok(Some(v))
 }
 
+fn run_check(value: RunValue) -> FormatChecks {
+    match value {
+        RunValue::Underline(_) => FormatChecks::UNDERLINE,
+        RunValue::Spacing(_) => FormatChecks::SPACING,
+        RunValue::Highlight(_) => FormatChecks::HIGHLIGHT,
+        RunValue::LatinLanguage(_) => FormatChecks::LATIN_LANGUAGE,
+        RunValue::EastAsianLanguage(_) => FormatChecks::EAST_ASIAN_LANGUAGE,
+        RunValue::ComplexScriptLanguage(_) => FormatChecks::COMPLEX_SCRIPT_LANGUAGE,
+        RunValue::Hidden(_) => FormatChecks::HIDDEN,
+        RunValue::DoubleStrike(_) => FormatChecks::DOUBLE_STRIKE,
+    }
+}
+
 fn holds_run_value(run: &RunFormatting, value: RunValue) -> bool {
     let p = run.properties();
     let (check, matches) = match value {
@@ -501,6 +514,7 @@ enum Target {
         paragraph: Position,
         start: u32,
         end: u32,
+        ordinal: Position,
         run: Box<litchi_doc::Run>,
         spans: Vec<(RunFormatting, Option<String>)>,
     },
@@ -536,6 +550,7 @@ impl Target {
                 paragraph,
                 start,
                 end,
+                ordinal: node.own_position().ok_or_else(scope_error)?,
                 spans: if read_runs {
                     formatting_spans(node.doc, run)?
                 } else {
@@ -592,28 +607,103 @@ impl Target {
         };
         let required = match self {
             Self::Paragraph { runs, .. } => runs.iter().any(|(r, _)| needs_patch(r)),
-            Self::Run { spans, .. } => spans.len() > 1 || spans.iter().any(|(r, _)| needs_patch(r)),
+            Self::Run { spans, run, .. } => {
+                run.text().is_ok_and(|t| t.starts_with('\x0c'))
+                    || spans.len() > 1
+                    || spans.iter().any(|(r, _)| needs_patch(r))
+            },
         };
         required.then_some((property, value))
     }
 
-    /// Whether every run of the target already reads as `format`.
-    fn holds(&self, format: &Format) -> bool {
+    fn spans(&self) -> &[(RunFormatting, Option<String>)] {
         match self {
-            Self::Paragraph { runs, .. } => {
-                !runs.is_empty()
-                    && runs
-                        .iter()
-                        .all(|(run, font)| format.holds(run, font.as_deref()))
-            },
-            Self::Run { spans, .. } => {
-                !spans.is_empty()
-                    && spans
-                        .iter()
-                        .all(|(r, font)| format.holds(r, font.as_deref()))
-            },
+            Self::Paragraph { runs, .. } => runs,
+            Self::Run { spans, .. } => spans,
         }
     }
+
+    fn holds(&self, format: &Format) -> bool {
+        holds_format(self.spans(), format)
+    }
+}
+
+// Check the private candidate before it can leave the atomic step. Equal
+// inline properties can merge spans whose effective formatting differs.
+fn check_boundaries(after: &Doc, targets: &[Target], assignment: &Assignment) -> Result<()> {
+    for target in targets {
+        let Target::Run {
+            paragraph,
+            ordinal,
+            start,
+            end,
+            ..
+        } = target
+        else {
+            continue;
+        };
+        let p = after
+            .reader()?
+            .body_paragraph(*paragraph)?
+            .ok_or_else(scope_error)?;
+        let selected = p.iter_runs().nth(ordinal.get()).ok_or_else(scope_error)?;
+        let range = selected.cp_range().ok_or_else(scope_error)?;
+        let origin = p.content_cp_range().ok_or_else(scope_error)?.start();
+        if range.start() == origin.saturating_add(*start)
+            && range.end() == origin.saturating_add(*end)
+            && assignment.text.is_none()
+        {
+            continue;
+        }
+        let spans = formatting_spans(after, selected)?;
+        if assignment
+            .text
+            .as_ref()
+            .is_some_and(|text| selected.text().ok() != Some(text.as_str()))
+            || !assignment.formats.iter().all(|f| holds_format(&spans, f))
+            || !assignment
+                .run_values
+                .iter()
+                .all(|v| holds_value(&spans, *v))
+        {
+            return Err(scope_error());
+        }
+    }
+    Ok(())
+}
+
+fn scope_error() -> Error {
+    Error::new(Code::UnsupportedCapability,"the DOC formatting edit would change the addressed run and affect neighboring text on repetition").with_format(FileFormat::Doc)
+}
+
+fn uniform_source(spans: &[(RunFormatting, Option<String>)], key: FormatChecks) -> bool {
+    let Some((first, _)) = spans.first() else {
+        return false;
+    };
+    let literal = first.has_literal(key);
+    spans
+        .iter()
+        .all(|(span, _)| span.has_literal(key) == literal)
+}
+
+fn holds_format(spans: &[(RunFormatting, Option<String>)], format: &Format) -> bool {
+    let property = match format {
+        Format::Bold(_) => FormatChecks::BOLD,
+        Format::Italic(_) => FormatChecks::ITALIC,
+        Format::Size(_) => FormatChecks::SIZE,
+        Format::Color(_) => FormatChecks::COLOR,
+        Format::Font(_) => FormatChecks::FONT,
+        Format::Style(_) => FormatChecks::STYLE,
+    };
+    uniform_source(spans, property)
+        && spans
+            .iter()
+            .all(|(run, font)| format.holds(run, font.as_deref()))
+}
+
+fn holds_value(spans: &[(RunFormatting, Option<String>)], value: RunValue) -> bool {
+    uniform_source(spans, run_check(value))
+        && spans.iter().all(|(span, _)| holds_run_value(span, value))
 }
 
 fn formatting_spans(
@@ -889,6 +979,11 @@ impl Doc {
                     ));
                 }
                 for format in &assignment.formats {
+                    if matches!(format, Format::Color(None))
+                        && (changed_style || !target.holds(format))
+                    {
+                        changes.push(NativeFormatting::AutomaticColor(target.leaf(self)?));
+                    }
                     if let Some((property, enabled)) = target.byte_patch_toggle(format)
                         && (changed_style || !target.holds(format))
                     {
@@ -900,16 +995,16 @@ impl Doc {
                     }
                 }
                 for &value in &assignment.run_values {
-                    let holds = match target {
-                        Target::Paragraph { runs, .. } => {
-                            !runs.is_empty()
-                                && runs.iter().all(|(run, _)| holds_run_value(run, value))
-                        },
-                        Target::Run { spans, .. } => {
-                            !spans.is_empty()
-                                && spans.iter().all(|(r, _)| holds_run_value(r, value))
-                        },
-                    };
+                    if let RunValue::LatinLanguage(id) = value
+                        && !changed_style
+                        && target
+                            .spans()
+                            .iter()
+                            .any(|(span, _)| span.masks_latin_language(id))
+                    {
+                        return Err(Error::new(Code::UnsupportedCapability,"the DOC character style would override the requested language in LibreOffice").with_property_wire("lang.latin").with_format(FileFormat::Doc));
+                    }
+                    let holds = holds_value(target.spans(), value);
                     if changed_style || !holds {
                         changes.push(NativeFormatting::Run(target.leaf(self)?, value));
                     }
@@ -924,7 +1019,7 @@ impl Doc {
                         .iter()
                         .any(|f| matches!(f, Format::Style(_)) && !target.holds(f));
                 for format in &assignment.formats {
-                    if matches!(format, Format::Style(_))
+                    if matches!(format, Format::Style(_) | Format::Color(None))
                         || target.byte_patch_toggle(format).is_some()
                         || !style_changes_formatting && target.holds(format)
                     {
@@ -948,7 +1043,13 @@ impl Doc {
                     }
                 }
             }
-            self.publish(edit, operations, limits)
+            let candidate = self.publish(edit, operations, limits)?;
+            if operations > 0
+                && (!assignment.formats.is_empty() || !assignment.run_values.is_empty())
+            {
+                check_boundaries(&candidate.after, &targets, &assignment)?;
+            }
+            Ok(candidate)
         })();
         self.check_source_for_write()?;
         result

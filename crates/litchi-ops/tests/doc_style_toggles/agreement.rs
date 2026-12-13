@@ -62,7 +62,9 @@ fn verify(bytes: Vec<u8>, index: usize, ms: bool, office: bool, case: &str) {
             let output = result.to_bytes().unwrap();
             assert_eq!(
                 output == bytes,
-                value == original[index] && value == displayed[index],
+                value == original[index]
+                    && value == displayed[index]
+                    && super::can_skip(&bytes, index),
                 "{case} {key}={value}"
             );
             let reopened = open_bytes(output.clone()).unwrap();
@@ -406,6 +408,16 @@ fn plain_retains_inherited_proofing_and_highlight_in_explicit_format_queries() {
             "{key}"
         );
         let result = input.set(RUN, props! {Key::wire(key)=>value}).unwrap();
-        assert!(result.to_bytes().unwrap() == bytes, "{key}");
+        let written = result.to_bytes().unwrap();
+        assert!(written != bytes, "{key}");
+        assert!(
+            open_bytes(written.clone())
+                .unwrap()
+                .set(RUN, props! {Key::wire(key)=>value})
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == written
+        );
     }
 }

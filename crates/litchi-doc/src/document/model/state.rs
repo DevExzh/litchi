@@ -324,12 +324,4 @@ impl Document {
             (!part.is_empty()).then_some((part, record.direct_grpprl.as_slice()))
         })
     }
-
-    pub(crate) fn paragraph_style_at(&self, cp: u32) -> Option<u16> {
-        self.0
-            .pap_bin_table
-            .as_ref()?
-            .properties_at(cp)?
-            .style_index
-    }
 }

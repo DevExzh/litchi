@@ -47,7 +47,9 @@ fn toggle_references_remain_fixed_within_a_style() {
                 let output = file.set(RUN, property.clone()).unwrap().to_bytes().unwrap();
                 assert_eq!(
                     output == bytes,
-                    original[i] == value && (office.as_bytes()[i] == b'1') == value,
+                    original[i] == value
+                        && (office.as_bytes()[i] == b'1') == value
+                        && super::operands::can_skip(&bytes, i),
                     "{name} {key}={value}"
                 );
                 let mut wanted = original;

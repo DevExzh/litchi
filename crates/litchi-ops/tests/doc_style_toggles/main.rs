@@ -5,6 +5,9 @@ use litchi_ops::{File, Key, open_bytes, props};
 use std::path::PathBuf;
 
 mod agreement;
+#[path = "../support/doc_operands.rs"]
+mod operands;
+use operands::can_skip;
 mod segmentation;
 
 const RUN: &str = "/body/p[1]/r[1]";
@@ -96,7 +99,7 @@ fn check(name: &str, bytes: Vec<u8>, expected: [bool; 4]) {
             let data = changed.to_bytes().unwrap();
             assert_eq!(
                 data == bytes,
-                value == expected[index],
+                value == expected[index] && can_skip(&bytes, index),
                 "{name} {key}={value}"
             );
             let reopened = open_bytes(data.clone()).unwrap();
@@ -174,12 +177,12 @@ fn relative_toggles_use_the_style_even_after_plain() {
 }
 
 #[test]
-fn inherited_off_is_not_a_direct_override() {
+fn a_plain_reset_requires_an_explicit_off() {
     let bytes = styled_run(None, false, &[0x33, 0x2a, 0, 0x35, 8, 1]);
     let file = open_bytes(bytes.clone()).unwrap();
     for key in &KEYS[1..] {
         let out = file.set(RUN, props! {Key::wire(*key) => false}).unwrap();
-        assert!(out.to_bytes().unwrap() == bytes, "{key}");
+        assert!(out.to_bytes().unwrap() != bytes, "{key}");
     }
 }
 
@@ -267,7 +270,7 @@ fn resets_with_a_character_style_make_disputed_values_explicit() {
 }
 
 #[test]
-fn resetting_an_already_matching_direct_toggle_preserves_the_bytes() {
+fn a_direct_toggle_before_a_reset_is_reasserted_once() {
     for (index, opcode) in OPCODES.iter().enumerate() {
         for value in [false, true] {
             let [lo, hi] = opcode.to_le_bytes();
@@ -277,7 +280,13 @@ fn resetting_an_already_matching_direct_toggle_preserves_the_bytes() {
             let out = file
                 .set(RUN, props! { Key::wire(KEYS[index]) => value })
                 .unwrap();
-            assert!(bytes == out.to_bytes().unwrap(), "{}={value}", KEYS[index]);
+            let written = out.to_bytes().unwrap();
+            assert!(bytes != written, "{}={value}", KEYS[index]);
+            let repeated = open_bytes(written.clone())
+                .unwrap()
+                .set(RUN, props! {Key::wire(KEYS[index])=>value})
+                .unwrap();
+            assert!(repeated.to_bytes().unwrap() == written);
         }
     }
 }

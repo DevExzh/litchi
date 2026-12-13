@@ -115,3 +115,6 @@ fn run_addresses_text_and_markdown() {
 
 mod edits;
 mod scope;
+
+#[path = "../support/doc_operands.rs"]
+mod operands;

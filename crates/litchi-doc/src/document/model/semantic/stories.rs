@@ -609,6 +609,39 @@ impl Document {
         self.0.story_indexes.trim_clean()
     }
 
+    /// Resolve the paragraph enclosing a projected run. The CP of the
+    /// first stored character need not have the PAPX of its paragraph.
+    pub(crate) fn formatting_paragraph(
+        &self,
+        run: &Run,
+    ) -> Result<Option<&crate::parts::pap::ParagraphProperties>> {
+        let (Some(range), Some(table)) = (run.cp_range(), self.0.pap_bin_table.as_ref()) else {
+            return Ok(None);
+        };
+        for story in Story::ALL {
+            if !self
+                .story_range(story)?
+                .is_some_and(|r| r.contains(range.start()))
+            {
+                continue;
+            }
+            let index = self
+                .0
+                .story_indexes
+                .get_or_build(story, || StoryIndex::build(self, story))?;
+            let i = index
+                .paragraph_ends
+                .partition_point(|end| *end <= range.start());
+            let Some((start, end)) = index.paragraph_span(i) else {
+                return Ok(None);
+            };
+            return Ok(table
+                .paragraph_run_for_text(start, end, self.0.text_extractor.text_at_range(start, end))
+                .map(|p| p.format.properties.as_ref()));
+        }
+        Ok(None)
+    }
+
     /// The memoized index of `story`.
     fn story_index(&self, story: Story) -> Result<Arc<StoryIndex>> {
         let index = self

@@ -51,6 +51,7 @@ impl RevisionEditor {
             _ => None,
         };
         let mut baseline = None;
+        let mut literal = None;
         for group in self.character_groups(start, end)? {
             let selected = super::select_sprms(group, opcodes)?;
             let Some(property) = toggle else {
@@ -70,7 +71,38 @@ impl RevisionEditor {
                 };
                 resolve(Some(styles), Some(*paragraph), group, true)?
             };
-            if !source.toggles.matches(property, direct[2] == 1) {
+            let direct_value = source.has_literal(property);
+            if literal
+                .replace(direct_value)
+                .is_some_and(|prior| prior != direct_value)
+                || !source.has_toggle_value(property, direct[2] == 1)
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Check the independence of a proposed language operand against the
+    /// staged groups, including any earlier style change in this edit.
+    pub(crate) fn accepts_latin_language(&self, start: u32, end: u32, id: u16) -> Result<bool> {
+        let mut baseline = None;
+        for group in self.character_groups(start, end)? {
+            if !super::strict_sprms(group)?
+                .iter()
+                .any(|s| s.opcode == crate::sprm_operations::SPRM_C_ISTD)
+            {
+                continue;
+            }
+            if baseline.is_none() {
+                baseline = self.toggle_baseline(start, end)?;
+            }
+            let Some((styles, style)) = &baseline else {
+                return Ok(false);
+            };
+            if crate::formatting::resolution::resolve(Some(styles), Some(*style), group, true)?
+                .masks_latin_language(id)
+            {
                 return Ok(false);
             }
         }
