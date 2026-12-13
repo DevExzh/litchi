@@ -186,6 +186,13 @@ fn register_styles(
     builder: &mut Builder,
     recorder: &mut Recorder<'_>,
 ) -> Result<Vec<u32>> {
+    if source == FileFormat::Xlsx
+        && let Some(normal) = workbook.styles.style_xfs.first()
+    {
+        builder
+            .styles_mut()
+            .set_normal_protection(normal.locked, normal.hidden);
+    }
     let default = workbook.styles.cell_xfs.first();
     if let Some(xf) = default {
         builder
@@ -576,7 +583,7 @@ pub(crate) fn write(
                     )?;
                 }
                 target.set_cell_with_style(cell.row, cell.column, plain, index);
-            } else if cell.xf != 0 {
+            } else if cell.xf != 0 || (source == FileFormat::Xlsx && sheet.protection.protected) {
                 target.set_cell_with_style(cell.row, cell.column, CellValue::Empty, index);
             }
             if cell.xf != 0 && index == 0 {
@@ -627,6 +634,18 @@ pub(crate) fn write(
             }
             if info.hidden {
                 target.set_row_hidden(*row, true);
+            }
+            // A row default also governs blanks outside the stored cells.
+            // BrtRowHdr currently carries only height and visibility here.
+            if sheet.protection.protected && info.xf.is_some() {
+                recorder.degraded(
+                    Category::Protection,
+                    Location::Row {
+                        sheet: sheet_index,
+                        row: *row,
+                    },
+                    Reason::NotYetSupported,
+                )?;
             }
             if info.outline > 0 || info.xf.is_some() {
                 recorder.degraded(

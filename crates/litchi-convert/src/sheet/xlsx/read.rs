@@ -122,8 +122,8 @@ pub(in crate::sheet) fn read_for_binary(
         package,
         recorder,
         StyleReader {
-            resolve_defaults: false,
             binary: true,
+            ..Default::default()
         },
         |_| {},
     )
@@ -172,7 +172,7 @@ pub(in crate::sheet) fn read_for_ods(
         recorder,
         StyleReader {
             resolve_defaults: true,
-            binary: false,
+            ..Default::default()
         },
         record_date,
     )
@@ -563,6 +563,7 @@ fn intern<T: PartialEq>(table: &mut Vec<T>, value: T) -> u32 {
 struct StyleReader {
     resolve_defaults: bool,
     binary: bool,
+    implicit: u32,
 }
 
 impl StyleReader {
@@ -588,6 +589,11 @@ impl StyleReader {
                 && !styles.number_formats.iter().any(|(held, _)| *held == id)
             {
                 styles.number_formats.push((id, code.to_owned()));
+            }
+            if self.binary && index == 0 {
+                let normal = format.normal_protection();
+                styles.style_xfs[0].locked = normal.and_then(|p| p.locked()).unwrap_or(true);
+                styles.style_xfs[0].hidden = normal.and_then(|p| p.hidden()).unwrap_or(false);
             }
             let protection = format.protection();
             let xf = Xf {
@@ -617,6 +623,16 @@ impl StyleReader {
         if styles.cell_xfs.is_empty() {
             styles.cell_xfs.push(Xf::default());
         }
+        if self.binary {
+            let normal = &styles.style_xfs[0];
+            let zero = &styles.cell_xfs[0];
+            if (normal.locked, normal.hidden) != (zero.locked, zero.hidden) {
+                let mut implicit = zero.clone();
+                implicit.locked = normal.locked;
+                implicit.hidden = normal.hidden;
+                self.implicit = intern(&mut styles.cell_xfs, implicit);
+            }
+        }
         map
     }
 
@@ -644,7 +660,7 @@ impl StyleReader {
                     .get(index)
                     .filter(|span| span.first <= col)
                     .and_then(|span| span.xf)
-                    .unwrap_or(0)
+                    .unwrap_or(self.implicit)
             },
             _ => 0,
         }

@@ -43,6 +43,7 @@ pub struct StylesWriter {
     cell_xfs: Vec<(CellFormat, u8, u16)>,
     named: Vec<(usize, String)>,
     default_protection: u8,
+    normal_protection: u8,
     number_formats: Vec<String>,
     /// Differential formatting styles referenced by conditional formatting rules
     dxfs: Vec<DxfStyle>,
@@ -64,6 +65,7 @@ impl StylesWriter {
             cell_xfs: Vec::new(),
             named: Vec::new(),
             default_protection: LOCKED,
+            normal_protection: LOCKED,
             number_formats: Vec::new(),
             dxfs: Vec::new(),
         }
@@ -141,6 +143,13 @@ impl StylesWriter {
     pub fn add_cell_xf(&mut self, format: CellFormat) -> usize {
         self.cell_xfs.push((format, LOCKED, 0));
         self.cell_xfs.len()
+    }
+
+    /// Set the built-in Normal style's protection, separately from the
+    /// cell format at index zero. It applies to cells without a format.
+    pub fn set_normal_protection(&mut self, locked: bool, formula_hidden: bool) {
+        self.normal_protection =
+            if locked { LOCKED } else { 0 } | if formula_hidden { FORMULA_HIDDEN } else { 0 };
     }
 
     /// Set the effective lock and formula visibility on a worksheet XF.
@@ -393,11 +402,16 @@ impl StylesWriter {
         writer.write_record(kind::BEGIN_CELL_STYLE_XFS, &count_data)?;
 
         // Parent index 0xFFFF to indicate no parent XF, matching SheetJS.
-        Self::write_xf_record(writer, 0xFFFF, LOCKED)?;
+        Self::write_xf_record(
+            writer,
+            0xFFFF,
+            self.normal_protection,
+            self.normal_protection,
+        )?;
 
         for (index, _) in &self.named {
             let (xf, flags, _) = &self.cell_xfs[*index];
-            Self::write_cell_xf_record(writer, xf, *flags, u16::MAX)?;
+            Self::write_cell_xf_record(writer, xf, *flags, u16::MAX, *flags)?;
         }
         writer.write_record(kind::END_CELL_STYLE_XFS, &[])?;
         Ok(())
@@ -411,9 +425,19 @@ impl StylesWriter {
         writer.write_record(kind::BEGIN_CELL_XFS, &count_data)?;
 
         // Parent index 0 for the normal cell XF.
-        Self::write_xf_record(writer, 0, self.default_protection)?;
+        Self::write_xf_record(writer, 0, self.default_protection, self.normal_protection)?;
         for (xf, flags, parent) in &self.cell_xfs {
-            Self::write_cell_xf_record(writer, xf, *flags, *parent)?;
+            Self::write_cell_xf_record(
+                writer,
+                xf,
+                *flags,
+                *parent,
+                if *parent == 0 {
+                    self.normal_protection
+                } else {
+                    *flags
+                },
+            )?;
         }
 
         writer.write_record(kind::END_CELL_XFS, &[])?;
@@ -582,6 +606,7 @@ impl StylesWriter {
         writer: &mut Encoder<W>,
         ixfe_parent: u16,
         protection: u8,
+        normal: u8,
     ) -> Result<()> {
         let mut xf_data = Vec::new();
         let mut temp_writer = Encoder::new(&mut xf_data, crate::raw::Limits::DEFAULT);
@@ -595,7 +620,7 @@ impl StylesWriter {
         temp_writer.write_u8(0)?; // indent
         temp_writer.write_u8(0)?; // flags
         temp_writer.write_u8(protection)?;
-        temp_writer.write_u8(if protection == LOCKED {
+        temp_writer.write_u8(if protection == normal {
             0
         } else {
             APPLY_PROTECTION
@@ -611,6 +636,7 @@ impl StylesWriter {
         xf: &CellFormat,
         protection: u8,
         parent: u16,
+        inherited: u8,
     ) -> Result<()> {
         let mut data = Vec::with_capacity(16);
         let mut temp = Encoder::new(&mut data, crate::raw::Limits::DEFAULT);
@@ -630,7 +656,7 @@ impl StylesWriter {
                 | (alignment.text_direction & 0x03) << 2
                 | if alignment.shrink_to_fit { 0x01 } else { 0 },
         )?;
-        temp.write_u8(if protection == LOCKED {
+        temp.write_u8(if protection == inherited {
             0
         } else {
             APPLY_PROTECTION
@@ -846,6 +872,7 @@ mod tests {
                 &mut Encoder::new(&mut bytes, crate::raw::Limits::DEFAULT),
                 parent,
                 LOCKED,
+                LOCKED,
             )
             .unwrap();
             assert_ne!(bytes[bytes.len() - 3] & 0x10, 0);
@@ -856,6 +883,7 @@ mod tests {
             &CellFormat::default(),
             LOCKED,
             0,
+            LOCKED,
         )
         .unwrap();
         assert_ne!(bytes[bytes.len() - 3] & 0x10, 0);
