@@ -253,6 +253,15 @@ pub fn read_override(xml: &[u8], limits: Limits) -> Result<Override> {
     })
 }
 
+/// Check a retained override while editing another theme part. Producer
+/// labels remain opaque, as in [`read_for_edit`]. No scheme is authored.
+///
+/// # Errors
+/// Rejects malformed theme markup, invalid bindings and exceeded limits.
+pub fn validate_retained_override(xml: &[u8], limits: Limits) -> Result<()> {
+    parse_part(xml, "themeOverride", limits, true).map(|_| ())
+}
+
 /// Replace a direct `clrScheme` or `fontScheme` child of `themeElements`.
 ///
 /// Replacement is refused when the source scheme contains namespace-qualified,
@@ -1278,7 +1287,7 @@ fn attr(
 }
 
 fn theme_root_namespace(xml: &[u8], limits: Limits) -> Result<&'static [u8]> {
-    let mut reader = NsReader::from_reader(xml);
+    let mut reader = NsReader::strict(xml);
     reader.config_mut().check_end_names = true;
     reader
         .resolver_mut()
@@ -2025,7 +2034,7 @@ enum SourceRootPhase {
 }
 
 fn source_stats(xml: &[u8], target: &Range<usize>, limits: Limits) -> Result<SourceStats> {
-    let mut reader = NsReader::from_reader(xml);
+    let mut reader = NsReader::strict(xml);
     let origin = ReaderOrigin::of(xml);
     reader.config_mut().check_end_names = true;
     reader
@@ -3074,6 +3083,17 @@ mod tests {
 
     fn valid_palette_fragment() -> Vec<u8> {
         encode_palette_fragment(&palette()).unwrap()
+    }
+
+    #[test]
+    fn retaining_an_override_does_not_change_public_validation() {
+        let slot = String::from_utf8(encode_palette_fragment(&palette()).unwrap()).unwrap();
+        let xml = format!(
+            r#"<a:themeOverride xmlns:a="{NAMESPACE}">{}</a:themeOverride>"#,
+            slot.replacen("name=\"Office\"", "name=\"\"", 1)
+        );
+        assert!(read_override(xml.as_bytes()).is_err());
+        validate_retained_override(xml.as_bytes(), Limits::DEFAULT).unwrap();
     }
 
     #[test]

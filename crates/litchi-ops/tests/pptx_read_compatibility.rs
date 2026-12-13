@@ -578,3 +578,52 @@ fn encoded_declarations_match_the_lexical_readers() {
 fn producer_paints_and_themes_match_the_document_readers() {
     check_corpus("gov", include_str!("golden/pptx_govdocs_read.json"), 27);
 }
+
+#[test]
+#[ignore = "requires the original GovDocs1 presentation corpus"]
+fn an_unrelated_theme_override_is_preserved_during_a_color_edit() {
+    let dir = std::env::var_os("LITCHI_PPTX_READ_CORPUS").unwrap();
+    let bytes = std::fs::read(Path::new(&dir).join("gov/598937.pptx")).unwrap();
+    let override_name = litchi_opc::PackURI::new("/ppt/theme/themeOverride1.xml").unwrap();
+    let before = pptx::Package::from_bytes(&bytes).unwrap();
+    let theme = pptx::shape::theme::presentation_theme(before.opc().unwrap())
+        .unwrap()
+        .unwrap();
+    let original = before
+        .opc()
+        .unwrap()
+        .get_part(&override_name)
+        .unwrap()
+        .blob();
+    assert!(
+        before.presentation().unwrap().slide_layouts().unwrap()[0]
+            .theme_override()
+            .is_err()
+    );
+    for mode in [SourceMode::Auto, SourceMode::Eager] {
+        let file = open_bytes_with(bytes.clone(), &OpenOptions::new().source_mode(mode)).unwrap();
+        let edited = file
+            .set(
+                "/",
+                litchi_ops::props! {litchi_ops::Key::wire("theme.color.accent1")=>"336699"},
+            )
+            .unwrap();
+        let result = pptx::Package::from_bytes(&edited.to_bytes().unwrap()).unwrap();
+        let opc = result.opc().unwrap();
+        assert_eq!(opc.get_part(&override_name).unwrap().blob(), original);
+        assert!(
+            result.presentation().unwrap().slide_layouts().unwrap()[0]
+                .theme_override()
+                .is_err()
+        );
+        let model = litchi_drawingml::theme::codec::read_for_edit(
+            opc.get_part(&theme).unwrap().blob(),
+            Default::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            model.colors.color(litchi_drawingml::theme::Slot::Accent1),
+            Some(&litchi_drawingml::theme::Color::rgb("336699").unwrap())
+        );
+    }
+}

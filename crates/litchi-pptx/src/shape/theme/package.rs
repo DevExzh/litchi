@@ -375,10 +375,12 @@ fn validate_graph(package: &OpcPackage, editing: bool) -> Result<()> {
                 }
                 let target = relationship.target_partname()?;
                 require_type(package, &target, ct::OFC_THEME_OVERRIDE)?;
-                let _ = codec::read_override(
-                    package.get_part(&target)?.blob(),
-                    codec::Limits::DEFAULT,
-                )?;
+                let xml = package.get_part(&target)?.blob();
+                if editing {
+                    codec::validate_retained_override(xml, codec::Limits::DEFAULT)?;
+                } else {
+                    codec::read_override(xml, codec::Limits::DEFAULT)?;
+                }
             }
         }
     }
