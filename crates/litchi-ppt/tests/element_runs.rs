@@ -200,3 +200,82 @@ fn outline_text_hyperlinks_are_read() {
         "{urls:?}"
     );
 }
+
+#[test]
+fn formatting_preserves_utf16_boundaries_and_replays_both_record_edits() {
+    use litchi_ppt::slide_order::DrawingChange;
+    use litchi_ppt::text_edit::{ParagraphFormat, TextStyle};
+    use litchi_ppt::text_run::ParagraphAlignment;
+
+    let target = ShapeTarget::new(Position::new(0), Position::new(0));
+    let package = Package::from_bytes(&built()).unwrap();
+    let mut seed = package.edit().unwrap();
+    seed.set_shape_text(target, "A📊\rSecond").unwrap();
+    let source = seed.commit().unwrap().into_package();
+    let before = source.to_bytes().unwrap();
+    let paragraph = TextStyle {
+        paragraph: ParagraphFormat {
+            alignment: Some(ParagraphAlignment::Right),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let raised = TextStyle {
+        baseline: Some(20),
+        ..Default::default()
+    };
+    let paint = [
+        DrawingChange::Name("Revenue".into()),
+        DrawingChange::Fill(Some([1, 2, 3])),
+    ];
+    let mut edit = source.edit().unwrap();
+    assert!(edit.set_text_style(target, None, 0..3, &paragraph).is_err());
+    assert!(edit.set_text_style(target, None, 2..3, &raised).is_err());
+    assert!(
+        edit.set_drawing(
+            target,
+            None,
+            &[
+                paint[0].clone(),
+                DrawingChange::Description("bad\0value".into())
+            ]
+        )
+        .is_err()
+    );
+    assert!(edit.commit().unwrap().patch().is_noop());
+
+    let mut edit = source.edit().unwrap();
+    edit.set_text_style(target, None, 0..4, &paragraph).unwrap();
+    edit.set_text_style(target, None, 1..3, &raised).unwrap();
+    edit.set_drawing(target, None, &paint).unwrap();
+    let commit = edit.commit().unwrap();
+    let published = source.apply(commit.patch()).unwrap().into_package();
+    let body = runs(&published, 0, 0);
+    assert_eq!(body.text(), "A📊\rSecond");
+    assert_eq!(
+        body.runs()
+            .iter()
+            .find(|r| r.start == 1)
+            .unwrap()
+            .format
+            .position(),
+        Some(20)
+    );
+    assert_eq!(
+        body.paragraph_style_at(0).unwrap().1.text_alignment(),
+        Some(ParagraphAlignment::Right)
+    );
+    assert_ne!(
+        body.paragraph_style_at(4).unwrap().1.text_alignment(),
+        Some(ParagraphAlignment::Right)
+    );
+    assert_eq!(
+        published
+            .apply(&commit.patch().inverse())
+            .unwrap()
+            .into_package()
+            .to_bytes()
+            .unwrap(),
+        before
+    );
+}

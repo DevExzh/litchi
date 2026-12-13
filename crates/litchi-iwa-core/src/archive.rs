@@ -4445,10 +4445,22 @@ impl Archive {
             let selected = selected_identifier
                 .is_none_or(|identifier| archive_info.identifier == Some(identifier));
             let source_provenance = if selected {
-                let canonical_header = encode_archive_info(&archive_info, limits)?;
-                if header == canonical_header.as_slice() {
+                // Most headers are already canonical. Compare against the
+                // admitted fields in place, without building another codec
+                // object graph or allocating a serialization for each one.
+                let mut probe = CanonicalHeaderProbe::new(Some(header));
+                emit_archive_header(
+                    &mut probe,
+                    &archive_info,
+                    archive_info
+                        .message_infos
+                        .iter()
+                        .map(|info| (info.type_, info.length as usize)),
+                )?;
+                if probe.finish().1 {
                     None
                 } else {
+                    let canonical_header = encode_archive_info(&archive_info, limits)?;
                     Some(SourceProvenance::from_headers(
                         header,
                         &canonical_header,
@@ -10075,22 +10087,32 @@ fn emit_canonical_archive_info(
     probe: &mut CanonicalHeaderProbe<'_>,
     object: &ArchiveObject,
 ) -> Result<()> {
-    let info = &object.archive_info;
+    emit_archive_header(
+        probe,
+        &object.archive_info,
+        object
+            .messages
+            .iter()
+            .map(|message| (message.type_, message.data.len())),
+    )
+}
+
+fn emit_archive_header(
+    probe: &mut CanonicalHeaderProbe<'_>,
+    info: &ArchiveInfo,
+    messages: impl Iterator<Item = (u32, usize)>,
+) -> Result<()> {
     if let Some(identifier) = info.identifier {
         probe.varint_field(1, identifier)?;
     }
-    for (message_info, message) in info.message_infos.iter().zip(&object.messages) {
+    for (message_info, (type_, length)) in info.message_infos.iter().zip(messages) {
         let payload_length = if probe.is_comparing() {
             None
         } else {
-            Some(encoded_message_info_length(
-                message_info,
-                message.type_,
-                message.data.len(),
-            )?)
+            Some(encoded_message_info_length(message_info, type_, length)?)
         };
         probe.length_delimited_field(2, payload_length, |probe| {
-            emit_canonical_message_info(probe, message_info, message.type_, message.data.len())
+            emit_canonical_message_info(probe, message_info, type_, length)
         })?;
     }
     if let Some(should_merge) = info.should_merge {

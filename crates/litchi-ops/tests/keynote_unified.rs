@@ -1694,3 +1694,51 @@ fn notes_runs_take_character_properties() {
     assert_eq!(text(&reopened, run).as_deref(), Some("the other point"));
     assert_eq!(prop(&reopened, run, "italic").as_deref(), Some("true"));
 }
+
+#[test]
+fn adding_notes_fills_empty_storage_and_preserves_existing_notes_on_refusal() {
+    let file = create(FileFormat::Keynote).unwrap();
+    let before = file.to_bytes().unwrap();
+    let notes = || NewNode::wire("notes").prop(litchi_ops::Key::wire("text"), "Speaker 🚀");
+    let added = file.add("/slide[1]", notes()).unwrap();
+    assert_eq!(added.path.to_string(), "/slide[1]/notes");
+    let next = reopen(&added.file);
+    assert_eq!(
+        text(&next, "/slide[1]/notes").as_deref(),
+        Some("Speaker 🚀")
+    );
+    let same = next
+        .set(
+            "/slide[1]/notes",
+            props! {litchi_ops::Key::wire("text") => "Speaker 🚀"},
+        )
+        .unwrap();
+    assert_eq!(same.to_bytes().unwrap(), next.to_bytes().unwrap());
+    assert_eq!(
+        next.add("/slide[1]", notes()).unwrap_err().code(),
+        Code::InvalidValue
+    );
+    let items = litchi_ops::batch::from_bytes(
+        br#"[
+        {"command":"add","parent":"/slide[1]","type":"notes","props":{"text":"First"}},
+        {"command":"set","path":"/slide[1]/notes","props":{"text":"Updated"}}
+    ]"#,
+        &Default::default(),
+    )
+    .unwrap();
+    let committed = file.batch(&items, BatchMode::Atomic).unwrap();
+    assert_eq!(
+        text(&reopen(committed.file()), "/slide[1]/notes").as_deref(),
+        Some("Updated")
+    );
+    assert_eq!(
+        committed
+            .patch()
+            .inverse()
+            .apply(committed.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        before
+    );
+}

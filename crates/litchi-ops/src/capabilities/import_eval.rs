@@ -6,7 +6,13 @@
 use super::RETAINED_SOURCE;
 use super::{Capabilities, Refusal, Support, Verb};
 use crate::Code;
-#[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls", feature = "ods"))]
+#[cfg(any(
+    feature = "xlsx",
+    feature = "xlsb",
+    feature = "xls",
+    feature = "ods",
+    feature = "numbers"
+))]
 use crate::read::Adapter;
 
 /// Import or evaluation on a format without worksheets.
@@ -37,6 +43,18 @@ impl Capabilities {
     pub(super) fn import_eval_support(&self, verb: Verb) -> Support {
         if let Some(refusal) = self.read_refusal() {
             return refusal.support();
+        }
+        #[cfg(feature = "numbers")]
+        if self.adapter() == Some(Adapter::Numbers) {
+            return match verb {
+                Verb::Import => Support::Supported,
+                _ => Refusal {
+                    code: Code::UnsupportedCapability,
+                    follow_up: "use the cached value of the Numbers cell",
+                    reason: "the evaluation engine does not evaluate Numbers formulas",
+                }
+                .support(),
+            };
         }
         #[cfg(feature = "ods")]
         if self.adapter() == Some(Adapter::Ods) {

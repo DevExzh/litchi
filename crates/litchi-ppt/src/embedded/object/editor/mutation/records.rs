@@ -22,10 +22,10 @@ pub(crate) fn replace_persisted_record(
         ));
     }
 
-    let mut candidate = editor.clone();
-    candidate.staged_storage.insert(persist_id, record);
-    candidate.state = candidate.state.with_staged_change();
-    *editor = candidate;
+    // All fallible checks precede insertion. Keep earlier staged slides in
+    // place as the batch adds each complete persist record.
+    editor.staged_storage.insert(persist_id, record);
+    editor.state = editor.state.with_staged_change();
     Ok(())
 }
 

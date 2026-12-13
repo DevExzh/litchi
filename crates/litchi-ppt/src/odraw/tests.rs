@@ -354,3 +354,175 @@ fn ppt_client_anchor_projects_small_rect_order() {
     assert_eq!((anchor.right(), anchor.bottom()), (110, 70));
     assert_eq!((anchor.width(), anchor.height()), (100, 50));
 }
+
+#[test]
+fn drawing_text_visits_nested_siblings_in_wire_order_and_checks_ignored_tails() {
+    let textbox = |s: &[u8]| {
+        record(
+            0,
+            0,
+            RecordKind::ClientTextbox.raw(),
+            &record(0, 0, 4008, s),
+        )
+    };
+    let nested = record(
+        15,
+        0,
+        RecordKind::SpContainer.raw(),
+        &[textbox(b"two"), textbox(b"three")].concat(),
+    );
+    let group = record(
+        15,
+        0,
+        RecordKind::SpgrContainer.raw(),
+        &[textbox(b"one"), nested, textbox(b"four")].concat(),
+    );
+    let mut data = [group, textbox(b"five")].concat();
+    let root = |d: &[u8]| record(15, 0, RecordKind::DgContainer.raw(), d);
+    let limits = crate::SourceLimits::default();
+    assert_eq!(
+        text_from_drawing(&root(&data), limits).unwrap(),
+        "one\ntwo\nthree\nfour\nfive\n"
+    );
+    data.push(0);
+    assert!(text_from_drawing(&root(&data), limits).is_err());
+}
+
+#[test]
+fn grouped_text_resumes_each_parent_after_a_deeply_nested_shape() {
+    let textbox = |text: &[u8]| record(0, 0, RecordKind::ClientTextbox.raw(), text);
+    let atom = |text: &[u8]| record(0, 0, 4008, text);
+    let first = record(15, 0, 1000, &atom(b"inner"));
+    let mut group = textbox(&[first, atom(b"outer")].concat());
+    for word in [b"third".as_slice(), b"second", b"first"] {
+        group = record(
+            15,
+            0,
+            RecordKind::SpgrContainer.raw(),
+            &[group, textbox(&atom(word))].concat(),
+        );
+    }
+    let root = record(15, 0, RecordKind::DgContainer.raw(), &group);
+    let read = |depth| {
+        let limits = crate::SourceLimits::builder()
+            .max_depth(depth)
+            .unwrap()
+            .build()
+            .unwrap();
+        text_from_drawing(&root, limits)
+    };
+    assert_eq!(read(3).unwrap(), "inner\nouter\nthird\nsecond\nfirst\n");
+    assert!(matches!(
+        read(2),
+        Err(crate::package::Error::Limit {
+            kind: crate::SourceLimitKind::Depth,
+            observed: 3,
+            maximum: 2,
+        })
+    ));
+}
+
+#[test]
+fn drawing_sibling_and_pending_counts_use_ppt_event_limits() {
+    // The original eager reader checks the number of pending siblings
+    // before admitting each record, then charges visits in drawing order.
+    let textbox = record(
+        0,
+        0,
+        RecordKind::ClientTextbox.raw(),
+        &record(0, 0, 4008, b"x"),
+    );
+    for width in (1..=32).chain([63, 64, 65, 129]) {
+        let siblings = textbox.repeat(width);
+        let group = record(15, 0, RecordKind::SpgrContainer.raw(), &siblings);
+        for (children, visits) in [
+            (siblings.clone(), width),
+            ([group, siblings.clone()].concat(), 2 * width + 1),
+        ] {
+            let root = record(15, 0, RecordKind::DgContainer.raw(), &children);
+            for maximum in [1, width, visits - 1, visits, visits + 1] {
+                if maximum == 0 {
+                    continue;
+                }
+                let limits = crate::SourceLimits::builder()
+                    .max_events(maximum)
+                    .unwrap()
+                    .build()
+                    .unwrap();
+                let result = text_from_drawing(&root, limits);
+                if visits > maximum {
+                    assert!(
+                        matches!(result, Err(crate::package::Error::Limit {
+                        kind: crate::SourceLimitKind::Events, observed, maximum: bound
+                    }) if observed == maximum + 1 && bound == maximum),
+                        "{result:?}"
+                    );
+                } else {
+                    assert_eq!(
+                        result.unwrap(),
+                        "x\n".repeat(if visits == width { width } else { 2 * width })
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn sibling_frames_take_precedence_over_nested_content_errors() {
+    use crate::package::Error;
+    let group = |data: &[u8]| record(15, 0, RecordKind::SpgrContainer.raw(), data);
+    let root = |data: &[u8]| record(15, 0, RecordKind::DgContainer.raw(), data);
+    let mut oversized = group(&[]);
+    oversized[4..].copy_from_slice(&u32::MAX.to_le_bytes());
+    for nested in [
+        group(&[0]),
+        group(&group(&[0])),
+        record(0, 0, RecordKind::ClientTextbox.raw(), &[0]),
+    ] {
+        let bytes = root(&[nested.clone(), oversized.clone()].concat());
+        assert!(matches!(
+            text_from_drawing(&bytes, crate::SourceLimits::default()),
+            Err(Error::OfficeArt(litchi_odraw::Error::LimitExceeded {
+                limit: litchi_odraw::LimitKind::RecordBytes, observed, ..
+            })) if observed == u64::from(u32::MAX)
+        ));
+        let bytes = root(&[nested.clone(), vec![0]].concat());
+        assert!(matches!(
+            text_from_drawing(&bytes, crate::SourceLimits::default()),
+            Err(Error::OfficeArt(litchi_odraw::Error::TruncatedHeader {offset,..})) if offset == nested.len()
+        ));
+    }
+}
+
+#[test]
+fn wide_nested_groups_keep_pending_siblings_in_wire_order() {
+    let textbox = |s: &str| {
+        record(
+            0,
+            0,
+            RecordKind::ClientTextbox.raw(),
+            &record(0, 0, 4008, s.as_bytes()),
+        )
+    };
+    let mut boxes = Vec::new();
+    let mut expected = String::from("before\n");
+    for i in 0..80 {
+        let label = format!("box {i}");
+        boxes.extend(textbox(&label));
+        expected.push_str(&label);
+        expected.push('\n');
+    }
+    expected.push_str("after\n");
+    let group = record(15, 0, RecordKind::SpgrContainer.raw(), &boxes);
+    let root = record(
+        15,
+        0,
+        RecordKind::DgContainer.raw(),
+        &[textbox("before"), group, textbox("after")].concat(),
+    );
+    assert_eq!(
+        text_from_drawing(&root, crate::SourceLimits::default()).unwrap(),
+        expected
+    );
+}

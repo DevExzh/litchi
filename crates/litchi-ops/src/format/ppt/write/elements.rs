@@ -14,8 +14,8 @@ use super::super::elements::Element;
 use super::super::node::Node;
 use super::super::spec::{CELL_WRITE_TABLE, COMMENT_WRITE_TABLE, CommentSetter, Kind};
 use super::{
-    WriteCommit, admit_text_prop, allocation, bound, finish_commit, master_from_emu,
-    stage_structural, unsupported_target,
+    WriteCommit, allocation, bound, finish_commit, master_from_emu, stage_structural,
+    unsupported_target,
 };
 use crate::error::{Code, Error, Result};
 use crate::placement::Placement;
@@ -124,32 +124,84 @@ fn comment_target(node: &Node<'_>) -> Result<(Position, Position)> {
     }
 }
 
-/// Set the text or anchor of every selected comment in one native edit.
-pub(super) fn set_comments(
-    file: &Ppt,
-    nodes: &[Node<'_>],
-    props: &Props<'_>,
-    limits: &SemanticLimits,
-) -> Result<WriteCommit> {
-    let values = admit_comment(props, Operation::Set, limits)?;
-    let change = CommentChange {
-        text: values.text,
-        x: values.x,
-        y: values.y,
-    };
-    let mut targets = nodes
-        .iter()
-        .map(comment_target)
-        .collect::<Result<Vec<_>>>()?;
-    targets.sort_unstable();
-    let native = stage_structural(file, targets.len(), limits, |edit| {
-        for (slide, comment) in targets {
-            edit.set_comment(slide, comment, &change)?;
+/// One admitted native operation. Resolving all target-specific values first
+/// lets the caller check the complete request before eliding equal properties.
+#[derive(Debug, Clone)]
+pub(super) enum Action {
+    Comment(Position, Position, CommentChange),
+    CellText(super::NativeTarget, Position, Position, String),
+    CellStyle(
+        super::NativeTarget,
+        Position,
+        Position,
+        std::ops::Range<usize>,
+        litchi_ppt::text_edit::TextStyle,
+    ),
+    CellDrawing(
+        super::NativeTarget,
+        Position,
+        Position,
+        Vec<litchi_ppt::slide_order::DrawingChange>,
+    ),
+    Link(LinkOwner, Option<litchi_ppt::hyperlink::Click>),
+    Run(
+        super::NativeTarget,
+        std::ops::Range<usize>,
+        litchi_ppt::text_edit::TextStyle,
+        Option<String>,
+    ),
+}
+
+impl Action {
+    pub(super) fn stage(
+        self,
+        edit: &mut litchi_ppt::package::edit::Edit,
+    ) -> std::result::Result<(), litchi_ppt::package::edit::Error> {
+        match self {
+            Self::Comment(slide, comment, change) => edit.set_comment(slide, comment, &change),
+            Self::CellText(target, row, col, text) => {
+                edit.set_table_cell_text(target, row, col, &text)
+            },
+            Self::CellStyle(target, row, col, range, style) => {
+                edit.set_text_style(target, Some((row, col)), range, &style)
+            },
+            Self::CellDrawing(target, row, col, changes) => {
+                edit.set_drawing(target, Some((row, col)), &changes)
+            },
+            Self::Link(owner, click) => owner.stage(edit, click.as_ref()),
+            Self::Run(target, range, style, Some(text)) => {
+                edit.replace_run(target, range, &text, &style)
+            },
+            Self::Run(target, range, style, None) => {
+                edit.set_text_style(target, None, range, &style)
+            },
         }
-        Ok(())
-    })?;
-    file.check_source()?;
-    finish_commit(file, native, limits)
+    }
+}
+
+/// Set the text or anchor of every selected comment in one native edit.
+fn plan_comments(
+    nodes: &[Node<'_>],
+    assignments: &super::Assignments<'_>,
+    limits: &SemanticLimits,
+) -> Result<Vec<super::Plan>> {
+    let mut targets = Vec::with_capacity(nodes.len());
+    for (i, node) in nodes.iter().enumerate() {
+        let values = admit_comment(&assignments.at(i), Operation::Set, limits)?;
+        targets.push((
+            comment_target(node)?,
+            CommentChange {
+                text: values.text,
+                x: values.x,
+                y: values.y,
+            },
+        ));
+    }
+    targets.sort_by_key(|t| t.0);
+    Ok(targets
+        .into_iter()
+        .map(|((s, c), change)| super::Plan::Element(Action::Comment(s, c, change)))
+        .collect())
 }
 
 /// Remove every selected comment in one native edit, last first so each
@@ -256,19 +308,90 @@ pub(super) fn table_layout_refusal(verb: &'static str) -> Error {
     .with_suggestion("set cell text instead; table layout edits remain a follow-up")
 }
 
-/// Set the text of every selected table cell in one native edit.
-pub(super) fn set_cells(
-    file: &Ppt,
+/// Row c1 through c20 select existing cells. Resolve all positions before
+/// staging any text, so a shorter row or covered cell fails the entire call.
+fn plan_rows(
     nodes: &[Node<'_>],
-    props: &Props<'_>,
+    assignments: &super::Assignments<'_>,
     limits: &SemanticLimits,
-) -> Result<WriteCommit> {
-    if props.is_empty() {
-        return finish_commit(file, stage_structural(file, 0, limits, |_| Ok(()))?, limits);
+) -> Result<Vec<super::Plan>> {
+    let mut staged = 0usize;
+    let mut targets = Vec::new();
+    for (i, node) in nodes.iter().enumerate() {
+        let mut columns = std::collections::BTreeMap::new();
+        let props = assignments.at(i);
+        for (key, value) in props.iter() {
+            let (_, entry) = super::super::spec::ROW_WRITE_TABLE
+                .resolve(key.as_str())
+                .map_err(|e| e.with_format(FileFormat::Ppt))?;
+            entry
+                .prepare(Operation::Set, value, |col, scalar| {
+                    let Some(Scalar::Text(text)) = scalar else {
+                        return Err(invalid("a row cell needs text"));
+                    };
+                    staged = staged.saturating_add(text.len());
+                    bound(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
+                    if columns.insert(col, text.to_owned()).is_some() {
+                        return Err(invalid("a row cell was assigned twice"));
+                    }
+                    Ok(())
+                })
+                .map_err(|e| e.with_format(FileFormat::Ppt))?;
+        }
+        let (Some(target), Some(Element::Row { row, .. })) =
+            (node.native_shape_target(), node.element_item())
+        else {
+            return Err(unsupported_target("no editable row"));
+        };
+        let table = super::super::elements::table(node)?;
+        for col in columns.keys() {
+            if table.cell_shape_id(*row, *col).is_none() {
+                return Err(unsupported_target(
+                    "the requested column is absent or covered by a merged cell",
+                ));
+            }
+        }
+        for (col, text) in columns {
+            targets.push((target, Position::new(*row), Position::new(col), text));
+        }
     }
-    let text = admit_text_prop(props, &CELL_WRITE_TABLE, limits)?;
+    let count = targets.len();
+    bound(
+        LimitKind::ExpandedTargets,
+        count,
+        limits.max_expanded_targets(),
+    )?;
+    Ok(targets
+        .into_iter()
+        .map(|(target, row, col, text)| {
+            super::Plan::Element(Action::CellText(target, row, col, text))
+        })
+        .collect())
+}
+
+/// Set the text of every selected table cell in one native edit.
+fn plan_cells(
+    nodes: &[Node<'_>],
+    assignments: &super::Assignments<'_>,
+    limits: &SemanticLimits,
+) -> Result<Vec<super::Plan>> {
     let mut targets = Vec::with_capacity(nodes.len());
-    for node in nodes {
+    let mut staged = 0usize;
+    for (i, node) in nodes.iter().enumerate() {
+        let props = assignments.at(i);
+        let formats = body_formats(std::slice::from_ref(node), &props, limits)?;
+        let (ordinary, spans) = formats
+            .as_ref()
+            .map_or((&props, &[][..]), |(rest, spans)| (rest, spans.as_slice()));
+        let values = if ordinary.is_empty() {
+            super::ShapeValues::default()
+        } else {
+            super::admit_shape_props_from_table(ordinary, &CELL_WRITE_TABLE, limits)?
+        };
+        staged = staged
+            .saturating_add(values.charge())
+            .saturating_add(size_of_val(spans));
+        bound(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
         let (Some(target), Some(Element::Cell { row, column, .. })) =
             (node.native_shape_target(), node.element_item())
         else {
@@ -276,16 +399,32 @@ pub(super) fn set_cells(
                 "nested PPT group table writes are not integrated",
             ));
         };
-        targets.push((target, Position::new(*row), Position::new(*column)));
-    }
-    let native = stage_structural(file, targets.len(), limits, |edit| {
-        for (target, row, column) in targets {
-            edit.set_table_cell_text(target, row, column, &text)?;
+        let row = Position::new(*row);
+        let column = Position::new(*column);
+        if let Some((_, start, len, format)) = spans.first() {
+            targets.push(super::Plan::Element(Action::CellStyle(
+                target,
+                row,
+                column,
+                *start..*start + *len,
+                *format,
+            )));
         }
-        Ok(())
-    })?;
-    file.check_source()?;
-    finish_commit(file, native, limits)
+        if let Some(text) = values.text {
+            targets.push(super::Plan::Element(Action::CellText(
+                target, row, column, text,
+            )));
+        }
+        if !values.drawing.is_empty() {
+            targets.push(super::Plan::Element(Action::CellDrawing(
+                target,
+                row,
+                column,
+                values.drawing,
+            )));
+        }
+    }
+    Ok(targets)
 }
 
 const NAMED_JUMPS: [(&str, litchi_ppt::hyperlink::InteractionJump); 5] = [
@@ -428,10 +567,23 @@ fn admit_link(
 
 /// What one hyperlink write targets: a shape's click, or a click over a
 /// UTF-16 range of its text.
-#[derive(Clone, Copy)]
-struct LinkOwner {
+#[derive(Debug, Clone, Copy)]
+pub(super) struct LinkOwner {
     target: litchi_ppt::text_edit::Target,
     range: Option<(usize, usize)>,
+}
+
+impl LinkOwner {
+    fn stage(
+        self,
+        edit: &mut litchi_ppt::package::edit::Edit,
+        click: Option<&litchi_ppt::hyperlink::Click>,
+    ) -> std::result::Result<(), litchi_ppt::package::edit::Error> {
+        match self.range {
+            None => edit.set_shape_hyperlink(self.target, click),
+            Some((start, end)) => edit.set_text_hyperlink(self.target, start, end - start, click),
+        }
+    }
 }
 
 /// The native owner of one hyperlink node, or of a shape or run parent.
@@ -455,12 +607,7 @@ fn write_links(
 ) -> Result<WriteCommit> {
     let native = stage_structural(file, owners.len(), limits, |edit| {
         for (owner, click) in &owners {
-            match owner.range {
-                None => edit.set_shape_hyperlink(owner.target, click.as_ref())?,
-                Some((start, end)) => {
-                    edit.set_text_hyperlink(owner.target, start, end - start, click.as_ref())?;
-                },
-            }
+            owner.stage(edit, click.as_ref())?;
         }
         Ok(())
     })?;
@@ -470,35 +617,60 @@ fn write_links(
 
 /// Set `link` and/or `tooltip` of every selected hyperlink: `link=none`
 /// removes, a tooltip-only set keeps the target.
-pub(super) fn set_hyperlinks(
+fn plan_hyperlinks(
     file: &Ppt,
     nodes: &[Node<'_>],
-    props: &Props<'_>,
+    assignments: &super::Assignments<'_>,
     limits: &SemanticLimits,
-) -> Result<WriteCommit> {
-    let assignment = admit_link(props, Operation::Set, file.slide_count()?, limits)?;
+) -> Result<Vec<super::Plan>> {
     let mut owners = Vec::with_capacity(nodes.len());
-    for node in nodes {
-        let Some(Element::Hyperlink { click, .. }) = node.element_item() else {
-            return Err(unsupported_target("hyperlink target lost its hyperlink"));
+    for (i, node) in nodes.iter().enumerate() {
+        let assignment = admit_link(
+            &assignments.at(i),
+            Operation::Set,
+            file.slide_count()?,
+            limits,
+        )?;
+        let current = match node.element_item() {
+            Some(Element::Hyperlink { click, .. }) => Some(click.as_ref().clone()),
+            Some(Element::Run { piece, .. }) => {
+                if let Some(((start, end), click)) = super::super::elements::run_click(node)? {
+                    if start != piece.start || end != piece.end {
+                        return Err(unsupported_target(
+                            "the text hyperlink spans a different run range",
+                        ));
+                    }
+                    Some(click)
+                } else {
+                    None
+                }
+            },
+            _ => super::super::elements::shape_click(node)?,
         };
         let click = match &assignment.link {
+            Some(None) if matches!(assignment.tooltip, Some(Some(_))) => {
+                return Err(invalid("cannot remove a link and set its tooltip"));
+            },
             Some(None) => None,
             Some(Some(target)) => Some(litchi_ppt::hyperlink::Click {
                 target: target.clone(),
                 tooltip: assignment
                     .tooltip
                     .clone()
-                    .unwrap_or_else(|| click.tooltip.clone()),
+                    .unwrap_or_else(|| current.and_then(|c| c.tooltip)),
             }),
-            None => Some(litchi_ppt::hyperlink::Click {
-                target: click.target.clone(),
-                tooltip: assignment.tooltip.clone().flatten(),
-            }),
+            None => {
+                let mut click =
+                    current.ok_or_else(|| invalid("a tooltip requires an existing hyperlink"))?;
+                if let Some(tip) = &assignment.tooltip {
+                    click.tooltip = tip.clone();
+                }
+                Some(click)
+            },
         };
-        owners.push((link_owner(node)?, click));
+        owners.push(super::Plan::Element(Action::Link(link_owner(node)?, click)));
     }
-    write_links(file, owners, limits)
+    Ok(owners)
 }
 
 /// Remove every selected hyperlink.
@@ -554,23 +726,45 @@ pub(super) fn add_hyperlink(
     Ok((commit, path))
 }
 
-/// Set the formatting and/or text of every selected run in one native edit.
-///
-/// Formatting splits the body's character runs at the run's ends. A text
-/// replaces the run's characters within its shape's whole text, so a changed
-/// length follows the shape-text closure rules: the other runs keep their
-/// formatting, and a change that would cut a field, bookmark or hyperlink
-/// range is refused.
-pub(super) fn set_runs(
-    file: &Ppt,
-    nodes: &[Node<'_>],
-    props: &Props<'_>,
-    limits: &SemanticLimits,
-) -> Result<WriteCommit> {
-    use super::super::spec::{RUN_WRITE_TABLE, RunSetter};
-    use litchi_ppt::text_edit::RunFormat;
+struct RunValues {
+    style: litchi_ppt::text_edit::TextStyle,
+    text: Option<String>,
+    script: Option<Script>,
+}
 
-    let mut format = RunFormat::default();
+struct Script {
+    subscript: bool,
+    enabled: bool,
+}
+
+impl RunValues {
+    fn style_at(&self, current: i16) -> litchi_ppt::text_edit::TextStyle {
+        let mut style = self.style;
+        if let Some(script) = &self.script {
+            let active = if script.subscript {
+                current < 0
+            } else {
+                current > 0
+            };
+            if active != script.enabled {
+                style.baseline = Some(if !script.enabled {
+                    0
+                } else if script.subscript {
+                    -25
+                } else {
+                    30
+                });
+            }
+        }
+        style
+    }
+}
+
+fn admit_run(file: &Ppt, props: &Props<'_>, limits: &SemanticLimits) -> Result<RunValues> {
+    use super::super::spec::{RUN_WRITE_TABLE, RunSetter};
+    let mut style = litchi_ppt::text_edit::TextStyle::default();
+    let format = &mut style.character;
+    let mut script = None;
     let mut text = None;
     let mut assigned = 0_u32;
     for (key, value) in props.iter() {
@@ -592,6 +786,59 @@ pub(super) fn set_runs(
         entry
             .prepare(Operation::Set, value, |setter, scalar| {
                 match (setter, scalar) {
+                    (RunSetter::Font, Some(Scalar::Text(name))) => {
+                        let fonts = file.reader()?.base_fonts()?;
+                        let mut matching = fonts
+                            .iter()
+                            .flat_map(|base| base.fonts.iter())
+                            .enumerate()
+                            .filter(|(_, font)| font.name.eq_ignore_ascii_case(name));
+                        let index = matching
+                            .next()
+                            .and_then(|(i, _)| u16::try_from(i).ok())
+                            .filter(|_| matching.next().is_none())
+                            .ok_or_else(|| {
+                                unsupported_target(
+                                    "the requested typeface needs a unique existing PPT font",
+                                )
+                            })?;
+                        let slot = if entry.spec.name == "font.ea" {
+                            &mut style.east_asian_font
+                        } else {
+                            &mut style.font
+                        };
+                        if slot.replace(index).is_some() {
+                            return Err(invalid("overlapping font assignments"));
+                        }
+                    },
+                    (RunSetter::Baseline, Some(value)) => {
+                        if script.is_some() || style.baseline.is_some() {
+                            return Err(invalid("overlapping baseline assignments"));
+                        }
+                        let n = match value {
+                            Scalar::Text(s) => crate::value::parse_integer(
+                                s.strip_suffix('%').unwrap_or(s),
+                            )
+                            .ok()
+                            .filter(|n| (-100..=100).contains(n))
+                            .ok_or_else(|| {
+                                invalid("baseline is an integral percentage between -100 and 100")
+                            })? as i16,
+                            Scalar::Bool(enabled) => {
+                                script = Some(Script {
+                                    subscript: entry.spec.name == "subscript",
+                                    enabled,
+                                });
+                                return Ok(());
+                            },
+                            _ => {
+                                return Err(invalid(
+                                    "baseline is an integral percentage between -100 and 100",
+                                ));
+                            },
+                        };
+                        style.baseline = Some(n);
+                    },
                     (RunSetter::Text, scalar) => {
                         let value = match scalar {
                             Some(Scalar::Text(value)) => value,
@@ -620,7 +867,9 @@ pub(super) fn set_runs(
                         format.size = Some(points as u16);
                     },
                     (RunSetter::Color, Some(Scalar::Color(color))) => match color.base() {
-                        crate::value::Base::Rgb(rgba) if rgba.alpha() == 255 => {
+                        crate::value::Base::Rgb(rgba)
+                            if rgba.alpha() == 255 && color.transforms().is_empty() =>
+                        {
                             format.color = Some([rgba.red(), rgba.green(), rgba.blue()]);
                         },
                         _ => {
@@ -634,13 +883,222 @@ pub(super) fn set_runs(
             })
             .map_err(|error| error.with_format(FileFormat::Ppt))?;
     }
-    let formatted = format != RunFormat::default();
-    let mut formats = Vec::new();
-    let mut texts = std::collections::BTreeMap::<
-        (usize, usize),
-        (litchi_ppt::text_edit::Target, Vec<u16>, Vec<(usize, usize)>),
-    >::new();
-    for node in nodes {
+    if text.as_deref() == Some("") && (script.is_some() || style != Default::default()) {
+        return Err(invalid(
+            "cannot apply run formatting to an empty replacement",
+        ));
+    }
+    Ok(RunValues {
+        style,
+        text,
+        script,
+    })
+}
+
+fn spacing(text: &str) -> Result<i16> {
+    let error =
+        || invalid("PPT spacing requires a whole percentage or a length in eighths of a point");
+    if let Some(percent) = text.strip_suffix('%') {
+        let n = crate::value::parse_integer(percent).map_err(|_| error())?;
+        return (0..=13200)
+            .contains(&n)
+            .then_some(n as i16)
+            .ok_or_else(error);
+    }
+    let length = crate::value::Length::parse(text).map_err(|_| error())?;
+    let eighths = length.points() * 8.0;
+    let n = eighths.round();
+    if !(0.0..=32768.0).contains(&n) || (eighths - n).abs() > 0.0004 {
+        return Err(error());
+    }
+    Ok((-n) as i16)
+}
+
+fn paragraph_value(
+    pf: &mut litchi_ppt::text_edit::ParagraphFormat,
+    key: &str,
+    v: Option<Scalar<'_>>,
+) -> Result<()> {
+    use litchi_ppt::text_run::{ParagraphAlignment as A, ParagraphTextDirection as D};
+    match (key, v) {
+        ("align", Some(Scalar::Token(t))) => {
+            pf.alignment = Some(match t {
+                "left" => A::Left,
+                "center" => A::Center,
+                "right" => A::Right,
+                "justify" => A::Justify,
+                "justLow" => A::JustifyLow,
+                "dist" => A::Distributed,
+                "thaiDist" => A::ThaiDistributed,
+                _ => return Err(invalid("invalid paragraph alignment")),
+            })
+        },
+        ("direction", Some(Scalar::Token(t))) => {
+            pf.direction = Some(if t == "rtl" {
+                D::RightToLeft
+            } else {
+                D::LeftToRight
+            })
+        },
+        ("level", Some(Scalar::Int(n))) if (0..=4).contains(&n) => pf.level = Some(n as u16),
+        ("lineSpacing", Some(Scalar::Text(s))) => pf.line = Some(spacing(s)?),
+        ("spaceBefore", Some(Scalar::Text(s))) => pf.before = Some(spacing(s)?),
+        ("spaceAfter", Some(Scalar::Text(s))) => pf.after = Some(spacing(s)?),
+        ("list", Some(Scalar::Text(s))) => {
+            pf.bullet = Some(match s {
+                "none" => None,
+                "bullet" => Some('•'),
+                "dash" => Some('–'),
+                "arrow" => Some('▶'),
+                "check" => Some('✓'),
+                "star" => Some('★'),
+                _ if s.encode_utf16().count() == 1 => s.chars().next(),
+                _ => {
+                    return Err(invalid(
+                        "supply a single bullet character, bullet, dash, arrow, check, star or none",
+                    ));
+                },
+            })
+        },
+        _ => return Err(invalid("invalid PPT paragraph format")),
+    }
+    Ok(())
+}
+
+pub(super) type FormatSpan = (
+    litchi_ppt::text_edit::Target,
+    usize,
+    usize,
+    litchi_ppt::text_edit::TextStyle,
+);
+
+/// Select each shape's full UTF-16 range or one paragraph, including its mark.
+pub(super) fn body_formats<'a>(
+    nodes: &[Node<'_>],
+    props: &'a Props<'_>,
+    limits: &SemanticLimits,
+) -> Result<Option<(Props<'a>, Vec<FormatSpan>)>> {
+    if !props
+        .iter()
+        .any(|(k, _)| super::super::spec::is_character_key(k.as_str()))
+        || !nodes.iter().all(|n| {
+            matches!(
+                n.property_kind(),
+                Kind::Shape | Kind::Placeholder | Kind::Paragraph | Kind::Cell
+            )
+        })
+    {
+        return Ok(None);
+    }
+    let mut rest = Props::new();
+    let mut character = Props::new();
+    let mut pf = litchi_ppt::text_edit::ParagraphFormat::default();
+    let mut assigned = 0u32;
+    for (key, value) in props.iter() {
+        if super::super::spec::is_character_key(key.as_str()) {
+            if nodes.iter().any(|node| {
+                !node
+                    .property_kind()
+                    .spec()
+                    .props
+                    .iter()
+                    .any(|p| p.name.eq_ignore_ascii_case(key.as_str()))
+            }) {
+                return Err(Error::new(
+                    Code::UnsupportedProperty,
+                    "this text format is not available on the selected element",
+                )
+                .with_format(FileFormat::Ppt)
+                .with_property_wire(key.as_str().to_owned()));
+            }
+            if let Ok((i, entry)) = super::super::spec::PARAGRAPH_FORMAT_TABLE.resolve(key.as_str())
+            {
+                if assigned & (1 << i) != 0 {
+                    return Err(invalid("duplicate paragraph format"));
+                }
+                assigned |= 1 << i;
+                entry
+                    .prepare(Operation::Set, value, |(), v| {
+                        paragraph_value(&mut pf, entry.spec.name, v)
+                    })
+                    .map_err(|e| {
+                        e.with_format(FileFormat::Ppt)
+                            .with_property_wire(entry.spec.name)
+                    })?;
+                continue;
+            }
+
+            character.push(key.reborrow(), value.reborrow());
+        } else {
+            rest.push(key.reborrow(), value.reborrow());
+        }
+    }
+    // Character ranges are measured on the current text, so a text
+    // replacement in the same edit would format characters it then removes.
+    if rest
+        .iter()
+        .any(|(k, _)| k.as_str().eq_ignore_ascii_case("text"))
+    {
+        return Err(invalid(
+            "set the text and its character formatting in separate edits",
+        ));
+    }
+    let mut format = admit_run(nodes[0].file(), &character, limits)?.style;
+    format.paragraph = pf;
+    bound(
+        LimitKind::StagedBytes,
+        nodes.len().saturating_mul(size_of::<FormatSpan>()),
+        limits.max_staged_bytes(),
+    )?;
+    let mut spans = Vec::with_capacity(nodes.len());
+    for n in nodes {
+        let target = n.native_shape_target().ok_or_else(|| {
+            unsupported_target("the selected text body has no editable slide shape")
+        })?;
+        let shape = n
+            .shape()
+            .ok_or_else(|| unsupported_target("the selected shape has no text body"))?;
+        let id = if let Some(Element::Cell { row, column, .. }) = n.element_item() {
+            super::super::elements::table(n)?
+                .cell_shape_id(*row, *column)
+                .ok_or_else(|| unsupported_target("the cell has no local text body"))?
+        } else {
+            shape.id()
+        };
+        let body = n
+            .file()
+            .reader()?
+            .shared_shape_text_runs(target.slide().get(), id)
+            .map_err(|e| super::text_edit_error(e.into()))?
+            .ok_or_else(|| unsupported_target("the selected shape has no local character runs"))?;
+        let range = body
+            .paragraph_range(n.paragraph_index())
+            .ok_or_else(|| unsupported_target("the selected paragraph has no character range"))?;
+        let (start, len) = (range.start, range.len());
+        spans.push((target, start, len, format));
+    }
+    Ok(Some((rest, spans)))
+}
+
+/// Set the formatting and/or text of every selected run in one native edit.
+///
+/// Formatting splits the body's character runs at the run's ends. A text
+/// replaces the run's characters within its shape's whole text, so a changed
+/// length follows the shape-text closure rules: the other runs keep their
+/// formatting, and a change that would cut a field, bookmark or hyperlink
+/// range is refused.
+fn plan_runs(
+    file: &Ppt,
+    nodes: &[Node<'_>],
+    assignments: &super::Assignments<'_>,
+    limits: &SemanticLimits,
+) -> Result<Vec<super::Plan>> {
+    let mut ranges = Vec::with_capacity(nodes.len());
+    let mut staged = 0usize;
+    for (i, node) in nodes.iter().enumerate() {
+        let values = admit_run(file, &assignments.at(i), limits)?;
+        staged = staged.saturating_add(values.text.as_ref().map_or(0, String::len));
+        bound(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
         let (Some(target), Some(Element::Run { body, piece, .. })) =
             (node.native_shape_target(), node.element_item())
         else {
@@ -648,53 +1106,81 @@ pub(super) fn set_runs(
                 "nested PPT group run writes are not integrated",
             ));
         };
-        if formatted {
-            formats.push((target, piece.start, piece.end - piece.start));
-        }
-        if text.is_some() {
-            let entry = texts
-                .entry((target.slide().get(), target.shape().get()))
-                .or_insert_with(|| (target, body.text().encode_utf16().collect(), Vec::new()));
-            entry.2.push((piece.start, piece.end));
-        }
-    }
-    let mut replacements = Vec::with_capacity(texts.len());
-    if let Some(text) = &text {
-        let units = text.encode_utf16().collect::<Vec<_>>();
-        for (target, mut body, mut ranges) in texts.into_values() {
-            ranges.sort_unstable_by(|left, right| right.cmp(left));
-            for (start, end) in ranges {
-                body.splice(start..end, units.iter().copied());
-            }
-            replacements.push((target, String::from_utf16_lossy(&body)));
+        let cf = &body.runs()[piece.format].format;
+        let baseline = if values.script.is_some() && cf.position().is_none() {
+            let reader = file.reader()?;
+            reader.slide_at(target.slide().get())?.and_then(|slide| {
+                body.effective_character(reader, &slide, piece.start)?
+                    .position()
+            })
+        } else {
+            cf.position()
+        };
+        let format = values.style_at(baseline.unwrap_or_default());
+        if values.text.is_some() || format != Default::default() {
+            ranges.push((target, piece.start..piece.end, format, values.text));
         }
     }
-    let operations = formats.len() + replacements.len();
-    let native = stage_structural(file, operations, limits, |edit| {
-        for (target, start, length) in &formats {
-            edit.set_run_format(*target, *start, *length, &format)?;
-        }
-        for (target, text) in replacements {
-            edit.set_shape_text(target, text)?;
-        }
-        Ok(())
-    })?;
-    file.check_source()?;
-    finish_commit(file, native, limits)
+    // Work from the end of each body so earlier source spans stay valid.
+    ranges.sort_unstable_by_key(|(target, range, _, _)| {
+        (
+            target.slide(),
+            target.shape(),
+            std::cmp::Reverse(range.start),
+        )
+    });
+    Ok(ranges
+        .into_iter()
+        .map(|(target, range, style, text)| {
+            super::Plan::Element(Action::Run(target, range, style, text))
+        })
+        .collect())
 }
 
 /// Dispatch a `set` whose targets are elements; `None` for other
 /// targets. One call's targets share one element kind.
-pub(super) fn set(
+pub(super) fn plan(
     file: &Ppt,
     nodes: &[Node<'_>],
-    props: &Props<'_>,
+    assignments: &super::Assignments<'_>,
     limits: &SemanticLimits,
-) -> Option<Result<WriteCommit>> {
+) -> Option<Result<Vec<super::Plan>>> {
+    let props = assignments.props;
+    if nodes.iter().any(|n| n.property_kind() == Kind::Group)
+        && let Some((key, _)) = props
+            .iter()
+            .find(|(k, _)| super::super::spec::is_link_key(k.as_str()))
+    {
+        return Some(Err(Error::new(
+            Code::UnsupportedProperty,
+            "group hyperlinks and tooltips are read-only",
+        )
+        .with_format(FileFormat::Ppt)
+        .with_property_wire(key.as_str().to_owned())));
+    }
     let kind = nodes.first()?.element();
+    if matches!(
+        kind,
+        Kind::Shape | Kind::Picture | Kind::Placeholder | Kind::Run
+    ) && props
+        .iter()
+        .any(|(k, _)| super::super::spec::is_link_key(k.as_str()))
+    {
+        if nodes.iter().any(|n| n.element() != kind)
+            || props
+                .iter()
+                .any(|(k, _)| !super::super::spec::is_link_key(k.as_str()))
+        {
+            return Some(Err(unsupported_target(
+                "set click links separately from other properties on one element kind",
+            )));
+        }
+        return Some(plan_hyperlinks(file, nodes, assignments, limits));
+    }
+
     if !matches!(
         kind,
-        Kind::Comment | Kind::Cell | Kind::Hyperlink | Kind::Run | Kind::Equation
+        Kind::Comment | Kind::Row | Kind::Cell | Kind::Hyperlink | Kind::Run
     ) {
         return None;
     }
@@ -704,10 +1190,10 @@ pub(super) fn set(
         )));
     }
     Some(match kind {
-        Kind::Comment => set_comments(file, nodes, props, limits),
-        Kind::Cell => set_cells(file, nodes, props, limits),
-        Kind::Hyperlink => set_hyperlinks(file, nodes, props, limits),
-        Kind::Equation => super::equations::set_equations(file, nodes, props, limits),
-        _ => set_runs(file, nodes, props, limits),
+        Kind::Comment => plan_comments(nodes, assignments, limits),
+        Kind::Row => plan_rows(nodes, assignments, limits),
+        Kind::Cell => plan_cells(nodes, assignments, limits),
+        Kind::Hyperlink => plan_hyperlinks(file, nodes, assignments, limits),
+        _ => plan_runs(file, nodes, assignments, limits),
     })
 }

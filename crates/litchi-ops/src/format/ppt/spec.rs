@@ -187,6 +187,8 @@ const fn length(name: &'static str, ty: LengthSpec) -> PropSpec {
 
 #[derive(Clone, Copy)]
 pub(super) enum DimensionSetter {
+    Metadata,
+    Preference,
     Width,
     Height,
 }
@@ -208,17 +210,149 @@ const fn dimension(
     }
 }
 
-pub(super) const PRESENTATION_TABLE: crate::registry::Table<DimensionSetter, 3, 0> =
+pub(super) static PRINT_TARGET: Tokens = Tokens::new(
+    "print target",
+    &[
+        "slides",
+        "buildSlides",
+        "handouts2",
+        "handouts3",
+        "handouts6",
+        "notes",
+        "outline",
+        "handouts4",
+        "handouts9",
+        "handouts1",
+    ],
+    &[],
+);
+pub(super) static PRINT_COLOR: Tokens = Tokens::new(
+    "print color mode",
+    &["blackAndWhite", "grayscale", "color"],
+    &[],
+);
+pub(super) const METADATA_KEYS: &[&str] = &[
+    "title",
+    "subject",
+    "author",
+    "keywords",
+    "description",
+    "lastModifiedBy",
+    "revisionNumber",
+    "created",
+    "modified",
+    "category",
+    "extended.company",
+    "extended.manager",
+    "extended.template",
+    "extended.application",
+];
+const fn root_property(
+    name: &'static str,
+    ty: ValueType,
+    setter: DimensionSetter,
+) -> crate::registry::Entry<DimensionSetter> {
+    crate::registry::Entry {
+        spec: PropSpec::new(name, ty),
+        access: crate::registry::Access::Set(setter),
+        constraint: if same_name(name, "firstSlideNum") {
+            crate::registry::Constraint::Int { min: 0, max: 9999 }
+        } else {
+            crate::registry::Constraint::None
+        },
+        clear: matches!(setter, DimensionSetter::Metadata),
+    }
+}
+pub(super) const PRESENTATION_TABLE: crate::registry::Table<DimensionSetter, 29, 0> =
     crate::registry::Table::new(
         [
             crate::registry::Entry::read(PropSpec::new("slideCount", ValueType::Int)),
             dimension("slideWidth", DimensionSetter::Width),
             dimension("slideHeight", DimensionSetter::Height),
+            root_property(METADATA_KEYS[0], ValueType::Text, DimensionSetter::Metadata),
+            root_property(METADATA_KEYS[1], ValueType::Text, DimensionSetter::Metadata),
+            root_property(METADATA_KEYS[2], ValueType::Text, DimensionSetter::Metadata),
+            root_property(METADATA_KEYS[3], ValueType::Text, DimensionSetter::Metadata),
+            root_property(METADATA_KEYS[4], ValueType::Text, DimensionSetter::Metadata),
+            root_property(METADATA_KEYS[5], ValueType::Text, DimensionSetter::Metadata),
+            root_property(METADATA_KEYS[6], ValueType::Text, DimensionSetter::Metadata),
+            root_property(METADATA_KEYS[7], ValueType::Text, DimensionSetter::Metadata),
+            root_property(METADATA_KEYS[8], ValueType::Text, DimensionSetter::Metadata),
+            root_property(METADATA_KEYS[9], ValueType::Text, DimensionSetter::Metadata),
+            root_property(
+                METADATA_KEYS[10],
+                ValueType::Text,
+                DimensionSetter::Metadata,
+            ),
+            root_property(
+                METADATA_KEYS[11],
+                ValueType::Text,
+                DimensionSetter::Metadata,
+            ),
+            root_property(
+                METADATA_KEYS[12],
+                ValueType::Text,
+                DimensionSetter::Metadata,
+            ),
+            root_property(
+                METADATA_KEYS[13],
+                ValueType::Text,
+                DimensionSetter::Metadata,
+            ),
+            root_property("firstSlideNum", ValueType::Int, DimensionSetter::Preference),
+            root_property("rtl", ValueType::Bool, DimensionSetter::Preference),
+            root_property(
+                "direction",
+                ValueType::Token(&DIRECTION),
+                DimensionSetter::Preference,
+            ),
+            root_property(
+                "print.what",
+                ValueType::Token(&PRINT_TARGET),
+                DimensionSetter::Preference,
+            ),
+            root_property(
+                "print.colorMode",
+                ValueType::Token(&PRINT_COLOR),
+                DimensionSetter::Preference,
+            ),
+            root_property(
+                "print.frameSlides",
+                ValueType::Bool,
+                DimensionSetter::Preference,
+            ),
+            root_property(
+                "print.hiddenSlides",
+                ValueType::Bool,
+                DimensionSetter::Preference,
+            ),
+            root_property(
+                "print.scaleToFitPaper",
+                ValueType::Bool,
+                DimensionSetter::Preference,
+            ),
+            root_property("show.loop", ValueType::Bool, DimensionSetter::Preference),
+            root_property(
+                "show.animation",
+                ValueType::Bool,
+                DimensionSetter::Preference,
+            ),
+            root_property(
+                "show.narration",
+                ValueType::Bool,
+                DimensionSetter::Preference,
+            ),
+            root_property(
+                "show.useTimings",
+                ValueType::Bool,
+                DimensionSetter::Preference,
+            ),
         ],
         [],
     );
 const PRESENTATION_PROPS: &[PropSpec] = &PRESENTATION_TABLE.readable();
 
+static SPEED: Tokens = Tokens::new("transition speed", &["slow", "medium", "fast"], &[]);
 const SLIDE_PROPS: &[PropSpec] = &[
     PropSpec::new("slideNumber", ValueType::Int),
     raw("slideId", ValueType::Int),
@@ -226,6 +360,10 @@ const SLIDE_PROPS: &[PropSpec] = &[
     PropSpec::new("hidden", ValueType::Bool),
     PropSpec::new("background", ValueType::Text),
     PropSpec::new("transition", ValueType::Text),
+    PropSpec::new("advanceTime", ValueType::Int),
+    PropSpec::new("advanceClick", ValueType::Bool),
+    PropSpec::new("transitionSpeed", ValueType::Token(&SPEED)),
+    PropSpec::new("notes", ValueType::Text),
 ];
 
 const SHAPE_PROPS: &[PropSpec] = &[
@@ -247,6 +385,36 @@ const SHAPE_PROPS: &[PropSpec] = &[
     length("lineWidth", LengthSpec::EXTENT),
     PropSpec::new("geometry", ValueType::Text),
     PropSpec::new("list", ValueType::Text),
+    RUN_PROPS[0],
+    RUN_PROPS[1],
+    RUN_PROPS[2],
+    RUN_PROPS[3],
+    RUN_PROPS[4],
+    RUN_PROPS[5],
+    PropSpec::new("lineDash", ValueType::Token(&super::styles::DASH)),
+    PropSpec::new("lineJoin", ValueType::Token(&super::styles::JOIN)),
+    PropSpec::new("headEnd", ValueType::Token(&super::styles::ARROW)),
+    PropSpec::new("tailEnd", ValueType::Token(&super::styles::ARROW)),
+    PropSpec::new("miterLimit", ValueType::Number),
+    PropSpec::new("lineCap", ValueType::Token(&super::styles::CAP)),
+    PropSpec::new("cmpd", ValueType::Token(&super::styles::COMPOUND)),
+    PropSpec::new("lineOpacity", ValueType::Number),
+    PropSpec::new("valign", ValueType::Text),
+    PropSpec::new("wrap", ValueType::Bool),
+    PropSpec::new("textDirection", ValueType::Token(&super::styles::FLOW)),
+    PropSpec::new("opacity", ValueType::Text),
+    PropSpec::new("margin", ValueType::Text),
+    PARAGRAPH_FORMAT[0],
+    PARAGRAPH_FORMAT[1],
+    PARAGRAPH_FORMAT[2],
+    PARAGRAPH_FORMAT[3],
+    PARAGRAPH_FORMAT[4],
+    PARAGRAPH_FORMAT[7],
+    PARAGRAPH_FORMAT[8],
+    RUN_PROPS[6],
+    RUN_PROPS[7],
+    HYPERLINK_PROPS[0],
+    HYPERLINK_PROPS[1],
 ];
 
 const PLACEHOLDER_PROPS: &[PropSpec] = &[
@@ -265,6 +433,31 @@ const PLACEHOLDER_PROPS: &[PropSpec] = &[
     PropSpec::new("flipV", ValueType::Bool),
     PropSpec::new("hidden", ValueType::Bool),
     PropSpec::new("list", ValueType::Text),
+    RUN_PROPS[0],
+    RUN_PROPS[1],
+    RUN_PROPS[2],
+    RUN_PROPS[3],
+    RUN_PROPS[4],
+    RUN_PROPS[5],
+    PropSpec::new("fill", ValueType::Text),
+    PropSpec::new("line", ValueType::Text),
+    length("lineWidth", LengthSpec::EXTENT),
+    PropSpec::new("valign", ValueType::Text),
+    PropSpec::new("wrap", ValueType::Bool),
+    PropSpec::new("textDirection", ValueType::Token(&super::styles::FLOW)),
+    PropSpec::new("opacity", ValueType::Text),
+    PropSpec::new("margin", ValueType::Text),
+    PARAGRAPH_FORMAT[0],
+    PARAGRAPH_FORMAT[1],
+    PARAGRAPH_FORMAT[2],
+    PARAGRAPH_FORMAT[3],
+    PARAGRAPH_FORMAT[4],
+    PARAGRAPH_FORMAT[7],
+    PARAGRAPH_FORMAT[8],
+    RUN_PROPS[6],
+    RUN_PROPS[7],
+    HYPERLINK_PROPS[0],
+    HYPERLINK_PROPS[1],
 ];
 
 const PICTURE_PROPS: &[PropSpec] = &[
@@ -286,6 +479,10 @@ const PICTURE_PROPS: &[PropSpec] = &[
     PropSpec::new("cropTop", ValueType::Number),
     PropSpec::new("cropRight", ValueType::Number),
     PropSpec::new("cropBottom", ValueType::Number),
+    PropSpec::new("brightness", ValueType::Int),
+    PropSpec::new("contrast", ValueType::Int),
+    HYPERLINK_PROPS[0],
+    HYPERLINK_PROPS[1],
 ];
 
 const TABLE_PROPS: &[PropSpec] = &[
@@ -310,6 +507,12 @@ const GROUP_PROPS: &[PropSpec] = &[
     length("y", LengthSpec::POSITION),
     length("width", LengthSpec::EXTENT),
     length("height", LengthSpec::EXTENT),
+    PropSpec::new("rotation", ValueType::Number),
+    PropSpec::new("flipH", ValueType::Bool),
+    PropSpec::new("flipV", ValueType::Bool),
+    PropSpec::new("keepAspect", ValueType::Bool),
+    HYPERLINK_PROPS[0],
+    HYPERLINK_PROPS[1],
 ];
 
 const CONNECTOR_PROPS: &[PropSpec] = &[
@@ -318,7 +521,21 @@ const CONNECTOR_PROPS: &[PropSpec] = &[
     PropSpec::new("alt", ValueType::Text),
     raw("sourceIndex", ValueType::Int),
     PropSpec::new("shapeType", ValueType::Text),
+    length("x", LengthSpec::POSITION),
+    length("y", LengthSpec::POSITION),
+    length("width", LengthSpec::EXTENT),
+    length("height", LengthSpec::EXTENT),
     PropSpec::new("length", ValueType::Number),
+    PropSpec::new("color", ValueType::Text),
+    length("lineWidth", LengthSpec::EXTENT),
+    PropSpec::new("lineDash", ValueType::Token(&super::styles::DASH)),
+    PropSpec::new("lineJoin", ValueType::Token(&super::styles::JOIN)),
+    PropSpec::new("headEnd", ValueType::Token(&super::styles::ARROW)),
+    PropSpec::new("tailEnd", ValueType::Token(&super::styles::ARROW)),
+    PropSpec::new("miterLimit", ValueType::Number),
+    PropSpec::new("rotation", ValueType::Number),
+    PropSpec::new("flipH", ValueType::Bool),
+    PropSpec::new("flipV", ValueType::Bool),
 ];
 
 const TREE: &[Kind] = &[
@@ -374,6 +591,13 @@ pub(crate) const RUN_PROPS: &[PropSpec] = &[
     PropSpec::new("italic", ValueType::Bool),
     PropSpec::new("underline", ValueType::Token(&UNDERLINE)),
     PropSpec::new("color", ValueType::Color(ColorContext::Drawing)),
+    PropSpec::new("font", ValueType::Text),
+    PropSpec::new("font.ea", ValueType::Text),
+    PropSpec::new("baseline", ValueType::Text),
+    PropSpec::new("superscript", ValueType::Bool),
+    PropSpec::new("subscript", ValueType::Bool),
+    HYPERLINK_PROPS[0],
+    HYPERLINK_PROPS[1],
 ];
 
 /// An OLE object frame: a picture frame showing an embedded or
@@ -387,6 +611,7 @@ const OLE_PROPS: &[PropSpec] = &[
     length("y", LengthSpec::POSITION),
     length("width", LengthSpec::EXTENT),
     length("height", LengthSpec::EXTENT),
+    PropSpec::new("alt", ValueType::Text),
 ];
 
 /// A media frame: a picture frame playing a movie (`video`) or
@@ -398,6 +623,7 @@ const MEDIA_PROPS: &[PropSpec] = &[
     length("y", LengthSpec::POSITION),
     length("width", LengthSpec::EXTENT),
     length("height", LengthSpec::EXTENT),
+    PropSpec::new("alt", ValueType::Text),
 ];
 
 /// An embedded chart: a Microsoft Graph or Excel chart object
@@ -412,6 +638,7 @@ const CHART_PROPS: &[PropSpec] = &[
     length("height", LengthSpec::EXTENT),
     PropSpec::new("chartType", ValueType::Text),
     PropSpec::new("title", ValueType::Text),
+    PropSpec::new("alt", ValueType::Text),
 ];
 
 /// An equation: an Equation Editor 3.0 (`Equation.3`) or MathType
@@ -467,17 +694,120 @@ pub(crate) const HYPERLINK_PROPS: &[PropSpec] = &[
 
 /// A table row: a band of the table group's cell shapes; its
 /// height is the distance to the next row's top.
-const ROW_PROPS: &[PropSpec] = &[length("height", LengthSpec::EXTENT)];
+const ROW_PROPS: &[PropSpec] = &[
+    length("height", LengthSpec::EXTENT),
+    PropSpec::new("c1", ValueType::Text),
+    PropSpec::new("c2", ValueType::Text),
+    PropSpec::new("c3", ValueType::Text),
+    PropSpec::new("c4", ValueType::Text),
+    PropSpec::new("c5", ValueType::Text),
+    PropSpec::new("c6", ValueType::Text),
+    PropSpec::new("c7", ValueType::Text),
+    PropSpec::new("c8", ValueType::Text),
+    PropSpec::new("c9", ValueType::Text),
+    PropSpec::new("c10", ValueType::Text),
+    PropSpec::new("c11", ValueType::Text),
+    PropSpec::new("c12", ValueType::Text),
+    PropSpec::new("c13", ValueType::Text),
+    PropSpec::new("c14", ValueType::Text),
+    PropSpec::new("c15", ValueType::Text),
+    PropSpec::new("c16", ValueType::Text),
+    PropSpec::new("c17", ValueType::Text),
+    PropSpec::new("c18", ValueType::Text),
+    PropSpec::new("c19", ValueType::Text),
+    PropSpec::new("c20", ValueType::Text),
+];
+
+const fn row_entries() -> [crate::registry::Entry<usize>; ROW_PROPS.len()] {
+    let mut entries = [crate::registry::Entry::read(ROW_PROPS[0]); ROW_PROPS.len()];
+    let mut index = 1;
+    while index < entries.len() {
+        entries[index] = crate::registry::Entry::read(ROW_PROPS[index]);
+        entries[index].access = crate::registry::Access::Set(index - 1);
+        index += 1;
+    }
+    entries
+}
+pub(super) const ROW_WRITE_TABLE: crate::registry::Table<usize, { ROW_PROPS.len() }, 0> =
+    crate::registry::Table::new(row_entries(), []);
 
 /// A table cell: one cell shape; its text is the node's text
 /// member and `text` a write-only registry key, as for paragraphs.
 const CELL_PROPS: &[PropSpec] = &[
     PropSpec::new("colspan", ValueType::Int),
     PropSpec::new("rowspan", ValueType::Int),
+    PropSpec::new("fill", ValueType::Text),
+    PropSpec::new("opacity", ValueType::Text),
+    PropSpec::new("valign", ValueType::Token(&super::styles::VERTICAL)),
+    PropSpec::new("textDirection", ValueType::Token(&super::styles::FLOW)),
+    PropSpec::new("wrap", ValueType::Bool),
+    length("padding", LengthSpec::EXTENT),
+    length("padding.left", LengthSpec::EXTENT),
+    length("padding.top", LengthSpec::EXTENT),
+    length("padding.right", LengthSpec::EXTENT),
+    length("padding.bottom", LengthSpec::EXTENT),
+    PARAGRAPH_FORMAT[0],
+    PARAGRAPH_FORMAT[1],
+    PARAGRAPH_FORMAT[2],
+    PARAGRAPH_FORMAT[3],
+    PARAGRAPH_FORMAT[4],
+    RUN_PROPS[1],
+    RUN_PROPS[2],
+    RUN_PROPS[3],
+    RUN_PROPS[4],
+    RUN_PROPS[5],
+    RUN_PROPS[6],
+    RUN_PROPS[8],
 ];
 
 /// A table column: its width.
 const COLUMN_PROPS: &[PropSpec] = &[length("width", LengthSpec::EXTENT)];
+
+static DIRECTION: Tokens = Tokens::new("direction", &["ltr", "rtl"], &[]);
+const PARAGRAPH_FORMAT: &[PropSpec] = &[
+    PropSpec::new(
+        "align",
+        ValueType::Token(&super::super::presentation_values::ALIGN),
+    ),
+    PropSpec::new("direction", ValueType::Token(&DIRECTION)),
+    PropSpec::new("lineSpacing", ValueType::Text),
+    PropSpec::new("spaceBefore", ValueType::Text),
+    PropSpec::new("spaceAfter", ValueType::Text),
+    PropSpec::new("list", ValueType::Text),
+    PropSpec::new("level", ValueType::Int),
+    length("indent", LengthSpec::POSITION),
+    length("marginLeft", LengthSpec::POSITION),
+];
+
+const fn paragraph_entries() -> [crate::registry::Entry<()>; PARAGRAPH_FORMAT.len()] {
+    let mut entries = [crate::registry::Entry::read(PARAGRAPH_FORMAT[0]); PARAGRAPH_FORMAT.len()];
+    let mut i = 0;
+    while i < entries.len() {
+        entries[i] = crate::registry::Entry::read(PARAGRAPH_FORMAT[i]);
+        entries[i].access = crate::registry::Access::Set(());
+        if same_name(PARAGRAPH_FORMAT[i].name, "level") {
+            entries[i].constraint = crate::registry::Constraint::Int { min: 0, max: 4 };
+        } else if same_name(PARAGRAPH_FORMAT[i].name, "marginLeft")
+            || same_name(PARAGRAPH_FORMAT[i].name, "indent")
+        {
+            use crate::value::Length;
+            let extent = i16::MAX as i64 * 914_400 / 576;
+            entries[i].constraint = crate::registry::Constraint::Length {
+                min: Length::from_emu(if same_name(PARAGRAPH_FORMAT[i].name, "indent") {
+                    -extent
+                } else {
+                    0
+                }),
+                max: Length::from_emu(extent),
+            };
+        }
+
+        i += 1;
+    }
+    entries
+}
+pub(super) const PARAGRAPH_FORMAT_TABLE: crate::registry::Table<(), { PARAGRAPH_FORMAT.len() }, 0> =
+    crate::registry::Table::new(paragraph_entries(), []);
 
 /// A paragraph of a shape's text body: the text between paragraph marks. Its
 /// text is the node's text member, as for PPTX paragraphs; `text` is a
@@ -491,6 +821,18 @@ const PARAGRAPH_PROPS: &[PropSpec] = &[
     length("indent", LengthSpec::POSITION),
     length("marginLeft", LengthSpec::POSITION),
     PropSpec::new("level", ValueType::Int),
+    RUN_PROPS[0],
+    RUN_PROPS[1],
+    RUN_PROPS[2],
+    RUN_PROPS[3],
+    RUN_PROPS[4],
+    RUN_PROPS[5],
+    PARAGRAPH_FORMAT[1],
+    PARAGRAPH_FORMAT[2],
+    PARAGRAPH_FORMAT[3],
+    PARAGRAPH_FORMAT[4],
+    RUN_PROPS[6],
+    RUN_PROPS[7],
 ];
 
 const fn element(
@@ -1046,6 +1388,7 @@ const _: () = assert!(SPEC.elements.len() <= 128);
 /// Setter keys shared by the PPT shape and placeholder registries.
 #[derive(Clone, Copy)]
 pub(super) enum ShapeSetter {
+    Drawing,
     Text,
     FlipH,
     FlipV,
@@ -1058,7 +1401,106 @@ pub(super) enum ShapeSetter {
 /// Setter key for the fixed-width slide visibility owner.
 #[derive(Clone, Copy)]
 pub(super) enum SlideSetter {
+    Speed,
+    Notes,
     Hidden,
+    AdvanceTime,
+    AdvanceClick,
+    Transition,
+}
+
+const fn drawing_key(name: &str) -> bool {
+    let names = [
+        "name",
+        "alt",
+        "fill",
+        "line",
+        "lineWidth",
+        "geometry",
+        "hidden",
+        "rotation",
+        "crop",
+        "cropLeft",
+        "cropRight",
+        "cropTop",
+        "cropBottom",
+        "brightness",
+        "contrast",
+        "keepAspect",
+        "margin",
+        "lineCap",
+        "cmpd",
+        "lineOpacity",
+        "lineDash",
+        "lineJoin",
+        "headEnd",
+        "tailEnd",
+        "miterLimit",
+        "valign",
+        "wrap",
+        "textDirection",
+        "opacity",
+    ];
+    let mut i = 0;
+    while i < names.len() {
+        if same_name(name, names[i]) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+const fn drawing_constraint(name: &str) -> crate::registry::Constraint {
+    use crate::registry::Constraint;
+    use crate::value::Length;
+    if same_name(name, "rotation") {
+        Constraint::Number {
+            min: -360.0,
+            max: 360.0,
+        }
+    } else if same_name(name, "brightness") || same_name(name, "contrast") {
+        Constraint::Int {
+            min: -100,
+            max: 100,
+        }
+    } else if same_name(name, "lineOpacity") {
+        Constraint::Number {
+            min: 0.0,
+            max: 100.0,
+        }
+    } else if same_name(name, "miterLimit") {
+        Constraint::Number {
+            min: 1.0,
+            max: i32::MAX as f64 / 65536.0,
+        }
+    } else if same_name(name, "cropLeft")
+        || same_name(name, "cropRight")
+        || same_name(name, "cropTop")
+        || same_name(name, "cropBottom")
+    {
+        Constraint::Number {
+            min: -100.0,
+            max: 65535.0 * 100.0 / 65536.0,
+        }
+    } else if same_name(name, "lineWidth") {
+        Constraint::Length {
+            min: Length::from_emu(0),
+            max: Length::from_emu(20_116_800),
+        }
+    } else if same_name(name, "padding")
+        || same_name(name, "padding.left")
+        || same_name(name, "padding.right")
+        || same_name(name, "padding.top")
+        || same_name(name, "padding.bottom")
+    {
+        Constraint::Length {
+            min: Length::from_emu(0),
+            max: Length::from_emu(51_206_400),
+        }
+    } else {
+        Constraint::None
+    }
 }
 
 const fn shape_write_entries<const N: usize>(
@@ -1079,7 +1521,16 @@ const fn shape_write_entries<const N: usize>(
     let mut index = 0;
     while index < readable.len() {
         entries[index] = Entry::read(readable[index]);
-        let setter = if same_name(readable[index].name, "flipH") {
+        let label_read_only = (matches!(kind, Kind::Placeholder | Kind::Table | Kind::Media)
+            && same_name(readable[index].name, "name"))
+            || (matches!(kind, Kind::Table) && same_name(readable[index].name, "alt"));
+        let setter = if label_read_only {
+            None
+        } else if drawing_key(readable[index].name)
+            || matches!(kind, Kind::Connector) && same_name(readable[index].name, "color")
+        {
+            Some(ShapeSetter::Drawing)
+        } else if same_name(readable[index].name, "flipH") {
             if matches!(kind, Kind::Placeholder) {
                 None
             } else {
@@ -1087,8 +1538,6 @@ const fn shape_write_entries<const N: usize>(
             }
         } else if same_name(readable[index].name, "flipV") {
             Some(ShapeSetter::FlipV)
-        } else if matches!(kind, Kind::Picture) {
-            None
         } else if same_name(readable[index].name, "x") {
             Some(ShapeSetter::X)
         } else if same_name(readable[index].name, "y") {
@@ -1102,6 +1551,7 @@ const fn shape_write_entries<const N: usize>(
         };
         if let Some(setter) = setter {
             entries[index].access = WriteAccess::Set(setter);
+            entries[index].constraint = drawing_constraint(readable[index].name);
             if matches!(setter, ShapeSetter::Width | ShapeSetter::Height) {
                 entries[index].constraint = Constraint::Length {
                     min: crate::value::Length::from_emu(0),
@@ -1111,10 +1561,80 @@ const fn shape_write_entries<const N: usize>(
         }
         index += 1;
     }
-    if !matches!(kind, Kind::Picture) {
+    if N > readable.len() {
         entries[N - 1] = text;
     }
     entries
+}
+
+/// Frame edits use the same native ClientAnchor transaction as ordinary shapes.
+macro_rules! frame_tables {
+    ($($table:ident: $props:ident => $kind:ident),+ $(,)?) => {$(
+        pub(super) const $table: crate::registry::Table<ShapeSetter, { $props.len() }, 0> =
+            crate::registry::Table::new(shape_write_entries($props, Kind::$kind), []);
+    )+};
+}
+frame_tables! {
+    TABLE_FRAME: TABLE_PROPS => Table, GROUP_FRAME: GROUP_PROPS => Group,
+    CONNECTOR_FRAME: CONNECTOR_PROPS => Connector, CHART_FRAME: CHART_PROPS => Chart,
+    OLE_FRAME: OLE_PROPS => Ole, MEDIA_FRAME: MEDIA_PROPS => Media,
+}
+
+pub(super) fn is_link_key(name: &str) -> bool {
+    HYPERLINK_PROPS
+        .iter()
+        .any(|p| p.name.eq_ignore_ascii_case(name))
+}
+
+const fn link_capabilities<const N: usize>(mut properties: [PropSpec; N]) -> [PropSpec; N] {
+    let links = HYPERLINK_WRITE_TABLE.readable();
+    let mut i = 0;
+    while i < N {
+        let mut j = 0;
+        while j < links.len() {
+            if same_name(properties[i].name, links[j].name) {
+                let mut entry = crate::registry::Entry::read(properties[i]);
+                entry.access = crate::registry::Access::Set(());
+                entry.clear = true;
+                properties[i] = crate::registry::Table::<(), 1, 0>::new([entry], []).readable()[0];
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    properties
+}
+pub(super) const GROUP_CAPABILITY_PROPS: &[PropSpec] = &GROUP_FRAME.readable();
+
+pub(super) fn is_character_key(key: &str) -> bool {
+    RUN_PROPS[..RUN_PROPS.len() - 2]
+        .iter()
+        .chain(PARAGRAPH_FORMAT)
+        .any(|spec| spec.name.eq_ignore_ascii_case(key))
+}
+
+const fn body_capabilities<const N: usize>(mut properties: [PropSpec; N]) -> [PropSpec; N] {
+    let run = RUN_WRITE_TABLE.readable();
+    let mut i = 0;
+    while i < N {
+        let mut j = 0;
+        while j < RUN_PROPS.len() {
+            if same_name(properties[i].name, run[j].name) {
+                properties[i] = run[j];
+            }
+            j += 1;
+        }
+        let pf = PARAGRAPH_FORMAT_TABLE.readable();
+        let mut j = 0;
+        while j < pf.len() {
+            if same_name(properties[i].name, pf[j].name) {
+                properties[i] = pf[j];
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    link_capabilities(properties)
 }
 
 const fn same_name(left: &str, right: &str) -> bool {
@@ -1141,7 +1661,8 @@ pub(super) const SHAPE_WRITE_TABLE: crate::registry::Table<ShapeSetter, SHAPE_WR
         shape_write_entries::<SHAPE_WRITE_COUNT>(SHAPE_PROPS, Kind::Shape),
         [],
     );
-pub(crate) const SHAPE_CAPABILITY_PROPS: &[PropSpec] = &SHAPE_WRITE_TABLE.readable();
+pub(crate) const SHAPE_CAPABILITY_PROPS: &[PropSpec] =
+    &body_capabilities(SHAPE_WRITE_TABLE.readable());
 
 pub(super) const PLACEHOLDER_WRITE_TABLE: crate::registry::Table<
     ShapeSetter,
@@ -1151,14 +1672,16 @@ pub(super) const PLACEHOLDER_WRITE_TABLE: crate::registry::Table<
     shape_write_entries::<PLACEHOLDER_WRITE_COUNT>(PLACEHOLDER_PROPS, Kind::Placeholder),
     [],
 );
-pub(crate) const PLACEHOLDER_CAPABILITY_PROPS: &[PropSpec] = &PLACEHOLDER_WRITE_TABLE.readable();
+pub(crate) const PLACEHOLDER_CAPABILITY_PROPS: &[PropSpec] =
+    &body_capabilities(PLACEHOLDER_WRITE_TABLE.readable());
 
 pub(super) const PICTURE_WRITE_TABLE: crate::registry::Table<
     ShapeSetter,
     { PICTURE_PROPS.len() },
     0,
 > = crate::registry::Table::new(shape_write_entries(PICTURE_PROPS, Kind::Picture), []);
-pub(crate) const PICTURE_CAPABILITY_PROPS: &[PropSpec] = &PICTURE_WRITE_TABLE.readable();
+pub(crate) const PICTURE_CAPABILITY_PROPS: &[PropSpec] =
+    &link_capabilities(PICTURE_WRITE_TABLE.readable());
 
 const SLIDE_WRITE_COUNT: usize = SLIDE_PROPS.len();
 const fn slide_write_entries() -> [crate::registry::Entry<SlideSetter>; SLIDE_WRITE_COUNT] {
@@ -1170,6 +1693,21 @@ const fn slide_write_entries() -> [crate::registry::Entry<SlideSetter>; SLIDE_WR
         entries[index] = Entry::read(SLIDE_PROPS[index]);
         if same_name(SLIDE_PROPS[index].name, "hidden") {
             entries[index].access = WriteAccess::Set(SlideSetter::Hidden);
+        } else if same_name(SLIDE_PROPS[index].name, "advanceClick") {
+            entries[index].access = WriteAccess::Set(SlideSetter::AdvanceClick);
+        } else if same_name(SLIDE_PROPS[index].name, "advanceTime") {
+            entries[index].access = WriteAccess::Set(SlideSetter::AdvanceTime);
+            entries[index].clear = true;
+            entries[index].constraint = crate::registry::Constraint::Int {
+                min: 0,
+                max: litchi_ppt::slide_order::MAX_SLIDE_ADVANCE_MS as i64,
+            };
+        } else if same_name(SLIDE_PROPS[index].name, "transitionSpeed") {
+            entries[index].access = WriteAccess::Set(SlideSetter::Speed);
+        } else if same_name(SLIDE_PROPS[index].name, "notes") {
+            entries[index].access = WriteAccess::Set(SlideSetter::Notes);
+        } else if same_name(SLIDE_PROPS[index].name, "transition") {
+            entries[index].access = WriteAccess::Set(SlideSetter::Transition);
         }
         index += 1;
     }
@@ -1225,12 +1763,30 @@ pub(super) const PARAGRAPH_WRITE_TABLE: crate::registry::Table<
     PARAGRAPH_WRITE_COUNT,
     0,
 > = crate::registry::Table::new(text_body_write_entries(PARAGRAPH_PROPS), []);
-pub(crate) const PARAGRAPH_CAPABILITY_PROPS: &[PropSpec] = &PARAGRAPH_WRITE_TABLE.readable();
+pub(crate) const PARAGRAPH_CAPABILITY_PROPS: &[PropSpec] =
+    &body_capabilities(PARAGRAPH_WRITE_TABLE.readable());
 
 const CELL_WRITE_COUNT: usize = CELL_PROPS.len() + 1;
-pub(super) const CELL_WRITE_TABLE: crate::registry::Table<TextSetter, CELL_WRITE_COUNT, 0> =
-    crate::registry::Table::new(text_body_write_entries(CELL_PROPS), []);
-pub(crate) const CELL_CAPABILITY_PROPS: &[PropSpec] = &CELL_WRITE_TABLE.readable();
+const fn cell_entries() -> [crate::registry::Entry<ShapeSetter>; CELL_WRITE_COUNT] {
+    let mut entries = shape_write_entries(CELL_PROPS, Kind::Cell);
+    let mut index = 0;
+    while index < CELL_PROPS.len() {
+        if same_name(CELL_PROPS[index].name, "textDirection") {
+            entries[index] = crate::registry::Entry::read(CELL_PROPS[index]);
+        } else if !same_name(CELL_PROPS[index].name, "colspan")
+            && !same_name(CELL_PROPS[index].name, "rowspan")
+        {
+            entries[index].access = crate::registry::Access::Set(ShapeSetter::Drawing);
+            entries[index].constraint = drawing_constraint(CELL_PROPS[index].name);
+        }
+        index += 1;
+    }
+    entries
+}
+pub(super) const CELL_WRITE_TABLE: crate::registry::Table<ShapeSetter, CELL_WRITE_COUNT, 0> =
+    crate::registry::Table::new(cell_entries(), []);
+pub(crate) const CELL_CAPABILITY_PROPS: &[PropSpec] =
+    &body_capabilities(CELL_WRITE_TABLE.readable());
 
 /// Comment assignments, as the PPTX comment registry: `text`,
 /// `x` and `y` are settable; `author` (required), `initials` and `date` are
@@ -1332,6 +1888,8 @@ pub(crate) const HYPERLINK_CAPABILITY_PROPS: &[PropSpec] = &HYPERLINK_WRITE_TABL
 /// character formatting the binary `TextCFException` holds.
 #[derive(Clone, Copy)]
 pub(super) enum RunSetter {
+    Font,
+    Baseline,
     Text,
     Size,
     Bold,
@@ -1348,7 +1906,17 @@ const fn run_write_entries() -> [crate::registry::Entry<RunSetter>; RUN_WRITE_CO
     let mut index = 0;
     while index < RUN_PROPS.len() {
         let spec = RUN_PROPS[index];
-        let setter = if same_name(spec.name, "size") {
+        let setter = if same_name(spec.name, "font")
+            || same_name(spec.name, "font.latin")
+            || same_name(spec.name, "font.ea")
+        {
+            Some(RunSetter::Font)
+        } else if same_name(spec.name, "baseline")
+            || same_name(spec.name, "superscript")
+            || same_name(spec.name, "subscript")
+        {
+            Some(RunSetter::Baseline)
+        } else if same_name(spec.name, "size") {
             Some(RunSetter::Size)
         } else if same_name(spec.name, "bold") {
             Some(RunSetter::Bold)
@@ -1365,7 +1933,14 @@ const fn run_write_entries() -> [crate::registry::Entry<RunSetter>; RUN_WRITE_CO
             Some(setter) => Entry {
                 spec,
                 access: WriteAccess::Set(setter),
-                constraint: Constraint::None,
+                constraint: if matches!(setter, RunSetter::Size) {
+                    Constraint::Length {
+                        min: crate::value::Length::from_points(1),
+                        max: crate::value::Length::from_points(4000),
+                    }
+                } else {
+                    Constraint::None
+                },
                 clear: false,
             },
             None => Entry::read(spec),
@@ -1385,7 +1960,7 @@ const fn run_write_entries() -> [crate::registry::Entry<RunSetter>; RUN_WRITE_CO
 
 pub(super) const RUN_WRITE_TABLE: crate::registry::Table<RunSetter, RUN_WRITE_COUNT, 0> =
     crate::registry::Table::new(run_write_entries(), []);
-pub(crate) const RUN_CAPABILITY_PROPS: &[PropSpec] = &RUN_WRITE_TABLE.readable();
+pub(crate) const RUN_CAPABILITY_PROPS: &[PropSpec] = &link_capabilities(RUN_WRITE_TABLE.readable());
 
 /// Equation assignments: `latex`, `omml` (write-only) or `mtef` (one of
 /// them) on `add` and `set`; `add` also takes the frame's `x` and `y` and

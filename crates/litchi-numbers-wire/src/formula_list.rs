@@ -657,7 +657,16 @@ fn preflight(
         // entry validation each inspect it independently.
         .and_then(|count| count.checked_add(input_bytes.checked_mul(2)?))
         .ok_or(Error::InvalidSource)?;
+    // Each occurrence may create a distinct entry. The envelope covers
+    // the key, refcount, inner and outer tags and lengths, and key growth.
+    // The retained artifact owns the encoded candidate as well as the
+    // detached formula payloads, so charge the same envelopes in both bounds.
+    let entry_envelopes = formula_occurrences
+        .checked_mul(64)
+        .ok_or(Error::InvalidSource)?;
     let retained_upper = input_bytes
+        .checked_add(entry_envelopes)
+        .ok_or(Error::InvalidSource)?
         .checked_add(
             deltas
                 .len()
@@ -720,7 +729,7 @@ fn preflight(
         .ok_or(Error::InvalidSource)?;
     let output_upper = input_bytes
         .checked_add(authored_bytes)
-        .and_then(|bytes| bytes.checked_add(formula_occurrences.checked_mul(64)?))
+        .and_then(|bytes| bytes.checked_add(entry_envelopes))
         .ok_or(Error::InvalidSource)?;
     ensure(
         LimitKind::OutputBytes,
@@ -1903,6 +1912,78 @@ fn ensure(kind: LimitKind, observed: usize, maximum: usize) -> Result<(), Error>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn formula_list_envelopes_fit_the_reported_limits() {
+        let lim = Limits {
+            max_input_bytes: 16_000_000,
+            max_output_bytes: 16_000_000,
+            max_fields: 10_000_000,
+            max_work: 500_000_000,
+            max_entries: 5000,
+            max_hosts: 5000,
+            max_references: 10000,
+            max_retained_elements: 200000,
+            max_retained_bytes: 32_000_000,
+            max_scratch_bytes: 128_000_000,
+            max_allocations: 500000,
+        };
+        let data: Vec<_> = (1..=128).map(formula).collect();
+        let bytes = root(1, &[]);
+        let source = SourceList {
+            root: SourceMessage {
+                object_id: 9,
+                payload: &bytes,
+                object_references: &[],
+            },
+            segments: &[],
+            expected_entries: 0,
+            source_hosts: &[],
+        };
+        for n in 1usize..=128 {
+            for unique in [1, n / 2 + 1, n.saturating_sub(1).max(1), n] {
+                let changes: Vec<_> = (0..n)
+                    .map(|j| HostDelta {
+                        row: j as u32,
+                        column: 0,
+                        old_formula_key: None,
+                        new_formula: Some(&data[j % unique]),
+                    })
+                    .collect();
+                let plan = prepare(source, &changes, lim).unwrap().logical().unwrap();
+                let b = plan.execution_requirements();
+                let exact = Limits {
+                    max_input_bytes: b.input_bytes,
+                    max_output_bytes: b.output_bytes,
+                    max_fields: b.fields,
+                    max_work: b.work,
+                    max_references: b.references,
+                    max_retained_elements: b.retained_elements,
+                    max_retained_bytes: b.retained_bytes,
+                    max_scratch_bytes: b.peak_scratch_bytes,
+                    max_allocations: b.allocations,
+                    ..lim
+                };
+                let y = plan
+                    .execute(exact)
+                    .unwrap_or_else(|error| panic!("{n} hosts, {unique} unique: {error:?}"))
+                    .report;
+                assert!(
+                    y.input_bytes <= b.input_bytes
+                        && y.output_bytes <= b.output_bytes
+                        && y.fields <= b.fields
+                        && y.work <= b.work
+                        && y.references <= b.references
+                        && y.allocations <= b.allocations
+                        && y.retained_bytes <= b.retained_bytes
+                        && y.retained_elements <= b.retained_elements
+                        && y.peak_scratch_bytes <= b.peak_scratch_bytes
+                        && y.assignments <= b.assignments
+                        && y.changed_messages <= b.changed_messages
+                );
+            }
+        }
+    }
 
     fn formula(value: u64) -> Vec<u8> {
         use litchi_iwa_protos::numbers_formula_codec::{

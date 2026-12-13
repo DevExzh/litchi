@@ -1,23 +1,29 @@
-//! Markdown for Pages documents and Keynote presentations: the unified
-//! `File`'s object tree, rendered the way the document and presentation
-//! families render (paragraphs; one `# Slide N` section per slide).
-//! Numbers workbooks are refused like every workbook.
+//! Markdown from the same body text and placeholder projections as the
+//! iWork tree, without materializing navigation nodes or drawable inventories.
 
 use std::borrow::Cow;
 
 use litchi_core::FileFormat;
 use litchi_markdown::{MarkdownOptions, escape};
 
-use crate::format::iwork::Iwork;
-use crate::{Code, Error, File, Result};
+#[cfg(feature = "pages")]
+use crate::Code;
+#[cfg(any(feature = "pages", feature = "numbers"))]
+use crate::Error;
+use crate::Result;
+use crate::format::iwork::{Iwork, LeafError, Owner, leaf_error};
 
-/// Convert a Pages or Keynote file, naming its format on every error.
-pub(super) fn convert(file: &File, handle: &Iwork, options: &MarkdownOptions) -> Result<String> {
-    let format = handle.format();
+pub(super) fn convert(handle: &Iwork, options: &MarkdownOptions) -> Result<String> {
     let mut markdown = front_matter(handle, options)?;
-    match format {
-        FileFormat::Pages => pages(file, &mut markdown, options)?,
-        _ => keynote(file, &mut markdown, options)?,
+    match handle.owner() {
+        #[cfg(feature = "pages")]
+        Owner::Pages(package) => pages(package, &mut markdown, options)?,
+        #[cfg(feature = "keynote")]
+        Owner::Keynote(package) => keynote(package, &mut markdown, options)?,
+        #[cfg(feature = "numbers")]
+        Owner::Numbers(_) => {
+            return Err(Error::unsupported_format(Some(FileFormat::Numbers)));
+        },
     }
     Ok(markdown)
 }
@@ -41,46 +47,66 @@ fn front_matter(handle: &Iwork, options: &MarkdownOptions) -> Result<String> {
     }
 }
 
-/// The text of the node at `path`, if it has any.
-fn text(file: &File, path: &str) -> Result<Option<String>> {
-    Ok(file.get(path)?.view().text()?.map(Cow::into_owned))
-}
-
 /// Every body paragraph, escaped, one Markdown paragraph each; an empty
 /// paragraph is a blank line in Markdown and is skipped. Body tables cannot
 /// be placed among the paragraphs yet, so a document holding one is refused
 /// rather than converted without it.
-fn pages(file: &File, markdown: &mut String, options: &MarkdownOptions) -> Result<()> {
-    if file.query("tbl")?.next().is_some() {
+#[cfg(feature = "pages")]
+fn pages(
+    package: &litchi_pages::Package,
+    markdown: &mut String,
+    options: &MarkdownOptions,
+) -> Result<()> {
+    use crate::format::iwork::pages;
+    let tables = package
+        .body_tables()
+        .map_err(|error| leaf_error(LeafError::PagesTableCatalog(error), FileFormat::Pages))?;
+    if !tables.is_empty() {
         return Err(Error::new(
             Code::UnsupportedElement,
             "Markdown output of Pages body tables is not supported yet",
         ));
     }
-    for node in file.query("p")? {
-        let node = node?;
-        let Some(paragraph) = node.view().text()? else {
-            continue;
-        };
-        if paragraph.trim().is_empty() {
-            continue;
+    for (index, section) in package.sections().iter().enumerate() {
+        let value = package
+            .section_text(index)
+            .map(Cow::Borrowed)
+            .unwrap_or_else(|_| Cow::Owned(section.plain_text()));
+        for paragraph in value.split('\n') {
+            let shown = if paragraph.contains(pages::is_anchor) {
+                Cow::Owned(pages::visible(paragraph).0)
+            } else {
+                Cow::Borrowed(paragraph)
+            };
+            if !shown.trim().is_empty() {
+                markdown.push_str(&iwork_text(&shown, options));
+                markdown.push_str("\n\n");
+            }
         }
-        markdown.push_str(&iwork_text(&paragraph, options));
-        markdown.push_str("\n\n");
     }
     Ok(())
 }
 
 /// One `# Slide N <title>` section per slide, its body text below, slides
 /// separated by a thematic break: the presentation family's layout.
-fn keynote(file: &File, markdown: &mut String, options: &MarkdownOptions) -> Result<()> {
-    let count = file.query("slide")?.count();
+#[cfg(feature = "keynote")]
+fn keynote(
+    package: &litchi_keynote::Package,
+    markdown: &mut String,
+    options: &MarkdownOptions,
+) -> Result<()> {
+    let count = package
+        .slides()
+        .map_err(|error| leaf_error(LeafError::Keynote(error), FileFormat::Keynote))?
+        .len();
     for index in 1..=count {
         if index > 1 {
             markdown.push_str("\n---\n\n");
         }
-        let title = placeholder(file, index, "title")?;
-        let body = placeholder(file, index, "body")?;
+        // As in the slide tree, a placeholder the leaf cannot address
+        // has no text node.
+        let title = package.slide_title(index - 1).ok().flatten();
+        let body = package.slide_body(index - 1).ok().flatten();
         match title
             .as_deref()
             .map(str::trim)
@@ -113,13 +139,4 @@ fn iwork_text<'a>(text: &'a str, options: &MarkdownOptions) -> Cow<'a, str> {
             .collect::<Vec<_>>()
             .join("\n"),
     )
-}
-
-/// The text of a slide's title or body placeholder; a slide without one
-/// has none.
-fn placeholder(file: &File, slide: usize, kind: &str) -> Result<Option<String>> {
-    match text(file, &format!("/slide[{slide}]/placeholder[{kind}]")) {
-        Err(error) if error.code() == Code::PathNotFound => Ok(None),
-        other => other,
-    }
 }

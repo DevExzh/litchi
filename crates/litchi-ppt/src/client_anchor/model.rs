@@ -223,6 +223,51 @@ impl Anchor {
         Ok(Self::new(Data::Full(Rect::new(left, top, right, bottom)?)))
     }
 
+    /// Convert a PPT client rectangle between two clockwise OfficeArt
+    /// rotations in signed 16.16 degrees. Use zero for the logical rectangle.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a half-unit shift or endpoints outside the signed coordinate
+    /// range. A compact anchor expands to full coordinates only when needed.
+    pub fn for_rotation(self, before: i32, after: i32) -> Result<Self> {
+        let swapped = |angle: i32| (45 << 16..135 << 16).contains(&angle.rem_euclid(180 << 16));
+        if swapped(before) == swapped(after) {
+            return Ok(self);
+        }
+        // PowerPoint stores the transposed box in the two vertical sectors.
+        // The centre and the group's internal coordinate system stay fixed.
+        let difference = self.width() - self.height();
+        if difference % 2 != 0 {
+            return Err(crate::package::Error::InvalidFormat(
+                "rotated anchor requires half-unit coordinates".into(),
+            ));
+        }
+        let shift = difference / 2;
+        let convert = |v: i32, delta: i64| {
+            i32::try_from(i64::from(v) + delta).map_err(|_| {
+                crate::package::Error::InvalidFormat(
+                    "rotated anchor exceeds signed coordinates".into(),
+                )
+            })
+        };
+        let left = convert(self.left(), shift)?;
+        let top = convert(self.top(), -shift)?;
+        let right = convert(self.right(), -shift)?;
+        let bottom = convert(self.bottom(), shift)?;
+        if self.encoding() == Encoding::Small
+            && let (Ok(l), Ok(t), Ok(r), Ok(b)) = (
+                i16::try_from(left),
+                i16::try_from(top),
+                i16::try_from(right),
+                i16::try_from(bottom),
+            )
+        {
+            return Self::small(l, t, r, b);
+        }
+        Self::full(left, top, right, bottom)
+    }
+
     #[must_use]
     pub const fn data(self) -> Data {
         self.data

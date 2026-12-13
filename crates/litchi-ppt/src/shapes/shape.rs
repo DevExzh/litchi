@@ -303,6 +303,48 @@ pub trait Shape: std::any::Any {
     fn text(&self) -> Result<String, Error>;
 }
 
+/// Text retained by an OfficeArt shape. A single leading-blank atom has
+/// two views of the same allocation: trimmed display text and the original
+/// paragraphs. Literal text (including authored text) needs no trimming.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(crate) enum ShapeText {
+    #[default]
+    Empty,
+    Literal(String),
+    Leading(String),
+}
+
+impl ShapeText {
+    pub(crate) fn display(&self) -> Option<&str> {
+        match self {
+            Self::Empty => None,
+            Self::Literal(s) => Some(s),
+            Self::Leading(s) => Some(s.trim()).filter(|s| !s.is_empty()),
+        }
+    }
+
+    pub(crate) fn paragraphs(&self) -> &str {
+        match self {
+            Self::Empty => "",
+            Self::Literal(s) | Self::Leading(s) => s,
+        }
+    }
+
+    pub(crate) fn into_display(self) -> String {
+        match self {
+            Self::Empty => String::new(),
+            Self::Literal(s) => s,
+            Self::Leading(s) => s.trim().to_owned(),
+        }
+    }
+}
+
+impl fmt::Debug for ShapeText {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.display().fmt(f)
+    }
+}
+
 /// Shape container that holds shape data and provides common operations.
 ///
 /// This container includes Escher text properties extracted from the shape's
@@ -320,7 +362,7 @@ pub struct ShapeContainer<'a> {
     /// Raw shape data (for parsing) - uses Cow to avoid unnecessary clones
     pub(crate) raw_data: Cow<'a, [u8]>,
     /// Text content (if applicable)
-    pub(crate) text_content: Option<String>,
+    pub(crate) text_content: ShapeText,
     /// Concrete child shapes with owned payloads
     pub(crate) children: Vec<ShapeEnum<'static>>,
 
@@ -440,7 +482,7 @@ impl<'a> ShapeContainer<'a> {
     /// Return the decoded text, when present.
     #[must_use]
     pub fn text_content(&self) -> Option<&str> {
-        self.text_content.as_deref()
+        self.text_content.display()
     }
 
     /// Return the explicit left text margin.
@@ -542,7 +584,7 @@ impl<'a> ShapeContainer<'a> {
         Self {
             properties,
             raw_data: Cow::Owned(raw_data),
-            text_content: None,
+            text_content: ShapeText::Empty,
             children: Vec::new(),
             // Initialize all Escher text properties to None
             text_left: None,
@@ -582,7 +624,7 @@ impl<'a> ShapeContainer<'a> {
         Self {
             properties,
             raw_data: Cow::Borrowed(raw_data),
-            text_content: None,
+            text_content: ShapeText::Empty,
             children: Vec::new(),
             // Initialize all Escher text properties to None
             text_left: None,
@@ -632,7 +674,7 @@ impl<'a> ShapeContainer<'a> {
     }
 
     pub(crate) fn set_decoded_text(&mut self, text: String) {
-        self.text_content = Some(text);
+        self.text_content = ShapeText::Literal(text);
     }
 
     pub(crate) fn ensure_mutable(&self, mutation: Mutation) -> Result<(), MutationError> {
@@ -801,11 +843,11 @@ where
     }
 
     fn text(&self) -> Result<String, Error> {
-        Ok(self.text_content.clone().unwrap_or_default())
+        Ok(self.text_content().unwrap_or_default().to_owned())
     }
 
     fn has_text(&self) -> bool {
-        self.text_content.is_some()
+        self.text_content().is_some()
     }
 
     fn as_any(&self) -> &dyn std::any::Any {
