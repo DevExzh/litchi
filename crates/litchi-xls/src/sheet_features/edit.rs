@@ -376,8 +376,9 @@ impl Edit {
     ///
     /// # Errors
     ///
-    /// Refuses missing or ambiguous charts, linked, rich or automatic titles,
-    /// empty titles, control characters and titles longer than 255 UTF-16
+    /// Refuses missing or ambiguous charts, invisible embedded hosts,
+    /// linked, rich or automatic titles, empty titles, control characters
+    /// and titles longer than 255 UTF-16
     /// code units. Returns an error on malformed input or a resource limit.
     pub fn set_chart_title(
         &mut self,
@@ -388,6 +389,13 @@ impl Edit {
         let replacement = crate::chart::title_replacement(&self.stream, location, title)?;
         let operations = self.next_operation()?;
         if let Some((range, bytes)) = replacement {
+            if let crate::chart::Location::Embedded {
+                sheet_index,
+                object_id,
+            } = location
+            {
+                self.check_chart_host(*sheet_index, *object_id, range.start)?;
+            }
             stream::splice(&mut self.stream, range.start, range.end, &bytes)?;
         }
         self.operations = operations;

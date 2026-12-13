@@ -1490,14 +1490,46 @@ impl Edit {
         self.put_group(bytes, Some(range), group.continuation)
     }
 
+    /// Check that the selected visible host owns the chart substream
+    /// containing this title.
+    pub(super) fn check_chart_host(
+        &self,
+        sheet: usize,
+        object_id: u16,
+        title_at: usize,
+    ) -> Result<()> {
+        let unsupported = || {
+            refused(
+                RefusalKind::UnsupportedTarget,
+                "the embedded chart needs one visible host with a nonempty cell anchor",
+            )
+        };
+        let (_, layout) = self.sheet(sheet)?;
+        let block = Block::parse(&self.stream, &layout)?.ok_or_else(unsupported)?;
+        block
+            .anchor_offset(object_id, None)
+            .ok_or_else(unsupported)?;
+        let mut owners = layout.records.windows(2).filter(|pair| {
+            pair[0].kind == OBJ && u16_at(pair[0].payload(&self.stream), 6) == object_id
+        });
+        let pair = owners.next().ok_or_else(unsupported)?;
+        if owners.next().is_some()
+            || pair[1].kind != stream::BOF
+            || !(pair[1].start..pair[1].end).contains(&title_at)
+        {
+            return Err(unsupported());
+        }
+        Ok(())
+    }
+
     /// Change only the movement and resizing flags of a picture. Supply the
     /// sheet index and both identifiers from [`crate::sheet_features::Drawing`].
     /// The two anchor points retain all sub-cell offsets.
     ///
     /// # Errors
     ///
-    /// Refuses ambiguous identifiers, non-picture objects, noncanonical
-    /// drawings, and missing or malformed anchors.
+    /// Refuses ambiguous identifiers, hidden shapes, script anchors,
+    /// OLE previews, noncanonical drawings and invalid anchors.
     pub fn set_picture_anchor_behavior(
         &mut self,
         sheet: usize,
@@ -1515,7 +1547,7 @@ impl Edit {
         };
         let block = Block::parse(&self.stream, &layout)?.ok_or_else(unsupported)?;
         let at = block
-            .picture_anchor_offset(shape_id, object_id)
+            .anchor_offset(object_id, Some(shape_id))
             .ok_or_else(unsupported)?;
         let mut cursor = 0;
         let mut offset = None;

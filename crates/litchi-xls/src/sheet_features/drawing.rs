@@ -576,23 +576,57 @@ impl Block {
         }))
     }
 
-    /// The sole ClientAnchor of this picture, verified against both the
+    /// The sole ClientAnchor of an object, verified against both the
     /// OfficeArt shape and its BIFF Obj. Reject duplicate atoms even if the
     /// tolerant read projection was able to display one of them.
-    pub(super) fn picture_anchor_offset(&self, shape_id: u32, object_id: u16) -> Option<usize> {
-        if !self.canonical || shape_id == 0 || object_id == 0 {
+    pub(super) fn anchor_offset(
+        &self,
+        object_id: u16,
+        picture_shape: Option<u32>,
+    ) -> Option<usize> {
+        if object_id == 0 {
             return None;
         }
         let mut matches = self
             .objects
             .iter()
-            .filter(|o| o.shape_id == shape_id || o.obj.is_some_and(|(_, id)| id == object_id));
+            .filter(|o| o.obj.is_some_and(|(_, id)| id == object_id));
         let object = matches.next()?;
         if matches.next().is_some()
-            || object.shape_id != shape_id
-            || object.obj != Some((8, object_id))
+            || object.shape_id == 0
             || object.group
             || object.ole.is_some()
+            || self
+                .objects
+                .iter()
+                .filter(|o| o.shape_id == object.shape_id)
+                .count()
+                != 1
+        {
+            return None;
+        }
+        // OLE controls can carry picture previews. OfficeArtFSP can
+        // indicate an OLE shape even when the object has no OleLink.
+        if let Some(shape_id) = picture_shape {
+            if !self.canonical
+                || object.shape_id != shape_id
+                || object.obj != Some((8, object_id))
+                || object.shape_type != 75
+                || object.flags & 0x10 != 0
+                || object.prop(0x0104).is_none()
+            {
+                return None;
+            }
+        } else if object.obj != Some((5, object_id)) {
+            return None;
+        }
+        // Group Shape Boolean Properties ([MS-ODRAW] 2.3.4.44). A script
+        // anchor is imported independently of the picture positioning flags.
+        const NON_DISPLAY: u32 = 0x0100 | 0x0080 | 0x0002; // fReallyHidden, fScriptAnchor, fHidden
+        if object
+            .props
+            .iter()
+            .any(|p| p.id == 0x03bf && p.value & (p.value >> 16) & NON_DISPLAY != 0)
         {
             return None;
         }
@@ -895,5 +929,59 @@ pub(super) const fn content_type(win: u8) -> &'static str {
         7 => "image/bmp",
         0x11 => "image/tiff",
         _ => "application/octet-stream",
+    }
+}
+
+#[cfg(test)]
+mod anchor_tests {
+    use super::*;
+
+    fn block(bytes: &[u8], sheet: usize) -> Block {
+        let package = crate::Package::from_bytes(bytes).unwrap();
+        let stream = package.workbook_stream().unwrap();
+        let start = stream::Globals::parse(&stream)
+            .unwrap()
+            .worksheet(sheet)
+            .unwrap();
+        let sheet = Sheet::parse(&stream, start).unwrap();
+        Block::parse(&stream, &sheet).unwrap().unwrap()
+    }
+
+    #[test]
+    fn rejects_script_anchors_ole_previews_and_duplicate_shape_ids() {
+        let mut block = block(
+            include_bytes!("../../../../test-data/ole/xls/SimpleWithImages.xls"),
+            0,
+        );
+        let (kind, id) = block.objects[0].obj.unwrap();
+        let shape = block.objects[0].shape_id;
+        assert_eq!(kind, 8);
+        assert!(block.anchor_offset(id, Some(shape)).is_some());
+        block.objects[0].props.push(Property {
+            id: 0x03bf,
+            value: 0x0080_0080,
+            complex: None,
+        });
+        assert!(block.anchor_offset(id, Some(shape)).is_none());
+        block.objects[0].props.pop();
+        block.objects[0].flags |= 0x10;
+        assert!(block.anchor_offset(id, Some(shape)).is_none());
+        block.objects[0].flags &= !0x10;
+        block.objects[1].shape_id = shape;
+        assert!(block.anchor_offset(id, Some(shape)).is_none());
+    }
+
+    #[test]
+    fn zero_height_charts_are_not_visible_hosts() {
+        let mut block = block(
+            include_bytes!("../../../../test-data/poi/test-data/spreadsheet/external_name.xls"),
+            1,
+        );
+        let (kind, id) = block.objects[0].obj.unwrap();
+        assert_eq!(kind, 5);
+        assert!(block.anchor_offset(id, None).is_some());
+        let anchor = block.objects[0].anchor.as_mut().unwrap();
+        anchor.copy_within(6..10, 14);
+        assert!(block.anchor_offset(id, None).is_none());
     }
 }
