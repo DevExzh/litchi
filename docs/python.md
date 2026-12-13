@@ -330,7 +330,10 @@ with open("presentation.pptx", "rb") as f:
   bytes and return a typed `Converted` record with a `ConversionReport`.
   Use `FileFormat.Ods` with Excel workbooks and `FileFormat.Odp` with
   PowerPoint presentations. ODS and ODP inputs accept the corresponding
-  Excel and PowerPoint targets.
+  Excel and PowerPoint targets. With `on_loss=OnLoss.Fail`, conversions
+  from ODS or ODP and PowerPoint exports to ODP raise `LitchiError`
+  because independent source verification is unavailable, even with
+  `verify_output=False`.
 - **`File.export(path, ...)`**: Convert and atomically publish to the target
   extension. Use `OnLoss.Fail` to refuse degraded or dropped content. Both
   conversion methods accept `verify_output=False` to skip the output fidelity
