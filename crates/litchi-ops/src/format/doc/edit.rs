@@ -525,6 +525,13 @@ enum Target {
 impl Target {
     fn of(node: &Node<'_>, read_runs: bool) -> Result<Self> {
         let check_field = |range: Option<litchi_doc::CpRange>| -> Result<()> {
+            if read_runs && let Some(r) = range {
+                node.doc
+                    .0
+                    .reader
+                    .check_character_field_boundaries(r)
+                    .map_err(verify::package_error)?;
+            }
             if read_runs
                 && range.is_some_and(|r| node.doc.0.reader.main_field_controls_character_format(r))
             {
@@ -604,9 +611,7 @@ impl Target {
         };
         // The Boolean patch compares only the previous literal. The native
         // byte-patch path also verifies the rest of the modifier sequence.
-        let needs_patch = |run: &RunFormatting| {
-            (run.relative_toggles() | run.ordered_format_checks()).contains(flag)
-        };
+        let needs_patch = |run: &RunFormatting| run.requires_ordered_toggle(flag);
         let required = match self {
             Self::Paragraph { runs, .. } => {
                 !uniform_source(runs, flag) || runs.iter().any(|(r, _)| needs_patch(r))

@@ -42,6 +42,16 @@ fn generated_indexes_protect_the_preceding_paragraph_including_its_mark() {
         assert!(doc.to_bytes().unwrap() == bytes);
         let src = litchi_doc::Package::from_bytes(&bytes).unwrap();
         let target = src.story_paragraphs(Story::Main).unwrap()[0].target();
+        let mut edit = src.edit().unwrap();
+        let err = edit
+            .set_character_value(target, litchi_doc::body_text::CharacterValue::Size(32))
+            .unwrap_err();
+        assert!(err.to_string().contains(field), "{name} {err}");
+        let err = edit
+            .set_paragraph_bold(litchi_core::Position::new(0), true)
+            .unwrap_err();
+        assert!(err.to_string().contains(field), "{name} {err}");
+        assert!(edit.commit().unwrap().patch().is_noop());
         let result = src.edit_with_formatting(
             Default::default(),
             &[Assignment::Run(

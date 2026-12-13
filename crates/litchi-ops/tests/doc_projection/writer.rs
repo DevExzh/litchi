@@ -51,7 +51,12 @@ fn underline_oracle(row: &str, token: &str, kul: u8) {
     let file = open_bytes(bytes.clone()).unwrap();
     let props = props! {Key::wire("underline")=>token};
     let result = file.set(RUN, props.clone());
-    if before == "words" && token != "words" && !name.starts_with("direct-") {
+    // These Writer templates have a continuous single or double strike.
+    let strike =
+        columns[5] == "wrstyles" && matches!(name.rsplit('-').next(), Some("2" | "6" | "9"));
+    if strike && token == "words"
+        || before == "words" && token != "words" && !name.starts_with("direct-")
+    {
         // An explicit continuous KUL, even after a clear, left Writer's
         // inherited word mode enabled. No text should be published.
         let error = result.unwrap_err();
@@ -293,6 +298,6 @@ fn splitting_a_run_immediately_before_a_contents_field_cannot_reveal_hidden_form
         .set(RUN, props! {Key::wire("underline")=>"double"})
         .unwrap_err();
     assert_eq!(err.code(), Code::UnsupportedCapability);
-    assert_eq!(err.property_wire(), Some("hidden"));
+    assert!(err.to_string().contains("TOC"), "{err}");
     assert!(file.to_bytes().unwrap() == bytes);
 }

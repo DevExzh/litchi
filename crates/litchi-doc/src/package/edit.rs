@@ -679,8 +679,34 @@ impl<'a, S: DeferredOpenState> Edit<'a, S> {
             .map_err(Error::from)
     }
 
+    fn check_character_fields(&mut self, target: body_text::TextTarget) -> Result<()> {
+        // Earlier structural changes may have moved the selected paragraph.
+        let document = if let Some(body) = &self.inner
+            && body.changes().any(|change| {
+                !matches!(
+                    change,
+                    body_text::ChangeRef::Format { .. }
+                        | body_text::ChangeRef::CharacterValue { .. }
+                        | body_text::ChangeRef::ParagraphStyle { .. }
+                )
+            }) {
+            let snapshot = body.clone().commit_with_package()?;
+            snapshot
+                .validated
+                .map_or_else(|| self.package.document(), |v| v.document)
+        } else {
+            self.package.document()
+        };
+        if document.fields_table().is_some() {
+            self.inner_mut()?
+                .check_character_fields(&document, target)?;
+        }
+        Ok(())
+    }
+
     /// Set direct bold on one ordinary paragraph.
     pub fn set_paragraph_bold(&mut self, position: Position, enabled: bool) -> Result<()> {
+        self.check_character_fields(body_text::TextTarget::body_paragraph(position))?;
         self.inner_mut()?
             .set_paragraph_bold(position, enabled)
             .map_err(Error::from)
@@ -694,7 +720,7 @@ impl<'a, S: DeferredOpenState> Edit<'a, S> {
         enabled: bool,
     ) -> Result<()> {
         self.inner_mut()?
-            .set_character_property(target, property, enabled)
+            .set_legacy_character_property(target, property, enabled)
             .map_err(Error::from)
     }
 
@@ -704,6 +730,7 @@ impl<'a, S: DeferredOpenState> Edit<'a, S> {
         target: body_text::TextTarget,
         value: body_text::CharacterValue<'_>,
     ) -> Result<()> {
+        self.check_character_fields(target)?;
         self.inner_mut()?
             .set_character_value(target, value)
             .map_err(Error::from)
@@ -711,6 +738,7 @@ impl<'a, S: DeferredOpenState> Edit<'a, S> {
 
     /// Apply paragraph style `istd` to one ordinary main-story paragraph.
     pub fn set_paragraph_style(&mut self, position: Position, istd: u16) -> Result<()> {
+        self.check_character_fields(body_text::TextTarget::body_paragraph(position))?;
         self.inner_mut()?
             .set_paragraph_style(position, istd)
             .map_err(Error::from)

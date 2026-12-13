@@ -126,6 +126,7 @@ pub(crate) fn set_pattern(
     active: usize,
     pattern: UnderlineStyle,
 ) -> Result<Vec<u8>> {
+    check_selection(group, pattern)?;
     let native = super::resolution::resolve_with_table(styles, paragraph, group, false, table)?;
     let office = WriterUnderline::resolve(styles, paragraph, group, table)?;
     if native.has_underline_style(pattern) && office.matches(pattern) {
@@ -162,4 +163,44 @@ pub(crate) fn set_pattern(
         return Err(unsupported("underline"));
     }
     Ok(updated)
+}
+
+/// Writer can close an open underline at a style switch and attach the
+/// next colour to a different item. Neither moving nor appending an operand
+/// is safe in that context. A complete explicit line after the last switch
+/// can still prove an unchanged repeat of a successful assignment.
+pub(super) fn check_selection(group: &[u8], pattern: UnderlineStyle) -> Result<()> {
+    let mut selected = false;
+    let mut line = None;
+    let mut color = false;
+    let mut words = false;
+    let mut ambiguous = false;
+    for sp in Grpprl::parse(group)?.iter() {
+        match sp.opcode {
+            SPRM_C_ISTD => {
+                selected = true;
+                ambiguous |= color || words;
+                line = None;
+            },
+            SPRM_C_KUL => {
+                ambiguous |= color || words;
+                line = sp.operand_byte();
+                words |= line == Some(2);
+            },
+            SPRM_C_CV_UL => {
+                ambiguous |= line.is_none() || color;
+                color = true;
+            },
+            0x2a32 | 0x2a33 | 0x2a83 => line = None,
+            _ => {},
+        }
+    }
+    if selected && (color || words) && (ambiguous || line != Some(pattern.wire_code())) {
+        return Err(unsupported(if color {
+            "underlineColor"
+        } else {
+            "wordMode"
+        }));
+    }
+    Ok(())
 }

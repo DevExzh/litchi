@@ -169,6 +169,11 @@ pub enum UnsupportedStructure {
     /// table the editor does not model, or a modeled one that does not
     /// parse.
     UnshiftableCpTable,
+    /// An imported field controls formatting in or beside the selection.
+    GeneratedField {
+        /// Type recorded at the field begin marker.
+        field: crate::FieldType,
+    },
     /// A requested property could not be established or an unrelated
     /// property would change when reopening the staged document.
     CharacterFormatting {
@@ -180,6 +185,32 @@ pub enum UnsupportedStructure {
 impl std::fmt::Display for UnsupportedStructure {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(match self {
+            Self::GeneratedField { field } => {
+                use crate::FieldType as F;
+                let name = match field {
+                    F::Index => "INDEX",
+                    F::TableOfContents => "TOC",
+                    F::TableOfAuthorities => "TOA",
+                    F::Page => "PAGE",
+                    F::PageRef => "PAGEREF",
+                    F::Ref | F::RefWithoutKeyword => "REF",
+                    F::MergeField => "MERGEFIELD",
+                    F::Date => "DATE",
+                    F::If => "IF",
+                    F::Sequence => "SEQ",
+                    F::Unknown(99) => "BIBLIOGRAPHY",
+                    _ => {
+                        return write!(
+                            formatter,
+                            "cannot verify DOC formatting in or beside field {field:?}"
+                        );
+                    },
+                };
+                return write!(
+                    formatter,
+                    "cannot verify DOC formatting in or beside field {name}"
+                );
+            },
             Self::CharacterFormatting { property } => {
                 return write!(
                     formatter,

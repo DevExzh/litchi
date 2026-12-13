@@ -4,6 +4,72 @@ use crate::body_text::{self, Edit, Error, Refusal, Result, TextTarget, text_revi
 use crate::parts::pap::ParagraphProperties;
 use litchi_core::Position;
 impl Edit {
+    // This entry point deliberately retains the original direct-override
+    // semantics. Verified assignments use the separate ordered edit path.
+    pub(crate) fn set_legacy_character_property(
+        &mut self,
+        target: TextTarget,
+        property: body_text::CharacterProperty,
+        enabled: bool,
+    ) -> Result<()> {
+        use crate::sprm_operations as op;
+        let opcode = match property {
+            body_text::CharacterProperty::Bold => op::SPRM_C_F_BOLD,
+            body_text::CharacterProperty::Italic => op::SPRM_C_F_ITALIC,
+            body_text::CharacterProperty::Underline => op::SPRM_C_KUL,
+        };
+        let value = Some(enabled);
+        let span = body_text::resolve_target(&self.editor, target)?;
+        if span.start_cp == span.end_cp {
+            return Err(Error::Refused(Refusal::EmptyParagraph));
+        }
+        if let Some(dependency) = body_text::drawing_dependency(&span.text) {
+            return Err(Error::Refused(Refusal::DrawingDependency { dependency }));
+        }
+        if body_text::has_structural_content(&span.text) {
+            return Err(Error::Refused(Refusal::StructuralContent));
+        }
+        if text_revision_intersects(&self.editor, span.start_cp, span.end_cp)? {
+            return Err(Error::Refused(Refusal::TrackedText));
+        }
+        let before = self
+            .editor
+            .legacy_character_override(span.start_cp, span.end_cp, opcode)
+            .map_err(Error::Invalid)?
+            .ok_or(Error::Refused(Refusal::FormattingDependency))?;
+        if before == value {
+            return Ok(());
+        }
+        self.ensure_operation_capacity()?;
+        self.editor
+            .set_legacy_character_override(span.start_cp, span.end_cp, opcode, value)
+            .map_err(Error::Invalid)?;
+        self.changes.push(body_text::Change::Format {
+            target,
+            property,
+            before,
+            after: value,
+        });
+        Ok(())
+    }
+
+    pub(crate) fn check_character_fields(
+        &self,
+        document: &crate::Document,
+        target: TextTarget,
+    ) -> Result<()> {
+        if document.fields_table().is_some() {
+            let span = body_text::resolve_target(&self.editor, target)?;
+            document
+                .check_character_field_boundaries(crate::CpRange {
+                    start: span.start_cp,
+                    end: span.end_cp,
+                })
+                .map_err(Error::Invalid)?;
+        }
+        Ok(())
+    }
+
     /// Stage a property-table edit with exact byte-patch undo. The primary
     /// editor applies its signature and protection policy at publication.
     pub(crate) fn set_formatting(
@@ -14,6 +80,18 @@ impl Edit {
         use crate::formatting::Assignment;
         use crate::parts::chp::UnderlineStyle;
         use body_text::CharacterProperty;
+        match assignment {
+            Assignment::Run(t, _)
+            | Assignment::Toggle(t, _, _)
+            | Assignment::CharacterStyle(t, _)
+            | Assignment::AutomaticColor(t) => {
+                self.check_character_fields(&package.document(), t)?
+            },
+            Assignment::ParagraphStyle(pos, _) => {
+                self.check_character_fields(&package.document(), TextTarget::body_paragraph(pos))?
+            },
+            Assignment::OutlineLevel(..) | Assignment::TableBorders(..) => {},
+        }
         let changed = match assignment {
             Assignment::Toggle(target, property, enabled) => {
                 use crate::sprm_operations as op;

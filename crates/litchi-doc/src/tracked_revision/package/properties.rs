@@ -38,6 +38,76 @@ impl RevisionEditor {
         super::replace_character_sprms(group, &[opcode], if index == 10 { &[] } else { &operand })
     }
 
+    // The public Boolean setter has always searched the entire direct
+    // CHPX for the last matching opcode and replaced all occurrences.
+    // Keep that contract separate from verified assignment and patch replay.
+    pub(crate) fn legacy_character_override(
+        &self,
+        start: u32,
+        end: u32,
+        opcode: u16,
+    ) -> Result<Option<Option<bool>>> {
+        let groups = self.character_groups(start, end)?;
+        let mut uniform = None;
+        for group in groups {
+            let value = super::strict_sprms(group)?
+                .iter()
+                .rev()
+                .find(|sprm| sprm.opcode == opcode)
+                .and_then(crate::sprm::Sprm::operand_byte);
+            let value = match value {
+                Some(0) => Some(false),
+                Some(1) => Some(true),
+                Some(_) => return Ok(None),
+                None => None,
+            };
+            match uniform {
+                Some(previous) if previous != value => return Ok(None),
+                Some(_) => {},
+                None => uniform = Some(value),
+            }
+        }
+        Ok(uniform)
+    }
+
+    pub(crate) fn set_legacy_character_override(
+        &mut self,
+        start: u32,
+        end: u32,
+        opcode: u16,
+        value: Option<bool>,
+    ) -> Result<()> {
+        super::validate_range(
+            start,
+            end,
+            self.pieces.last().map_or(self.main_ccp, |piece| piece.end),
+        )?;
+        let intervals = self.fc_intervals(start, end)?;
+        // A body edit may stage hundreds of format changes before it renders
+        // its candidate.  Keep the semantic CHPX model current for the next
+        // validation, but defer the FKP rebuild and package publication until
+        // the edit is rendered.  Cloning just this vector preserves the
+        // operation's atomicity when a transformed group would exceed the
+        // one-byte FKP limit without cloning the complete DOC owner.
+        let mut chpx = self.chpx.clone();
+        super::split_transform_chpx(&mut chpx, &intervals, |group| {
+            let mut output = crate::tracked_revision::codec::retain_sprms(group, &[opcode])?;
+            if let Some(enabled) = value {
+                output.extend_from_slice(&opcode.to_le_bytes());
+                output.push(u8::from(enabled));
+            }
+            if output.len() > 255 {
+                return Err(corrupted("edited CHPX exceeds one-byte FKP limit"));
+            }
+            Ok(output)
+        })?;
+        self.chpx = chpx;
+        self.chpx_dirty = true;
+        self.changed = true;
+        self.release_retained_render();
+        Ok(())
+    }
+
     /// Check each physical group against the staged properties. A literal
     /// after the last style switch is independent of the style hierarchy.
     /// Inherited and relative values need the full paragraph cascade.

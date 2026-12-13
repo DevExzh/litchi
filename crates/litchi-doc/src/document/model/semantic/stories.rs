@@ -647,6 +647,103 @@ impl Document {
         Ok(None)
     }
 
+    /// Check the stored field boundaries of a proposed formatting assignment.
+    /// Writer may regenerate a result, or apply a neighbouring paragraph
+    /// mark's properties to the text when a character group is split.
+    ///
+    /// # Errors
+    ///
+    /// Returns the affected field type if its formatting is not independent,
+    /// or a document error if the owning paragraph cannot be resolved.
+    pub fn check_character_field_boundaries(&self, range: CpRange) -> Result<()> {
+        use crate::package::{Error, UnsupportedStructure};
+        use crate::parts::fields::{FieldStory, FieldType};
+        let Some(fields) = self.fields_table() else {
+            return Ok(());
+        };
+        for (story, kind) in [
+            (Story::Main, FieldStory::Main),
+            (Story::Footnote, FieldStory::Footnote),
+            (Story::Header, FieldStory::Header),
+            (Story::Comment, FieldStory::Comment),
+            (Story::Endnote, FieldStory::Endnote),
+            (Story::Textbox, FieldStory::Textbox),
+            (Story::HeaderTextbox, FieldStory::HeaderTextbox),
+        ] {
+            let entries = fields.fields(kind);
+            if entries.is_empty() {
+                continue;
+            }
+            let Some(bounds) = self
+                .story_range(story)?
+                .filter(|r| r.contains(range.start()))
+            else {
+                continue;
+            };
+            let index = self
+                .0
+                .story_indexes
+                .get_or_build(story, || StoryIndex::build(self, story))?;
+            let paragraph =
+                |cp| index.paragraph_span(index.paragraph_ends.partition_point(|end| *end <= cp));
+            let (start, _) = paragraph(range.start())
+                .ok_or_else(|| crate::formatting::verification::unsupported("range"))?;
+            let (_, end) = paragraph(range.end().saturating_sub(1).max(range.start()))
+                .ok_or_else(|| crate::formatting::verification::unsupported("range"))?;
+            let split = [range.start(), range.end()].map(|cut| {
+                let (group, _) = self.formatting_group_at(cut)?;
+                (group.start() < cut).then_some(group)
+            });
+            for field in entries {
+                let first = bounds.start().saturating_add(field.start_cp);
+                let last = bounds.start().saturating_add(field.end_cp);
+                let result = field
+                    .separator_cp
+                    .map(|cp| bounds.start().saturating_add(cp).saturating_add(1));
+                let adjacent = |at: u32| {
+                    at > bounds.start()
+                        && self.formatting_mark(at - 1).is_some()
+                        && split.iter().flatten().any(|group| group.contains(at - 1))
+                };
+                // Paragraph ends are exclusive. Equality at the far edge
+                // includes an index starting immediately after the mark.
+                if !(first <= end && last >= start
+                    || adjacent(first)
+                    || result.is_some_and(adjacent)
+                    || self.formatting_mark(last.saturating_add(1)).is_some()
+                        && split
+                            .iter()
+                            .flatten()
+                            .any(|g| g.contains(last.saturating_add(1))))
+                {
+                    continue;
+                }
+                if field.field_type == FieldType::Hyperlink {
+                    let instruction = self
+                        .0
+                        .text_extractor
+                        .text_at_range(first.saturating_add(1), result.map_or(last, |cp| cp - 1));
+                    if instruction
+                        .split_whitespace()
+                        .next()
+                        .is_some_and(|k| k.eq_ignore_ascii_case("HYPERLINK"))
+                        && !instruction.contains("\\*")
+                        && !instruction.contains(['\x13', '\x14', '\x15'])
+                    {
+                        continue;
+                    }
+                }
+                return Err(Error::UnsupportedStructure(
+                    UnsupportedStructure::GeneratedField {
+                        field: field.field_type,
+                    },
+                ));
+            }
+            break;
+        }
+        Ok(())
+    }
+
     /// A paragraph style applies to its mark as well as its text.
     pub(crate) fn formatting_mark(&self, cp: u32) -> Option<CpRange> {
         let end = cp.checked_add(1)?;

@@ -47,6 +47,8 @@ pub struct RunFormatting {
     pub(crate) toggles: super::toggles::ToggleValues,
     /// Nonliteral direct toggles require exact byte-patch undo.
     pub(crate) relative: FormatChecks,
+    // A full-group Boolean replacement would remove saved operands.
+    protected: FormatChecks,
     /// A legacy size adjustment after the last reliable absolute size.
     pub(crate) unresolved_size: bool,
     /// Native KUL when the resolved style is only a visual approximation.
@@ -96,6 +98,12 @@ impl RunFormatting {
     #[must_use]
     pub fn relative_toggles(&self) -> FormatChecks {
         self.relative
+    }
+
+    /// True if a Boolean change must use the ordered formatting editor.
+    #[must_use]
+    pub fn requires_ordered_toggle(&self, property: FormatChecks) -> bool {
+        (self.protected | self.relative | self.ordered_format_checks()).intersects(property)
     }
 
     /// Whether the underline is an exact match for the requested pattern.
@@ -643,6 +651,9 @@ impl RunFormatting {
             .filter(|sp| get_sprm_type(sp.opcode) == 2)
         {
             let code = get_sprm_operation(sp.opcode);
+            if matches!(code, 0x30..=0x33 | 0x47 | 0x4c | 0x57 | 0x83 | 0x89) {
+                self.protected.insert(F::BOLD | F::ITALIC);
+            }
             let property = match code {
                 0x30 | 0x31 | 0x32 | 0x33 | 0x47 | 0x4c => {
                     double_off = false;

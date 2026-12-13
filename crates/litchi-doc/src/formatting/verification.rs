@@ -190,6 +190,8 @@ impl Display {
                 b.$field = a.$field;
             }};
         }
+        let strike_active =
+            b.is_strikethrough == Some(true) || b.is_double_strikethrough == Some(true);
         for setting in settings {
             match *setting {
                 CharacterSetting::ParagraphStyle(_) => {},
@@ -277,6 +279,12 @@ impl Display {
                             .word_mode
                             .is_some_and(|words| words != (v == UnderlineStyle::WordsOnly))
                         {
+                            return Err(unsupported("wordMode"));
+                        }
+                        // Writer uses one word-mode flag for both line
+                        // decorations. Do not change which spaces an
+                        // existing single or double strike covers.
+                        if strike_active && self.word_mode != after.word_mode {
                             return Err(unsupported("wordMode"));
                         }
                         self.word_mode = after.word_mode;
@@ -387,38 +395,14 @@ impl State {
             };
             return Err(unsupported(property));
         }
-        // Writer can suppress direct character formatting that ends at
-        // a TOC start and includes the preceding paragraph mark. Splitting
-        // that CHPX can expose previously hidden colour and vanish operands.
-        let office = if !group.is_empty() && doc.ends_at_contents_field(cp) {
-            let inherited = resolve_with_table(styles, paragraph, &[], true, &table)?;
-            Display::office(styles, paragraph, &[], &inherited, &table)?
-        } else {
-            Display::office(styles, paragraph, group, &span, &table)?
-        };
         Ok(Self {
-            office,
+            office: Display::office(styles, paragraph, group, &span, &table)?,
             native: Display::native(&span),
         })
     }
 }
 
 impl Document {
-    fn ends_at_contents_field(&self, cp: u32) -> bool {
-        use crate::parts::fields::{FieldStory, FieldType};
-
-        let Some(table) = self.fields_table() else {
-            return false;
-        };
-        let Some((range, _)) = self.formatting_group_at(cp) else {
-            return false;
-        };
-        self.formatting_mark(range.end() - 1).is_some()
-            && table.fields(FieldStory::Main).iter().any(|field| {
-                field.start_cp == range.end() && field.field_type == FieldType::TableOfContents
-            })
-    }
-
     /// Verify the effective properties of a staged character edit. Both
     /// documents must use the same stylesheet and font table. Supply the
     /// corresponding ranges in ascending order, without overlaps.
@@ -444,6 +428,8 @@ impl Document {
             {
                 return Err(unsupported("range"));
             }
+            self.check_character_field_boundaries(r.before)?;
+            after.check_character_field_boundaries(r.after)?;
             self.check_gap(after, previous, (first, next))?;
             self.check_selected(after, r)?;
             previous = (r.before.end(), r.after.end());
@@ -549,6 +535,11 @@ impl Document {
             let (new, edited) = after
                 .formatting_group_at(right)
                 .ok_or_else(|| unsupported("range"))?;
+            for setting in &range.settings {
+                if let CharacterSetting::Run(RunValue::Underline(pattern)) = setting {
+                    super::underline::check_selection(group, *pattern)?;
+                }
+            }
             let before = State::at(self, left, group, &range.settings)?;
             let candidate = State::at(after, right, edited, &[])?;
             before

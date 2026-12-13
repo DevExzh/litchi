@@ -15,7 +15,13 @@ fn refusal(property: &'static str) -> Error {
     .with_format(FileFormat::Doc)
 }
 
-fn package_error(error: PackageError) -> Error {
+pub(super) fn package_error(error: PackageError) -> Error {
+    if let PackageError::UnsupportedStructure(kind @ UnsupportedStructure::GeneratedField { .. }) =
+        &error
+    {
+        return Error::new(Code::UnsupportedCapability, kind.to_string())
+            .with_format(FileFormat::Doc);
+    }
     if let PackageError::UnsupportedStructure(UnsupportedStructure::CharacterFormatting {
         property,
     }) = error
@@ -29,13 +35,9 @@ fn package_error(error: PackageError) -> Error {
 pub(super) fn edit_error(error: EditError) -> Error {
     match error {
         EditError::Body(litchi_doc::body_text::Error::Invalid(
-            PackageError::UnsupportedStructure(UnsupportedStructure::CharacterFormatting {
-                property,
-            }),
+            error @ PackageError::UnsupportedStructure(_),
         ))
-        | EditError::Package(PackageError::UnsupportedStructure(
-            UnsupportedStructure::CharacterFormatting { property },
-        )) => refusal(property),
+        | EditError::Package(error @ PackageError::UnsupportedStructure(_)) => package_error(error),
         _ => error.into(),
     }
 }
