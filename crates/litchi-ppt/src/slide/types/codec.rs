@@ -616,22 +616,33 @@ impl Slide<'_> {
         list_text: &str,
         limits: crate::SourceLimits,
     ) -> Result<String> {
-        let record_text = record.extract_text()?;
-        let mut text = record_text.trim().to_owned();
+        let mut text = String::new();
+        Self::append_record_text(&mut text, record, outline, list_text, limits)?;
+        Ok(text)
+    }
+
+    pub(crate) fn append_record_text(
+        text: &mut String,
+        record: &crate::records::Record,
+        outline: &[crate::OutlineTextBody],
+        list_text: &str,
+        limits: crate::SourceLimits,
+    ) -> Result<()> {
+        let start = text.len();
+        text.push_str(record.text().trim());
         if let Some(drawing) = record.find_child(RecordType::PPDrawing) {
-            let drawing_text =
-                crate::odraw::text_from_slide_drawing(&drawing.data, outline, limits)?;
-            let trimmed = drawing_text.trim();
-            if !trimmed.is_empty() {
-                if !text.is_empty() {
+            let drawn = crate::odraw::text_from_slide_drawing(&drawing.data, outline, limits)?;
+            let drawn = drawn.trim();
+            if !drawn.is_empty() {
+                if text.len() > start {
                     text.push('\n');
                 }
-                text.push_str(trimmed);
+                text.push_str(drawn);
             }
         }
-        if text.is_empty() {
+        if text.len() == start {
             text.push_str(list_text);
         }
-        Ok(text)
+        Ok(())
     }
 }

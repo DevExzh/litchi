@@ -2,7 +2,7 @@
 
 use crate::named_ranges::Definition;
 use crate::package::error::{Error, Result};
-use crate::raw::{Cursor, Header, Kind, Limits, kind};
+use crate::raw::{Cursor, Kind, Limits, kind};
 use litchi_core::binary;
 use std::io::Read;
 
@@ -27,47 +27,172 @@ pub(crate) fn decode_string_with(
     Ok((value, cursor.position()))
 }
 
-/// Private streaming adapter for seek-based worksheet readers.
-///
-/// Header validation remains owned by `crate::raw::Header`; this adapter
-/// only retains the declared length until the caller lends a reusable payload
-/// buffer.
+/// One record in the streaming reader's current window. Its payload is
+/// available until the next fetch, including across a lookahead.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Frame {
+    pub(crate) kind: Kind,
+    pub(crate) offset: usize,
+    len: usize,
+}
+
+/// Pull complete BIFF12 records from a pinned worksheet or a ZIP reader.
+/// Only a record that crosses reads needs a larger window. In particular,
+/// a truncated payload never reserves space for its declared length.
 pub(crate) struct Stream<R> {
     reader: R,
-    pending_len: Option<usize>,
     limits: Limits,
+    buffer: Vec<u8>,
+    base: usize,
+    at: usize,
+    end: usize,
+    pending: Option<Frame>,
+    count: usize,
+    max_records: usize,
+    source_backed: bool,
+    scenarios: crate::package::scenarios::package::Collection,
 }
 
 impl<R: Read> Stream<R> {
     pub(crate) fn new(reader: R, limits: Limits) -> Self {
         Self {
             reader,
-            pending_len: None,
             limits,
+            buffer: Vec::new(),
+            base: 0,
+            at: 0,
+            end: 0,
+            pending: None,
+            count: 0,
+            max_records: usize::MAX,
+            source_backed: false,
+            scenarios: Default::default(),
         }
     }
 
-    pub(crate) fn read_type(&mut self) -> Result<Kind> {
-        if self.pending_len.is_some() {
+    pub(crate) fn source_backed(mut self, max_records: usize) -> Self {
+        self.source_backed = true;
+        self.max_records = max_records;
+        self
+    }
+
+    fn refill(&mut self) -> Result<bool> {
+        if self.at != 0 {
+            self.buffer.copy_within(self.at..self.end, 0);
+            self.base += self.at;
+            self.end -= self.at;
+            self.at = 0;
+        }
+        if self.end == self.buffer.len() {
+            let extra = if self.end == 0 { 4096 } else { 64 * 1024 };
+            self.buffer
+                .try_reserve(extra)
+                .map_err(|source| Error::Allocation {
+                    resource: "worksheet record window",
+                    source,
+                })?;
+            self.buffer.resize(self.end + extra, 0);
+        }
+        let n = self.reader.read(&mut self.buffer[self.end..])?;
+        self.end += n;
+        Ok(n != 0)
+    }
+
+    #[inline(always)]
+    fn fetch(&mut self) -> Result<Option<Frame>> {
+        loop {
+            let mut records =
+                crate::raw::Records::new(&self.buffer[self.at..self.end], self.limits);
+            match records.next() {
+                Some(Ok(record)) => {
+                    self.count += 1;
+                    if self.count > self.max_records {
+                        return Err(Error::limit(
+                            crate::binary_index::LimitKind::WorksheetRecords,
+                            self.count,
+                            self.max_records,
+                        ));
+                    }
+                    let kind = record.kind();
+                    let frame = Frame {
+                        kind,
+                        offset: self.base + self.at,
+                        len: record.len(),
+                    };
+                    self.at += records.offset();
+                    if self.source_backed && kind == kind::BEGIN_SPARKLINE_GROUPS {
+                        return Err(Error::UnsupportedFeature(
+                            "source-backed XLSB worksheet materialization does not yet include sparkline groups",
+                        ));
+                    }
+                    self.scenarios.observe(record, self.limits)?;
+                    return Ok(Some(frame));
+                },
+                Some(Err(error)) => {
+                    if !matches!(error, crate::raw::Error::Truncated { .. }) || !self.refill()? {
+                        return Err(crate::raw::shift_error(error, self.base + self.at).into());
+                    }
+                },
+                None => {
+                    if !self.refill()? {
+                        return Ok(None);
+                    }
+                },
+            }
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn next_record(&mut self) -> Result<Frame> {
+        if let Some(frame) = self.pending.take() {
+            return Ok(frame);
+        }
+        self.fetch()?
+            .ok_or(Error::UnexpectedEndOfStream("BIFF12 record header"))
+    }
+
+    #[inline]
+    pub(crate) fn payload(&self, record: Frame) -> &[u8] {
+        &self.buffer[self.at - record.len..self.at]
+    }
+
+    pub(crate) fn peek(&mut self) -> Result<Frame> {
+        let frame = self.next_record()?;
+        self.pending = Some(frame);
+        Ok(frame)
+    }
+
+    pub(crate) fn try_read_type(&mut self) -> Result<Option<Kind>> {
+        if self.pending.is_some() {
             return Err(Error::Unrecognized {
                 typ: "BIFF12 stream",
                 val: "payload must be read before the next header",
             });
         }
-        let header = Header::read(&mut self.reader, self.limits)?
-            .ok_or(Error::UnexpectedEndOfStream("BIFF12 record header"))?;
-        self.pending_len = Some(header.len());
-        Ok(header.kind())
+        self.pending = self.fetch()?;
+        Ok(self.pending.map(|frame| frame.kind))
+    }
+
+    pub(crate) fn read_type(&mut self) -> Result<Kind> {
+        self.try_read_type()?
+            .ok_or(Error::UnexpectedEndOfStream("BIFF12 record header"))
     }
 
     pub(crate) fn fill_buffer(&mut self, buf: &mut Vec<u8>) -> Result<usize> {
-        let len = self.pending_len.take().ok_or(Error::Unrecognized {
+        let record = self.pending.take().ok_or(Error::Unrecognized {
             typ: "BIFF12 stream",
             val: "record header must be read before its payload",
         })?;
-        buf.resize(len, 0);
-        self.reader.read_exact(buf)?;
-        Ok(len)
+        buf.clear();
+        buf.extend_from_slice(self.payload(record));
+        Ok(record.len)
+    }
+
+    /// Scenario Manager collections are scoped to the whole worksheet
+    /// stream, including records outside the sheet-data and feature blocks.
+    pub(crate) fn finish(&mut self) -> Result<Option<crate::package::scenarios::Manager>> {
+        while self.fetch()?.is_some() {}
+        self.scenarios.finish()
     }
 }
 
@@ -663,6 +788,44 @@ impl NameRecord {
 )]
 mod tests {
     use super::*;
+
+    #[test]
+    fn record_offsets_and_lookahead_survive_every_chunk_boundary() {
+        use crate::raw::{Encoder, Records};
+        let mut bytes = Vec::new();
+        let mut writer = Encoder::new(&mut bytes, Limits::DEFAULT);
+        writer.write_record(kind::BEGIN_SHEET_DATA, &[]).unwrap();
+        writer.write_record(kind::CELL_ST, &[7; 160]).unwrap();
+        writer.write_record(kind::END_SHEET_DATA, &[]).unwrap();
+        for split in 0..=bytes.len() {
+            let mut iter = Stream::new(bytes[..split].chain(&bytes[split..]), Limits::DEFAULT);
+            for expected in Records::new(&bytes, Limits::DEFAULT).map(|record| record.unwrap()) {
+                let peek = iter.peek().unwrap();
+                assert_eq!(peek.kind, expected.kind());
+                let frame = iter.next_record().unwrap();
+                assert_eq!(frame.offset, expected.offset());
+                assert_eq!(iter.payload(frame), expected.payload());
+            }
+            assert!(iter.try_read_type().unwrap().is_none());
+        }
+    }
+
+    #[test]
+    fn stopped_streams_need_not_decode_a_malformed_tail() {
+        let bytes = [0, 1, 0, 5, 8, 1];
+        let expected = Error::from(
+            crate::raw::Records::new(&bytes, Limits::DEFAULT)
+                .nth(1)
+                .unwrap()
+                .unwrap_err(),
+        )
+        .to_string();
+        for split in 0..=bytes.len() {
+            let mut iter = Stream::new(bytes[..split].chain(&bytes[split..]), Limits::DEFAULT);
+            assert_eq!(iter.next_record().unwrap().offset, 0);
+            assert_eq!(iter.next_record().unwrap_err().to_string(), expected);
+        }
+    }
 
     fn wide_string(value: &str) -> Vec<u8> {
         let mut data = (value.encode_utf16().count() as u32).to_le_bytes().to_vec();

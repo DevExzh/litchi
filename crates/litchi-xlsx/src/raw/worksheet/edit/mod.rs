@@ -30,3 +30,8 @@ pub(crate) use package::{
     MAX_REPLACEMENT_SPANS, OmittedCells, ValueOnlyRewrite, reduced_readback, rewrite,
     rewrite_merges, rewrite_value_only_with_provenance,
 };
+
+/// Apply ordinary edit-layout validation to the row-header/metadata projection.
+pub(super) fn validate_scalar_layout(xml: &[u8]) -> crate::Result<()> {
+    codec::scan(xml).map(drop)
+}

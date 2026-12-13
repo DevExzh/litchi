@@ -20,4 +20,4 @@ mod tests;
 pub use catalog::{SourceBackedDocumentCatalog, TextBlockCatalogEntry};
 pub use model::Document;
 pub use source::SourceBackedDocument;
-pub use text_content::TextContent;
+pub use text_content::{PlacementFeature, TextContent};

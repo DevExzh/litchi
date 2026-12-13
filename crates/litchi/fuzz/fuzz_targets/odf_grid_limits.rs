@@ -22,7 +22,7 @@ struct Grid {
     columns: usize,
     spans: usize,
     declarations: usize,
-    text_length: usize,
+    references: usize,
 }
 
 impl<'a> Arbitrary<'a> for Grid {
@@ -32,7 +32,7 @@ impl<'a> Arbitrary<'a> for Grid {
             columns: u.int_in_range(1..=10)?,
             spans: u.int_in_range(1..=6)?,
             declarations: u.int_in_range(1..=5)?,
-            text_length: u.int_in_range(1..=48)?,
+            references: u.int_in_range(1..=48)?,
         })
     }
 }
@@ -48,7 +48,7 @@ fn content(grid: &Grid) -> String {
     for _ in 0..grid.spans {
         xml.push_str("<text:span>");
     }
-    xml.push_str(&"x".repeat(grid.text_length));
+    xml.push_str(&"&amp;".repeat(grid.references));
     for _ in 0..grid.spans {
         xml.push_str("</text:span>");
     }
@@ -70,26 +70,54 @@ fuzz_target!(|grid: Grid| {
     let length = xml.len() as u64;
     let depth = 7 + grid.spans;
     let declarations = 3 + grid.declarations;
-    let profile =
-        |bytes, depth, attrs| XmlStreamLimits::new(bytes, depth, 256, attrs, 4096).unwrap();
-    let exact = profile(length, depth, 128);
-    scan(&xml, exact).unwrap();
-    for (limits, kind) in [
-        (profile(length - 1, depth, 128), RawXmlLimitKind::InputBytes),
-        (profile(length, depth - 1, 128), RawXmlLimitKind::Depth),
+    let attributes = 8 + 2 * grid.declarations;
+    // Each open element has a matching end. Each character reference and EOF
+    // consumes one additional event.
+    let events = 2 * depth + grid.references + 1;
+    let profile = |bytes, depth, events, attrs, decls| {
+        XmlStreamLimits::new(bytes, depth, events, attrs, 4096)
+            .unwrap()
+            .namespace_limits(64, decls, 64, 8192, 256, 1024)
+            .unwrap()
+    };
+    scan(
+        &xml,
+        profile(length, depth, events, attributes, declarations),
+    )
+    .unwrap();
+    for (limits, kind, maximum) in [
         (
-            profile(length, depth, declarations - 1),
-            RawXmlLimitKind::Attributes,
+            profile(length - 1, depth, events, attributes, declarations),
+            RawXmlLimitKind::InputBytes,
+            length - 1,
         ),
         (
-            exact
-                .namespace_limits(64, declarations - 1, 64, 8192, 256, 1024)
-                .unwrap(),
+            profile(length, depth - 1, events, attributes, declarations),
+            RawXmlLimitKind::Depth,
+            (depth - 1) as u64,
+        ),
+        (
+            profile(length, depth, events - 1, attributes, declarations),
+            RawXmlLimitKind::Events,
+            (events - 1) as u64,
+        ),
+        (
+            profile(length, depth, events, attributes - 1, declarations),
+            RawXmlLimitKind::Attributes,
+            (attributes - 1) as u64,
+        ),
+        (
+            profile(length, depth, events, attributes, declarations - 1),
             RawXmlLimitKind::NamespaceDeclarations,
+            (declarations - 1) as u64,
         ),
     ] {
         let error = scan(&xml, limits).unwrap_err();
-        assert_eq!(error.limit_kind(), Some(LimitKind::RawXml(kind)));
+        assert!(
+            matches!(error, odf_common::Error::Limit { kind: LimitKind::RawXml(actual_kind), observed, maximum: cap }
+            if actual_kind == kind && cap == maximum && observed == cap + 1),
+            "{error:?}"
+        );
     }
 
     let mut zip = StreamingArchiveWriter::new(Default::default());

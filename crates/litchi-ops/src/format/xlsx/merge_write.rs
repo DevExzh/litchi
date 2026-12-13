@@ -108,7 +108,13 @@ pub(crate) fn try_set_merge(
             )
         } else {
             (
-                Some(PreparedCells::new(file, target, &other_props, limits)?),
+                Some(PreparedCells::new(
+                    file,
+                    target,
+                    &other_props,
+                    limits,
+                    None,
+                )?),
                 None,
             )
         };

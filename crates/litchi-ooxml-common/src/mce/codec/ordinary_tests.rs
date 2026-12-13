@@ -206,6 +206,30 @@ fn verbatim_runs_preserve_reader_positions_and_exact_output_limits() {
 }
 
 #[test]
+fn large_empty_tag_projection_retains_its_exact_output_limit() {
+    let xml = format!("<r xmlns:mc='{NAMESPACE}'>{}</r>", "<n/>".repeat(18_000));
+    let caps = Capabilities::default();
+    let projected =
+        process_markup_compatibility(xml.as_bytes(), &caps, &Limits::default()).unwrap();
+    assert!(projected.xml.len() > xml.len());
+    let limits = Limits {
+        max_output_bytes: projected.xml.len(),
+        ..Limits::default()
+    };
+    let exact = process_markup_compatibility(xml.as_bytes(), &caps, &limits).unwrap();
+    assert_eq!(exact.xml, projected.xml);
+    let smaller = Limits {
+        max_output_bytes: limits.max_output_bytes - 1,
+        ..limits
+    };
+    assert!(matches!(
+        process_markup_compatibility(xml.as_bytes(), &caps, &smaller),
+        Err(Error::LimitExceeded { kind: LimitKind::OutputBytes, observed, maximum })
+            if observed == projected.xml.len() && maximum == smaller.max_output_bytes
+    ));
+}
+
+#[test]
 fn tag_layouts_recheck_values_extra_attributes_and_shadowed_names() {
     let caps = Capabilities::new();
     let limits = Limits::default();

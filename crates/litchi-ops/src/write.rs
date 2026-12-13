@@ -628,6 +628,21 @@ impl File {
             Self::Ppt(handle) => handle.to_bytes(),
             _ => {
                 let mut bytes = Vec::new();
+                // An exact archive retained by this state gives a size hint.
+                // For multi-chunk output, reserve the capacity the streaming
+                // vector would grow to. Reusing that size class avoids both
+                // repeated copies and heap trimming between similarly sized
+                // reads and saves. The writer still applies all its policies.
+                #[cfg(feature = "conversion")]
+                if let Some(input) = self.conversion_input().and_then(std::sync::OnceLock::get) {
+                    let length = input.len();
+                    let capacity = if length > 64 * 1024 {
+                        length.checked_next_power_of_two().unwrap_or(length)
+                    } else {
+                        length
+                    };
+                    let _ = bytes.try_reserve_exact(capacity);
+                }
                 self.write_to(&mut bytes)?;
                 Ok(bytes)
             },

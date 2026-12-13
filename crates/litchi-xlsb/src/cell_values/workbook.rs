@@ -100,7 +100,7 @@ pub(crate) fn apply_retaining_parse(
         .ok_or(Error::InvalidFormat(
             "the candidate worksheet part is missing",
         ))?;
-    let _ = parsed.worksheet(worksheet_index)?;
+    parsed.cached_worksheet(worksheet_index)?;
     validate_dependencies(commit.snapshot(), &parsed)?;
     Ok(Applied::Published {
         workbook: Box::new(parsed),

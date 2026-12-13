@@ -1707,6 +1707,7 @@ version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
  "litchi",
+ "litchi-biff",
  "litchi-convert",
  "litchi-core",
  "soapberry-zip",

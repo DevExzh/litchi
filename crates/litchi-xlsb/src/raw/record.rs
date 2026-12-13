@@ -505,7 +505,7 @@ fn parse_len(input: &[u8], start: usize, limits: Limits) -> Result<(usize, usize
     })
 }
 
-fn shift_error(error: Error, base: usize) -> Error {
+pub(crate) fn shift_error(error: Error, base: usize) -> Error {
     match error {
         Error::Truncated {
             stage,

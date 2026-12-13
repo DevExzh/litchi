@@ -1,6 +1,8 @@
 #![no_main]
 
 mod generated;
+#[path = "structure/rtf_bound.rs"]
+mod rtf_bound;
 use libfuzzer_sys::{arbitrary::Unstructured, fuzz_target};
 use litchi::{
     FileFormat,
@@ -30,6 +32,10 @@ fuzz_target!(|data: &[u8]| {
     };
     let mut text = String::from("{\\rtf1\\ansi ");
     let mut deepest = 0;
+    // The document group contributes two braces and two header controls.
+    // Each paragraph contributes two braces and one style control per level,
+    // one text event for "Note" and its word, and the paragraph mark.
+    let mut events = 4;
     for _ in 0..paragraphs {
         let Ok(style) = u.choose(STYLES) else {
             return;
@@ -43,6 +49,7 @@ fuzz_target!(|data: &[u8]| {
             .collect();
         let nested = u.int_in_range(1..=depth).unwrap_or(depth);
         deepest = deepest.max(nested);
+        events += 3 * nested + 2;
         for _ in 0..nested {
             text.push('{');
             text.push_str(style);
@@ -55,34 +62,31 @@ fuzz_target!(|data: &[u8]| {
         text.push_str("\\par ");
     }
     text.push('}');
-    // The document group and the styled groups share the reader's fixed
-    // nesting bound, which admits at most 31 open groups.
-    if deepest + 1 >= 32 {
+    if rtf_bound::too_deep(deepest) {
         assert!(matches!(
             Package::from_bytes(text.as_bytes()),
             Err(rtf::Error::MalformedDocument(_))
         ));
         return;
     }
-    let limits = rtf::SourceLimits::builder()
-        .max_events(paragraphs)
-        .unwrap()
-        .build()
-        .unwrap();
-    let options = rtf::OpenOptions::new().source_limits(limits);
+    let open = |max_events| {
+        let limits = rtf::SourceLimits::builder()
+            .max_events(max_events)
+            .unwrap()
+            .build()
+            .unwrap();
+        Package::from_bytes_with_options(
+            text.as_bytes(),
+            rtf::OpenOptions::new().source_limits(limits),
+        )
+    };
     assert!(matches!(
-        Package::from_bytes_with_options(text.as_bytes(), options),
-        Err(rtf::Error::Limit {
-            kind: rtf::SourceLimitKind::Events,
-            ..
-        })
+        open(events - 1),
+        Err(rtf::Error::Limit { kind: rtf::SourceLimitKind::Events, observed, maximum })
+            if observed == events && maximum == events - 1
     ));
     assert_eq!(
-        Package::from_bytes(text.as_bytes())
-            .unwrap()
-            .text()
-            .matches("Note")
-            .count(),
+        open(events).unwrap().text().matches("Note").count(),
         paragraphs
     );
     generated::round_trip(text.as_bytes(), FileFormat::Rtf, FileFormat::Docx);

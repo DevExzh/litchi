@@ -11,9 +11,11 @@ use crate::sheet::model;
 /// Writes the neutral workbook through `litchi-xls`'s typed BIFF8 authoring
 /// model. BIFF records and the compound-file container remain owned by the
 /// leaf crate.
-pub(crate) fn write(workbook: &model::Workbook, recorder: &mut Recorder<'_>) -> Result<Vec<u8>> {
-    let book = translate_book(workbook, recorder)?;
+pub(crate) fn write(workbook: model::Workbook, recorder: &mut Recorder<'_>) -> Result<Vec<u8>> {
+    let book = translate_book(&workbook, recorder)?;
+    drop(workbook);
     let written = leaf::write(&book).map_err(map_write_error)?;
+    drop(book);
     for finding in written.findings {
         map_finding(finding, recorder)?;
     }

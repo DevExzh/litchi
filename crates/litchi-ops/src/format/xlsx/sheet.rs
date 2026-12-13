@@ -221,37 +221,26 @@ impl Sheet {
             .map_or(0, |(_, _, row, _)| row as usize + 1))
     }
 
-    fn stored_cells(&self) -> Result<Cells> {
+    fn stored_cells(&self) -> Result<Cells<'_>> {
         let Some(extent) = self.extent()? else {
-            return Ok(Cells::empty());
+            return Ok(Cells::Empty);
         };
-        match &self.model {
-            SheetModel::Owned(worksheet) => Ok(Cells {
-                inner: CellsInner::Owned(
-                    worksheet
-                        .cells(extent)?
-                        .map(|(address, cell)| {
-                            XlsxCell::new(
-                                address.row().get(),
-                                address.column().get(),
-                                convert_cell(cell),
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                        .into_iter(),
-                ),
-            }),
-            SheetModel::Source(worksheet) => Ok(Cells {
-                inner: CellsInner::Source(worksheet.cells(extent)?.into_iter()),
-            }),
-        }
+        Ok(match &self.model {
+            SheetModel::Owned(worksheet) => Cells::Owned(worksheet.cells(extent)?),
+            // The extent read already parsed and pinned this grid. Its
+            // records remain in row-major order for the iterator's lifetime.
+            SheetModel::Source(worksheet) => Cells::Source {
+                grid: worksheet.grid()?,
+                next: 0,
+            },
+        })
     }
 }
 
 impl CoreWorksheet for Sheet {
     type Error = Error;
     type Cell<'a> = XlsxCell;
-    type Cells<'a> = Cells;
+    type Cells<'a> = Cells<'a>;
     type Rows<'a> = Rows<'a>;
 
     fn name(&self) -> &str {
@@ -292,10 +281,10 @@ impl CoreWorksheet for Sheet {
         self.cell(address.row().get() + 1, address.column().get() + 1)
     }
 
-    fn cells(&self) -> Cells {
+    fn cells(&self) -> Cells<'_> {
         match self.stored_cells() {
             Ok(cells) => cells,
-            Err(error) => Cells::error(error),
+            Err(error) => Cells::Error(Some(error)),
         }
     }
 
@@ -330,46 +319,35 @@ impl CoreWorksheet for Sheet {
 }
 
 /// The stored cells of an XLSX worksheet.
-pub(crate) struct Cells {
-    inner: CellsInner,
-}
-
-enum CellsInner {
-    Owned(std::vec::IntoIter<XlsxCell>),
-    Source(std::vec::IntoIter<xlsx::SourceCell>),
+pub(crate) enum Cells<'a> {
+    Empty,
+    Owned(xlsx::Cells<'a>),
+    Source {
+        grid: xlsx::workbook::source::Grid,
+        next: usize,
+    },
     Error(Option<Error>),
 }
 
-impl Cells {
-    fn empty() -> Self {
-        Self {
-            inner: CellsInner::Owned(Vec::new().into_iter()),
-        }
-    }
-
-    fn error(error: Error) -> Self {
-        Self {
-            inner: CellsInner::Error(Some(error)),
-        }
-    }
-}
-
-impl Iterator for Cells {
+impl Iterator for Cells<'_> {
     type Item = Result<XlsxCell>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let cell = match &mut self.inner {
-            CellsInner::Owned(cells) => cells.next(),
-            CellsInner::Source(cells) => cells.next().map(|entry| {
-                XlsxCell::new(
-                    entry.address.row().get(),
-                    entry.address.column().get(),
-                    convert_cell(&entry.cell),
-                )
-            }),
-            CellsInner::Error(error) => return error.take().map(Err),
-        }?;
-        Some(Ok(cell))
+        let (address, cell) = match self {
+            Self::Empty => return None,
+            Self::Owned(cells) => cells.next()?,
+            Self::Source { grid, next } => {
+                let record = grid.record(xlsx::RecordIndex::new(*next))?;
+                *next += 1;
+                record
+            },
+            Self::Error(error) => return error.take().map(Err),
+        };
+        Some(Ok(XlsxCell::new(
+            address.row().get(),
+            address.column().get(),
+            convert_cell(cell),
+        )))
     }
 }
 

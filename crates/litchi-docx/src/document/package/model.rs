@@ -958,12 +958,12 @@ fn resolve_list_item(
     counters: &mut crate::list::ListCounterState,
     tolerance: &mut crate::leniency::ToleranceReport,
 ) -> Result<Option<crate::list::ResolvedListItem>> {
+    let (numbering_properties, style_id) = paragraph.numbering_and_style()?;
     let crate::paragraph::DirectNumbering {
         direct,
         level_override,
         level_clamped,
-    } = paragraph.numbering_with_level_override()?;
-    let style_id = paragraph.style_id()?;
+    } = numbering_properties;
     if level_clamped {
         // Word models list levels 0-8; a deeper `w:ilvl` uses the deepest.
         tolerance.record(

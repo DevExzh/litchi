@@ -167,9 +167,8 @@ impl WorkbookInfo {
             let decoder = reader.decoder();
             let event = reader
                 .read_event()
-                .map_err(|error| invalid(error.to_string()))?
-                .into_owned();
-            let resolver = reader.resolver().clone();
+                .map_err(|error| invalid(error.to_string()))?;
+            let resolver = reader.resolver();
             let (namespace, event) = resolver.resolve_event(event);
             match event {
                 Event::Start(element) => {
@@ -185,7 +184,7 @@ impl WorkbookInfo {
                         continue;
                     }
                     let parent = current_context(&stack)?;
-                    info.process_element(parent, &namespace, &element, decoder, &resolver)?;
+                    info.process_element(parent, &namespace, &element, decoder, resolver)?;
                     stack.push(info.child_context(parent, &namespace, &element)?);
                 },
                 Event::Empty(element) if stack.is_empty() => {
@@ -200,7 +199,7 @@ impl WorkbookInfo {
                 },
                 Event::Empty(element) => {
                     let parent = current_context(&stack)?;
-                    info.process_element(parent, &namespace, &element, decoder, &resolver)?;
+                    info.process_element(parent, &namespace, &element, decoder, resolver)?;
                     info.observe_empty_container(parent, &namespace, &element)?;
                 },
                 Event::Text(text) if stack.last() == Some(&WorkbookContext::DefinedName) => {
@@ -371,7 +370,10 @@ impl WorkbookInfo {
             if self.defined_names.len() >= MAX_DEFINED_NAMES {
                 return Err(invalid("workbook defined-name limit exceeded"));
             }
-            let name = required_string(element, b"name", decoder, "defined name")?;
+            let fields = super::attributes::Attributes::new(element, decoder);
+            let name = fields
+                .string(b"name")?
+                .ok_or_else(|| invalid("missing defined name attribute"))?;
             let name_characters = name.chars().count();
             if name_characters == 0 || name_characters > MAX_DEFINED_NAME_CHARACTERS {
                 return Err(invalid(format!(
@@ -389,7 +391,7 @@ impl WorkbookInfo {
                     "defined name localSheetId exceeds {MAX_LOCAL_SHEET_ID}"
                 )));
             }
-            let comment = optional_string(element, b"comment", decoder)?;
+            let comment = fields.string(b"comment")?;
             if comment
                 .as_ref()
                 .is_some_and(|value| value.chars().count() > MAX_DEFINED_NAME_COMMENT_CHARACTERS)
@@ -403,43 +405,35 @@ impl WorkbookInfo {
                 local_sheet_id,
                 reference: String::new(),
                 comment,
-                custom_menu: optional_string(element, b"customMenu", decoder)?,
-                description: optional_string(element, b"description", decoder)?,
-                help: optional_string(element, b"help", decoder)?,
-                status_bar: optional_string(element, b"statusBar", decoder)?,
-                shortcut_key: optional_string(element, b"shortcutKey", decoder)?,
-                hidden: optional_bool(element, b"hidden", decoder, "defined name hidden")?
+                custom_menu: fields.string(b"customMenu")?,
+                description: fields.string(b"description")?,
+                help: fields.string(b"help")?,
+                status_bar: fields.string(b"statusBar")?,
+                shortcut_key: fields.string(b"shortcutKey")?,
+                hidden: fields
+                    .boolean(b"hidden", "defined name hidden value")?
                     .unwrap_or(false),
-                function: optional_bool(element, b"function", decoder, "defined name function")?
+                function: fields
+                    .boolean(b"function", "defined name function value")?
                     .unwrap_or(false),
-                vb_procedure: optional_bool(
-                    element,
-                    b"vbProcedure",
-                    decoder,
-                    "defined name vbProcedure",
-                )?
-                .unwrap_or(false),
-                xlm: optional_bool(element, b"xlm", decoder, "defined name xlm")?.unwrap_or(false),
+                vb_procedure: fields
+                    .boolean(b"vbProcedure", "defined name vbProcedure value")?
+                    .unwrap_or(false),
+                xlm: fields
+                    .boolean(b"xlm", "defined name xlm value")?
+                    .unwrap_or(false),
                 function_group_id: optional_u32(
                     element,
                     b"functionGroupId",
                     decoder,
                     "defined name functionGroupId",
                 )?,
-                publish_to_server: optional_bool(
-                    element,
-                    b"publishToServer",
-                    decoder,
-                    "defined name publishToServer",
-                )?
-                .unwrap_or(false),
-                workbook_parameter: optional_bool(
-                    element,
-                    b"workbookParameter",
-                    decoder,
-                    "defined name workbookParameter",
-                )?
-                .unwrap_or(false),
+                publish_to_server: fields
+                    .boolean(b"publishToServer", "defined name publishToServer value")?
+                    .unwrap_or(false),
+                workbook_parameter: fields
+                    .boolean(b"workbookParameter", "defined name workbookParameter value")?
+                    .unwrap_or(false),
             });
         } else if parent == WorkbookContext::PivotCaches
             && is_spreadsheetml_name(namespace, element.name(), b"pivotCache")

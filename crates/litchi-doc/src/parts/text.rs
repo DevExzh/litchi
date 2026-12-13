@@ -168,17 +168,25 @@ impl TextExtractor {
     /// `utf16.len() + 1` entries. Both buffers are therefore sized exactly once
     /// instead of counting the code units a second time.
     fn decode_with_cp_map(utf16: &[u16]) -> (String, Vec<usize>) {
-        let mut text = String::with_capacity(utf16.len());
+        let mut text = Vec::with_capacity(utf16.len());
         let mut cp_to_byte = Vec::with_capacity(utf16.len() + 1);
-        for decoded in char::decode_utf16(utf16.iter().copied()) {
-            let character = decoded.unwrap_or(char::REPLACEMENT_CHARACTER);
-            let offset = text.len();
-            for _ in 0..character.len_utf16() {
-                cp_to_byte.push(offset);
+        for run in utf16.chunk_by(|a, b| (*a < 0x80) == (*b < 0x80)) {
+            if run[0] < 0x80 {
+                // Every ASCII code unit occupies exactly one output byte.
+                cp_to_byte.extend(text.len()..text.len() + run.len());
+                text.extend(run.iter().map(|&unit| unit as u8));
+            } else {
+                // Both halves of a surrogate pair belong to the same run.
+                for decoded in char::decode_utf16(run.iter().copied()) {
+                    let character = decoded.unwrap_or(char::REPLACEMENT_CHARACTER);
+                    let offset = text.len();
+                    cp_to_byte.extend(std::iter::repeat_n(offset, character.len_utf16()));
+                    text.extend_from_slice(character.encode_utf8(&mut [0; 4]).as_bytes());
+                }
             }
-            text.push(character);
         }
         cp_to_byte.push(text.len());
+        let text = String::from_utf8(text).expect("ASCII and encoded Unicode scalars are UTF-8");
         (text, cp_to_byte)
     }
 
@@ -647,6 +655,12 @@ mod tests {
             Vec::new(),
             "plain ASCII".encode_utf16().collect(),
             "mixed é € 😀 text".encode_utf16().collect(),
+            [
+                vec![0x41; 65],
+                vec![0xD800, 0x41, 0xD83D, 0xDE00],
+                vec![0x42; 67],
+            ]
+            .concat(),
             vec![0x0041, 0xD800, 0x0042],
             vec![0xDC00, 0x0041],
             vec![0xD83D, 0xDE00],

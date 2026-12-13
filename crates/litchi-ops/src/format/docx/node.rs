@@ -118,6 +118,15 @@ pub(super) struct Block {
     pub(super) position: Position,
 }
 
+impl From<IndexedBlock> for Block {
+    fn from(indexed: IndexedBlock) -> Self {
+        Self {
+            position: indexed.position(),
+            container: indexed.into_container(),
+        }
+    }
+}
+
 impl Block {
     /// The index entry of the block.
     pub(super) fn indexed(&self) -> Result<IndexedBlock> {

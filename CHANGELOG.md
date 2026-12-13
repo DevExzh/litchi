@@ -10,7 +10,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- XLSB worksheets expose `SourceBackedWorksheet::visit_cached_values` for sequential reads of stored cells and cached formula results. DOCX indexed blocks expose their owning container through `IndexedBlock::into_container`.
 - Generated-input fuzz targets exercise OPC packages, compound workbooks, OpenDocument spreadsheet grids, and RTF groups from open through publication.
+- Fuzz targets build ZIP packages and compound files whose headers, sector chains, directory links and stream sizes disagree, and generate package XML, OpenDocument XML, RTF groups, spreadsheet repeat counts and BIFF cell ranges at and just above their limits.
 - Added fuzz coverage for Office editing and conversion, encrypted packages, spreadsheet formulas, OpenDocument round trips, iWork framing, and embedded equations.
 - Raw-input fuzz targets read arbitrary bytes as encrypted OOXML packages, VBA projects, OpenDocument spreadsheets and presentations, IWA snappy streams, DrawingML themes, OLE equation objects and facade documents under tight limits. Signature-checked parse targets start from small seed documents.
 - Binary PowerPoint edits can resize the slide canvas, mirror shapes and pictures, and flip text placeholders vertically. PPT-to-PPTX conversion preserves the original embedded Microsoft Graph object and its picture preview when a plot cannot be written as a native chart.
@@ -232,9 +234,6 @@ The format is based on [Keep a Changelog], and this project adheres to
   `capabilities` and `tolerance_report`. Family views cover Pages documents,
   Keynote presentations, Numbers workbooks and ODS worksheets, including
   cached formula values.
-- The unified API imports CSV and TSV into existing Numbers tables, edits
-  document and section endnotes in Pages, and adds speaker notes to Keynote
-  slides that have none.
 - Bounded family text sinks through `File::text_to` and lazy paragraph, table,
   slide and worksheet iterators.
 - Bounded view options for documents, presentations and workbooks, with
@@ -314,25 +313,14 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
-- **Breaking** Rust matches on `litchi_numbers::cell::Value` (also exposed as
-  `litchi_iwa_common::table::cell::value::Value`),
-  `litchi_numbers_wire::cell_value::ValueSource` and
-  `litchi_numbers_wire::ScalarValue` now need a `Decimal(amount)` arm.
-  Preserve `amount` or use its `Display` implementation for exact text.
-  Replace `Value::as_number()` with `Value::exact_f64()`, which returns
-  `None` if conversion would change the mathematical value. The new
-  `Decimal` accessors are `exact_f64()` for exact conversion,
-  `roundtrip_f64()` for matching the shortest display spelling and
-  `to_f64_lossy()` for explicit rounding. The new
-  `Decimal::from_shortest_f64()` returns the display amount.
-  Use `litchi_numbers::cell::stored_f64()` to recognize native cells,
-  including either shortest spelling at a decimal tie.
-- **Breaking** Replace `litchi_numbers_wire::read_decimal128_le()` with
-  `litchi_numbers_wire::read_decimal128_le_lossy()` to request a rounded
-  binary64 result. Use `formula_decimal_number` for formula operands.
-  In `formula_dependencies`, plans now include `ExecutionRequirements::max_depth`
-  and can report `LimitKind::Depth`.
+- DOCX text, paragraph queries and Markdown export reuse XML and namespace data. XLSB worksheets store ordinary cells more compactly. OOXML readers resolve ordinary relative paths with a single allocation.
 - Rasterizing an SVG that contains only shapes now skips system font loading.
+- XLSX opens and reads small workbooks faster and applies sparse cell edits across rows with Excel view and layout metadata. XLSB cell edits copy less data.
+- XLSX sparse edits preserve validated cell styles. Text stays inline when appending a shared string could resolve a dangling reference. Effective shared-string edits correct stale counts using resolved cell values.
+- In-memory XLSX patches support replay and out-of-order undo of independent edits on different sheets, including edits that add new shared strings. Restoring a worksheet keeps unresolved cells empty. Replay and undo return `PatchConflict` if a required input string differs or an append would resolve a dangling reference.
+- Repeated DOCX text extraction uses bounded ZIP reads for larger in-memory documents.
+- ODT Markdown checks hyperlink, footnote and image placement together. XLSX-to-XLS conversion uses less peak memory.
+- Improved DOC Markdown extraction, PPT slide text extraction, RTF control-word parsing, XLS formula reads with repeated numeric operands and ODF manifest and worksheet parsing.
 - PPT opens and text reads reuse parsed records. Presentations can borrow a contiguous document stream from sealed input when the retained buffer capacity is at most twice the document size. Retained in-memory PPT files share one deferred picture load across concurrent image queries. Native callers can opt in with `litchi_ppt::OpenOptions::defer_pictures`.
 - Separate source-backed DOCX paragraph appends share unchanged XML and paragraph indexes. Atomic edits group consecutive appends, removals and moves. Native DOC edits reuse paragraph positions across text changes and appends.
 - Format detection and opening skip the flat OpenDocument XML probe on inputs with ZIP, compound-file or RTF signatures.
@@ -598,6 +586,11 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Size and checksum mismatches found while reading a ZIP member through a positional reader keep their own error kind instead of surfacing as I/O errors, so callers report them as corrupt input.
+- XLSB `visit_cached_values` delivers cells only from completed rows. A limit reached mid-row now returns an error before any callback can see a provisional value.
+- Sequential XLSB reads validate tables and external links even on formula-free worksheets. A single worksheet can now hold a million cells under the default scan limits. Explicit binary-index limits still apply.
+- Sequential XLSB reads now check worksheet features, scenarios, comments and formula references like grid reads. They report worksheet repairs once and return the same error when PivotTable formula context is unavailable.
+- XLSB grids and sequential reads reject truncated cells, inconsistent row or formula lengths and misplaced shared or array formula definitions. Both report ignored trailing cell bytes and keep the last value at a repeated coordinate, including cells before the first row header.
 - PPTX publication preserves C0 and C1 control characters in external hyperlink targets using URI percent escapes.
 - The public RTF document header ends with a delimiting space, so body text that starts with a digit or a space survives a round trip. Callers that wrote their own space after `write_document_header` should remove it; it now becomes a leading space in the body.
 - VBA projects can publish designer and name-map identifiers whose ASCII capitalization differs from the module directory.
@@ -917,24 +910,6 @@ The format is based on [Keep a Changelog], and this project adheres to
   output limits while preserving path and in-memory text termination behavior.
 - Caller-imposed RTF builder source limits surface through unified errors as
   `limit_exceeded` with the native cause retained.
-- Numbers imports preserve exact decimal128 values and signed zero. Numbers
-  that would require rounding stay as text. Imports can replace formulas
-  and update cells beside unchanged formulas while refreshing dependents.
-  CSV fields and `Input::decimal` write the exact amount. On read, amounts
-  equal to a binary64 value or either shortest spelling of it use native
-  float semantics. The last displayed digit can differ at decimal ties.
-  `Input::number` keeps its native encoding and treats opposite signs of
-  zero as equal. Formulas and highlights accept reversible stored amounts.
-  Numeric selectors compare higher-precision cells exactly, including
-  grouped numbers, units and trailing signs. Text, date and duration cells
-  keep their original selector behavior.
-  Tiled range dependencies no longer need the extra depth of inline mirrors.
-  Imports refuse formulas that need a new storage tile. Dependency rewrites
-  preserve cell and range link order and account for formula entries, tile
-  headers and nesting. Imports reject duplicate formula prefixes and report the resource
-  limits reached during calculation and reopening.
-- Pages rejects unsupported note placements, reports unknown note placement
-  on note reads and counts retained formatter changes toward the edit budget.
 - Pages table queries report a corrupt table catalog consistently with the
   table view, while unrelated readable charts remain queryable.
 - Office XML readers preserve predefined and numeric character references in
