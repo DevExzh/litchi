@@ -222,3 +222,113 @@ fn check_graph(owner_count: usize, tile_count: usize, precedents: usize, ranges:
         }
     }
 }
+
+#[test]
+fn limits_follow_the_emitted_inline_or_tiled_range() {
+    let mut tracker = Vec::new();
+    append_varint(&mut tracker, 5, 0);
+    let mut owner_ref = Vec::new();
+    append_varint(&mut owner_ref, 1, 100);
+    append_message(&mut tracker, 6, &owner_ref).unwrap();
+    let mut engine = Vec::new();
+    append_message(&mut engine, 2, &tracker).unwrap();
+    let mut tile = Vec::new();
+    append_varint(&mut tile, 1, 10);
+    let ranges = [Range {
+        target_owner: 10,
+        top: 0,
+        left: 0,
+        bottom: 1,
+        right: 0,
+    }];
+    let cells = [Precedent {
+        target_owner: 10,
+        row: 0,
+        column: 0,
+    }];
+    for tiled in [false, true] {
+        let mut owner = owner_payload(10, 7);
+        let mut tiles = Vec::new();
+        let mut references = Vec::new();
+        if tiled {
+            references.push(1000);
+            append_message(
+                &mut owner,
+                15,
+                &encode_reference_list(&references, generous_limits()).unwrap(),
+            )
+            .unwrap();
+            tiles.push(RangeTileSource {
+                message: SourceMessage {
+                    object_id: 1000,
+                    payload: &tile,
+                    object_references: &[],
+                },
+                target_owner: 10,
+            });
+        }
+        let owners = [SourceOwner {
+            message: SourceMessage {
+                object_id: 100,
+                payload: &owner,
+                object_references: &references,
+            },
+            internal_owner: 10,
+            uid_lower: 10,
+            uid_upper: 11,
+            cell_tiles: &[],
+            range_tiles: &tiles,
+        }];
+        for (n_cells, n_ranges) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            let expected = if n_ranges != 0 && !tiled {
+                5
+            } else if n_cells + n_ranges != 0 {
+                4
+            } else {
+                3
+            };
+            let changes = [HostChange {
+                old: None,
+                new: Some(FormulaHost::authored(
+                    10,
+                    0,
+                    1,
+                    &cells[..n_cells],
+                    &ranges[..n_ranges],
+                )),
+                cell_tile_object_id: None,
+            }];
+            let graph = SourceGraph {
+                engine: SourceMessage {
+                    object_id: 1,
+                    payload: &engine,
+                    object_references: &[100],
+                },
+                owners: &owners,
+                table_owner: 10,
+                existing_formula_hosts: &[],
+                changes: &changes,
+            };
+            for depth in 3..=5 {
+                let limits = Limits {
+                    recursion_limit: depth,
+                    ..generous_limits()
+                };
+                let plan = prepare_graph(graph, limits);
+                if depth < expected {
+                    assert!(matches!(
+                        plan,
+                        Err(Error::Limit {
+                            kind: LimitKind::Depth,
+                            ..
+                        })
+                    ));
+                } else {
+                    let plan = plan.unwrap();
+                    assert_eq!(plan.execution_requirements().max_depth, expected);
+                    assert_eq!(plan.execute(limits).unwrap().report.max_depth, expected);
+                }
+            }
+        }
+    }
+}

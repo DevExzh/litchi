@@ -2339,6 +2339,13 @@ fn final_table_formula_count(
     )
 }
 
+// Only the selected owner is rewritten. A tiled owner publishes inline
+// range records only if the source carried a matching inline mirror.
+fn emits_inline_ranges(graph: CompleteGraph<'_, '_>, owner: &SourceOwner<'_, '_>) -> bool {
+    owner.internal_owner == graph.table_owner
+        && (owner.range_tiles.is_empty() || graph.mirrored_ranges)
+}
+
 fn rewrite_owner(
     graph: CompleteGraph<'_, '_>,
     owner: &SourceOwner<'_, '_>,
@@ -2455,7 +2462,7 @@ fn rewrite_owner(
             report,
             range_edits,
         )?;
-        if graph.mirrored_ranges && owner.internal_owner == graph.table_owner {
+        if emits_inline_ranges(graph, owner) {
             Some(encode_mirrored_inline_ranges(hosts, limits)?)
         } else {
             None
@@ -3710,7 +3717,9 @@ impl Preflight {
         let mut range_tiles = 0usize;
         let mut object_ids = try_vec(messages)?;
         object_ids.push(graph.engine.object_id);
+        let mut inline_ranges = false;
         for owner in graph.owners {
+            inline_ranges |= emits_inline_ranges(graph, owner);
             if owner.message.object_id == 0 {
                 return Err(Error::InvalidGraph);
             }
@@ -3759,7 +3768,19 @@ impl Preflight {
         let mut precedents = 0usize;
         let mut ranges = 0usize;
         let mut previous_host = None;
+        // Engine, tracker and owner references occupy three levels.
+        let mut candidate_depth = 3;
         for host in graph.hosts {
+            if host.owner == graph.table_owner {
+                // The inline back-reference wraps a range one level
+                // deeper than the from/to records of a range tile.
+                if !host.ranges.is_empty() {
+                    candidate_depth = candidate_depth.max(if inline_ranges { 5 } else { 4 });
+                }
+                if !host.precedents.is_empty() {
+                    candidate_depth = candidate_depth.max(4);
+                }
+            }
             let key = (host.owner, host.row, host.column);
             if previous_host.is_some_and(|previous| previous >= key)
                 || !owner_exists(graph.owners, host.owner)
@@ -3801,16 +3822,6 @@ impl Preflight {
         ensure_limit(LimitKind::Precedents, precedents, limits.max_precedents)?;
         ensure_limit(LimitKind::Ranges, ranges, limits.max_ranges)?;
 
-        // The engine, tracker and reference already occupy three levels.
-        // Inline cells nest their edge arrays at four. Range records add
-        // an internal range reference and its coordinates at level five.
-        let candidate_depth = if ranges != 0 {
-            5
-        } else if precedents != 0 {
-            4
-        } else {
-            3
-        };
         let max_depth = source_depth.max(candidate_depth);
         ensure_limit(
             LimitKind::Depth,

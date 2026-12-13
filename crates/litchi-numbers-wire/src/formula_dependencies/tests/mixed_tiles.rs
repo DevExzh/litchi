@@ -4,12 +4,23 @@ use super::*;
 #[test]
 fn mixed_tile_references_and_execution_bounds_survive_reopen() {
     for seed in 0..720 {
-        scenario(seed);
+        scenario(seed, false);
     }
 }
 
-fn scenario(seed: usize) {
-    let mut x = seed as u64 * 73737373 + 137;
+#[test]
+fn interleaved_cell_tiles_preserve_sidecars_and_fit_their_decode_depth() {
+    for seed in 0..768 {
+        scenario(seed, true);
+    }
+}
+
+fn scenario(seed: usize, interleaved: bool) {
+    let mut x = if interleaved {
+        seed as u64 * 91273841 + 315143
+    } else {
+        seed as u64 * 73737373 + 137
+    };
     let mut rnd = |span: usize| {
         x ^= x << 13;
         x ^= x >> 7;
@@ -17,17 +28,21 @@ fn scenario(seed: usize) {
         x as usize % span
     };
     let o = 1 + rnd(10);
-    let k = match seed % 7 {
-        0 => 0,
-        1 => 1,
-        2 => 1 + rnd(5),
-        3 => 6 + rnd(24),
-        4 => 16 + rnd(64),
-        _ => rnd(16),
+    let k = if interleaved {
+        2 + rnd(23)
+    } else {
+        match seed % 7 {
+            0 => 0,
+            1 => 1,
+            2 => 1 + rnd(5),
+            3 => 6 + rnd(24),
+            4 => 16 + rnd(64),
+            _ => rnd(16),
+        }
     };
     let owneridx = rnd(o);
     let owner = 10 + owneridx as u32;
-    let rtiles = seed % 3 == 0;
+    let rtiles = seed.is_multiple_of(3) != interleaved;
     let lim = Limits {
         max_source_bytes: 1 << 25,
         max_output_bytes: 1 << 25,
@@ -56,7 +71,7 @@ fn scenario(seed: usize) {
     let mut owners: Vec<_> = (0..o)
         .map(|index| owner_payload(10 + index as u32, 7))
         .collect();
-    let mut ids = vec![];
+    let mut ids = if interleaved { vec![6000] } else { vec![] };
     let mut rt = vec![];
     let mut rids = vec![];
     let mut ct = vec![vec![]; k];
@@ -73,10 +88,36 @@ fn scenario(seed: usize) {
             rt.push(tile);
             rids.push(id);
             ids.push(id);
+            if interleaved {
+                ids.push(8000 + j as u64);
+            }
         }
         append_message(&mut owners[owneridx], 15, &ref_list).unwrap();
     }
-    let scale = [0, 128, 16_384, 65536, 262144][rnd(5)];
+    let mut present = vec![false; k];
+    let scale = if interleaved {
+        let origin = [0, 128, 16_384, 1 << 19, 1 << 25, 1 << 29][rnd(6)];
+        let mut links = vec![];
+        let mut references = vec![4001];
+        for (i, tile) in ct.iter_mut().enumerate() {
+            if i == 0 || i >= 2 && rnd(2) == 0 {
+                present[i] = true;
+                let mut reference = vec![];
+                let id = cid + i as u64;
+                append_varint(&mut reference, 1, id);
+                append_message(&mut links, 1, &reference).unwrap();
+                references.extend([id, 4500 + i as u64]);
+                *tile = encode_empty_cell_tile(owner, 0, origin + i as u32 * 128, lim).unwrap();
+            }
+        }
+        references.append(&mut ids);
+        ids = references;
+        append_message(&mut owners[owneridx], 13, &links).unwrap();
+        origin
+    } else {
+        [0, 128, 16_384, 65536, 262144][rnd(5)]
+    };
+    let original = ids.clone();
     let count = k.max(1) * (1 + rnd(3));
     let keys: Vec<_> = (0..count)
         .map(|j| HostKey {
@@ -99,7 +140,7 @@ fn scenario(seed: usize) {
                     payload: b,
                     object_references: &[],
                 },
-                source_present: iter != 0,
+                source_present: iter != 0 || present[i],
                 tile_row_begin: scale + i as u32 * 128,
                 tile_column_begin: 0,
             })
@@ -140,7 +181,13 @@ fn scenario(seed: usize) {
             } else {
                 rnd(6)
             };
-            let pc = if mode >= 3 { rnd(22) } else { 0 };
+            let pc = if interleaved && mode >= 2 {
+                rnd(35)
+            } else if !interleaved && mode >= 3 {
+                rnd(22)
+            } else {
+                0
+            };
             let rc = if mode == 1 || mode == 4 {
                 rnd(if count < 5 { 180 } else { 9 })
             } else {
@@ -236,6 +283,19 @@ fn scenario(seed: usize) {
             max_allocations: a.allocations,
             recursion_limit: a.max_depth,
         };
+        if interleaved {
+            let low = Limits {
+                recursion_limit: a.max_depth - 1,
+                ..exact
+            };
+            assert!(matches!(
+                prepare_graph(graph, lim).unwrap().execute(low),
+                Err(Error::Limit {
+                    kind: LimitKind::Depth,
+                    ..
+                })
+            ));
+        }
         let data = p
             .execute(exact)
             .unwrap_or_else(|error| panic!("{tag} execution: {error:?}"));
@@ -265,7 +325,14 @@ fn scenario(seed: usize) {
             .map(|tile| tile.message.object_id)
             .chain(rids.iter().copied())
             .collect::<Vec<_>>();
-        assert_eq!(ids, expected, "{tag}");
+        assert!(
+            ids.iter().filter(|id| expected.contains(id)).eq(&expected),
+            "{tag}"
+        );
+        assert!(
+            ids.iter().filter(|id| original.contains(id)).eq(&original),
+            "{tag}"
+        );
         for (dst, out) in owners.iter_mut().zip(data.owners) {
             if let Some(v) = out.payload {
                 *dst = v
