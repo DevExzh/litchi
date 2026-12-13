@@ -869,14 +869,26 @@ fn table_positions_require_the_entire_physical_list_to_agree() {
                             ("border.left", "3pt solid 00FF00"),
                             ("padding.left", "4pt"),
                         ] {
-                            refuses_position(&file, CELL, Some(props! {Key::wire(key)=>value}));
+                            refuses_position(
+                                &file,
+                                CELL,
+                                Some(Props::new().with(Key::wire(key), value)),
+                            );
                         }
                     }
                     if tag == "tr" {
-                        refuses_position(&file, row, Some(props! {Key::wire("height")=>"21pt"}));
+                        refuses_position(
+                            &file,
+                            row,
+                            Some(Props::new().with(Key::wire("height"), "21pt")),
+                        );
                         refuses_position(&file, row, None);
                     } else {
-                        refuses_position(&file, col, Some(props! {Key::wire("width")=>"21pt"}));
+                        refuses_position(
+                            &file,
+                            col,
+                            Some(Props::new().with(Key::wire("width"), "21pt")),
+                        );
                         refuses_position(&file, col, None);
                     }
                 }
@@ -900,7 +912,11 @@ fn text_and_click_edits_reject_ambiguous_paragraphs_and_runs() {
                         ("bold", "true"),
                         ("link", "https://example.org/r"),
                     ] {
-                        refuses_position(&file, RUN, Some(props! {Key::wire(key)=>value}));
+                        refuses_position(
+                            &file,
+                            RUN,
+                            Some(Props::new().with(Key::wire(key), value)),
+                        );
                     }
                     for reverse in [false, true] {
                         refuses_position(
@@ -917,7 +933,7 @@ fn text_and_click_edits_reject_ambiguous_paragraphs_and_runs() {
                         refuses_position(
                             &file,
                             paragraph,
-                            Some(props! {Key::wire("spaceBefore")=>"12pt"}),
+                            Some(Props::new().with(Key::wire("spaceBefore"), "12pt")),
                         );
                         refuses_position(&file, paragraph, None);
                     }

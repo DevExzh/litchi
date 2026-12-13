@@ -6,6 +6,7 @@
 
 use litchi_core::xml::ReaderOrigin;
 use litchi_ooxml_common::mce::{InScopeNamespaces, Limits as MceLimits};
+use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use litchi_ooxml_common::xml::{
     DRAWINGML_NAMESPACE, STRICT_DRAWINGML_NAMESPACE, decode_xml_reference,
 };
