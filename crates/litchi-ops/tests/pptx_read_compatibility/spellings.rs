@@ -332,3 +332,65 @@ fn scalar_read_errors_are_part_of_the_public_projection() {
         }
     }
 }
+
+#[test]
+fn font_bytes_and_chart_axis_ids_keep_their_original_numeric_admission() {
+    use litchi_ops::Code::{CorruptFile, InvalidValue};
+    let comments = "poi/test-data/slideshow/45545_Comment.pptx";
+    let visual = "microsoft-office/powerpoint/powerpoint-visual-objects.pptx";
+    for (src, part, path, element, attrs, expected) in [
+        (
+            comments,
+            "ppt/slides/slide9.xml",
+            "/slide[9]/shape[2]/paragraph[1]",
+            "a:buFont",
+            &["pitchFamily", "charset"][..],
+            InvalidValue,
+        ),
+        (
+            comments,
+            "ppt/slides/slide3.xml",
+            "/slide[3]/shape[5]/paragraph[1]/run[1]",
+            "a:latin",
+            &["pitchFamily", "charset"][..],
+            InvalidValue,
+        ),
+        (
+            visual,
+            "ppt/charts/chart1.xml",
+            "/slide[4]/chart[1]",
+            "c:axId",
+            &["val"][..],
+            CorruptFile,
+        ),
+        (
+            visual,
+            "ppt/charts/chart1.xml",
+            "/slide[4]/chart[1]",
+            "c:crossAx",
+            &["val"][..],
+            CorruptFile,
+        ),
+    ] {
+        for attr in attrs {
+            let bytes = variant(src, part, |xml| {
+                let mut output = xml.to_string();
+                let tag = xml.find(&format!("<{element} ")).unwrap();
+                let key = format!(" {attr}=\"");
+                let start = tag + xml[tag..].find(&key).unwrap() + key.len();
+                let end = start + xml[start..].find('"').unwrap();
+                assert!(!xml[tag..end].contains('>'));
+                output.replace_range(start..end, " 0 ");
+                output
+            });
+            for file in owners(&bytes) {
+                let read = file.get(path).and_then(|n| n.view().format().map(|_| ()));
+                assert_eq!(
+                    read.err().map(|e| e.code()),
+                    Some(expected),
+                    "{element} {attr}"
+                );
+            }
+        }
+    }
+}

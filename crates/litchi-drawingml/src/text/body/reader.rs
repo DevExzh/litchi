@@ -1560,20 +1560,12 @@ impl<'x> Builder<'x> {
                 },
                 b"panose" => font.panose = self.optional_scalar(parse_panose(decoded))?,
                 b"pitchFamily" => {
-                    font.pitch_family = self.optional_scalar(bounded_integer(
-                        decoded,
-                        "font pitch family",
-                        i8::MIN,
-                        i8::MAX,
-                    ))?;
+                    font.pitch_family =
+                        self.optional_scalar(parse_value::<i8>(decoded, "font pitch family"))?;
                 },
                 b"charset" => {
-                    font.charset = self.optional_scalar(bounded_integer(
-                        decoded,
-                        "font character set",
-                        i8::MIN,
-                        i8::MAX,
-                    ))?;
+                    font.charset =
+                        self.optional_scalar(parse_value::<i8>(decoded, "font character set"))?;
                 },
                 _ => {},
             }

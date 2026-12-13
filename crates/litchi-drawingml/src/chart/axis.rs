@@ -19,11 +19,9 @@ use crate::chart::types::{AxisOrientation, AxisPosition, AxisType, TickLabelPosi
 /// not a number) is `None`.
 #[must_use]
 pub fn parse_axis_id(text: &str) -> Option<u32> {
-    crate::lexical::integer::<u32>(text).ok().or_else(|| {
-        crate::lexical::integer::<i32>(text)
-            .ok()
-            .map(i32::cast_unsigned)
-    })
+    text.parse::<u32>()
+        .ok()
+        .or_else(|| text.parse::<i32>().ok().map(i32::cast_unsigned))
 }
 
 /// Axis crossing mode.
