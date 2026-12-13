@@ -116,7 +116,10 @@ fn a_language_hidden_by_a_character_style_is_refused_atomically() {
             let assignment = props! {Key::wire("lang.latin")=>language};
             let result = file.set(FIRST, assignment.clone());
             let masked = opcode != "414a"
-                && matches!((style, language), ("0", "en-US") | ("2", "en-US" | "fr-FR"));
+                && matches!(
+                    (style, language),
+                    ("0", "en-US") | ("1", "fr-FR") | ("2", "en-US" | "fr-FR")
+                );
             if masked {
                 assert_eq!(
                     result.unwrap_err().code(),
@@ -137,7 +140,7 @@ fn a_language_hidden_by_a_character_style_is_refused_atomically() {
             }
         }
     }
-    assert_eq!(refused, 36);
+    assert_eq!(refused, 48);
 }
 
 #[test]

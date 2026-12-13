@@ -615,23 +615,28 @@ impl Document {
         &self,
         run: &Run,
     ) -> Result<Option<&crate::parts::pap::ParagraphProperties>> {
-        let (Some(range), Some(table)) = (run.cp_range(), self.0.pap_bin_table.as_ref()) else {
+        let Some(range) = run.cp_range() else {
+            return Ok(None);
+        };
+        self.formatting_paragraph_at(range.start())
+    }
+
+    pub(crate) fn formatting_paragraph_at(
+        &self,
+        cp: u32,
+    ) -> Result<Option<&crate::parts::pap::ParagraphProperties>> {
+        let Some(table) = self.0.pap_bin_table.as_ref() else {
             return Ok(None);
         };
         for story in Story::ALL {
-            if !self
-                .story_range(story)?
-                .is_some_and(|r| r.contains(range.start()))
-            {
+            if !self.story_range(story)?.is_some_and(|r| r.contains(cp)) {
                 continue;
             }
             let index = self
                 .0
                 .story_indexes
                 .get_or_build(story, || StoryIndex::build(self, story))?;
-            let i = index
-                .paragraph_ends
-                .partition_point(|end| *end <= range.start());
+            let i = index.paragraph_ends.partition_point(|end| *end <= cp);
             let Some((start, end)) = index.paragraph_span(i) else {
                 return Ok(None);
             };

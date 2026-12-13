@@ -11,7 +11,7 @@ use crate::sprm_operations::{SPRM_C_ISTD, get_sprm_operation, get_sprm_type};
 bitflags::bitflags! {
     /// Run attributes whose stored modifiers need checking before skipping an edit.
     #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-    pub struct FormatChecks: u16 {
+    pub struct FormatChecks: u32 {
         const BOLD = 1 << 0;
         const ITALIC = 1 << 1;
         const HIDDEN = 1 << 2;
@@ -26,6 +26,11 @@ bitflags::bitflags! {
         const LATIN_LANGUAGE = 1 << 11;
         const EAST_ASIAN_LANGUAGE = 1 << 12;
         const COMPLEX_SCRIPT_LANGUAGE = 1 << 13;
+        const STRIKE = 1 << 14;
+        const CAPS = 1 << 15;
+        const SMALL_CAPS = 1 << 16;
+        const BOLD_CS = 1 << 17;
+        const ITALIC_CS = 1 << 18;
     }
 }
 
@@ -38,7 +43,7 @@ pub struct RunFormatting {
     // The complete direct group, independent of the resolved style state.
     mentioned: FormatChecks,
     literal: FormatChecks,
-    masked_latin: Option<u16>,
+    pub(super) proofing: super::proofing::Proofing,
     pub(crate) toggles: super::toggles::ToggleValues,
     /// Nonliteral direct toggles require exact byte-patch undo.
     pub(crate) relative: FormatChecks,
@@ -74,7 +79,7 @@ impl RunFormatting {
     /// from taking effect even with a final language assignment.
     #[must_use]
     pub fn masks_latin_language(&self, language: u16) -> bool {
-        self.masked_latin == Some(language)
+        self.proofing.masked(0, language)
     }
 
     /// Whether the direct operands and both style interpretations permit
@@ -124,6 +129,11 @@ pub(crate) fn toggle_values(style: &CharacterProperties) -> FormatChecks {
         FormatChecks::DOUBLE_STRIKE,
         style.is_double_strikethrough == Some(true),
     );
+    toggles.set(FormatChecks::STRIKE, style.is_strikethrough == Some(true));
+    toggles.set(FormatChecks::CAPS, style.is_all_caps == Some(true));
+    toggles.set(FormatChecks::SMALL_CAPS, style.is_small_caps == Some(true));
+    toggles.set(FormatChecks::BOLD_CS, style.is_bold_bidi == Some(true));
+    toggles.set(FormatChecks::ITALIC_CS, style.is_italic_bidi == Some(true));
     toggles
 }
 
@@ -247,6 +257,11 @@ impl<'a> Layer<'a> {
             0x36 => FormatChecks::ITALIC,
             0x3c => FormatChecks::HIDDEN,
             0x53 => FormatChecks::DOUBLE_STRIKE,
+            0x37 => FormatChecks::STRIKE,
+            0x3a => FormatChecks::SMALL_CAPS,
+            0x3b => FormatChecks::CAPS,
+            0x5c => FormatChecks::BOLD_CS,
+            0x5d => FormatChecks::ITALIC_CS,
             _ => FormatChecks::empty(),
         };
         if !flag.is_empty()
@@ -269,6 +284,11 @@ impl<'a> Layer<'a> {
                 0x35 => p.is_bold = value,
                 0x36 => p.is_italic = value,
                 0x3c => p.is_vanish = value,
+                0x37 => p.is_strikethrough = value,
+                0x3a => p.is_small_caps = value,
+                0x3b => p.is_all_caps = value,
+                0x5c => p.is_bold_bidi = value,
+                0x5d => p.is_italic_bidi = value,
                 _ => p.is_double_strikethrough = value,
             }
             return Ok(());
@@ -300,17 +320,14 @@ impl<'a> Layer<'a> {
                     p.is_bold = b.is_bold.or(Some(false));
                     p.is_italic = b.is_italic.or(Some(false));
                     p.is_strikethrough = b.is_strikethrough.or(Some(false));
+                    p.is_small_caps = b.is_small_caps.or(Some(false));
+                    p.is_all_caps = b.is_all_caps.or(Some(false));
                     p.is_vanish = b.is_vanish.or(Some(false));
                     p.underline = b.underline;
                     span.unmodeled_underline = base.unmodeled_underline;
                     p.color = b.color;
                 }
                 return Ok(());
-            },
-            0x37 => {
-                if let Some(office) = &mut self.office {
-                    office.single_strike();
-                }
             },
             0x3e => {
                 if let Some(code) = sprm.operand_byte() {
@@ -363,7 +380,7 @@ impl<'a> Layer<'a> {
             | 0x15..=0x18
             | 0x1a
             | 0x34
-            | 0x38..=0x3b
+            | 0x37..=0x3b
             | 0x45
             | 0x48
             | 0x4b
@@ -472,7 +489,8 @@ pub(crate) fn resolve(
     }
     if let Some(office) = direct.office {
         current.toggles = office.resolve(toggle_values(&current.properties));
-        current.check_operands(styles, base.properties.language_id, group)?;
+        current.proofing = super::proofing::Proofing::resolve(styles, paragraph, group)?;
+        current.check_operands(group)?;
     }
     Ok(current)
 }
@@ -569,10 +587,20 @@ impl crate::Document {
             let explicit = RunValues::from(&span.properties);
             values.spacing = explicit.spacing;
             values.languages = explicit.languages;
-            if Grpprl::parse(group)?
+            // Only correct a direct KUL still active in the inline view.
+            // A later style selection or reset owns the resulting underline.
+            let mut direct = false;
+            for sp in Grpprl::parse(group)?
                 .iter()
-                .any(|sp| sp.opcode == crate::sprm_operations::SPRM_C_KUL)
+                .filter(|sp| get_sprm_type(sp.opcode) == 2)
             {
+                match get_sprm_operation(sp.opcode) {
+                    0x30..=0x33 | 0x47 | 0x4c => direct = false,
+                    0x3e => direct = sp.opcode == crate::sprm_operations::SPRM_C_KUL,
+                    _ => {},
+                }
+            }
+            if direct {
                 values.underline = explicit.underline;
             }
             return Ok(values);
@@ -584,17 +612,12 @@ impl crate::Document {
 impl RunFormatting {
     // Style selection and resets may hide an operand without cancelling
     // its effect in another reader. Only a later literal proves the value.
-    fn check_operands(
-        &mut self,
-        styles: Option<&StyleSheet>,
-        paragraph_latin: Option<u16>,
-        group: &[u8],
-    ) -> Result<()> {
+    fn check_operands(&mut self, group: &[u8]) -> Result<()> {
         use crate::sprm_operations as op;
         use FormatChecks as F;
 
-        let mut latin = paragraph_latin;
         let mut rgb = None;
+        let mut double_off = false;
         for sp in Grpprl::parse(group)?
             .iter()
             .filter(|sp| get_sprm_type(sp.opcode) == 2)
@@ -602,35 +625,33 @@ impl RunFormatting {
             let code = get_sprm_operation(sp.opcode);
             let property = match code {
                 0x30 | 0x31 | 0x32 | 0x33 | 0x47 | 0x4c => {
+                    double_off = false;
                     self.mentioned = F::all();
                     self.literal = F::empty();
                     if sp.opcode == SPRM_C_ISTD {
                         self.literal.insert(F::STYLE);
-                        if let Some((sheet, index)) = styles.zip(sp.operand_word()) {
-                            self.masked_latin = masked_latin(sheet, index, paragraph_latin, latin)?;
-                        }
                     }
                     continue;
                 },
                 0x83 if sp.operand_byte() == Some(1) => {
+                    double_off = false;
                     // A saved literal belongs to the revision's before image.
                     self.literal = F::empty();
                     continue;
                 },
                 0x35 => F::BOLD,
                 0x36 => F::ITALIC,
-                0x37 | 0x53 => F::DOUBLE_STRIKE,
+                0x53 => {
+                    double_off = sp.operand_byte() == Some(0);
+                    F::DOUBLE_STRIKE
+                },
+                0x37 => F::DOUBLE_STRIKE,
                 0x0c => F::HIGHLIGHT,
                 0x3e => F::UNDERLINE,
                 0x3d | 0x4f => F::FONT,
                 0x3f | 0x43 | 0x44 | 0x46 | 0x49 | 0x4a | 0x4d => F::SIZE,
                 0x40 => F::SPACING,
-                0x41 | 0x6d | 0x73 => {
-                    if matches!(code, 0x6d | 0x73) {
-                        latin = sp.operand_word();
-                    }
-                    F::LATIN_LANGUAGE
-                },
+                0x41 | 0x6d | 0x73 => F::LATIN_LANGUAGE,
                 0x5f => F::COMPLEX_SCRIPT_LANGUAGE,
                 0x6e | 0x74 => F::EAST_ASIAN_LANGUAGE,
                 0x42 => F::COLOR,
@@ -644,7 +665,10 @@ impl RunFormatting {
             self.mentioned.insert(property);
             let literal = match code {
                 0x35 | 0x36 | 0x3c | 0x53 => matches!(sp.operand_byte(), Some(0 | 1)),
-                0x37 | 0x3d | 0x3f | 0x41 | 0x44 | 0x46 | 0x49 | 0x4a | 0x4d => false,
+                // A literal single strike after an explicit double-off
+                // preserves the shared display slot on a second write.
+                0x37 => double_off && sp.operand_byte() == Some(1),
+                0x3d | 0x3f | 0x41 | 0x44 | 0x46 | 0x49 | 0x4a | 0x4d => false,
                 0x5f => sp.opcode == op::SPRM_C_LID_BI,
                 0x40 => sp.opcode == op::SPRM_C_DXA_SPACE,
                 // Writer can retain an earlier RGB value across an indexed
@@ -656,36 +680,4 @@ impl RunFormatting {
         }
         Ok(())
     }
-}
-
-// Writer can discard a post-selection language as redundant when it
-// matches the language before sprmCIstd. An active character-style LID
-// then wins. The older sprmCLid is not a character-style LID in Writer.
-fn masked_latin(
-    styles: &StyleSheet,
-    index: u16,
-    paragraph: Option<u16>,
-    before: Option<u16>,
-) -> Result<Option<u16>> {
-    use crate::sprm_operations::{SPRM_C_RG_LID0, SPRM_C_RG_LID0_80};
-    let Some(style) = styles.get(index).filter(|s| s.kind == StyleKind::Character) else {
-        return Ok(None);
-    };
-    let mut selected = None;
-    let mut changed = false;
-    for layer in styles.style_chain(style) {
-        if let Some(data) = layer.character_properties() {
-            for sp in Grpprl::parse(data)?.iter() {
-                if matches!(sp.opcode, SPRM_C_RG_LID0 | SPRM_C_RG_LID0_80) {
-                    selected = sp.operand_word();
-                    changed |= selected != paragraph;
-                }
-            }
-        }
-    }
-    Ok(if changed && selected != before {
-        before
-    } else {
-        None
-    })
 }

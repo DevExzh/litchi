@@ -58,7 +58,17 @@ fn verify(bytes: Vec<u8>, index: usize, ms: bool, office: bool, case: &str) {
     for (index, key) in KEYS.into_iter().enumerate() {
         for value in [false, true] {
             let assignment = props! {Key::wire(key) => value};
-            let result = file.set(RUN, assignment.clone()).unwrap();
+            let edited = file.set(RUN, assignment.clone());
+            if key == "dstrike"
+                && value
+                && matches!(case, "single" | "replace" | "paragraph-single")
+            {
+                let error = edited.unwrap_err();
+                assert_eq!(error.property_wire(), Some("strike"), "{case}");
+                assert!(file.to_bytes().unwrap() == bytes);
+                continue;
+            }
+            let result = edited.unwrap_or_else(|err| panic!("{case} {key}={value} {err}"));
             let output = result.to_bytes().unwrap();
             assert_eq!(
                 output == bytes,
@@ -295,21 +305,15 @@ fn character_style_toggle_baselines_are_independent_of_paragraph_defaults() {
 }
 
 #[test]
-fn a_later_unknown_modifier_requires_an_explicit_assignment() {
+fn a_later_unknown_modifier_blocks_verification() {
     for (index, key) in KEYS.into_iter().enumerate() {
         let modifier = [toggle(index, 1), [0xff, 0x29, 1]].concat();
         let bytes = document(&[], &[], &[], &modifier);
         let file = open_bytes(bytes.clone()).unwrap();
         let assignment = props! { Key::wire(key) => true };
-        let edited = file
-            .set(RUN, assignment.clone())
-            .unwrap()
-            .to_bytes()
-            .unwrap();
-        assert!(edited != bytes, "{}", key);
-        let reopened = open_bytes(edited.clone()).unwrap();
-        assert!(values(&reopened)[index]);
-        assert!(reopened.set(RUN, assignment).unwrap().to_bytes().unwrap() == edited);
+        let error = file.set(RUN, assignment).unwrap_err();
+        assert_eq!(error.code(), litchi_ops::Code::UnsupportedCapability);
+        assert!(file.to_bytes().unwrap() == bytes);
     }
 }
 
@@ -371,15 +375,9 @@ fn a_disputed_subrange_does_not_split_identically_formatted_text() {
     };
     assert!(text(&file).starts_with("This is a fairly"));
     let assignment = props! { Key::wire("bold") => true };
-    let edited = file
-        .set(RUN, assignment.clone())
-        .unwrap()
-        .to_bytes()
-        .unwrap();
-    assert!(edited != bytes);
-    let reopened = open_bytes(edited.clone()).unwrap();
-    assert_eq!(text(&reopened), text(&file));
-    assert!(reopened.set(RUN, assignment).unwrap().to_bytes().unwrap() == edited);
+    let error = file.set(RUN, assignment).unwrap_err();
+    assert_eq!(error.code(), litchi_ops::Code::UnsupportedCapability);
+    assert!(file.to_bytes().unwrap() == bytes);
 }
 
 mod sequences;
@@ -459,4 +457,72 @@ fn automatic_color_after_a_style_supersedes_the_earlier_rgb_operand() {
             .any(|v| v.key() == "color")
     );
     assert!(reopened.set(RUN, auto).unwrap().to_bytes().unwrap() == written);
+}
+
+#[test]
+fn staged_comparison_catches_unrequested_properties_and_neighbour_changes() {
+    use litchi_doc::formatting::{CharacterSetting, FormattingRange};
+    use litchi_doc::package::{Error, UnsupportedStructure};
+    use litchi_doc::{CpRange, Package};
+
+    let input = Package::from_bytes(&document(&[], &[], &[], &[]))
+        .unwrap()
+        .document();
+    let check = |extra: &[u8], end, property| {
+        let group = [&[0x35, 8, 1][..], extra].concat();
+        let edited = Package::from_bytes(&document(&[], &[], &[], &group))
+            .unwrap()
+            .document();
+        let selection = CpRange::new(0, end).unwrap();
+        let request = FormattingRange {
+            before: selection,
+            after: selection,
+            settings: vec![CharacterSetting::Bold(true)],
+        };
+        let actual = input.verify_character_formatting(&edited, &[request]);
+        match property {
+            Some(expected) => assert!(
+                matches!(&actual,Err(Error::UnsupportedStructure(UnsupportedStructure::CharacterFormatting{property})) if *property==expected),
+                "{expected} {actual:?}"
+            ),
+            None => actual.unwrap(),
+        }
+    };
+    check(&[], 80, None);
+    check(&[], 3, Some("bold"));
+    for (op, value, key) in [
+        (0x0836u16, 1, "italic"),
+        (0x0837, 1, "strike"),
+        (0x2a53, 1, "dstrike"),
+        (0x083a, 1, "smallCaps"),
+        (0x083b, 1, "caps"),
+        (0x083c, 1, "hidden"),
+        (0x2a3e, 3, "underline"),
+        (0x2a42, 6, "color"),
+        (0x2a0c, 7, "highlight"),
+        (0x085c, 1, "bold.cs"),
+        (0x085d, 1, "italic.cs"),
+    ] {
+        let [a, b] = op.to_le_bytes();
+        check(&[a, b, value], 80, Some(key));
+    }
+    for (op, value, key) in [
+        (0x4a61u16, 28u16, "size.cs"),
+        (0x4a4f, 2, "font"),
+        (0x4a50, 2, "font.ea"),
+        (0x4a51, 2, "font.other"),
+        (0x4a5e, 2, "font.cs"),
+        (0x8840, 30, "charSpacing"),
+        (0x4845, 1, "position"),
+        (0x484b, 22, "kerning"),
+        (0x486d, 0x40c, "lang.latin"),
+        (0x486e, 0x411, "lang.ea"),
+        (0x485f, 0x40d, "lang.cs"),
+    ] {
+        check(
+            &[op.to_le_bytes(), value.to_le_bytes()].concat(),
+            80,
+            Some(key),
+        );
+    }
 }

@@ -169,11 +169,23 @@ pub enum UnsupportedStructure {
     /// table the editor does not model, or a modeled one that does not
     /// parse.
     UnshiftableCpTable,
+    /// A requested property could not be established or an unrelated
+    /// property would change when reopening the staged document.
+    CharacterFormatting {
+        /// The affected character property.
+        property: &'static str,
+    },
 }
 
 impl std::fmt::Display for UnsupportedStructure {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(match self {
+            Self::CharacterFormatting { property } => {
+                return write!(
+                    formatter,
+                    "cannot verify DOC character formatting for {property}"
+                );
+            },
             Self::PropertyModifiers => {
                 "the piece table carries property modifiers, as a fast-saved document does"
             },

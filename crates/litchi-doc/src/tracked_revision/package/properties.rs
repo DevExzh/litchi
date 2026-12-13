@@ -30,6 +30,14 @@ pub(crate) struct BookmarkRange {
 }
 
 impl RevisionEditor {
+    pub(crate) fn group_with_style(group: &[u8], index: u16) -> Result<Vec<u8>> {
+        let opcode = crate::sprm_operations::SPRM_C_ISTD;
+        let [a, b] = opcode.to_le_bytes();
+        let [lo, hi] = index.to_le_bytes();
+        let operand = [a, b, lo, hi];
+        super::replace_character_sprms(group, &[opcode], if index == 10 { &[] } else { &operand })
+    }
+
     /// Check each physical group against the staged properties. A literal
     /// after the last style switch is independent of the style hierarchy.
     /// Inherited and relative values need the full paragraph cascade.
@@ -99,26 +107,20 @@ impl RevisionEditor {
         Ok(true)
     }
 
-    /// Check the independence of a proposed language operand against the
-    /// staged groups, including any earlier style change in this edit.
-    pub(crate) fn accepts_latin_language(&self, start: u32, end: u32, id: u16) -> Result<bool> {
-        let mut baseline = None;
+    /// Writer displays only the last single/double strike operand. To
+    /// clear double strike without clearing an existing single strike,
+    /// restate single strike only when it is uniform in both projections.
+    pub(crate) fn preserve_single_strike(&self, start: u32, end: u32) -> Result<bool> {
+        use crate::formatting::{FormatChecks, resolution::resolve};
+        let baseline = self.toggle_baseline(start, end)?;
         for group in self.character_groups(start, end)? {
-            if !super::strict_sprms(group)?
-                .iter()
-                .any(|s| s.opcode == crate::sprm_operations::SPRM_C_ISTD)
-            {
-                continue;
-            }
-            if baseline.is_none() {
-                baseline = self.toggle_baseline(start, end)?;
-            }
-            let Some((styles, style)) = &baseline else {
-                return Ok(false);
-            };
-            if crate::formatting::resolution::resolve(Some(styles), Some(*style), group, true)?
-                .masks_latin_language(id)
-            {
+            let span = resolve(
+                baseline.as_ref().map(|(s, _)| s),
+                baseline.as_ref().map(|(_, i)| *i),
+                group,
+                true,
+            )?;
+            if !span.toggles.matches(FormatChecks::STRIKE, true) {
                 return Ok(false);
             }
         }

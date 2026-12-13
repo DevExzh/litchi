@@ -7,16 +7,24 @@ pub(super) fn can_skip(bytes: &[u8], index: usize, value: bool) -> bool {
     let start = 2 * usize::from(page[136]);
     let group = &page[start + 1..][..usize::from(page[start])];
     let mut wall = false;
+    let mut single_on = false;
     for sprm in litchi_doc::sprm::parse_sprms(group).unwrap().iter().rev() {
         if sprm.opcode == opcode {
-            return !wall && matches!(sprm.operand_byte(), Some(0 | 1));
+            return !wall
+                && matches!(sprm.operand_byte(), Some(0 | 1))
+                && (!single_on || sprm.operand_byte() == Some(0));
         }
         match sprm.opcode {
             0x4a30 | 0x2a33 | 0x2a32 => return false,
+            0x0837 if index == 3 && single_on => continue,
+            0x0837 if index == 3 && sprm.operand_byte() == Some(1) => single_on = true,
             0x0837 if index == 3 => return false,
             0x2a83 => wall = true,
             _ => {},
         }
+    }
+    if single_on {
+        return false;
     }
     // The visible value must also survive a compatibility read.
     let document = litchi_doc::Package::from_bytes(bytes).unwrap().document();

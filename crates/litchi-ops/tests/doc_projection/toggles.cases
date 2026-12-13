@@ -1,9 +1,9 @@
-strikecombo-000 0001 0000
-strikecombo-001 0001 0000
+strikecombo-000 0001 0000 single
+strikecombo-001 0001 0000 single
 strikecombo-002 0000 0000
-strikecombo-003 0000 0000
-strikecombo-004 0001 0000
-strikecombo-005 0000 0000
+strikecombo-003 0000 0000 single
+strikecombo-004 0001 0000 single
+strikecombo-005 0000 0000 single
 strikecombo-006 0000 0000
 strikecombo-007 0001 0000
 strikecombo-008 0000 0000
@@ -11,17 +11,17 @@ strikecombo-009 0001 0000
 strikecombo-010 0000 0000
 strikecombo-011 0001 0000
 strikecombo-012 0001 0000
-strikecombo-013 0000 0000
+strikecombo-013 0000 0000 single
 strikecombo-014 0001 0001
 strikecombo-015 0001 0001
 strikecombo-016 0000 0000
-strikecombo-017 0000 0000
+strikecombo-017 0000 0000 single
 strikecombo-018 0000 0000
 strikecombo-019 0000 0000
 strikecombo-020 0000 0000
-strikecombo-021 0000 0000
+strikecombo-021 0000 0000 single
 strikecombo-022 0000 0000
-strikecombo-023 0000 0000
+strikecombo-023 0000 0000 single
 strikecombo-024 0001 0000
 strikecombo-025 0000 0000
 strikecombo-026 0001 0000
@@ -29,10 +29,10 @@ strikecombo-027 0000 0000
 strikecombo-028 0001 0000
 strikecombo-029 0000 0000
 strikecombo-030 0000 0000
-strikecombo-031 0001 0000
+strikecombo-031 0001 0000 single
 strikecombo-032 0001 0000
 strikecombo-033 0000 0000
-strikecombo-034 0001 0000
+strikecombo-034 0001 0000 single
 strikecombo-035 0000 0000
 strikecombo-036 0001 0001
 strikecombo-037 0000 0000
@@ -41,21 +41,21 @@ strikecombo-039 0000 0000
 strikecombo-040 0000 0000
 strikecombo-041 0000 0000
 strikecombo-042 0000 0000
-strikecombo-043 0000 0000
+strikecombo-043 0000 0000 single
 strikecombo-044 0001 0001
 strikecombo-045 0000 0000
 strikecombo-046 0000 0000
 strikecombo-047 0001 0001
-strikecombo-048 0001 0000
+strikecombo-048 0001 0000 single
 strikecombo-049 0001 0000
 strikecombo-050 0000 0000
-strikecombo-051 0000 0000
+strikecombo-051 0000 0000 single
 strikecombo-052 0001 0000
 strikecombo-053 0000 0000
-strikecombo-054 0000 0000
-strikecombo-055 0000 0000
+strikecombo-054 0000 0000 single
+strikecombo-055 0000 0000 single
 strikecombo-056 0001 0001
-strikecombo-057 0000 0000
+strikecombo-057 0000 0000 single
 strikecombo-058 0001 0000
 strikecombo-059 0000 0001
 strikecombo-060 0001 0001
@@ -69,7 +69,7 @@ strikecombo-067 0000 0000
 strikecombo-068 0000 0000
 strikecombo-069 0001 0000
 strikecombo-070 0001 0001
-strikecombo-071 0001 0000
+strikecombo-071 0001 0000 single
 strikecombo-072 0001 0001
 strikecombo-073 0000 0000
 strikecombo-074 0000 0000
@@ -78,12 +78,12 @@ strikecombo-076 0000 0000
 strikecombo-077 0000 0000
 strikecombo-078 0001 0000
 strikecombo-079 0000 0000
-strikecombo-080 0001 0000
+strikecombo-080 0001 0000 single
 strikecombo-081 0001 0000
 strikecombo-082 0001 0001
 strikecombo-083 0001 0000
 strikecombo-084 0001 0000
-strikecombo-085 0000 0000
+strikecombo-085 0000 0000 single
 strikecombo-086 0000 0001
 strikecombo-087 0000 0000
 strikecombo-088 0001 0000
@@ -91,7 +91,7 @@ strikecombo-089 0000 0000
 strikecombo-090 0001 0001
 strikecombo-091 0001 0001
 strikecombo-092 0000 0000
-strikecombo-093 0001 0000
+strikecombo-093 0001 0000 single
 strikecombo-094 0000 0000
 strikecombo-095 0001 0000
 strikecombo-096 0001 0000
@@ -99,51 +99,51 @@ strikecombo-097 0000 0000
 strikecombo-098 0001 0001
 strikecombo-099 0001 0001
 strikecombo-100 0001 0000
-strikecombo-101 0000 0000
+strikecombo-101 0000 0000 single
 strikecombo-102 0000 0000
 strikecombo-103 0000 0000
 strikecombo-104 0001 0001
-strikecombo-105 0001 0000
+strikecombo-105 0001 0000 single
 strikecombo-106 0001 0001
-strikecombo-107 0000 0000
+strikecombo-107 0000 0000 single
 strikecombo-108 0000 0000
 strikecombo-109 0000 0000
 strikecombo-110 0000 0000
-strikecombo-111 0000 0000
+strikecombo-111 0000 0000 single
 strikecombo-112 0001 0000
 strikecombo-113 0001 0001
-strikecombo-114 0000 0000
+strikecombo-114 0000 0000 single
 strikecombo-115 0000 0000
-strikecombo-116 0001 0000
-strikecombo-117 0000 0000
+strikecombo-116 0001 0000 single
+strikecombo-117 0000 0000 single
 strikecombo-118 0000 0000
 strikecombo-119 0000 0000
 strikecombo-120 0000 0000
-strikecombo-121 0001 0000
+strikecombo-121 0001 0000 single
 strikecombo-122 0000 0000
 strikecombo-123 0001 0001
 strikecombo-124 0000 0000
 strikecombo-125 0001 0001
-strikecombo-126 0000 0000
+strikecombo-126 0000 0000 single
 strikecombo-127 0001 0000
 strikecombo-128 0001 0001
-strikecombo-129 0000 0000
-strikecombo-130 0000 0000
+strikecombo-129 0000 0000 single
+strikecombo-130 0000 0000 single
 strikecombo-131 0000 0000
 strikecombo-132 0000 0000
-strikecombo-133 0001 0000
+strikecombo-133 0001 0000 single
 strikecombo-134 0001 0001
 strikecombo-135 0001 0001
-strikecombo-136 0001 0000
+strikecombo-136 0001 0000 single
 strikecombo-137 0001 0001
 strikecombo-138 0000 0000
-strikecombo-139 0001 0000
+strikecombo-139 0001 0000 single
 strikecombo-140 0001 0001
 strikecombo-141 0001 0001
 strikecombo-142 0001 0000
 strikecombo-143 0000 0000
 strikecombo-144 0001 0001
-strikecombo-145 0001 0000
+strikecombo-145 0001 0000 single
 strikecombo-146 0001 0000
 strikecombo-147 0001 0000
 strikecombo-148 0000 0000
@@ -158,30 +158,30 @@ strikecombo-156 0000 0000
 strikecombo-157 0000 0000
 strikecombo-158 0000 0001
 strikecombo-159 0000 0000
-strikecombo-160 0000 0000
+strikecombo-160 0000 0000 single
 strikecombo-161 0000 0000
 strikecombo-162 0000 0000
 strikecombo-163 0000 0001
 strikecombo-164 0000 0000
 strikecombo-165 0000 0000
-strikecombo-166 0001 0000
-strikecombo-167 0001 0000
-strikecombo-168 0000 0000
+strikecombo-166 0001 0000 single
+strikecombo-167 0001 0000 single
+strikecombo-168 0000 0000 single
 strikecombo-169 0000 0000
 strikecombo-170 0001 0000
-strikecombo-171 0000 0000
+strikecombo-171 0000 0000 single
 strikecombo-172 0000 0000
-strikecombo-173 0001 0000
+strikecombo-173 0001 0000 single
 strikecombo-174 0001 0001
-strikecombo-175 0001 0000
+strikecombo-175 0001 0000 single
 strikecombo-176 0000 0001
 strikecombo-177 0000 0000
-strikecombo-178 0000 0000
+strikecombo-178 0000 0000 single
 strikecombo-179 0001 0001
-strikecombo-180 0001 0000
+strikecombo-180 0001 0000 single
 strikecombo-181 0000 0000
-strikecombo-182 0001 0000
-strikecombo-183 0000 0000
+strikecombo-182 0001 0000 single
+strikecombo-183 0000 0000 single
 strikecombo-184 0000 0000
 strikecombo-185 0000 0000
 strikecombo-186 0000 0000
@@ -190,14 +190,14 @@ strikecombo-188 0001 0001
 strikecombo-189 0001 0001
 strikecombo-190 0000 0000
 strikecombo-191 0000 0000
-strikecombo-192 0000 0000
+strikecombo-192 0000 0000 single
 strikecombo-193 0000 0000
 strikecombo-194 0000 0000
 strikecombo-195 0000 0000
 strikecombo-196 0000 0000
 strikecombo-197 0000 0000
 strikecombo-198 0001 0001
-strikecombo-199 0001 0000
+strikecombo-199 0001 0000 single
 strikecombo-200 0001 0000
 strikecombo-201 0001 0001
 strikecombo-202 0001 0001
@@ -205,32 +205,32 @@ strikecombo-203 0000 0000
 strikecombo-204 0000 0000
 strikecombo-205 0001 0000
 strikecombo-206 0000 0000
-strikecombo-207 0001 0000
+strikecombo-207 0001 0000 single
 strikecombo-208 0000 0001
-strikecombo-209 0000 0000
+strikecombo-209 0000 0000 single
 strikecombo-210 0000 0000
-strikecombo-211 0001 0000
+strikecombo-211 0001 0000 single
 strikecombo-212 0001 0000
-strikecombo-213 0000 0000
+strikecombo-213 0000 0000 single
 strikecombo-214 0000 0001
-strikecombo-215 0000 0000
+strikecombo-215 0000 0000 single
 strikecombo-216 0000 0000
 strikecombo-217 0000 0000
-strikecombo-218 0000 0000
+strikecombo-218 0000 0000 single
 strikecombo-219 0001 0000
-strikecombo-220 0000 0000
+strikecombo-220 0000 0000 single
 strikecombo-221 0000 0000
 strikecombo-222 0000 0001
-strikecombo-223 0000 0000
+strikecombo-223 0000 0000 single
 strikecombo-224 0001 0001
 strikecombo-225 0000 0000
-strikecombo-226 0000 0000
+strikecombo-226 0000 0000 single
 strikecombo-227 0001 0001
 strikecombo-228 0001 0000
-strikecombo-229 0001 0000
+strikecombo-229 0001 0000 single
 strikecombo-230 0000 0000
 strikecombo-231 0000 0000
-strikecombo-232 0001 0000
+strikecombo-232 0001 0000 single
 strikecombo-233 0000 0000
 strikecombo-234 0001 0001
 strikecombo-235 0000 0001
@@ -238,53 +238,53 @@ strikecombo-236 0001 0001
 strikecombo-237 0001 0000
 strikecombo-238 0000 0000
 strikecombo-239 0000 0000
-strikecombo-240 0000 0000
+strikecombo-240 0000 0000 single
 strikecombo-241 0001 0001
-strikecombo-242 0001 0000
+strikecombo-242 0001 0000 single
 strikecombo-243 0001 0001
 strikecombo-244 0001 0001
 strikecombo-245 0001 0000
 strikecombo-246 0001 0000
 strikecombo-247 0000 0000
-strikecombo-248 0000 0000
+strikecombo-248 0000 0000 single
 strikecombo-249 0001 0001
 strikecombo-250 0001 0001
 strikecombo-251 0001 0000
-strikecombo-252 0001 0000
+strikecombo-252 0001 0000 single
 strikecombo-253 0000 0000
 strikecombo-254 0000 0000
 strikecombo-255 0000 0000
-strikecombo-256 0001 0000
+strikecombo-256 0001 0000 single
 strikecombo-257 0000 0000
 strikecombo-258 0001 0001
 strikecombo-259 0000 0000
-strikecombo-260 0001 0000
+strikecombo-260 0001 0000 single
 strikecombo-261 0001 0000
 strikecombo-262 0001 0000
 strikecombo-263 0000 0000
 strikecombo-264 0000 0000
 strikecombo-265 0001 0001
 strikecombo-266 0001 0000
-strikecombo-267 0001 0000
-strikecombo-268 0000 0000
+strikecombo-267 0001 0000 single
+strikecombo-268 0000 0000 single
 strikecombo-269 0000 0001
 strikecombo-270 0001 0000
 strikecombo-271 0001 0000
 strikecombo-272 0000 0000
 strikecombo-273 0001 0001
-strikecombo-274 0000 0000
-strikecombo-275 0001 0000
+strikecombo-274 0000 0000 single
+strikecombo-275 0001 0000 single
 strikecombo-276 0000 0000
 strikecombo-277 0001 0001
 strikecombo-278 0001 0000
 strikecombo-279 0000 0000
-strikecombo-280 0001 0000
-strikecombo-281 0001 0000
+strikecombo-280 0001 0000 single
+strikecombo-281 0001 0000 single
 strikecombo-282 0000 0001
 strikecombo-283 0001 0001
 strikecombo-284 0001 0001
 strikecombo-285 0001 0001
-strikecombo-286 0000 0000
+strikecombo-286 0000 0000 single
 strikecombo-287 0000 0000
 strikecombo-288 0000 0000
 strikecombo-289 0001 0001
@@ -294,22 +294,22 @@ strikecombo-292 0000 0000
 strikecombo-293 0000 0000
 strikecombo-294 0000 0000
 strikecombo-295 0000 0001
-strikecombo-296 0001 0000
+strikecombo-296 0001 0000 single
 strikecombo-297 0000 0000
 strikecombo-298 0000 0000
-strikecombo-299 0001 0000
+strikecombo-299 0001 0000 single
 strikecombo-300 0000 0000
-strikecombo-301 0000 0000
+strikecombo-301 0000 0000 single
 strikecombo-302 0001 0000
 strikecombo-303 0000 0001
 strikecombo-304 0000 0000
 strikecombo-305 0001 0000
 strikecombo-306 0001 0001
 strikecombo-307 0000 0001
-strikecombo-308 0000 0000
+strikecombo-308 0000 0000 single
 strikecombo-309 0000 0000
 strikecombo-310 0001 0001
-strikecombo-311 0000 0000
+strikecombo-311 0000 0000 single
 strikecombo-312 0001 0001
 strikecombo-313 0001 0001
 strikecombo-314 0001 0000
@@ -318,46 +318,46 @@ strikecombo-316 0000 0000
 strikecombo-317 0001 0001
 strikecombo-318 0001 0001
 strikecombo-319 0000 0000
-strikecombo-320 0001 0000
+strikecombo-320 0001 0000 single
 strikecombo-321 0000 0000
 strikecombo-322 0001 0001
-strikecombo-323 0001 0000
+strikecombo-323 0001 0000 single
 strikecombo-324 0000 0000
 strikecombo-325 0001 0001
 strikecombo-326 0001 0001
-strikecombo-327 0000 0000
+strikecombo-327 0000 0000 single
 strikecombo-328 0000 0000
 strikecombo-329 0000 0000
 strikecombo-330 0000 0000
-strikecombo-331 0000 0000
+strikecombo-331 0000 0000 single
 strikecombo-332 0001 0000
-strikecombo-333 0001 0000
+strikecombo-333 0001 0000 single
 strikecombo-334 0001 0000
-strikecombo-335 0000 0000
+strikecombo-335 0000 0000 single
 strikecombo-336 0000 0000
-strikecombo-337 0000 0000
-strikecombo-338 0001 0000
+strikecombo-337 0000 0000 single
+strikecombo-338 0001 0000 single
 strikecombo-339 0001 0000
 strikecombo-340 0000 0000
 strikecombo-341 0001 0001
-strikecombo-342 0000 0000
-strikecombo-343 0000 0000
+strikecombo-342 0000 0000 single
+strikecombo-343 0000 0000 single
 strikecombo-344 0001 0000
 strikecombo-345 0001 0001
 strikecombo-346 0001 0000
 strikecombo-347 0001 0000
-strikecombo-348 0000 0000
+strikecombo-348 0000 0000 single
 strikecombo-349 0001 0000
-strikecombo-350 0000 0000
+strikecombo-350 0000 0000 single
 strikecombo-351 0001 0001
 strikecombo-352 0000 0000
-strikecombo-353 0000 0000
+strikecombo-353 0000 0000 single
 strikecombo-354 0000 0000
 strikecombo-355 0001 0000
 strikecombo-356 0000 0000
 strikecombo-357 0001 0001
 strikecombo-358 0001 0001
-strikecombo-359 0001 0000
+strikecombo-359 0001 0000 single
 sty-bold-0080-00 0000 0000
 sty-bold-0080-01 0000 0000
 sty-bold-0080-02 1000 1000

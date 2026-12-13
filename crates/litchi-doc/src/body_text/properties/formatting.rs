@@ -151,15 +151,6 @@ impl Edit {
             return Err(Error::Refused(Refusal::TrackedText));
         }
 
-        if opcodes.first() == Some(&crate::sprm_operations::SPRM_C_RG_LID0)
-            && let [lo, hi] = operand
-            && !self
-                .editor
-                .accepts_latin_language(span.start_cp, span.end_cp, u16::from_le_bytes([*lo, *hi]))
-                .map_err(Error::Invalid)?
-        {
-            return Err(Error::Refused(Refusal::FormattingDependency));
-        }
         // Replace historical synonyms too. The first opcode is the one
         // emitted by the writer for a fresh Word 97 document.
         let mut direct = opcodes[0].to_le_bytes().to_vec();
@@ -171,6 +162,20 @@ impl Edit {
         {
             return Ok(false);
         }
+        use crate::sprm_operations::{SPRM_C_F_D_STRIKE, SPRM_C_F_STRIKE};
+        let opcodes = if opcodes == [SPRM_C_F_D_STRIKE]
+            && operand == [0]
+            && self
+                .editor
+                .preserve_single_strike(span.start_cp, span.end_cp)
+                .map_err(Error::Invalid)?
+        {
+            direct.extend_from_slice(&SPRM_C_F_STRIKE.to_le_bytes());
+            direct.push(1);
+            &[SPRM_C_F_D_STRIKE, SPRM_C_F_STRIKE][..]
+        } else {
+            opcodes
+        };
         self.ensure_operation_capacity()?;
         self.editor
             .set_character_sprms(span.start_cp, span.end_cp, opcodes, &direct)
@@ -460,4 +465,75 @@ fn edited_border_group(
         after.extend_from_slice(&full);
     }
     Ok(Some(after))
+}
+
+impl Edit {
+    /// Validate the actual serialized FKPs, including assignments made
+    /// directly through Package without a unified operations facade.
+    pub(crate) fn verify_formatting(
+        &self,
+        package: &crate::Package,
+        assignments: &[crate::formatting::Assignment],
+    ) -> crate::package::edit::Result<()> {
+        use crate::body_text::{CharacterProperty, CharacterValue};
+        use crate::formatting::{
+            Assignment, CharacterSetting as Setting, FormattingRange, RunValue,
+        };
+        use crate::parts::chp::UnderlineStyle;
+        use std::collections::BTreeMap;
+
+        let mut targets = BTreeMap::new();
+        for &a in assignments {
+            let (target, setting) = match a {
+                Assignment::Toggle(target, property, on) => (
+                    target,
+                    match property {
+                        CharacterProperty::Bold => Setting::Bold(on),
+                        CharacterProperty::Italic => Setting::Italic(on),
+                        CharacterProperty::Underline => Setting::Run(RunValue::Underline(if on {
+                            UnderlineStyle::Single
+                        } else {
+                            UnderlineStyle::None
+                        })),
+                    },
+                ),
+                Assignment::Run(target, value) => (target, Setting::Run(value)),
+                Assignment::AutomaticColor(target) => {
+                    (target, Setting::Value(CharacterValue::Color(None)))
+                },
+                Assignment::CharacterStyle(target, style) => {
+                    (target, Setting::Value(CharacterValue::Style(style)))
+                },
+                Assignment::ParagraphStyle(pos, style) => (
+                    TextTarget::body_paragraph(pos),
+                    Setting::ParagraphStyle(style),
+                ),
+                Assignment::OutlineLevel(..) | Assignment::TableBorders(..) => continue,
+            };
+            let span = body_text::resolve_target(&self.editor, target)?;
+            let range = crate::CpRange {
+                start: span.start_cp,
+                end: span.end_cp,
+            };
+            if !range.is_empty() {
+                targets.entry(range).or_insert_with(Vec::new).push(setting);
+            }
+        }
+        if targets.is_empty() {
+            return Ok(());
+        }
+        let ranges = targets
+            .into_iter()
+            .map(|(range, settings)| FormattingRange {
+                before: range,
+                after: range,
+                settings,
+            })
+            .collect::<Vec<_>>();
+        let source = package.document();
+        let staged = self.clone().commit_with_package()?.validated;
+        let after = staged.as_ref().map_or(&source, |p| &p.document);
+        source.verify_character_formatting(after, &ranges)?;
+        Ok(())
+    }
 }

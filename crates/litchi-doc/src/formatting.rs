@@ -6,11 +6,14 @@
 //! auxiliary changes and are refused by semantic-only patch replay.
 
 mod language;
+mod proofing;
 pub(crate) mod resolution;
 mod toggles;
 mod transfer;
+pub(crate) mod verification;
 pub use language::{language_id, language_tag};
 pub use resolution::{FormatChecks, RunFormatting, RunValues};
+pub use verification::{CharacterSetting, FormattingRange};
 
 use litchi_core::Position;
 
@@ -90,6 +93,7 @@ impl Package {
         for &assignment in assignments {
             body.set_formatting(self, assignment)?;
         }
+        body.verify_formatting(self, assignments)?;
         Ok(Edit::from_body(
             self.clone().with_edit_options(&options),
             body,

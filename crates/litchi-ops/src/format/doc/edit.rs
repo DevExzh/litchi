@@ -15,6 +15,8 @@
 //! unchanged. Signed handles refuse before staging, and the native editor
 //! refuses encrypted sources.
 
+mod verify;
+
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
 use litchi_doc::body_text::{CharacterProperty, CharacterValue, TextTarget};
@@ -841,7 +843,9 @@ impl Doc {
             source_bytes,
             limits.max_snapshot_bytes(),
         ));
-        Ok(self.edit_source()?.edit_with_formatting(options, changes)?)
+        self.edit_source()?
+            .edit_with_formatting(options, changes)
+            .map_err(verify::edit_error)
     }
 
     /// Commit a staged native edit into a write step. An edit that changed
@@ -1000,15 +1004,6 @@ impl Doc {
                     }
                 }
                 for &value in &assignment.run_values {
-                    if let RunValue::LatinLanguage(id) = value
-                        && !changed_style
-                        && target
-                            .spans()
-                            .iter()
-                            .any(|(span, _)| span.masks_latin_language(id))
-                    {
-                        return Err(Error::new(Code::UnsupportedCapability,"the DOC character style would override the requested language in LibreOffice").with_property_wire("lang.latin").with_format(FileFormat::Doc));
-                    }
                     let holds = holds_value(target.spans(), value);
                     if changed_style || !holds {
                         changes.push(NativeFormatting::Run(target.leaf(self)?, value));
@@ -1049,9 +1044,14 @@ impl Doc {
                 }
             }
             let candidate = self.publish(edit, operations, limits)?;
-            if operations > 0
-                && (!assignment.formats.is_empty() || !assignment.run_values.is_empty())
-            {
+            if !assignment.formats.is_empty() || !assignment.run_values.is_empty() {
+                verify::staged(
+                    self,
+                    &candidate.after,
+                    &targets,
+                    &assignment,
+                    paragraph_style,
+                )?;
                 check_boundaries(&candidate.after, &targets, &assignment)?;
             }
             Ok(candidate)

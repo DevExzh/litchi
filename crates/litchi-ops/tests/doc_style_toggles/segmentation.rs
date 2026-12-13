@@ -93,11 +93,23 @@ fn split_runs_keep_their_addresses_and_edit_scope() {
                 if separate {
                     assert_eq!(runs[1].0, &PARAGRAPH[end..]);
                 }
-                // Relative, unsupported and majority operands require a
-                // literal unless an explicit operand supersedes them. In the
-                // last plain-reset case the two readers disagree on the span
-                // with the reset, whichever side of the split it occupies.
-                let uncertain = matches!(case, 0..=6) || case == 11 && first == &right;
+                // A modifier of unknown scope or an unevaluated majority
+                // can also affect unassigned properties of the second span.
+                if matches!(case, 2..=6 | 12) {
+                    for k in [key, KEYS[(i + 1) % 4]] {
+                        for value in [false, true] {
+                            let refusal = file.set(RUN, props! {Key::wire(k)=>value}).unwrap_err();
+                            assert_eq!(
+                                refusal.code(),
+                                litchi_ops::Code::UnsupportedCapability,
+                                "{i} {case} {k}={value}"
+                            );
+                        }
+                    }
+                    assert!(file.to_bytes().unwrap() == bytes);
+                    continue;
+                }
+                let uncertain = matches!(case, 0 | 1) || case == 11 && first == &right;
                 let current = runs[0].1[i];
                 for value in [current, !current] {
                     let prop = props! {Key::wire(key)=>value};

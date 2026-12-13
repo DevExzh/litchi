@@ -15,18 +15,18 @@ fn toggle_references_remain_fixed_within_a_style() {
     let mut expected: HashMap<_, _> = include_str!("toggles.cases")
         .lines()
         .map(|row| {
-            let [name, native, office]: [&str; 3] = row
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .try_into()
-                .unwrap();
-            (name, (native, office))
+            let mut parts = row.split_whitespace();
+            let name = parts.next().unwrap();
+            let native = parts.next().unwrap();
+            let office = parts.next().unwrap();
+            let single = parts.next() == Some("single");
+            (name, (native, office, single))
         })
         .collect();
     assert_eq!(expected.len(), 872);
     for row in include_str!("layers.cases").lines() {
         let (name, bytes) = fixtures::case(row);
-        let Some((native, office)) = expected.remove(name) else {
+        let Some((native, office, single)) = expected.remove(name) else {
             continue;
         };
         let file = open_bytes(bytes.clone()).unwrap();
@@ -35,7 +35,19 @@ fn toggle_references_remain_fixed_within_a_style() {
             assert_eq!(original[i], native.as_bytes()[i] == b'1', "{name} {key}");
             for value in [false, true] {
                 let property = props! {Key::wire(*key)=>value};
-                let output = file.set(RUN, property.clone()).unwrap().to_bytes().unwrap();
+                let edit = file.set(RUN, property.clone());
+                // The two strike types share a single display slot in
+                // Writer. An active single strike must never be lost.
+                if single && *key == "dstrike" && (value || edit.is_err()) {
+                    let refusal = edit.unwrap_err();
+                    assert_eq!(refusal.property_wire(), Some("strike"), "{name}");
+                    assert!(file.to_bytes().unwrap() == bytes);
+                    continue;
+                }
+                let output = edit
+                    .unwrap_or_else(|e| panic!("{name} {key}={value} {e}"))
+                    .to_bytes()
+                    .unwrap();
                 assert_eq!(
                     output == bytes,
                     original[i] == value

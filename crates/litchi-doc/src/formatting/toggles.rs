@@ -4,15 +4,20 @@ use super::FormatChecks as Flags;
 pub(super) const TOGGLES: Flags = Flags::BOLD
     .union(Flags::ITALIC)
     .union(Flags::HIDDEN)
-    .union(Flags::DOUBLE_STRIKE);
+    .union(Flags::DOUBLE_STRIKE)
+    .union(Flags::STRIKE)
+    .union(Flags::CAPS)
+    .union(Flags::SMALL_CAPS)
+    .union(Flags::BOLD_CS)
+    .union(Flags::ITALIC_CS);
 
 /// Independent results for one physical span. Unknown attributes are
 /// neither true nor false for the purpose of skipping a write.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct ToggleValues {
     pub(crate) native: Flags,
-    office: Flags,
-    unknown: Flags,
+    pub(super) office: Flags,
+    pub(super) unknown: Flags,
 }
 
 impl ToggleValues {
@@ -111,14 +116,18 @@ impl OfficeToggles {
         self.assignments.enabled.set(flag, value);
         // This assignment follows the most recent style selection.
         self.last_style.defined.remove(flag);
-    }
 
-    pub(crate) fn single_strike(&mut self) {
-        let flag = Flags::DOUBLE_STRIKE;
-        self.assignments.defined.insert(flag);
-        self.assignments.enabled.remove(flag);
-        self.relative.remove(flag);
-        self.last_style.defined.remove(flag);
+        // Single and double strike share a display slot. Each has its
+        // own toggle reference, including when a later operand hides it.
+        let other = match flag {
+            Flags::STRIKE => Flags::DOUBLE_STRIKE,
+            Flags::DOUBLE_STRIKE => Flags::STRIKE,
+            _ => return,
+        };
+        self.assignments.defined.insert(other);
+        self.assignments.enabled.remove(other);
+        self.relative.remove(other);
+        self.last_style.defined.remove(other);
     }
 
     pub(crate) fn unsupported(&mut self) {
