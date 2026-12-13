@@ -612,8 +612,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- Ordinary Excel to ODS exports preserve leading zeros and literal separators in identifiers, including formats with decimal groups and optional leading digits. They also preserve fractional elapsed seconds and currency symbols in supported percentage and scientific formats. Other formats, including percent signs between digit groups, keep their existing translation.
-- XLS and XLSB exports to XLSX retain the original escaping of shared strings and cached formula results. ODS sheets exceeding the logical row limit again return `CorruptFile`.
+- Ordinary Excel to ODS exports preserve leading zeros and literal separators in identifiers, including formats with decimal groups and optional leading digits. They also preserve fractional elapsed seconds and currency symbols in supported percentage and scientific formats. Formats outside these supported patterns keep their existing translation, including escaped double quotes and percent signs between digit groups.
+- XLS and XLSB exports to XLSX retain the original escaping of shared strings and cached formula results. ODS sheets exceeding the limits on logical rows, columns or populated cells again return `CorruptFile`.
+- The XLSX reader accepts a leading plus sign in calculation IDs, iteration counts and concurrency counts. Ordinary XLSX to ODS conversion reports unsupported calculation and workbook protection metadata while continuing to convert readable sheets.
 - Strict XLSB exports from native Excel formats reject negative zero in values and formula caches. Ordinary exports normalize it to positive zero. Strict ODS and ODT exports retain their existing serialization of cached errors, named ranges, number-format literals and language metadata.
 - Calc imports preserve inherited number formats, text colors and horizontal alignment from the named Default style. They also preserve literal percent and comma suffixes, widen implicit columns for signed exponents and keep visible columns in collapsed groups.
 - ODS conversion handles relative name bases, CEILING and FLOOR sign errors, repeated row properties, hidden rows and overlapping merge findings.
