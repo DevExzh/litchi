@@ -1643,7 +1643,7 @@ pub(super) fn raw_value(cell: &xlsx::Cell) -> Value<'_> {
 pub(crate) enum Props<'a> {
     Workbook(&'a Xlsx, Option<u32>, Option<&'static str>),
     Sheet {
-        settings: Box<crate::format::workbook::settings::Settings>,
+        settings: Box<super::spec::print::Settings>,
         name: &'a str,
         visibility: &'a xlsx::Visibility,
     },

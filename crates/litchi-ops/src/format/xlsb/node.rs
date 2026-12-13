@@ -1135,7 +1135,7 @@ pub(crate) enum Props<'a> {
         active_tab: Option<usize>,
     },
     Sheet {
-        settings: Box<crate::format::workbook::settings::Settings>,
+        settings: Box<super::spec::print::Settings>,
         name: String,
         state: xlsb::sheet::State,
     },

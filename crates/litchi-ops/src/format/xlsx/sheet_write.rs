@@ -115,7 +115,7 @@ impl Xlsx {
         if direct_cell_or_range_path(target) {
             return try_set_sheet(self, target, props, limits);
         }
-        let (change, rest) = crate::format::workbook::settings::take(props, FileFormat::Xlsx)?;
+        let (change, print, rest) = super::spec::print::take(props, FileFormat::Xlsx)?;
         let Some(change) = change else {
             return try_set_sheet(self, target, props, limits);
         };
@@ -124,6 +124,7 @@ impl Xlsx {
         let Some(positions) = resolve_sheet_targets(self, target, limits)? else {
             return Ok(None);
         };
+        super::spec::print::check_limits(&print, positions.len(), limits, FileFormat::Xlsx)?;
         let (middle, source, tab_proof_bytes) = if rest.is_empty() {
             (
                 self.clone(),
@@ -176,7 +177,11 @@ impl Xlsx {
             print_area: None,
         };
         for &position in &positions {
-            edit.set(position, &settings).map_err(native_error)?;
+            if print.is_empty() {
+                edit.set(position, &settings).map_err(native_error)?;
+            } else {
+                edit.set_print_settings(position, &print).map_err(native_error)?;
+            }
             if let Some(areas) = &change.print_area {
                 edit.set_print_areas(position, areas)
                     .map_err(native_error)?;

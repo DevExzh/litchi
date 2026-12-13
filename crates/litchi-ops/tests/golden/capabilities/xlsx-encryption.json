@@ -450,6 +450,28 @@
           "set": true,
           "get": true
         },
+        "header": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "footer": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "orientation": {
+          "type": "enum",
+          "values": [
+            "portrait",
+            "landscape"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "merge": {
           "type": "scalar",
           "add": false,

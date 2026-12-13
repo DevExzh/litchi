@@ -310,6 +310,24 @@ impl SheetHandle {
         file: &Xlsb,
         pos: usize,
         request: Option<&str>,
+    ) -> Result<super::spec::print::Settings> {
+        let sheet = self.sheet_settings(file, pos, request)?;
+        super::spec::print::Settings::load(sheet, request, || {
+            if !self.is_grid() {
+                return Ok(Default::default());
+            }
+            Ok(match self {
+                Self::Eager { .. } => self.eager()?.sheet_print_settings(pos)?,
+                Self::Source { sheet, .. } => sheet.print_settings()?,
+            })
+        })
+    }
+
+    fn sheet_settings(
+        &self,
+        file: &Xlsb,
+        pos: usize,
+        request: Option<&str>,
     ) -> Result<crate::format::workbook::settings::Settings> {
         use crate::format::workbook::settings::{Settings, wants};
         use xlsb::sheet::FeatureSet;

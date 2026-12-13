@@ -556,12 +556,15 @@ const fn same_name(left: &str, right: &str) -> bool {
     true
 }
 
-const fn sheet_props_with_writes() -> [PropSpec; crate::format::workbook::settings::SHEET.len()] {
+#[path = "../xlsx_print.rs"]
+pub(super) mod print;
+
+const fn sheet_props_with_writes() -> [PropSpec; print::SHEET.len()] {
     let mut props =
-        [PropSpec::new("", ValueType::Text); crate::format::workbook::settings::SHEET.len()];
+        [PropSpec::new("", ValueType::Text); print::SHEET.len()];
     let mut index = 0;
-    while index < crate::format::workbook::settings::SHEET.len() {
-        let mut prop = crate::format::workbook::settings::SHEET[index];
+    while index < print::SHEET.len() {
+        let mut prop = print::SHEET[index];
         let mut write_index = 0;
         while write_index < SHEET_WRITE_PROPS.len() {
             let write = SHEET_WRITE_PROPS[write_index];

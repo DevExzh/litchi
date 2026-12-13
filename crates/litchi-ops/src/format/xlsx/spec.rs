@@ -7,7 +7,9 @@ use crate::node::spec::{
 use crate::registry::{Access, Alias, Constraint, Entry, Table};
 use crate::value::{ColorContext, Length, LengthSpec, Tokens, ValueType};
 
-pub(crate) use crate::format::workbook::settings::SHEET as SHEET_PROPS;
+#[path = "../xlsx_print.rs"]
+pub(super) mod print;
+pub(crate) use print::SHEET as SHEET_PROPS;
 pub(crate) use workbook::{
     COLUMN_PROPS, CellKey, ColumnKey, Kind, NAMED_RANGE_PROPS, NamedRangeKey, ROW_PROPS, RowKey,
     SheetKey, TABLE_PROPS, TableKey, WorkbookKey,

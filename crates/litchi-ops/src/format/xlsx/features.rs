@@ -292,6 +292,24 @@ impl SheetHandle {
         file: &Xlsx,
         pos: usize,
         request: Option<&str>,
+    ) -> Result<super::spec::print::Settings> {
+        let sheet = self.sheet_settings(file, pos, request)?;
+        super::spec::print::Settings::load(sheet, request, || {
+            if !self.is_grid() {
+                return Ok(Default::default());
+            }
+            Ok(match self {
+                Self::Eager { sheet, .. } => sheet.print_settings()?,
+                Self::Source { sheet } => sheet.print_settings()?,
+            })
+        })
+    }
+
+    fn sheet_settings(
+        &self,
+        file: &Xlsx,
+        pos: usize,
+        request: Option<&str>,
     ) -> Result<crate::format::workbook::settings::Settings> {
         use crate::format::workbook::settings::{Settings, wants};
         let mut out = Settings::default();

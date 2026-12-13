@@ -618,11 +618,11 @@ impl Xlsb {
         props: &Props<'_>,
         limits: &SemanticLimits,
     ) -> Result<Option<Commit>> {
-        use crate::format::workbook::settings;
         use xlsb::package::chartsheet::{Color as TabColor, ColorType};
-        let (change, rest) = settings::take(props, FileFormat::Xlsb)?;
+        let (change, print, rest) = super::spec::print::take(props, FileFormat::Xlsb)?;
         let Some(c) = change else { return Ok(None) };
         let positions = super::write::resolve_sheet_targets(self, target, limits)?;
+        super::spec::print::check_limits(&print, positions.len(), limits, FileFormat::Xlsb)?;
         let (middle, prior) = self.apply_other_properties(target, &rest, limits)?;
         let tab_color = c
             .tab_color
@@ -677,7 +677,11 @@ impl Xlsb {
             limits.max_snapshot_bytes()
         ))?;
         for pos in positions {
-            edit.set(pos.tab, &change).map_err(authored)?;
+            if print.is_empty() {
+                edit.set(pos.tab, &change).map_err(authored)?;
+            } else {
+                edit.set_print_settings(pos.tab, &print).map_err(authored)?;
+            }
             if let Some(areas) = &c.print_area {
                 edit.set_print_areas(pos.tab, areas).map_err(authored)?;
             }
