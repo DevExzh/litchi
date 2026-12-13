@@ -708,8 +708,9 @@ fn stage_admitted_text_edits(
                 let Some(cells) = tables.get_mut(&slot) else {
                     unreachable!("the table's cells were just located")
                 };
-                let (current, row_scope) = cells.cell(element, row, column)?;
-                let inherited = row_scope.as_ref();
+                let selected = cells.cell(element, row, column)?;
+                let current = selected.xml;
+                let inherited = selected.scope.as_ref();
                 check_cell_target(current, !edit.properties.borders.is_empty())?;
                 let rewritten = match edit.target {
                     TextTarget::CellParagraph { paragraph, .. } => rewrite_cell_paragraph(
@@ -746,7 +747,7 @@ fn stage_admitted_text_edits(
                     && (edit.properties.text.is_some()
                         || !same_property_element(current, &rewritten, Some(inherited))?)
                 {
-                    cells.rewritten.insert((row, column), rewritten);
+                    cells.rewritten.insert(selected.span, rewritten);
                     changed += 1;
                     mark(&mut changes);
                 }
@@ -2754,12 +2755,24 @@ impl ShapeParagraphs {
 struct TableCells {
     /// The cell spans in the frame, by row and position in the row.
     index: crate::table::columns::CellIndex,
-    /// The rewritten cells, by row and position.
-    rewritten: std::collections::HashMap<(usize, usize), Vec<u8>>,
+    /// Physical spans stay stable until the whole frame is spliced.
+    rewritten: std::collections::HashMap<Range<usize>, Vec<u8>>,
+}
+
+struct SelectedCell<'a> {
+    span: Range<usize>,
+    xml: &'a [u8],
+    scope: std::borrow::Cow<'a, NamespaceResolver>,
 }
 
 impl TableCells {
     fn locate(xml: &[u8], frame: Range<usize>) -> Result<Self> {
+        crate::namespace::positions::check(
+            xml,
+            frame.clone(),
+            crate::namespace::positions::Selection::Cells,
+            "edit_cell",
+        )?;
         let index = crate::table::columns::cell_index(xml, frame)?;
         Ok(Self {
             index,
@@ -2768,12 +2781,7 @@ impl TableCells {
     }
 
     /// The current bytes of the cell at `row`, `column`.
-    fn cell<'a>(
-        &'a self,
-        frame: &'a [u8],
-        row: usize,
-        column: usize,
-    ) -> Result<(&'a [u8], std::borrow::Cow<'a, NamespaceResolver>)> {
+    fn cell<'a>(&'a self, frame: &'a [u8], row: usize, column: usize) -> Result<SelectedCell<'a>> {
         let selected = self.index.rows.get(row).ok_or(Error::IndexOutOfBounds {
             index: row,
             len: self.index.rows.len(),
@@ -2782,19 +2790,21 @@ impl TableCells {
             index: column,
             len: selected.cells.len(),
         })?;
-        Ok((
-            self.rewritten
-                .get(&(row, column))
+        Ok(SelectedCell {
+            span: span.clone(),
+            xml: self
+                .rewritten
+                .get(span)
                 .map_or(&frame[span.clone()], Vec::as_slice),
-            self.index.row_scope(frame, selected)?,
-        ))
+            scope: self.index.row_scope(frame, selected)?,
+        })
     }
 
     /// The frame with every rewritten cell spliced in.
     fn splice(&self, frame: &[u8]) -> Result<Vec<u8>> {
         let mut splices = Splices::new();
-        for (&(row, column), bytes) in &self.rewritten {
-            splices.replace(self.index.rows[row].cells[column].clone(), bytes.clone());
+        for (span, bytes) in &self.rewritten {
+            splices.replace(span.clone(), bytes.clone());
         }
         splices.apply(frame)
     }
@@ -2809,9 +2819,9 @@ fn rewrite_cell_frame(
 ) -> Result<Vec<u8>> {
     let frame = &xml[span.clone()];
     let mut cells = TableCells::locate(xml, span)?;
-    let (cell, inherited) = cells.cell(frame, row, column)?;
-    let replacement = rewrite(cell, inherited.as_ref())?;
-    cells.rewritten.insert((row, column), replacement);
+    let cell = cells.cell(frame, row, column)?;
+    let replacement = rewrite(cell.xml, cell.scope.as_ref())?;
+    cells.rewritten.insert(cell.span, replacement);
     cells.splice(frame)
 }
 

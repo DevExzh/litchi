@@ -345,6 +345,12 @@ pub(crate) fn stage_text_structure_with_limits(
     }
     let shape = original.at(body.shape().get())?;
     let span = shape.common().span()?.range(xml.len())?;
+    crate::namespace::positions::check(
+        xml,
+        span.clone(),
+        crate::namespace::positions::Selection::Text,
+        operation,
+    )?;
     let is_table = matches!(shape, crate::shape::Shape::Table(_));
     let element = &xml[span.clone()];
     let replacement = match body {

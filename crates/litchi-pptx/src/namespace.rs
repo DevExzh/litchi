@@ -1,5 +1,6 @@
 //! `PresentationML` namespace and relationship decoding helpers.
 
+pub(crate) mod positions;
 use litchi_ooxml_common::xml::unqualified_attribute_value;
 pub(crate) use litchi_opc::xml_namespace::{NsReader, push_bindings as push_edit_bindings};
 use quick_xml::encoding::Decoder;

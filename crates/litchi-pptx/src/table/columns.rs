@@ -529,6 +529,7 @@ fn read_grid(xml: &[u8], frame: Range<usize>) -> Result<Grid> {
 /// sides of the transaction. A document projection may see fewer columns
 /// if a producer used character references in a namespace declaration.
 pub(crate) struct EditGrid {
+    physical: Grid,
     pub(crate) widths: Vec<i64>,
     pub(crate) cells: Vec<usize>,
     pub(crate) heights: Vec<i64>,
@@ -540,6 +541,14 @@ pub(crate) fn edit_grid(
     change: Change<'_>,
     staged: bool,
 ) -> Result<EditGrid> {
+    if !staged && !matches!(change, Change::UniformRowHeight(_) | Change::Widths(_)) {
+        crate::namespace::positions::check(
+            xml,
+            frame.clone(),
+            crate::namespace::positions::Selection::Grid,
+            "edit_table",
+        )?;
+    }
     let grid = read_grid(xml, frame)?;
     let widths = if change.height_only() {
         Vec::new()
@@ -556,6 +565,7 @@ pub(crate) fn edit_grid(
         Vec::new()
     };
     Ok(EditGrid {
+        physical: grid,
         widths,
         cells,
         heights,
@@ -816,12 +826,20 @@ fn new_cell(prefix: &str, text: &str) -> String {
 
 /// Apply `change` to the table of the graphic frame at `frame` in `xml`.
 /// `Ok(None)` is an exact no-op (an equal width).
-pub(crate) fn change(
-    xml: &[u8],
-    frame: Range<usize>,
-    change: Change<'_>,
-) -> Result<Option<Vec<u8>>> {
+#[cfg(test)]
+fn change(xml: &[u8], frame: Range<usize>, change: Change<'_>) -> Result<Option<Vec<u8>>> {
     let grid = read_grid(xml, frame)?;
+    change_at(xml, &grid, change)
+}
+
+impl EditGrid {
+    /// Reuse the exact row, cell and column ranges admitted before staging.
+    pub(crate) fn apply(&self, xml: &[u8], change: Change<'_>) -> Result<Option<Vec<u8>>> {
+        change_at(xml, &self.physical, change)
+    }
+}
+
+fn change_at(xml: &[u8], grid: &Grid, change: Change<'_>) -> Result<Option<Vec<u8>>> {
     for extent in [&grid.extent, &grid.extent_height].into_iter().flatten() {
         extent.emu()?;
     }
@@ -1075,7 +1093,7 @@ pub(crate) fn change(
                     "the position cuts through cells merged across rows",
                 ));
             }
-            let mut heights = row_heights(&grid)?;
+            let mut heights = row_heights(grid)?;
             let height = match height {
                 Some(height) => height,
                 None => heights.first().copied().unwrap_or(370_840),
@@ -1141,7 +1159,7 @@ pub(crate) fn change(
                 }
                 0..grid.rows.len()
             };
-            let mut heights = row_heights(&grid)?;
+            let mut heights = row_heights(grid)?;
             for row in rows {
                 let target = &grid.rows[row];
                 match &target.height {
@@ -1172,7 +1190,7 @@ pub(crate) fn change(
                     "a table keeps at least one row",
                 ));
             }
-            let mut heights = row_heights(&grid)?;
+            let mut heights = row_heights(grid)?;
             for (column, cell) in removed.cells.iter().enumerate() {
                 if cell.v_merge && !cell.h_merge {
                     // A covered cell: its merge's first cell spans one row

@@ -757,3 +757,111 @@ fn a_malformed_theme_preserves_root_metadata_and_the_theme_error() {
         }
     }
 }
+
+fn addressed_siblings(tag: &str, uri: &str, last: bool) -> Vec<u8> {
+    let declaration =
+        format!(r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/{uri}""#);
+    rewrite(&fixture("ooxml/pptx/shapes.pptx"), |name, xml| {
+        if name != "ppt/slides/slide1.xml" {
+            return None;
+        }
+        let opening = format!("<a:{tag}");
+        let pos = xml
+            .find(&format!(
+                "{opening}{}",
+                if matches!(tag, "tr" | "gridCol") {
+                    " "
+                } else {
+                    ">"
+                }
+            ))
+            .unwrap();
+        let mut result = xml.to_owned();
+        if matches!(tag, "p" | "r") {
+            let run = r#"<a:r><a:rPr lang="de-DE"/><a:t>First</a:t></a:r>"#;
+            let extra = if tag == "p" {
+                format!("<a:p>{run}</a:p>")
+            } else {
+                run.to_owned()
+            };
+            let end = format!("</a:{tag}>");
+            let at = if last {
+                pos + xml[pos..].find(&end).unwrap() + end.len()
+            } else {
+                pos
+            };
+            result.insert_str(
+                at,
+                &extra.replacen(&opening, &format!("{opening} {declaration}"), 1),
+            );
+        } else {
+            let offset = if last {
+                let suffix = &xml[pos + opening.len()..];
+                pos + opening.len()
+                    + suffix
+                        .find(&format!("{opening}{}", if tag == "tc" { ">" } else { " " }))
+                        .unwrap()
+            } else {
+                pos
+            };
+            result.insert_str(offset + opening.len(), &format!(" {declaration}"));
+        }
+        Some(result)
+    })
+}
+
+fn refuses_position(file: &File, path: &str, props: Option<Props<'_>>) {
+    let before = file.to_bytes().unwrap();
+    let result = match &props {
+        Some(props) => file.set(path, props.clone()),
+        None => file.remove(path),
+    };
+    assert_eq!(
+        result.err().map(|e| e.code()),
+        Some(Code::UnsupportedCapability),
+        "{path}"
+    );
+    let mut item = BatchItem::new(if props.is_some() { "set" } else { "remove" });
+    item.path = Some(path.into());
+    item.props = props;
+    assert_eq!(
+        file.batch([item], BatchMode::Atomic)
+            .err()
+            .map(|e| e.code()),
+        Some(Code::UnsupportedCapability),
+        "{path}"
+    );
+    assert!(before == file.to_bytes().unwrap());
+}
+
+#[test]
+fn table_positions_require_the_entire_physical_list_to_agree() {
+    for uri in ["ma&#x69;n", "ma&#105;n"] {
+        for last in [false, true] {
+            for tag in ["tr", "tc", "gridCol"] {
+                let bytes = addressed_siblings(tag, uri, last);
+                for file in owners(&bytes) {
+                    let row = "/slide[1]/table[1]/tr[1]";
+                    let col = "/slide[1]/table[1]/col[1]";
+                    if tag != "gridCol" {
+                        for (key, value) in [
+                            ("text", "Updated"),
+                            ("fill", "0088FF"),
+                            ("border.left", "3pt solid 00FF00"),
+                            ("padding.left", "4pt"),
+                        ] {
+                            refuses_position(&file, CELL, Some(props! {Key::wire(key)=>value}));
+                        }
+                    }
+                    if tag == "tr" {
+                        refuses_position(&file, row, Some(props! {Key::wire("height")=>"21pt"}));
+                        refuses_position(&file, row, None);
+                    } else {
+                        refuses_position(&file, col, Some(props! {Key::wire("width")=>"21pt"}));
+                        refuses_position(&file, col, None);
+                    }
+                }
+            }
+        }
+    }
+}

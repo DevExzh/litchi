@@ -444,9 +444,9 @@ impl Edit {
         };
         let span = shape.common().span()?.range(xml.len())?;
         let grid = crate::table::columns::edit_grid(xml, span.clone(), change, false)?;
-        let before_widths = grid.widths;
+        let before_widths = &grid.widths;
         let before = before_widths.len();
-        let cells = grid.cells;
+        let cells = &grid.cells;
         if matches!(change, Change::Widths(_) | Change::Width { .. })
             && shape.transform()?.and_then(|t| t.extent()).is_none()
         {
@@ -465,7 +465,7 @@ impl Edit {
                 "the grid must have one column per table cell in each row",
             ));
         }
-        let Some(next) = crate::table::columns::change(xml, span, change)? else {
+        let Some(next) = grid.apply(xml, change)? else {
             return Ok(false);
         };
         let staged = crate::shape::Scene::read(&next, shape_limits)?;
@@ -479,7 +479,8 @@ impl Edit {
             | Change::RemoveRow { .. }
             | Change::RowHeight { .. } => Some(count),
         };
-        let mut expected_cells: Vec<Option<usize>> = cells.into_iter().map(column_delta).collect();
+        let mut expected_cells: Vec<Option<usize>> =
+            cells.iter().copied().map(column_delta).collect();
         match change {
             Change::InsertRow { position, .. } => expected_cells.insert(position, Some(before)),
             Change::RemoveRow { row } => {
