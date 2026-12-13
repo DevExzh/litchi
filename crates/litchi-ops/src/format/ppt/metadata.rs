@@ -140,6 +140,12 @@ impl Ppt {
                 .with_format(FileFormat::Ppt));
             }
             seen |= 1 << index;
+            // The OLE keyword owner validates lists before joining them.
+            // Preserve the item boundaries until it has done so.
+            if entry.spec.name == "keywords" && matches!(value, crate::PropValue::List(_)) {
+                mapped.push(crate::Key::wire(entry.spec.name), value.reborrow());
+                continue;
+            }
             entry
                 .prepare(crate::registry::Operation::Set, value, |setter, _| {
                     if !matches!(setter, DimensionSetter::Metadata) {

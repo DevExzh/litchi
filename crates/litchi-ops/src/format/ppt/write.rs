@@ -352,13 +352,35 @@ pub(crate) fn set_with_snapshot_budget<'p, 'v>(
     finish_commit(file, native, limits)
 }
 
+/// Keep readable display text available even when its native style table
+/// cannot be edited without loss.
+pub(super) fn text_edit_error(error: Error) -> Error {
+    if error.code() == Code::CorruptFile {
+        unsupported_target("the native text style cannot be resolved for editing")
+    } else {
+        error
+    }
+}
+
 /// Count every authored scalar at each target before copying it into plans.
 /// Typed, fixed-width values are covered by their native actions.
 fn authored_charge(props: &Props<'_>, count: usize, limits: &SemanticLimits) -> Result<usize> {
     let bytes = props
         .iter()
         .fold(0usize, |sum, (_, value)| {
-            sum.saturating_add(value.as_text().map_or(0, str::len))
+            let bytes = match value {
+                crate::PropValue::List(items) => {
+                    let separators = items
+                        .len()
+                        .saturating_sub(1)
+                        .saturating_mul(litchi_core::metadata::keywords::JOINER.len());
+                    items
+                        .iter()
+                        .fold(separators, |n, item| n.saturating_add(item.len()))
+                },
+                _ => value.as_text().map_or(0, str::len),
+            };
+            sum.saturating_add(bytes)
         })
         .saturating_mul(count);
     bound(LimitKind::StagedBytes, bytes, limits.max_staged_bytes())?;
@@ -1209,6 +1231,7 @@ fn ruler_plans<'a>(
             let target = node
                 .native_shape_target()
                 .ok_or_else(|| unsupported_target("ruler edits need a direct slide shape"))?;
+            super::elements::shape_runs(node).map_err(text_edit_error)?;
             plans.push(Plan::Ruler {
                 target,
                 paragraph: node.paragraph_index().map(Position::new),
