@@ -731,20 +731,29 @@ impl Snapshot {
     /// so a canonical package edit cannot silently fall back to strict while
     /// processing a caller-selected source.
     pub fn from_bytes_with_options(bytes: Vec<u8>, options: OpenOptions<'_>) -> Result<Self> {
+        Self::from_artifact(bytes, options)
+    }
+
+    // Reopened text publications already have an immutable artifact. Borrow
+    // it for parsing, then retain the same allocation for the patch endpoint.
+    fn from_artifact(
+        bytes: impl AsRef<[u8]> + Into<Arc<[u8]>>,
+        options: OpenOptions<'_>,
+    ) -> Result<Self> {
         let limits = options.source_limits_value();
-        if bytes.len() > limits.max_package_bytes {
+        if bytes.as_ref().len() > limits.max_package_bytes {
             return Err(PackageError::Limit {
                 kind: crate::SourceLimitKind::InputBytes,
-                observed: bytes.len(),
+                observed: bytes.as_ref().len(),
                 maximum: limits.max_package_bytes,
             }
             .into());
         }
-        let mut package = Reader::from_reader_with_options(Cursor::new(bytes.as_slice()), options)?;
+        let mut package = Reader::from_reader_with_options(Cursor::new(bytes.as_ref()), options)?;
         let has_signature = package.contains_signature_component()?;
         let presentation = package.presentation_with_options(options)?;
         drop(package);
-        let artifact = Arc::from(bytes.into_boxed_slice());
+        let artifact = bytes.into();
         Self::from_admitted(artifact, presentation, has_signature, options)
     }
 
@@ -997,7 +1006,7 @@ impl Snapshot {
         if document_changed {
             // Outline-backed text lives in the live document: reopen so the
             // retained document structure is the published one.
-            let reopened = Self::from_bytes_with_options(bytes.to_vec(), self.open_options())?;
+            let reopened = Self::from_artifact(bytes, self.open_options())?;
             // A text atom inserted into a slide-list body moves the later
             // slides' `SlidePersistAtom` records within the list; their
             // identities, flags and placeholder counts must not change.
@@ -1023,7 +1032,7 @@ impl Snapshot {
             return Ok((reopened, changes));
         }
         if self.limits != SourceLimits::default() {
-            let reopened = Self::from_bytes_with_options(bytes.to_vec(), self.open_options())?;
+            let reopened = Self::from_artifact(bytes, self.open_options())?;
             return Ok((reopened, changes));
         }
         if bytes.len() > self.limits.max_package_bytes {
