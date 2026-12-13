@@ -5,15 +5,19 @@ The TSV needs source and ext columns. The optional permissive_code column
 records the result of an earlier export without strict loss refusal.
 Source paths are relative to one of
 --root's directories, or the last three path components of tracked fixtures.
-Requires Poppler, MuPDF tools and Pillow. A --renderer command takes an absolute input path and a PDF output path.
+Requires Poppler, MuPDF tools, an en_US.UTF-8 locale and Pillow. A
+--renderer command takes an absolute input path and a PDF output path
+and must use a fresh profile in the output directory.
 """
 import argparse
 import csv
 import filecmp
 import json
 import math
+import os
 import subprocess
 import tempfile
+from bisect import bisect_left
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
@@ -25,8 +29,8 @@ from zipfile import ZipFile
 from PIL import Image, ImageChops, ImageFilter, ImageStat
 
 
-def run(*args):
-    return subprocess.run(args, capture_output=True, timeout=120, check=True).stdout
+def run(*args, env=None):
+    return subprocess.run(args, env=env, capture_output=True, timeout=120, check=True).stdout
 
 
 def cases(manifest, roots):
@@ -53,6 +57,7 @@ class Page(NamedTuple):
     width: float
     height: float
     words: list
+    strokes: tuple = ()
 
 
 def word_boxes(data, text):
@@ -75,20 +80,48 @@ def word_boxes(data, text):
     return boxes
 
 
-def image_extents(data):
+def image_extents(data, boxes=None):
+    """Stream placed images and attach horizontal strokes to their pages."""
     # A PDF image maps the unit square through the placement matrix.
     # Its two basis vectors give the dimensions even after rotation.
     images = []
     number = 1
     stream = BytesIO(data) if isinstance(data, bytes) else data
-    for _, item in ElementTree.iterparse(stream):
+    segments = []
+    matrix = previous = None
+    for event, item in ElementTree.iterparse(stream, events=("start", "end")):
         tag = item.tag.rsplit("}", 1)[-1]
+        if event == "start":
+            if tag == "stroke_path":
+                matrix = tuple(map(float, item.attrib["transform"].split()))
+                previous = None
+            continue
         if tag == "page":
+            if boxes is not None:
+                if number > len(boxes):
+                    raise ValueError("trace has extra pages")
+                boxes[number - 1] = boxes[number - 1]._replace(strokes=tuple(sorted(segments)))
+            segments.clear()
             number += 1
+        elif tag == "stroke_path":
+            matrix = previous = None
+        elif matrix and tag in ("moveto", "lineto"):
+            # MuPDF reports local path coordinates. Transform before
+            # testing whether an underline or strike crosses a word.
+            a, b, c, d, x, y = matrix
+            u, v = float(item.attrib["x"]), float(item.attrib["y"])
+            point = a * u + c * v + x, b * u + d * v + y
+            if tag == "lineto" and previous and abs(previous[1] - point[1]) < 0.05:
+                left, right = sorted((previous[0], point[0]))
+                if right > left:
+                    segments.append((point[1], left, right))
+            previous = point
         elif tag == "fill_image":
             a, b, c, d, x, y = map(float, item.attrib["transform"].split())
             images.append((number, math.hypot(a, b), math.hypot(c, d), x, y))
         item.clear()
+    if boxes is not None and number - 1 != len(boxes):
+        raise ValueError("trace page count disagrees with extracted text")
     return images
 
 
@@ -103,19 +136,23 @@ def extract(pdf):
         subprocess.run(["mutool", "draw", "-q", "-F", "trace", "-o", "-", pdf],
                        stdout=trace, stderr=subprocess.PIPE, check=True, timeout=120)
         trace.seek(0)
-        images = image_extents(trace)
+        images = image_extents(trace, boxes)
     return pdf, pages, boxes, images
 
 
 def render(source, directory, renderer):
     directory.mkdir()
     pdf = directory / (source.stem + ".pdf")
+    # Keep the same paper, language and direction defaults even if
+    # parallel gate workers were launched from different host locales.
+    env = dict(os.environ, LANG="en_US.UTF-8", LC_ALL="en_US.UTF-8", LANGUAGE="en_US",
+               SAL_USE_VCLPLUGIN="svp")
     if renderer:
-        run(renderer, source, pdf)
+        run(renderer, source, pdf, env=env)
     else:
         profile = (directory / "profile").as_uri()
         run("soffice", "-env:UserInstallation=" + profile, "--headless",
-            "--convert-to", "pdf", "--outdir", directory, source)
+            "--convert-to", "pdf", "--outdir", directory, source, env=env)
     return extract(pdf)
 
 
@@ -202,6 +239,50 @@ def raster_difference(left, right, old=None, new=None):
     return None
 
 
+def word_lines(page, word):
+    x, y, width, height = word
+    index = bisect_left(page.strokes, (y,))
+    lines = []
+    while index < len(page.strokes):
+        position, left, right = page.strokes[index]
+        if position > y + height + 1:
+            break
+        if min(right, x + width) - max(left, x) > 0.5:
+            lines.append((position, left, right))
+        index += 1
+    return lines
+
+
+def glyph_styles(data):
+    """Compare faces and ink bounds even when the advances are identical."""
+    result = []
+    for font in data.iter("font"):
+        for node in font.iter("char"):
+            if node.attrib["c"].isspace():
+                continue
+            quad = list(map(float, node.attrib["quad"].split()))
+            if len(quad) != 8:
+                raise ValueError("invalid glyph quadrilateral")
+            x, y = quad[::2], quad[1::2]
+            result.append((node.attrib["c"], font.attrib["name"], float(font.attrib["size"]),
+                           max(x) - min(x), max(y) - min(y)))
+    return result
+
+
+def style_difference(a, b):
+    before, after = glyph_styles(a), glyph_styles(b)
+    if not before or not after:
+        raise ValueError("page has words but no styled glyphs")
+    if len(before) != len(after):
+        return "styled glyph count"
+    for i, (x, y) in enumerate(zip(before, after)):
+        if x[:2] != y[:2] or abs(x[2] - y[2]) > 0.05:
+            return f"glyph {i} face or size"
+        if any(abs(u - v) > 0.5 for u, v in zip(x[3:], y[3:])):
+            return f"glyph {i} ink bounds"
+    return None
+
+
 def numeric_glyphs(data):
     """Read individual amounts even when a font change splits a PDF word."""
     result = []
@@ -212,7 +293,8 @@ def numeric_glyphs(data):
             result.extend(pending)
         pending.clear()
 
-    for line in ElementTree.fromstring(data).iter("line"):
+    root = data if isinstance(data, ElementTree.Element) else ElementTree.fromstring(data)
+    for line in root.iter("line"):
         for node in line.iter("char"):
             value = node.attrib["c"]
             if not value.isdecimal() and value not in "+-−.,:/%‰$£€¥()":
@@ -258,6 +340,11 @@ def compare(before, after):
         for index, (a, b) in enumerate(zip(old.words, new.words)):
             if any(abs(x - y) > tol for x, y, tol in zip(a, b, (1.5, 1.5, 1.5, 1.0))):
                 return f"page {page} word {index} bounds {a} -> {b}"
+            first, second = word_lines(old, a), word_lines(new, b)
+            if len(first) != len(second) or any(
+                    abs(x - y) > tol for left, right in zip(first, second)
+                    for x, y, tol in zip(left, right, (0.5, 1.5, 1.5))):
+                return f"page {page} word {index} line decoration"
     if len(images) != len(new_images):
         return "image count"
     for a, b in zip(images, new_images):
@@ -267,12 +354,17 @@ def compare(before, after):
         left, right = raster(src, page), raster(dst, page)
         old, new = boxes[page - 1], new_boxes[page - 1]
         difference = raster_difference(left, right, old, new)
-        if not difference and any(ch.isdecimal() for ch in text[page - 1]):
-            a, b = [numeric_glyphs(run("mutool", "draw", "-q", "-F", "stext",
-                                       "-o", "-", path, str(page))) for path in (src, dst)]
-            if not a or not b:
-                raise ValueError(f"page {page} has numbers but no numeric glyphs")
-            difference = numeric_difference(left, right, old, new, a, b)
+        if not difference and text[page - 1]:
+            original, exported = [ElementTree.fromstring(run(
+                "mutool", "draw", "-q", "-F", "stext", "-o", "-", path, str(page)
+            )) for path in (src, dst)]
+            if any(ch.isdecimal() for ch in text[page - 1]):
+                a, b = numeric_glyphs(original), numeric_glyphs(exported)
+                if not a or not b:
+                    raise ValueError(f"page {page} has numbers but no numeric glyphs")
+                difference = numeric_difference(left, right, old, new, a, b)
+            if not difference:
+                difference = style_difference(original, exported)
         if difference:
             return f"page {page} {difference}"
     return None
@@ -331,12 +423,58 @@ def context_cases(directory):
         "parameters/fallback-end.rtf": "corrupt_file",
         "stories/revision-field.rtf": "unsupported_capability",
     }
-    for archive in ("contexts", "combinations", "defaults"):
+    for archive in ("contexts", "combinations", "defaults", "application"):
         with ZipFile(fixtures / f"{archive}.zip") as package:
             for name in package.namelist():
                 source = Path(package.extract(name, directory / archive))
                 for target in ("docx", "doc"):
-                    yield source, target, exceptions.get(name, "valid")
+                    expected = exceptions.get(name, "valid")
+                    if archive == "application":
+                        expected = application_expectation(name, target)
+                    yield source, target, expected
+
+
+def application_expectation(name, target):
+    if name in {"application-defaults/locale-plain.fodt", "application-defaults/locale-widows2.fodt",
+                "application-defaults/flat-kerning-control.fodt"}:
+        return "ImplicitPageSize"
+    if name == "application-defaults/packaged-kerning.odt":
+        return "ImplicitKerning"
+    if name == "application-defaults/japanese-implicit-size.rtf" and target == "docx":
+        return "ImplicitEastAsianSize"
+    if name == "application-defaults/japanese-explicit-size-control.rtf" and target == "docx":
+        return "required"
+    return "valid"
+
+
+def seed_checks(directory, renderer):
+    """Independently render paired sources, including unchanged controls."""
+    differences = identical = 0
+    for family in ("glyphs", "emphasis"):
+        folder = directory / "application" / family
+
+        def draw(path):
+            return render(path, folder / path.stem, renderer)
+
+        base = draw(folder / "base.rtf")
+        for path in sorted(folder.glob("*.rtf")):
+            if path.stem.startswith("id"):
+                if path.stem.endswith("a"):
+                    other = path.with_name(path.stem[:-1] + "b.rtf")
+                    if compare(draw(path), draw(other)):
+                        raise ValueError(f"identical renders differ for {path.name}")
+                    identical += 1
+            elif path.stem != "base":
+                if not compare(base, draw(path)):
+                    raise ValueError(f"missed rendering difference for {path.name}")
+                differences += 1
+    if (differences, identical) != (17, 10):
+        raise ValueError("missing paired visibility inputs")
+    print(f"Detected {differences} visual differences, {identical} identical controls", flush=True)
+
+
+IMPLICIT = {"ImplicitPageSize", "ImplicitWritingDirection", "ImplicitKerning",
+            "ImplicitEastAsianSize"}
 
 
 def convert(cli, source, destination, strict=False):
@@ -376,7 +514,7 @@ def check(case, args):
                 raise ValueError(f"unexpected input error {report}")
             return report["code"]
         if report["findings_retained"] + report["findings_omitted"]:
-            if previous in ("required", "readback"):
+            if previous in ("required", "readback") or previous in IMPLICIT:
                 raise ValueError(f"verified context refused {result}")
             if not failed or not result.get("error", "").startswith("conversion refused a loss"):
                 raise ValueError(f"expected loss refusal, received {result}")
@@ -390,12 +528,18 @@ def check(case, args):
             raise ValueError("unverified context passed strict export")
         if failed:
             message = result.get("error", "")
-            if (previous != "required"
-                    and message.startswith("conversion refused a loss:")
-                    and message.endswith(": OutputNotEquivalent")):
-                return "readback"
+            if message.startswith("conversion refused a loss:"):
+                reason = message.rsplit(": ", 1)[-1]
+                if previous in IMPLICIT:
+                    if reason == previous:
+                        return reason
+                elif previous != "required":
+                    if reason in IMPLICIT and previous != "readback":
+                        return reason
+                    if reason == "OutputNotEquivalent":
+                        return "readback"
             raise ValueError(f"unexpected strict failure {result}")
-        if previous == "readback":
+        if previous == "readback" or previous in IMPLICIT:
             raise ValueError("unresolved defaults passed strict export")
         if not filecmp.cmp(strict, normal, shallow=False):
             raise ValueError("clean exports differ or strict mode failed")
@@ -432,10 +576,10 @@ def main():
         core = []
         for path in rendering_contracts(Path(tmp).resolve()):
             for target in ("docx", "doc"):
-                # Implicit ODT widow control differs. A DOCX paragraph mark
-                # loses active bold or italic at the end of these RTF runs.
+                # DOCX drops the active mark in these two RTF contexts.
                 mark = target == "docx" and path.stem.startswith(("body-b-", "body-i-"))
-                expected = "readback" if path.suffix != ".rtf" or mark else "required"
+                expected = {".fodt": "ImplicitPageSize", ".odt": "ImplicitKerning"}.get(
+                    path.suffix, "readback" if mark else "required")
                 core.append((path, target, expected))
         verified = Counter(workers.map(attempt, core))
         print("Rendering contracts", dict(verified), flush=True)
@@ -443,6 +587,7 @@ def main():
         print("Paired contexts", dict(paired), flush=True)
         contexts = Counter(workers.map(attempt, context_cases(Path(tmp).resolve())))
         print("Source contexts", dict(contexts), flush=True)
+        seed_checks(Path(tmp).resolve(), args.renderer)
         totals = Counter(workers.map(attempt, inputs))
     print(dict(totals))
     return int(not verified["rendered"] or verified["failed"] or paired["failed"] or contexts["failed"] or totals["failed"])

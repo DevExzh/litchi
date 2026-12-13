@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+from xml.etree import ElementTree
 
 from PIL import Image
 
@@ -29,6 +30,29 @@ class RenderingTests(unittest.TestCase):
             for path, _ in inputs:
                 self.assertIn((path, "docx"), inputs)
                 self.assertIn((path, "doc"), inputs)
+
+    def test_application_defaults_are_exercised_on_each_route(self):
+        with tempfile.TemporaryDirectory() as temp:
+            inputs = {(p.name, t): expected for p, t, expected in gate.context_cases(Path(temp))
+                      if "application-defaults" in p.parts}
+            self.assertEqual(len(inputs), 24)
+            for target in ("doc", "docx"):
+                self.assertEqual(inputs["locale-widows2.fodt", target], "ImplicitPageSize")
+                self.assertEqual(inputs["packaged-kerning.odt", target], "ImplicitKerning")
+            self.assertEqual(inputs["japanese-implicit-size.rtf", "docx"], "ImplicitEastAsianSize")
+            self.assertEqual(inputs["japanese-explicit-size-control.rtf", "docx"], "required")
+
+    def test_renderer_locale_is_independent_of_parent(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(gate, "extract"):
+            for i, locale in enumerate(("C.UTF-8", "en_US.UTF-8")):
+                with patch.dict(gate.os.environ, LANG=locale, LC_ALL=locale):
+                    for renderer in (None, "wrapper"):
+                        with patch.object(gate, "run") as run:
+                            gate.render(Path("in.fodt"), Path(temp) / f"{renderer}{i}", renderer)
+                            env = run.call_args.kwargs["env"]
+                            self.assertEqual((env["LANG"], env["LC_ALL"]),
+                                             ("en_US.UTF-8", "en_US.UTF-8"))
+                            self.assertEqual(gate.os.environ["LC_ALL"], locale)
 
     def test_namespaced_boxes_and_a_late_word(self):
         xml = b'<html xmlns="http://www.w3.org/1999/xhtml"><page width="612" height="792">' + (
@@ -119,6 +143,34 @@ class RenderingTests(unittest.TestCase):
                     image, changed, page, page, glyphs, recolored))
                 self.assertIn("visibility", gate.numeric_difference(
                     image, changed, page, page, glyphs, glyphs))
+
+    def test_emphasis_changes_with_unchanged_amount_and_advance(self):
+        def amount(change=None, affected=None):
+            glyphs = []
+            for i, char in enumerate("-7400.00"):
+                suffix = change if i == affected or affected is None else None
+                font = "Serif" + (suffix or "")
+                glyphs.append(f'<font name="{font}" size="12">'
+                              f'<char c="{char}" quad="0 0 6 0 0 10 6 10"/></font>')
+            return ElementTree.fromstring("<line>" + "".join(glyphs) + "</line>")
+
+        original = amount()
+        self.assertIsNone(gate.style_difference(original, amount()))
+        for style, position in [("-Bold", None), ("-Italic", None), ("-Bold", 2)]:
+            self.assertIn("face", gate.style_difference(original, amount(style, position)))
+
+    def test_transformed_underlines_and_strikes_on_an_amount(self):
+        def pages(offset):
+            path = (f'<stroke_path transform="1 0 0 -1 12 20"><moveto x="0" y="{offset}"/>'
+                    f'<lineto x="48" y="{offset}"/></stroke_path>')
+            boxes = [gate.Page(80, 80, [(12, 10, 48, 12)])]
+            trace = ("<document><page>" + path + "</page></document>").encode()
+            gate.image_extents(trace, boxes)
+            return None, ["-7400.00"], boxes, []
+
+        clean, underline, strike = pages(15), pages(-1), pages(3)
+        for a, b in [(clean, underline), (clean, strike), (strike, underline)]:
+            self.assertIn("word 0 line decoration", gate.compare(a, b))
 
     def test_image_trace_keeps_page_numbers_across_empty_pages(self):
         with tempfile.TemporaryFile() as trace:

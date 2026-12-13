@@ -161,9 +161,11 @@ def contexts(directory: Path):
             for target in ("docx", "doc"):
                 if path.stem.endswith("-docx") and target == "doc":
                     yield path, target, "refuse"
+                elif expected == "required" and name.endswith(".fodt"):
+                    yield path, target, "ImplicitPageSize"
                 elif expected == "required" and (
-                    # Missing widow control, font resources or mark formatting.
-                    name.endswith(".fodt") or name.startswith("font-") or name == "language"
+                    # Missing font resources or mark formatting.
+                    name.startswith("font-") or name == "language"
                     or (target == "docx" and name == "size")
                     # Binary tab intervals, hanging geometry and section width.
                     or (target == "doc" and name in {"tabs", "decimal", "table"})
@@ -172,9 +174,26 @@ def contexts(directory: Path):
                 else:
                     yield path, target, expected
 
-    # The same paragraph with explicit widow control agrees on both sides.
-    path = directory / "explicit-widows.fodt"
-    path.write_text(direct("paragraph", 'fo:widows="2" fo:orphans="2"',
-                           '<text:p text:style-name="Direct">Text</text:p>'), encoding="utf-8")
-    for target in ("docx", "doc"):
-        yield path, target, "required"
+    # These declarations remove the locale and import-profile defaults.
+    style = (
+        '<office:automatic-styles><style:style style:name="Direct" style:family="paragraph">'
+        '<style:paragraph-properties fo:widows="2" fo:orphans="2"/>'
+        '<style:text-properties style:letter-kerning="true"/></style:style>'
+        '<style:page-layout style:name="Page"><style:page-layout-properties '
+        'fo:page-width="8.5in" fo:page-height="11in" fo:margin="2cm" style:writing-mode="lr-tb"/>'
+        '</style:page-layout></office:automatic-styles>'
+        '<office:master-styles><style:master-page style:name="Standard" '
+        'style:page-layout-name="Page"/></office:master-styles>'
+    )
+    text = '<text:p text:style-name="Direct">AVAV To Wo 11</text:p>'
+    for name, layout, expected in [
+        ("explicit-widows", style, "required"),
+        ("explicit-a4", style.replace("8.5in", "21cm").replace("11in", "29.7cm"), "required"),
+        ("no-direction", style.replace('style:writing-mode="lr-tb"', ''), "ImplicitWritingDirection"),
+        ("no-kerning", style.replace('<style:text-properties style:letter-kerning="true"/>', ''),
+         "ImplicitKerning"),
+    ]:
+        path = directory / f"{name}.fodt"
+        path.write_text(flat(text, layout), encoding="utf-8")
+        for target in ("docx", "doc"):
+            yield path, target, expected
