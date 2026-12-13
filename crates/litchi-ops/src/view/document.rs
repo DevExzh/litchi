@@ -313,27 +313,33 @@ fn docx_elements(raw: Vec<litchi_docx::Element>) -> Result<Vec<DocumentElement>>
         FileFormat::Docx,
     )?;
     for element in raw {
-        match element {
-            litchi_docx::Element::Paragraph(paragraph) => {
-                elements.push(DocumentElement::Paragraph(Box::new(Paragraph::Docx(
-                    *paragraph,
-                ))));
-            },
-            litchi_docx::Element::Table(table) => {
-                elements.push(DocumentElement::Table(Box::new(Table::Docx(table))));
-            },
-            litchi_docx::Element::Unknown(block) => {
-                if !docx_unknown_carries_no_content(&block) {
-                    return Err(Error::new(
-                        Code::UnsupportedElement,
-                        "the document view cannot represent an active unmodeled DOCX body block",
-                    )
-                    .with_format(FileFormat::Docx));
-                }
-            },
+        if let Some(projected) = docx_element(element)? {
+            elements.push(projected);
         }
     }
     Ok(elements)
+}
+
+#[cfg(feature = "docx")]
+pub(crate) fn docx_element(element: litchi_docx::Element) -> Result<Option<DocumentElement>> {
+    Ok(match element {
+        litchi_docx::Element::Paragraph(paragraph) => Some(DocumentElement::Paragraph(Box::new(
+            Paragraph::Docx(*paragraph),
+        ))),
+        litchi_docx::Element::Table(table) => {
+            Some(DocumentElement::Table(Box::new(Table::Docx(table))))
+        },
+        litchi_docx::Element::Unknown(block) => {
+            if !docx_unknown_carries_no_content(&block) {
+                return Err(Error::new(
+                    Code::UnsupportedElement,
+                    "the document view cannot represent an active unmodeled DOCX body block",
+                )
+                .with_format(FileFormat::Docx));
+            }
+            None
+        },
+    })
 }
 
 /// Detach RTF paragraphs from the source buffer.

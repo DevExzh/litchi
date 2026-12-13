@@ -418,14 +418,15 @@ enum Node<T> {
 
 /// Lazy range assignment map with a bounded dense representation.
 ///
-/// The first record is kept inline. A second record pays one bounded
-/// `O(COLUMNS)` promotion, after which each assignment is `O(log COLUMNS)`
+/// A short sequence of ordered disjoint ranges stays inline. Overlaps or
+/// longer sequences pay one bounded `O(COLUMNS)` promotion. Subsequent
+/// assignments cost `O(log COLUMNS)`
 /// even for a full-width record. This keeps maliciously overlapping `<col>`
 /// records from multiplying parser work by the width of every range.
 #[derive(Debug)]
 pub(crate) struct Assignments<T> {
     nodes: Vec<Node<T>>,
-    first: Option<Assigned<T>>,
+    ordered: smallvec::SmallVec<[Assigned<T>; 8]>,
 }
 
 impl<T> Assignments<T>
@@ -436,44 +437,46 @@ where
     pub(crate) fn new() -> Self {
         Self {
             nodes: Vec::new(),
-            first: None,
+            ordered: smallvec::SmallVec::new(),
         }
     }
 
     /// Apply one complete-record assignment.
     ///
-    /// The first record stays inline. A second record fallibly promotes the
-    /// map to the fixed grid, which costs one bounded O(COLUMNS) setup.
-    /// Once promoted, each later assignment remains O(log COLUMNS), even
-    /// when the record covers the full worksheet width.
+    /// Disjoint ordered ranges can be searched and returned directly. Once
+    /// dense, later assignments retain complete-record, last-wins semantics.
     pub(crate) fn assign(&mut self, first: Index, last: Index, value: T) -> Result<()> {
         if self.nodes.is_empty() {
-            if let Some(previous) = self.first {
-                let mut nodes = Self::dense_nodes()?;
-                Self::assign_node(
-                    &mut nodes,
-                    1,
-                    0,
-                    COLUMNS,
-                    previous.first.get(),
-                    previous.last.get().saturating_add(1),
-                    previous.value,
-                );
-                Self::assign_node(
-                    &mut nodes,
-                    1,
-                    0,
-                    COLUMNS,
-                    first.get(),
-                    last.get().saturating_add(1),
-                    value,
-                );
-                self.nodes = nodes;
-                self.first = None;
-            } else {
-                self.first = Some(Assigned { first, last, value });
+            if let Some(previous) = self.ordered.last_mut()
+                && previous.last.get() + 1 == first.get()
+                && previous.value == value
+            {
+                previous.last = last;
+                return Ok(());
             }
-            return Ok(());
+            if self.ordered.len() < self.ordered.inline_size()
+                && self
+                    .ordered
+                    .last()
+                    .is_none_or(|previous| previous.last < first)
+            {
+                self.ordered.push(Assigned { first, last, value });
+                return Ok(());
+            }
+            let mut nodes = Self::dense_nodes()?;
+            for range in &self.ordered {
+                Self::assign_node(
+                    &mut nodes,
+                    1,
+                    0,
+                    COLUMNS,
+                    range.first.get(),
+                    range.last.get() + 1,
+                    range.value,
+                );
+            }
+            self.ordered.clear();
+            self.nodes = nodes;
         }
 
         Self::assign_node(
@@ -491,8 +494,9 @@ where
     pub(crate) fn get(&self, index: Index) -> Option<T> {
         if self.nodes.is_empty() {
             return self
-                .first
-                .filter(|assigned| assigned.first <= index && index <= assigned.last)
+                .ordered
+                .iter()
+                .find(|assigned| assigned.first <= index && index <= assigned.last)
                 .map(|assigned| assigned.value);
         }
 
@@ -520,12 +524,10 @@ where
     pub(crate) fn into_ranges(self) -> Result<Box<[Assigned<T>]>> {
         if self.nodes.is_empty() {
             let mut ranges = Vec::new();
-            if let Some(first) = self.first {
-                ranges
-                    .try_reserve_exact(1)
-                    .map_err(|source| allocation("column ranges", source))?;
-                ranges.push(first);
-            }
+            ranges
+                .try_reserve_exact(self.ordered.len())
+                .map_err(|source| allocation("column ranges", source))?;
+            ranges.extend(self.ordered);
             return Ok(ranges.into_boxed_slice());
         }
 
@@ -719,7 +721,7 @@ mod tests {
         let assignments = Assignments::<u8>::new();
         assert!(assignments.nodes.is_empty());
         assert_eq!(assignments.nodes.capacity(), 0);
-        assert!(assignments.first.is_none());
+        assert!(assignments.ordered.is_empty());
         assert_eq!(assignments.get(Index::FIRST), None);
         assert_eq!(assignments.get(Index::LAST), None);
         assert!(assignments.into_ranges().expect("empty ranges").is_empty());
@@ -731,12 +733,12 @@ mod tests {
         assert!(assignments.nodes.is_empty());
         assert_eq!(assignments.nodes.capacity(), 0);
         assert_eq!(
-            assignments.first,
-            Some(Assigned {
+            assignments.ordered.as_slice(),
+            &[Assigned {
                 first,
                 last,
                 value: 7,
-            })
+            }]
         );
         assert_eq!(assignments.get(first), Some(7));
         assert_eq!(assignments.get(last), Some(7));
@@ -764,9 +766,9 @@ mod tests {
             .expect("assign");
         assignments
             .assign(second, Index::new(5).expect("last"), 7)
-            .expect("promote");
-        assert!(!assignments.nodes.is_empty());
-        assert!(assignments.first.is_none());
+            .expect("coalesce adjacent ranges");
+        assert!(assignments.nodes.is_empty());
+        assert_eq!(assignments.ordered.len(), 1);
 
         let ranges = assignments.into_ranges().expect("equal ranges");
         assert_eq!(
@@ -814,6 +816,26 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn ordered_ranges_promote_without_losing_gaps_or_precedence() {
+        let mut assignments = Assignments::new();
+        for i in 0..8 {
+            let at = Index::new(i * 2).unwrap();
+            assignments.assign(at, at, i).unwrap();
+        }
+        assert!(assignments.nodes.is_empty());
+        assert_eq!(assignments.get(Index::new(5).unwrap()), None);
+        assert_eq!(assignments.get(Index::new(8).unwrap()), Some(4));
+        assignments
+            .assign(Index::new(4).unwrap(), Index::new(8).unwrap(), 99)
+            .unwrap();
+        assert!(!assignments.nodes.is_empty());
+        assert_eq!(assignments.get(Index::new(2).unwrap()), Some(1));
+        assert_eq!(assignments.get(Index::new(5).unwrap()), Some(99));
+        assert_eq!(assignments.get(Index::new(9).unwrap()), None);
+        assert_eq!(assignments.get(Index::new(14).unwrap()), Some(7));
     }
 
     #[test]

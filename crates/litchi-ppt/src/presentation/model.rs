@@ -1509,15 +1509,17 @@ impl Presentation {
     pub fn text(&self) -> Result<String> {
         self.check_source()?;
         let mut text = String::new();
+
         for entry in self.inner.slide_directory.entries() {
-            let slide_text = self.slide_text(entry)?;
-            if slide_text.is_empty() {
-                continue;
-            }
-            if !text.is_empty() {
+            let before = text.len();
+            if before != 0 {
                 text.push_str("\n\n");
             }
-            text.push_str(&slide_text);
+            let start = text.len();
+            self.append_slide_text(entry, &mut text)?;
+            if text.len() == start {
+                text.truncate(before);
+            }
         }
 
         Ok(text)
@@ -1554,6 +1556,16 @@ impl Presentation {
     }
 
     fn slide_text(&self, entry: &crate::SlideDirectoryEntry) -> Result<String> {
+        let mut text = String::new();
+        self.append_slide_text(entry, &mut text)?;
+        Ok(text)
+    }
+
+    fn append_slide_text(
+        &self,
+        entry: &crate::SlideDirectoryEntry,
+        text: &mut String,
+    ) -> Result<()> {
         let id = entry.persist_id();
         let offset =
             self.inner.persist_mapping.get_offset(id).ok_or_else(|| {
@@ -1570,7 +1582,8 @@ impl Presentation {
                 record.record_type
             )));
         }
-        Slide::record_text(
+        Slide::append_record_text(
+            text,
             &record,
             entry.outline_text_bodies(),
             entry.list_text(),

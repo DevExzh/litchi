@@ -337,7 +337,7 @@ pub struct Cells<'a>(CellsInner<'a>);
 
 enum CellsInner<'a> {
     #[cfg(feature = "xlsx")]
-    Xlsx(xlsx::Cells),
+    Xlsx(xlsx::Cells<'a>),
     #[cfg(feature = "xlsb")]
     XlsbSource(source::Cells),
     #[cfg(feature = "xlsb")]

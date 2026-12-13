@@ -305,6 +305,12 @@ fn native_rich_run_text_edit_retains_fonts_and_unrelated_native_parts() {
     for (part, data) in &original {
         match part.as_str() {
             "xl/worksheets/sheet1.xml" | "xl/calcChain.xml" => {},
+            "xl/sharedStrings.xml" => assert_eq!(
+                std::str::from_utf8(&changed[part]).unwrap(),
+                std::str::from_utf8(data)
+                    .unwrap()
+                    .replacen(r#"count="25""#, r#"count="24""#, 1)
+            ),
             "xl/workbook.xml" => assert_eq!(
                 workbook_events_without_calculation_properties(data),
                 workbook_events_without_calculation_properties(&changed[part])

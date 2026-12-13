@@ -38,6 +38,25 @@ fn text(block: &IndexedBlock) -> String {
 }
 
 #[test]
+fn block_index_restores_bindings_after_nested_and_empty_elements() {
+    let xml = format!(
+        r#"<w:document xmlns:w="{W}" xmlns:q="{W}"><w:body>
+        <q:p/><w:customXml xmlns:q="urn:foreign"><q:p/><q:p xmlns:q="{W}"/><q:p/></w:customXml>
+        <q:p><w:r><w:t>after</w:t></w:r></q:p></w:body></w:document>"#
+    );
+    assert_eq!(
+        kinds(&body(xml.as_bytes())),
+        [
+            BlockKind::Paragraph,
+            BlockKind::Unknown,
+            BlockKind::Paragraph,
+            BlockKind::Unknown,
+            BlockKind::Paragraph
+        ]
+    );
+}
+
+#[test]
 fn body_children_are_classified_in_visible_order_with_customxml_flattened() {
     let xml = document(concat!(
         r#"<w:bookmarkStart w:id="0" w:name="start"/>"#,

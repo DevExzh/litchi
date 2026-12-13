@@ -661,6 +661,7 @@ impl SourceBackedDocument {
         self.images_in_parts(
             self.content.xml_content(),
             self.styles.as_ref().map(Styles::xml_content),
+            None,
         )
     }
 
@@ -668,9 +669,15 @@ impl SourceBackedDocument {
         &self,
         content: &str,
         styles: Option<&str>,
+        observer: Option<&mut litchi_odf_common::media::ContentObserver<'_>>,
     ) -> Result<Vec<crate::Image>> {
         self.check_source()?;
-        let result = crate::media::scan_package(content, styles, &self.package);
+        let result = litchi_odf_common::media::scan_package_with_observer(
+            content,
+            styles,
+            &self.package,
+            observer,
+        );
         prefer_current(self.source.as_ref(), self.source_version, result)
     }
 

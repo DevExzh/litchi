@@ -1,5 +1,6 @@
 //! Streaming parser for the workbook shared-string table.
 
+pub(crate) mod edit;
 use std::io::BufRead;
 
 use litchi_ooxml_common::mce::{
@@ -721,9 +722,8 @@ impl<'r> Parser<'r> {
             let decoder = reader.decoder();
             let event = reader
                 .read_event()
-                .map_err(|error| invalid(error.to_string()))?
-                .into_owned();
-            let resolver = reader.resolver().clone();
+                .map_err(|error| invalid(error.to_string()))?;
+            let resolver = reader.resolver();
             let (namespace, event) = resolver.resolve_event(event);
             match event {
                 Event::Start(element) if stack.is_empty() => {
@@ -733,6 +733,12 @@ impl<'r> Parser<'r> {
                         ));
                     }
                     parser.reserve_hint(&element, decoder)?;
+                    if element.name().as_ref() == b"sst"
+                        && content.len() <= 16 * 1024
+                        && parser.literal_items(reader.get_ref())
+                    {
+                        return Ok(parser.strings.into_boxed_slice());
+                    }
                     stack.push(Context::Table);
                 },
                 Event::Empty(element) if stack.is_empty() => {
@@ -795,6 +801,51 @@ impl<'r> Parser<'r> {
             }
         }
         Ok(parser.strings.into_boxed_slice())
+    }
+
+    /// A short table of literal, unprefixed simple strings inherits the
+    /// checked root's default namespace. Counts and their repairs have
+    /// already been admitted. Decode all other shapes with the full reader.
+    fn literal_items(&mut self, tail: &[u8]) -> bool {
+        let Some(mut body) = tail.strip_suffix(b"</sst>") else {
+            return false;
+        };
+        while !body.is_empty() {
+            let Some(rest) = body
+                .strip_prefix(b"<si><t>")
+                .or_else(|| body.strip_prefix(br#"<si><t xml:space="preserve">"#))
+            else {
+                break;
+            };
+            let Some(end) = memchr::memchr(b'<', rest) else {
+                break;
+            };
+            let Some(next) = rest[end..].strip_prefix(b"</t></si>") else {
+                break;
+            };
+            let literal = &rest[..end];
+            if !literal
+                .iter()
+                .all(|&b| (b' '..=b'~').contains(&b) && !matches!(b, b'&' | b'_' | b'>'))
+            {
+                break;
+            }
+            if self.strings.try_reserve(1).is_err() {
+                break;
+            }
+            self.strings.push(
+                std::str::from_utf8(literal)
+                    .expect("literal shared string is ASCII")
+                    .into(),
+            );
+            body = next;
+        }
+        if body.is_empty() {
+            true
+        } else {
+            self.strings.clear();
+            false
+        }
     }
 
     fn reserve_hint(&mut self, element: &BytesStart<'_>, decoder: Decoder) -> Result<()> {

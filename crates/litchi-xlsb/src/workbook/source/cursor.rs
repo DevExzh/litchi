@@ -267,11 +267,10 @@ impl SourceBackedWorksheet {
             let Some(inputs) = &streaming.inputs else {
                 return Ok(None);
             };
-            let context = inputs.formula_context.for_sheet(inputs.workbook_position);
             let mut reader = CellsReader::new(
                 Stream::new(Cursor::new(inputs.data.as_bytes()), self.inner.raw_limits),
                 inputs.shared_strings.as_slice(),
-                &context,
+                &inputs.formula_context,
                 inputs.cell_xf_count,
                 self.inner.raw_limits,
                 self.inner.leniency,

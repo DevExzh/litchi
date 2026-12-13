@@ -1902,6 +1902,50 @@ where
             })
         })?;
 
+        // A small contiguous member fits a single bounded inflate call. Only
+        // a fully consumed, size- and CRC-verified stream takes this path.
+        // Otherwise the ordinary reader determines diagnostics and accounting.
+        if let Some(archive_bytes) =
+            self.archive
+                .archive
+                .get_ref()
+                .contiguous_bytes()
+                .filter(|_| {
+                    indexed.info.compression_method == CompressionMethod::Deflate
+                        && read_capacity <= 64 * 1024
+                })
+        {
+            let (start, end) = entry.compressed_data_range();
+            if let Some(compressed) = usize::try_from(start)
+                .ok()
+                .zip(usize::try_from(end).ok())
+                .and_then(|(start, end)| archive_bytes.get(start..end))
+            {
+                let mut decoder = Decompress::new(false);
+                if matches!(
+                    decoder.decompress_vec(compressed, &mut output, FlushDecompress::Finish),
+                    Ok(Status::StreamEnd)
+                ) && decoder.total_in() == compressed.len() as u64
+                    && output.len() == size
+                    && entry
+                        .reader_over(self.archive.archive.get_ref())
+                        .claim_verifier()
+                        .and_then(|expected| {
+                            expected.valid(ZipVerification {
+                                crc: crate::crc32(&output),
+                                uncompressed_size: output.len() as u64,
+                            })
+                        })
+                        .is_ok()
+                {
+                    accounting.add_compressed_deflate_payload_bytes_read(decoder.total_in())?;
+                    accounting.add_deflate_bytes_produced(decoder.total_out())?;
+                    accounting.add_deflate_bytes_accepted(decoder.total_out())?;
+                    return Ok(output);
+                }
+                output.clear();
+            }
+        }
         // The payload is served from the buffer only when the buffer holds all
         // of it. A partly-covered payload would be handed to the decoder in
         // different-sized pieces than the source would have delivered, and the
@@ -4551,6 +4595,11 @@ where
     /// Resolve a member name to its stable opaque entry ID.
     #[inline]
     pub fn entry_id(&self, name: &str) -> Option<EntryId> {
+        // Index keys are admitted normalized file names. An exact hit
+        // therefore needs no second normalization scan.
+        if let Some(id) = self.index.get(name) {
+            return Some(*id);
+        }
         let Ok(lookup) = lookup_member_name(name) else {
             return None;
         };
@@ -4562,6 +4611,9 @@ where
 
     /// Return declared metadata for a member without payload access.
     pub fn metadata(&self, name: &str) -> Result<Metadata, Error> {
+        if let Some(id) = self.index.get(name) {
+            return self.metadata_for(*id);
+        }
         let lookup = lookup_member_name(name)?;
         if !lookup.explicit_directory {
             if let Some(entry_id) = self.index.get(lookup.key()).copied() {
@@ -5662,6 +5714,9 @@ where
         entry: &crate::ZipArchiveEntryWayfinder,
     ) -> Result<SpannedSource<'_, R>, Error> {
         let source = self.archive.get_ref();
+        if source.contiguous_bytes().is_some() {
+            return Ok(SpannedSource::passthrough(source));
+        }
         let Some(length) = self.member_span_length(entry) else {
             return Ok(SpannedSource::passthrough(source));
         };
@@ -11154,6 +11209,53 @@ mod tests {
     }
 
     #[test]
+    fn contiguous_small_deflate_matches_positional_validation_and_accounting() {
+        struct Memory<'a>(&'a [u8]);
+        impl ReaderAt for Memory<'_> {
+            fn contiguous_bytes(&self) -> Option<&[u8]> {
+                Some(self.0)
+            }
+            fn read_at(&self, dst: &mut [u8], offset: u64) -> std::io::Result<usize> {
+                self.0.read_at(dst, offset)
+            }
+        }
+        let mut writer = StreamingArchiveWriter::new(StreamingArchiveLimits::default());
+        writer
+            .write_deflated("descriptor", b"bounded stream")
+            .unwrap();
+        writer
+            .write_deflated_sized("sized", b"exact bytes")
+            .unwrap();
+        let bytes = writer.finish_to_bytes().unwrap();
+        for bad_crc in [false, true] {
+            let mut input = bytes.clone();
+            if bad_crc {
+                let offset = input.windows(4).rposition(|x| x == b"PK\x01\x02").unwrap();
+                input[offset + 16] ^= 1;
+            }
+            let direct = IndexedArchive::from_reader(
+                Memory(&input),
+                input.len() as u64,
+                ArchiveLimits::default(),
+            )
+            .unwrap();
+            let ordinary = indexed_archive(input.clone());
+            for name in ["descriptor", "sized"] {
+                let mut a = ZipOperationAccounting::default();
+                let mut b = ZipOperationAccounting::default();
+                let left = direct.read_with_accounting(name, &mut a);
+                let right = ordinary.read_with_accounting(name, &mut b);
+                assert_eq!(
+                    left.as_ref().map_err(|e| e.to_string()),
+                    right.as_ref().map_err(|e| e.to_string())
+                );
+                assert_eq!(a, b);
+                assert_eq!(left.is_err(), bad_crc && name == "sized");
+            }
+        }
+    }
+
+    #[test]
     fn indexed_read_session_reuses_deflate_state_with_accounting_parity() {
         let stored_first = b"stored first descriptor-free payload";
         let deflated_first = b"deflated first payload with a data descriptor";
@@ -11715,6 +11817,45 @@ mod tests {
             5,
             4,
         );
+    }
+
+    #[test]
+    fn zip64_entry_limits_compare_the_full_width_before_reading_data() {
+        let wide = u64::from(u32::MAX) + 1;
+        let limits = ArchiveLimits {
+            max_entry_size: 8,
+            max_compressed_size: 8,
+            ..ArchiveLimits::default()
+        };
+        for (expanded, compressed, resource) in [
+            (wide, 0, LimitResource::EntrySize),
+            (0, wide, LimitResource::CompressedSize),
+        ] {
+            let extra = zip64_sizes(expanded, compressed);
+            let bytes = fixture(&[FixtureEntry {
+                extra: &extra,
+                compressed_size: u32::MAX,
+                uncompressed_size: u32::MAX,
+                ..FixtureEntry::stored(b"wide", b"")
+            }]);
+            assert_limit(
+                ArchiveReader::new(&bytes, limits).unwrap_err(),
+                resource,
+                wide,
+                8,
+            );
+            assert_limit(
+                IndexedArchive::from_reader(
+                    std::io::Cursor::new(&bytes),
+                    bytes.len() as u64,
+                    limits,
+                )
+                .unwrap_err(),
+                resource,
+                wide,
+                8,
+            );
+        }
     }
 
     #[test]
