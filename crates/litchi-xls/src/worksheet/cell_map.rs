@@ -26,6 +26,9 @@ pub(super) enum Chunk {
         first: u16,
         formats: Box<[[u8; 2]]>,
         cells: OnceLock<Box<[Cell]>>,
+        // A shared lookup may have filled the cache. Only a mutable
+        // lookup can make a stored XF or value differ from the packed run.
+        modified: bool,
     },
 }
 
@@ -75,6 +78,7 @@ impl Chunk {
                 first,
                 formats,
                 cells,
+                ..
             } if include_blanks => cells.get_or_init(|| Self::expand(*row, *first, formats)),
             Self::Blanks { cells, .. } => cells.get().map_or(&[], AsRef::as_ref),
         }
@@ -88,7 +92,9 @@ impl Chunk {
                 first,
                 formats,
                 cells,
+                modified,
             } => {
+                *modified = true;
                 cells.get_or_init(|| Self::expand(*row, *first, formats));
                 cells.get_mut().expect("blank cells were initialized")
             },
@@ -103,6 +109,7 @@ impl Chunk {
                 first,
                 formats,
                 cells,
+                ..
             } => cells
                 .into_inner()
                 .unwrap_or_else(|| Self::expand(row, first, &formats))
@@ -219,6 +226,7 @@ impl CellMap {
                 first,
                 formats: formats.into(),
                 cells: OnceLock::new(),
+                modified: false,
             });
             *len += formats.len();
         }
@@ -449,15 +457,16 @@ impl<'a> Iterator for StoredCellViews<'a> {
                 return Some(StoredCellView::Cell(cell));
             }
             let chunk = chunks.next()?;
-            // A duplicate can have replaced a blank. Once materialized, the
-            // decoded cells are authoritative for the entire chunk.
+            // A duplicate can have replaced a blank. An ordinary read of
+            // the same range must not change the form of later views.
             match chunk {
                 Chunk::Blanks {
                     row,
                     first,
                     formats,
-                    cells,
-                } if cells.get().is_none() => {
+                    modified: false,
+                    ..
+                } => {
                     self.blanks = formats;
                     self.row = *row;
                     self.column = *first;
@@ -532,6 +541,14 @@ mod tests {
             assert_eq!(blank.xf_index(), (col + 6) as u16);
             assert_eq!(blank.value(), CellValue::EMPTY);
         }
+        assert!(matches!(
+            map.views().nth(2),
+            Some(StoredCellView::Blank {
+                row: 1,
+                column: 11,
+                xf_index: 17,
+            })
+        ));
         let mut copy = map.clone();
         assert!(
             copy.insert_with(
