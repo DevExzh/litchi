@@ -14,6 +14,8 @@ pub mod formula;
 pub mod names;
 /// Locale-neutral Excel number formats and formatted cell text.
 pub mod number_format;
+/// Excel worksheet print settings.
+pub mod print;
 /// Format-neutral sparkline vocabulary.
 pub mod sparkline;
 /// Format-neutral worksheet view state.

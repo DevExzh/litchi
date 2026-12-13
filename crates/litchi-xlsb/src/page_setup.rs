@@ -73,7 +73,7 @@ fn parse_margins(payload: &[u8]) -> Result<Margins> {
     })
 }
 
-fn parse_page_setup(payload: &[u8]) -> Result<PageSetup> {
+pub(crate) fn parse_page_setup(payload: &[u8]) -> Result<PageSetup> {
     if payload.len() < PAGE_SETUP_BYTES {
         return Err(Error::InvalidLength {
             expected: PAGE_SETUP_BYTES,

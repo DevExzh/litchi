@@ -10,6 +10,8 @@ use litchi_sheet::{
 };
 use std::ops::Range;
 
+pub(crate) mod print;
+
 family!("worksheet settings");
 snapshot_options!("worksheet settings");
 

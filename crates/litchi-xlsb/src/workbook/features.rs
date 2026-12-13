@@ -86,6 +86,13 @@ impl Workbook {
         )
     }
 
+    /// Printed page orientation and odd-page text at a complete-catalog worksheet position.
+    pub fn sheet_print_settings(&self, sheet: usize) -> Result<litchi_sheet::print::Settings> {
+        let uri = crate::part_edit::worksheet_uri(self, sheet)?;
+        let part = self.package.get_part(&uri)?;
+        crate::sheet::settings::print::read(part.blob(), self.raw_limits)
+    }
+
     /// The notes of the worksheet at complete-catalog position `sheet`, in
     /// stream order.
     ///

@@ -7,6 +7,8 @@ use litchi_sheet::{Cell, Rect, view::Scale};
 use quick_xml::events::Event;
 use std::ops::Range;
 
+pub(crate) mod print;
+
 family!("worksheet settings");
 
 /// A tab colour to store in a worksheet's properties.
