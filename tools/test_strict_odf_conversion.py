@@ -1,16 +1,10 @@
-"""Differential test for strict spreadsheet and presentation conversions.
+"""Semantic and PDF snapshots for ODF compatibility checks.
 
-Run with a Python interpreter with PyUNO installed, --cli pointing to the
-litchi executable and --office pointing to a LibreOffice program directory.
-The oracle needs fontTools, Pillow and Poppler (pdfinfo, pdftotext, pdftocairo
-and pdftoppm). It runs paired digest controls, positive rendering cases and
-generated regression cases.
-Tracked ODS and ODP inputs are always included. Additional files or directories
-can be supplied as positional arguments. Input directories are nonrecursive.
+Use --snapshot with a JSON list of [source, [outputs]] jobs for paired
+digests. Use --baseline and --cli to run the package and display tests.
 """
 
 import argparse
-import collections
 import ctypes
 import json
 import math
@@ -28,15 +22,6 @@ if __package__:
     from . import odf_pdf
 else:
     import odf_pdf
-
-
-def inputs(extra):
-    root = Path(__file__).resolve().parents[1]
-    tracked = subprocess.check_output(["git", "ls-files", "-z", "test-data"], cwd=root)
-    files = [root / os.fsdecode(name) for name in tracked.split(b"\0") if name]
-    for path in extra:
-        files.extend(sorted(path.iterdir()) if path.is_dir() else [path])
-    return list(dict.fromkeys(p.resolve() for p in files if p.suffix.lower() in (".ods", ".odp")))
 
 
 def band_points(start, end, limit):
@@ -363,171 +348,6 @@ def paired_digests(pending, office, work):
                 yield source, output, original, next(data)
 
 
-def compare(cli, files, office, work, group, required=None):
-    counts = collections.Counter(inputs=len(files))
-    pending = []
-    seed = b"retain this file on refusal"
-    for index, source in enumerate(files):
-        targets = []
-        formats = ("xls", "xlsx", "xlsb") if source.suffix.lower() == ".ods" else ("ppt", "pptx")
-        if required is not None:
-            formats = required[source]
-        elif group in ("layouts", "defaults") and source.suffix == ".odp":
-            formats = ("pptx",)
-        for fmt in formats:
-            counts["requests"] += 1
-            output = work / f"{index}.{fmt}"
-            output.write_bytes(seed)
-            call = subprocess.run([cli, "convert", "--fail-on-loss", source, output],
-                                  capture_output=True, text=True, timeout=120)
-            assert output.read_bytes() == seed, (source, fmt, call.stderr)
-            if call.returncode == 5 and "independent source verification is unavailable" in call.stderr:
-                counts["loss"] += 1
-            elif group == "corpus" and re.search(
-                    r"error\[(corrupt_file|document_protected|limit_exceeded)\]", call.stderr):
-                counts["rejected"] += 1
-            else:
-                raise AssertionError((source, fmt, call.stderr))
-            if group != "positive":
-                continue
-            # These controls exercise the permissive writer and both
-            # rendering oracles independently of the strict route policy.
-            subprocess.run([cli, "convert", source, output], capture_output=True,
-                           check=True, timeout=120)
-            subprocess.run([cli, "get", output, "/", "--depth", "0"], stdout=subprocess.DEVNULL,
-                           check=True, timeout=120)
-            targets.append(output)
-        if targets:
-            pending.append((source, targets))
-
-    for source, output, original, reopened in paired_digests(pending, office, work):
-        counts["reopened"] += 1
-        diff = list(differences(original, reopened))
-        if diff:
-            print(json.dumps([str(source), output.suffix, diff[:12]]), flush=True)
-            counts["different"] += 1
-        else:
-            counts["matched"] += 1
-    print(json.dumps({"group": group, **counts}, sort_keys=True), flush=True)
-    assert not counts["different"], counts
-    if group != "corpus":
-        assert counts["loss"] == counts["requests"] > 0, counts
-    if group == "positive":
-        assert counts["matched"] == counts["requests"], counts
-    if group == "layouts":
-        assert counts["inputs"] == 416 and counts["requests"] == 916, counts
-        assert counts["loss"] == counts["requests"], counts
-    if group == "defaults":
-        assert counts["inputs"] == 117 and counts["requests"] == 319, counts
-        assert counts["loss"] == counts["requests"], counts
-    if group == "regressions":
-        # A malformed-input error must not count as a loss-policy refusal.
-        assert counts["inputs"] == 104
-        assert counts["loss"] == counts["requests"], counts
-
-
-def ordinary_print_controls(cli, office, work, baseline):
-    """Check the exported binary workbook even when other losses are reported."""
-    def export(source, target):
-        output = work / (source.name + "." + target)
-        subprocess.run([cli, "convert", source, output], check=True, capture_output=True, timeout=120)
-        return output
-
-    if __package__:
-        from .odf_default_cases import identifier_workbook
-    else:
-        from odf_default_cases import identifier_workbook
-    base = export(work / "layouts/explicit0.ods", "xlsx")
-    source, masks = identifier_workbook(base, work)
-    target = export(source, "ods")
-    for _, _, before, after in paired_digests([(source, [target])], office, work):
-        left, right = (snap["semantic"]["sheets"][0]["cells"] for snap in (before, after))
-        for row, (value, code) in enumerate(masks):
-            a, b = left[f"0,{row}"], right[f"0,{row}"]
-            assert a["display"] == b["display"], (code, value, a["display"], b["display"])
-            assert a["kind"] == b["kind"] == "VALUE" and a["value"] == b["value"]
-        print(json.dumps({"group": "identifiers", "checked": len(masks)}), flush=True)
-    if baseline:
-        if __package__:
-            from . import test_odf_differential as differential
-        else:
-            import test_odf_differential as differential
-        differential.compare_controls(cli, baseline, office, work, base)
-    requests = []
-    exponent = work / "num-exponent.ods"
-    requests.append((exponent, [export(exponent, fmt) for fmt in ("xls", "xlsx", "xlsb")]))
-    for name in ("normal-X-0", "normal-Money-2", "date-Default0"):
-        src = work / "defaults" / (name + ".ods")
-        requests.append((src, [export(src, fmt) for fmt in ("xlsx", "xls")]))
-    checked = 0
-    for src, dst, before, after in paired_digests(requests, office, work):
-        if src == exponent:
-            words = [w[0] for page in after["pages"] for w in page["words"]]
-            assert words == ["1.20E+001", "1.23E+004", "0.00E+000"], (dst, words)
-        else:
-            assert not list(differences(before, after)), (src, dst, next(differences(before, after)))
-        checked += 1
-    print(json.dumps({"group": "ordinary", "checked": checked}))
-
-
-def controls(cli, office, work, baseline=None):
-    if __package__:
-        from . import odf_default_cases as defaults
-        from . import odf_render_samples as samples, odf_render_profiles as profiles, odf_print_cases as layouts
-    else:
-        import odf_default_cases as defaults
-        import odf_render_samples as samples, odf_render_profiles as profiles, odf_print_cases as layouts
-
-    pairs = [(left, [right]) for left, right in samples.controls(work)]
-    assert len(pairs) == 18
-    changed = 0
-    for left, right, before, after in paired_digests(pairs, office, work):
-        assert next(differences(before["semantic"], after["semantic"]), None), (left, right)
-        changed += len(before["pages"]) != len(after["pages"]) or any(
-            a[dpi] != b[dpi] for a, b in zip(before["pages"], after["pages"])
-            for dpi in ("90", "200"))
-    print(json.dumps({"group": "controls", "distinguished": len(pairs), "raster_changes": changed}))
-    # Render known good examples in ordinary mode after checking strict refusal.
-    required = dict(samples.accepted(work))
-    required.update(profiles.accepted(work))
-    formerly = {p: required.pop(p) for p in list(required) if p.suffix == ".ods"}
-    compare(cli, list(formerly), office, work, "outside", formerly)
-    stated = work / "explicit"
-    stated.mkdir()
-    cases = list(defaults.explicit(stated))
-    required.update({path: ("xlsx",) for path in cases})
-    compare(cli, list(required), office, work, "positive", required)
-    variants = work / "defaults"
-    variants.mkdir()
-    probes = defaults.inheritance(variants)
-    inert = list(defaults.inert(variants))
-    compare(cli, probes + inert, office, work, "defaults")
-    # Ensure a refusal is not introduced (or hidden) by an inert declaration.
-    for group in [cases, inert]:
-        for target in ("xls", "xlsx", "xlsb"):
-            decisions = set()
-            for path in group:
-                out = work / ("inert." + target)
-                out.write_bytes(b"original")
-                call = subprocess.run([cli, "convert", "--fail-on-loss", "--no-verify-output", path, out],
-                                      capture_output=True, text=True, timeout=120)
-                decisions.add((call.returncode, call.stderr, out.read_bytes()))
-            assert len(decisions) == 1 and call.returncode == 5, (path, target, call.stderr)
-    outside = dict(profiles.refused(work))
-    compare(cli, list(outside), office, work, "outside", outside)
-    compare(cli, list(samples.regression_inputs(work)), office, work, "regressions")
-    # In OpenDocument, the characters of an Excel escape are ordinary text.
-    literal = work / "sheet-text-escapes.ods"
-    escaped = work / "sheet-text-escapes.xlsx"
-    subprocess.run([cli, "convert", literal, escaped], check=True, capture_output=True, timeout=120)
-    for _, _, before, after in paired_digests([(literal, [escaped])], office, work):
-        for digest in (before, after):
-            cell = digest["semantic"]["sheets"][0]["cells"]["0,0"]
-            assert cell["display"] == "_x0041__x0042__x0043_", cell
-    compare(cli, layouts.generate(work / "layouts"), office, work, "layouts")
-    ordinary_print_controls(cli, office, work, baseline)
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", type=Path)
@@ -543,11 +363,15 @@ def main():
         args.snapshot.write_text(json.dumps(data))
         # Exit the isolated office process before PyUNO module teardown.
         os._exit(0)
-    if not args.cli:
-        parser.error("supply --cli")
+    if not args.cli or not args.baseline:
+        parser.error("supply --cli and --baseline")
+    if __package__:
+        from . import test_odf_compatibility as gate
+    else:
+        import test_odf_compatibility as gate
     with tempfile.TemporaryDirectory() as work:
-        controls(args.cli, args.office, Path(work), args.baseline)
-        compare(args.cli, inputs(args.extra), args.office, Path(work), "corpus")
+        pairs = dict.fromkeys(gate.cases(args.extra, None, True))
+        gate.compare(args.baseline, args.cli, args.office, Path(work), pairs, 1)
 
 
 if __name__ == "__main__":

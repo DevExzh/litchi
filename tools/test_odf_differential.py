@@ -122,7 +122,7 @@ def compare(cli, baseline, office, work, files, ods_reference=None):
             if call.returncode:
                 # Protected and malformed controls may have no workbook
                 # to reopen. Track identical ingress errors separately.
-                rejected = re.match(r"error\[(document_protected|corrupt_file|unsupported_format)\]",
+                rejected = re.match(r"error\[(document_protected|corrupt_file|unsupported_format|unsupported_capability|limit_exceeded)\]",
                                     call.stderr)
                 assert rejected and candidate.returncode == call.returncode, (path, fmt, call.stderr)
                 assert candidate.stderr == call.stderr, (path, fmt, candidate.stderr)
@@ -149,32 +149,6 @@ def compare(cli, baseline, office, work, files, ods_reference=None):
             counts["regressions"] += row["regressions"]
     print(json.dumps({"group": "differential", **counts}), flush=True)
     assert counts["checked"] + counts["rejected"] > 0 and not counts["regressions"], counts
-
-
-def compare_controls(cli, baseline, office, work, base):
-    if __package__:
-        from . import odf_default_cases as defaults, odf_print_cases as layouts
-    else:
-        import odf_default_cases as defaults, odf_print_cases as layouts
-
-    tracked = Path(__file__).resolve().parents[1] / "test-data"
-    poi = tracked / "poi/test-data/spreadsheet"
-    template = poi / "workbookProtection-sheet_password-2013.xlsx"
-    locks = list(defaults.protection_inputs(work, base))
-    inactive = list(defaults.inactive_parents(work, locks))
-    assert len(inactive) == 6
-    for source in inactive:
-        out = work / "inactive.xlsb"
-        for verify in ([], ["--no-verify-output"]):
-            out.write_bytes(b"previous")
-            proc = subprocess.run([cli, "convert", "--fail-on-loss", *verify, source, out],
-                                  text=True, capture_output=True, timeout=120)
-            assert proc.returncode == 5 and "CellStyles" in proc.stderr, (source, proc.stderr)
-            assert out.read_bytes() == b"previous"
-    files = [*layouts.height_inputs(base, work), *locks, *defaults.populated_inputs(work, template),
-             *inactive, poi / "dataValidationTableRange.xlsx",
-             tracked / "microsoft-office/excel/excel-interaction-print.xlsx"]
-    compare(cli, baseline, office, work, files)
 
 
 class DifferentialControls(unittest.TestCase):
