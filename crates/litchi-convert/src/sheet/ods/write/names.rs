@@ -92,7 +92,8 @@ pub(super) fn write_names(
         }
         // A named range needs a sheet qualifier; an expression can keep a
         // reference relative to the sheet on which the name is used.
-        let local_reference = matches!(expr, Expr::Reference(r) if r.scope == litchi_sheet::formula::SheetScope::Local);
+        let local_reference = super::super::extended_export(rec)
+            && matches!(expr, Expr::Reference(r) if r.scope == litchi_sheet::formula::SheetScope::Local);
         let (tag, attr, value) =
             if let Some(addr) = address(expr, &base).filter(|_| !local_reference) {
                 ("named-range", "cell-range-address", addr)

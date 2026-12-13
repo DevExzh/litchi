@@ -10,7 +10,7 @@ mod styles;
 mod table;
 
 use crate::shared::odf::{
-    meta::meta_xml,
+    meta::{meta_xml, normalized_meta_xml},
     package::{self, Kind, NAMESPACES, StylesXml},
 };
 use crate::sheet::model::*;
@@ -58,7 +58,12 @@ pub(in crate::sheet) fn write(
             .as_bytes(),
         )?;
         pkg.add_xml("settings.xml", settings::settings(book).as_bytes())?;
-        pkg.add_xml("meta.xml", meta_xml(&book.properties).as_bytes())
+        let meta = if super::extended_export(rec) {
+            normalized_meta_xml(&book.properties)
+        } else {
+            meta_xml(&book.properties)
+        };
+        pkg.add_xml("meta.xml", meta.as_bytes())
     })?;
     let limits = options.reopen_limits;
     let source_limits = litchi_odf_common::SourceLimits::builder()

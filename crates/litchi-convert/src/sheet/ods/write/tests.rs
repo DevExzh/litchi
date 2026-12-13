@@ -1065,8 +1065,15 @@ fn error_cache_uses_standard_string_attributes_and_an_error_formula() {
         sheets: vec![sheet],
         ..Default::default()
     };
-    let opts = Options::new().on_loss(OnLoss::Fail);
-    let bytes = write(&book, &Default::default(), &mut Recorder::new(&opts)).unwrap();
+    let strict = Options::new().on_loss(OnLoss::Fail);
+    let legacy = write(&book, &Default::default(), &mut Recorder::new(&strict)).unwrap();
+    assert!(part(&legacy, "content.xml").contains(r#"calcext:value-type="error""#));
+    let bytes = write(
+        &book,
+        &Default::default(),
+        &mut Recorder::new(&Options::new()),
+    )
+    .unwrap();
     let xml = part(&bytes, "content.xml");
     assert!(!xml.contains("calcext:value-type"));
     assert!(xml.contains(r##"o:string-value="#NUM!""##));
@@ -1105,6 +1112,9 @@ fn workbook_names_can_follow_the_calling_sheet() {
     let opts = Options::new();
     let bytes = write(&book, &Default::default(), &mut Recorder::new(&opts)).unwrap();
     assert!(part(&bytes, "content.xml").contains(r#"table:expression="of:=[.$A$1]""#));
+    let strict = Options::new().on_loss(OnLoss::Fail);
+    let legacy = write(&book, &Default::default(), &mut Recorder::new(&strict)).unwrap();
+    assert!(part(&legacy, "content.xml").contains("table:cell-range-address="));
 }
 
 #[test]
@@ -1160,4 +1170,14 @@ fn identifiers_have_one_numeric_field_with_positioned_separators() {
     assert!(!loss);
     assert_eq!(xml.matches(">USD</number:text>").count(), 2);
     assert!(xml.contains(">&amp;</number:embedded-text>"));
+}
+
+#[test]
+fn strict_number_styles_keep_separate_literal_and_field_tokens() {
+    let mut xml = String::new();
+    numfmt::export_style(r#"0.0 "kg""#, "N", &mut xml, false);
+    assert!(xml.contains("</number:text><number:text>kg</number:text>"));
+    xml.clear();
+    numfmt::export_style("000-00-0000", "N", &mut xml, false);
+    assert_eq!(xml.matches("<number:number ").count(), 3);
 }

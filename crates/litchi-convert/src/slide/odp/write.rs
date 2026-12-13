@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::shared::odf::{
-    meta::meta_xml,
+    meta::normalized_meta_xml as meta_xml,
     names::{AutoStyles as Registry, Names},
     package::{self, Kind, StylesXml},
     xml::escaped,

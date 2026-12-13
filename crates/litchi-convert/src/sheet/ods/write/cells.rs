@@ -155,10 +155,18 @@ impl Cells<'_> {
                     Err(_) => rec.degraded(Category::Cells, loc, Reason::NotRepresentable)?,
                     Ok(_) => {},
                 }
-                let _ = write!(
-                    out,
-                    r#" o:value-type="string" o:string-value="{text}"><text:p>{text}</text:p></{tag}>"#
-                );
+                if super::super::extended_export(rec) {
+                    let _ = write!(
+                        out,
+                        r#" o:value-type="string" o:string-value="{text}"><text:p>{text}</text:p></{tag}>"#
+                    );
+                } else {
+                    // Established strict exports use the Calc extension for cached errors.
+                    let _ = write!(
+                        out,
+                        r#" o:value-type="string" calcext:value-type="error"><text:p>{text}</text:p></{tag}>"#
+                    );
+                }
             },
             Value::Text(id) if self.iso_dates.contains(id) => {
                 let value = &self.book.strings[*id as usize].text;

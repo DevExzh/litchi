@@ -36,6 +36,7 @@ struct Section {
     color: Option<&'static str>,
     elapsed: bool,
     approximate: bool,
+    extended: bool,
     number_seen: bool,
     scientific: bool,
     incompatible: bool,
@@ -64,8 +65,8 @@ impl Section {
         self.number_seen = true;
     }
 
-    fn finish(mut self, fallback: bool) -> Self {
-        if fallback && (self.incompatible || (self.scientific && self.kind != Kind::Number)) {
+    fn finish(mut self) -> Self {
+        if self.extended && (self.incompatible || (self.scientific && self.kind != Kind::Number)) {
             self.kind = Kind::Number;
             self.parts = r#"<number:number number:min-integer-digits="1"/>"#.into();
             self.approximate = true;
@@ -93,7 +94,7 @@ impl Section {
         } else {
             "text"
         };
-        if tag == "text" && self.parts.ends_with("</number:text>") {
+        if self.extended && tag == "text" && self.parts.ends_with("</number:text>") {
             self.parts
                 .truncate(self.parts.len() - "</number:text>".len());
         } else {
@@ -298,8 +299,9 @@ impl Section {
     }
 }
 
-fn section() -> Section {
+fn section(extended: bool) -> Section {
     Section {
+        extended,
         kind: Kind::Number,
         parts: String::new(),
         elapsed: false,
@@ -321,7 +323,7 @@ pub(super) fn export_style(
     code: &str,
     name: &str,
     out: &mut String,
-    fallback: bool,
+    extended: bool,
 ) -> (Kind, bool) {
     if let Some(digits) = match code {
         "# ?/?" => Some(1),
@@ -336,13 +338,13 @@ pub(super) fn export_style(
         return (Kind::Number, false);
     }
     let mut sections = Vec::new();
-    let mut current = section();
+    let mut current = section(extended);
     let mut chars = code.chars().peekable();
     let mut last_time = None;
     while let Some(c) = chars.next() {
         if c == ';' {
-            sections.push(current.finish(fallback));
-            current = section();
+            sections.push(current.finish());
+            current = section(extended);
             last_time = None;
             continue;
         }
@@ -350,10 +352,10 @@ pub(super) fn export_style(
             let literal = chars.by_ref().take_while(|&v| v != '"').collect::<String>();
             // Quoted currency names and symbols are literal display text.
             // More than one currency-symbol child would be invalid ODF.
-            current.emit_literal(&literal, !fallback);
+            current.emit_literal(&literal, !extended);
         } else if c == '\\' {
             if let Some(quoted) = chars.next() {
-                current.emit_literal(&quoted.to_string(), !fallback);
+                current.emit_literal(&quoted.to_string(), !extended);
             }
         } else if c == '_' || c == '*' {
             chars.next();
@@ -401,7 +403,11 @@ pub(super) fn export_style(
                 .eq_ignore_ascii_case("m/pm")
         {
             chars.by_ref().nth(3);
-            current.select(Kind::Time);
+            if extended {
+                current.select(Kind::Time);
+            } else {
+                current.kind = Kind::Time;
+            }
             current.parts.push_str("<number:am-pm/>");
         } else if "ymdhs".contains(c.to_ascii_lowercase()) {
             let unit = c.to_ascii_lowercase();
@@ -437,7 +443,7 @@ pub(super) fn export_style(
                 }
             }
             current.approximate |= pattern.contains('?');
-            if !fallback || !current.grouped_digits(&pattern, &mut chars) {
+            if !extended || !current.grouped_digits(&pattern, &mut chars) {
                 current.decimal(&pattern);
             }
         } else if c == '@' {
@@ -451,7 +457,7 @@ pub(super) fn export_style(
             current.literal(&c.to_string());
         }
     }
-    sections.push(current.finish(fallback));
+    sections.push(current.finish());
     let default = &sections[0];
     let mut maps = String::new();
     for (index, other) in sections.iter().enumerate().skip(1).take(2) {

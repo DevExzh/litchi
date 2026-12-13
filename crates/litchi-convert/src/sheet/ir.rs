@@ -127,14 +127,16 @@ fn read(
             #[cfg(feature = "ods")]
             if target == FileFormat::Ods {
                 let mut ods_details = super::ods::SourceDetails::default();
-                for sheet in package.workbook().sheets() {
-                    if sheet.kind() == litchi_xlsx::WorksheetKind::Worksheet
-                        && sheet
-                            .defaults()
-                            .map_err(|e| Error::read(source, e))?
-                            .is_some_and(|d| d.hidden())
-                    {
-                        ods_details.hidden_rows.insert(sheet.position());
+                if super::ods::extended_export(recorder) {
+                    for sheet in package.workbook().sheets() {
+                        if sheet.kind() == litchi_xlsx::WorksheetKind::Worksheet
+                            && sheet
+                                .defaults()
+                                .map_err(|e| Error::read(source, e))?
+                                .is_some_and(|d| d.hidden())
+                        {
+                            ods_details.hidden_rows.insert(sheet.position());
+                        }
                     }
                 }
                 let workbook = xlsx::read::read_for_ods(&package, recorder, |id| {
