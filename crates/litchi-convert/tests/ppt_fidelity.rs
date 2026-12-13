@@ -656,3 +656,84 @@ fn a_legacy_preset_substitution_is_a_loss_even_without_extended_timing() {
         .is_err()
     );
 }
+
+#[test]
+fn inserted_timing_and_a_native_merged_table_survive_conversion() {
+    use litchi_ppt::slide_order::{Position, SlideAdvance, SlideTransitionVisual, TableChange};
+    use litchi_ppt::{TransitionDirection, TransitionSpeed, TransitionType};
+    let mut writer = litchi_ppt::writer::Builder::new();
+    let slide = writer.add_slide().unwrap();
+    let mut table = litchi_ppt::writer::Table::new(3, 3).unwrap();
+    table.set_cell_text(1, 1, "Combined").unwrap();
+    writer.add_table(slide, 50, 50, table).unwrap();
+    let source = writer.build().unwrap();
+    let pos = Position::new(0);
+    let mut edit = source.edit().unwrap();
+    edit.change_table(
+        litchi_ppt::text_edit::Target::new(pos, pos),
+        TableChange::Merge {
+            row: Position::new(1),
+            column: Position::new(1),
+            rows: 2,
+            columns: 2,
+        },
+    )
+    .unwrap();
+    let visual = SlideTransitionVisual::new(
+        TransitionType::Wipe,
+        TransitionDirection::FromLeft,
+        TransitionSpeed::Fast,
+    )
+    .unwrap();
+    edit.insert_slide_timing(
+        pos,
+        SlideAdvance::automatic(5000).unwrap(),
+        Some(visual),
+        false,
+    )
+    .unwrap();
+    let binary = edit.commit().unwrap().into_package();
+    let converted = convert(
+        &binary.to_bytes().unwrap(),
+        FileFormat::Pptx,
+        &Options::new(),
+    )
+    .unwrap();
+    let package = litchi_pptx::Package::from_bytes(&converted.output).unwrap();
+    let deck = litchi_pptx::authoring::read(&package).unwrap();
+    let slide = &deck.slides[0];
+    let transition = slide.transition.as_ref().unwrap();
+    assert_eq!(transition.after_ms, Some(5000));
+    assert!(!transition.on_click);
+    let litchi_pptx::authoring::ShapeKind::Table(table) = &slide.shapes[0].kind else {
+        panic!("expected an editable table")
+    };
+    assert_eq!((table.rows.len(), table.columns.len()), (3, 3));
+    let cell = &table.rows[1].1[1];
+    assert_eq!(cell.text.text(), "Combined");
+    assert_eq!((cell.grid_span, cell.row_span), (2, 2));
+}
+
+#[test]
+fn a_new_notes_page_converts_on_the_selected_slide_only() {
+    use litchi_ppt::slide_order::Position;
+    let original = include_bytes!("../../../test-data/govdocs1/ppt/213579.ppt");
+    let package = litchi_ppt::Package::from_bytes(original).unwrap();
+    let mut edit = package.edit().unwrap();
+    edit.add_notes_page(Position::new(0), "Speaker 123")
+        .unwrap();
+    let binary = edit.commit().unwrap().into_package();
+    let result = convert(
+        &binary.to_bytes().unwrap(),
+        FileFormat::Pptx,
+        &Options::new(),
+    )
+    .unwrap();
+    let package = litchi_pptx::Package::from_bytes(&result.output).unwrap();
+    let model = litchi_pptx::authoring::read(&package).unwrap();
+    assert_eq!(
+        model.slides[0].notes.as_ref().unwrap().text(),
+        "Speaker 123"
+    );
+    assert!(model.slides[1].notes.is_none());
+}
