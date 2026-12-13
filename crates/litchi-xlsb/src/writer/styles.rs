@@ -40,7 +40,8 @@ pub struct StylesWriter {
     fills: Vec<Fill>,
     /// Custom borders (index 0 is the default border)
     borders: Vec<Border>,
-    cell_xfs: Vec<(CellFormat, u8)>,
+    cell_xfs: Vec<(CellFormat, u8, u16)>,
+    named: Vec<(usize, String)>,
     default_protection: u8,
     number_formats: Vec<String>,
     /// Differential formatting styles referenced by conditional formatting rules
@@ -61,6 +62,7 @@ impl StylesWriter {
             ],
             borders: vec![Border::default()],
             cell_xfs: Vec::new(),
+            named: Vec::new(),
             default_protection: LOCKED,
             number_formats: Vec::new(),
             dxfs: Vec::new(),
@@ -137,7 +139,7 @@ impl StylesWriter {
     ///
     /// The returned index includes the writer's built-in default XF at zero.
     pub fn add_cell_xf(&mut self, format: CellFormat) -> usize {
-        self.cell_xfs.push((format, LOCKED));
+        self.cell_xfs.push((format, LOCKED, 0));
         self.cell_xfs.len()
     }
 
@@ -165,6 +167,39 @@ impl StylesWriter {
                 .ok_or(Error::InvalidFormat("missing cell format for protection"))?
                 .1 = flags;
         }
+        Ok(())
+    }
+
+    /// Give an existing, non-default cell XF a named style with matching
+    /// properties. The emitted cell XF refers to that style as its parent.
+    ///
+    /// # Errors
+    ///
+    /// Rejects a missing XF, a repeated name, or a name outside the format limits.
+    pub fn name_cell_xf(&mut self, index: usize, name: &str) -> Result<()> {
+        if name.is_empty()
+            || name.encode_utf16().count() > 255
+            || name.chars().any(char::is_control)
+            || name.eq_ignore_ascii_case("Normal")
+            || self.named.iter().any(|(_, s)| s.eq_ignore_ascii_case(name))
+        {
+            return Err(Error::InvalidFormat("invalid or duplicate cell style name"));
+        }
+        let Some((_, _, parent)) = index.checked_sub(1).and_then(|i| self.cell_xfs.get_mut(i))
+        else {
+            return Err(Error::InvalidFormat(
+                "a named style requires a registered cell format",
+            ));
+        };
+        let id = u16::try_from(self.named.len() + 1)
+            .map_err(|_range| Error::InvalidFormat("too many named cell styles"))?;
+        if id == u16::MAX || *parent != 0 {
+            return Err(Error::InvalidFormat(
+                "named style cannot be assigned to this cell format",
+            ));
+        }
+        *parent = id;
+        self.named.push((index - 1, name.to_owned()));
         Ok(())
     }
 
@@ -354,12 +389,16 @@ impl StylesWriter {
     fn write_default_cell_style_xfs<W: Write>(&self, writer: &mut Encoder<W>) -> Result<()> {
         let mut count_data = Vec::new();
         let mut temp_writer = Encoder::new(&mut count_data, crate::raw::Limits::DEFAULT);
-        temp_writer.write_u32(1)?; // one style XF
+        temp_writer.write_u32(1 + self.named.len() as u32)?;
         writer.write_record(kind::BEGIN_CELL_STYLE_XFS, &count_data)?;
 
         // Parent index 0xFFFF to indicate no parent XF, matching SheetJS.
         Self::write_xf_record(writer, 0xFFFF, LOCKED)?;
 
+        for (index, _) in &self.named {
+            let (xf, flags, _) = &self.cell_xfs[*index];
+            Self::write_cell_xf_record(writer, xf, *flags, u16::MAX)?;
+        }
         writer.write_record(kind::END_CELL_STYLE_XFS, &[])?;
         Ok(())
     }
@@ -373,8 +412,8 @@ impl StylesWriter {
 
         // Parent index 0 for the normal cell XF.
         Self::write_xf_record(writer, 0, self.default_protection)?;
-        for (xf, flags) in &self.cell_xfs {
-            Self::write_cell_xf_record(writer, xf, *flags)?;
+        for (xf, flags, parent) in &self.cell_xfs {
+            Self::write_cell_xf_record(writer, xf, *flags, *parent)?;
         }
 
         writer.write_record(kind::END_CELL_XFS, &[])?;
@@ -385,7 +424,7 @@ impl StylesWriter {
     fn write_default_styles<W: Write>(&self, writer: &mut Encoder<W>) -> Result<()> {
         let mut count_data = Vec::new();
         let mut temp_writer = Encoder::new(&mut count_data, crate::raw::Limits::DEFAULT);
-        temp_writer.write_u32(1)?; // one style: Normal
+        temp_writer.write_u32(1 + self.named.len() as u32)?;
         writer.write_record(kind::BEGIN_STYLES, &count_data)?;
 
         let mut style_data = Vec::new();
@@ -403,6 +442,16 @@ impl StylesWriter {
         sw.write_wide_string("Normal")?;
 
         writer.write_record(kind::STYLE, &style_data)?;
+        for (i, (_, name)) in self.named.iter().enumerate() {
+            style_data.clear();
+            let mut sw = Encoder::new(&mut style_data, crate::raw::Limits::DEFAULT);
+            sw.write_u32(1 + i as u32)?;
+            sw.write_u16(0)?; // User-defined, visible style
+            sw.write_u8(0xff)?;
+            sw.write_u8(0)?;
+            sw.write_wide_string(name)?;
+            writer.write_record(kind::STYLE, &style_data)?;
+        }
         writer.write_record(kind::END_STYLES, &[])?;
         Ok(())
     }
@@ -561,10 +610,11 @@ impl StylesWriter {
         writer: &mut Encoder<W>,
         xf: &CellFormat,
         protection: u8,
+        parent: u16,
     ) -> Result<()> {
         let mut data = Vec::with_capacity(16);
         let mut temp = Encoder::new(&mut data, crate::raw::Limits::DEFAULT);
-        temp.write_u16(0)?;
+        temp.write_u16(parent)?;
         temp.write_u16(xf.num_fmt_id as u16)?;
         temp.write_u16(xf.font_id as u16)?;
         temp.write_u16(xf.fill_id as u16)?;
@@ -737,6 +787,32 @@ mod tests {
     use crate::package::styles_table::StylesTable;
 
     #[test]
+    fn named_child_keeps_an_identical_style_xf() {
+        let mut styles = StylesWriter::new();
+        let index = styles.add_cell_xf(CellFormat {
+            num_fmt_id: 2,
+            ..CellFormat::default()
+        });
+        styles.name_cell_xf(index, "Amount").unwrap();
+        assert!(styles.name_cell_xf(index, "Other").is_err());
+        let mut bytes = Vec::new();
+        let mut encoder = Encoder::new(&mut bytes, crate::raw::Limits::DEFAULT);
+        styles.write_default_cell_style_xfs(&mut encoder).unwrap();
+        styles.write_default_cell_xfs(&mut encoder).unwrap();
+        styles.write_default_styles(&mut encoder).unwrap();
+        let xfs = bytes
+            .windows(18)
+            .filter(|r| u16::from(r[0]) == kind::XF.get() && r[1] == 16)
+            .map(|r| (&r[2..4], &r[4..6]))
+            .collect::<Vec<_>>();
+        assert_eq!(xfs.len(), 4);
+        assert_eq!(xfs[1].0, &[255, 255]);
+        assert_eq!(xfs[3].0, &[1, 0]);
+        assert_eq!(xfs[1].1, xfs[3].1);
+        assert_eq!(xfs[1].1, &[2, 0]);
+    }
+
+    #[test]
     fn explicit_protection_changes_only_the_selected_binary_format() {
         let mut styles = StylesWriter::new();
         let first = styles.add_cell_xf(CellFormat::default());
@@ -753,7 +829,7 @@ mod tests {
             .unwrap();
         let flags = bytes
             .windows(18)
-            .filter(|record| record[0] == kind::XF as u8 && record[1] == 16)
+            .filter(|record| u16::from(record[0]) == kind::XF.get() && record[1] == 16)
             .map(|record| (record[15] & 0x30, record[16] & 0x20))
             .collect::<Vec<_>>();
         assert_eq!(
@@ -779,6 +855,7 @@ mod tests {
             &mut Encoder::new(&mut bytes, crate::raw::Limits::DEFAULT),
             &CellFormat::default(),
             LOCKED,
+            0,
         )
         .unwrap();
         assert_ne!(bytes[bytes.len() - 3] & 0x10, 0);

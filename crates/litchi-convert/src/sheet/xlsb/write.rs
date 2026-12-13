@@ -324,6 +324,48 @@ fn register_styles(
             .map_err(write_error)?;
         indexes[xf_index as usize] = id as u32;
     }
+    if source == FileFormat::Ods && workbook.styles.cell_styles.len() > 1 {
+        // A named numeric parent can be preserved directly when its
+        // effective child has exactly the same properties.
+        let mut parents = BTreeMap::new();
+        for (xf, &id) in workbook.styles.cell_xfs.iter().zip(&indexes) {
+            if let Some(parent) = xf.parent
+                && parent != 0
+                && id != 0
+            {
+                let mut detached = xf.clone();
+                detached.parent = None;
+                if workbook.styles.style_xfs.get(parent as usize) == Some(&detached) {
+                    parents.insert(parent, id);
+                } else {
+                    recorder.degraded(
+                        Category::CellStyles,
+                        Location::Document,
+                        Reason::NotRepresentable,
+                    )?;
+                }
+            }
+        }
+        for style in workbook
+            .styles
+            .cell_styles
+            .iter()
+            .filter(|s| s.builtin.is_none())
+        {
+            if !parents.get(&style.xf).is_some_and(|&id| {
+                builder
+                    .styles_mut()
+                    .name_cell_xf(id as usize, &style.name)
+                    .is_ok()
+            }) {
+                recorder.dropped(
+                    Category::CellStyles,
+                    Location::Document,
+                    Reason::NotRepresentable,
+                )?;
+            }
+        }
+    }
     Ok(indexes)
 }
 

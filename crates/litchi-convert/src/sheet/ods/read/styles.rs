@@ -187,7 +187,8 @@ impl<'a> Formats<'a> {
                     )?;
                     continue;
                 }
-                if target == FileFormat::Xlsb {
+                if target == FileFormat::Xlsb && n.attribute((STYLENS, "data-style-name")).is_none()
+                {
                     rec.dropped(
                         Category::CellStyles,
                         Location::Document,
