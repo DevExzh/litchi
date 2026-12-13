@@ -439,7 +439,8 @@ impl EditError {
             },
             Self::Formula(error) => match error {
                 litchi_numbers::formula::Error::Limit { .. } => Code::LimitExceeded,
-                litchi_numbers::formula::Error::UnsupportedFunction => Code::UnsupportedCapability,
+                litchi_numbers::formula::Error::UnsupportedFunction
+                | litchi_numbers::formula::Error::InexactLiteral => Code::UnsupportedCapability,
                 _ => Code::InvalidValue,
             },
             Self::Create(error) => match error {

@@ -769,6 +769,69 @@ impl Compiled {
     }
 }
 
+/// Numbers cell predicates retain an exact decimal literal for both
+/// the value and text routes. Keep this type separate from binary64 Facts.
+#[cfg(feature = "numbers")]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct NumbersDecimal {
+    op: CompareOp,
+    expected: litchi_numbers::cell::Decimal,
+}
+
+#[cfg(feature = "numbers")]
+impl NumbersDecimal {
+    fn unsupported() -> Error {
+        Error::new(
+            Code::UnsupportedCapability,
+            "Numbers cannot compare this value exactly",
+        )
+        .with_format(litchi_core::FileFormat::Numbers)
+    }
+
+    pub(crate) fn compile(op: Option<CompareOp>, literal: &str) -> Result<Option<Self>> {
+        let Some(op) = op else { return Ok(None) };
+        if op == CompareOp::Contains {
+            return Ok(None);
+        }
+        match literal.trim().parse() {
+            Ok(expected) => Ok(Some(Self { op, expected })),
+            Err(litchi_numbers::cell::DecimalError::Syntax)
+                if number_and_unit(literal).0.is_none() =>
+            {
+                Ok(None)
+            },
+            Err(_) => Err(Self::unsupported()),
+        }
+    }
+
+    pub(crate) fn eval(self, actual: Option<Scalar<'_>>) -> Result<bool> {
+        use litchi_numbers::cell::{Decimal, DecimalError, exact_decimal};
+        let actual = match actual {
+            Some(Scalar::Int(value)) => {
+                Decimal::new(value.is_negative(), u128::from(value.unsigned_abs()), 0)
+                    .map_err(|_| Self::unsupported())?
+            },
+            Some(Scalar::Number(value)) => exact_decimal(value).ok_or_else(Self::unsupported)?,
+            Some(Scalar::Text(text)) => match text.trim().parse::<Decimal>() {
+                Ok(value) => value,
+                Err(DecimalError::Syntax) => return Ok(self.op == CompareOp::Ne),
+                Err(DecimalError::Range) => return Err(Self::unsupported()),
+            },
+            _ => return Ok(self.op == CompareOp::Ne),
+        };
+        let order = actual.numeric_cmp(self.expected);
+        Ok(match self.op {
+            CompareOp::Eq => order.is_eq(),
+            CompareOp::Ne => !order.is_eq(),
+            CompareOp::Gt => order.is_gt(),
+            CompareOp::Ge => order.is_ge(),
+            CompareOp::Lt => order.is_lt(),
+            CompareOp::Le => order.is_le(),
+            _ => return Err(Self::unsupported()),
+        })
+    }
+}
+
 impl std::fmt::Debug for Test<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Test").finish_non_exhaustive()

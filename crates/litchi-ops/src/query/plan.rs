@@ -440,6 +440,12 @@ impl CondPlan<'_> {
 pub(crate) enum Target {
     /// The kind cannot have the key: the condition sees it absent.
     Absent(Compiled),
+    /// An exact Numbers cell predicate, evaluated before scalar coercion.
+    #[cfg(feature = "numbers")]
+    NumbersDecimal {
+        index: u16,
+        test: crate::value::compare::NumbersDecimal,
+    },
     /// A declared property, by index into the kind's property table.
     Prop {
         /// The property's index.

@@ -874,6 +874,28 @@ impl<'q, 'f, N: Inspect<'f>> Compiler<'q, 'f, N> {
             None => {
                 for ordinal in ordinals(kinds) {
                     let (key, target) = self.target(ordinal, name, &test)?;
+                    #[cfg(feature = "numbers")]
+                    let (key, target) = if N::FORMAT == litchi_core::FileFormat::Numbers
+                        && self.spec(ordinal).kind.name() == "cell"
+                        && (matches!(target, Target::Text(_))
+                            || matches!(target, Target::Prop { index, .. }
+                                if self.spec(ordinal).props[usize::from(index)].name == "value"))
+                        && let Some(predicate) = compare::NumbersDecimal::compile(op, &literal)?
+                    {
+                        // Both the text and value keys use the same typed cell
+                        // amount. The display text of a float can be abbreviated.
+                        let (index, _) = find_prop(self.spec(ordinal), "value")
+                            .ok_or_else(|| internal("a Numbers cell has no value property"))?;
+                        (
+                            TargetKey::NumbersDecimal,
+                            Target::NumbersDecimal {
+                                index,
+                                test: predicate,
+                            },
+                        )
+                    } else {
+                        (key, target)
+                    };
                     known |= key != TargetKey::Absent;
                     let index = match keys.iter().position(|seen| *seen == key) {
                         Some(index) => index,
@@ -891,7 +913,11 @@ impl<'q, 'f, N: Inspect<'f>> Compiler<'q, 'f, N> {
             self.unknown_key(name, kinds);
         }
         if op.is_some() {
-            if test(None).warning().is_some() {
+            #[cfg(feature = "numbers")]
+            let numeric_cell = keys.contains(&TargetKey::NumbersDecimal);
+            #[cfg(not(feature = "numbers"))]
+            let numeric_cell = false;
+            if !numeric_cell && test(None).warning().is_some() {
                 self.plan.diagnostics.push(Diagnostic::new(
                     DiagnosticKind::NonNumeric,
                     name,
@@ -1125,6 +1151,8 @@ impl<'q, 'f, N: Inspect<'f>> Compiler<'q, 'f, N> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TargetKey {
     Absent,
+    #[cfg(feature = "numbers")]
+    NumbersDecimal,
     Prop(u16, ValueType),
     Text,
     Type,

@@ -1487,6 +1487,11 @@ where
         let literal = cond.literal.as_ref();
         Ok(match target {
             Target::Absent(test) => test.eval(literal, None),
+            #[cfg(feature = "numbers")]
+            Target::NumbersDecimal { index, test } => {
+                let value = nav.prop(candidate.node, usize::from(index))?;
+                test.eval(value.as_ref().map(Value::as_scalar))?
+            },
             Target::Prop { index, test } => {
                 let value = if cond.direct || N::INDIVIDUAL_PROPERTIES {
                     nav.prop(candidate.node, usize::from(index))?
