@@ -380,3 +380,32 @@ fn a_disputed_subrange_does_not_split_identically_formatted_text() {
 }
 
 mod sequences;
+
+#[test]
+fn plain_retains_inherited_proofing_and_highlight_in_explicit_format_queries() {
+    // A paragraph style supplies yellow and three language IDs. The
+    // inline view of sprmCPlain starts with an empty property record.
+    let paragraph = [
+        0x0c, 0x2a, 7, 0x73, 0x48, 9, 4, 0x74, 0x48, 9, 4, 0x5f, 0x48, 1, 4, 0x70, 0x68, 0x12,
+        0x34, 0x56, 0, 0x39, 8, 0,
+    ];
+    let mut bytes = document(&[], &[], &[], PLAIN);
+    bytes[11424..11448].copy_from_slice(&paragraph);
+    let input = open_bytes(bytes.clone()).unwrap();
+    let run = input.get(RUN).unwrap();
+    for (key, value) in [
+        ("highlight", "yellow"),
+        ("lang.latin", "en-US"),
+        ("lang.ea", "en-US"),
+        ("lang.cs", "ar-SA"),
+    ] {
+        let mut format = run.view().format().unwrap();
+        assert_eq!(
+            format.find(|p| p.key() == key).unwrap().to_string(),
+            value,
+            "{key}"
+        );
+        let result = input.set(RUN, props! {Key::wire(key)=>value}).unwrap();
+        assert!(result.to_bytes().unwrap() == bytes, "{key}");
+    }
+}

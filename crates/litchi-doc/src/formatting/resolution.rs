@@ -493,6 +493,16 @@ pub struct RunValues {
     pub underline: UnderlineStyle,
     /// Last known font size in half-points.
     pub size: Option<u16>,
+    /// Font table index for ASCII text.
+    pub font: Option<u16>,
+    /// Text colour.
+    pub color: Option<(u8, u8, u8)>,
+    /// Highlight colour.
+    pub highlight: Option<crate::parts::chp::HighlightColor>,
+    /// Character spacing in twips.
+    pub spacing: Option<i16>,
+    /// Latin, East Asian and complex-script language identifiers.
+    pub languages: [Option<u16>; 3],
 }
 
 impl From<&CharacterProperties> for RunValues {
@@ -504,6 +514,11 @@ impl From<&CharacterProperties> for RunValues {
             double_strike: p.is_double_strikethrough,
             underline: p.underline,
             size: p.font_size,
+            font: p.font_index,
+            color: p.color,
+            highlight: p.highlight,
+            spacing: p.char_spacing,
+            languages: [p.language_id, p.language_id_fe, p.language_id_bidi],
         }
     }
 }

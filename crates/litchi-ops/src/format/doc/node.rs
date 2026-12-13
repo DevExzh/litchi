@@ -746,7 +746,7 @@ impl<'a> NodeProps<'a> {
                 }
             },
             Self::Run { run, doc, values } => match index {
-                1 => run.font_index().and_then(|ftc| {
+                1 => values.font.and_then(|ftc| {
                     doc.reader()
                         .ok()?
                         .font_name(ftc)
@@ -759,8 +759,8 @@ impl<'a> NodeProps<'a> {
                     .map(|size| Value::Length(Length::from_half_points(i32::from(size)))),
                 3 => values.bold.map(Value::Bool),
                 4 => values.italic.map(Value::Bool),
-                5 => run
-                    .color()
+                5 => values
+                    .color
                     .map(|(red, green, blue)| Value::Color(Color::rgb(red, green, blue))),
                 6 => (values.underline != litchi_doc::parts::chp::UnderlineStyle::None)
                     .then(|| Value::Token(spec::underline_name(values.underline))),
@@ -770,22 +770,16 @@ impl<'a> NodeProps<'a> {
                 10 => run.is_superscript().then_some(Value::Bool(true)),
                 11 => run.is_subscript().then_some(Value::Bool(true)),
                 12 => super::parts::run_style(doc, run),
-                13 => run
-                    .properties()
+                13 => values
                     .highlight
                     .map(|c| Value::Token(super::parts::highlight(c))),
                 14 | 15 => values.hidden.map(Value::Bool),
                 16 => values.double_strike.map(Value::Bool),
-                17 => run
-                    .properties()
-                    .char_spacing
+                17 => values
+                    .spacing
                     .map(|v| Value::Length(Length::from_twips(i32::from(v)))),
                 18..=20 => {
-                    let id = match index {
-                        18 => run.properties().language_id?,
-                        19 => run.properties().language_id_fe?,
-                        _ => run.properties().language_id_bidi?,
-                    };
+                    let id = values.languages[index - 18]?;
                     Some(Value::Text(
                         litchi_doc::formatting::language_tag(id)
                             .map_or_else(|| Cow::Owned(format!("0x{id:04X}")), Cow::Borrowed),
