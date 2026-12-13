@@ -522,7 +522,7 @@ fn conversion_and_writer_agree_on_underline_codes() {
     ] {
         assert_eq!(style.wire_code(), expected);
         let (properties, _) =
-            super::CharacterProperties::for_conversion(&[0x3e, 0x2a, style.wire_code()]).unwrap();
+            CharacterProperties::for_conversion(&[0x3e, 0x2a, style.wire_code()]).unwrap();
         assert_eq!(properties.underline, style);
     }
 }
