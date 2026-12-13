@@ -230,8 +230,9 @@ impl Coordinate {
         if value.is_empty() {
             return Err(ParseError::InvalidNumber);
         }
-        let parsed =
-            crate::lexical::integer::<i64>(value).map_err(|_error| ParseError::InvalidNumber)?;
+        let parsed = value
+            .parse::<i64>()
+            .map_err(|_error| ParseError::InvalidNumber)?;
         Self::emu(parsed)
     }
 }
@@ -311,8 +312,9 @@ impl Extent {
         if value.is_empty() {
             return Err(ParseError::InvalidExtent);
         }
-        let value =
-            crate::lexical::integer::<i64>(value).map_err(|_error| ParseError::InvalidExtent)?;
+        let value = value
+            .parse::<i64>()
+            .map_err(|_error| ParseError::InvalidExtent)?;
         Self::emu(value)
     }
 }

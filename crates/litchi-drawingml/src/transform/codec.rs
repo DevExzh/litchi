@@ -643,7 +643,7 @@ fn unqualified_attribute_value(
     name: &[u8],
     decoder: quick_xml::encoding::Decoder,
 ) -> Result<Option<String>> {
-    crate::lexical::attribute(element, name, decoder).map_err(xml_error)
+    litchi_ooxml_common::xml::unqualified_attribute_value(element, name, decoder).map_err(xml_error)
 }
 
 fn limit(kind: crate::LimitKind, observed: usize, maximum: usize) -> Error {

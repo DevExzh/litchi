@@ -8,6 +8,7 @@ use litchi_drawingml::text::body::reader::{self as text_reader};
 use litchi_drawingml::transform::Transform;
 use litchi_ooxml_common::mce::InScopeNamespaces;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
+use quick_xml::XmlVersion;
 use quick_xml::events::attributes::Attribute;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, NamespaceResolver, PrefixDeclaration, QName};
@@ -502,10 +503,6 @@ impl<'a> Common<'a> {
     /// its owner XML or `hidden` is not an XML Schema boolean, or for a value that is not UTF-8 or holds a malformed
     /// character reference.
     pub fn non_visual(self) -> Result<NonVisual<'a>> {
-        self.non_visual_fields(true)
-    }
-
-    fn non_visual_fields(self, check_hidden: bool) -> Result<NonVisual<'a>> {
         let Some(span) = self.record.non_visual else {
             return Ok(NonVisual::default());
         };
@@ -514,7 +511,7 @@ impl<'a> Common<'a> {
             .xml
             .get(range)
             .ok_or_else(|| Error::Invalid("shape cNvPr span became invalid".into()))?;
-        read_non_visual(tag, check_hidden)
+        read_non_visual(tag)
     }
 
     /// Alternative text (`cNvPr/@descr`); see [`Self::non_visual`].
@@ -523,7 +520,7 @@ impl<'a> Common<'a> {
     ///
     /// The errors of [`Self::non_visual`].
     pub fn description(self) -> Result<Option<Cow<'a, str>>> {
-        Ok(self.non_visual_fields(false)?.description)
+        Ok(self.non_visual()?.description)
     }
 
     /// Title (`cNvPr/@title`); see [`Self::non_visual`].
@@ -532,7 +529,7 @@ impl<'a> Common<'a> {
     ///
     /// The errors of [`Self::non_visual`].
     pub fn title(self) -> Result<Option<Cow<'a, str>>> {
-        Ok(self.non_visual_fields(false)?.title)
+        Ok(self.non_visual()?.title)
     }
 
     /// The hidden flag (`cNvPr/@hidden`) as written; see
@@ -804,7 +801,7 @@ fn first_start_tag(xml: &[u8]) -> Result<Option<BytesStart<'_>>> {
 }
 
 /// Decode `descr`, `title` and `hidden` from one `cNvPr` start tag.
-fn read_non_visual(tag: &[u8], check_hidden: bool) -> Result<NonVisual<'_>> {
+fn read_non_visual(tag: &[u8]) -> Result<NonVisual<'_>> {
     let element = first_start_tag(tag)?
         .ok_or_else(|| Error::Invalid("shape cNvPr span holds no start tag".into()))?;
     let mut values = NonVisual::default();
@@ -814,23 +811,16 @@ fn read_non_visual(tag: &[u8], check_hidden: bool) -> Result<NonVisual<'_>> {
         if attribute.key.prefix().is_some() {
             continue;
         }
-        let read = |key: &'static [u8]| {
-            // Borrow the value from the original tag, independent of the parsed start event.
-            let value = Attribute {
-                key: QName(key),
-                value: Cow::Borrowed(raw_in(tag, &attribute)?),
-            };
-            litchi_drawingml::lexical::decode(b"cNvPr", &value, element.decoder())
-                .map_err(|_| Error::Invalid("malformed shape attribute XML".into()))
-        };
         match attribute.key.local_name().as_ref() {
-            b"descr" => values.description = Some(read(b"descr")?),
-            b"title" => values.title = Some(read(b"title")?),
-            b"hidden" if check_hidden => {
-                values.hidden = Some(
-                    litchi_drawingml::lexical::boolean(&read(b"hidden")?)
-                        .ok_or_else(|| Error::Invalid("invalid shape hidden flag".into()))?,
-                );
+            b"descr" => {
+                values.description = Some(decode_attribute_value(raw_in(tag, &attribute)?)?);
+            },
+            b"title" => values.title = Some(decode_attribute_value(raw_in(tag, &attribute)?)?),
+            b"hidden" => {
+                let value = decode_attribute_value(raw_in(tag, &attribute)?)?;
+                let hidden = litchi_drawingml::text::parse_bool(&value)
+                    .map_err(|_| Error::Invalid("invalid shape hidden flag".into()))?;
+                values.hidden = Some(hidden);
             },
             _ => {},
         }
@@ -853,8 +843,12 @@ fn raw_in<'a>(tag: &'a [u8], attribute: &Attribute<'_>) -> Result<&'a [u8]> {
 /// Decode an attribute value as XML 1.0 attribute-value normalization does:
 /// UTF-8, character and predefined entity references, and whitespace.
 fn decode_attribute_value(raw: &[u8]) -> Result<Cow<'_, str>> {
-    litchi_drawingml::lexical::spanned_string(raw)
-        .map_err(|_| Error::Invalid("malformed shape attribute XML".into()))
+    Attribute {
+        key: QName(b"value"),
+        value: Cow::Borrowed(raw),
+    }
+    .normalized_value(XmlVersion::Explicit1_0)
+    .map_err(|_| Error::Invalid("malformed shape attribute XML".into()))
 }
 
 macro_rules! leaf {

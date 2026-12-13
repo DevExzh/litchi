@@ -9,13 +9,13 @@ use litchi_ooxml_common::relationships::{
 };
 use litchi_ooxml_common::xml::{
     DRAWINGML_CHART_NAMESPACE, DRAWINGML_NAMESPACE, STRICT_DRAWINGML_CHART_NAMESPACE,
-    STRICT_DRAWINGML_NAMESPACE, decode_xml_reference,
+    STRICT_DRAWINGML_NAMESPACE, decode_xml_reference, unqualified_attribute_value,
 };
-use quick_xml::reader::NsReader;
 use quick_xml::{
     XmlVersion,
     events::{BytesStart, Event},
     name::{Namespace, NamespaceResolver, ResolveResult},
+    reader::NsReader,
 };
 use thiserror::Error as ThisError;
 
@@ -955,12 +955,12 @@ impl<'a> Scanner<'a> {
             }
             active.seen_non_visual = true;
             let index = active.index as usize;
-            let name = litchi_drawingml::lexical::attribute(element, b"name", decoder)?;
+            let name = unqualified_attribute_value(element, b"name", decoder)?;
             // An unparseable ID is non-structural metadata the record
             // already models as absent.
-            let id = match litchi_drawingml::lexical::attribute(element, b"id", decoder)? {
+            let id = match unqualified_attribute_value(element, b"id", decoder)? {
                 Some(value) => {
-                    let parsed = litchi_drawingml::lexical::integer::<u32>(&value).ok();
+                    let parsed = value.parse::<u32>().ok();
                     if parsed.is_none() {
                         self.tolerance.record(ShapeDefect::InvalidShapeId, 0);
                     }
@@ -993,17 +993,15 @@ impl<'a> Scanner<'a> {
             active.seen_placeholder = true;
             let owner = active.index;
             let record_index = owner as usize;
-            let kind = litchi_drawingml::lexical::attribute(element, b"type", decoder)?;
+            let kind = unqualified_attribute_value(element, b"type", decoder)?;
             // An unparseable index falls back to the schema default `0`.
-            let index = match litchi_drawingml::lexical::attribute(element, b"idx", decoder)? {
-                Some(value) => {
-                    litchi_drawingml::lexical::integer::<u32>(&value).unwrap_or_else(|_err| {
-                        let id = shape_id(&self.records, owner);
-                        self.tolerance
-                            .record(ShapeDefect::InvalidPlaceholderIndex, id);
-                        0
-                    })
-                },
+            let index = match unqualified_attribute_value(element, b"idx", decoder)? {
+                Some(value) => value.parse::<u32>().unwrap_or_else(|_err| {
+                    let id = shape_id(&self.records, owner);
+                    self.tolerance
+                        .record(ShapeDefect::InvalidPlaceholderIndex, id);
+                    0
+                }),
                 None => 0,
             };
             let kind = kind
@@ -1037,8 +1035,11 @@ impl<'a> Scanner<'a> {
             // degrades this shape's geometry instead of failing the scene.
             if !active.seen_offset {
                 active.seen_offset = true;
-                match coordinate_pair(element, b"x", b"y", decoder)? {
-                    Some((x, y)) => {
+                match (
+                    parse_coordinate(element, b"x", decoder)?,
+                    parse_coordinate(element, b"y", decoder)?,
+                ) {
+                    (Some(x), Some(y)) => {
                         active.x = Some(x);
                         active.y = Some(y);
                     },
@@ -1055,8 +1056,11 @@ impl<'a> Scanner<'a> {
                 .ok_or_else(|| Error::Invalid("shape stack became inconsistent".into()))?;
             if !active.seen_extent {
                 active.seen_extent = true;
-                match coordinate_pair(element, b"cx", b"cy", decoder)? {
-                    Some((width, height)) if width >= 0 && height >= 0 => {
+                match (
+                    parse_coordinate(element, b"cx", decoder)?,
+                    parse_coordinate(element, b"cy", decoder)?,
+                ) {
+                    (Some(width), Some(height)) if width >= 0 && height >= 0 => {
                         active.width = Some(width);
                         active.height = Some(height);
                     },
@@ -2151,49 +2155,15 @@ fn is_diagram(namespace: &ResolveResult<'_>, local_name: &[u8], local: &[u8]) ->
         && matches!(namespace, ResolveResult::Bound(Namespace(value)) if *value == DIAGRAM || *value == STRICT_DIAGRAM)
 }
 
-/// Read both coordinates from one start tag. Numeric EMUs only borrow the
-/// attribute bytes. Physical units and character references use the same
-/// decoding and conversion as table dimensions.
-fn coordinate_pair(
+/// Read one `a:off`/`a:ext` coordinate, or `None` when it is absent or not
+/// an `i64` lexical (`ST_Coordinate`/`ST_PositiveCoordinate`).
+fn parse_coordinate(
     element: &BytesStart<'_>,
-    first: &[u8],
-    second: &[u8],
+    name: &[u8],
     decoder: quick_xml::encoding::Decoder,
-) -> Result<Option<(i64, i64)>> {
-    let mut x = None;
-    let mut y = None;
-    for attribute in element.checked_attributes() {
-        let attribute = attribute.map_err(|e| Error::Xml(e.to_string()))?;
-        let key = attribute.key.as_ref();
-        let slot = if key == first {
-            &mut x
-        } else if key == second {
-            &mut y
-        } else {
-            continue;
-        };
-        if slot.is_some() {
-            return Err(Error::Invalid("duplicate transform coordinate".into()));
-        }
-        let value =
-            litchi_drawingml::lexical::decode(element.local_name().as_ref(), &attribute, decoder)
-                .map_err(|e| Error::Xml(e.to_string()))?;
-        // Index lexical EMUs without enforcing the editing domain. A value
-        // outside the transform range must not disable unrelated slide edits.
-        // Only offsets admit a physical measure.
-        *slot = Some(
-            litchi_drawingml::lexical::integer::<i64>(&value)
-                .ok()
-                .or_else(|| {
-                    if matches!(key, b"x" | b"y") {
-                        litchi_drawingml::coordinate::Coordinate::parse_emu(&value).ok()
-                    } else {
-                        None
-                    }
-                }),
-        );
-    }
-    Ok(x.flatten().zip(y.flatten()))
+) -> Result<Option<i64>> {
+    Ok(unqualified_attribute_value(element, name, decoder)?
+        .and_then(|value| value.parse::<i64>().ok()))
 }
 
 /// The attributes of a `p:ext` owner (`CT_Extension`).
@@ -2219,7 +2189,7 @@ fn read_extension_owner(
     element: &BytesStart<'_>,
     decoder: quick_xml::encoding::Decoder,
 ) -> Result<ExtensionOwner> {
-    let uri = litchi_drawingml::lexical::attribute(element, b"uri", decoder)?;
+    let uri = unqualified_attribute_value(element, b"uri", decoder)?;
     let mut conforms = true;
     let mut seen_non_namespace = false;
     for attribute in element.checked_attributes() {

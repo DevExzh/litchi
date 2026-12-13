@@ -256,3 +256,23 @@ fn whitespace_in_slide_ids_keeps_opening_and_theme_error_classes() {
         );
     }
 }
+
+#[test]
+fn shape_index_keeps_lexical_id_and_bounds_admission() {
+    let bytes = variant(SHAPES, SLIDE, |xml| {
+        let mut out = xml.to_string();
+        let first = out.find("<p:sp>").unwrap();
+        for token in ["<p:cNvPr id=\"", "<a:off x=\""] {
+            let at = first + out[first..].find(token).unwrap() + token.len();
+            out.insert(at, ' ');
+        }
+        out
+    });
+    let deck =
+        pptx::SourceBackedPresentation::from_read_at(Arc::new(OwnedSource::new(bytes))).unwrap();
+    let slide = deck.slides().next().unwrap();
+    let scene = slide.scene().unwrap();
+    let shape = scene.views().next().unwrap();
+    assert_eq!(shape.id(), None);
+    assert!(shape.bounds().is_none());
+}
