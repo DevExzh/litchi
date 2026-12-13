@@ -273,6 +273,34 @@ pub fn anchor(shape: &Shape<'_>) -> Result<Option<Anchor>> {
     Anchor::new(parsed.left(), parsed.top(), parsed.right(), parsed.bottom()).map(Some)
 }
 
+/// Resolve a top-level client anchor to its unrotated size for the shape
+/// projection. Group members already use the group's own coordinate space.
+pub(crate) fn logical_anchor(shape: &Shape<'_>) -> Result<Option<Anchor>> {
+    let raw = anchor(shape)?;
+    let Some(angle) = shape.props().get_int(litchi_odraw::prop::Id::Rotation) else {
+        return Ok(raw);
+    };
+    if shape.anchor().is_some() {
+        return Ok(raw);
+    }
+    let Some(a) = raw else {
+        return Ok(None);
+    };
+    let client = crate::Anchor::full(a.left(), a.top(), a.right(), a.bottom())?;
+    // A producer may have rounded its centre. Keep the original coordinates
+    // readable in that case; a quadrant change is refused by the writer.
+    let Ok(logical) = client.for_rotation(angle, 0) else {
+        return Ok(raw);
+    };
+    Anchor::new(
+        logical.left(),
+        logical.top(),
+        logical.right(),
+        logical.bottom(),
+    )
+    .map(Some)
+}
+
 /// Extract all PPT textbox text from an `OfficeArt` drawing.
 ///
 /// Each `ClientTextbox` contributes the text records it holds inline. A
@@ -632,11 +660,10 @@ fn text_from_container(
     let max_records = usize::try_from(limits.max_records).unwrap_or(usize::MAX);
     let max_depth = usize::from(limits.max_depth);
 
-    let mut pending = Vec::new();
-    push_children(container, 0, &mut pending, max_records)?;
+    let mut pending = DrawingChildren::default();
+    pending.frame(container.children(), 0, max_records)?;
     let mut visited = 0usize;
-
-    while let Some((record, depth)) = pending.pop() {
+    while let Some(child) = pending.pop() {
         visited = visited.checked_add(1).ok_or(Error::Limit {
             kind: SourceLimitKind::Events,
             observed: usize::MAX,
@@ -650,17 +677,17 @@ fn text_from_container(
             });
         }
 
-        if record.kind() == RecordKind::ClientTextbox {
+        if child.kind == DrawingChildKind::Text {
             let before = text.len();
             match outline {
                 None => text_from_ppt_records(
-                    record.data(),
+                    child.payload,
                     text,
                     limits.max_records,
                     usize::from(limits.max_depth),
                 )?,
                 Some(bodies) => {
-                    match textbox_text_records(record.data(), bodies, limits.max_records)? {
+                    match textbox_text_records(child.payload, bodies, limits.max_records)? {
                         TextRecords::Inline(payload) => text_from_ppt_records(
                             payload,
                             text,
@@ -687,7 +714,8 @@ fn text_from_container(
             continue;
         }
 
-        if record.is_container() {
+        if child.kind == DrawingChildKind::Container {
+            let depth = usize::from(child.depth);
             if depth >= max_depth {
                 return Err(Error::Limit {
                     kind: SourceLimitKind::Depth,
@@ -695,11 +723,110 @@ fn text_from_container(
                     maximum: max_depth,
                 });
             }
-            let nested = Container::try_new(record)?;
-            push_children(&nested, depth + 1, &mut pending, max_records)?;
+            pending.frame(
+                litchi_odraw::Children::new(child.payload, limits),
+                child.depth + 1,
+                max_records,
+            )?;
         }
     }
     Ok(())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DrawingChildKind {
+    Text,
+    Container,
+    Other,
+}
+
+// Siblings share their drawing's limits. Retain just their borrowed payloads
+// and traversal state, including non-text atoms which consume an event.
+#[derive(Clone, Copy)]
+struct DrawingChild<'a> {
+    payload: &'a [u8],
+    depth: u16,
+    kind: DrawingChildKind,
+}
+
+// Keep small drawings off the allocator. Once a sibling sequence outgrows
+// the local buffer, move all pending entries together so their order and
+// event budget still apply across the entire stack.
+struct DrawingChildren<'a> {
+    local: [Option<DrawingChild<'a>>; 64],
+    used: usize,
+    spill: Vec<DrawingChild<'a>>,
+}
+
+impl Default for DrawingChildren<'_> {
+    fn default() -> Self {
+        Self {
+            local: [None; 64],
+            used: 0,
+            spill: Vec::new(),
+        }
+    }
+}
+
+impl<'a> DrawingChildren<'a> {
+    fn pop(&mut self) -> Option<DrawingChild<'a>> {
+        if !self.spill.is_empty() {
+            return self.spill.pop();
+        }
+        self.used = self.used.checked_sub(1)?;
+        self.local[self.used].take()
+    }
+
+    fn frame(
+        &mut self,
+        children: litchi_odraw::Children<'a>,
+        depth: u16,
+        max_records: usize,
+    ) -> Result<()> {
+        // Check all direct child frames before entering a nested container.
+        // Pending siblings, including those of ancestors, count toward the PPT
+        // event ceiling before the OfficeArt iterator's result is inspected.
+        let start = self.used + self.spill.len();
+        for child in children {
+            let count = self.used + self.spill.len();
+            if count >= max_records {
+                return Err(Error::Limit {
+                    kind: SourceLimitKind::Events,
+                    observed: count.saturating_add(1),
+                    maximum: max_records,
+                });
+            }
+            let record = child?;
+            let kind = if record.kind() == RecordKind::ClientTextbox {
+                DrawingChildKind::Text
+            } else if record.is_container() {
+                DrawingChildKind::Container
+            } else {
+                DrawingChildKind::Other
+            };
+            let entry = DrawingChild {
+                payload: record.data(),
+                depth,
+                kind,
+            };
+            if self.spill.is_empty() {
+                if let Some(slot) = self.local.get_mut(self.used) {
+                    *slot = Some(entry);
+                    self.used += 1;
+                    continue;
+                }
+                self.spill.extend(self.local.iter().flatten().copied());
+                self.used = 0;
+            }
+            self.spill.push(entry);
+        }
+        if self.spill.is_empty() {
+            self.local[start..self.used].reverse();
+        } else {
+            self.spill[start..].reverse();
+        }
+        Ok(())
+    }
 }
 
 /// Appends the text of a slide-list body that a text box references, joined
@@ -726,32 +853,70 @@ fn outline_text_into(
     }
 }
 
-fn push_children<'data>(
-    container: &Container<'data>,
-    depth: usize,
-    pending: &mut Vec<(Record<'data>, usize)>,
-    max_records: usize,
-) -> Result<()> {
-    let start = pending.len();
-    for child in container.children() {
-        if pending.len() >= max_records {
-            return Err(Error::Limit {
-                kind: SourceLimitKind::Events,
-                observed: pending.len().saturating_add(1),
-                maximum: max_records,
-            });
-        }
-        pending.push((child?, depth));
-    }
-    pending[start..].reverse();
-    Ok(())
-}
-
 pub(super) fn text_from_ppt_records(
     data: &[u8],
     text: &mut String,
     max_records: u32,
     max_depth: usize,
+) -> Result<()> {
+    visit_ppt_text(data, max_records, max_depth, |piece, _| {
+        append_text(text, &piece)
+    })
+}
+
+fn append_text(text: &mut String, piece: &str) {
+    let trimmed = piece.trim();
+    if !trimmed.is_empty() {
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(trimmed);
+    }
+}
+
+/// Capture a leading blank while the atom is already being decoded. Multiple
+/// text atoms have only an aggregate projection, as in the run reader.
+pub(crate) fn shape_text_from_payload(
+    data: &[u8],
+    max_records: u32,
+    max_depth: usize,
+) -> Result<crate::shapes::shape::ShapeText> {
+    use crate::shapes::shape::ShapeText;
+    let mut first = None;
+    let mut display = String::new();
+    let mut multiple = false;
+    visit_ppt_text(data, max_records, max_depth, |piece, direct| {
+        if !multiple && direct && first.is_none() {
+            first = Some(piece);
+        } else {
+            multiple = true;
+            if let Some(original) = first.take() {
+                append_text(&mut display, &original);
+            }
+            append_text(&mut display, &piece);
+        }
+    })?;
+    if let Some(mut original) = first {
+        let start = original.len() - original.trim_start().len();
+        if original[..start].contains('\r') {
+            return Ok(ShapeText::Leading(original));
+        }
+        original.truncate(original.trim_end().len());
+        original.drain(..start.min(original.len()));
+        display = original;
+    }
+    Ok(if display.is_empty() {
+        ShapeText::Empty
+    } else {
+        ShapeText::Literal(display)
+    })
+}
+
+fn visit_ppt_text(
+    data: &[u8],
+    max_records: u32,
+    max_depth: usize,
+    mut emit: impl FnMut(String, bool),
 ) -> Result<()> {
     let max_records_u32 = max_records;
     let max_records = usize::try_from(max_records_u32).unwrap_or(usize::MAX);
@@ -795,14 +960,10 @@ pub(super) fn text_from_ppt_records(
             _ => None,
         };
         if let Some(piece) = decoded {
-            let trimmed = piece.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            if !text.is_empty() && !text.ends_with('\n') {
-                text.push('\n');
-            }
-            text.push_str(trimmed);
+            emit(
+                piece,
+                pending.len() == 1 && matches!(record.kind, 4000 | 4008),
+            );
         }
     }
     Ok(())

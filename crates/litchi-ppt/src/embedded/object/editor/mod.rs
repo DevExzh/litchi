@@ -348,7 +348,7 @@ impl Editor {
     /// The path of the stream `name` beside the presentation's document
     /// stream: in the root storage, or in the dual-format storage that holds
     /// the document stream the reader reads.
-    fn presentation_stream_path(&self, name: &str) -> Vec<String> {
+    pub(crate) fn presentation_stream_path(&self, name: &str) -> Vec<String> {
         let mut path = self
             .document_path
             .split_last()
@@ -360,7 +360,6 @@ impl Editor {
     /// The contents of the stream `name` beside the presentation's document
     /// stream, or `None` when there is none. A stream of the same name in
     /// another storage (an embedded presentation's) is never read.
-    #[cfg(feature = "equation")]
     pub(crate) fn presentation_stream(&self, name: &str) -> Option<&[u8]> {
         let path = self.presentation_stream_path(name);
         self.streams

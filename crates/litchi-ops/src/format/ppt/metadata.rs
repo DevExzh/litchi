@@ -114,3 +114,226 @@ impl Ppt {
         })
     }
 }
+
+use crate::node::Value;
+use crate::value::Scalar;
+use std::borrow::Cow;
+
+impl Ppt {
+    pub(super) fn set_root_metadata(
+        &self,
+        props: &Props<'_>,
+        limits: &SemanticLimits,
+    ) -> Result<WriteCommit> {
+        use super::spec::{DimensionSetter, PRESENTATION_TABLE};
+        let mut mapped = Props::new();
+        let mut seen = 0u64;
+        for (key, value) in props.iter() {
+            let (index, entry) = PRESENTATION_TABLE
+                .resolve(key.as_str())
+                .map_err(|e| e.with_format(FileFormat::Ppt))?;
+            if seen & (1 << index) != 0 {
+                return Err(Error::new(
+                    crate::Code::InvalidArgument,
+                    "duplicate presentation property",
+                )
+                .with_format(FileFormat::Ppt));
+            }
+            seen |= 1 << index;
+            // The OLE keyword owner validates lists before joining them.
+            // Preserve the item boundaries until it has done so.
+            if entry.spec.name == "keywords" && matches!(value, crate::PropValue::List(_)) {
+                mapped.push(crate::Key::wire(entry.spec.name), value.reborrow());
+                continue;
+            }
+            entry
+                .prepare(crate::registry::Operation::Set, value, |setter, _| {
+                    if !matches!(setter, DimensionSetter::Metadata) {
+                        return Err(super::write::unsupported_target(
+                            "set metadata and slide preferences in separate operations",
+                        ));
+                    }
+                    Ok(())
+                })
+                .map_err(|e| e.with_format(FileFormat::Ppt))?;
+            let name = if entry.spec.name == "extended.application" {
+                "application"
+            } else {
+                entry.spec.name
+            };
+            mapped.push(crate::Key::wire(name), value.reborrow());
+        }
+        self.set_metadata(&mapped, limits)
+    }
+}
+
+pub(super) fn root_values(file: &Ppt) -> Result<Vec<(&'static str, Value<'static>)>> {
+    let mut out = Vec::new();
+    if let Some(meta) = file.metadata()? {
+        let keywords = (!meta.keywords.is_empty()).then(|| meta.keywords.join(", "));
+        for (key, v) in [
+            ("title", meta.title),
+            ("author", meta.author),
+            ("subject", meta.subject),
+            ("keywords", keywords),
+            ("description", meta.description),
+            ("category", meta.category),
+            ("revisionNumber", meta.revision),
+            ("lastModifiedBy", meta.last_modified_by),
+            ("created", meta.created.map(|x| x.to_string())),
+            ("modified", meta.modified.map(|x| x.to_string())),
+            ("extended.application", meta.application),
+            ("extended.manager", meta.manager),
+            ("extended.company", meta.company),
+            ("extended.template", meta.template),
+        ] {
+            if let Some(s) = v {
+                out.push((key, Value::Text(Cow::Owned(s))));
+            }
+        }
+    }
+    if file.powerpoint95().is_some() {
+        return Ok(out);
+    }
+    let reader = file.reader()?;
+    if let Ok(Some(atom)) = reader.document_atom() {
+        out.push((
+            "firstSlideNum",
+            Value::Int(i64::from(atom.first_slide_number)),
+        ));
+        out.push(("rtl", Value::Bool(atom.right_to_left)));
+        out.push((
+            "direction",
+            Value::Token(if atom.right_to_left { "rtl" } else { "ltr" }),
+        ));
+    }
+    let document = reader.live_document_ref()?;
+    if let Ok(Some(print)) = litchi_ppt::PrintOptions::parse(document) {
+        out.push((
+            "print.what",
+            Value::Token(super::spec::PRINT_TARGET.values()[print.target as usize]),
+        ));
+        out.push((
+            "print.colorMode",
+            Value::Token(super::spec::PRINT_COLOR.values()[print.color_mode as usize]),
+        ));
+        out.push(("print.hiddenSlides", Value::Bool(print.print_hidden_slides)));
+        out.push(("print.frameSlides", Value::Bool(print.frame_slides)));
+        out.push((
+            "print.scaleToFitPaper",
+            Value::Bool(print.scale_to_fit_paper),
+        ));
+    }
+    if let Ok(Some(show)) = litchi_ppt::SlideShowSettings::parse(document) {
+        out.push(("show.animation", Value::Bool(!show.flags.will_skip_builds)));
+        out.push((
+            "show.narration",
+            Value::Bool(!show.flags.will_skip_narration),
+        ));
+        out.push(("show.loop", Value::Bool(show.flags.loop_continuously)));
+        out.push(("show.useTimings", Value::Bool(show.flags.auto_advance)));
+    }
+    Ok(out)
+}
+
+pub(super) fn preference(
+    file: &Ppt,
+    prefs: &mut litchi_ppt::slide_order::Preferences,
+    key: &str,
+    value: Option<Scalar<'_>>,
+) -> Result<()> {
+    use super::write::unsupported_target;
+    use litchi_ppt::{PrintColorMode as C, PrintTarget as T};
+    let invalid = || Error::new(crate::Code::InvalidValue, "invalid presentation setting");
+    let v = value.ok_or_else(invalid)?;
+    let flag = || {
+        if let Scalar::Bool(b) = v {
+            Ok(b)
+        } else {
+            Err(invalid())
+        }
+    };
+    let doc = file.reader()?.live_document_ref()?;
+    match key {
+        "firstSlideNum" => {
+            if let Scalar::Int(n) = v {
+                prefs.first_slide_number = Some(u16::try_from(n).map_err(|_| invalid())?);
+            } else {
+                return Err(invalid());
+            }
+        },
+        "rtl" | "direction" => {
+            if prefs.right_to_left.is_some() {
+                return Err(invalid());
+            }
+            prefs.right_to_left = Some(if key == "rtl" {
+                flag()?
+            } else {
+                matches!(v, Scalar::Token("rtl"))
+            });
+        },
+        k if k.starts_with("print.") => {
+            if prefs.print.is_none() {
+                prefs.print = Some(litchi_ppt::PrintOptions::parse(doc)?.unwrap_or(
+                    litchi_ppt::PrintOptions {
+                        target: T::Slides,
+                        color_mode: C::Color,
+                        print_hidden_slides: false,
+                        scale_to_fit_paper: false,
+                        frame_slides: false,
+                    },
+                ));
+            }
+            let p = prefs.print.as_mut().ok_or_else(invalid)?;
+            match (key, v) {
+                ("print.what", Scalar::Token(token)) => {
+                    p.target = match token {
+                        "slides" => T::Slides,
+                        "buildSlides" => T::BuildSlides,
+                        "handouts2" => T::Handouts2,
+                        "handouts3" => T::Handouts3,
+                        "handouts6" => T::Handouts6,
+                        "notes" => T::Notes,
+                        "outline" => T::Outline,
+                        "handouts4" => T::Handouts4,
+                        "handouts9" => T::Handouts9,
+                        "handouts1" => T::Handouts1,
+                        _ => return Err(invalid()),
+                    }
+                },
+                ("print.colorMode", Scalar::Token(token)) => {
+                    p.color_mode = match token {
+                        "color" => C::Color,
+                        "grayscale" => C::Grayscale,
+                        "blackAndWhite" => C::BlackAndWhite,
+                        _ => return Err(invalid()),
+                    }
+                },
+                ("print.frameSlides", _) => p.frame_slides = flag()?,
+                ("print.scaleToFitPaper", _) => p.scale_to_fit_paper = flag()?,
+                ("print.hiddenSlides", _) => p.print_hidden_slides = flag()?,
+                _ => return Err(invalid()),
+            }
+        },
+        _ => {
+            if prefs.show.is_none() {
+                prefs.show = Some(
+                    litchi_ppt::SlideShowSettings::parse(doc)?
+                        .ok_or_else(|| {
+                            unsupported_target("the presentation has no slide show settings atom")
+                        })?
+                        .flags,
+                );
+            }
+            let s = prefs.show.as_mut().ok_or_else(invalid)?;
+            match key {
+                "show.animation" => s.will_skip_builds = !flag()?,
+                "show.narration" => s.will_skip_narration = !flag()?,
+                "show.loop" => s.loop_continuously = flag()?,
+                "show.useTimings" => s.auto_advance = flag()?,
+                _ => return Err(invalid()),
+            }
+        },
+    }
+    Ok(())
+}

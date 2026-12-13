@@ -155,7 +155,7 @@ impl<'f> Nav<'f> {
                         &paragraph.shape,
                         paragraph.index,
                         index,
-                        std::sync::Arc::new(body),
+                        body,
                         pieces[index],
                     )),
                     Some(None) => Lookup::Missing,
@@ -164,7 +164,7 @@ impl<'f> Nav<'f> {
             },
             (Item::Paragraph(paragraph), Kind::LineBreak) => {
                 let text = parent.text_member()?.unwrap_or_default();
-                let count = super::elements::line_breaks(&text, 0);
+                let count = super::elements::line_breaks(&text);
                 Ok(match ordinal(step.select, count) {
                     Some(Some(index)) => Lookup::Found(Node::element_node(
                         parent.file(),
@@ -363,20 +363,30 @@ impl<'f> Nav<'f> {
         let Some(native) = parent.shape() else {
             return Ok(Lookup::Missing);
         };
-        if !has_text_body(native) {
+        let Some(text) = native.paragraph_text() else {
             return Ok(Lookup::NotApplicable);
-        }
-        let count = paragraph_count(native)?;
+        };
         let index = match select {
-            Select::None => (count > 0).then_some(0),
-            Select::Ordinal(position) => (position.get() < count).then_some(position.get()),
-            Select::Last => count.checked_sub(1),
+            Select::None => 0,
+            Select::Ordinal(position) => position.get(),
+            Select::Last => paragraph_count(native) - 1,
             _ => return Ok(Lookup::NotApplicable),
         };
-        Ok(match index {
-            Some(index) => Lookup::Found(Node::paragraph_node(parent, shape.clone(), index)),
-            None => Lookup::Missing,
-        })
+        let mut start = 0;
+        for _ in 0..index {
+            let Some(mark) = text[start..].find('\r') else {
+                return Ok(Lookup::Missing);
+            };
+            start += mark + 1;
+        }
+        let bytes = super::node::paragraph_bytes(text, start).ok_or_else(super::node::vanished)?;
+        Ok(Lookup::Found(Node::paragraph_at(
+            parent.file(),
+            parent.steps(),
+            shape.clone(),
+            index,
+            bytes,
+        )))
     }
 
     fn tree(
@@ -494,7 +504,7 @@ impl<'f> Nav<'f> {
                 out.kind(Kind::Col.name(), table.columns());
             },
             Item::Shape(_) if parent.shape().is_some_and(has_text_body) => {
-                let count = parent.shape().map_or(Ok(0), paragraph_count)?;
+                let count = parent.shape().map_or(0, paragraph_count);
                 out.kind(Kind::Paragraph.name(), count);
             },
             Item::Slide(_) | Item::Shape(_) => {

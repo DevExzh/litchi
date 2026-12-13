@@ -49,7 +49,7 @@ impl TextPFRun {
     /// Parse one `TextPFRun` from the start of `data`.
     ///
     /// Returns the decoded run and the number of bytes consumed.
-    pub(crate) fn parse_prefix(data: &[u8]) -> Result<(Self, usize)> {
+    fn parse_prefix(data: &[u8], allow_ruler_fields: bool) -> Result<(Self, usize)> {
         require_bytes(data, 0, 6, "TextPFRun header")?;
         let count = read_u32(data, 0);
         if count == 0 {
@@ -60,7 +60,7 @@ impl TextPFRun {
             return Err(corrupted("TextPFRun indent level is out of range"));
         }
         let (paragraph, paragraph_len) = TextPFException::parse_prefix(&data[6..])?;
-        if paragraph.masks() & PF_RUN_FORBIDDEN_MASKS != 0 {
+        if !allow_ruler_fields && paragraph.masks() & PF_RUN_FORBIDDEN_MASKS != 0 {
             return Err(corrupted("TextPFRun has forbidden paragraph masks set"));
         }
         Ok((
@@ -181,6 +181,10 @@ impl StyleTextPropAtom {
     ///
     /// Returns an error if the input cannot be read or is malformed.
     pub fn parse(data: &[u8], text_length: usize) -> Result<Self> {
+        Self::parse_payload(data, text_length, false)
+    }
+
+    fn parse_payload(data: &[u8], text_length: usize, allow_ruler_fields: bool) -> Result<Self> {
         let style_length = u32::try_from(text_length)
             .ok()
             .and_then(|length| length.checked_add(1))
@@ -190,7 +194,7 @@ impl StyleTextPropAtom {
         let mut paragraph_runs = Vec::new();
         let mut paragraph_coverage = 0u32;
         while paragraph_coverage < style_length {
-            let (run, consumed) = TextPFRun::parse_prefix(&data[offset..])?;
+            let (run, consumed) = TextPFRun::parse_prefix(&data[offset..], allow_ruler_fields)?;
             if run.count > style_length - paragraph_coverage {
                 return Err(corrupted("TextPFRun has invalid character coverage"));
             }
@@ -287,6 +291,96 @@ impl StyleTextPropAtom {
         data
     }
 
+    /// Impress also emits the master-only margin, indent and tab fields
+    /// inside local paragraph runs. Admit them only on the edit path and
+    /// only when every byte, including the header and counts, is reproduced.
+    fn for_edit(bytes: &[u8], units: usize) -> crate::text_edit::Result<Self> {
+        use crate::text_edit::{Error as EditError, Refusal};
+        let (record, consumed) = Record::parse_strict(bytes, 0)?;
+        let unsupported = || EditError::Refused(Refusal::UnsupportedDependency);
+        if consumed != bytes.len() {
+            return Err(unsupported());
+        }
+        let parsed = Self::parse_payload(&record.data, units, true).map_err(|e| match e {
+            Error::Corrupted(_) => unsupported(),
+            other => other.into(),
+        })?;
+        if parsed.to_bytes() != bytes {
+            return Err(unsupported());
+        }
+        Ok(parsed)
+    }
+
+    /// Split only the runs intersecting the selected complete paragraphs.
+    pub(crate) fn rewrite_paragraph_format(
+        bytes: Option<&[u8]>,
+        units: usize,
+        range: std::ops::Range<usize>,
+        change: &crate::text_edit::ParagraphFormat,
+        defaults: &crate::slide_order::effective::TextDefaults,
+    ) -> crate::text_edit::Result<Vec<u8>> {
+        let mut atom = if let Some(bytes) = bytes {
+            Self::for_edit(bytes, units)?
+        } else {
+            let count = u32::try_from(units.saturating_add(1))
+                .map_err(|_| corrupted("paragraph count overflow"))?;
+            Self {
+                paragraph_runs: vec![TextPFRun {
+                    count,
+                    indent_level: 0,
+                    paragraph: TextPFException::default(),
+                }],
+                character_runs: vec![TextCFRun {
+                    count,
+                    character: TextCFException::default(),
+                }],
+            }
+        };
+        let mut offset = 0usize;
+        let mut split = Vec::with_capacity(atom.paragraph_runs.len() + 2);
+        let mut changed = false;
+        for run in atom.paragraph_runs {
+            let end = offset + run.count as usize;
+            let start = offset.max(range.start);
+            let stop = end.min(range.end);
+            if start < stop {
+                let mut selected = run.clone();
+                let change = defaults.paragraph(run.indent_level, &run.paragraph, *change);
+                selected.paragraph.apply_direct(&change);
+                if let Some(level) = change.level {
+                    selected.indent_level = level;
+                }
+                if selected != run {
+                    changed = true;
+                    if offset < start {
+                        split.push(TextPFRun {
+                            count: (start - offset) as u32,
+                            ..run.clone()
+                        });
+                    }
+                    selected.count = (stop - start) as u32;
+                    split.push(selected);
+                    if stop < end {
+                        split.push(TextPFRun {
+                            count: (end - stop) as u32,
+                            ..run
+                        });
+                    }
+                } else {
+                    split.push(run);
+                }
+            } else {
+                split.push(run);
+            }
+            offset = end;
+        }
+        if !changed && let Some(original) = bytes {
+            return Ok(original.to_vec());
+        }
+        atom.paragraph_runs = split;
+        Ok(atom.to_bytes())
+    }
+
     /// Apply `apply` to the character formatting of the UTF-16 units
     /// `start..end` of a body of `text_length` units.
     ///
@@ -299,8 +393,8 @@ impl StyleTextPropAtom {
         text_length: usize,
         start: usize,
         end: usize,
-        apply: impl Fn(&TextCFException) -> TextCFException,
-    ) -> Result<Option<Vec<u8>>> {
+        apply: impl Fn(&TextCFException, std::ops::Range<usize>) -> TextCFException,
+    ) -> crate::text_edit::Result<Option<Vec<u8>>> {
         let coverage = text_length
             .checked_add(1)
             .and_then(|length| u32::try_from(length).ok())
@@ -310,30 +404,16 @@ impl StyleTextPropAtom {
             u32::try_from(end).map_err(|_err| corrupted("run end exceeds u32"))?,
         );
         if start >= end || end > coverage {
-            return Err(corrupted("run range is outside the text body"));
+            return Err(corrupted("run range is outside the text body").into());
         }
         let (header, paragraph_bytes, runs) = match record_bytes {
             Some(bytes) => {
-                let (record, consumed) = Record::parse_strict(bytes, 0)?;
-                if consumed != bytes.len() {
-                    return Err(corrupted("StyleTextPropAtom has trailing record bytes"));
-                }
-                let parsed = Self::parse_record(&record, text_length)?;
+                let parsed = Self::for_edit(bytes, text_length)?;
                 let paragraph = parsed
                     .paragraph_runs
                     .iter()
                     .flat_map(TextPFRun::to_payload)
                     .collect::<Vec<_>>();
-                let character = parsed
-                    .character_runs
-                    .iter()
-                    .flat_map(TextCFRun::to_payload)
-                    .collect::<Vec<_>>();
-                // The raw record stays authoritative: refuse a payload the
-                // typed runs would not reproduce byte for byte.
-                if [paragraph.as_slice(), character.as_slice()].concat() != record.data.as_ref() {
-                    return Ok(None);
-                }
                 (bytes[..4].to_vec(), paragraph, parsed.character_runs)
             },
             None => {
@@ -356,7 +436,7 @@ impl StyleTextPropAtom {
         };
         let mut split = Vec::with_capacity(runs.len() + 2);
         let mut offset = 0u32;
-        let mut changed = record_bytes.is_none();
+        let mut changed = false;
         for run in runs {
             let run_end = offset + run.count;
             let mut cuts = vec![offset];
@@ -370,7 +450,7 @@ impl StyleTextPropAtom {
                 let (piece_start, piece_end) = (window[0], window[1]);
                 let inside = piece_start >= start && piece_end <= end;
                 let character = if inside {
-                    let applied = apply(&run.character);
+                    let applied = apply(&run.character, piece_start as usize..piece_end as usize);
                     changed |= applied != run.character;
                     applied
                 } else {
@@ -428,6 +508,51 @@ mod tests {
     use super::*;
     use crate::slide_show_settings::ColorIndexKind;
     use crate::text_run::ParagraphAlignment;
+
+    #[test]
+    fn impress_body_keeps_the_producer_paragraph_fields_when_styled() {
+        use crate::text_edit::{ParagraphFormat, RunFormat, TextStyle, runs::style_body};
+        // Impress writes a local left margin in its title-and-content
+        // layout, followed by the wrap flags and a character color.
+        let data = [
+            5, 0, 0, 0, 0, 0, 1, 0x71, 10, 0, 0, 0, 93, 0, 142, 255, 255, 255, 0, 0, 1, 0, 5, 0, 0,
+            0, 0, 0, 4, 0, 0, 0, 0, 254,
+        ];
+        assert!(StyleTextPropAtom::parse(&data, 4).is_err());
+        let text =
+            crate::record_wire::encode(RecordType::TextBytesAtom as u16, 0, 0, b"Body").unwrap();
+        let atom = crate::record_wire::encode(STYLE_TEXT_PROP_TYPE, 0, 0, &data).unwrap();
+        let encode = |style| {
+            style_body(
+                &[&text, &atom],
+                0..5,
+                &style,
+                Default::default(),
+                &Default::default(),
+            )
+            .unwrap()
+            .unwrap()
+        };
+        let aligned = encode(TextStyle {
+            paragraph: ParagraphFormat {
+                alignment: Some(ParagraphAlignment::Right),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        let mut expected = data.to_vec();
+        expected[7] |= 0x08;
+        expected.splice(12..12, 2u16.to_le_bytes());
+        assert_eq!(&aligned[text.len() + 8..], expected);
+        let bold = encode(TextStyle {
+            character: RunFormat {
+                bold: Some(true),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        assert_eq!(&bold[text.len() + 8..text.len() + 30], &data[..22]);
+    }
 
     fn record(data: &[u8]) -> Record {
         Record {

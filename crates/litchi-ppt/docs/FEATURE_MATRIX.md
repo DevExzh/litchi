@@ -37,11 +37,19 @@
 | Text extensions and outline metadata | ✅ | ✅ | ✅ |
 | Picture bullets | ✅ | ✅ | ✅ |
 | OfficeArt shapes and groups | ✅ | ✅ | ✅ |
+| Shape names | 🟡 | ✅ | 🟡 |
+| Placeholder names | 🟡 | ✅ | ❌ |
+| Shape alternative text | ✅ | ✅ | ✅ |
+| Solid fills and line formatting | 🟡 | ✅ | 🟡 |
+| Preset geometry changes | 🟡 | ✅ | 🟡 |
+| Picture cropping | ✅ | ✅ | ✅ |
 | Horizontal and vertical mirroring of top-level shapes and pictures | ✅ | ✅ | ✅ |
 | Shape-scoped OfficeArtClientData | 🟡 | ✅ | ✅ |
 | Placeholders and inherited layout hints | ✅ | ✅ | ✅ |
 | Pictures and BLIP resources | ✅ | ✅ | ✅ |
 | Tables | ✅ | ✅ | ✅ |
+| Table row text and cell formatting | 🟡 | ✅ | 🟡 |
+| Table row and column insertion and removal | ❌ | N/A | ❌ |
 | Legacy color schemes and theme-like round-trip metadata | 🟡 | ✅ | ✅ |
 | Native Graph and Excel charts | 🟡 | ✅ | 🟡 |
 | Diagram and SmartArt objects | 🟡 | ✅ | 🟡 |

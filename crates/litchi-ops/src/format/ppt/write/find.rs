@@ -156,7 +156,7 @@ fn read(file: &Ppt) -> Result<Vec<Text>> {
                         continue;
                     };
                     if has_text_body(shape) {
-                        let text = shape.text().map_err(Error::from)?;
+                        let text = node.paragraph_source()?;
                         let target = node
                             .native_shape_target()
                             .map(|target| (target.slide().get(), target.shape().get()));
@@ -166,7 +166,7 @@ fn read(file: &Ppt) -> Result<Vec<Text>> {
                                 path: item.path.clone(),
                                 target,
                             },
-                            paragraphs: paragraphs(&text).map(str::to_owned).collect(),
+                            paragraphs: paragraphs(text.original()).map(str::to_owned).collect(),
                         });
                     } else if item.kind == Kind::Group {
                         let mut children: Vec<Node<'_>> =
@@ -268,6 +268,7 @@ fn commit(
                 target: Some((slide, shape)),
                 ..
             } => Plan::Shape(ShapePlan {
+                drawing: Vec::new(),
                 target: litchi_ppt::text_edit::Target::new(
                     Position::new(slide),
                     Position::new(shape),
@@ -288,6 +289,6 @@ fn commit(
             }),
         });
     }
-    let native = stage_plans(file, plans, limits, limits.max_snapshot_bytes())?;
+    let native = stage_plans(file, plans, &[], limits, limits.max_snapshot_bytes())?;
     finish_commit(file, native, limits)
 }
