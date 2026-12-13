@@ -2027,15 +2027,7 @@ fn shape_tree_insertion(xml: &[u8]) -> Result<usize> {
 }
 
 pub(super) fn shape_tree_boundary(xml: &[u8]) -> Result<(usize, usize, Decoder)> {
-    scan_shape_tree(xml, true)
-}
-
-fn scan_shape_tree(xml: &[u8], before_extensions: bool) -> Result<(usize, usize, Decoder)> {
-    let mut reader = if before_extensions {
-        NsReader::strict(xml)
-    } else {
-        NsReader::from_reader(xml)
-    };
+    let mut reader = NsReader::strict(xml);
     let origin = ReaderOrigin::of(xml);
     reader.config_mut().trim_text(false);
     let mut depth = 0usize;
@@ -2047,8 +2039,7 @@ fn scan_shape_tree(xml: &[u8], before_extensions: bool) -> Result<(usize, usize,
         let start = position(&reader, origin)?;
         let (namespace, event) = reader.read_resolved_event()?;
         let pml_namespace = is_presentation_namespace(&namespace);
-        if before_extensions
-            && tree_depth == Some(depth)
+        if tree_depth == Some(depth)
             && pml_namespace
             && let Event::Start(element) | Event::Empty(element) = &event
         {
@@ -2152,15 +2143,6 @@ pub(crate) fn append_shape_with_limit(
     fragment: &[u8],
     max_output_bytes: usize,
 ) -> Result<Vec<u8>> {
-    append_with_placement(xml, fragment, max_output_bytes, true)
-}
-
-pub(super) fn append_with_placement(
-    xml: &[u8],
-    fragment: &[u8],
-    max_output_bytes: usize,
-    before_extensions: bool,
-) -> Result<Vec<u8>> {
     let output_len = xml.len().checked_add(fragment.len()).ok_or(Error::Limit {
         kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::OutputBytes),
         observed: usize::MAX,
@@ -2173,12 +2155,7 @@ pub(super) fn append_with_placement(
             maximum: max_output_bytes,
         });
     }
-    let output = if before_extensions {
-        append_shape(xml, fragment)?
-    } else {
-        // The original transfer route appends at the closing tag.
-        append_shape_at(xml, fragment, scan_shape_tree(xml, false)?.0)?
-    };
+    let output = append_shape(xml, fragment)?;
     if output.len() != output_len {
         return Err(invalid(
             "native shape append changed the preflighted output size",

@@ -1714,11 +1714,12 @@ impl Edit {
                 &shape_id_mapping,
                 &relationship_mapping,
             )?;
-            xml = super::xml::append_with_placement(
+            // The copy route controls remapping and validation only.
+            // All new drawings belong before the trailing extension list.
+            xml = super::xml::append_shape_with_limit(
                 &xml,
                 &fragment,
                 self.semantic_limits().shape().output_bytes(),
-                plain,
             )?;
         }
         if plain {
