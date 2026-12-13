@@ -111,6 +111,23 @@ impl Edit {
         width: Option<i64>,
         text: &str,
     ) -> Result<()> {
+        self.insert_table_column_located(slide, shape, position, width, text)
+            .map(|_| ())
+    }
+
+    /// As [`Self::insert_table_column`], returning the inserted element's position
+    /// among siblings of its kind at the native splice.
+    ///
+    /// # Errors
+    /// The same admission errors as [`Self::insert_table_column`].
+    pub fn insert_table_column_located<'s, 'k>(
+        &mut self,
+        slide: impl Into<crate::slide::Selector<'s>>,
+        shape: impl Into<crate::shape::Key<'k>>,
+        position: Position,
+        width: Option<i64>,
+        text: &str,
+    ) -> Result<Position> {
         if !text.chars().all(|ch| {
             matches!(ch, '\t' | '\n' | '\r' | '\u{20}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..='\u{10ffff}')
         }) {
@@ -125,7 +142,13 @@ impl Edit {
                 text,
             },
         )
-        .map(|_| ())
+        .and_then(|changed| {
+            if changed {
+                Ok(position)
+            } else {
+                Err(invalid("table insertion did not publish its selected slot"))
+            }
+        })
     }
 
     /// Remove the column at a zero-based position of a table frame, with
@@ -184,6 +207,23 @@ impl Edit {
         height: Option<i64>,
         texts: &[&str],
     ) -> Result<()> {
+        self.insert_table_row_located(slide, shape, position, height, texts)
+            .map(|_| ())
+    }
+
+    /// As [`Self::insert_table_row`], returning the inserted element's position
+    /// among siblings of its kind at the native splice.
+    ///
+    /// # Errors
+    /// The same admission errors as [`Self::insert_table_row`].
+    pub fn insert_table_row_located<'s, 'k>(
+        &mut self,
+        slide: impl Into<crate::slide::Selector<'s>>,
+        shape: impl Into<crate::shape::Key<'k>>,
+        position: Position,
+        height: Option<i64>,
+        texts: &[&str],
+    ) -> Result<Position> {
         if !texts.iter().all(|text| {
             text.chars().all(|ch| {
                 matches!(ch, '\t' | '\n' | '\r' | '\u{20}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..='\u{10ffff}')
@@ -200,7 +240,13 @@ impl Edit {
                 texts,
             },
         )
-        .map(|_| ())
+        .and_then(|changed| {
+            if changed {
+                Ok(position)
+            } else {
+                Err(invalid("table insertion did not publish its selected slot"))
+            }
+        })
     }
 
     /// Set the height, in EMU, of the row at a zero-based position of a

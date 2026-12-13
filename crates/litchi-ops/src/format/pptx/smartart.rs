@@ -515,13 +515,14 @@ impl Pptx {
         let mut edit = base
             .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
             .map_err(super::write::native_error)?;
-        edit.add_smartart(slide, &spec, &name, bounds)?;
+        let id = edit.add_smartart(slide, &spec, &name, bounds)?;
+        let (_, ordinal) = edit.inserted_shape_location(slide, id)?;
         let (target, patch) = edit.commit()?.into_parts();
         let target = Arc::new(target);
         let after = self.adopt_eager(Arc::clone(&target));
         let path = Path::from_steps([
             Step::new("slide").with(Predicate::Index(Position::new(slide))),
-            Step::new("smartart").with(Predicate::Index(Position::new(ordinal))),
+            Step::new("smartart").with(Predicate::Index(ordinal)),
         ]);
         Ok((
             Commit::new(

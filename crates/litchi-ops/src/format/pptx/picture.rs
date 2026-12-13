@@ -219,22 +219,21 @@ impl Pptx {
         let mut edit = base
             .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
             .map_err(super::write::native_error)?;
-        edit.add_picture(slide, &name, &resource, bounds)?;
-        set_drawing(&mut edit, slide, scene.len(), drawing)?;
+        let id = edit.add_picture(slide, &name, &resource, bounds)?;
+        let (position, ordinal) = edit.inserted_shape_location(slide, id)?;
+        set_drawing(&mut edit, slide, position.get(), drawing)?;
         if let Some(alt) = alt.as_deref() {
-            // The new picture is the last shape of the slide in pre-order.
-            edit.set_shape_description(slide, scene.len(), Some(alt))?;
+            edit.set_shape_description(slide, position.get(), Some(alt))?;
         }
         if let Some(link) = &link {
-            // The new picture is the last shape of the slide in pre-order.
-            let _ = edit.set_shape_hyperlink(slide, scene.len(), Some(link))?;
+            let _ = edit.set_shape_hyperlink(slide, position.get(), Some(link))?;
         }
         let (target, patch) = edit.commit()?.into_parts();
         let target = Arc::new(target);
         let after = self.adopt_eager(Arc::clone(&target));
         let path = Path::from_steps([
             Step::new("slide").with(Predicate::Index(Position::new(slide))),
-            Step::new("picture").with(Predicate::Index(Position::new(ordinal))),
+            Step::new("picture").with(Predicate::Index(ordinal)),
         ]);
         Ok((
             Commit::new(

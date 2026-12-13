@@ -204,7 +204,6 @@ impl Edit {
             ));
         }
         let shape_id = super::next_shape_id(&scene, "placeholder")?;
-        let position = scene.len();
         let conformance = crate::media_parts::document_conformance_with_limits(
             owner.blob(),
             self.semantic_limits()
@@ -254,8 +253,7 @@ impl Edit {
             ));
         }
         fragment.push_str("<p:txBody><a:bodyPr/><a:lstStyle/><a:p/></p:txBody></p:sp>");
-        self.append_checked_shape(slide, shape_id, fragment.as_bytes())?;
-        let position = Position::new(position);
+        let position = self.append_checked_shape(slide, shape_id, fragment.as_bytes())?;
         if !text.is_empty() {
             self.set_placeholder_body(slide, position, text)?;
         }

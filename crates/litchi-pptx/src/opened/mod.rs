@@ -94,6 +94,7 @@ pub(crate) use text_format::{
     TextChange, stage_text_properties_with_limits, stage_text_property_chunks_with_limits,
     stage_text_structure_with_limits,
 };
+pub(crate) use transaction::inserted_location;
 pub use transaction::{Commit, Diagnostics, Edit, MediaFile, ModernCommentChange, SmartArtParts};
 
 pub(crate) use chunks::{

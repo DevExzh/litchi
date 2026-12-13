@@ -1755,6 +1755,30 @@ impl Edit {
         self.add_text_shape(slide, Some(preset), text, bounds)
     }
 
+    /// Resolve the native ID returned by an append on the working slide.
+    /// Returns the staged scene position and the direct same-kind position.
+    ///
+    /// # Errors
+    /// Rejects an unknown slide, a missing or ambiguous drawing, and invalid XML.
+    pub fn inserted_shape_location(
+        &self,
+        slide: Position,
+        id: u32,
+    ) -> Result<(Position, Position)> {
+        let snapshot = self.working.snapshot_logical(slide.get())?;
+        if snapshot.context.is_none()
+            && let Some(xml) = snapshot.xml.unmanaged_bytes()
+            && let Some(location) = self.working.owner.text_boxes.inserted_location(&xml, id)
+        {
+            return Ok(location);
+        }
+        crate::opened::inserted_location(
+            snapshot.xml.as_bytes(),
+            id,
+            crate::open_options::selected(snapshot.semantic_limits.as_ref()).shape(),
+        )
+    }
+
     fn add_text_shape(
         &mut self,
         slide: impl Into<Position>,
@@ -2223,6 +2247,22 @@ impl Edit {
         position: Position,
         properties: crate::opened::TextProperties<'_>,
     ) -> Result<()> {
+        self.insert_paragraph_located(slide, body, position, properties)
+            .map(|_| ())
+    }
+
+    /// As [`Self::insert_paragraph`], returning the inserted element's position
+    /// among siblings of its kind at the native splice.
+    ///
+    /// # Errors
+    /// The same admission errors as [`Self::insert_paragraph`].
+    pub fn insert_paragraph_located(
+        &mut self,
+        slide: impl Into<Position>,
+        body: crate::opened::TextBody,
+        position: Position,
+        properties: crate::opened::TextProperties<'_>,
+    ) -> Result<Position> {
         self.change_text_body(
             slide.into(),
             body,
@@ -2231,6 +2271,11 @@ impl Edit {
                 properties,
             },
         )
+        .and_then(|inserted| {
+            inserted.ok_or_else(|| {
+                crate::Error::Invalid("a text insertion did not produce a position".into())
+            })
+        })
     }
 
     /// Remove a paragraph of a text body of one effective slide, with the
@@ -2252,6 +2297,7 @@ impl Edit {
                 paragraph: paragraph.get(),
             },
         )
+        .map(|_| ())
     }
 
     /// Insert a text run into a paragraph of one effective slide, with the
@@ -2268,6 +2314,23 @@ impl Edit {
         position: Position,
         properties: crate::opened::TextProperties<'_>,
     ) -> Result<()> {
+        self.insert_run_located(slide, body, paragraph, position, properties)
+            .map(|_| ())
+    }
+
+    /// As [`Self::insert_run`], returning the inserted element's position
+    /// among siblings of its kind at the native splice.
+    ///
+    /// # Errors
+    /// The same admission errors as [`Self::insert_run`].
+    pub fn insert_run_located(
+        &mut self,
+        slide: impl Into<Position>,
+        body: crate::opened::TextBody,
+        paragraph: Position,
+        position: Position,
+        properties: crate::opened::TextProperties<'_>,
+    ) -> Result<Position> {
         self.change_text_body(
             slide.into(),
             body,
@@ -2277,6 +2340,11 @@ impl Edit {
                 properties,
             },
         )
+        .and_then(|inserted| {
+            inserted.ok_or_else(|| {
+                crate::Error::Invalid("a text insertion did not produce a position".into())
+            })
+        })
     }
 
     /// Remove a run child of a paragraph of one effective slide, with the
@@ -2300,6 +2368,7 @@ impl Edit {
                 run: run.get(),
             },
         )
+        .map(|_| ())
     }
 
     fn change_text_body(
@@ -2307,14 +2376,18 @@ impl Edit {
         slide: Position,
         body: crate::opened::TextBody,
         change: &crate::opened::TextChange<'_>,
-    ) -> Result<()> {
+    ) -> Result<Option<Position>> {
+        let mut inserted = None;
         self.stage_slide_edit(
             slide,
             SlideEditSurface::Local(change.operation()),
             |_package, _snapshot| Ok(None),
-            |edit| edit.change_text_body(body, change),
+            |edit| {
+                inserted = edit.change_text_body(body, change)?;
+                Ok(1)
+            },
         )
-        .map(|_| ())
+        .map(|_| inserted)
     }
 
     /// Apply several bounded batches of rich text edits to one effective

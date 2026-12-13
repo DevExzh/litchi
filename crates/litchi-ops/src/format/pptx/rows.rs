@@ -169,7 +169,7 @@ impl Pptx {
         table: &TreeItem,
         change: Change,
         limits: &SemanticLimits,
-    ) -> Result<Commit> {
+    ) -> Result<(Commit, Option<Position>)> {
         let slide = slide_table(table)?;
         let shape = table.handle.position().get();
         let source = if matches!(&change, Change::Height { .. }) {
@@ -181,6 +181,7 @@ impl Pptx {
         let mut native = base
             .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
             .map_err(super::write::native_error)?;
+        let mut inserted = None;
         match change {
             Change::Insert {
                 position,
@@ -188,9 +189,17 @@ impl Pptx {
                 texts,
             } => {
                 let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
-                native
-                    .insert_table_row(slide, shape, Position::new(position), height, &texts)
-                    .map_err(|e| dimension_error(e, "height"))?;
+                inserted = Some(
+                    native
+                        .insert_table_row_located(
+                            slide,
+                            shape,
+                            Position::new(position),
+                            height,
+                            &texts,
+                        )
+                        .map_err(|e| dimension_error(e, "height"))?,
+                );
             },
             Change::Height { row, height } => {
                 native
@@ -199,7 +208,7 @@ impl Pptx {
             },
             Change::Remove { row } => native.remove_table_row(slide, shape, Position::new(row))?,
         }
-        self.commit_native(source, native)
+        self.commit_native(source, native).map(|c| (c, inserted))
     }
 
     /// Publish a native drawing edit over `source`.
@@ -512,7 +521,7 @@ impl Pptx {
                 Ok(())
             })?;
         }
-        let commit = self.change_rows(
+        let (commit, inserted) = self.change_rows(
             &table,
             Change::Insert {
                 position,
@@ -521,7 +530,9 @@ impl Pptx {
             },
             limits,
         )?;
-        let text = format!("{parent_path}/tr[{}]", position + 1);
+        let inserted = inserted
+            .ok_or_else(|| error(Code::InternalError, "missing grid insertion position"))?;
+        let text = format!("{parent_path}/tr[{}]", inserted.get() + 1);
         let path = Path::parse(&text)
             .map(Path::into_owned)
             .map_err(|_| error(Code::InternalError, "the row path does not parse"))?;
@@ -562,7 +573,7 @@ impl Pptx {
             },
             limits,
         )
-        .map(Some)
+        .map(|(commit, _)| Some(commit))
     }
 
     /// A `remove` of a row path; `None` for other targets.
@@ -582,7 +593,7 @@ impl Pptx {
             },
             limits,
         )
-        .map(Some)
+        .map(|(commit, _)| Some(commit))
     }
 
     /// The row a path target names.
@@ -738,18 +749,22 @@ impl Pptx {
         let mut edit = base
             .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
             .map_err(super::write::native_error)?;
-        edit.add_table(slide, &cells, bounds)?;
+        let id = edit.add_table(slide, &cells, bounds)?;
+        let (position, ordinal) = edit.inserted_shape_location(slide, id)?;
         if let Some(style) = style {
-            edit.set_table_properties(slide, scene.len(), |p| p.style_id = Some(style))?;
+            edit.set_table_properties(slide, position.get(), |p| p.style_id = Some(style))?;
         }
-        // The new table is the last shape of the slide in pre-order.
-        edit.set_shape_name(slide, scene.len(), &name)?;
+        edit.set_shape_name(slide, position.get(), &name)?;
         let (target, patch) = edit.commit()?.into_parts();
         let target = Arc::new(target);
         let after = self.adopt_eager(Arc::clone(&target));
-        let path = Path::parse(&format!("/slide[{}]/table[{}]", slide + 1, ordinal + 1))
-            .map(Path::into_owned)
-            .map_err(|_| error(Code::InternalError, "the table path does not parse"))?;
+        let path = Path::parse(&format!(
+            "/slide[{}]/table[{}]",
+            slide + 1,
+            ordinal.get() + 1
+        ))
+        .map(Path::into_owned)
+        .map_err(|_| error(Code::InternalError, "the table path does not parse"))?;
         Ok((
             Commit::new(
                 after,

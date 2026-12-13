@@ -3389,7 +3389,7 @@ impl SourceBackedSlideEdit {
         &mut self,
         body: crate::opened::TextBody,
         change: &crate::opened::TextChange<'_>,
-    ) -> Result<usize> {
+    ) -> Result<Option<Position>> {
         self.check_execution()?;
         self.refuse_enclosed("text_structure")?;
         if matches!(body, crate::opened::TextBody::Notes { .. }) {
@@ -3406,7 +3406,7 @@ impl SourceBackedSlideEdit {
                 "source-backed slide edits support one atomic semantic operation",
             ));
         }
-        let xml = crate::opened::stage_text_structure_with_limits(
+        let (xml, inserted) = crate::opened::stage_text_structure_with_limits(
             self.working.as_bytes(),
             body,
             change,
@@ -3417,7 +3417,7 @@ impl SourceBackedSlideEdit {
         self.check_execution()?;
         self.working = SourcePayload::Edited(Arc::new(xml));
         self.operation_used = true;
-        Ok(1)
+        Ok(inserted)
     }
 
     /// Apply several bounded batches of rich text edits to this exact source

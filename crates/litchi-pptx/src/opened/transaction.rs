@@ -3005,21 +3005,37 @@ impl Edit {
         Ok(shape_id)
     }
 
+    /// Locate an inserted top-level drawing by its returned native ID.
+    /// The first position addresses the staged scene. The second is its
+    /// position among direct drawings of the same kind.
+    ///
+    /// # Errors
+    /// Rejects a missing or ambiguous identity and invalid slide XML.
+    pub fn inserted_shape_location<'s>(
+        &mut self,
+        slide: impl Into<crate::slide::Selector<'s>>,
+        id: u32,
+    ) -> Result<(Position, Position)> {
+        let selected = self.resolve_slide(slide.into())?;
+        let xml = self.working.get_part(&selected.part_name)?.blob();
+        inserted_location(xml, id, self.semantic_limits().shape())
+    }
+
     fn append_checked_shape(
         &mut self,
         slide: &Slide,
         shape_id: u32,
         fragment: &[u8],
-    ) -> Result<()> {
+    ) -> Result<Position> {
         let shape_limits = self.semantic_limits().shape();
         let xml = super::xml::append_shape_with_limit(
             self.working.get_part(&slide.part_name)?.blob(),
             fragment,
             shape_limits.output_bytes(),
         )?;
-        ensure_shape_id(&xml, shape_id, "shape", shape_limits)?;
+        let (position, _) = inserted_location(&xml, shape_id, shape_limits)?;
         self.working.get_part_mut(&slide.part_name)?.set_blob(xml);
-        Ok(())
+        Ok(position)
     }
 
     fn resolve_slide_position(&mut self, selector: crate::slide::Selector<'_>) -> Result<usize> {
@@ -3676,6 +3692,28 @@ fn plan_shape_identity_transfer(
 
 fn resolve_snapshot_slide(source: &Snapshot, key: crate::slide::Selector<'_>) -> Result<Slide> {
     source.resolve_slide(key)
+}
+
+pub(crate) fn inserted_location(
+    xml: &[u8],
+    id: u32,
+    limits: crate::shape::Limits,
+) -> Result<(Position, Position)> {
+    let scene = crate::shape::Scene::read(xml, limits)?;
+    let mut roots = scene.roots().filter(|shape| shape.id() == Some(id));
+    let found = roots
+        .next()
+        .ok_or_else(|| invalid("the inserted drawing is missing"))?;
+    if roots.next().is_some() || scene.is_rewritten() {
+        return Err(invalid("the inserted drawing has an ambiguous identity"));
+    }
+    let index = found.common().index();
+    let ordinal = scene
+        .roots()
+        .take_while(|s| s.common().index() != index)
+        .filter(|s| std::mem::discriminant(s) == std::mem::discriminant(&found))
+        .count();
+    Ok((Position::new(index), Position::new(ordinal)))
 }
 
 pub(super) fn ensure_shape_id(

@@ -263,7 +263,7 @@ impl Pptx {
         let mut native = base
             .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
             .map_err(super::write::native_error)?;
-        native.add_media(
+        let id = native.add_media(
             slide,
             kind,
             &MediaFile {
@@ -282,9 +282,22 @@ impl Pptx {
         let (target, patch) = native.commit()?.into_parts();
         let target = Arc::new(target);
         let after = self.adopt_eager(Arc::clone(&target));
+        let published = after
+            .slide_scene(slide)?
+            .ok_or_else(|| error(Code::PathNotFound, "the media slide is missing"))?;
+        let (ordinal, _) = select(published.roots(), element)?
+            .into_iter()
+            .find(|(_, handle)| handle.view().id() == Some(id))
+            .ok_or_else(|| {
+                error(
+                    Code::UnsupportedCapability,
+                    "the inserted media is not visible in its collection",
+                )
+            })?;
         let path = Path::from_steps([
             Step::new("slide").with(Predicate::Index(Position::new(slide))),
-            Step::new(element.name_static()).with(Predicate::Index(Position::new(ordinal))),
+            Step::new(element.name_static())
+                .with(Predicate::Index(Position::new(ordinal as usize))),
         ]);
         Ok((
             Commit::new(

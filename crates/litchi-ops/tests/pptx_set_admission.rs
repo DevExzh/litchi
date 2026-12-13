@@ -1092,3 +1092,214 @@ fn insertions_reserve_one_budget_for_all_fields_and_decoded_bytes() {
         }
     }
 }
+
+fn add_request<'a>(
+    kind: &'a str,
+    fields: &[(&'a str, &'a str)],
+    parent: &'a str,
+) -> (litchi_ops::NewNode<'a>, BatchItem<'a>) {
+    let mut properties = Props::new();
+    for &(name, value) in fields {
+        properties = properties.with(Key::wire(name), value);
+    }
+    let mut item = BatchItem::new("add");
+    item.parent = Some(parent.into());
+    item.kind = Some(kind.into());
+    item.props = Some(properties.clone());
+    (
+        litchi_ops::NewNode::wire(kind)
+            .with_props(properties)
+            .unwrap(),
+        item,
+    )
+}
+
+const PICTURE_DATA: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAYAAAB/qH1jAAAAEklEQVR4nGP4z8DwHxkzoAsAAA8hD/EEN8afAAAAAElFTkSuQmCC";
+
+#[test]
+fn all_drawing_additions_reject_an_early_shape_tree_extension() {
+    let mut kinds = vec![
+        (
+            "picture",
+            vec![
+                ("src", PICTURE_DATA),
+                ("alt", "Inserted"),
+                ("cropLeft", "10"),
+            ],
+        ),
+        (
+            "table",
+            vec![
+                ("data", "A,B;C,D"),
+                ("name", "Inserted"),
+                ("style", "medium2-accent2"),
+            ],
+        ),
+        (
+            "shape",
+            vec![
+                ("text", "Inserted"),
+                ("width", "2in"),
+                ("height", "1in"),
+                ("lang", "fr-CA"),
+                ("rotation", "25"),
+                ("link", "https://example.org/"),
+            ],
+        ),
+        (
+            "shape",
+            vec![
+                ("text", "Inserted"),
+                ("width", "2in"),
+                ("height", "1in"),
+                ("rotation", "25"),
+            ],
+        ),
+        (
+            "placeholder",
+            vec![("phType", "body"), ("text", "Inserted")],
+        ),
+        ("smartart", vec![("text", "Plan\nBuild\nShip")]),
+        (
+            "chart",
+            vec![
+                ("chartType", "column"),
+                ("categories", "Q1,Q2"),
+                ("data", "Sales:1,2"),
+            ],
+        ),
+        (
+            "video",
+            vec![
+                (
+                    "src",
+                    "data:video/mp4;base64,AAAAGGZ0eXBtcDQyAAAAAG1wNDJpc29t",
+                ),
+                ("poster", PICTURE_DATA),
+            ],
+        ),
+        (
+            "audio",
+            vec![
+                ("src", "data:audio/mpeg;base64,SUQzAwAAAAAAAA=="),
+                ("poster", PICTURE_DATA),
+            ],
+        ),
+    ];
+    if cfg!(feature = "equation") {
+        kinds.push(("equation", vec![("latex", "x+y")]));
+    }
+    for ext in [
+        r#"<p:extLst/>"#,
+        r#"<q:extLst xmlns:q="http://schemas.openxmlformats.org/presentationml/2006/ma&#x69;n"/>"#,
+    ] {
+        for early in [true, false] {
+            let bytes = rewrite(&fixture("ooxml/pptx/shapes.pptx"), |part, xml| {
+                if part != "ppt/slides/slide1.xml" {
+                    return None;
+                }
+                let before = if early { "<p:sp>" } else { "</p:spTree>" };
+                Some(xml.replacen(before, &format!("{ext}{before}"), 1))
+            });
+            for file in owners(&bytes) {
+                for (kind, fields) in &kinds {
+                    let (node, item) = add_request(kind, fields, "/slide[1]");
+                    let direct = file.add("/slide[1]", node);
+                    let batch = file.batch([item], BatchMode::Atomic);
+                    if early {
+                        for result in [direct.err(), batch.err()] {
+                            let e = result.unwrap_or_else(|| panic!("accepted {kind} after {ext}"));
+                            assert!(
+                                matches!(e.code(), Code::UnsupportedCapability | Code::CorruptFile),
+                                "{kind}: {e}"
+                            );
+                        }
+                    } else {
+                        let added = direct.unwrap_or_else(|e| panic!("{kind} {ext}: {e}"));
+                        let path = added.path.to_string();
+                        let batch = batch.unwrap_or_else(|e| panic!("atomic {kind} {ext}: {e}"));
+                        for result in [&added.file, batch.file()] {
+                            let saved = litchi_ops::open_bytes(result.to_bytes().unwrap()).unwrap();
+                            let _ = saved
+                                .get(path.as_str())
+                                .unwrap_or_else(|e| panic!("{path}: {e}"));
+                            let key = match *kind {
+                                "picture" => Some(("alt", "Inserted")),
+                                "table" => Some(("name", "Inserted")),
+                                "shape" => Some(("rotation", "25")),
+                                _ => None,
+                            };
+                            if let Some((key, value)) = key {
+                                assert_eq!(reported(&saved, path.as_str(), key), value);
+                            }
+                            assert_eq!(reported(&saved, SHAPE, "name"), "TextBox 3");
+                            assert_eq!(reported(&saved, "/slide[1]/table[1]", "name"), "Table 2");
+                        }
+                    }
+                    assert!(file.to_bytes().unwrap() == bytes);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn table_insertion_never_renames_the_previous_table() {
+    for ext in [
+        r#"<p:extLst/>"#,
+        r#"<q:extLst xmlns:q="http://schemas.openxmlformats.org/presentationml/2006/ma&#105;n"/>"#,
+    ] {
+        let bytes = rewrite(&fixture("ooxml/pptx/shapes.pptx"), |part, xml| {
+            (part == "ppt/slides/slide4.xml")
+                .then(|| xml.replacen("<p:graphicFrame>", &format!("{ext}<p:graphicFrame>"), 1))
+        });
+        for file in owners(&bytes) {
+            let (node, item) = add_request(
+                "table",
+                &[
+                    ("data", "A,B;C,D"),
+                    ("name", "Inserted"),
+                    ("style", "medium2-accent2"),
+                ],
+                "/slide[4]",
+            );
+            assert!(file.add("/slide[4]", node).is_err());
+            assert!(file.batch([item], BatchMode::Atomic).is_err());
+            assert!(file.to_bytes().unwrap() == bytes);
+        }
+    }
+}
+
+#[test]
+fn child_additions_reject_ambiguous_slots_and_preserve_the_original() {
+    for (tag, kind, parent) in [
+        ("p", "paragraph", SHAPE),
+        ("r", "run", "/slide[1]/shape[1]/paragraph[1]"),
+        ("tr", "tr", "/slide[1]/table[1]"),
+        ("gridCol", "col", "/slide[1]/table[1]"),
+    ] {
+        for spelling in ["ma&#105;n", "ma&#x69;n"] {
+            let rebound = addressed_siblings(tag, spelling, false);
+            let early = rewrite(&fixture("ooxml/pptx/shapes.pptx"), |part, xml| {
+                let start = format!(
+                    "<a:{tag}{}",
+                    if matches!(tag, "tr" | "gridCol") {
+                        " "
+                    } else {
+                        ">"
+                    }
+                );
+                (part=="ppt/slides/slide1.xml").then(||xml.replacen(&start,&format!(r#"<q:extLst xmlns:q="http://schemas.openxmlformats.org/drawingml/2006/{spelling}"/>{start}"#),1))
+            });
+            for bytes in [rebound, early] {
+                for file in owners(&bytes) {
+                    let (node, item) = add_request(kind, &[], parent);
+                    let direct = file.add(parent, node);
+                    let batch = file.batch([item], BatchMode::Atomic);
+                    assert!(direct.is_err() && batch.is_err(), "{kind} {spelling}");
+                    assert!(file.to_bytes().unwrap() == bytes);
+                }
+            }
+        }
+    }
+}

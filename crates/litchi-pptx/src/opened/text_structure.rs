@@ -183,7 +183,12 @@ fn new_run(prefix: &[u8], properties: &TextProperties<'_>) -> Result<Vec<u8>> {
 }
 
 /// Apply `change` to the bytes of one text body element.
-fn change_body(body: &[u8], change: &Change<'_>, inherited: &NamespaceResolver) -> Result<Vec<u8>> {
+fn change_body(
+    body: &[u8],
+    change: &Change<'_>,
+    inherited: &NamespaceResolver,
+    inserted: &mut Option<Position>,
+) -> Result<Vec<u8>> {
     let node = root(body)?;
     if node.empty {
         return Err(invalid("an empty text body holds no paragraphs"));
@@ -211,6 +216,9 @@ fn change_body(body: &[u8], change: &Change<'_>, inherited: &NamespaceResolver) 
                 (None, Some(last)) => last.span.end,
                 (None, None) => node.close_start,
             };
+            *inserted = Some(Position::new(
+                paragraphs.iter().take_while(|p| p.span.start < at).count(),
+            ));
             splices.insert(
                 at,
                 sibling.bind(new_paragraph(sibling.prefix, properties)?)?,
@@ -238,7 +246,8 @@ fn change_body(body: &[u8], change: &Change<'_>, inherited: &NamespaceResolver) 
                 .get(paragraph)
                 .ok_or_else(|| out_of_bounds(paragraph, paragraphs.len()))?;
             let element = &body[target.span.clone()];
-            let replaced = insert_run(element, position, properties, &scope)?;
+            let (replaced, path) = insert_run(element, position, properties, &scope)?;
+            *inserted = Some(path);
             splices.replace(target.span.clone(), replaced);
         },
         Change::RemoveRun { paragraph, run } => {
@@ -269,7 +278,7 @@ fn insert_run(
     position: usize,
     properties: &TextProperties<'_>,
     inherited: &NamespaceResolver,
-) -> Result<Vec<u8>> {
+) -> Result<(Vec<u8>, Position)> {
     let node = root(paragraph)?;
     let prefix = node.prefix(paragraph).to_vec();
     let run = new_run(&prefix, properties)?;
@@ -287,7 +296,7 @@ fn insert_run(
         output.extend_from_slice(b"</");
         output.extend_from_slice(node.qname(paragraph));
         output.push(b'>');
-        return Ok(output);
+        return Ok((output, Position::new(0)));
     }
     let kids = super::drawing_children(paragraph, &node, Some(inherited))?;
     let runs: Vec<&Node> = kids
@@ -315,7 +324,12 @@ fn insert_run(
     };
     let mut splices = Splices::new();
     splices.insert(at, run);
-    splices.apply(paragraph)
+    let ordinal = runs
+        .iter()
+        .take_while(|node| node.span.start < at)
+        .filter(|node| node.local(paragraph) == b"r")
+        .count();
+    Ok((splices.apply(paragraph)?, Position::new(ordinal)))
 }
 
 pub(crate) fn stage_text_structure_with_limits(
@@ -325,7 +339,8 @@ pub(crate) fn stage_text_structure_with_limits(
     max_text_bytes: usize,
     max_output_bytes: usize,
     shape_limits: crate::shape::Limits,
-) -> Result<Vec<u8>> {
+) -> Result<(Vec<u8>, Option<Position>)> {
+    let mut inserted = None;
     let mut strict_change;
     let change = if super::strict_part(xml)? {
         strict_change = *change;
@@ -353,7 +368,14 @@ pub(crate) fn stage_text_structure_with_limits(
     crate::namespace::positions::check(
         xml,
         span.clone(),
-        crate::namespace::positions::Selection::Text,
+        if matches!(
+            change,
+            Change::InsertRun { .. } | Change::InsertParagraph { .. }
+        ) {
+            crate::namespace::positions::Selection::InsertText
+        } else {
+            crate::namespace::positions::Selection::Text
+        },
         operation,
     )?;
     let is_table = matches!(shape, crate::shape::Shape::Table(_));
@@ -384,7 +406,8 @@ pub(crate) fn stage_text_structure_with_limits(
                         "the table cell has no text body",
                     ))?;
                     let scope = super::element_scope(cell, &node, inherited)?;
-                    let rewritten = change_body(&cell[text.span.clone()], change, &scope)?;
+                    let rewritten =
+                        change_body(&cell[text.span.clone()], change, &scope, &mut inserted)?;
                     let mut splices = Splices::new();
                     splices.replace(text.span.clone(), rewritten);
                     splices.apply(cell)
@@ -408,7 +431,8 @@ pub(crate) fn stage_text_structure_with_limits(
                 "the shape has no text body",
             ))?;
             let scope = super::element_scope(element, &node, &inherited)?;
-            let rewritten = change_body(&element[text.span.clone()], change, &scope)?;
+            let rewritten =
+                change_body(&element[text.span.clone()], change, &scope, &mut inserted)?;
             let mut splices = Splices::new();
             splices.replace(text.span.clone(), rewritten);
             splices.apply(element)?
@@ -445,5 +469,5 @@ pub(crate) fn stage_text_structure_with_limits(
             ));
         }
     }
-    Ok(candidate)
+    Ok((candidate, inserted))
 }

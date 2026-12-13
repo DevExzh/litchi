@@ -1384,7 +1384,7 @@ fn cell_edits_skip_foreign_table_rows_and_cells() -> Result<()> {
         row: at(0),
         column: at(0),
     };
-    let after = stage_text_structure_with_limits(
+    let (after, _) = stage_text_structure_with_limits(
         xml.as_bytes(),
         body,
         &change,

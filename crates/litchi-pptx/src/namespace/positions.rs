@@ -18,6 +18,8 @@ use crate::{Error, Result};
 #[derive(Clone, Copy)]
 pub(crate) enum Selection {
     Grid,
+    InsertGrid,
+    InsertText,
     Cells,
     Text,
 }
@@ -43,11 +45,15 @@ impl Parent {
             (Drawing, b"graphic") => (Graphic, false),
             (Graphic, b"graphicData") => (Data, false),
             (Data, b"tbl") => (Table, false),
-            (Table, b"tblGrid") if matches!(selection, Selection::Grid) => (Grid, false),
+            (Table, b"tblGrid") if matches!(selection, Selection::Grid | Selection::InsertGrid) => {
+                (Grid, false)
+            },
             (Grid, b"gridCol") => (Leaf, false),
             (Table, b"tr") => (Row, false),
             (Row, b"tc") => (Cell, false),
-            (Drawing | Cell, b"txBody") if matches!(selection, Selection::Text) => {
+            (Drawing | Cell, b"txBody")
+                if matches!(selection, Selection::Text | Selection::InsertText) =>
+            {
                 (Body, matches!(self, Drawing))
             },
             (Body, b"p") => (Paragraph, false),
@@ -65,7 +71,10 @@ pub(crate) fn check(
 ) -> Result<()> {
     // A lexical and a decoded namespace can select different elements only
     // if the binding contains a reference. Avoid an extra scan otherwise.
-    if memchr::memchr(b'&', &xml[..drawing.end]).is_none() {
+    let inserting = matches!(selection, Selection::InsertGrid | Selection::InsertText);
+    if memchr::memchr(b'&', &xml[..drawing.end]).is_none()
+        && (!inserting || memchr::memmem::find(&xml[drawing.clone()], b"extLst").is_none())
+    {
         return Ok(());
     }
     let mut reader = NsReader::from_reader(&xml[drawing.clone()]);
@@ -83,12 +92,32 @@ pub(crate) fn check(
                 .map_err(|e| Error::Xml(e.to_string()))?;
         }
     }
-    let mut stack = Vec::<Parent>::new();
+    let mut stack = Vec::<(Parent, bool)>::new();
     loop {
         let (ns, event) = reader.read_resolved_event()?;
         match event {
             Event::Start(ref tag) | Event::Empty(ref tag) => {
-                let parent = if let Some(&parent) = stack.last() {
+                let parent = if let Some((parent, ended)) = stack.last_mut() {
+                    if inserting
+                        && matches!(
+                            parent,
+                            Parent::Table
+                                | Parent::Grid
+                                | Parent::Row
+                                | Parent::Paragraph
+                                | Parent::Body
+                        )
+                        && tag.local_name().as_ref() == b"extLst"
+                    {
+                        if let ResolveResult::Bound(Namespace(raw)) = &ns {
+                            let uri = litchi_opc::xml_namespace::decoded_uri(raw, tag.decoder())?;
+                            if [DRAWINGML_NAMESPACE, STRICT_DRAWINGML_NAMESPACE]
+                                .contains(&uri.as_bytes())
+                            {
+                                *ended = true;
+                            }
+                        }
+                    }
                     let (next, presentation) =
                         match parent.child(tag.local_name().as_ref(), selection) {
                             Some(step) => step,
@@ -127,12 +156,19 @@ pub(crate) fn check(
                         }
                         continue;
                     }
+                    if *ended {
+                        return Err(Error::refused(
+                            RefusalKind::UnsupportedContent,
+                            operation,
+                            "an addressable element follows the parent extension list",
+                        ));
+                    }
                     next
                 } else {
                     Parent::Drawing
                 };
                 if matches!(event, Event::Start(_)) {
-                    stack.push(parent);
+                    stack.push((parent, false));
                 }
             },
             Event::End(_) => {

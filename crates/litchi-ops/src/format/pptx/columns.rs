@@ -103,7 +103,7 @@ impl Pptx {
         table: &TreeItem,
         change: Change,
         limits: &SemanticLimits,
-    ) -> Result<Commit> {
+    ) -> Result<(Commit, Option<Position>)> {
         let slide = slide_table(table)?;
         let shape = table.handle.position().get();
         let source = if matches!(&change, Change::Width { .. }) {
@@ -115,6 +115,7 @@ impl Pptx {
         let mut native = base
             .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
             .map_err(super::write::native_error)?;
+        let mut inserted = None;
         match change {
             Change::Width { column, width } => {
                 native
@@ -125,9 +126,19 @@ impl Pptx {
                 position,
                 width,
                 text,
-            } => native
-                .insert_table_column(slide, shape, Position::new(position), width, &text)
-                .map_err(|e| super::rows::dimension_error(e, "width"))?,
+            } => {
+                inserted = Some(
+                    native
+                        .insert_table_column_located(
+                            slide,
+                            shape,
+                            Position::new(position),
+                            width,
+                            &text,
+                        )
+                        .map_err(|e| super::rows::dimension_error(e, "width"))?,
+                )
+            },
             Change::Remove { column } => {
                 native.remove_table_column(slide, shape, Position::new(column))?;
             },
@@ -139,12 +150,15 @@ impl Pptx {
         } else {
             self.adopt_eager(Arc::clone(&target))
         };
-        Ok(Commit::new(
-            after,
-            source,
-            Editable::Eager(target),
-            Proof::Eager(patch),
-            1,
+        Ok((
+            Commit::new(
+                after,
+                source,
+                Editable::Eager(target),
+                Proof::Eager(patch),
+                1,
+            ),
+            inserted,
         ))
     }
 
@@ -225,7 +239,7 @@ impl Pptx {
             })?;
         }
         let slide = slide_table(&table)?;
-        let commit = self.change_columns(
+        let (commit, inserted) = self.change_columns(
             &table,
             Change::Insert {
                 position,
@@ -234,10 +248,12 @@ impl Pptx {
             },
             limits,
         )?;
+        let inserted = inserted
+            .ok_or_else(|| error(Code::InternalError, "missing grid insertion position"))?;
         let path = Path::from_steps([
             Step::new("slide").with(Predicate::Index(Position::new(slide))),
             Step::new("table").with(Predicate::Index(Position::new(table.ordinal as usize))),
-            Step::new("col").with(Predicate::Index(Position::new(position))),
+            Step::new("col").with(Predicate::Index(inserted)),
         ]);
         Ok((commit, path))
     }
@@ -276,7 +292,7 @@ impl Pptx {
             },
             limits,
         )
-        .map(Some)
+        .map(|(commit, _)| Some(commit))
     }
 
     /// A `remove` of a column path; `None` for other targets.
@@ -296,7 +312,7 @@ impl Pptx {
             },
             limits,
         )
-        .map(Some)
+        .map(|(commit, _)| Some(commit))
     }
 
     /// The column a path target names.

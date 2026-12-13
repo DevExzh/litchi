@@ -2051,9 +2051,20 @@ fn scan_shape_tree(xml: &[u8], before_extensions: bool) -> Result<(usize, usize,
             && tree_depth == Some(depth)
             && pml_namespace
             && let Event::Start(element) | Event::Empty(element) = &event
-            && element.local_name().as_ref() == b"extLst"
         {
-            insertion.get_or_insert((start, depth, reader.decoder()));
+            // No direct PresentationML element may follow the tree's
+            // extension list. In particular, an append before the list
+            // must never move an existing drawing past the insertion.
+            if insertion.is_some() {
+                return Err(Error::refused(
+                    litchi_core::edit::RefusalKind::UnsupportedContent,
+                    "append_shape",
+                    "the shape tree contains content after its extension list",
+                ));
+            }
+            if element.local_name().as_ref() == b"extLst" {
+                insertion = Some((start, depth, reader.decoder()));
+            }
         }
         match event {
             Event::Start(element) => {

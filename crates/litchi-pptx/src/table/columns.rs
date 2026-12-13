@@ -545,7 +545,11 @@ pub(crate) fn edit_grid(
         crate::namespace::positions::check(
             xml,
             frame.clone(),
-            crate::namespace::positions::Selection::Grid,
+            if matches!(change, Change::Insert { .. } | Change::InsertRow { .. }) {
+                crate::namespace::positions::Selection::InsertGrid
+            } else {
+                crate::namespace::positions::Selection::Grid
+            },
             "edit_table",
         )?;
     }
