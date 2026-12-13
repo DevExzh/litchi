@@ -1,0 +1,215 @@
+//! Preserve inline formatting on transfer. Only native underline patterns
+//! and legacy size adjustments require a separate character projection.
+use crate::package::Result;
+use crate::parts::chp::{CharacterProperties, UnderlineStyle};
+use crate::sprm::{Grpprl, SprmRef};
+use crate::sprm_operations::{SPRM_C_ISTD, get_sprm_operation, get_sprm_type};
+
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+struct Adjustment {
+    size: Option<u16>,
+    underline: Option<UnderlineStyle>,
+    unresolved: bool,
+}
+
+impl Adjustment {
+    fn apply(&mut self, sp: &SprmRef<'_>) {
+        match get_sprm_operation(sp.opcode) {
+            0x3e => {
+                if let Some(code) = sp.operand_byte() {
+                    self.underline =
+                        Some(UnderlineStyle::from_wire(code).unwrap_or(if code == 5 {
+                            UnderlineStyle::Thick
+                        } else {
+                            UnderlineStyle::Single
+                        }));
+                }
+            },
+            0x43 | 0x49 => {
+                if let Some(size) = sp.operand_word() {
+                    self.size = Some(size);
+                    self.unresolved = false;
+                }
+            },
+            0x44 | 0x4d => self.unresolved |= sp.operand_bytes().iter().any(|b| *b != 0),
+            0x32 => self.underline = Some(UnderlineStyle::None),
+            0x33 => *self = Self::default(),
+            _ => {},
+        }
+    }
+    fn update(self, p: &mut CharacterProperties) {
+        if self.unresolved {
+            p.font_size = self.size;
+        }
+        if let Some(style) = self.underline {
+            p.underline = style;
+        }
+    }
+}
+
+impl CharacterProperties {
+    /// Decode style or numbering properties for transfer. A true flag
+    /// indicates an inherited size or underline requiring a span check.
+    ///
+    /// # Errors
+    ///
+    /// Returns the format error if the character modifiers are invalid.
+    pub fn for_conversion(group: &[u8]) -> Result<(Self, bool)> {
+        let mut properties = Self::from_sprm(group)?;
+        let mut adjustment = Adjustment::default();
+        for sprm in Grpprl::parse(group)?
+            .iter()
+            .filter(|s| get_sprm_type(s.opcode) == 2)
+        {
+            adjustment.apply(&sprm);
+        }
+        let special = adjustment.unresolved
+            || adjustment
+                .underline
+                .is_some_and(|u| u != properties.underline);
+        adjustment.update(&mut properties);
+        Ok((properties, special))
+    }
+}
+
+impl crate::Document {
+    /// Decode a style for transfer, returning whether its effective
+    /// underline or size differs from its inline presentation.
+    ///
+    /// # Errors
+    ///
+    /// Returns the format error if a style cannot be decoded.
+    pub fn conversion_style(
+        &self,
+        paragraph: Option<u16>,
+        character: Option<u16>,
+    ) -> Result<(CharacterProperties, bool)> {
+        let Some(styles) = self.stylesheet() else {
+            return Ok(Default::default());
+        };
+        let mut sprms = match paragraph {
+            Some(id) => styles.resolve_paragraph_style_sprms(id)?.2,
+            None => Vec::new(),
+        };
+        if let Some(id) = character {
+            sprms.extend_from_slice(&styles.resolve_character_style_sprms(id)?.1);
+        }
+        CharacterProperties::for_conversion(&sprms)
+    }
+
+    /// Return conversion fragments only if an inline run requires different
+    /// size or underline values. Each flag marks an unresolved legacy size.
+    ///
+    /// # Errors
+    ///
+    /// Returns the format error if a selected modifier cannot be decoded.
+    pub fn conversion_spans(
+        &self,
+        run: &crate::Run,
+        style: Option<u16>,
+        inherited_adjustment: bool,
+    ) -> Result<Vec<(crate::Run, bool)>> {
+        let Some(full) = run.cp_range() else {
+            return Ok(Vec::new());
+        };
+        let groups = || self.character_groups(run);
+        // Filter cheap negatives without assigning meaning to operand bytes.
+        if !inherited_adjustment
+            && !groups().any(|(_, g)| g.iter().any(|b| matches!(*b, 0x3e | 0x44 | 0x4d)))
+        {
+            return Ok(Vec::new());
+        }
+        let mut ranges = Vec::new();
+        let mut base = None;
+        let mut any_change = false;
+        for (range, group) in groups() {
+            let modifiers = Grpprl::parse(group)?;
+            let relevant = inherited_adjustment
+                || modifiers.iter().any(|sp| {
+                    get_sprm_type(sp.opcode) == 2
+                        && matches!(get_sprm_operation(sp.opcode), 0x3e | 0x44 | 0x4d)
+                });
+            let mut adjustment = Adjustment::default();
+            if relevant {
+                let baseline = match base {
+                    Some(b) => b,
+                    None => {
+                        let mut b = Adjustment::default();
+                        if let Some((styles, id)) = self.stylesheet().zip(style) {
+                            for sp in
+                                Grpprl::parse(&styles.resolve_paragraph_style_sprms(id)?.2)?.iter()
+                            {
+                                b.apply(&sp);
+                            }
+                        }
+                        base = Some(b);
+                        b
+                    },
+                };
+                adjustment = baseline;
+                for sp in modifiers.iter().filter(|sp| get_sprm_type(sp.opcode) == 2) {
+                    if sp.opcode == SPRM_C_ISTD {
+                        adjustment = baseline;
+                        if let Some((styles, id)) = self.stylesheet().zip(sp.operand_word()) {
+                            for c in
+                                Grpprl::parse(&styles.resolve_character_style_sprms(id)?.1)?.iter()
+                            {
+                                adjustment.apply(&c);
+                            }
+                        }
+                    } else {
+                        match get_sprm_operation(sp.opcode) {
+                            0x33 => adjustment = baseline,
+                            0x32 => adjustment.underline = baseline.underline,
+                            _ => adjustment.apply(&sp),
+                        }
+                    }
+                }
+            }
+            if !adjustment.unresolved {
+                adjustment.size = None;
+            }
+            if adjustment.underline == Some(run.underline_style()) {
+                adjustment.underline = None;
+            }
+            any_change |= adjustment.unresolved || adjustment.underline.is_some();
+            if let Some((prior, previous)) = ranges.last_mut()
+                && *previous == adjustment
+            {
+                *prior = crate::CpRange::cover(*prior, range);
+            } else {
+                ranges.push((range, adjustment));
+            }
+        }
+        if !any_change {
+            return Ok(Vec::new());
+        }
+        let mut parts = Vec::with_capacity(ranges.len());
+        let text = run.text()?;
+        let mut start = 0;
+        let mut cp = full.start();
+        for (range, adjustment) in ranges {
+            let mut end = start;
+            for ch in text[start..].chars() {
+                if cp >= range.end() {
+                    break;
+                }
+                cp = cp.saturating_add(ch.len_utf16() as u32);
+                end += ch.len_utf8();
+            }
+            if end > start {
+                let mut properties = run.properties().clone();
+                adjustment.update(&mut properties);
+                parts.push((
+                    run.export_part(&text[start..end], range, properties),
+                    adjustment.unresolved,
+                ));
+                start = end;
+            }
+        }
+        if start != text.len() {
+            return Ok(Vec::new());
+        }
+        Ok(parts)
+    }
+}

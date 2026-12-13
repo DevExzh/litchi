@@ -1544,3 +1544,49 @@ fn a_style_size_adjustment_survives_until_an_absolute_override() {
         && finding.reason==Reason::NotRepresentable && finding.location==Location::Paragraph{story:Story::Main,index:1})
     );
 }
+
+#[test]
+fn export_only_splits_inline_text_for_a_real_format_difference() {
+    // The two spans share an RSID whose bytes include 0x44, the low byte
+    // of sprmCHpsInc. It must never be interpreted as a size operand.
+    let split = |codes: [u8; 2]| {
+        let mut bytes =
+            include_bytes!("../../../test-data/ole/doc/HeaderFooterUnicode.doc").to_vec();
+        let page = &mut bytes[3584..4096];
+        assert_eq!(page[511], 33);
+        let start = u32::from_le_bytes(page[0..4].try_into().unwrap());
+        page.copy_within(136..169, 141);
+        page.copy_within(4..136, 8);
+        page[4..8].copy_from_slice(&(start + 4).to_le_bytes());
+        page[511] = 34;
+        for (i, code) in codes.into_iter().enumerate() {
+            let offset = 180 + i * 24;
+            page[140 + i] = (offset / 2) as u8;
+            page[offset..offset + 10]
+                .copy_from_slice(&[9, 0x16, 0x68, 0x44, 0x27, 0x21, 0, 0x3e, 0x2a, code]);
+        }
+        bytes
+    };
+    for (codes, fragments) in [([1, 1], 0), ([10, 11], 2)] {
+        let bytes = split(codes);
+        let source = litchi_doc::Package::from_bytes(&bytes).unwrap().document();
+        let paragraphs = source.paragraphs().unwrap();
+        let paragraph = &paragraphs[0];
+        assert_eq!(paragraph.iter_runs().len(), 1);
+        let run = paragraph.iter_runs().next().unwrap();
+        let parts = source
+            .conversion_spans(run, paragraph.properties().style_index, false)
+            .unwrap();
+        assert_eq!(parts.len(), fragments);
+        let result = convert(&bytes, FileFormat::Docx, &Options::new()).unwrap();
+        let docx = litchi_docx::Package::from_bytes(&result.output).unwrap();
+        let xml = docx.part_xml("/word/document.xml").unwrap().unwrap();
+        let text = String::from_utf8_lossy(&xml);
+        if fragments == 0 {
+            assert!(text.contains("<w:t>This is a fairly simple"));
+        } else {
+            assert!(text.contains(r#"<w:u w:val="dotDotDash"/></w:rPr><w:t>Th</w:t>"#));
+            assert!(text.contains(r#"<w:u w:val="wave"/></w:rPr><w:t>is is a fairly simple"#));
+        }
+    }
+}

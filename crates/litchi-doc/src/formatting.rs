@@ -8,6 +8,7 @@
 mod language;
 pub(crate) mod resolution;
 mod toggles;
+mod transfer;
 pub use language::{language_id, language_tag};
 pub use resolution::{FormatChecks, RunFormatting, RunValues};
 

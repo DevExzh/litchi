@@ -273,7 +273,9 @@ impl Reader<'_, '_, '_> {
                     .unwrap_or_default();
                 let run = level_metadata
                     .and_then(|metadata| {
-                        CharacterProperties::from_sprm(&metadata.number_properties).ok()
+                        CharacterProperties::for_conversion(&metadata.number_properties)
+                            .ok()
+                            .map(|(p, _)| p)
                     })
                     .map(|chp| props::run_props(&chp, &*self).minus(&default_run))
                     .unwrap_or_default();
