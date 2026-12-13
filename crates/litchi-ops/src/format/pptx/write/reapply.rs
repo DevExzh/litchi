@@ -58,6 +58,142 @@ pub(super) fn matches_report(node: &Node<'_>, name: &str, wanted: &crate::PropVa
         || paint::equivalent(spec.name, wanted, &current)
 }
 
+/// An unchanged field still owns its slots in the request. Resolve aliases
+/// through the write registry and run the same setters for fields that can
+/// overlap or constrain one another. Single-field authoring rules (positive
+/// dimensions, presets and similar restrictions) apply only to changes.
+pub(super) fn validate_request(
+    kind: Kind,
+    props: &Props<'_>,
+    limits: &SemanticLimits,
+) -> Result<()> {
+    use super::super::spec::*;
+    use crate::registry::{Access, Entry};
+    if props.len() < 2 {
+        return Ok(());
+    }
+    let mut assigned = HashSet::new();
+    let mut values = text::TextValues::default();
+    let mut drawing = litchi_pptx::opened::DrawingFormat::default();
+    for (key, value) in props.iter() {
+        let name = key.as_str();
+        let mut canonical = name;
+        let mut reserve = |entry: &Entry<TextSetter>| -> Result<()> {
+            canonical = entry.spec.name;
+            let (Access::Set(setter) | Access::SetAndAdd(setter)) = entry.access else {
+                return Ok(());
+            };
+            match setter {
+                TextSetter::Font
+                | TextSetter::FontLatin
+                | TextSetter::FontEa
+                | TextSetter::FontCs => {
+                    // An empty producer typeface can be preserved but still
+                    // conflicts with a different aggregate font assignment.
+                    if let crate::PropValue::Text(face) = value {
+                        return values.stage(setter, Some(Scalar::Text(face)), limits);
+                    }
+                },
+                TextSetter::Margin(_)
+                | TextSetter::Padding
+                | TextSetter::Border(_)
+                | TextSetter::AutoFit
+                | TextSetter::FontScale
+                | TextSetter::LineReduction
+                | TextSetter::Drawing(
+                    DrawingKey::Line
+                    | DrawingKey::LineWidth
+                    | DrawingKey::LineDash
+                    | DrawingKey::LineJoin
+                    | DrawingKey::MiterLimit,
+                ) => {},
+                _ => return Ok(()),
+            }
+            entry.prepare(Operation::Set, value, |setter, v| {
+                values.stage(setter, v, limits)
+            })
+        };
+        match kind {
+            Kind::Shape | Kind::Placeholder => {
+                if let Some((_, entry)) = SHAPE_WRITE_TABLE.lookup(name) {
+                    if let Access::Set(ShapeSetter::Format(setter))
+                    | Access::SetAndAdd(ShapeSetter::Format(setter)) = entry.access
+                    {
+                        reserve(&Entry {
+                            spec: entry.spec,
+                            access: Access::Set(setter),
+                            constraint: entry.constraint,
+                            clear: entry.clear,
+                        })?;
+                    } else {
+                        canonical = entry.spec.name
+                    }
+                }
+            },
+            Kind::Run | Kind::LineBreak | Kind::Paragraph | Kind::Cell => {
+                let field = match kind {
+                    Kind::Cell => CELL_WRITE_TABLE.lookup(name),
+                    Kind::Paragraph => PARAGRAPH_WRITE_TABLE.lookup(name),
+                    _ => RUN_WRITE_TABLE.lookup(name),
+                };
+                if let Some((_, entry)) = field {
+                    reserve(entry)?;
+                }
+            },
+            Kind::Picture => {
+                if let Some((_, entry)) = PICTURE_WRITE_TABLE.lookup(name) {
+                    canonical = entry.spec.name;
+                    if matches!(
+                        entry.access,
+                        Access::Set(PictureSetter::Drawing(_))
+                            | Access::SetAndAdd(PictureSetter::Drawing(_))
+                    ) {
+                        entry.prepare(Operation::Set, value, |setter, v| {
+                            if let PictureSetter::Drawing(key) = setter {
+                                key.stage(&mut drawing, v)?;
+                            }
+                            Ok(())
+                        })?;
+                    }
+                }
+            },
+            Kind::Connector => {
+                super::super::frame::validate_drawing_assignment(name, value, &mut drawing)?
+            },
+            Kind::Table => {
+                if let Some((_, entry)) = TABLE_WRITE_TABLE.lookup(name) {
+                    canonical = entry.spec.name
+                }
+            },
+            Kind::Chart => {
+                if let Some((_, entry)) = CHART_WRITE_TABLE.lookup(name) {
+                    canonical = entry.spec.name
+                }
+            },
+            Kind::Theme => {
+                if let Some((_, entry)) = THEME_WRITE_TABLE.lookup(name) {
+                    canonical = entry.spec.name
+                }
+            },
+            Kind::Hyperlink => {
+                if let Some((_, entry)) = HYPERLINK_WRITE_TABLE.lookup(name) {
+                    canonical = entry.spec.name
+                }
+            },
+            _ => {},
+        }
+        if !assigned.insert(canonical.to_ascii_lowercase()) {
+            return Err(error(
+                Code::InvalidArgument,
+                "a property was assigned more than once",
+            )
+            .with_property_wire(canonical.to_owned()));
+        }
+    }
+    values.validate_dependencies()?;
+    drawing.validate().map_err(native_error)
+}
+
 pub(super) fn charge(value: &crate::PropValue<'_>) -> usize {
     match value {
         crate::PropValue::Text(text) => text.len(),
@@ -77,7 +213,15 @@ impl Pptx {
         }
         let mut unchanged = vec![true; props.len()];
         let mut count = 0;
+        let mut selected = None;
         let mut visit = |node: Node<'_>| -> Result<bool> {
+            if let Some(kind) = selected
+                && kind != node.element()
+            {
+                // Heterogeneous selectors require ordinary admission.
+                return Ok(false);
+            }
+            selected = Some(node.element());
             count += 1;
             for (same, (key, requested)) in unchanged.iter_mut().zip(props.iter()) {
                 if *same {
@@ -105,16 +249,13 @@ impl Pptx {
                 }
             }
         }
-        if count == 0 {
+        let Some(kind) = selected else {
             return Ok(None);
-        }
-        let mut seen = HashSet::new();
+        };
+        validate_request(kind, props, limits)?;
         let mut bytes = 0usize;
         let mut remaining = Props::new();
         for (same, (key, value)) in unchanged.into_iter().zip(props.iter()) {
-            if !seen.insert(key.as_str().to_ascii_lowercase()) {
-                return Ok(None);
-            }
             if same {
                 bytes = bytes.saturating_add(charge(value));
             } else {

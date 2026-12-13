@@ -625,14 +625,10 @@ fn unchanged_plan(
     let Some(slide) = owner.container.slide() else {
         return Ok(None);
     };
-    let mut seen = HashSet::new();
-    let mut staged_bytes = 0usize;
-    for (key, value) in props.iter() {
-        if !seen.insert(key.as_str().to_ascii_lowercase()) {
-            return Ok(None);
-        }
-        staged_bytes = staged_bytes.saturating_add(super::reapply::charge(value));
-    }
+    super::reapply::validate_request(node.element(), props, limits)?;
+    let staged_bytes = props.iter().fold(0usize, |total, (_, value)| {
+        total.saturating_add(super::reapply::charge(value))
+    });
     bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
     bound(
         LimitKind::StagedBytes,

@@ -260,6 +260,11 @@ impl TextValues {
         self.text.as_deref()
     }
 
+    pub(super) fn validate_dependencies(&self) -> Result<()> {
+        self.frame.validate().map_err(super::native_error)?;
+        self.drawing.validate().map_err(super::native_error)
+    }
+
     pub(super) fn charge(&self) -> usize {
         let text = |value: &Option<Option<String>>| {
             value

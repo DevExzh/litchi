@@ -107,6 +107,32 @@ const fn entry(kind: Kind, spec: PropSpec) -> Option<Entry<Field>> {
     })
 }
 
+/// Validate simultaneous connector outline assignments using the same
+/// registry and compound-stroke expansion as the frame writer.
+pub(super) fn validate_drawing_assignment(
+    name: &str,
+    value: &crate::PropValue<'_>,
+    drawing: &mut DrawingFormat,
+) -> Result<()> {
+    let Some((_, spec)) = Kind::Connector.spec().prop(name) else {
+        return Ok(());
+    };
+    if let Some(field) = entry(Kind::Connector, *spec)
+        && matches!(
+            field.access,
+            Access::Set(Field::Drawing(_)) | Access::SetAndAdd(Field::Drawing(_))
+        )
+    {
+        field.prepare(Operation::Set, value, |setter, scalar| {
+            if let Field::Drawing(key) = setter {
+                key.stage(drawing, scalar)?;
+            }
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
 pub(super) const fn properties<const N: usize>(kind: Kind, props: &[PropSpec]) -> [PropSpec; N] {
     let mut result = [props[0]; N];
     let mut i = 0;
