@@ -506,7 +506,10 @@ fn sheet(
                         && number_slots(effective, fmt)
                             .is_none_or(|slots| !fits(available, cell.points, slots, false))
                     {
-                        uncertain.insert(if formula.is_some() {
+                        // A stale or unprovable result is a formula loss.
+                        // For a correct result it is a cell-width problem.
+                        let consistent = matches!(effective,Number::Exact(actual) if value.parse::<i64>()==Ok(actual));
+                        uncertain.insert(if formula.is_some() && !consistent {
                             Category::Formulas
                         } else {
                             Category::Dimensions
