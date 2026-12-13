@@ -264,6 +264,13 @@ fn generated_workbooks() -> Result<Vec<u8>> {
 
 #[cfg(not(test))]
 fn main() -> Result {
+    if let Some(root) = std::env::args_os().nth(1) {
+        let root = std::path::Path::new(&root);
+        return Ok(std::fs::write(
+            root.join("observations"),
+            legacy::observations(Some(root))?,
+        )?);
+    }
     std::io::stdout().write_all(&generated_workbooks()?)?;
     Ok(())
 }
@@ -297,7 +304,11 @@ fn float_ties_keep_their_kind_and_cache_bits() -> Result {
         let before = input_workbook(Input::number(value)?)?;
         let reopened = Package::from_bytes(&bytes(&before)?)?;
         let decimal = input_workbook(Input::decimal(&value.to_string())?)?;
-        assert_eq!(bytes(&before)?, bytes(&decimal)?);
+        assert!(bytes(&before)? != bytes(&decimal)?);
+        assert_eq!(
+            before.table(0usize, 0usize)?,
+            decimal.table(0usize, 0usize)?
+        );
         for package in [
             Package::new()
                 .edit_table_cells(0usize, 0usize)?
@@ -344,6 +355,83 @@ fn roundtripping_decimal_and_float_inputs_produce_the_same_number_cells() -> Res
         assert!(
             matches!(reopened.table(0usize,0usize)?.unwrap().get(A),Some(Value::Number(v)) if v.get().to_bits()==value.to_bits())
         );
+    }
+    Ok(())
+}
+
+#[path = "numbers_compatibility/legacy.rs"]
+mod legacy;
+
+#[test]
+fn original_float_workbooks_keep_their_values_selectors_formulas_and_highlights() -> Result {
+    let root = std::env::var_os("LITCHI_NUMBERS_LEGACY").map(std::path::PathBuf::from);
+    let data = legacy::observations(root.as_deref())?;
+    if let Some(root) = root {
+        let original = std::fs::read(root.join("observations"))?;
+        assert_eq!(original.len(), data.len());
+        assert_eq!(original.iter().zip(&data).position(|(a, b)| a != b), None);
+    }
+    assert_eq!(soapberry_zip::crc32(&data), 0x3fc1_966e);
+    Ok(())
+}
+
+#[test]
+fn native_zero_replacements_preserve_sign_and_cache_while_decimal_writes_replace_both() -> Result {
+    for (old, new) in [(0., -0.), (-0., 0.)] {
+        for dependent in [true, false] {
+            let blank = Package::new();
+            let mut edit = blank
+                .edit_table_cells(0usize, 0usize)?
+                .set(A, Input::number(old)?)?;
+            if dependent {
+                edit = edit.set_formula(B, Expression::parse("=A1")?)?;
+            }
+            let before = bytes(edit.commit()?.package())?;
+            let package = Package::from_bytes(&before)?;
+            let replacement = package
+                .edit_table_cells(0usize, 0usize)?
+                .set(A, Input::number(new)?)?
+                .commit()?;
+            assert!(!replacement.diagnostics().changed());
+            assert!(bytes(replacement.package())? == before);
+            let exact = package
+                .edit_table_cells(0usize, 0usize)?
+                .set(A, Input::decimal(&new.to_string())?)?
+                .commit()?;
+            assert!(exact.diagnostics().changed());
+            let after = Package::from_bytes(&bytes(exact.package())?)?;
+            assert!(
+                matches!(after.table(0usize,0usize)?.unwrap().get(A),Some(Value::Number(v)) if v.get().to_bits()==new.to_bits())
+            );
+            if dependent {
+                assert_eq!(cache(replacement.package(), B)?, old.to_bits());
+                assert_eq!(cache(&after, B)?, new.to_bits());
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn decimal_edits_distinguish_alternate_spellings_of_one_float() -> Result {
+    let native = input_workbook(Input::number(123_456_789_012_345.0 + 0.125)?)?;
+    let mut source = Package::from_bytes(&bytes(&native)?)?;
+    for (suffix, changed) in [
+        ("12", false),
+        ("13", true),
+        ("13", false),
+        ("125", true),
+        ("12", true),
+    ] {
+        let spelling = format!("123456789012345.{suffix}");
+        let edit = source
+            .edit_table_cells(0usize, 0usize)?
+            .set(A, Input::decimal(&spelling)?)?
+            .commit()?;
+        assert_eq!(edit.diagnostics().changed(), changed, "{spelling}");
+        source = Package::from_bytes(&bytes(edit.package())?)?;
+        assert_eq!(source.table(0usize, 0usize)?, native.table(0usize, 0usize)?);
+        assert!(bytes(&source)? == bytes(&input_workbook(Input::decimal(&spelling)?)?)?);
     }
     Ok(())
 }
