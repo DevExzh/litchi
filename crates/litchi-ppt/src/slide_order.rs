@@ -679,6 +679,7 @@ use artifact::Artifact;
 
 mod blank;
 mod drawing;
+mod duplicate;
 pub(crate) mod effective;
 mod elements;
 mod layout;

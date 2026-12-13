@@ -1409,6 +1409,7 @@ pub(super) enum ShapeSetter {
 /// Setter key for the fixed-width slide visibility owner.
 #[derive(Clone, Copy)]
 pub(super) enum SlideSetter {
+    DuplicateFrom,
     Layout,
     MasterId,
     Speed,
@@ -1693,7 +1694,7 @@ pub(super) const PICTURE_WRITE_TABLE: crate::registry::Table<
 pub(crate) const PICTURE_CAPABILITY_PROPS: &[PropSpec] =
     &link_capabilities(PICTURE_WRITE_TABLE.readable());
 
-const SLIDE_WRITE_COUNT: usize = SLIDE_PROPS.len();
+const SLIDE_WRITE_COUNT: usize = SLIDE_PROPS.len() + 1;
 const fn slide_write_entries() -> [crate::registry::Entry<SlideSetter>; SLIDE_WRITE_COUNT] {
     use crate::registry::{Access as WriteAccess, Entry};
 
@@ -1731,6 +1732,17 @@ const fn slide_write_entries() -> [crate::registry::Entry<SlideSetter>; SLIDE_WR
         }
         index += 1;
     }
+    let mut source = PropSpec::new("duplicateFrom", ValueType::Int);
+    source.access.get = false;
+    entries[SLIDE_PROPS.len()] = Entry {
+        spec: source,
+        access: WriteAccess::Add(SlideSetter::DuplicateFrom),
+        constraint: crate::registry::Constraint::Int {
+            min: 1,
+            max: u32::MAX as i64,
+        },
+        clear: false,
+    };
     entries
 }
 

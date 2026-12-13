@@ -136,7 +136,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "Add a blank slide, then set layout or layoutType",
-        reason: "Slide insertion accepts only the blank layout.",
+        reason: "New slides start blank. To duplicate a self-contained slide, supply its one-based number in duplicateFrom alone. Speaker notes, pictures, animations, comments and external object dependencies prevent duplication.",
     },
     GapSpec {
         subject: Subject::OperationWire {

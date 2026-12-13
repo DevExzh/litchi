@@ -221,3 +221,55 @@ fn created_presentations_accept_slides() {
     let reopened = eager(&added.file.to_bytes().unwrap());
     assert_eq!(previews(&reopened).len(), count + 1);
 }
+
+#[test]
+fn a_duplicate_owns_its_drawing_and_text_at_the_insertion_position() {
+    let original = fixture("ole/ppt/text_shapes.ppt");
+    each_owner(&original, |file| {
+        let add = NewNode::wire("slide")
+            .prop(litchi_ops::Key::wire("duplicateFrom"), 1i64)
+            .at(Placement::Start);
+        let result = file.add("/", add).unwrap();
+        assert_eq!(result.path.to_string(), "/slide[1]");
+        let reopened = eager(&result.file.to_bytes().unwrap());
+        let slides = previews(&reopened);
+        assert_eq!(slides.len(), 2);
+        assert_eq!(slides[0], slides[1]);
+        let next = reopened
+            .set(
+                "/slide[1]/shape[3]",
+                litchi_ops::props! {litchi_ops::Key::wire("text")=>"Independent"},
+            )
+            .unwrap();
+        let inspect = |path: &str| {
+            next.get(path)
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .unwrap()
+                .into_owned()
+        };
+        assert_eq!(inspect("/slide[1]/shape[3]"), "Independent");
+        assert_eq!(inspect("/slide[2]/shape[3]"), "Rectangle");
+        for source in [0i64, 2] {
+            assert!(
+                file.add(
+                    "/",
+                    NewNode::wire("slide").prop(litchi_ops::Key::wire("duplicateFrom"), source)
+                )
+                .is_err()
+            );
+        }
+        assert!(file.to_bytes().unwrap() == original);
+    });
+    let source = eager(&fixture(SAMPLE));
+    assert!(
+        source
+            .add(
+                "/",
+                NewNode::wire("slide").prop(litchi_ops::Key::wire("duplicateFrom"), 1i64)
+            )
+            .is_err()
+    );
+}

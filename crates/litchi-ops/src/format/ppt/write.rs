@@ -593,9 +593,8 @@ pub(crate) fn remove_with_limits(
 
 /// Insert one blank slide under the presentation root.
 ///
-/// The only node kind is `slide`; its one optional property is
-/// `layout = "blank"`, the layout the binary format can create without
-/// authoring placeholder shapes and slide-list text. Placement follows the
+/// A new slide accepts `layout = "blank"` or the one-based
+/// `duplicateFrom` number of a self-contained source slide. Placement follows the
 /// common contract (end by default; start, a final position, before or after
 /// a slide, or into the root). The native transaction allocates the slide's
 /// persist, slide, drawing and shape identifiers.
@@ -642,11 +641,35 @@ pub(crate) fn add_with_limits(
         .with_format(FileFormat::Ppt)
         .with_suggestion("add a slide under \"/\""));
     }
+    let mut duplicate = None;
     for (key, value) in node.props().iter() {
+        if key.eq_ignore_ascii_case("duplicateFrom") {
+            if node.props().len() != 1 {
+                return Err(invalid_geometry(
+                    "duplicateFrom cannot be combined with a layout",
+                ));
+            }
+            let (_, entry) = SLIDE_WRITE_TABLE.resolve(key.as_str())?;
+            duplicate = Some(
+                entry
+                    .prepare(Operation::Add, value, |_, scalar| {
+                        let Some(Scalar::Int(n)) = scalar else {
+                            return Err(invalid_geometry(
+                                "expected a one-based source slide number",
+                            ));
+                        };
+                        Ok(Position::new(usize::try_from(n - 1).map_err(|_| {
+                            invalid_geometry("invalid source slide number")
+                        })?))
+                    })
+                    .map_err(|e| e.with_format(FileFormat::Ppt))?,
+            );
+            continue;
+        }
         if !key.as_str().eq_ignore_ascii_case("layout") {
             return Err(Error::new(
                 Code::UnsupportedProperty,
-                "a new PPT slide accepts only the `layout` property",
+                "a new PPT slide accepts layout or duplicateFrom",
             )
             .with_format(FileFormat::Ppt)
             .with_property_wire(key.as_str().to_owned()));
@@ -692,7 +715,11 @@ pub(crate) fn add_with_limits(
     }
     admit_structural_targets(1, limits)?;
     let native = stage_structural(file, 1, limits, move |edit| {
-        edit.insert_slide(Position::new(position))
+        if let Some(source) = duplicate {
+            edit.duplicate_slide(source, Position::new(position))
+        } else {
+            edit.insert_slide(Position::new(position))
+        }
     })?;
     file.check_source_for_write()?;
     let commit = finish_commit(file, native, limits)?;
@@ -1881,6 +1908,9 @@ fn admit_slide_props(props: &Props<'_>, limits: &SemanticLimits) -> Result<Slide
         seen_properties |= bit;
         entry
             .prepare(Operation::Set, value, |setter, value| match setter {
+                SlideSetter::DuplicateFrom => {
+                    return Err(invalid_geometry("duplicateFrom requires slide insertion"));
+                },
                 SlideSetter::Layout => {
                     let Some(Scalar::Text(name)) = value else {
                         return Err(invalid_geometry("expected a slide layout name"));

@@ -611,6 +611,17 @@ impl Edit {
         self.stage(1, |inner| inner.insert_slide(position))
     }
 
+    /// Copy a self-contained slide to a new zero-based insertion position.
+    /// The copy has independent shape, drawing, slide and persist identifiers.
+    ///
+    /// # Errors
+    ///
+    /// Refuses unresolved master references, speaker notes, linked objects,
+    /// media, pictures and unsupported animation or extension records.
+    pub fn duplicate_slide(&mut self, from: Position, destination: Position) -> Result<()> {
+        self.stage(1, |inner| inner.duplicate_slide(from, destination))
+    }
+
     /// Insert a dependency-checked transfer plan at a projected position.
     pub fn insert_transfer(&mut self, position: Position, plan: &TransferPlan) -> Result<()> {
         self.stage(1, |inner| inner.insert_transfer(position, plan))
