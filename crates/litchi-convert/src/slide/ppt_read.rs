@@ -165,14 +165,12 @@ fn slide_animations(
                     || tree.visual_target.is_some()
                     || !tree.sub_effects.is_empty())
             {
-                let current = match extension.animation_hash_atom() {
-                    Some(stored) => litchi_ppt::animation::Hash10::from_animations(animations)
-                        .is_ok_and(|hash| hash == stored),
-                    None => true,
-                };
-                if current
-                    && !builds
+                if !builds
                     && let Some(converted) = super::animation::read_clicks(tree, shapes, animations)
+                    && extension.animation_hash_atom().is_none_or(|stored| {
+                        litchi_ppt::animation::Hash10::from_animations(animations)
+                            .is_ok_and(|hash| hash == stored)
+                    })
                 {
                     // The legacy fallback and extended tree describe the
                     // same effects. Never emit both for the same target.
@@ -221,7 +219,15 @@ fn slide_animations(
         sequence.add(converted);
         recorder.converted(Category::Animations, 1);
     }
-    Ok((!sequence.is_empty()).then_some(sequence))
+    if sequence.is_empty() {
+        Ok(None)
+    } else {
+        // Legacy shape records alone cannot establish the complete PowerPoint
+        // timing tree. In particular, several distinct effects share one
+        // PresentationML fallback preset.
+        recorder.degraded(Category::Animations, location, Reason::Approximated)?;
+        Ok(Some(sequence))
+    }
 }
 
 fn attach_equation(shapes: &mut [Shape], shape_id: u32, omml: String) -> bool {

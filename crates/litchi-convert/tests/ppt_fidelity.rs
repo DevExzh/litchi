@@ -622,3 +622,37 @@ fn click_entrance_and_exit_keep_their_target_timing_and_behavior() {
         .is_err()
     );
 }
+
+#[test]
+fn a_legacy_preset_substitution_is_a_loss_even_without_extended_timing() {
+    use litchi_ppt::animation::{
+        AnimationInfo, LegacyAnimationAtom, LegacyAnimationBuild, LegacyAnimationEffect,
+    };
+    let mut writer = litchi_ppt::writer::Builder::new();
+    let slide = writer.add_slide().unwrap();
+    writer.add_textbox(slide, 10, 20, 100, 40, "Build").unwrap();
+    let mut effect = AnimationInfo::new();
+    effect.legacy_atom = Some(LegacyAnimationAtom {
+        build_type: LegacyAnimationBuild::OneBuild,
+        effect: LegacyAnimationEffect::Blinds,
+        play: true,
+        ..Default::default()
+    });
+    writer.set_shape_animation(slide, 0, effect).unwrap();
+    let bytes = writer.build().unwrap().to_bytes().unwrap();
+    let converted = convert(&bytes, FileFormat::Pptx, &Options::new()).unwrap();
+    assert!(
+        converted
+            .report
+            .findings_in(Category::Animations)
+            .any(|f| f.reason == litchi_convert::Reason::Approximated)
+    );
+    assert!(
+        convert(
+            &bytes,
+            FileFormat::Pptx,
+            &Options::new().on_loss(litchi_convert::OnLoss::Fail)
+        )
+        .is_err()
+    );
+}
