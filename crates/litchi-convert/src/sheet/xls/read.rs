@@ -404,7 +404,9 @@ impl Context {
 
             filter_uses: Default::default(),
             filter_definitions: HashMap::new(),
-            qualify_names: matches!(target, FileFormat::Xlsx | FileFormat::Xlsb),
+            // Only native BIFF can keep an ordinal without spelling out
+            // the target sheet. Textual consumers need the selected scope.
+            qualify_names: target != FileFormat::Xls,
             extern_names: Vec::new(),
             book_of: Vec::new(),
             books: Vec::new(),
@@ -522,8 +524,8 @@ fn indexed_names(
         &grids,
         match target {
             FileFormat::Xlsb => litchi_sheet::names::NameOutput::Xlsb,
-            FileFormat::Xlsx => litchi_sheet::names::NameOutput::SpreadsheetMl,
-            _ => litchi_sheet::names::NameOutput::Native,
+            FileFormat::Xls => litchi_sheet::names::NameOutput::Native,
+            _ => litchi_sheet::names::NameOutput::SpreadsheetMl,
         },
     )
 }

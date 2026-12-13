@@ -1828,3 +1828,81 @@ fn binary_name_edit_guards_chart_bindings_and_disambiguates_user_spelling() {
     assert_eq!(entries.len(), 2);
     assert!(entries[1].built_in);
 }
+
+#[cfg(feature = "ods")]
+fn odf_content(book: &xml::Workbook) -> String {
+    let biff = strict_export(&xlsx_bytes(book), FileFormat::Xls);
+    let result = convert(&biff, FileFormat::Ods, &Options::new()).unwrap();
+    assert!(
+        result
+            .report
+            .findings()
+            .iter()
+            .all(|f| f.category != Category::Formulas
+                && !(f.category == Category::DefinedNames
+                    && f.severity == litchi_convert::Severity::Dropped)),
+        "{:?}",
+        result.report.findings()
+    );
+    litchi_ods::Package::from_bytes(&result.output)
+        .unwrap()
+        .workbook()
+        .unwrap()
+        .content_xml()
+        .to_owned()
+}
+
+#[cfg(feature = "ods")]
+#[test]
+fn ods_names_keep_the_local_sheet_selected_by_a_biff_ordinal() {
+    for (other, formula, expected, array) in [
+        ("Other Tab", "'Other Tab'!Rate", 7., false),
+        ("Other", "SUM(Other!Rate*{1,2})", 21., true),
+    ] {
+        let mut book = xml::Workbook::default();
+        book.names
+            .push(declaration("Rate", xml::NameScope::Workbook, "13"));
+        book.names
+            .push(declaration("Rate", xml::NameScope::Sheet(1), "7"));
+        let mut first = xml::Sheet::new("Data");
+        let mut cell = operand_cell(0, formula, expected);
+        if array {
+            cell.formula.as_mut().unwrap().kind =
+                xml::FormulaKind::Array(xml::Range::new(0, 0, 0, 0));
+        }
+        first.cells.push(cell);
+        first.cells.push(operand_cell(1, "Rate", 13.));
+        book.sheets.extend([first, xml::Sheet::new(other)]);
+        let xml = odf_content(&book).replace("&apos;", "'");
+        assert!(xml.contains(&format!("$'{other}'.Rate")), "{xml}");
+    }
+}
+
+#[cfg(feature = "ods")]
+#[test]
+fn ods_names_keep_each_local_operand_in_a_forward_workbook_alias() {
+    let mut book = xml::Workbook::default();
+    book.names.push(declaration(
+        "Total",
+        xml::NameScope::Workbook,
+        "Third!Cost+Other!Cost",
+    ));
+    for (i, n) in ["Data", "Other", "Third"].into_iter().enumerate() {
+        let mut tab = xml::Sheet::new(n);
+        if i != 0 {
+            book.names.push(declaration(
+                "Cost",
+                xml::NameScope::Sheet(i),
+                if i == 1 { "4" } else { "6" },
+            ));
+        }
+        tab.cells.push(operand_cell(
+            0,
+            ["Total", "Total+1", "Cost"][i],
+            [10., 11., 6.][i],
+        ));
+        book.sheets.push(tab);
+    }
+    let xml = odf_content(&book).replace("&apos;", "'");
+    assert!(xml.contains("$'Third'.Cost+$'Other'.Cost"), "{xml}");
+}
