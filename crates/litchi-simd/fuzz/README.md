@@ -2,7 +2,8 @@
 
 | Target | Purpose |
 | --- | --- |
-| `xml_escape` | Compare every XML escape position in arbitrary bytes with a byte-by-byte scan. |
+| `xml_escape` | Compare XML escape positions and text replacements with scalar scans. |
+| `xml_attributes` | Compare attribute counts and failures with a sequential duplicate check. |
 
 ```sh
 cargo +nightly fuzz run <target>

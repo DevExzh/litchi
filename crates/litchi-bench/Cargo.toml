@@ -13,7 +13,10 @@ publish     = false
 calamine = "0.38.0"
 criterion = { workspace = true }
 litchi = { path = "../litchi", version = "0.1.0", features = ["docx", "xlsx", "xlsb"] }
+litchi-core = { workspace = true }
 litchi-docx = { workspace = true }
+litchi-simd = { workspace = true }
+xml-minifier = { workspace = true }
 
 [[bench]]
 name = "matched_docx"
@@ -21,6 +24,10 @@ harness = false
 
 [[bench]]
 name = "matched_xlsx"
+harness = false
+
+[[bench]]
+name = "xml_scans"
 harness = false
 
 [lints]
