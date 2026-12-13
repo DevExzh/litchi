@@ -46,6 +46,12 @@ fn variant(tag: &[u8], name: &[u8], value: &str) -> Option<String> {
             reference(&n.unsigned_abs().to_string())
         ));
     }
+    if (tag == b"tcPr" && name.starts_with(b"mar")) || (tag == b"ln" && name == b"w") {
+        return Some(format!("+00{value}"));
+    }
+    if tag == b"bodyPr" && matches!(name, b"wrap" | b"anchor" | b"vert") {
+        return Some(reference(value));
+    }
     if value.starts_with("rId")
         || matches!(id, b"name" | b"descr" | b"lang" | b"typeface" | b"script")
     {
@@ -65,14 +71,18 @@ fn variant(tag: &[u8], name: &[u8], value: &str) -> Option<String> {
                 tag,
                 b"spcPct" | b"alpha" | b"tint" | b"shade" | b"lumMod" | b"lumOff" | b"satMod"
             ));
-    if chart_percent || percent {
+    if chart_percent || (matches!(tag, b"idx" | b"order") && name == b"val") {
+        let n = value.parse::<i64>().ok()?;
+        return Some(format!(
+            "{}00{}",
+            if n < 0 { "-" } else { "" },
+            reference(&n.unsigned_abs().to_string())
+        ));
+    }
+    if percent {
         let n = value.parse::<i32>().ok()?;
-        let pct = if chart_percent {
-            f64::from(n)
-        } else {
-            f64::from(n) / 1000.0
-        };
-        return Some(format!("{pct:.6}&#37;"));
+        let pct = f64::from(n) / 1000.0;
+        return Some(format!("{pct:.3}&#37;"));
     }
     if matches!(
         name,
@@ -91,10 +101,10 @@ fn variant(tag: &[u8], name: &[u8], value: &str) -> Option<String> {
             | b"vMerge"
     ) {
         return match value {
-            "1" => Some(" t&#114;ue ".into()),
-            "0" => Some(" f&#97;lse ".into()),
-            "true" => Some(" &#49; ".into()),
-            "false" => Some(" &#48; ".into()),
+            "1" => Some("t&#114;ue".into()),
+            "0" => Some("f&#97;lse".into()),
+            "true" => Some("&#49;".into()),
+            "false" => Some("&#48;".into()),
             _ => None,
         };
     }
@@ -142,7 +152,7 @@ fn variant(tag: &[u8], name: &[u8], value: &str) -> Option<String> {
         let n = value.parse::<i64>().ok()?;
         return Some(format!(
             " {}00{} ",
-            if n <= 0 { "-" } else { "+" },
+            if n < 0 { "-" } else { "+" },
             reference(&n.unsigned_abs().to_string())
         ));
     }

@@ -481,23 +481,11 @@ impl TreeItem {
     /// first use; `None` for an element without one.
     pub(super) fn body(&self) -> Result<Option<&Arc<Body>>> {
         let read = self.body.get_or_init(|| {
-            let shape = self.handle.view();
-            let body = match shape.text_body() {
-                Err(litchi_pptx::Error::Drawing(litchi_drawingml::Error::Invalid(_))) => {
-                    // Retry only the optional scalar projection. Structure
-                    // and limits are still checked by the same body reader.
-                    shape.common().display_paragraphs().map(|paragraphs| {
-                        paragraphs.map(|paragraphs| {
-                            let mut body = Body::default();
-                            body.properties.has_unmodeled_content = true;
-                            body.paragraphs = paragraphs;
-                            body
-                        })
-                    })
-                },
-                result => result,
-            };
-            body.map(|body| body.map(Arc::new)).map_err(Error::from)
+            self.handle
+                .view()
+                .text_body()
+                .map(|body| body.map(Arc::new))
+                .map_err(Error::from)
         });
         match read {
             Ok(body) => Ok(body.as_ref()),
@@ -1460,7 +1448,7 @@ impl<'f> Node<'f> {
                     }
                 },
                 Kind::Table => {
-                    let layout = tree.handle.table()?.layout()?;
+                    let layout = tree.handle.table()?.display_layout()?;
                     (
                         TABLE_PROPS,
                         PropKind::Table(Box::new(TableProps {
@@ -1926,7 +1914,7 @@ impl<'a> TreeProps<'a> {
     fn read_for(tree: &'a TreeItem, needs: Needs) -> Result<Self> {
         let shape = tree.handle.view();
         let transform = if needs.transform {
-            shape.common().display_transform().map_err(Error::from)?
+            shape.transform().map_err(Error::from)?
         } else {
             None
         };

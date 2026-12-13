@@ -3,7 +3,7 @@ use super::{
     BytesStart, CategoryAxis, ChartXmlReader, DataSourceRef, DateAxis, Decoder, DisplayUnits,
     Error, Event, ExtensionList, Layout, Lines, NumberFormat, Result, RichText, SeriesAxis,
     ShapeProperties, TextProperties, TickLabelPosition, TickMark, TitleText, ValueAxis,
-    bounded_percentage_u32_attr, decode_xml_reference, missing_attribute, parse_axis_cross_between,
+    bounded_u32_attr, decode_xml_reference, missing_attribute, parse_axis_cross_between,
     parse_axis_cross_mode, parse_axis_label_align, parse_axis_orientation, parse_axis_position,
     parse_bool_attr, parse_built_in_unit, parse_chart_lines, parse_layout, parse_number_format,
     parse_text_element, parse_tick_label_position, parse_tick_mark, parse_time_unit, parse_title,
@@ -353,7 +353,7 @@ pub(crate) fn parse_category_axis<R: BufRead>(
                     b"auto" => auto = parse_bool_attr(element)?,
                     b"lblAlgn" => label_align = Some(parse_axis_label_align(element)?),
                     b"lblOffset" => {
-                        label_offset = Some(bounded_percentage_u32_attr(
+                        label_offset = Some(bounded_u32_attr(
                             element,
                             "chart axis label offset",
                             0,
@@ -812,7 +812,7 @@ pub(crate) fn parse_date_axis<R: BufRead>(
                     b"baseTimeUnit" => base_time_unit = Some(parse_time_unit(element)?),
                     b"auto" => auto = parse_bool_attr(element)?,
                     b"lblOffset" => {
-                        label_offset = Some(bounded_percentage_u32_attr(
+                        label_offset = Some(bounded_u32_attr(
                             element,
                             "chart date-axis label offset",
                             0,

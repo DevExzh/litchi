@@ -279,3 +279,56 @@ fn shape_index_keeps_lexical_id_and_bounds_admission() {
     assert_eq!(shape.id(), None);
     assert!(shape.bounds().is_none());
 }
+
+#[test]
+fn scalar_read_errors_are_part_of_the_public_projection() {
+    use litchi_ops::Code::{CorruptFile, InvalidValue};
+    let shape = "/slide[1]/shape[1]";
+    let run = "/slide[1]/shape[1]/paragraph[1]/run[1]";
+    let para = "/slide[1]/shape[1]/paragraph[1]";
+    let table = "/slide[1]/table[1]";
+    let cell = "/slide[1]/table[1]/tr[1]/tc[1]";
+    for (path, old, new, code) in [
+        (shape, r#"wrap="square""#, r#"wrap="invalid""#, InvalidValue),
+        (
+            shape,
+            "<p:spPr><a:xfrm>",
+            r#"<p:spPr><a:xfrm flipH="invalid">"#,
+            InvalidValue,
+        ),
+        (
+            run,
+            "<a:rPr ",
+            r#"<a:rPr baseline="80.00001%" "#,
+            InvalidValue,
+        ),
+        (run, "<a:rPr ", r#"<a:rPr b="bad" "#, InvalidValue),
+        (
+            para,
+            "<a:p><a:r>",
+            r#"<a:p><a:pPr lvl="-0"/><a:r>"#,
+            InvalidValue,
+        ),
+        (
+            para,
+            "<a:p><a:r>",
+            r#"<a:p><a:pPr><a:spcBef><a:spcPts val="-0"/></a:spcBef></a:pPr><a:r>"#,
+            InvalidValue,
+        ),
+        (table, r#"bandRow="1""#, r#"bandRow=" true ""#, CorruptFile),
+        (table, r#"bandRow="1""#, r#"bandRow="broken""#, CorruptFile),
+        (cell, "<a:tcPr/>", r#"<a:tcPr marR="1.5pt"/>"#, CorruptFile),
+        (
+            cell,
+            "<a:tcPr/>",
+            r#"<a:tcPr marR="invalid"/>"#,
+            CorruptFile,
+        ),
+    ] {
+        let bytes = variant(SHAPES, SLIDE, |xml| xml.replacen(old, new, 1));
+        for file in owners(&bytes) {
+            let read = file.get(path).and_then(|n| n.view().format().map(|_| ()));
+            assert_eq!(read.err().map(|e| e.code()), Some(code), "{path} {new}");
+        }
+    }
+}

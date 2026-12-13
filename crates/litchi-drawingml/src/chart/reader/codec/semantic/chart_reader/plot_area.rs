@@ -190,7 +190,7 @@ pub(crate) fn parse_view_3d<R: BufRead>(reader: &mut ChartXmlReader<R>) -> Resul
                             .ok_or_else(|| missing_attribute("chart X rotation"))?;
                         let degrees = std::str::from_utf8(&value)
                             .ok()
-                            .and_then(|s| crate::lexical::integer::<i16>(s).ok())
+                            .and_then(|s| s.parse::<i16>().ok())
                             .ok_or_else(|| invalid_attribute("chart X rotation", &value))?;
                         view.set_elevation(degrees)?;
                     },
@@ -201,20 +201,12 @@ pub(crate) fn parse_view_3d<R: BufRead>(reader: &mut ChartXmlReader<R>) -> Resul
                         view.perspective = Some(bounded_u32_attr(e, "chart perspective", 0, 240)?);
                     },
                     b"hPercent" => {
-                        view.height_percent = Some(bounded_percentage_u32_attr(
-                            e,
-                            "chart height percentage",
-                            5,
-                            500,
-                        )?);
+                        view.height_percent =
+                            Some(bounded_u32_attr(e, "chart height percentage", 5, 500)?);
                     },
                     b"depthPercent" => {
-                        view.depth_percent = Some(bounded_percentage_u32_attr(
-                            e,
-                            "chart depth percentage",
-                            20,
-                            2000,
-                        )?);
+                        view.depth_percent =
+                            Some(bounded_u32_attr(e, "chart depth percentage", 20, 2000)?);
                     },
                     b"rAngAx" => view.right_angle_axes = parse_bool_attr(e)?,
                     _ => {},
@@ -245,12 +237,7 @@ pub(crate) fn parse_wall_floor<R: BufRead>(reader: &mut ChartXmlReader<R>) -> Re
                         "chart surface contains duplicate thickness values".into(),
                     ));
                 }
-                wall_floor.thickness = Some(bounded_percentage_u32_attr(
-                    e,
-                    "chart wall thickness",
-                    0,
-                    4096,
-                )?);
+                wall_floor.thickness = Some(bounded_u32_attr(e, "chart wall thickness", 0, 4096)?);
                 consume_empty_chart_element(reader, b"thickness", "chart surface thickness")?;
             },
             Ok(Event::Empty(ref e)) if e.local_name().as_ref() == b"thickness" => {
@@ -259,12 +246,7 @@ pub(crate) fn parse_wall_floor<R: BufRead>(reader: &mut ChartXmlReader<R>) -> Re
                         "chart surface contains duplicate thickness values".into(),
                     ));
                 }
-                wall_floor.thickness = Some(bounded_percentage_u32_attr(
-                    e,
-                    "chart wall thickness",
-                    0,
-                    4096,
-                )?);
+                wall_floor.thickness = Some(bounded_u32_attr(e, "chart wall thickness", 0, 4096)?);
             },
             Ok(Event::Start(ref e)) if e.local_name().as_ref() == b"spPr" => {
                 if wall_floor.shape_properties.is_some() {

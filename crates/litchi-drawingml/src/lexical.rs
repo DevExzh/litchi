@@ -359,6 +359,17 @@ pub fn equivalent(element: &[u8], name: &[u8], left: &str, right: &str) -> bool 
     if left == right {
         return true;
     }
+    if name == b"val"
+        && matches!(
+            element,
+            b"gapWidth" | b"overlap" | b"lblOffset" | b"depthPercent" | b"hPercent" | b"thickness"
+        )
+    {
+        return chart_percentage::<i32>(left)
+            .ok()
+            .zip(chart_percentage::<i32>(right).ok())
+            .is_some_and(|(a, b)| a == b);
+    }
     let kind = domain(element, name);
     if kind == Domain::String {
         return false;

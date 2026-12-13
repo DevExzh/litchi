@@ -38,6 +38,7 @@
 //! # }
 //! ```
 
+use std::borrow::Cow;
 use std::ops::Range;
 use std::str::FromStr;
 
@@ -46,7 +47,8 @@ use litchi_ooxml_common::XmlError;
 
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use litchi_ooxml_common::xml::{
-    DRAWINGML_NAMESPACE, STRICT_DRAWINGML_NAMESPACE, decode_xml_reference, xsd_token_atom,
+    DRAWINGML_NAMESPACE, STRICT_DRAWINGML_NAMESPACE, decode_xml_reference,
+    unqualified_attribute_value, xsd_token_atom,
 };
 use quick_xml::XmlVersion;
 use quick_xml::encoding::Decoder;
@@ -343,34 +345,34 @@ pub(super) fn apply_body_properties(
     element: &BytesStart<'_>,
     decoder: Decoder,
 ) -> Result<()> {
-    if let Some(value) = crate::lexical::attribute(element, b"lIns", decoder)? {
+    if let Some(value) = unqualified_attribute_value(element, b"lIns", decoder)? {
         properties.insets.left = parse_value(&value, "left text inset")?;
     }
-    if let Some(value) = crate::lexical::attribute(element, b"tIns", decoder)? {
+    if let Some(value) = unqualified_attribute_value(element, b"tIns", decoder)? {
         properties.insets.top = parse_value(&value, "top text inset")?;
     }
-    if let Some(value) = crate::lexical::attribute(element, b"rIns", decoder)? {
+    if let Some(value) = unqualified_attribute_value(element, b"rIns", decoder)? {
         properties.insets.right = parse_value(&value, "right text inset")?;
     }
-    if let Some(value) = crate::lexical::attribute(element, b"bIns", decoder)? {
+    if let Some(value) = unqualified_attribute_value(element, b"bIns", decoder)? {
         properties.insets.bottom = parse_value(&value, "bottom text inset")?;
     }
-    if let Some(value) = crate::lexical::attribute(element, b"anchor", decoder)? {
+    if let Some(value) = unqualified_attribute_value(element, b"anchor", decoder)? {
         properties.vertical_anchor = parse_value(&value, "text anchor")?;
     }
-    if let Some(value) = crate::lexical::attribute(element, b"anchorCtr", decoder)? {
+    if let Some(value) = unqualified_attribute_value(element, b"anchorCtr", decoder)? {
         properties.anchor_center = parse_dml_bool(&value, "anchorCtr")?;
     }
-    if let Some(value) = crate::lexical::attribute(element, b"vert", decoder)? {
+    if let Some(value) = unqualified_attribute_value(element, b"vert", decoder)? {
         properties.direction = parse_value(&value, "text direction")?;
     }
-    if let Some(value) = crate::lexical::attribute(element, b"wrap", decoder)? {
+    if let Some(value) = unqualified_attribute_value(element, b"wrap", decoder)? {
         properties.wrap = parse_value(&value, "text wrap")?;
     }
-    if let Some(value) = crate::lexical::attribute(element, b"numCol", decoder)? {
+    if let Some(value) = unqualified_attribute_value(element, b"numCol", decoder)? {
         properties.column_count = parse_value(&value, "text column count")?;
     }
-    if let Some(value) = crate::lexical::attribute(element, b"spcFirstLastPara", decoder)? {
+    if let Some(value) = unqualified_attribute_value(element, b"spcFirstLastPara", decoder)? {
         properties.space_first_last_paragraph = parse_dml_bool(&value, "spcFirstLastPara")?;
     }
     Ok(())
@@ -1027,11 +1029,9 @@ impl<'x> Builder<'x> {
                 Frame::Leaf
             },
             b"buSzPct" => {
-                let size = self
-                    .required_attribute(element, decoder, b"val", |value| {
-                        bounded_percent(value, "bullet size percentage", 25_000, 400_000)
-                    })?
-                    .flatten();
+                let size = self.required_attribute(element, decoder, b"val", |value| {
+                    bounded_percent(value, "bullet size percentage", 25_000, 400_000)
+                })?;
                 if let Some(size) = size {
                     self.set_paragraph(|properties| {
                         properties.bullet_size = Some(BulletSize::Percent(size));
@@ -1116,7 +1116,6 @@ impl<'x> Builder<'x> {
                 .required_attribute(element, decoder, b"val", |value| {
                     bounded_percent(value, "spacing percentage", 0, 13_200_000)
                 })?
-                .flatten()
                 .map(Spacing::Percent),
             b"spcPts" => self
                 .required_attribute(element, decoder, b"val", |value| {
@@ -1376,7 +1375,7 @@ impl<'x> Builder<'x> {
         name: &[u8],
         parse: impl FnOnce(&str) -> Result<T>,
     ) -> Result<Option<T>> {
-        let value = crate::lexical::attribute(element, name, decoder)
+        let value = unqualified_attribute_value(element, name, decoder)
             .map_err(Error::from)
             .and_then(|value| {
                 value.ok_or_else(|| {
@@ -1399,11 +1398,7 @@ impl<'x> Builder<'x> {
             .map(|paragraph| paragraph.properties.clone())
             .unwrap_or_default();
         let read = for_each_attribute(element, |local, attribute| {
-            let decoded = match self.checked(crate::lexical::decode(
-                element.local_name().as_ref(),
-                &attribute,
-                decoder,
-            ))? {
+            let decoded = match self.checked(decode(&attribute, decoder))? {
                 Some(decoded) => decoded,
                 None => return Ok(()),
             };
@@ -1492,11 +1487,7 @@ impl<'x> Builder<'x> {
         decoder: Decoder,
     ) -> Result<()> {
         let read = for_each_attribute(element, |local, attribute| {
-            let decoded = match self.checked(crate::lexical::decode(
-                element.local_name().as_ref(),
-                &attribute,
-                decoder,
-            ))? {
+            let decoded = match self.checked(decode(&attribute, decoder))? {
                 Some(decoded) => decoded,
                 None => return Ok(()),
             };
@@ -1520,13 +1511,16 @@ impl<'x> Builder<'x> {
                     properties.strike = self.optional_scalar(token::<Strike>(decoded, "strike"))?;
                 },
                 b"baseline" => {
-                    properties.baseline = self
-                        .optional_scalar(crate::lexical::text_percentage(
+                    properties.baseline = if self.display {
+                        self.optional_scalar(crate::lexical::text_percentage(
                             decoded,
                             i32::MIN,
                             i32::MAX,
                         ))?
-                        .flatten();
+                        .flatten()
+                    } else {
+                        self.checked(color::parse_scaled(decoded, "baseline"))?
+                    };
                 },
                 b"spc" => {
                     properties.spacing = self
@@ -1554,11 +1548,7 @@ impl<'x> Builder<'x> {
         let mut font = Font::default();
         let mut typeface = false;
         let read = for_each_attribute(element, |local, attribute| {
-            let decoded = match self.checked(crate::lexical::decode(
-                element.local_name().as_ref(),
-                &attribute,
-                decoder,
-            ))? {
+            let decoded = match self.checked(decode(&attribute, decoder))? {
                 Some(decoded) => decoded,
                 None => return Ok(()),
             };
@@ -1610,9 +1600,9 @@ impl<'x> Builder<'x> {
     ) -> Result<Option<Hyperlink>> {
         let relationship_id = relationship_attribute(element, b"id", decoder, resolver)
             .map_err(|error| redact(error.into()))?;
-        let action = crate::lexical::attribute(element, b"action", decoder)
+        let action = unqualified_attribute_value(element, b"action", decoder)
             .map_err(|error| redact(error.into()))?;
-        let tooltip = crate::lexical::attribute(element, b"tooltip", decoder)
+        let tooltip = unqualified_attribute_value(element, b"tooltip", decoder)
             .map_err(|error| redact(error.into()))?;
         Ok(Some(Hyperlink {
             relationship_id,
@@ -1630,7 +1620,7 @@ impl<'x> Builder<'x> {
             }
         })?;
         let kind = self
-            .checked(crate::lexical::attribute(element, b"type", decoder).map_err(Error::from))?;
+            .checked(unqualified_attribute_value(element, b"type", decoder).map_err(Error::from))?;
         Ok(Field {
             id: id.unwrap_or_default(),
             kind: kind.flatten(),
@@ -1646,7 +1636,7 @@ impl<'x> Builder<'x> {
         };
         let start_at = self
             .checked(
-                crate::lexical::attribute(element, b"startAt", decoder)
+                unqualified_attribute_value(element, b"startAt", decoder)
                     .map_err(Error::from)
                     .and_then(|value| {
                         value
@@ -1663,7 +1653,7 @@ impl<'x> Builder<'x> {
     fn tab_stop(&self, element: &BytesStart<'_>, decoder: Decoder) -> Result<TabStop> {
         let position = self
             .checked(
-                crate::lexical::attribute(element, b"pos", decoder)
+                unqualified_attribute_value(element, b"pos", decoder)
                     .map_err(Error::from)
                     .and_then(|value| {
                         value
@@ -1674,7 +1664,7 @@ impl<'x> Builder<'x> {
             .flatten();
         let alignment = self
             .checked(
-                crate::lexical::attribute(element, b"algn", decoder)
+                unqualified_attribute_value(element, b"algn", decoder)
                     .map_err(Error::from)
                     .and_then(|value| {
                         value
@@ -1706,6 +1696,14 @@ fn for_each_attribute<'e>(
         visit(local, attribute)?;
     }
     Ok(())
+}
+
+fn decode<'v>(attribute: &Attribute<'v>, decoder: Decoder) -> Result<Cow<'v, str>> {
+    attribute
+        .decoded_and_normalized_value(XmlVersion::Explicit1_0, decoder)
+        .map_err(|_error| {
+            Error::Common(XmlError::Malformed("malformed text body attribute".into()))
+        })
 }
 
 fn unescaped_text_len(encoded: &str) -> Result<usize> {
@@ -1764,9 +1762,11 @@ fn token<T: FromStr>(value: &str, description: &str) -> Result<T> {
 /// `min..=max`.
 fn bounded_integer<T>(value: &str, description: &str, min: T, max: T) -> Result<T>
 where
-    T: TryFrom<i128> + PartialOrd + Copy,
+    T: FromStr + PartialOrd + Copy,
 {
-    crate::lexical::integer::<T>(value)
+    value
+        .trim_matches(|character| matches!(character, ' ' | '\t' | '\n' | '\r'))
+        .parse::<T>()
         .ok()
         .filter(|parsed| *parsed >= min && *parsed <= max)
         .ok_or_else(|| invalid(format!("invalid DrawingML {description}")))
@@ -1774,15 +1774,12 @@ where
 
 /// Parse a thousandth-of-a-percent value (or Office's percent-sign form)
 /// within `min..=max`.
-fn bounded_percent(
-    value: &str,
-    description: &'static str,
-    min: u32,
-    max: u32,
-) -> Result<Option<u32>> {
-    crate::lexical::text_percentage(value, min as i32, max as i32)
-        .map(|n| n.map(|value| value as u32))
-        .map_err(|_| invalid(format!("invalid DrawingML {description}")))
+fn bounded_percent(value: &str, description: &'static str, min: u32, max: u32) -> Result<u32> {
+    let parsed = color::parse_scaled(value, description)?;
+    u32::try_from(parsed)
+        .ok()
+        .filter(|parsed| *parsed >= min && *parsed <= max)
+        .ok_or_else(|| invalid(format!("invalid DrawingML {description}")))
 }
 
 fn non_negative(value: TextPoint, _raw: &str, description: &str) -> Result<TextPoint> {

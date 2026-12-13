@@ -109,7 +109,7 @@ impl Visual {
                 },
                 (Some(Part::ShapeProps), b"ln") if dml => {
                     result.width = attr(&tag, b"w")?
-                        .and_then(|value| litchi_drawingml::lexical::integer::<i64>(&value).ok())
+                        .and_then(|value| value.parse::<i64>().ok())
                         .filter(|width| (0..=20_116_800).contains(width));
                     Part::Line
                 },

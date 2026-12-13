@@ -58,6 +58,7 @@ fn include<T: Copy + Eq>(uniform: &mut Option<Option<T>>, sample: Option<T>) {
 #[derive(Default)]
 struct Projection {
     layout: Layout,
+    display: bool,
     seen_properties: bool,
     seen_grid: bool,
     incomplete_widths: bool,
@@ -83,7 +84,11 @@ impl Projection {
                     return Err(invalid("table has multiple tblPr elements"));
                 }
                 self.seen_properties = true;
-                self.layout.switches = super::shape::switches(tag)?;
+                self.layout.switches = if self.display {
+                    super::shape::display_switches(tag)?
+                } else {
+                    super::shape::switches(tag)?
+                };
                 self.layout.properties =
                     super::shape::properties_from_switches(self.layout.switches);
                 Properties
@@ -199,7 +204,7 @@ impl Projection {
     }
 }
 
-pub(super) fn read(xml: &[u8], scope: Option<NamespaceResolver>) -> Result<Layout> {
+pub(super) fn read(xml: &[u8], scope: Option<NamespaceResolver>, display: bool) -> Result<Layout> {
     let mut reader = NsReader::from_reader(xml);
     let fragment = scope.is_none();
     if let Some(scope) = scope {
@@ -207,7 +212,10 @@ pub(super) fn read(xml: &[u8], scope: Option<NamespaceResolver>) -> Result<Layou
     }
     let mut root_prefix = None;
     let mut stack = Vec::new();
-    let mut p = Projection::default();
+    let mut p = Projection {
+        display,
+        ..Projection::default()
+    };
     loop {
         let (ns, event) = reader.read_resolved_event()?;
         let empty = matches!(event, Event::Empty(_));

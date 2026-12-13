@@ -229,10 +229,11 @@ pub(super) fn parse_bool_attr(e: &BytesStart<'_>) -> Result<bool> {
 }
 
 pub(super) fn parse_bool_value(value: &[u8], description: &str) -> Result<bool> {
-    std::str::from_utf8(value)
-        .ok()
-        .and_then(crate::lexical::boolean)
-        .ok_or_else(|| invalid_attribute(description, value))
+    match value {
+        b"1" | b"true" => Ok(true),
+        b"0" | b"false" => Ok(false),
+        _ => Err(invalid_attribute(description, value)),
+    }
 }
 
 pub(super) fn invalid_attribute(description: &str, value: &[u8]) -> Error {
@@ -246,7 +247,7 @@ pub(super) fn required_u32_attr(element: &BytesStart<'_>, description: &str) -> 
     let value = get_attr(element, b"val").ok_or_else(|| missing_attribute(description))?;
     std::str::from_utf8(&value)
         .ok()
-        .and_then(|value| crate::lexical::integer(value).ok())
+        .and_then(|value| value.parse().ok())
         .ok_or_else(|| invalid_attribute(description, &value))
 }
 
@@ -297,7 +298,7 @@ pub(super) fn optional_u32_attr(
     };
     std::str::from_utf8(&value)
         .ok()
-        .and_then(|value| crate::lexical::integer(value).ok())
+        .and_then(|value| value.parse().ok())
         .ok_or_else(|| invalid_attribute(description, &value))
 }
 
@@ -312,7 +313,7 @@ pub(super) fn optional_i32_attr(
     };
     std::str::from_utf8(&value)
         .ok()
-        .and_then(|value| crate::lexical::integer(value).ok())
+        .and_then(|value| value.parse().ok())
         .ok_or_else(|| invalid_attribute(description, &value))
 }
 
@@ -336,7 +337,7 @@ pub(super) fn required_named_f64_attr(
     let value = get_attr(element, name).ok_or_else(|| missing_attribute(description))?;
     std::str::from_utf8(&value)
         .ok()
-        .and_then(|value| crate::lexical::number(value).ok())
+        .and_then(|value| value.parse::<f64>().ok())
         .filter(|value| value.is_finite())
         .ok_or_else(|| invalid_attribute(description, &value))
 }
@@ -356,7 +357,7 @@ pub(super) fn required_f64_attr(element: &BytesStart<'_>, description: &str) -> 
     let value = get_attr(element, b"val").ok_or_else(|| missing_attribute(description))?;
     let parsed = std::str::from_utf8(&value)
         .ok()
-        .and_then(|value| crate::lexical::number(value).ok())
+        .and_then(|value| value.parse::<f64>().ok())
         .filter(|value| value.is_finite())
         .ok_or_else(|| invalid_attribute(description, &value))?;
     Ok(parsed)
@@ -413,7 +414,9 @@ pub(super) fn bounded_percentage_u32_attr(
     let value = get_attr(element, b"val").ok_or_else(|| missing_attribute(description))?;
     let text =
         std::str::from_utf8(&value).map_err(|_error| invalid_attribute(description, &value))?;
-    let parsed = crate::lexical::chart_percentage::<u32>(text)
+    let digits = text.strip_suffix('%').unwrap_or(text);
+    let parsed = digits
+        .parse::<u32>()
         .map_err(|_error| invalid_attribute(description, &value))?;
     if !(minimum..=maximum).contains(&parsed) {
         return Err(Error::Invalid(format!(
@@ -432,7 +435,9 @@ pub(super) fn bounded_percentage_i32_attr(
     let value = get_attr(element, b"val").ok_or_else(|| missing_attribute(description))?;
     let text =
         std::str::from_utf8(&value).map_err(|_error| invalid_attribute(description, &value))?;
-    let parsed = crate::lexical::chart_percentage::<i32>(text)
+    let digits = text.strip_suffix('%').unwrap_or(text);
+    let parsed = digits
+        .parse::<i32>()
         .map_err(|_error| invalid_attribute(description, &value))?;
     if !(minimum..=maximum).contains(&parsed) {
         return Err(Error::Invalid(format!(
@@ -453,6 +458,5 @@ pub(super) fn get_attr(e: &BytesStart<'_>, name: &[u8]) -> Option<Vec<u8>> {
     first_wins(e)
         .filter_map(std::result::Result::ok)
         .find(|a| a.key.as_ref() == name)
-        .and_then(|a| crate::lexical::decode(e.local_name().as_ref(), &a, e.decoder()).ok())
-        .map(|v| v.into_owned().into_bytes())
+        .map(|a| a.value.to_vec())
 }

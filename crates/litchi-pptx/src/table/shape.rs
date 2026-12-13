@@ -265,9 +265,23 @@ impl<'a> Table<'a> {
     /// Returns an error for malformed table XML or an exceeded limit.
     /// An unusable grid dimension omits only its aggregate descriptor.
     pub fn layout(self) -> Result<super::Layout> {
+        self.read_layout(false)
+    }
+
+    /// Read the layout under the same switch validation as [`Self::properties`].
+    /// Staging can separately inspect [`Self::layout`] to preserve other switches.
+    ///
+    /// # Errors
+    /// Reports malformed table switches, structure and limits.
+    pub fn display_layout(self) -> Result<super::Layout> {
+        self.read_layout(true)
+    }
+
+    fn read_layout(self, display: bool) -> Result<super::Layout> {
         super::layout::read(
             self.xml()?,
             self.context.map(NamespaceContext::resolver).transpose()?,
+            display,
         )
     }
 
@@ -1511,7 +1525,7 @@ impl<'a> Cell<'a> {
     /// # Errors
     ///
     /// Returns an error for malformed cell XML or an invalid RGB value.
-    /// An unusable optional inset has no local descriptor.
+    /// Cell inset attributes must be integers.
     pub fn properties(self) -> Result<CellProperties> {
         self.properties_in(None)
     }
@@ -1565,11 +1579,18 @@ impl<'a> Cell<'a> {
                     for (index, name) in
                         [&b"marL"[..], b"marR", b"marT", b"marB"].iter().enumerate()
                     {
-                        if let Some(margin) = value(name)? {
-                            properties.margins[index] =
-                                std::str::from_utf8(&margin).ok().and_then(|value| {
-                                    litchi_drawingml::coordinate::Coordinate::parse_emu(value).ok()
-                                });
+                        if let Some(attr) = start
+                            .try_get_attribute(name)
+                            .map_err(|_| invalid("malformed table cell XML"))?
+                        {
+                            properties.margins[index] = Some(
+                                std::str::from_utf8(&attr.value)
+                                    .ok()
+                                    .and_then(|v| v.trim().parse::<i64>().ok())
+                                    .ok_or_else(|| {
+                                        invalid("a table cell inset is not an integer")
+                                    })?,
+                            );
                         }
                     }
                 },
@@ -2072,18 +2093,21 @@ fn parse_properties(
     Ok(properties)
 }
 
-// The editing model needs complete flags. Projection can expose each usable
-// flag independently. A missing switch has the schema default of false.
+const SWITCH_NAMES: [&[u8]; 6] = [
+    b"firstRow",
+    b"firstCol",
+    b"lastRow",
+    b"lastCol",
+    b"bandRow",
+    b"bandCol",
+];
+
+// The edit model tracks unusable switches separately so an independent
+// assignment can leave their source bytes intact. Public switch reads
+// retain the document reader's lexical and error rules.
 pub(super) fn switches(element: &quick_xml::events::BytesStart<'_>) -> Result<[Option<bool>; 6]> {
     let mut result = [None; 6];
-    for (slot, key) in result.iter_mut().zip([
-        b"firstRow".as_slice(),
-        b"firstCol",
-        b"lastRow",
-        b"lastCol",
-        b"bandRow",
-        b"bandCol",
-    ]) {
+    for (slot, key) in result.iter_mut().zip(SWITCH_NAMES) {
         *slot = match super::decoded_attribute(element, key, litchi_drawingml::lexical::on_off)? {
             Some(value) => value,
             None => Some(false),
@@ -2092,8 +2116,24 @@ pub(super) fn switches(element: &quick_xml::events::BytesStart<'_>) -> Result<[O
     Ok(result)
 }
 
+pub(super) fn display_switches(
+    element: &quick_xml::events::BytesStart<'_>,
+) -> Result<[Option<bool>; 6]> {
+    let mut result = [None; 6];
+    for (slot, key) in result.iter_mut().zip(SWITCH_NAMES) {
+        let value =
+            litchi_ooxml_common::xml::unqualified_attribute_value(element, key, element.decoder())?;
+        *slot = Some(match value.as_deref() {
+            Some("true" | "1" | "on") => true,
+            None | Some("false" | "0" | "off") => false,
+            Some(value) => return Err(invalid(format!("invalid table property value '{value}'"))),
+        });
+    }
+    Ok(result)
+}
+
 pub(super) fn style_switches(element: &quick_xml::events::BytesStart<'_>) -> Result<Properties> {
-    properties_from_switches(switches(element)?)
+    properties_from_switches(display_switches(element)?)
         .ok_or_else(|| invalid("invalid table property switch"))
 }
 

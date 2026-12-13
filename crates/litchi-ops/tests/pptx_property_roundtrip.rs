@@ -48,6 +48,20 @@ fn value(file: &File, path: &str, key: &str) -> Option<String> {
         .map(|p| p.to_string())
 }
 
+fn format_error(file: &File, path: &str, expected: Code) {
+    let read = file.get(path).and_then(|n| n.view().format().map(|_| ()));
+    assert_eq!(read.err().map(|e| e.code()), Some(expected), "{path}");
+}
+
+fn slide_xml(file: &File) -> String {
+    let bytes = file.to_bytes().unwrap();
+    let pkg = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+    let part = pkg
+        .get_part(&litchi_opc::PackURI::new(SLIDE).unwrap())
+        .unwrap();
+    std::str::from_utf8(part.blob()).unwrap().to_owned()
+}
+
 fn assert_reapply(bytes: &[u8], path: &str, key: &str) {
     let file = open_bytes(bytes.to_vec()).unwrap();
     let before = value(&file, path, key).unwrap_or_else(|| panic!("missing {path}.{key}"));
@@ -182,13 +196,13 @@ fn alternate_value(tag: &[u8], key: &[u8], raw: &[u8]) -> Option<String> {
         )
     {
         return match raw {
-            "0" | "false" => Some(" f&#97;lse ".into()),
-            "1" | "true" => Some(" tr&#117;e ".into()),
+            "0" | "false" => Some("f&#97;lse".into()),
+            "1" | "true" => Some("tr&#117;e".into()),
             _ => None,
         };
     }
     if (tag == b"srgbClr" && key == b"val") || key == b"lastClr" {
-        return Some(format!(" {} ", reference(&raw.to_ascii_lowercase())));
+        return Some(reference(&raw.to_ascii_lowercase()));
     }
     if matches!(
         key,
@@ -227,10 +241,13 @@ fn alternate_value(tag: &[u8], key: &[u8], raw: &[u8]) -> Option<String> {
             let sign = if raw.starts_with('-') { "-" } else { "" };
             // Raw integer-only public row/column reads do not decode
             // references. Crops keep the original whitespace policy.
-            if matches!(tag, b"gridCol" | b"tr") {
+            if matches!(tag, b"gridCol" | b"tr" | b"tcPr") {
                 return Some(format!(" {sign}00{digits} "));
             }
-            if matches!(tag, b"srcRect" | b"off" | b"ext" | b"chOff" | b"chExt") {
+            if matches!(
+                tag,
+                b"ln" | b"srcRect" | b"off" | b"ext" | b"chOff" | b"chExt"
+            ) {
                 return Some(format!("{sign}00{}", reference(digits)));
             }
             return Some(format!("&#x9;{sign}00{} ", reference(digits)));
@@ -575,7 +592,14 @@ fn writable_formatting_keys_preserve_equivalent_source_spellings() {
                     .set(path, props! { Key::wire(key) => requested(key) })
                     .unwrap();
                 check_readback(&authored, path, key);
-                let bytes = edit_part(&authored.to_bytes().unwrap(), &part, alternate_lexicals);
+                let bytes = edit_part(&authored.to_bytes().unwrap(), &part, |xml| {
+                    let variant = alternate_lexicals(xml);
+                    if part == "/ppt/theme/theme1.xml" {
+                        variant.replacen(r#"<a:srgbClr val=""#, r#"<a:srgbClr val=" "#, 1)
+                    } else {
+                        variant
+                    }
+                });
                 let file = litchi_ops::open_bytes_with(bytes.clone(), &options).unwrap();
                 if part == "/ppt/theme/theme1.xml" {
                     // Public theme validation rejects padded RGB tokens.
@@ -773,7 +797,7 @@ fn broadcast_values_cover_fields_breaks_and_empty_marks() {
 }
 
 #[test]
-fn signed_zero_and_padded_integers_survive_reapplication() {
+fn signed_zero_preserves_unsigned_read_errors_and_reapplies_on_borders() {
     for zero in ["-0", "+000", " &#45;0 "] {
         let bytes = edit_part(&fixture(SHAPES), SLIDE, |xml| {
             let xml = replace(
@@ -797,6 +821,10 @@ fn signed_zero_and_padded_integers_survive_reapplication() {
             (SHAPE, "spaceBefore", "0pt"),
             (CELL, "border.left", "0pt solid #AA4411"),
         ] {
+            if zero != "+000" && path != CELL {
+                format_error(&file, path, Code::InvalidValue);
+                continue;
+            }
             assert_eq!(
                 value(&file, path, key).as_deref(),
                 Some(expected),
@@ -808,7 +836,7 @@ fn signed_zero_and_padded_integers_survive_reapplication() {
 }
 
 #[test]
-fn text_and_color_percentages_accept_redundant_fractional_zeros() {
+fn text_and_color_read_precision_is_independent_of_edit_equivalence() {
     let run = "/slide[1]/shape[1]/paragraph[1]/run[1]";
     for (line, pct) in [
         ("125.0000%", "80.000000%"),
@@ -830,6 +858,20 @@ fn text_and_color_percentages_accept_redundant_fractional_zeros() {
             )
         });
         let file = open_bytes(bytes.clone()).unwrap();
+        if line == "125.0000%" {
+            format_error(&file, SHAPE, Code::InvalidValue);
+            format_error(&file, run, Code::InvalidValue);
+            assert!(litchi_drawingml::lexical::equivalent(
+                b"spcPct", b"val", line, "125000"
+            ));
+            assert!(litchi_drawingml::lexical::equivalent(
+                b"rPr",
+                b"baseline",
+                pct,
+                "80000"
+            ));
+            continue;
+        }
         for (path, key, expected) in [
             (SHAPE, "lineSpacing", "1.25x"),
             (run, "baseline", "80%"),
@@ -1035,7 +1077,7 @@ fn assert_read_edit(bytes: &[u8], path: &str, key: &str, desired: &str) {
 }
 
 #[test]
-fn chart_percentages_support_both_spellings_and_references() {
+fn chart_read_errors_preserve_percentage_spellings_during_frame_edits() {
     let source = fixture("microsoft-office/powerpoint/powerpoint-visual-objects.pptx");
     for token in ["100", "100%", "&#x31;00&#37;", " +00100.0000% "] {
         for (name, parent) in [
@@ -1056,7 +1098,28 @@ fn chart_percentages_support_both_spellings_and_references() {
                     )
                 }
             });
-            assert_read_edit(&bytes, "/slide[4]/chart[1]", "name", "Updated chart");
+            let path = "/slide[4]/chart[1]";
+            if token == "100" {
+                assert_read_edit(&bytes, path, "name", "Updated chart");
+            } else {
+                for file in owners(&bytes) {
+                    format_error(&file, path, Code::CorruptFile);
+                    let edited = file
+                        .set(path, props! {Key::wire("name")=>"Updated chart"})
+                        .unwrap();
+                    let raw = edited.to_bytes().unwrap();
+                    let package =
+                        litchi_opc::OpcPackage::from_bytes(&raw, Default::default()).unwrap();
+                    let slide = package
+                        .get_part(&litchi_opc::PackURI::new("/ppt/slides/slide4.xml").unwrap())
+                        .unwrap();
+                    assert!(
+                        std::str::from_utf8(slide.blob())
+                            .unwrap()
+                            .contains("Updated chart")
+                    );
+                }
+            }
         }
     }
 }
@@ -1289,24 +1352,24 @@ fn malformed_grid_dimensions_are_local_to_the_affected_descriptor() {
 }
 
 #[test]
-fn invalid_optional_table_scalars_leave_independent_properties_and_edits_intact() {
+fn invalid_table_scalars_keep_their_read_error_during_independent_edits() {
     let bytes = edit_part(&fixture(SHAPES), SLIDE, |s| {
         let s = replace(s, r#"bandRow="1""#, r#"bandRow="broken""#);
         let s = replace(&s, "<a:tc>", r#"<a:tc gridSpan="bad">"#);
         replace(&s, "<a:tcPr/>", r#"<a:tcPr marL="bad" marR="25400"/>"#)
     });
     for file in owners(&bytes) {
-        assert_eq!(value(&file, TABLE, "bandedRows"), None);
-        assert_eq!(value(&file, TABLE, "firstRow").as_deref(), Some("true"));
-        assert_eq!(value(&file, CELL, "padding.left"), None);
-        assert_eq!(value(&file, CELL, "padding.right").as_deref(), Some("2pt"));
+        format_error(&file, TABLE, Code::CorruptFile);
+        format_error(&file, CELL, Code::CorruptFile);
         let edited = file
             .set(CELL, props! {Key::wire("text")=>"Retained"})
             .unwrap();
-        assert_eq!(
-            value(&edited, CELL, "padding.right").as_deref(),
-            Some("2pt")
-        );
+        let xml = slide_xml(&edited);
+        assert!(xml.contains("Retained"));
+        for attr in [r#"marL="bad""#, r#"marR="25400""#, r#"bandRow="broken""#] {
+            assert!(xml.contains(attr));
+        }
+        format_error(&edited, CELL, Code::CorruptFile);
     }
 }
 
@@ -1395,7 +1458,7 @@ fn unusable_optional_line_and_picture_values_are_omitted_individually() {
 }
 
 #[test]
-fn shape_display_is_independent_of_unrelated_bad_optional_scalars() {
+fn invalid_shape_scalars_keep_their_public_error_and_preserve_the_source() {
     for (old, new) in [
         (
             "<p:spPr><a:xfrm>",
@@ -1408,25 +1471,16 @@ fn shape_display_is_independent_of_unrelated_bad_optional_scalars() {
     ] {
         let bytes = edit_part(&fixture(SHAPES), SLIDE, |s| replace(s, old, new));
         for file in owners(&bytes) {
-            if new.contains("hidden=") {
-                let read = file.get(SHAPE).and_then(|n| n.view().format().map(|_| ()));
-                assert_eq!(read.err().map(|e| e.code()), Some(Code::CorruptFile));
-                continue;
-            }
-            assert_eq!(
-                value(&file, SHAPE, "name").as_deref(),
-                Some("TextBox 3"),
-                "{new}"
+            format_error(
+                &file,
+                SHAPE,
+                if new.contains("hidden=") {
+                    Code::CorruptFile
+                } else {
+                    Code::InvalidValue
+                },
             );
-            assert_eq!(
-                value(&file, SHAPE, "lang").as_deref(),
-                Some("en-US"),
-                "{new}"
-            );
-            if new.contains("rot=") {
-                assert_eq!(value(&file, SHAPE, "rotation"), None);
-                assert_eq!(value(&file, SHAPE, "flipH").as_deref(), Some("true"));
-            }
+            assert!(file.to_bytes().unwrap() == bytes);
         }
     }
 }
@@ -1497,6 +1551,15 @@ fn existing_signed_cell_insets_are_retained_without_narrowing() {
             )
         });
         for file in owners(&bytes) {
+            if spelling.ends_with("pt") {
+                format_error(&file, CELL, Code::CorruptFile);
+                let edited = file
+                    .set(CELL, props! {Key::wire("padding.top")=>"3pt"})
+                    .unwrap();
+                let xml = slide_xml(&edited);
+                assert!(xml.contains(r#"marL="-1pt""#) && xml.contains(r#"marT="38100""#));
+                continue;
+            }
             let inset = value(&file, CELL, "padding.left").unwrap();
             assert!(
                 file.set(CELL, props! {Key::wire("padding.left")=>inset.as_str()})
@@ -1728,7 +1791,7 @@ fn existing_source_geometry_series_references_and_transition_speed_are_preserved
 }
 
 #[test]
-fn exact_reapplication_does_not_validate_unrelated_bad_properties() {
+fn only_reported_grid_properties_are_reapplied_on_malformed_owners() {
     for (from, to, path, keys) in [
         (
             r#"bandRow="1""#,
@@ -1745,8 +1808,23 @@ fn exact_reapplication_does_not_validate_unrelated_bad_properties() {
         (r#"w="1574800""#, r#"w="garbage""#, TABLE, "rowHeight"),
     ] {
         let bytes = edit_part(&fixture(SHAPES), SLIDE, |s| replace(s, from, to));
-        for key in keys.split_whitespace() {
-            assert_exact_set_and_batch(&bytes, path, key);
+        if to.contains("garbage") && !to.starts_with("w=") {
+            for file in owners(&bytes) {
+                format_error(
+                    &file,
+                    path,
+                    if path == TABLE {
+                        Code::CorruptFile
+                    } else {
+                        Code::InvalidValue
+                    },
+                );
+                assert!(file.to_bytes().unwrap() == bytes);
+            }
+        } else {
+            for key in keys.split_whitespace() {
+                assert_exact_set_and_batch(&bytes, path, key);
+            }
         }
     }
 }
@@ -1780,14 +1858,11 @@ fn changing_a_valid_switch_or_row_height_preserves_malformed_siblings() {
             )
             .unwrap();
         let output = open_bytes(edited.to_bytes().unwrap()).unwrap();
-        for (k, want) in [
-            ("rowHeight", Some("2.54cm")),
-            ("firstRow", Some("false")),
-            ("bandedRows", None),
-            ("colWidths", None),
-        ] {
-            assert_eq!(value(&output, TABLE, k).as_deref(), want);
-        }
+        format_error(&output, TABLE, Code::CorruptFile);
+        let xml = slide_xml(&output);
+        assert!(xml.contains(r#"bandRow="garbage""#) && xml.contains(r#"w="garbage""#));
+        assert!(!xml.contains(r#"firstRow="1""#));
+        assert_eq!(xml.matches(r#"h="914400""#).count(), 2);
     }
 }
 
