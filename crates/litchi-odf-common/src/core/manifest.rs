@@ -1307,6 +1307,21 @@ mod tests {
     }
 
     #[test]
+    fn file_entry_rejects_aliased_duplicate_known_and_extension_attributes() {
+        let namespace = "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0";
+        for name in ["media-type", "size", "vendor"] {
+            let xml = format!(
+                r#"<m:manifest xmlns:m="{namespace}" xmlns:a="{namespace}"><m:file-entry m:full-path="content.xml" m:{name}="1" a:{name}="2"/></m:manifest>"#
+            );
+            let error = Manifest::parse(&xml, XmlStreamLimits::default()).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "Invalid format: Duplicate manifest attribute"
+            );
+        }
+    }
+
+    #[test]
     fn duplicate_entries_with_alternate_prefix_are_rejected_once() {
         let xml = r#"<alt:manifest xmlns:alt="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0">
           <alt:file-entry alt:full-path="/" alt:media-type="application/vnd.oasis.opendocument.text"/>

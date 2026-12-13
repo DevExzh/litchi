@@ -115,6 +115,44 @@ fn odt_markdown_omits_annotation_metadata_and_content_in_paragraphs_and_tables()
     assert_eq!(crate::open(path.path()).unwrap().to_markdown().unwrap(), md);
 }
 
+#[cfg(feature = "odt")]
+#[test]
+fn odt_placement_diagnostics_prioritize_links_then_footnotes_then_images() {
+    let image = r#"<d:frame><d:image x:href="Pictures/p.png"/></d:frame>"#;
+    let footnote = r#"<t:note t:note-class="footnote"><t:note-citation>1</t:note-citation><t:note-body><t:p>Body</t:p></t:note-body></t:note>"#;
+    let link = r#"<t:a x:href="https://example.org/">link</t:a>"#;
+    for (body, feature) in [
+        (format!("{image}{footnote}{link}"), "hyperlinks"),
+        (format!("{image}{footnote}"), "footnotes"),
+        (image.to_owned(), "images"),
+        (
+            format!(r#"<t:note t:note-class="bad"/>{link}"#),
+            "hyperlinks",
+        ),
+    ] {
+        let flat = format!(
+            r#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:t="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:d="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:x="http://www.w3.org/1999/xlink" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.text"><office:body><office:text><t:p>{body}</t:p></office:text></office:body></office:document>"#
+        );
+        let bytes = litchi_odt::flat::Document::from_bytes(flat.as_bytes())
+            .unwrap()
+            .to_package()
+            .unwrap()
+            .to_bytes()
+            .unwrap();
+        let path = crate::tests::temporary_with(&bytes, ".odt");
+        for file in [
+            crate::open_bytes(bytes).unwrap(),
+            crate::open(path.path()).unwrap(),
+        ] {
+            let error = file.to_markdown().unwrap_err();
+            assert!(
+                error.message().contains(&format!("ODT {feature}")),
+                "{error}"
+            );
+        }
+    }
+}
+
 #[cfg(feature = "doc")]
 #[test]
 fn real_doc_inline_images_become_data_uri_images() {

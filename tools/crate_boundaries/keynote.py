@@ -703,11 +703,11 @@ KEYNOTE_CHART_AXIS_TITLE_FUZZ_SOURCES = (
     Path(
         "crates/litchi-iwa-protos/fuzz/fuzz_targets/keynote_chart_axis_title_codec.rs"
     ),
-    Path("crates/litchi/fuzz/fuzz_targets/keynote_chart_axis_title.rs"),
+    Path("crates/litchi-keynote/fuzz/fuzz_targets/keynote_chart_axis_title.rs"),
 )
 KEYNOTE_CHART_AXIS_TITLE_FUZZ_CORPORA = (
     Path("crates/litchi-iwa-protos/fuzz/corpus/keynote_chart_axis_title"),
-    Path("crates/litchi/fuzz/corpus/keynote_chart_axis_title"),
+    Path("crates/litchi-keynote/fuzz/corpus/keynote_chart_axis_title"),
 )
 
 # Keynote movie-caption replacement is the next focused package owner.  Keep
@@ -1295,11 +1295,11 @@ KEYNOTE_MOVIE_PLAYBACK_CODEC_MARKER_GROUPS = {
 }
 KEYNOTE_MOVIE_PLAYBACK_FUZZ_SOURCES = (
     Path("crates/litchi-iwa-protos/fuzz/fuzz_targets/movie_playback_codec.rs"),
-    Path("crates/litchi/fuzz/fuzz_targets/keynote_movie_playback.rs"),
+    Path("crates/litchi-keynote/fuzz/fuzz_targets/keynote_movie_playback.rs"),
 )
 KEYNOTE_MOVIE_PLAYBACK_FUZZ_CORPORA = (
     Path("crates/litchi-iwa-protos/fuzz/corpus/movie_playback_codec"),
-    Path("crates/litchi/fuzz/corpus/keynote_movie_playback"),
+    Path("crates/litchi-keynote/fuzz/corpus/keynote_movie_playback"),
 )
 KEYNOTE_MOVIE_PLAYBACK_PACKAGE_MARKER_GROUPS = {
     "aggregate transaction budget": ("TransactionBudget", "transaction_budget", "budget"),
@@ -1488,11 +1488,11 @@ KEYNOTE_MOVIE_GEOMETRY_CODEC_MARKER_GROUPS = {
 }
 KEYNOTE_MOVIE_GEOMETRY_FUZZ_SOURCES = (
     Path("crates/litchi-iwa-protos/fuzz/fuzz_targets/keynote_movie_geometry_codec.rs"),
-    Path("crates/litchi/fuzz/fuzz_targets/keynote_slide_movie_geometry.rs"),
+    Path("crates/litchi-keynote/fuzz/fuzz_targets/keynote_slide_movie_geometry.rs"),
 )
 KEYNOTE_MOVIE_GEOMETRY_FUZZ_CORPORA = (
     Path("crates/litchi-iwa-protos/fuzz/corpus/keynote_movie_geometry_codec"),
-    Path("crates/litchi/fuzz/corpus/keynote_slide_movie_geometry"),
+    Path("crates/litchi-keynote/fuzz/corpus/keynote_slide_movie_geometry"),
 )
 KEYNOTE_MOVIE_GEOMETRY_PACKAGE_MARKER_GROUPS = {
     "aggregate transaction budget": ("TransactionBudget", "transaction_budget", "budget"),
@@ -3724,11 +3724,11 @@ KEYNOTE_SLIDE_TABLE_PHYSICAL_SORT_FUZZ_SOURCES = (
     Path(
         "crates/litchi-iwa-protos/fuzz/fuzz_targets/keynote_table_physical_sort_codec.rs"
     ),
-    Path("crates/litchi/fuzz/fuzz_targets/keynote_slide_table_physical_sort.rs"),
+    Path("crates/litchi-keynote/fuzz/fuzz_targets/keynote_slide_table_physical_sort.rs"),
 )
 KEYNOTE_SLIDE_TABLE_PHYSICAL_SORT_FUZZ_CORPORA = (
     Path("crates/litchi-iwa-protos/fuzz/corpus/keynote_table_physical_sort_codec"),
-    Path("crates/litchi/fuzz/corpus/keynote_slide_table_physical_sort"),
+    Path("crates/litchi-keynote/fuzz/corpus/keynote_slide_table_physical_sort"),
 )
 # A short-lived neutral spelling was used by the first physical-sort handoff.
 # Accept it only as an explicit compatibility location while the focused
@@ -4232,10 +4232,10 @@ KEYNOTE_SLIDE_TABLE_NAME_CHANGED_PREVIEW_REPORT = re.compile(
     r"[A-Za-z_][A-Za-z0-9_]*(?:\s*\.\s*[A-Za-z_][A-Za-z0-9_]*\s*\(\))?"
 )
 KEYNOTE_SLIDE_TABLE_NAME_FUZZ_SOURCES = (
-    Path("crates/litchi/fuzz/fuzz_targets/keynote_slide_table_name.rs"),
+    Path("crates/litchi-keynote/fuzz/fuzz_targets/keynote_slide_table_name.rs"),
 )
 KEYNOTE_SLIDE_TABLE_NAME_FUZZ_CORPORA = (
-    Path("crates/litchi/fuzz/corpus/keynote_slide_table_name"),
+    Path("crates/litchi-keynote/fuzz/corpus/keynote_slide_table_name"),
 )
 
 
@@ -4522,11 +4522,11 @@ KEYNOTE_SLIDE_TABLE_HEADERS_TEST_SOURCES = (
 )
 KEYNOTE_SLIDE_TABLE_HEADERS_FUZZ_SOURCES = (
     Path("crates/litchi-iwa-protos/fuzz/fuzz_targets/numbers_table_header_settings_codec.rs"),
-    Path("crates/litchi/fuzz/fuzz_targets/keynote_slide_table_headers.rs"),
+    Path("crates/litchi-keynote/fuzz/fuzz_targets/keynote_slide_table_headers.rs"),
 )
 KEYNOTE_SLIDE_TABLE_HEADERS_FUZZ_CORPORA = (
     Path("crates/litchi-iwa-protos/fuzz/corpus/numbers_table_header_settings_codec"),
-    Path("crates/litchi/fuzz/corpus/keynote_slide_table_headers"),
+    Path("crates/litchi-keynote/fuzz/corpus/keynote_slide_table_headers"),
 )
 
 # Complete Keynote slide-table appearance ownership lives behind the
@@ -4692,11 +4692,11 @@ KEYNOTE_SLIDE_TABLE_APPEARANCE_TEST_SOURCES = (
 )
 KEYNOTE_SLIDE_TABLE_APPEARANCE_FUZZ_SOURCES = (
     Path("crates/litchi-iwa-protos/fuzz/fuzz_targets/table_appearance.rs"),
-    Path("crates/litchi/fuzz/fuzz_targets/keynote_slide_table_appearance.rs"),
+    Path("crates/litchi-keynote/fuzz/fuzz_targets/keynote_slide_table_appearance.rs"),
 )
 KEYNOTE_SLIDE_TABLE_APPEARANCE_FUZZ_CORPORA = (
     Path("crates/litchi-iwa-protos/fuzz/corpus/table_appearance"),
-    Path("crates/litchi/fuzz/corpus/keynote_slide_table_appearance"),
+    Path("crates/litchi-keynote/fuzz/corpus/keynote_slide_table_appearance"),
 )
 KEYNOTE_SLIDE_TABLE_APPEARANCE_OWNER_MARKER_GROUPS = {
     "aggregate transaction budget": (
@@ -9551,14 +9551,14 @@ KEYNOTE_CHART_AXIS_VALUE_SETTINGS_FUZZ_SOURCES = (
         "crates/litchi-iwa-protos/fuzz/fuzz_targets/"
         "keynote_chart_axis_value_settings_codec.rs"
     ),
-    Path("crates/litchi/fuzz/fuzz_targets/keynote_chart_value_axis.rs"),
+    Path("crates/litchi-keynote/fuzz/fuzz_targets/keynote_chart_value_axis.rs"),
 )
 KEYNOTE_CHART_AXIS_VALUE_SETTINGS_FUZZ_CORPORA = (
     Path(
         "crates/litchi-iwa-protos/fuzz/corpus/"
         "keynote_chart_axis_value_settings_codec"
     ),
-    Path("crates/litchi/fuzz/corpus/keynote_chart_value_axis"),
+    Path("crates/litchi-keynote/fuzz/corpus/keynote_chart_value_axis"),
 )
 
 

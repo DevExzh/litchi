@@ -1088,10 +1088,10 @@ PAGES_TABLE_SORT_CODEC_FUZZ_CORPUS = Path(
     "crates/litchi-iwa-protos/fuzz/corpus/numbers_table_sort_order_codec"
 )
 PAGES_TABLE_SORT_FUZZ_SOURCE = Path(
-    "crates/litchi/fuzz/fuzz_targets/pages_body_table_sort_order.rs"
+    "crates/litchi-pages/fuzz/fuzz_targets/pages_body_table_sort_order.rs"
 )
 PAGES_TABLE_SORT_FUZZ_CORPUS = Path(
-    "crates/litchi/fuzz/corpus/pages_body_table_sort_order"
+    "crates/litchi-pages/fuzz/corpus/pages_body_table_sort_order"
 )
 PAGES_TABLE_SORT_PHYSICAL_TYPES = frozenset(
     {
@@ -1667,11 +1667,11 @@ PAGES_TABLE_APPEARANCE_TEST_SOURCES = (
 )
 PAGES_TABLE_APPEARANCE_FUZZ_SOURCES = (
     Path("crates/litchi-iwa-protos/fuzz/fuzz_targets/table_appearance.rs"),
-    Path("crates/litchi/fuzz/fuzz_targets/pages_body_table_appearance.rs"),
+    Path("crates/litchi-pages/fuzz/fuzz_targets/pages_body_table_appearance.rs"),
 )
 PAGES_TABLE_APPEARANCE_FUZZ_CORPORA = (
     Path("crates/litchi-iwa-protos/fuzz/corpus/table_appearance"),
-    Path("crates/litchi/fuzz/corpus/pages_body_table_appearance"),
+    Path("crates/litchi-pages/fuzz/corpus/pages_body_table_appearance"),
 )
 PAGES_TABLE_APPEARANCE_OWNER_MARKER_GROUPS = {
     "aggregate transaction budget": ("metadata_options", "WireLimits", "effective_archive_limits", "snappy_limits"),

@@ -109,6 +109,30 @@ fn test_simple_document() {
 }
 
 #[test]
+fn document_header_keeps_leading_body_digits_and_spaces() {
+    for tab_width in [None, Some(360), Some(0)] {
+        for body in ["2026", "123 apples", " leading space", "  two spaces", "7"] {
+            let mut options = Options::default();
+            if let Some(width) = tab_width {
+                options.default_tab_width = DefaultTabWidthPolicy::Override(width);
+            }
+            let mut output = Vec::new();
+            let mut writer = Writer::with_options(&mut output, options);
+            writer.write_document_header().unwrap();
+            writer.write_text(body).unwrap();
+            writer.write_str("}").unwrap();
+
+            let rtf = String::from_utf8(output).unwrap();
+            let parsed = Tree::parse(&rtf, OpenOptions::default()).unwrap();
+            assert_eq!(parsed.text(), body, "{tab_width:?}: {rtf}");
+            if let Some(width) = tab_width {
+                assert!(rtf.contains(&format!("\\deftab{width} ")), "{rtf}");
+            }
+        }
+    }
+}
+
+#[test]
 fn plain_ascii_text_is_written_as_one_chunk() {
     #[derive(Default)]
     struct CountingSink {

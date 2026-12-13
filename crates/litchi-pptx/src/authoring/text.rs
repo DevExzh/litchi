@@ -154,11 +154,7 @@ pub(super) fn hyperlink(link: &Link, part: &mut PartDraft) -> Hyperlink {
         )
     };
     match link {
-        Link::Url(url) => Hyperlink::new(
-            Some(part.relate(rt::HYPERLINK, url.clone(), true)),
-            None,
-            None,
-        ),
+        Link::Url(url) => Hyperlink::new(Some(part.hyperlink(url)), None, None),
         Link::Slide(index) => Hyperlink::new(
             Some(part.relate(
                 rt::SLIDE,

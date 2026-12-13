@@ -2,6 +2,7 @@
 //!
 //! Relationship IDs and native sheet IDs are deliberately isolated here.
 
+mod attributes;
 mod catalog;
 pub(crate) mod catalog_edit;
 pub(crate) mod compact;

@@ -1,0 +1,8 @@
+/target/
+/artifacts/
+/coverage/
+/corpus/**
+!/corpus/**/
+!/corpus/**/*.hex
+!/corpus/**/*.numbers
+!/corpus/**/*.seed

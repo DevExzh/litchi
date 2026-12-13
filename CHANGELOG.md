@@ -10,6 +10,11 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- XLSB worksheets expose `SourceBackedWorksheet::visit_cached_values` for sequential reads of stored cells and cached formula results. DOCX indexed blocks expose their owning container through `IndexedBlock::into_container`.
+- Generated-input fuzz targets exercise OPC packages, compound workbooks, OpenDocument spreadsheet grids, and RTF groups from open through publication.
+- Fuzz targets build ZIP packages and compound files whose headers, sector chains, directory links and stream sizes disagree, and generate package XML, OpenDocument XML, RTF groups, spreadsheet repeat counts and BIFF cell ranges at and just above their limits.
+- Added fuzz coverage for Office editing and conversion, encrypted packages, spreadsheet formulas, OpenDocument round trips, iWork framing, and embedded equations.
+- Raw-input fuzz targets read arbitrary bytes as encrypted OOXML packages, VBA projects, OpenDocument spreadsheets and presentations, IWA snappy streams, DrawingML themes, OLE equation objects and facade documents under tight limits. Signature-checked parse targets start from small seed documents.
 - Convert between DOC, DOCX, ODT and RTF in Rust, the CLI and Python, including flat OpenDocument text and templates. Word export supports large tables, styled RTF fields, physical right-to-left alignment and consecutive manual page breaks. DOCX keeps revision boundaries across styled spans and retains page and column breaks within changed text. DOC headers preserve decimal page numbers. DOCX keeps picture accessibility text and RTF latent styles through optional `litchi_docx::compose::CompositionResources`.
 - Strict ODT and RTF export to DOC and DOCX now reopens the generated document before saving it. `UnverifiedRendering` flags unsupported source combinations. `OutputNotEquivalent` refuses publication when effective properties differ or cannot be resolved, including differences in tab intervals, paragraph marks, list indentation and page layout.
 - RTF imports preserve colour table positions and distinguish automatic text colour from an explicit selection of entry zero. ODT character styles retain enclosing span properties and distinguish literal font families from font-face names.
@@ -312,6 +317,14 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- DOCX text, paragraph queries and Markdown export reuse XML and namespace data. XLSB worksheets store ordinary cells more compactly. OOXML readers resolve ordinary relative paths with a single allocation.
+- Rasterizing an SVG that contains only shapes now skips system font loading.
+- XLSX opens and reads small workbooks faster and applies sparse cell edits across rows with Excel view and layout metadata. XLSB cell edits copy less data.
+- XLSX sparse edits preserve validated cell styles. Text stays inline when appending a shared string could resolve a dangling reference. Effective shared-string edits correct stale counts using resolved cell values.
+- In-memory XLSX patches support replay and out-of-order undo of independent edits on different sheets, including edits that add new shared strings. Restoring a worksheet keeps unresolved cells empty. Replay and undo return `PatchConflict` if a required input string differs or an append would resolve a dangling reference.
+- Repeated DOCX text extraction uses bounded ZIP reads for larger in-memory documents.
+- ODT Markdown checks hyperlink, footnote and image placement together. XLSX-to-XLS conversion uses less peak memory.
+- Improved DOC Markdown extraction, PPT slide text extraction, RTF control-word parsing, XLS formula reads with repeated numeric operands and ODF manifest and worksheet parsing.
 - Strict ODT and RTF export to DOC and DOCX identifies application-dependent source defaults before saving. ODT findings name missing page dimensions, writing direction or pair kerning. RTF findings identify East Asian text without an explicit type size.
 - The public DOC header and footer mask constant `litchi_doc::sprm_operations::SPRM_S_GPRF_IHDT` changed from `0x300E` to `0x3014` to avoid changing the page number format. Update stored opcode values if you use the numeric constant directly.
 - PPT opens and text reads reuse parsed records. Presentations can borrow a contiguous document stream from sealed input when the retained buffer capacity is at most twice the document size. Retained in-memory PPT files share one deferred picture load across concurrent image queries. Native callers can opt in with `litchi_ppt::OpenOptions::defer_pictures`.
@@ -563,6 +576,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Removed
 
+- Removed obsolete document probes, duplicate examples, and benchmark examples superseded by maintained benchmarks.
 - **Breaking:** the Rust `Document`, `Presentation` and `Workbook` openers and
   `sheet::open_*_workbook`; use `litchi::open` and the family views.
 - **Breaking:** the `litchi::document`, `presentation`, `ooxml`, `odf`, `iwa`
@@ -578,6 +592,16 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Size and checksum mismatches found while reading a ZIP member through a positional reader keep their own error kind instead of surfacing as I/O errors, so callers report them as corrupt input.
+- XLSB `visit_cached_values` delivers cells only from completed rows. A limit reached mid-row now returns an error before any callback can see a provisional value.
+- Sequential XLSB reads validate tables and external links even on formula-free worksheets. A single worksheet can now hold a million cells under the default scan limits. Explicit binary-index limits still apply.
+- Sequential XLSB reads now check worksheet features, scenarios, comments and formula references like grid reads. They report worksheet repairs once and return the same error when PivotTable formula context is unavailable.
+- XLSB grids and sequential reads reject truncated cells, inconsistent row or formula lengths and misplaced shared or array formula definitions. Both report ignored trailing cell bytes and keep the last value at a repeated coordinate, including cells before the first row header.
+- PPTX publication preserves C0 and C1 control characters in external hyperlink targets using URI percent escapes.
+- The public RTF document header ends with a delimiting space, so body text that starts with a digit or a space survives a round trip. Callers that wrote their own space after `write_document_header` should remove it; it now becomes a leading space in the body.
+- VBA projects can publish designer and name-map identifiers whose ASCII capitalization differs from the module directory.
+- DOC rejects subdocument character counts that exceed the supported position range.
+- Keynote media reads and edits accept small per-entry byte limits. Undo of chart title, axis title, value-axis, arrangement and data edits accepts the original length framing, including a source written with a wider length prefix than needed and edits that change a length-prefix width, and retains the preview count for chart axis edits. Chart title and axis edits that shorten a message publish canonical length framing instead of failing verification.
 - Source-backed DOCX appends check XML publication limits at each item. A malformed later command preserves the first pending edit error.
 - RTF pictures decode mixed-case hexadecimal payloads in chunks, including byte pairs split across whitespace and token boundaries.
 

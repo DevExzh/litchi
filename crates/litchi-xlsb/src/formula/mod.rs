@@ -46,4 +46,5 @@ pub enum Error {
 pub type Result<T> = std::result::Result<T, Error>;
 
 pub use codec::{Compiler, Parser, Resolution};
+pub(crate) use codec::{FormulaStreams, GroupFrame};
 pub use model::*;

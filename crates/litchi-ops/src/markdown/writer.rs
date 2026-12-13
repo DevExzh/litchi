@@ -2985,24 +2985,61 @@ fn displayed_paragraph_text(paragraph: &Paragraph) -> Result<String> {
 /// `markdown` without C0 control characters other than tab and line feed.
 /// A remaining field mark, note reference or object anchor has no text.
 #[cfg(feature = "doc")]
-pub(super) fn without_controls(mut markdown: String) -> String {
-    // Embedded images can contribute megabytes of ASCII. Check complete
-    // blocks as bytes, decoding characters only if a removal is needed.
-    let forbidden = |b: u8| b.is_ascii_control() && !matches!(b, b'\t' | b'\n');
-    let (blocks, tail) = markdown.as_bytes().as_chunks::<32>();
-    if blocks
-        .iter()
-        .any(|block| block.iter().fold(false, |found, &b| found | forbidden(b)))
-        || tail.iter().copied().any(forbidden)
-    {
-        markdown.retain(|c| !c.is_ascii_control() || matches!(c, '\t' | '\n'));
+pub(super) fn without_controls(markdown: String) -> String {
+    fn forbidden(byte: u8) -> bool {
+        byte.is_ascii_control() && !matches!(byte, b'\t' | b'\n')
     }
-    markdown
+    // Return the start of the first block that needs compaction. Long image
+    // data and other clean runs can stay in place or move in one copy.
+    fn first_control_block(bytes: &[u8]) -> Option<usize> {
+        let (blocks, tail) = bytes.as_chunks::<32>();
+        if let Some(i) = blocks.iter().position(|block| {
+            block
+                .iter()
+                .fold(false, |found, &byte| found | forbidden(byte))
+        }) {
+            Some(i * 32)
+        } else {
+            tail.iter()
+                .any(|&byte| forbidden(byte))
+                .then_some(blocks.len() * 32)
+        }
+    }
+    let Some(mut block) = first_control_block(markdown.as_bytes()) else {
+        return markdown;
+    };
+    let mut bytes = markdown.into_bytes();
+    let mut written = block;
+    loop {
+        let end = (block + 32).min(bytes.len());
+        for read in block..end {
+            let byte = bytes[read];
+            if !forbidden(byte) {
+                bytes[written] = byte;
+                written += 1;
+            }
+        }
+        let next = first_control_block(&bytes[end..]).map_or(bytes.len(), |offset| end + offset);
+        bytes.copy_within(end..next, written);
+        written += next - end;
+        if next == bytes.len() {
+            break;
+        }
+        block = next;
+    }
+    bytes.truncate(written);
+    String::from_utf8(bytes).expect("removing ASCII controls preserves UTF-8")
 }
 
 #[cfg(all(test, feature = "doc"))]
 #[test]
 fn markdown_control_filter_preserves_utf8_across_block_boundaries() {
+    let image = "aZ+/7".repeat(100_000);
+    let source = format!("前\x01{image}🐉\x7f{image}\n\t完");
+    assert_eq!(
+        without_controls(source),
+        format!("前{image}🐉{image}\n\t完")
+    );
     for prefix in 0..65 {
         let mut source = "é".repeat(prefix);
         source.extend((0..=127).map(char::from));

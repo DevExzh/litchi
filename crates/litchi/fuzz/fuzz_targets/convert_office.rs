@@ -3,8 +3,8 @@
 //! Fuzz normal Office-family conversion through the public converter.
 
 use libfuzzer_sys::fuzz_target;
-use litchi_convert::{Limits, Options, ReopenLimits, convert};
 use litchi::FileFormat;
+use litchi_convert::{Limits, Options, ReopenLimits, convert};
 
 const MAX_INPUT: u64 = 16 * 1024 * 1024;
 const MAX_OUTPUT: u64 = 32 * 1024 * 1024;
@@ -29,7 +29,8 @@ fn options() -> Options {
 fn targets_for(source: FileFormat) -> &'static [FileFormat] {
     match source {
         FileFormat::Doc => &[FileFormat::Docx],
-        FileFormat::Docx => &[FileFormat::Doc],
+        FileFormat::Docx => &[FileFormat::Doc, FileFormat::Odt, FileFormat::Rtf],
+        FileFormat::Odt | FileFormat::Rtf => &[FileFormat::Docx],
         FileFormat::Ppt => &[FileFormat::Pptx],
         FileFormat::Pptx => &[FileFormat::Ppt],
         FileFormat::Xls => &[FileFormat::Xlsx, FileFormat::Xlsb],
@@ -62,9 +63,11 @@ fuzz_target!(|data: &[u8]| {
         let output_len = converted.output.len() as u64;
         assert!(output_len <= MAX_OUTPUT);
         assert!(converted.report.findings().len() <= 256);
-        let reopened = litchi::open_bytes_with(converted.output, &readback_options)
-            .unwrap_or_else(|error| {
-                panic!("successful conversion {source_format:?}->{target:?} did not reopen: {error}")
+        let reopened =
+            litchi::open_bytes_with(converted.output, &readback_options).unwrap_or_else(|error| {
+                panic!(
+                    "successful conversion {source_format:?}->{target:?} did not reopen: {error}"
+                )
             });
         assert_eq!(
             reopened.format(),

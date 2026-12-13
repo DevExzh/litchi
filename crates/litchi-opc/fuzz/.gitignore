@@ -1,4 +1,7 @@
-target
-corpus
-artifacts
-coverage
+/target/
+/artifacts/
+/coverage/
+/corpus/**
+!/corpus/**/
+!/corpus/parse_opc/comment.docx
+!/corpus/parse_opc/column_style.xlsx

@@ -72,11 +72,13 @@ impl<'a> Lexer<'a> {
         // Parse control word
         let start = self.pos;
 
-        // RTF control words use ASCII letters, even when followed by multibyte text.
+        // A control word consists of ASCII letters. A non-ASCII byte ends the
+        // name at the start of its scalar, preserving the next token's span.
         self.pos += self
             .remaining()?
-            .bytes()
-            .take_while(u8::is_ascii_alphabetic)
+            .as_bytes()
+            .iter()
+            .take_while(|byte| byte.is_ascii_alphabetic())
             .count();
 
         if start == self.pos {

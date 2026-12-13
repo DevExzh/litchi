@@ -630,7 +630,13 @@ name = "litchi-numbers-fuzz"
 version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
+ "litchi-iwa-archive",
+ "litchi-iwa-common",
+ "litchi-iwa-core",
+ "litchi-iwa-protos",
  "litchi-numbers",
+ "litchi-numbers-wire",
+ "prost",
 ]
 
 [[package]]

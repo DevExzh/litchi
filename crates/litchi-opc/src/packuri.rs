@@ -42,6 +42,9 @@ impl PackURI {
     /// unencoded spaces, or invalid percent-encoding).
     pub fn new<S: Into<String>>(uri: S) -> Result<Self, PackUriError> {
         let candidate = uri.into();
+        if candidate.strip_prefix('/').is_some_and(simple_segments) {
+            return Ok(Self { uri: candidate });
+        }
         if !candidate.starts_with('/') {
             return Err(PackUriError::new(
                 PackUriErrorKind::MissingLeadingSlash,
@@ -120,6 +123,21 @@ impl PackURI {
     /// backslashes, contains a query or fragment, escapes the package root,
     /// or does not otherwise resolve to a canonical package path.
     pub fn from_rel_ref(base_uri: &str, relative_ref: &str) -> Result<Self, PackUriError> {
+        // An absolute target starts at the package root. For a directory
+        // base, accept one existing separator before joining the target.
+        let (base, target) = relative_ref
+            .strip_prefix('/')
+            .map_or((base_uri, relative_ref), |path| ("/", path));
+        if simple_segments(target)
+            && (base == "/"
+                || base
+                    .strip_prefix('/')
+                    .is_some_and(|dir| simple_segments(dir.strip_suffix('/').unwrap_or(dir))))
+        {
+            return Ok(Self {
+                uri: Self::join_paths(base, target),
+            });
+        }
         if relative_ref.is_empty() {
             return Err(PackUriError::new(
                 PackUriErrorKind::EmptyTarget,
@@ -326,17 +344,22 @@ impl PackURI {
     /// Returns a [`PackUriError`] if the constructed `.rels` URI is not a valid
     /// `PackURI`.
     pub fn rels_uri(&self) -> Result<PackURI, PackUriError> {
-        let filename = self.filename();
-        let base_uri = self.base_uri();
-
-        let rels_filename = format!("{filename}.rels");
-        let rels_uri_str = if base_uri == "/" {
-            format!("/_rels/{rels_filename}")
-        } else {
-            format!("{base_uri}/_rels/{rels_filename}")
-        };
-
-        Self::new(rels_uri_str)
+        let split = self
+            .uri
+            .rfind('/')
+            .expect("a part name starts with a slash")
+            + 1;
+        let mut uri = String::with_capacity(self.uri.len() + "_rels/.rels".len());
+        uri.push_str(&self.uri[..split]);
+        uri.push_str("_rels/");
+        uri.push_str(&self.uri[split..]);
+        uri.push_str(".rels");
+        // All existing segments were validated at construction, apart from
+        // the reserved content-types pseudo-part with its literal brackets.
+        if self.as_str() == CONTENT_TYPES_URI {
+            return Self::new(uri);
+        }
+        Ok(Self { uri })
     }
 
     /// Get the full URI string.
@@ -364,13 +387,17 @@ impl PackURI {
         None
     }
 
-    /// Helper function to join two paths using forward slashes
+    /// Ordinary targets keep the joined string. Reserve its full byte length
+    /// so appending the target never reallocates the directory prefix.
     fn join_paths(base: &str, rel: &str) -> String {
-        if base.ends_with('/') {
-            format!("{base}{rel}")
-        } else {
-            format!("{base}/{rel}")
+        let needs_slash = !base.ends_with('/');
+        let mut joined = String::with_capacity(base.len() + usize::from(needs_slash) + rel.len());
+        joined.push_str(base);
+        if needs_slash {
+            joined.push('/');
         }
+        joined.push_str(rel);
+        joined
     }
 
     /// Helper function to normalize a path (resolve ".." and ".")
@@ -443,6 +470,23 @@ impl PackURI {
         }
         Ok(())
     }
+}
+
+// Common archive member names need neither percent decoding nor dot-segment
+// resolution. A single scan proves that every segment is an OPC part segment.
+fn simple_segments(path: &str) -> bool {
+    let mut previous = b'/';
+    for byte in path.bytes() {
+        if byte == b'/' {
+            if matches!(previous, b'/' | b'.') {
+                return false;
+            }
+        } else if !(byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.')) {
+            return false;
+        }
+        previous = byte;
+    }
+    !matches!(previous, b'/' | b'.')
 }
 
 /// Why a candidate part name or relationship target is not a valid [`PackURI`].
@@ -750,6 +794,28 @@ mod tests {
         assert!(PackURI::from_rel_ref("/", "../escape.xml").is_err());
         assert!(PackURI::from_rel_ref("/word", "https://example.com/a.xml").is_err());
         assert!(PackURI::from_rel_ref("/word", "document.xml#bookmark").is_err());
+    }
+
+    #[test]
+    fn joins_relationship_targets_with_or_without_a_directory_separator() {
+        for base in ["/xl", "/xl/"] {
+            for (target, expected) in [
+                ("worksheets/sheet1.xml", "/xl/worksheets/sheet1.xml"),
+                ("./media/image%201.png", "/xl/media/image%201.png"),
+                ("../docProps/core.xml", "/docProps/core.xml"),
+            ] {
+                assert_eq!(
+                    PackURI::from_rel_ref(base, target).unwrap().as_str(),
+                    expected
+                );
+            }
+        }
+        assert_eq!(
+            PackURI::from_rel_ref("/", "xl/workbook.xml")
+                .unwrap()
+                .as_str(),
+            "/xl/workbook.xml"
+        );
     }
 
     #[test]

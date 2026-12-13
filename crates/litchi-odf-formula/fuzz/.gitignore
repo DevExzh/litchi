@@ -1,3 +1,14 @@
+/target/
 /artifacts/
 /coverage/
-/target/
+/corpus/**
+!/corpus/**/
+!/corpus/formula/breaker_recipe
+!/corpus/formula/declaration_alias
+!/corpus/formula/e_notation
+!/corpus/formula/generated_interval
+!/corpus/formula/generated_recipe
+!/corpus/formula/opaque_annotation
+!/corpus/formula/piece_predicate
+!/corpus/formula/rectangular_matrix
+!/corpus/formula/vector_calculus
