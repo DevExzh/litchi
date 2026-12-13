@@ -18,7 +18,8 @@
       "type": "sheet",
       "preview": "ExcelTable",
       "format": {
-        "name": "ExcelTable"
+        "name": "ExcelTable",
+        "orientation": "portrait"
       },
       "children": []
     }
@@ -30,7 +31,8 @@
   "preview": "ExcelTable",
   "childCount": 4,
   "format": {
-    "name": "ExcelTable"
+    "name": "ExcelTable",
+    "orientation": "portrait"
   },
   "children": [
     {
