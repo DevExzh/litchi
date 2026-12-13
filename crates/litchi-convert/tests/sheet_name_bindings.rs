@@ -2139,3 +2139,61 @@ fn catalog_change_checks_extended_rule_owners_and_hidden_aliases() {
         );
     }
 }
+
+#[test]
+fn name_operands_in_visual_thresholds_text_rules_and_validation_lists() {
+    let mut book = xml::Workbook::default();
+    book.sheets
+        .extend([xml::Sheet::new("Data"), xml::Sheet::new("Other")]);
+    book.names.push(declaration(
+        "Rate",
+        xml::NameScope::Workbook,
+        "Other!$A$1:$A$3",
+    ));
+    book.names
+        .push(declaration("Unused", xml::NameScope::Sheet(0), "13"));
+    for operand in [
+        r#"<conditionalFormatting sqref="D4"><cfRule type="colorScale" priority="1"><colorScale><cfvo type="formula" val="Rate"/><cfvo type="max"/><color rgb="FFFF0000"/><color rgb="FF00FF00"/></colorScale></cfRule></conditionalFormatting>"#,
+        r#"<conditionalFormatting sqref="D4"><cfRule type="containsText" priority="1" operator="containsText" text="ab"><formula>NOT(ISERROR(SEARCH(Rate,A1)))</formula></cfRule></conditionalFormatting>"#,
+        r#"<dataValidations count="1"><dataValidation type="list" sqref="D4"><formula1>Rate</formula1></dataValidation></dataValidations>"#,
+    ] {
+        let input = edit_part(&xlsx_bytes(&book), "/xl/worksheets/sheet1.xml", |blob| {
+            let raw = String::from_utf8(std::mem::take(blob)).unwrap();
+            *blob = raw
+                .replace("</worksheet>", &format!("{operand}</worksheet>"))
+                .into_bytes();
+        });
+        let pkg = litchi_xlsx::Package::from_bytes(&input).unwrap();
+        let wb = pkg.workbook_ref();
+        let path = wb.defined_name_dependency(0).unwrap().unwrap();
+        let mut names = wb.defined_names().to_vec();
+        names[1].name = "Rate".into();
+        assert_eq!(
+            wb.defined_name_change_dependency(&names).unwrap(),
+            Some(path)
+        );
+        assert!(pkg.edit().unwrap().replace_defined_names(names).is_err());
+    }
+}
+
+#[test]
+fn chart_qualifiers_select_the_workbook_or_local_declaration() {
+    let template = include_bytes!("../../../test-data/ooxml/xlsx/SimpleScatterChart.xlsx");
+    let names = edit_part(template, "/xl/workbook.xml", |blob| {
+        let raw = String::from_utf8(std::mem::take(blob)).unwrap();
+        *blob=raw.replace("</sheets>",r#"</sheets><definedNames><definedName name="Series">Sheet1!$A$2:$A$3</definedName><definedName name="Series" localSheetId="0">Sheet1!$B$2:$B$3</definedName></definedNames>"#).into_bytes();
+    });
+    for (operand, index) in [("Series", 0), ("[0]!Series", 0), ("Sheet1!Series", 1)] {
+        let input = edit_part(&names, "/xl/charts/chart1.xml", |blob| {
+            let raw = String::from_utf8(std::mem::take(blob)).unwrap();
+            *blob = raw.replace("Sheet1!$B$2:$B$3", operand).into_bytes();
+        });
+        let pkg = litchi_xlsx::Package::from_bytes(&input).unwrap();
+        let wb = pkg.workbook_ref();
+        assert_eq!(
+            wb.defined_name_dependency(index).unwrap().as_deref(),
+            Some("/xl/charts/chart1.xml")
+        );
+        assert!(wb.defined_name_dependency(1 - index).unwrap().is_none());
+    }
+}
