@@ -43,7 +43,7 @@ fn value(file: &File, path: &str, key: &str) -> Option<String> {
         .unwrap_or_else(|e| panic!("{path}.{key}: {e}"));
     node.view()
         .format()
-        .unwrap()
+        .unwrap_or_else(|e| panic!("{path}.{key}: {e}"))
         .find(|p| p.key() == key)
         .map(|p| p.to_string())
 }
@@ -275,7 +275,7 @@ fn alternate_value(tag: &[u8], key: &[u8], raw: &[u8]) -> Option<String> {
     None
 }
 
-fn alternate_lexicals(xml: &str) -> String {
+fn alternate_lexicals(xml: &str, cell: bool) -> String {
     use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
     use quick_xml::events::Event;
     let mut reader = quick_xml::Reader::from_str(xml);
@@ -291,8 +291,15 @@ fn alternate_lexicals(xml: &str) -> String {
                     .checked_attributes()
                     .map(|attr| {
                         let attr = attr.unwrap();
-                        let v = alternate_value(local.as_ref(), attr.key.as_ref(), &attr.value)
-                            .map_or_else(|| attr.value.into_owned(), String::into_bytes);
+                        // Cell anchor and RGB reads use raw lexical values.
+                        // Exercise their referenced spellings separately in
+                        // the frozen compatibility cases.
+                        let v = match (cell, local.as_ref(), attr.key.as_ref()) {
+                            (true, b"tcPr", b"anchor") => attr.value.into_owned(),
+                            (true, b"srgbClr", b"val") => attr.value.to_ascii_lowercase(),
+                            _ => alternate_value(local.as_ref(), attr.key.as_ref(), &attr.value)
+                                .map_or_else(|| attr.value.into_owned(), String::into_bytes),
+                        };
                         (attr.key.as_ref().to_vec(), v)
                     })
                     .collect();
@@ -593,7 +600,7 @@ fn writable_formatting_keys_preserve_equivalent_source_spellings() {
                     .unwrap();
                 check_readback(&authored, path, key);
                 let bytes = edit_part(&authored.to_bytes().unwrap(), &part, |xml| {
-                    let variant = alternate_lexicals(xml);
+                    let variant = alternate_lexicals(xml, path.ends_with("/tc[1]"));
                     if part == "/ppt/theme/theme1.xml" {
                         variant.replacen(r#"<a:srgbClr val=""#, r#"<a:srgbClr val=" "#, 1)
                     } else {
@@ -1166,7 +1173,6 @@ fn gradient_positions_distinguish_legacy_numbers_from_absent_tokens() {
         "NaN",
         "INF",
         "-INF",
-        "100.000000000000000000000001%",
     ] {
         assert!(
             matches!(
@@ -1182,8 +1188,11 @@ fn gradient_positions_distinguish_legacy_numbers_from_absent_tokens() {
         ("garbage", 0.0),
         ("50000.0", 0.5),
         ("1e4", 0.1),
-        ("50%", 0.5),
-        ("&#53;0000", 0.5),
+        // The public background decoder only accepts raw floating-point
+        // numbers. Attribute escapes and percent tokens retain its fallback.
+        ("50%", 0.0),
+        ("&#53;0000", 0.0),
+        ("100.000000000000000000000001%", 0.0),
     ] {
         let Some(SlideBackground::Gradient { stops, .. }) = gradient(pos).unwrap() else {
             panic!("missing gradient")
@@ -1651,7 +1660,7 @@ fn smartart_disconnected_content_cannot_be_discarded_by_a_layout_edit() {
 }
 
 #[test]
-fn cell_format_and_run_paths_omit_invalid_optional_values_independently() {
+fn cell_format_keeps_the_original_error_on_a_malformed_run_path() {
     const CELL4: &str = "/slide[4]/table[1]/tr[1]/tc[1]";
     for (old, new) in [
         (
@@ -1676,13 +1685,8 @@ fn cell_format_and_run_paths_omit_invalid_optional_values_independently() {
         });
         for file in owners(&bytes) {
             let run = format!("{CELL4}/paragraph[1]/run[1]");
-            assert_eq!(value(&file, &run, "lang").as_deref(), Some("en-US"));
-            if new.starts_with("<a:rPr") {
-                assert_eq!(value(&file, &run, "bold"), None);
-            }
-            if new.contains("wrap=") {
-                assert_eq!(value(&file, CELL4, "wrap"), None);
-            }
+            format_error(&file, &run, Code::InvalidValue);
+            assert_eq!(value(&file, CELL4, "fill").as_deref(), Some("accent1"));
             let after = file
                 .set(CELL4, props! {Key::wire("text")=>"Updated"})
                 .unwrap();

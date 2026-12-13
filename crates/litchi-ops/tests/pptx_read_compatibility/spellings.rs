@@ -445,7 +445,7 @@ fn existing_cell_projections_keep_local_names_and_raw_attribute_values() {
         let scene = slide.scene().unwrap();
         let handle = scene
             .roots()
-            .find(|h| matches!(h.view(), pptx::shape::Shape::Table(_)))
+            .find(|h| matches!(h.view(), Shape::Table(_)))
             .unwrap();
         let cell = handle.table().unwrap().cell(0, 0).unwrap().unwrap();
         assert!(matches!(cell.fill(), Err(pptx::Error::Invalid(_))));

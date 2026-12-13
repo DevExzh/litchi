@@ -254,11 +254,6 @@ pub fn gradient_position(value: &str) -> Result<Option<f64>> {
     Ok(Some(n / 100_000.0))
 }
 
-/// Validate an XML Schema decimal without a floating-point conversion.
-pub(crate) fn is_decimal(value: &str) -> bool {
-    decimal_parts(scalar(value)).is_some()
-}
-
 fn decimal_parts(decimal: &str) -> Option<(bool, &str, &str)> {
     let digits = decimal.strip_prefix(['+', '-']).unwrap_or(decimal);
     let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
