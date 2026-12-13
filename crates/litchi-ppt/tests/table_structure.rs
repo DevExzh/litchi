@@ -1,0 +1,99 @@
+//! Native table publication and retained identities.
+use litchi_ppt::{
+    Package,
+    slide_order::{
+        Position,
+        TableChange::{self, *},
+    },
+    text_edit::Target,
+    writer::{Builder, Table},
+};
+fn source() -> Package {
+    let mut writer = Builder::new();
+    let slide = writer.add_slide().unwrap();
+    writer.add_textbox(slide, 10, 10, 240, 40, "Title").unwrap();
+    let mut table = Table::new(3, 3).unwrap();
+    for i in 0..3 {
+        table.set_cell_text(0, i, format!("Col {i}")).unwrap();
+        table.set_cell_text(i, 0, format!("Row {i}")).unwrap();
+    }
+    writer.add_table(slide, 72, 120, table).unwrap();
+    writer.build().unwrap()
+}
+
+fn apply(package: &Package, change: TableChange) -> Package {
+    let mut edit = package.edit().unwrap();
+    edit.change_table(Target::new(Position::new(0), Position::new(1)), change)
+        .unwrap();
+    let commit = edit.commit().unwrap();
+    let next = Package::from_bytes(commit.patch().after()).unwrap();
+    let undo = next.apply(&commit.patch().inverse()).unwrap();
+    assert!(undo.patch().after() == package.to_bytes().unwrap());
+    next
+}
+
+#[test]
+fn insert_and_remove_keep_unselected_text_and_shape_ids() {
+    let package = source();
+    let pos = Position::new(1);
+    let p = apply(&package, InsertRow(pos));
+    let p = apply(&p, InsertColumn(pos));
+    let reader = p.presentation().unwrap();
+    let slide = reader.slide_at(0).unwrap().unwrap();
+    let table = slide.shapes().unwrap()[1].as_table().unwrap();
+    assert_eq!((table.rows(), table.columns()), (4, 4));
+    assert_eq!(table.cell(0, 3), Some("Col 2"));
+    assert_eq!(table.cell(3, 0), Some("Row 2"));
+    assert_eq!(table.cell(1, 2), Some(""));
+    let p = apply(&p, RemoveRow(pos));
+    let p = apply(&p, RemoveColumn(pos));
+    let original = package.presentation().unwrap();
+    let source = original.slide_at(0).unwrap().unwrap();
+    let before = source.shapes().unwrap()[1].as_table().unwrap();
+    let reader = p.presentation().unwrap();
+    let slide = reader.slide_at(0).unwrap().unwrap();
+    let after = slide.shapes().unwrap()[1].as_table().unwrap();
+    for r in 0..3 {
+        for c in 0..3 {
+            assert_eq!(before.cell_shape_id(r, c), after.cell_shape_id(r, c));
+            assert_eq!(before.cell(r, c), after.cell(r, c));
+        }
+    }
+    assert_eq!(before.width(), after.width());
+    assert_eq!(before.height(), after.height());
+}
+
+#[test]
+fn merge_requires_empty_covered_cells_and_repeats_exactly() {
+    let original = source();
+    let merge = |at| Merge {
+        row: Position::new(at),
+        column: Position::new(at),
+        rows: 2,
+        columns: 2,
+    };
+    let target = Target::new(Position::new(0), Position::new(1));
+    let mut edit = original.edit().unwrap();
+    for change in [
+        merge(0),
+        merge(2),
+        InsertColumn(Position::new(4)),
+        RemoveRow(Position::new(3)),
+    ] {
+        assert!(edit.change_table(target, change).is_err());
+    }
+    assert!(edit.commit().unwrap().patch().is_noop());
+    let merged = apply(&original, merge(1));
+    let reader = merged.presentation().unwrap();
+    let slide = reader.slide_at(0).unwrap().unwrap();
+    let table = slide.shapes().unwrap()[1].as_table().unwrap();
+    assert_eq!(table.cell_span(1, 1), Some((2, 2)));
+    assert_eq!(table.cell_shape_id(2, 2), None);
+    let mut edit = merged.edit().unwrap();
+    edit.change_table(target, merge(1)).unwrap();
+    assert!(
+        edit.change_table(target, RemoveRow(Position::new(1)))
+            .is_err()
+    );
+    assert!(edit.commit().unwrap().patch().is_noop());
+}

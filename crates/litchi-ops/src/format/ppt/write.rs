@@ -11,6 +11,7 @@ pub(crate) mod coalesce;
 mod elements;
 mod equations;
 pub(crate) mod find;
+mod table;
 
 use std::collections::HashSet;
 use std::mem::size_of;
@@ -575,7 +576,7 @@ pub(crate) fn remove_with_limits(
         .iter()
         .any(|node| matches!(node.element(), Kind::Row | Kind::Col | Kind::Cell))
     {
-        return Err(elements::table_layout_refusal("remove"));
+        return table::remove(file, &nodes, limits);
     }
     let mut positions = slide_targets(nodes, limits)?;
     admit_structural_targets(positions.len(), limits)?;
@@ -621,11 +622,10 @@ pub(crate) fn add_with_limits(
     ) {
         return equations::add_equation(file, &parent, &node, limits);
     }
-    if matches!(
-        Kind::from_name(&node.kind_name().to_ascii_lowercase()),
-        Some(Kind::Row | Kind::Col | Kind::Cell)
-    ) {
-        return Err(elements::table_layout_refusal("add"));
+    if let Some(kind @ (Kind::Row | Kind::Col)) =
+        Kind::from_name(&node.kind_name().to_ascii_lowercase())
+    {
+        return table::insert(file, &parent, &node, kind, limits);
     }
     if parent.element() != Kind::Presentation {
         return Err(Error::new(

@@ -716,3 +716,19 @@ impl CellBorderSide {
 
 #[cfg(test)]
 mod tests;
+
+/// One plain empty cell for insertion into a native table.
+pub(crate) fn empty_cell(id: u32, [left, top, right, bottom]: [i32; 4]) -> Result<Vec<u8>, Error> {
+    build_cell_container(
+        id,
+        "",
+        None,
+        ChildAnchor {
+            left,
+            top,
+            right,
+            bottom,
+        },
+        CellStyle::default(),
+    )
+}

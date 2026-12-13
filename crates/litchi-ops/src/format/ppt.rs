@@ -83,10 +83,10 @@ pub(crate) const SETTABLE: &[&str] = &[
 ];
 
 /// PPT elements the unified `add` verb creates.
-pub(crate) const ADDABLE: &[&str] = &["slide", "comment", "hyperlink", "equation"];
+pub(crate) const ADDABLE: &[&str] = &["slide", "comment", "hyperlink", "equation", "tr", "col"];
 
 /// PPT elements the unified `remove` verb deletes.
-pub(crate) const REMOVABLE: &[&str] = &["slide", "comment", "hyperlink", "equation"];
+pub(crate) const REMOVABLE: &[&str] = &["slide", "comment", "hyperlink", "equation", "tr", "col"];
 
 /// The capability property table of one PPT element, where its write
 /// registry differs from its read table.
@@ -271,42 +271,32 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
     GapSpec {
         subject: Subject::OperationWire {
             verb: "add",
-            element: "tr",
+            element: "table",
             context: "table-layout",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "PPT table re-layout",
-        reason: "a legacy table is a group of positioned cell shapes and border lines; inserting a row would re-lay out every later cell, line and the group anchor, which the leaf does not model",
-    },
-    GapSpec {
-        subject: Subject::OperationWire {
-            verb: "add",
-            element: "col",
-            context: "table-layout",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "PPT table re-layout",
-        reason: "a legacy table is a group of positioned cell shapes and border lines; inserting a column would re-lay out every later cell, line and the group anchor, which the leaf does not model",
+        follow_up: "Insert one empty row or column at a position, start or end",
+        reason: "Table edits require a top-level rectangular grid with independent cell shapes, native row heights, no divider lines and no dependent records. A drawing must have room in its shape identifier cluster.",
     },
     GapSpec {
         subject: Subject::OperationWire {
             verb: "remove",
-            element: "tr",
+            element: "table",
             context: "table-layout",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "PPT table re-layout",
-        reason: "removing a row would re-lay out the table group's later cells and border lines, which the leaf does not model",
+        follow_up: "Select a single row or column of an unmerged rectangular table",
+        reason: "The grid must retain at least one row and one column. Divider lines and dependent records prevent removal.",
     },
     GapSpec {
         subject: Subject::OperationWire {
-            verb: "remove",
-            element: "col",
-            context: "table-layout",
+            verb: "set",
+            element: "tc",
+            context: "table-merge",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "PPT table re-layout",
-        reason: "removing a column would re-lay out the table group's later cells and border lines, which the leaf does not model",
+        follow_up: "Set rowspan and colspan on one top-left cell",
+        reason: "Merging requires empty covered cells in a plain rectangular table. Each grid edge must remain identifiable. Set content and formatting separately.",
     },
     GapSpec {
         subject: Subject::OperationWire {

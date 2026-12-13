@@ -807,6 +807,16 @@ impl Edit {
         })
     }
 
+    /// Insert or remove a row or column, or merge cells in a native table.
+    ///
+    /// # Errors
+    ///
+    /// Refuses unsupported drawings, dependent records, covered text that
+    /// would be lost, and edits outside the grid.
+    pub fn change_table(&mut self, target: Target, change: slide_order::TableChange) -> Result<()> {
+        self.stage(1, |inner| inner.change_table(target, change))
+    }
+
     /// Set one slide's hidden state.
     pub fn set_slide_hidden(&mut self, position: Position, hidden: bool) -> Result<()> {
         self.stage(1, |inner| inner.set_slide_hidden(position, hidden))

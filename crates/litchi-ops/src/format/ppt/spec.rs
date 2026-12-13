@@ -1793,9 +1793,15 @@ const fn cell_entries() -> [crate::registry::Entry<ShapeSetter>; CELL_WRITE_COUN
     while index < CELL_PROPS.len() {
         if same_name(CELL_PROPS[index].name, "textDirection") {
             entries[index] = crate::registry::Entry::read(CELL_PROPS[index]);
-        } else if !same_name(CELL_PROPS[index].name, "colspan")
-            && !same_name(CELL_PROPS[index].name, "rowspan")
+        } else if same_name(CELL_PROPS[index].name, "colspan")
+            || same_name(CELL_PROPS[index].name, "rowspan")
         {
+            entries[index].access = crate::registry::Access::Set(ShapeSetter::Drawing);
+            entries[index].constraint = crate::registry::Constraint::Int {
+                min: 1,
+                max: litchi_ppt::writer::MAX_TABLE_DIMENSION as i64,
+            };
+        } else {
             entries[index].access = crate::registry::Access::Set(ShapeSetter::Drawing);
             entries[index].constraint = drawing_constraint(CELL_PROPS[index].name);
         }

@@ -252,7 +252,7 @@ fn table_rows_cells_and_columns_read_like_pptx() {
 }
 
 #[test]
-fn table_cell_text_set_round_trips_and_layout_edits_are_refused() {
+fn table_cell_text_and_grid_changes_round_trip() {
     each_owner(&table_deck(), |source| {
         let before = source.to_bytes().unwrap();
         let changed = source
@@ -281,18 +281,62 @@ fn table_cell_text_set_round_trips_and_layout_edits_are_refused() {
             .unwrap();
         assert!(noop.patch().is_noop());
 
-        for refused in [
-            source
-                .add("/slide[1]/table[1]", NewNode::wire("row"))
-                .unwrap_err(),
-            source
-                .add("/slide[1]/table[1]", NewNode::wire("column"))
-                .unwrap_err(),
-            source.remove("/slide[1]/table[1]/tr[1]").unwrap_err(),
-            source.remove("/slide[1]/table[1]/col[1]").unwrap_err(),
+        let table = "/slide[1]/table[1]";
+        let row = source.add(table, NewNode::wire("row")).unwrap();
+        assert_eq!(row.path.to_string(), "/slide[1]/table[1]/tr[3]");
+        let col = reopen(&row.file)
+            .add(
+                table,
+                NewNode::wire("column").at(litchi_ops::Placement::Start),
+            )
+            .unwrap();
+        assert_eq!(col.path.to_string(), "/slide[1]/table[1]/col[1]");
+        let wider = reopen(&col.file);
+        assert_eq!(text(&wider, "/slide[1]/table[1]/tr[2]/tc[3]"), "B2");
+        let first = "/slide[1]/table[1]/tr[1]/tc[1]";
+        let spans = ["rowspan=2"];
+        let merged = wider
+            .set(first, props::wire_entries(&spans[..]))
+            .unwrap();
+        assert_eq!(
+            prop(&reopen(&merged), first, "rowspan").as_deref(),
+            Some("2")
+        );
+        assert!(
+            merged
+                .set(first, props::wire_entries(&spans[..]))
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == merged.to_bytes().unwrap()
+        );
+        let narrower = wider.remove("/slide[1]/table[1]/col[1]").unwrap();
+        let smaller = reopen(&narrower)
+            .remove("/slide[1]/table[1]/tr[1]")
+            .unwrap();
+        assert_eq!(text(&reopen(&smaller), first), "A2");
+        assert_eq!(prop(&smaller, table, "columns").as_deref(), Some("3"));
+        assert_eq!(prop(&smaller, table, "rows").as_deref(), Some("2"));
+        for fields in [
+            &["colspan=2"][..],
+            &["rowspan=0"],
+            &["colspan=2", "text=lost"],
         ] {
-            assert_eq!(refused.code(), Code::UnsupportedCapability);
+            assert!(
+                source
+                    .set(first, props::wire_entries(fields))
+                    .is_err()
+            );
         }
+        assert!(
+            source
+                .add(
+                    table,
+                    NewNode::wire("tr").prop(litchi_ops::Key::wire("c1"), "discard")
+                )
+                .is_err()
+        );
+        assert!(source.to_bytes().unwrap() == before);
     });
 
     // PowerPoint-authored empty cells gain their first text atom.
