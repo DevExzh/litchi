@@ -405,8 +405,6 @@ pub(super) fn export_style(
             chars.by_ref().nth(3);
             if extended {
                 current.select(Kind::Time);
-            } else {
-                current.kind = Kind::Time;
             }
             current.parts.push_str("<number:am-pm/>");
         } else if "ymdhs".contains(c.to_ascii_lowercase()) {
