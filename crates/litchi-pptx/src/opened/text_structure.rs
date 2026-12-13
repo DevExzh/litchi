@@ -19,7 +19,7 @@ use quick_xml::name::NamespaceResolver;
 
 use super::{
     Node, Splices, TextProperties, child, invalid, is_run, qualified, rewrite_cell_frame,
-    rewrite_paragraph, rewrite_run, root,
+    rewrite_paragraph, rewrite_rpr, rewrite_run, root,
 };
 use crate::{Error, Result};
 
@@ -154,13 +154,28 @@ fn new_paragraph(prefix: &[u8], properties: &TextProperties<'_>) -> Result<Vec<u
     let text = properties.text.filter(|text| !text.is_empty());
     let formatting = TextProperties {
         text,
+        // The explicit mark below carries all character properties once.
+        character: if text.is_some() {
+            properties.character
+        } else {
+            Default::default()
+        },
         ..*properties
     };
-    if formatting.is_empty() {
-        Ok(empty)
+    let mut paragraph = if formatting.is_empty() {
+        empty
     } else {
-        rewrite_paragraph(&empty, None, None, &formatting)
+        rewrite_paragraph(&empty, None, None, &formatting)?
+    };
+    if text.is_none() && properties.has_run_properties() {
+        let mut end = b"<".to_vec();
+        end.extend_from_slice(&qualified(prefix, "endParaRPr"));
+        end.extend_from_slice(b"/>");
+        let end = rewrite_rpr(&end, properties)?;
+        let close = paragraph.len() - (p.len() + 3);
+        paragraph.splice(close..close, end);
     }
+    Ok(paragraph)
 }
 
 /// The markup of a new text run.

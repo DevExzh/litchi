@@ -1821,7 +1821,6 @@ fn bool_value(value: bool) -> &'static [u8] {
 }
 
 /// Rewrite an `a:rPr` (or `a:endParaRPr`) element's bytes.
-#[cfg(test)]
 fn rewrite_rpr(element: &[u8], properties: &TextProperties<'_>) -> Result<Vec<u8>> {
     rewrite_scoped_rpr(element, properties, None)
 }
