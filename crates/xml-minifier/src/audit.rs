@@ -3487,6 +3487,7 @@ fn enter_empty(state: &mut State, limits: Limits, offset: usize) -> Result<(), E
     Ok(())
 }
 
+#[inline]
 fn inspect_attributes(
     tag: &BytesStart<'_>,
     decoder: Decoder,
@@ -3500,10 +3501,22 @@ fn inspect_attributes(
     // and the per-element limit. With distinct keys and no xml:space, only
     // the aggregate charge remains. On overflow, keep the checked iterator
     // so the first excess attribute still determines the reported count.
-    if !summary.needs_check && summary.count <= limits.attributes.saturating_sub(state.attributes) {
-        state.attributes += summary.count;
+    let total = state.attributes.saturating_add(usize::from(summary.count));
+    if !summary.needs_check && total <= limits.attributes {
+        state.attributes = total;
         return Ok(inherited);
     }
+    inspect_checked_attributes(tag, decoder, inherited, state, limits, offset)
+}
+
+fn inspect_checked_attributes(
+    tag: &BytesStart<'_>,
+    decoder: Decoder,
+    inherited: Space,
+    state: &mut State,
+    limits: Limits,
+    offset: usize,
+) -> Result<Space, Error> {
     let mut space = inherited;
     // `check_start` has already refused a tag over the per-element limit;
     // this counter keeps quick-xml's duplicate check, whose cost grows with
@@ -3625,15 +3638,17 @@ fn check_end(raw: &[u8], offset: usize, compact: bool) -> Result<(), Error> {
 #[derive(Clone, Copy, Debug, Default)]
 struct AttributeSummary {
     seen: u64,
-    count: usize,
+    count: u16,
     needs_check: bool,
 }
 
 impl AttributeSummary {
     fn observe(&mut self, name: &[u8]) {
+        // The layout pass enforces the per-element ceiling before each visit.
+        const { assert!(Limits::ELEMENT_ATTRIBUTE_CEILING <= u16::MAX as usize) }
         // The layout scan rejects empty names. The last byte distinguishes
         // short spreadsheet keys and names sharing a namespace prefix.
-        let bit = 1_u64.wrapping_shl(u32::from(name[name.len() - 1]) ^ name.len() as u32);
+        let bit = 1_u64.wrapping_shl(u32::from(name[name.len() - 1]));
         self.needs_check |= (self.seen & bit != 0) | (name == b"xml:space");
         self.seen |= bit;
         self.count += 1;

@@ -47,7 +47,7 @@ fn scans(criterion: &mut Criterion) {
         let xml = format!("<row>{}</row>", format!("<c {attributes}/>").repeat(4096));
         let input = xml.as_bytes();
         let limits = Limits::default();
-        verify_source(input, limits).unwrap();
+        assert!(verify_source(input, limits).is_ok());
         group.throughput(Throughput::Bytes(input.len() as u64));
         group.bench_function(label, |b| {
             b.iter(|| verify_source(black_box(input), limits).unwrap())
