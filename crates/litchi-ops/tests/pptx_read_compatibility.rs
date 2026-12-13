@@ -627,3 +627,6 @@ fn an_unrelated_theme_override_is_preserved_during_a_color_edit() {
         );
     }
 }
+
+#[path = "pptx_read_compatibility/spellings.rs"]
+mod spellings;

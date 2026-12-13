@@ -1527,7 +1527,7 @@ impl<'a> Cell<'a> {
                 Event::Eof => return Ok(properties),
                 _ => continue,
             };
-            if !is_drawingml(&ns, start.name(), start.local_name().as_ref(), &None, false)
+            if !property_namespace(&ns, start.decoder())?
                 || (path.len() == 1 && start.local_name().as_ref() != b"tcPr")
             {
                 if !empty {
@@ -1623,7 +1623,7 @@ impl<'a> Cell<'a> {
                 _ => continue,
             };
             let Some(start) = start else { continue };
-            if !is_drawingml(&ns, start.name(), start.local_name().as_ref(), &None, false)
+            if !property_namespace(&ns, start.decoder())?
                 || (path.len() == 1 && start.local_name().as_ref() != b"tcPr")
             {
                 if !empty {
@@ -1645,6 +1645,25 @@ impl<'a> Cell<'a> {
     }
 }
 
+// Cell properties were historically projected by local name. Recognize
+// both URI spellings here without changing the lexical row or cell list.
+fn property_namespace(
+    ns: &ResolveResult<'_>,
+    decoder: quick_xml::encoding::Decoder,
+) -> Result<bool> {
+    let ResolveResult::Bound(Namespace(raw)) = ns else {
+        return Ok(false);
+    };
+    let drawing =
+        |value: &[u8]| value == DRAWINGML_NAMESPACE || value == STRICT_DRAWINGML_NAMESPACE;
+    if drawing(raw) || !raw.contains(&b'&') {
+        return Ok(drawing(raw));
+    }
+    Ok(drawing(
+        litchi_opc::xml_namespace::decoded_uri(raw, decoder)?.as_bytes(),
+    ))
+}
+
 /// The public cell getters expose the producer's base color. Modifiers
 /// belong to the original paint and must survive a matching assignment.
 fn base_cell_color(reader: &mut NsReader<&[u8]>) -> Result<Option<crate::opened::CellFill>> {
@@ -1657,7 +1676,7 @@ fn base_cell_color(reader: &mut NsReader<&[u8]>) -> Result<Option<crate::opened:
         match event {
             Event::Start(tag) | Event::Empty(tag) => {
                 let local = tag.local_name();
-                if depth == 0 && is_drawingml(&ns, tag.name(), local.as_ref(), &None, false) {
+                if depth == 0 && property_namespace(&ns, tag.decoder())? {
                     let value = litchi_drawingml::lexical::attribute(&tag, b"val", tag.decoder())?;
                     paint = match local.as_ref() {
                         b"srgbClr" => {
