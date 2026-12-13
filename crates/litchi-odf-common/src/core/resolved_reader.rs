@@ -11,7 +11,7 @@ use crate::Error;
 use crate::limits::{LimitKind, RawXmlLimitKind};
 use quick_xml::{
     events::{BytesDecl, BytesStart, Event},
-    name::{Namespace, NamespaceResolver, PrefixDeclaration, ResolveResult},
+    name::{Namespace, NamespaceResolver, PrefixDeclaration, QName, ResolveResult},
     reader::Reader,
 };
 use std::{collections::HashSet, io, str};
@@ -37,14 +37,104 @@ pub struct ResolvedReader<'a> {
     pending_pop: bool,
     active_bindings: usize,
     active_bytes: usize,
-    scope_bindings: Vec<usize>,
-    scope_bytes: Vec<usize>,
+    depth: usize,
+    declarations: Vec<DeclarationScope>,
+    known: KnownPrefixes,
+    ordinary: OrdinaryAttributes<'a>,
     attributes: usize,
     events: usize,
     limits: XmlStreamLimits,
     check_attribute_errors: bool,
     allow_empty_prefixed_namespace: bool,
     document: DocumentValidation,
+}
+
+/// Only scopes that declare a namespace have a budget to release.
+#[derive(Debug, Clone, Copy)]
+struct DeclarationScope {
+    depth: usize,
+    bindings: usize,
+    bytes: usize,
+}
+
+/// Each bit records that the resolver has returned the standard URI for
+/// this exact prefix since the most recent change to the bindings.
+#[derive(Debug, Clone, Copy, Default)]
+struct KnownPrefixes(u8);
+
+impl KnownPrefixes {
+    #[inline]
+    fn resolve<'r>(
+        &mut self,
+        resolver: &'r NamespaceResolver,
+        name: QName<'_>,
+    ) -> ResolveResult<'r> {
+        use crate::namespace::{
+            DRAWNS, NUMBERNS, OFFICENS, PRESENTATIONNS, STYLENS, SVGNS, TABLENS, TEXTNS,
+        };
+        let prefix = name.prefix();
+        let (bit, uri) = match prefix.as_ref().map(AsRef::as_ref) {
+            Some(b"table") => (1, TABLENS),
+            Some(b"text") => (2, TEXTNS),
+            Some(b"style") => (4, STYLENS),
+            Some(b"draw") => (8, DRAWNS),
+            Some(b"office") => (16, OFFICENS),
+            Some(b"number") => (32, NUMBERNS),
+            Some(b"svg") => (64, SVGNS),
+            Some(b"presentation") => (128, PRESENTATIONNS),
+            _ => return resolver.resolve_prefix(prefix, true),
+        };
+        if self.0 & bit != 0 {
+            return ResolveResult::Bound(Namespace(uri.as_bytes()));
+        }
+        let resolved = resolver.resolve_prefix(prefix, true);
+        if matches!(resolved, ResolveResult::Bound(Namespace(value)) if value == uri.as_bytes()) {
+            self.0 |= bit;
+        }
+        resolved
+    }
+}
+
+/// The raw attribute list of a repeated tag may be charged directly if
+/// quick-xml already checked every attribute and none was a binding.
+/// Retain only slices of the original input, never a caller's read buffer.
+#[derive(Clone)]
+struct OrdinaryAttributes<'a> {
+    source: &'a [u8],
+    entries: [(&'a [u8], usize); 16],
+}
+
+impl std::fmt::Debug for OrdinaryAttributes<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OrdinaryAttributes").finish_non_exhaustive()
+    }
+}
+
+impl<'a> OrdinaryAttributes<'a> {
+    fn new(source: &'a str) -> Self {
+        Self {
+            source: source.strip_prefix('\u{feff}').unwrap_or(source).as_bytes(),
+            entries: [(&[], 0); 16],
+        }
+    }
+
+    #[inline]
+    fn slot(raw: &[u8]) -> usize {
+        let n = raw.len();
+        (n ^ usize::from(raw[n / 2]) ^ usize::from(raw[n.saturating_sub(2)])) & 15
+    }
+
+    fn remember(&mut self, raw: &[u8], end: u64, empty: bool, count: usize) {
+        // The position is after '>' or '/>'. A lexical mismatch (e.g. a
+        // different input origin) simply leaves the entry unpopulated.
+        let end = (end as usize).saturating_sub(if empty { 2 } else { 1 });
+        let start = end.saturating_sub(raw.len());
+        if let Some(source) = self.source.get(start..end)
+            && (std::ptr::eq(source, raw) || source == raw)
+        {
+            self.entries[Self::slot(raw)] = (source, count);
+        }
+    }
 }
 
 /// Where document validation stands in the XML document.
@@ -114,8 +204,10 @@ impl<'a> ResolvedReader<'a> {
             pending_pop: false,
             active_bindings: 0,
             active_bytes: 0,
-            scope_bindings: Vec::new(),
-            scope_bytes: Vec::new(),
+            depth: 0,
+            declarations: Vec::new(),
+            known: KnownPrefixes::default(),
+            ordinary: OrdinaryAttributes::new(source),
             attributes: 0,
             events: 0,
             limits,
@@ -300,18 +392,19 @@ impl<'a> ResolvedReader<'a> {
         event: Event<'event>,
         offset: u64,
     ) -> Result<(ResolveResult<'_>, Event<'event>)> {
-        match &event {
-            Event::Start(element) => self.push(element)?,
-            Event::Empty(element) => {
-                self.push(element)?;
-                self.pending_pop = true;
+        let namespace = match &event {
+            Event::Start(element) | Event::Empty(element) => {
+                let empty = matches!(event, Event::Empty(_));
+                self.push(element, empty)?;
+                self.pending_pop = empty;
+                self.known.resolve(&self.resolver, element.name())
             },
-            Event::End(_) => {
+            Event::End(element) => {
                 self.pending_pop = true;
+                self.known.resolve(&self.resolver, element.name())
             },
-            _ => {},
-        }
-        let resolved = self.resolver.resolve_event(event);
+            _ => ResolveResult::Unbound,
+        };
         if self.document.enabled {
             let allow_unknown_namespaces = self.document.allow_unknown_namespaces;
             validate_document_event(
@@ -320,16 +413,16 @@ impl<'a> ResolvedReader<'a> {
                 &mut self.attributes,
                 self.limits,
                 allow_unknown_namespaces,
-                &resolved.0,
-                &resolved.1,
+                &namespace,
+                &event,
                 offset,
             )?;
         }
-        Ok(resolved)
+        Ok((namespace, event))
     }
 
-    fn push(&mut self, element: &BytesStart<'_>) -> Result<()> {
-        let attempted_depth = self.scope_bindings.len().saturating_add(1);
+    fn push(&mut self, element: &BytesStart<'_>, empty: bool) -> Result<()> {
+        let attempted_depth = self.depth.saturating_add(1);
         if attempted_depth > self.limits.max_depth() {
             return Err(limit_error(
                 RawXmlDimension::Depth,
@@ -344,18 +437,6 @@ impl<'a> ResolvedReader<'a> {
                 self.limits.max_namespace_scope_depth() as u64,
             ));
         }
-        self.scope_bindings.try_reserve(1).map_err(|source| {
-            Error::from(litchi_core::Error::Allocation {
-                resource: "ODF namespace scope",
-                source,
-            })
-        })?;
-        self.scope_bytes.try_reserve(1).map_err(|source| {
-            Error::from(litchi_core::Error::Allocation {
-                resource: "ODF namespace scope bytes",
-                source,
-            })
-        })?;
         let next_level = self.resolver.level().checked_add(1).ok_or_else(|| {
             limit_error(
                 RawXmlDimension::NamespaceScopeDepth,
@@ -364,6 +445,28 @@ impl<'a> ResolvedReader<'a> {
             )
         })?;
         self.resolver.set_level(next_level);
+        let raw = element.attributes_raw();
+        if raw.is_empty() {
+            self.depth = attempted_depth;
+            return Ok(());
+        }
+        let (previous, count) = self.ordinary.entries[OrdinaryAttributes::slot(raw)];
+        if previous == raw && count <= self.limits.max_attributes().saturating_sub(self.attributes)
+        {
+            self.attributes += count;
+            self.depth = attempted_depth;
+            return Ok(());
+        }
+        self.push_attributes(element, empty, attempted_depth)
+    }
+
+    fn push_attributes(
+        &mut self,
+        element: &BytesStart<'_>,
+        empty: bool,
+        attempted_depth: usize,
+    ) -> Result<()> {
+        let before = self.attributes;
         let mut declarations = 0usize;
         let mut declaration_bytes = 0usize;
         let mut attributes = element.attributes();
@@ -493,6 +596,15 @@ impl<'a> ResolvedReader<'a> {
                     "ODF namespace declaration",
                 )?;
             }
+            if declarations == 1 {
+                self.declarations.try_reserve(1).map_err(|source| {
+                    Error::from(litchi_core::Error::Allocation {
+                        resource: "ODF namespace scope",
+                        source,
+                    })
+                })?;
+                self.known = KnownPrefixes::default();
+            }
             self.resolver
                 .add(prefix, Namespace(normalized.as_bytes()))
                 .map_err(|error| {
@@ -501,21 +613,44 @@ impl<'a> ResolvedReader<'a> {
                     )))
                 })?;
         }
-        self.active_bindings += declarations;
-        self.active_bytes += declaration_bytes;
-        self.scope_bindings.push(declarations);
-        self.scope_bytes.push(declaration_bytes);
+        self.depth = attempted_depth;
+        if declarations != 0 {
+            self.active_bindings += declarations;
+            self.active_bytes += declaration_bytes;
+            self.declarations.push(DeclarationScope {
+                depth: attempted_depth,
+                bindings: declarations,
+                bytes: declaration_bytes,
+            });
+        } else if self.check_attribute_errors && !self.document.enabled {
+            self.ordinary.remember(
+                element.attributes_raw(),
+                self.reader.buffer_position(),
+                empty,
+                self.attributes - before,
+            );
+        }
         Ok(())
     }
 
     fn pop_scope(&mut self) {
+        // A failed push may have advanced the resolver before the caller
+        // resumed reading. Never reuse a cached binding across such a pop.
+        if usize::from(self.resolver.level()) != self.depth {
+            self.known = KnownPrefixes::default();
+        }
         self.resolver.pop();
-        if let Some(declarations) = self.scope_bindings.pop() {
-            self.active_bindings = self.active_bindings.saturating_sub(declarations);
+        if self
+            .declarations
+            .last()
+            .is_some_and(|scope| scope.depth == self.depth)
+            && let Some(scope) = self.declarations.pop()
+        {
+            self.active_bindings = self.active_bindings.saturating_sub(scope.bindings);
+            self.active_bytes = self.active_bytes.saturating_sub(scope.bytes);
+            self.known = KnownPrefixes::default();
         }
-        if let Some(bytes) = self.scope_bytes.pop() {
-            self.active_bytes = self.active_bytes.saturating_sub(bytes);
-        }
+        self.depth = self.depth.saturating_sub(1);
     }
 }
 
@@ -992,5 +1127,120 @@ mod limit_tests {
                 maximum: 4
             })
         ));
+    }
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+    use crate::namespace::{OFFICENS, TABLENS, TEXTNS};
+
+    fn namespace_view(ns: ResolveResult<'_>) -> (u8, Vec<u8>) {
+        match ns {
+            ResolveResult::Unbound => (0, Vec::new()),
+            ResolveResult::Bound(Namespace(uri)) => (1, uri.to_vec()),
+            ResolveResult::Unknown(prefix) => (2, prefix),
+        }
+    }
+
+    #[test]
+    fn prefix_hits_follow_normalized_bindings_and_scope_exit() {
+        let escaped = TABLENS.replace(':', "&#58;");
+        let xml = format!(
+            r#"<table:r xmlns:table="{escaped}" xmlns:text="{TEXTNS}" xmlns="{OFFICENS}">
+                <table:x/><text:t/><table:x xmlns:table="urn:other"/>
+                <table:x/><text:t xmlns:text=""><text:t/></text:t><text:t/>
+                <u xmlns="urn:default"><v/></u><v/><unknown:x/>
+                <r xmlns:table="{TEXTNS}"><table:x/><table:x/></r>
+                <table:x/><text:t/></table:r>"#
+        );
+        for buffered in [false, true] {
+            let mut reader =
+                ResolvedReader::from_xml(&xml, XmlStreamLimits::default_value()).unwrap();
+            reader.set_allow_empty_prefixed_namespace(true);
+            let mut buf = Vec::new();
+            loop {
+                buf.clear();
+                let (ns, event) = if buffered {
+                    reader.read_resolved_event_into(&mut buf)
+                } else {
+                    reader.read_resolved_event()
+                }
+                .unwrap();
+                let actual = namespace_view(ns);
+                let eof = matches!(event, Event::Eof);
+                let (expected, _) = reader.resolver().resolve_event(event);
+                assert_eq!(actual, namespace_view(expected));
+                if eof {
+                    break;
+                }
+            }
+            assert_eq!(reader.active_bindings, 0);
+            assert_eq!(reader.active_bytes, 0);
+            assert!(reader.declarations.is_empty());
+        }
+    }
+
+    #[test]
+    fn cache_replays_counts_and_preserves_the_first_excess_attribute() {
+        for buffered in [false, true] {
+            let xml = "\u{feff}<r><a x='0' y='1'/><b x='0' y='1'/><c x='0' y='1'/></r>";
+            let mut reader =
+                ResolvedReader::from_xml(xml, XmlStreamLimits::new(128, 4, 10, 5, 64).unwrap())
+                    .unwrap();
+            let mut buf = Vec::new();
+            for count in [0, 2, 4] {
+                buf.clear();
+                if buffered {
+                    reader.read_resolved_event_into(&mut buf).unwrap();
+                } else {
+                    reader.read_resolved_event().unwrap();
+                }
+                assert_eq!(reader.attribute_count(), count);
+                assert!(reader.declarations.is_empty());
+            }
+            assert!(reader.ordinary.entries.iter().any(|e| e.1 == 2));
+            assert!(matches!(
+                reader.read_resolved_event(),
+                Err(Error::Limit {
+                    kind: LimitKind::RawXml(RawXmlLimitKind::Attributes),
+                    observed: 6,
+                    maximum: 5
+                })
+            ));
+            assert_eq!(reader.attribute_count(), 5);
+        }
+    }
+
+    #[test]
+    fn lenient_or_duplicate_lists_never_seed_a_strict_hit() {
+        for raw in [" x='1' x='2'", " x='1' broken"] {
+            let xml = format!("<r><a{raw}/><b{raw}/></r>");
+            let mut reader =
+                ResolvedReader::from_xml(&xml, XmlStreamLimits::default_value()).unwrap();
+            reader.set_attribute_error_checks(false);
+            reader.read_resolved_event().unwrap();
+            reader.read_resolved_event().unwrap();
+            reader.set_attribute_error_checks(true);
+            assert!(reader.read_resolved_event().is_err());
+        }
+    }
+
+    #[test]
+    fn a_cached_attribute_list_cannot_hide_a_new_binding() {
+        let xml = "<r><a x='1'/><b x='1' xmlns:p='urn:test'><p:c/></b><p:c/></r>";
+        let mut reader = ResolvedReader::from_xml(xml, XmlStreamLimits::default_value()).unwrap();
+        for _ in 0..3 {
+            reader.read_resolved_event().unwrap();
+        }
+        assert_eq!(
+            namespace_view(reader.read_resolved_event().unwrap().0),
+            (1, b"urn:test".to_vec())
+        );
+        reader.read_resolved_event().unwrap();
+        assert_eq!(
+            namespace_view(reader.read_resolved_event().unwrap().0),
+            (2, b"p".to_vec())
+        );
     }
 }
