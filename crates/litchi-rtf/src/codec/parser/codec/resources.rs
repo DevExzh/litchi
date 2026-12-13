@@ -895,7 +895,9 @@ impl<'a> Parser<'a> {
                     // invent a trailing black entry after the normal `;`.
                     if has_component {
                         let color = Color::new(current_red, current_green, current_blue);
-                        self.color_table.borrow_mut().add(color);
+                        let mut table = self.color_table.borrow_mut();
+                        ceiling::COLOR_ENTRIES.check(table.colors().len() + 1)?;
+                        table.add(color);
                     }
                     return Ok(());
                 },
@@ -923,21 +925,26 @@ impl<'a> Parser<'a> {
                     self.pos += 1;
                     self.preserve_unknown_control_in(token, crate::opaque::Context::Metadata)?;
                 },
-                Token::Text(text) if text.trim() == ";" => {
-                    // An empty entry is the RTF automatic/default color.
-                    if has_component {
-                        let color = Color::new(current_red, current_green, current_blue);
-                        self.color_table.borrow_mut().add(color);
-                    } else {
-                        self.color_table.borrow_mut().add_automatic();
+                Token::Text(text) => {
+                    // Tokenization can combine several adjacent separators.
+                    // Every semicolon terminates exactly one entry, even
+                    // when that entry has no components (automatic color).
+                    let mut table = self.color_table.borrow_mut();
+                    for _ in text.match_indices(';') {
+                        ceiling::COLOR_ENTRIES.check(table.colors().len() + 1)?;
+                        if has_component {
+                            table.add(Color::new(current_red, current_green, current_blue));
+                        } else {
+                            table.add_automatic();
+                        }
+                        current_red = 0;
+                        current_green = 0;
+                        current_blue = 0;
+                        has_component = false;
                     }
-                    current_red = 0;
-                    current_green = 0;
-                    current_blue = 0;
-                    has_component = false;
                     self.pos += 1;
                 },
-                Token::Control(_) | Token::Text(_) | Token::Binary(_) => {
+                Token::Control(_) | Token::Binary(_) => {
                     self.pos += 1;
                 },
             }

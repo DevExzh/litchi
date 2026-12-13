@@ -25,6 +25,7 @@ macro_rules! ceilings {
 }
 
 ceilings! {
+    COLOR_ENTRIES: "color table entries", u16::MAX as usize + 1;
     BODY_SIZE: "body text positions", isize::MAX as usize;
     LIST_OVERRIDE_LEVELS: "list override levels", 256;
     PARAGRAPH_GROUPS: "paragraph group identifiers", u32::MAX as usize;
