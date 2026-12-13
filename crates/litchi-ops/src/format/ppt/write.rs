@@ -682,6 +682,29 @@ pub(crate) fn add_with_limits(
         .with_format(FileFormat::Ppt)
         .with_suggestion("add a slide under \"/\""));
     }
+    // Charge the destination and every supplied value before coercion can
+    // discard the original spelling (for example leading zeroes).
+    bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
+    let payload = authored_charge(node.props(), 1, limits)?;
+    let staged = node.props().iter().fold(
+        STRUCTURAL_TARGET_BYTES.saturating_add(payload),
+        |sum, (_, value)| {
+            use crate::PropValue;
+            sum.saturating_add(match value {
+                PropValue::Text(_) | PropValue::List(_) | PropValue::Null => 0,
+                PropValue::Token(token) => token.as_str().len(),
+                PropValue::Bool(v) => size_of_val(v),
+                PropValue::Int(v) => size_of_val(v),
+                PropValue::Unsigned(v) => size_of_val(v),
+                PropValue::WideInt(v) => size_of_val(v),
+                PropValue::WideUnsigned(v) => size_of_val(v),
+                PropValue::Number(v) => size_of_val(v),
+                PropValue::Length(v) => size_of_val(v),
+                PropValue::Color(v) => size_of_val(v),
+            })
+        },
+    );
+    bound(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
     let mut duplicate = None;
     for (key, value) in node.props().iter() {
         if key.eq_ignore_ascii_case("duplicateFrom") {
@@ -754,7 +777,6 @@ pub(crate) fn add_with_limits(
             "the PPT slide insertion position is outside the presentation",
         ));
     }
-    admit_structural_targets(1, limits)?;
     let native = stage_structural(file, 1, limits, move |edit| {
         if let Some(source) = duplicate {
             edit.duplicate_slide(source, Position::new(position))

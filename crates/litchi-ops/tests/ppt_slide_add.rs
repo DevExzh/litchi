@@ -273,3 +273,51 @@ fn a_duplicate_owns_its_drawing_and_text_at_the_insertion_position() {
             .is_err()
     );
 }
+
+#[test]
+fn slide_add_charges_the_authored_value_and_destination_before_coercion() {
+    use litchi_ops::{EditOptions, Key, transaction::SemanticLimits};
+    let bytes = fixture("ole/ppt/text_shapes.ppt");
+    let file = eager(&bytes);
+    let add = |limit, node| {
+        let limits = SemanticLimits::builder()
+            .max_staged_bytes(limit)
+            .unwrap()
+            .build()
+            .unwrap();
+        file.edit_with_options(EditOptions::new().semantic_limits(limits), |edit| {
+            edit.add("/", node)
+        })
+        .map(|_| ())
+        .map_err(|error| error.code())
+    };
+    let action = size_of::<usize>();
+    let padded = "0".repeat(4000) + "1";
+    for (node, payload) in [
+        (NewNode::wire("slide"), 0),
+        (NewNode::wire("slide").prop(Key::wire("layout"), "blank"), 5),
+        (
+            NewNode::wire("slide").prop(Key::wire("duplicateFrom"), 1i64),
+            size_of::<i64>(),
+        ),
+        (
+            NewNode::wire("slide").prop(Key::wire("duplicateFrom"), "1"),
+            1,
+        ),
+        (
+            NewNode::wire("slide").prop(Key::wire("duplicateFrom"), padded.as_str()),
+            padded.len(),
+        ),
+    ] {
+        assert_eq!(
+            add(action + payload - 1, node.clone()),
+            Err(Code::LimitExceeded)
+        );
+        assert_eq!(add(action + payload, node), Ok(()));
+    }
+    let too_long = NewNode::wire("slide").prop(Key::wire("duplicateFrom"), padded.as_str());
+    assert_eq!(add(action, too_long), Err(Code::LimitExceeded));
+    let invalid = NewNode::wire("slide").prop(Key::wire("duplicateFrom"), "unknown");
+    assert_eq!(add(action, invalid), Err(Code::LimitExceeded));
+    assert!(file.to_bytes().unwrap() == bytes);
+}
