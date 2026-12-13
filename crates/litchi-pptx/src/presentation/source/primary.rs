@@ -15,6 +15,7 @@ mod topology_admission;
 mod topology_digest;
 mod topology_wire;
 
+use std::collections::HashMap;
 use std::io::Write;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
@@ -91,7 +92,7 @@ pub struct Package {
     source: Arc<super::SourceInner>,
     root: RootPayload,
     order: Arc<[StableSlideKey]>,
-    physical: Arc<std::collections::HashMap<StableSlideKey, usize>>,
+    physical: Arc<HashMap<StableSlideKey, usize>>,
     overlays: Arc<[SourceBackedSlideSnapshot]>,
     topology: Option<Arc<topology::Revision>>,
     tolerance: Arc<crate::leniency::ToleranceReport>,
@@ -275,6 +276,7 @@ impl Package {
             source: self.clone(),
             working: self.clone(),
             changes: Vec::new(),
+            inserted: HashMap::new(),
             shape_removals: false,
             max_patch_bytes: options.max_patch_bytes_value(),
         })
@@ -1676,11 +1678,15 @@ pub struct Edit {
     source: Package,
     working: Package,
     changes: Vec<SourceBackedSlidePatch>,
+    // An insertion has no preimage in the source catalog. Keep its initial
+    // snapshot across subsequent edits and reorders in this transaction.
+    inserted: HashMap<StableSlideKey, SourceBackedSlideSnapshot>,
     shape_removals: bool,
     max_patch_bytes: usize,
 }
 
 enum SlideEditSurface {
+    Append,
     Local,
     TextOrBounds,
     Expanded,
@@ -1708,6 +1714,9 @@ impl Edit {
         let candidate = topology::insert(&self.working, position, layout_name, topology_budget)
             .map_err(insertion::map_error)?;
         let slide = candidate.presentation()?.slide(position)?;
+        self.inserted.try_reserve(1).map_err(allocation)?;
+        self.inserted
+            .insert(slide.key.clone(), slide.snapshot.clone());
         self.working = candidate;
         Ok(slide)
     }
@@ -1749,111 +1758,18 @@ impl Edit {
         text: impl AsRef<str>,
         bounds: (i64, i64, i64, i64),
     ) -> Result<u32> {
-        let logical = slide.into();
-        let text = text.as_ref();
-        self.working.check()?;
-        let logical_position = logical.get();
-        let target_key = self.working.order.get(logical_position).cloned().ok_or(
-            Error::SlideIndexOutOfBounds {
-                index: logical_position,
-                len: self.working.order.len(),
+        let cache = Arc::clone(&self.working.owner.text_boxes);
+        let limits = self.working.owner.limits;
+        let mut shape_id = 0;
+        self.stage_slide_edit(
+            slide.into(),
+            SlideEditSurface::Append,
+            |_, _| Ok(None),
+            |edit| {
+                shape_id = edit.add_text_shape(&cache, limits, preset, text, bounds)?;
+                Ok(1)
             },
         )?;
-        let snapshot = self.working.snapshot_logical(logical_position)?;
-        let immutable_before = if self.working.topology.is_none() {
-            let physical = self.source.physical_position(&target_key)?;
-            Some(self.source.snapshot(physical)?)
-        } else {
-            None
-        };
-        let before_len = immutable_before
-            .as_ref()
-            .map(|before| before.xml.as_bytes().len())
-            .unwrap_or_else(|| snapshot.xml.as_bytes().len());
-        let topology_budget = if self.working.topology.is_some() {
-            Some(topology::topology_patch_budget(
-                self.max_patch_bytes,
-                self.shape_removals,
-            )?)
-        } else {
-            None
-        };
-        let output_limit = if self.working.topology.is_some() {
-            topology::replacement_after_budget(
-                &self.working,
-                &target_key,
-                topology_budget.ok_or(Error::PatchConflict)?,
-            )?
-        } else {
-            self.local_after_budget(&target_key, before_len, self.shape_removals)?
-        };
-        let mut edit = snapshot.edit_checked_with_max_patch_bytes(output_limit)?;
-        let shape_id = edit.add_text_shape(
-            &self.working.owner.text_boxes,
-            self.working.owner.limits,
-            preset,
-            text,
-            bounds,
-        )?;
-        let after = edit.commit_checked()?.snapshot;
-        if after.xml.as_bytes().len() > output_limit {
-            return Err(limit(
-                crate::error::CodecLimitKind::OutputBytes,
-                after.xml.as_bytes().len(),
-                output_limit,
-            ));
-        }
-        if self.working.topology.is_none() {
-            self.check_local_patch_budget(
-                &target_key,
-                before_len,
-                after.xml.as_bytes().len(),
-                self.shape_removals,
-            )?;
-        }
-        let candidate = self.working.with_snapshot_with_max_patch_bytes(
-            after.clone(),
-            topology_budget.unwrap_or(self.max_patch_bytes),
-        )?;
-        if self.working.topology.is_some() {
-            self.working = candidate;
-            return Ok(shape_id);
-        }
-        let before = immutable_before.ok_or(Error::PatchConflict)?;
-        let mut changes = Vec::new();
-        changes
-            .try_reserve_exact(self.changes.len() + 1)
-            .map_err(allocation)?;
-        changes.extend(
-            self.changes
-                .iter()
-                .filter(|change| {
-                    source_key_for_position(&self.source, change.before.position)
-                        .map_or(true, |key| key != target_key)
-                })
-                .cloned(),
-        );
-        if !before.same_source(&after) {
-            changes.push(SourceBackedSlidePatch { before, after });
-        }
-        if changes.len() > MAX_SOURCE_BACKED_SLIDE_BATCH {
-            return Err(limit(
-                crate::error::CodecLimitKind::Slides,
-                changes.len(),
-                MAX_SOURCE_BACKED_SLIDE_BATCH,
-            ));
-        }
-        let root_bytes = self.working.root.edited_bytes();
-        check_payload_budget_with_limit(
-            root_bytes.as_deref().map(Vec::as_slice),
-            changes
-                .iter()
-                .flat_map(|change| [&change.before, &change.after]),
-            self.max_patch_bytes,
-        )?;
-        self.working.check()?;
-        self.changes = changes;
-        self.working = candidate;
         Ok(shape_id)
     }
 
@@ -1906,6 +1822,7 @@ impl Edit {
         let topology_budget =
             topology::topology_patch_budget(self.max_patch_bytes, self.shape_removals)?;
         let candidate = topology::remove(&self.working, &key, topology_budget)?;
+        self.inserted.remove(&key);
         self.working = candidate;
         Ok(true)
     }
@@ -2070,10 +1987,7 @@ impl Edit {
             slide.into(),
             SlideEditSurface::Expanded,
             |_package, _snapshot| Ok(None),
-            |edit| {
-                crate::namespace::reader::referenced_declarations(edit.source.xml.as_bytes())?;
-                edit.set_slide_properties(name, hidden).map(usize::from)
-            },
+            |edit| edit.set_slide_properties(name, hidden).map(usize::from),
         )? != 0;
         self.shape_removals |= changed;
         Ok(changed)
@@ -2445,6 +2359,57 @@ impl Edit {
         .map(|changed| changed != 0)
     }
 
+    fn original_slide(&self, key: &StableSlideKey) -> Result<SourceBackedSlideSnapshot> {
+        if let Some(inserted) = self.inserted.get(key) {
+            return Ok(inserted.clone());
+        }
+        if self.source.topology.is_some() {
+            // A previous commit can have inserted or restored a slide with
+            // no physical position in the underlying ZIP.
+            let position = self
+                .source
+                .order
+                .iter()
+                .position(|k| k == key)
+                .ok_or(Error::PatchConflict)?;
+            return self.source.snapshot_logical(position);
+        }
+        self.source.snapshot(self.source.physical_position(key)?)
+    }
+
+    fn validate_slide_change(
+        &self,
+        before: &SourceBackedSlideSnapshot,
+        after: &SourceBackedSlideSnapshot,
+        surface: &SlideEditSurface,
+        shape_removals: bool,
+    ) -> Result<()> {
+        // On a plain slide the indexed writer has already proved a canonical
+        // suffix or an exact splice in a text slot. A structural change can
+        // remove an enclosing owner, so neither index proves the composite.
+        if !shape_removals
+            && self.working.topology.is_none()
+            && let Some(xml) = after.xml.unmanaged_bytes()
+            && match surface {
+                SlideEditSurface::Append => self.working.owner.text_boxes.admitted_xml(&xml),
+                SlideEditSurface::TextOrBounds => self.working.owner.single_text.admitted_xml(&xml),
+                _ => false,
+            }
+        {
+            return Ok(());
+        }
+        let semantic = crate::open_options::selected(before.semantic_limits.as_ref());
+        durable::validate_pair_with_limits(
+            before.xml.as_bytes(),
+            after.xml.as_bytes(),
+            None,
+            before.context.as_ref(),
+            shape_removals,
+            semantic.shape(),
+            semantic.transition(),
+        )
+    }
+
     fn stage_slide_edit(
         &mut self,
         logical: Position,
@@ -2462,16 +2427,8 @@ impl Edit {
             },
         )?;
         let snapshot = self.working.snapshot_logical(logical_position)?;
-        let immutable_before = if self.working.topology.is_none() {
-            let physical = self.source.physical_position(&target_key)?;
-            Some(self.source.snapshot(physical)?)
-        } else {
-            None
-        };
-        let before_len = immutable_before
-            .as_ref()
-            .map(|before| before.xml.as_bytes().len())
-            .unwrap_or_else(|| snapshot.xml.as_bytes().len());
+        let before = self.original_slide(&target_key)?;
+        let before_len = before.xml.as_bytes().len();
         let topology_budget = if self.working.topology.is_some() {
             Some(topology::topology_patch_budget(
                 self.max_patch_bytes,
@@ -2519,26 +2476,8 @@ impl Edit {
                 output_limit,
             ));
         }
-        // An indexed plain text splice preserves the audited slot. Other
-        // text and bounds rewrites must prove the complete change against
-        // the original owner, including any previously appended shapes.
-        if matches!(surface, SlideEditSurface::TextOrBounds)
-            && !after
-                .xml
-                .unmanaged_bytes()
-                .is_some_and(|xml| self.working.owner.single_text.admitted_xml(&xml))
-        {
-            let before = immutable_before.as_ref().unwrap_or(&snapshot);
-            let semantic = crate::open_options::selected(before.semantic_limits.as_ref());
-            durable::validate_pair_with_limits(
-                before.xml.as_bytes(),
-                after.xml.as_bytes(),
-                None,
-                before.context.as_ref(),
-                shape_removals,
-                semantic.shape(),
-                semantic.transition(),
-            )?;
+        if !matches!(surface, SlideEditSurface::Local) {
+            self.validate_slide_change(&before, &after, &surface, shape_removals)?;
         }
         if let Some(reservation) = reservation {
             if let SourcePayload::Edited(bytes) = after.xml {
@@ -2564,7 +2503,6 @@ impl Edit {
             self.working = candidate;
             return Ok(changed);
         }
-        let before = immutable_before.ok_or(Error::PatchConflict)?;
         let mut changes = Vec::new();
         changes
             .try_reserve_exact(self.changes.len() + 1)
@@ -2982,8 +2920,8 @@ fn source_order(owner: &SourceBackedPresentationEditor) -> Result<Box<[StableSli
 
 fn source_physical_index(
     owner: &SourceBackedPresentationEditor,
-) -> Result<std::collections::HashMap<StableSlideKey, usize>> {
-    let mut physical = std::collections::HashMap::new();
+) -> Result<HashMap<StableSlideKey, usize>> {
+    let mut physical = HashMap::new();
     physical
         .try_reserve(owner.slides.len())
         .map_err(allocation)?;

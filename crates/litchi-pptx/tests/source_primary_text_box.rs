@@ -599,3 +599,57 @@ fn addition_refuses_mce_branch_selection_before_staging() {
     assert!(edit.commit().unwrap().patch().is_noop());
     assert_eq!(source.to_bytes().unwrap(), before);
 }
+
+#[test]
+fn inserted_slide_uses_its_own_initial_image_across_moves_and_commits() {
+    let input = bytes(2, false);
+    let source = open(&input);
+    let mut edit = source.edit().unwrap();
+    edit.insert_slide(Position::new(1), "Blank").unwrap();
+    let id = edit.add_text_box(1, "Garden", BOUNDS).unwrap();
+    edit.move_slide(Position::new(1), Position::new(0)).unwrap();
+    let name = format!("Text Box {id}");
+    assert!(
+        edit.set_shape_text(0, name.as_str(), "Alpha\nBeta")
+            .is_err()
+    );
+    let (after, patch) = edit.commit().unwrap().into_parts();
+    let output = after.to_bytes().unwrap();
+    assert!(
+        source
+            .apply(&transported(&patch))
+            .unwrap()
+            .into_package()
+            .to_bytes()
+            .unwrap()
+            == output
+    );
+    assert!(
+        after
+            .apply(&transported(&patch.inverse()))
+            .unwrap()
+            .into_package()
+            .to_bytes()
+            .unwrap()
+            == input
+    );
+
+    // In a later edit the box is part of the input, not an addition.
+    let mut edit = after.edit().unwrap();
+    edit.set_shape_text(0, name.as_str(), "changed").unwrap();
+    let (changed, patch) = edit.commit().unwrap().into_parts();
+    let replayed = open(&output)
+        .apply(&transported(&patch))
+        .unwrap()
+        .into_package();
+    assert!(members(&replayed.to_bytes().unwrap()) == members(&changed.to_bytes().unwrap()));
+    assert!(
+        changed
+            .apply(&transported(&patch.inverse()))
+            .unwrap()
+            .into_package()
+            .to_bytes()
+            .unwrap()
+            == output
+    );
+}
