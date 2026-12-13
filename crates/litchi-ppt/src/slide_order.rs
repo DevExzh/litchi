@@ -681,6 +681,8 @@ mod blank;
 mod drawing;
 pub(crate) mod effective;
 mod elements;
+mod layout;
+pub use layout::SlideLayout;
 mod link_cache;
 pub use drawing::{DrawingChange, DrawingDefaults};
 pub use elements::Preferences;
@@ -3473,6 +3475,7 @@ impl Transaction {
         };
         let document_bytes = document.then(|| self.working.document.bytes().to_vec());
         let replacement = edit(records::View {
+            snapshot: &self.working,
             slide: slide
                 .as_ref()
                 .map(|(bytes, _)| records::SlideRecord { bytes }),

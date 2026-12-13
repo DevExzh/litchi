@@ -62,6 +62,7 @@ impl ElementChange {
 /// The records an element edit reads: the exact persisted bytes of the
 /// selected slide and, when requested, the live document.
 pub(crate) struct View<'a> {
+    pub(crate) snapshot: &'a Snapshot,
     /// The selected slide's `SlideContainer`.
     pub(crate) slide: Option<SlideRecord<'a>>,
     /// The live `DocumentContainer`.

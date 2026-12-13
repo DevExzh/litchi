@@ -787,6 +787,26 @@ impl Edit {
         self.stage(1, |inner| inner.set_slide_dimensions(dimensions))
     }
 
+    /// Change a slide's layout hint or bind it to an existing master.
+    /// Omitted values retain the current assignment. Shapes keep their
+    /// positions and text. Inherited shapes follow matching placeholders
+    /// on the destination master.
+    ///
+    /// # Errors
+    ///
+    /// Refuses incompatible placeholders, unresolved inheritance, additional
+    /// round-trip layout bindings and changes to signed presentations.
+    pub fn set_slide_layout(
+        &mut self,
+        position: Position,
+        geometry: Option<crate::writer::spec::SlideLayoutType>,
+        master_id: Option<u32>,
+    ) -> Result<()> {
+        self.stage(1, |inner| {
+            inner.set_slide_layout(position, geometry, master_id)
+        })
+    }
+
     /// Set one slide's hidden state.
     pub fn set_slide_hidden(&mut self, position: Position, hidden: bool) -> Result<()> {
         self.stage(1, |inner| inner.set_slide_hidden(position, hidden))
