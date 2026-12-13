@@ -990,6 +990,12 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "visible": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {

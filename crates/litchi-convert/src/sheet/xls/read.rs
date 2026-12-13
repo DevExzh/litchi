@@ -1742,6 +1742,19 @@ fn read_features(
     use litchi_xls::sheet_features::RuleType;
     let location = Location::Sheet { sheet: index };
     for note in features.notes {
+        if target == FileFormat::Xlsb {
+            // The VML host reproduces show/hide state with a default box.
+            // Original OfficeArt shape dimensions and styling can differ.
+            recorder.degraded(
+                Category::Comments,
+                Location::Cell {
+                    sheet: index,
+                    row: note.row.into(),
+                    column: note.column.into(),
+                },
+                Reason::Approximated,
+            )?;
+        }
         sheet.comments.push(crate::sheet::model::Comment {
             row: u32::from(note.row),
             column: u32::from(note.column),

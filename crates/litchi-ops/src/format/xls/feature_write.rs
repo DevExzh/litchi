@@ -650,7 +650,7 @@ impl Xls {
                 },
                 CommentKey::Author => author = arg.text(),
                 CommentKey::Text => text = arg.text(),
-                CommentKey::AnchoredTo => {},
+                CommentKey::AnchoredTo | CommentKey::Visible => {},
             }
         }
         let (row, col) = match (reference, &parent.reference) {
@@ -689,6 +689,18 @@ impl Xls {
         let admitted = admit(&features::COMMENT_TABLE, Operation::Set, props)?;
         if let Some((_, name, arg)) = admitted
             .iter()
+            .find(|(key, _, _)| *key == CommentKey::Visible)
+        {
+            if admitted.len() != 1 {
+                return Err(invalid(name, "change note visibility separately"));
+            }
+            let (commit, ()) = publish!(self, limits, |edit| edit
+                .set_note_visible(sheet, note.object_id, cell, arg.flag())
+                .map_err(native)?);
+            return Ok(commit);
+        }
+        if let Some((_, name, arg)) = admitted
+            .iter()
             .find(|(key, _, _)| *key == CommentKey::AnchoredTo)
         {
             if admitted.len() != 1 {
@@ -722,7 +734,7 @@ impl Xls {
                 CommentKey::Ref => target = check_cell(name, &arg.text().unwrap_or_default())?,
                 CommentKey::Author => author = Some(arg.text().unwrap_or_default()),
                 CommentKey::Text => text = arg.text().unwrap_or_default(),
-                CommentKey::AnchoredTo => {},
+                CommentKey::AnchoredTo | CommentKey::Visible => {},
             }
         }
         let author = author.ok_or_else(|| {

@@ -39,12 +39,22 @@ fn worksheets(package: &OpcPackage) -> Option<BTreeMap<String, PackURI>> {
 /// In the newly written worksheet this block follows the cell table. Row
 /// indexes refer to earlier bytes and do not move. Keep a VML note drawing
 /// separate from the SpreadsheetDrawing part.
-fn link_sheet(package: &mut OpcPackage, sheet: &PackURI, drawing: &PackURI) -> Option<()> {
+fn link_sheet(
+    package: &mut OpcPackage,
+    sheet: &PackURI,
+    drawing: &PackURI,
+    legacy: bool,
+) -> Option<()> {
+    let (record, relation) = if legacy {
+        (kind::LEGACY_DRAWING, rt::VML_DRAWING)
+    } else {
+        (kind::DRAWING, rt::DRAWING)
+    };
     let part = package.get_part_mut(sheet).ok()?;
-    if part.rels().iter().any(|rel| rel.reltype() == rt::DRAWING) {
+    if part.rels().iter().any(|rel| rel.reltype() == relation) {
         return None;
     }
-    let id = part.relate_to(&drawing.relative_ref(sheet.base_uri()), rt::DRAWING);
+    let id = part.relate_to(&drawing.relative_ref(sheet.base_uri()), relation);
     let mut payload = Vec::new();
     Encoder::new(&mut payload, Limits::DEFAULT)
         .write_wide_string(&id)
@@ -55,7 +65,7 @@ fn link_sheet(package: &mut OpcPackage, sheet: &PackURI, drawing: &PackURI) -> O
     for r in Records::new(data, Limits::DEFAULT) {
         let r = r.ok()?;
         match r.kind() {
-            kind::DRAWING => return None,
+            k if k == record => return None,
             kind::END_SHEET_DATA => after_cells = true,
             kind::LEGACY_DRAWING
             | kind::LEGACY_DRAWING_HF
@@ -75,7 +85,7 @@ fn link_sheet(package: &mut OpcPackage, sheet: &PackURI, drawing: &PackURI) -> O
         .ok()?;
     updated.extend_from_slice(before);
     Encoder::new(&mut updated, Limits::DEFAULT)
-        .write_record(kind::DRAWING, &payload)
+        .write_record(record, &payload)
         .ok()?;
     updated.extend_from_slice(after);
     package
@@ -83,22 +93,55 @@ fn link_sheet(package: &mut OpcPackage, sheet: &PackURI, drawing: &PackURI) -> O
         .ok()
 }
 
+pub(in crate::sheet) struct Hosts {
+    sheets: model::Workbook,
+    drawings: usize,
+}
+
+/// The XML author needs only the drawing hosts and the comment locations.
+/// The binary grid and string table can be released before writing these.
+pub(in crate::sheet) fn hosts(names: Vec<String>, source: model::Workbook) -> Hosts {
+    let drawings = names.len();
+    let mut sheets = model::Workbook::default();
+    let positions = names
+        .iter()
+        .enumerate()
+        .map(|(i, n)| (n.clone(), i))
+        .collect::<BTreeMap<_, _>>();
+    sheets.sheets = names.into_iter().map(model::Sheet::new).collect();
+    for sheet in source.sheets {
+        if sheet.comments.is_empty() {
+            continue;
+        }
+        if let Some(&index) = positions.get(&sheet.name) {
+            sheets.sheets[index].comments = sheet.comments;
+        } else {
+            let mut host = model::Sheet::new(sheet.name);
+            host.comments = sheet.comments;
+            sheets.sheets.push(host);
+        }
+    }
+    Hosts { sheets, drawings }
+}
+
 /// Import only the closed drawing graph created here. An unsupported graph,
 /// conflict or limit leaves the caller free to retain the original typed
 /// drawing omissions. No source package part or relationship is copied.
 pub(in crate::sheet) fn attach(
     target: Package,
-    names: Vec<String>,
+    hosts: Hosts,
     objects: ObjectParts,
     recorder: &mut Recorder<'_>,
 ) -> Option<Package> {
-    if names.is_empty() {
+    if hosts.sheets.sheets.is_empty() {
         return Some(target);
     }
     // The authoring pass needs only the object hosts. In particular it
     // never duplicates the original cell grid, strings, styles or formulas.
-    let mut hosts = model::Workbook::default();
-    hosts.sheets = names.into_iter().map(model::Sheet::new).collect();
+    let Hosts {
+        sheets: hosts,
+        drawings,
+    } = hosts;
     let bytes = xlsx::write::write(&hosts, PivotParts::default(), objects, recorder).ok()?;
     let graph = OpcPackage::from_vec(bytes, opc_source_limits(recorder.options()).ok()?).ok()?;
     let mut package = target.into_opc();
@@ -108,6 +151,27 @@ pub(in crate::sheet) fn attach(
         let target = targets.remove(&host.name)?;
         // The local authoring pass emits one worksheet per drawing host.
         let uri = PackURI::new(&format!("/xl/worksheets/sheet{}.xml", index + 1)).ok()?;
+        if !host.comments.is_empty() {
+            let mut notes = graph
+                .get_part(&uri)
+                .ok()?
+                .rels()
+                .iter()
+                .filter(|r| r.reltype() == rt::VML_DRAWING);
+            let name = notes.next()?.target_partname().ok()?;
+            let vml = graph.get_part(&name).ok()?;
+            if notes.next().is_some()
+                || package.contains_part(&name)
+                || vml.rels().iter().next().is_some()
+            {
+                return None;
+            }
+            package.try_add_part(vml.clone_part()).ok()?;
+            link_sheet(&mut package, &target, &name, true)?;
+        }
+        if index >= drawings {
+            continue;
+        }
         let mut rels = graph
             .get_part(&uri)
             .ok()?
@@ -134,7 +198,7 @@ pub(in crate::sheet) fn attach(
             package.try_add_part(child.clone_part()).ok()?;
         }
         package.try_add_part(part.clone_part()).ok()?;
-        link_sheet(&mut package, &target, &drawing)?;
+        link_sheet(&mut package, &target, &drawing, false)?;
     }
     Package::from_opc(package).ok()
 }

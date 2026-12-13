@@ -88,6 +88,7 @@ pub(crate) enum Data {
 /// A legacy note.
 #[derive(Clone)]
 pub(crate) struct Note {
+    pub(super) visible: bool,
     pub(super) object_id: u16,
     pub(super) row: u32,
     pub(super) col: u32,
@@ -317,6 +318,7 @@ pub(super) fn notes(records: Vec<sf::Note>) -> Vec<Note> {
     let mut notes: Vec<Note> = records
         .into_iter()
         .map(|record| Note {
+            visible: record.visible,
             object_id: record.object_id,
             row: u32::from(record.row),
             col: u32::from(record.column),
@@ -689,6 +691,7 @@ pub(super) const CHART: &[PropSpec] = &CHART_TABLE.readable();
 /// Note keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CommentKey {
+    Visible,
     Ref,
     Author,
     Text,
@@ -700,10 +703,12 @@ keyed!(CommentKey, CommentKey, COMMENT_TABLE, COMMENT_PROPS, COMMENT_KEYS, [
     entry(read("author", TEXT), Access::SetAndAdd(CommentKey::Author)) => Author,
     entry(read("text", TEXT), Access::SetAndAdd(CommentKey::Text)) => Text,
     entry(read("anchoredTo", TEXT), Access::Set(CommentKey::AnchoredTo)) => AnchoredTo,
+    entry(read("visible", BOOL), Access::Set(CommentKey::Visible)) => Visible,
 ], []);
 
 fn comment_value(note: &Note, key: CommentKey) -> Option<Value<'_>> {
     match key {
+        CommentKey::Visible => Some(Value::Bool(note.visible)),
         CommentKey::Ref => Some(text(note.reference.as_str())),
         CommentKey::Author => note.author.as_deref().map(text),
         CommentKey::Text => Some(text(&note.text)),

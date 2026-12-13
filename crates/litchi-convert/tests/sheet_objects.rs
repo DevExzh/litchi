@@ -1567,3 +1567,62 @@ fn replacing_a_shared_xls_picture_retargets_only_the_addressed_shape() {
         assert_eq!(part(&package, "/xl/media/image2.png"), png);
     }
 }
+
+#[test]
+fn shown_xls_note_keeps_its_visible_vml_host_in_both_targets() {
+    use litchi_xls::sheet_features::FeatureSet;
+    let input = std::fs::read(fixture("ole/xls/SimpleWithComments.xls")).unwrap();
+    let source = litchi_xls::Package::from_bytes(&input).unwrap();
+    let comments = source.sheet_features(0, FeatureSet::NOTES).unwrap().notes;
+    let old = comments
+        .iter()
+        .find(|n| n.row == 1 && n.column == 1)
+        .unwrap();
+    let mut edit = source.edit_sheet_features().unwrap();
+    assert!(
+        edit.set_note_visible(0, old.object_id, (0, 1), true)
+            .is_err()
+    );
+    edit.set_note_visible(0, old.object_id, (1, 1), true)
+        .unwrap();
+    let commit = edit.commit().unwrap();
+    assert_eq!(commit.diagnostics().operation_count(), 1);
+    let bytes = commit.patch().after();
+    for format in [FileFormat::Xlsx, FileFormat::Xlsb] {
+        let result = convert(bytes, format, &Options::new()).unwrap();
+        let package = if format == FileFormat::Xlsx {
+            open(&result.output)
+        } else {
+            assert!(
+                result
+                    .report
+                    .findings()
+                    .iter()
+                    .any(|f| f.category == Category::Comments)
+            );
+            assert!(matches!(
+                convert(
+                    bytes,
+                    format,
+                    &Options::new().on_loss(litchi_convert::OnLoss::Fail)
+                ),
+                Err(litchi_convert::Error::LossRefused { .. })
+            ));
+            let target = litchi_xlsb::Package::from_bytes(&result.output).unwrap();
+            let grid = target.workbook().unwrap().grid(0).unwrap().unwrap();
+            assert_eq!(grid.worksheet().comments()[1].text, old.text);
+            target.into_opc()
+        };
+        let vml = xml(&package, "/xl/drawings/vmlDrawing1.vml");
+        assert_eq!(vml.matches("<x:Visible/>").count(), 2);
+        assert!(
+            vml.split_once("<x:Row>1</x:Row>")
+                .unwrap()
+                .1
+                .split_once("</v:shape>")
+                .unwrap()
+                .0
+                .contains("<x:Visible/>")
+        );
+    }
+}

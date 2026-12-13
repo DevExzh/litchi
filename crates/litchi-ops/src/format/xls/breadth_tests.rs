@@ -882,3 +882,45 @@ fn replace_one_picture_without_changing_other_shapes_or_shared_data() {
         assert_eq!(file.to_bytes().unwrap(), before);
     }
 }
+
+#[test]
+fn comment_visibility_changes_only_the_requested_note_and_can_be_reversed() {
+    let source = std::fs::read(fixture("ole/xls/SimpleWithComments.xls")).unwrap();
+    let file = open_bytes(source.clone()).unwrap();
+    let path = "/sheet[1]/comment[2]";
+    let show = |f: &File, visible: bool| {
+        f.set(path, props! {Key::wire("visible")=>visible})
+            .unwrap()
+            .to_bytes()
+            .unwrap()
+    };
+    assert_eq!(show(&file, false), source);
+    let changed = show(&file, true);
+    let reopened = open_bytes(changed.clone()).unwrap();
+    assert_eq!(
+        property(&reopened, path, "visible").as_deref(),
+        Some("true")
+    );
+    assert_eq!(
+        property(&reopened, "/sheet[1]/comment[1]", "visible").as_deref(),
+        Some("false")
+    );
+    assert_eq!(
+        property(&reopened, path, "text"),
+        property(&file, path, "text")
+    );
+    assert_eq!(show(&reopened, true), changed);
+    let reverse = open_bytes(show(&reopened, false)).unwrap();
+    assert_eq!(
+        property(&reverse, path, "visible"),
+        property(&file, path, "visible")
+    );
+    assert!(
+        file.set(
+            path,
+            props! {Key::wire("visible")=>true,Key::wire("text")=>"different"}
+        )
+        .is_err()
+    );
+    assert_eq!(file.to_bytes().unwrap(), source);
+}

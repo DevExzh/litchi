@@ -966,6 +966,85 @@ impl Edit {
         Ok((layout, block, position, note_index))
     }
 
+    /// Set the visibility of an existing comment in both Note and its
+    /// OfficeArt text box. The cell and object id must identify the same note.
+    ///
+    /// # Errors
+    ///
+    /// Refuses an ambiguous, hidden-by-script or noncanonical shape, a missing
+    /// property, or disagreeing visibility bits.
+    pub fn set_note_visible(
+        &mut self,
+        sheet: usize,
+        object_id: u16,
+        cell: (u16, u16),
+        visible: bool,
+    ) -> Result<()> {
+        self.ensure_ready()?;
+        let invalid = || {
+            refused(
+                RefusalKind::UnsupportedTarget,
+                "the comment needs a unique matching Note, object and visibility property",
+            )
+        };
+        let (_, layout) = self.sheet(sheet)?;
+        let mut notes = layout
+            .tail()
+            .filter(|(_, r)| r.kind == NOTE)
+            .filter(|(_, r)| {
+                let bytes = r.payload(&self.stream);
+                (u16_at(bytes, 0), u16_at(bytes, 2)) == cell || u16_at(bytes, 6) == object_id
+            });
+        let (_, note) = notes.next().ok_or_else(invalid)?;
+        let bytes = note.payload(&self.stream);
+        if notes.next().is_some()
+            || object_id == 0
+            || bytes.len() < 12
+            || (u16_at(bytes, 0), u16_at(bytes, 2)) != cell
+            || u16_at(bytes, 6) != object_id
+        {
+            return Err(invalid());
+        }
+        let block = Block::parse(&self.stream, &layout)?.ok_or_else(invalid)?;
+        let at = block
+            .property_offset(object_id, 0x03bf)
+            .ok_or_else(invalid)?;
+        let shape = block
+            .objects
+            .iter()
+            .find(|o| o.obj == Some((0x19, object_id)))
+            .ok_or_else(invalid)?;
+        if shape.ole.is_some()
+            || shape.shape_id == 0
+            || block
+                .objects
+                .iter()
+                .filter(|o| o.shape_id == shape.shape_id)
+                .count()
+                != 1
+        {
+            return Err(invalid());
+        }
+        let flags = self
+            .drawing_offset(&layout, &block, object_id, at, 4)
+            .ok_or_else(invalid)?;
+        let old = u32_at(&self.stream, flags);
+        let note_flags = u16_at(bytes, 4);
+        if old & 0x0002_0000 == 0
+            || old & (old >> 16) & 0x0180 != 0
+            || (old & 2 == 0) != (note_flags & 2 != 0)
+        {
+            return Err(invalid());
+        }
+        let next = (old & !2) | (u32::from(!visible) << 1);
+        let show = (note_flags & !2) | (u16::from(visible) << 1);
+        let at = note.start + 8;
+        self.operations = self.next_operation()?;
+        self.stream[flags..flags + 4].copy_from_slice(&next.to_le_bytes());
+        self.stream[at..at + 2].copy_from_slice(&show.to_le_bytes());
+        Ok(())
+    }
+
     /// Change the author, text and cell of the note on a cell.
     ///
     /// # Errors

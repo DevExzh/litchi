@@ -121,10 +121,9 @@ pub fn xls_to_xlsb(
     let mut input = xls::read::read_with_drawings(source, FileFormat::Xlsb, &mut recorder, true)?;
     let styles = xls::binary_styles::Styles::prepare(&mut input.workbook, &mut recorder)?;
     let package = xlsb::write::write(&input.workbook, &input.indexed_operands, &mut recorder)?;
-    drop(input.workbook);
+    let hosts = xls::binary::hosts(input.drawing_hosts, input.workbook);
     if let Some(package) = styles.apply(package)
-        && let Some(package) =
-            xls::binary::attach(package, input.drawing_hosts, input.objects, &mut recorder)
+        && let Some(package) = xls::binary::attach(package, hosts, input.objects, &mut recorder)
     {
         return Ok(recorder.finish(package));
     }
