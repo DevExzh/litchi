@@ -281,6 +281,7 @@ impl Pptx {
         let parent_path = crate::node::Project::path(&resolved).to_string();
         drop(resolved);
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
+        super::write::request::Request::for_add(Kind::Paragraph, node.props(), limits)?;
         let values = super::write::text::admit_for(
             &PARAGRAPH_WRITE_TABLE,
             node.props(),
@@ -346,6 +347,7 @@ impl Pptx {
         drop(resolved);
         let located = text_body(&paragraph)?;
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
+        super::write::request::Request::for_add(Kind::Run, node.props(), limits)?;
         let values =
             super::write::text::admit_for(&RUN_WRITE_TABLE, node.props(), Operation::Add, limits)?;
         if values

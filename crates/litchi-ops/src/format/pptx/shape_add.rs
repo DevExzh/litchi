@@ -39,12 +39,7 @@ impl Pptx {
             .with_suggestion("omit placement or use Placement::End"));
         }
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
-        const GEOMETRY_BYTES: usize = 4 * size_of::<i64>();
-        bound(
-            LimitKind::StagedBytes,
-            GEOMETRY_BYTES,
-            limits.max_staged_bytes(),
-        )?;
+        super::write::request::Request::for_add(Kind::Shape, node.props(), limits)?;
         let mut text = None;
         let mut geometry = [None; 4];
         // Run and paragraph formatting of the new body (`size`, `bold`, ...).
@@ -70,11 +65,6 @@ impl Pptx {
                             None => "",
                             _ => unreachable!("text coercion"),
                         };
-                        bound(
-                            LimitKind::StagedBytes,
-                            value.len().saturating_add(GEOMETRY_BYTES),
-                            limits.max_staged_bytes(),
-                        )?;
                         validate_text(value)?;
                         let mut owned = String::new();
                         owned

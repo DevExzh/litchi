@@ -947,3 +947,111 @@ fn a_mixed_run_change_shares_one_physical_range() {
         }
     }
 }
+
+#[test]
+fn insertions_reserve_one_budget_for_all_fields_and_decoded_bytes() {
+    use base64::Engine as _;
+    use litchi_ops::NewNode;
+    let a = "A".repeat(128);
+    let b = "B".repeat(128);
+    let alt = "C".repeat(4096);
+    let mut image = vec![0; 11988];
+    image[..3].copy_from_slice(&[0xff, 0xd8, 0xff]);
+    let src = format!(
+        "data:image/jpeg;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(&image)
+    );
+    let url = "https://example.org/r";
+    let para = "/slide[1]/shape[1]/paragraph[1]";
+    let slide = "/slide[1]";
+    for file in owners(&fixture("ooxml/pptx/shapes.pptx")) {
+        let original = file.to_bytes().unwrap();
+        for (path, kind, fields, cost) in [
+            (
+                para,
+                "run",
+                vec![("text", a.as_str()), ("font.ea", b.as_str())],
+                128 + 128 + 64,
+            ),
+            (
+                SHAPE,
+                "paragraph",
+                vec![("text", &a), ("lang", &b)],
+                128 + 128 + 64,
+            ),
+            (
+                slide,
+                "shape",
+                vec![
+                    ("width", "2in"),
+                    ("height", "1in"),
+                    ("text", &a),
+                    ("font.ea", &a),
+                    ("font.cs", &b),
+                ],
+                32 + 384 + 64,
+            ),
+            (
+                slide,
+                "shape",
+                vec![
+                    ("width", "2in"),
+                    ("height", "1in"),
+                    ("text", &a),
+                    ("link", url),
+                    ("tooltip", &b),
+                ],
+                32 + 256 + url.len(),
+            ),
+            (
+                slide,
+                "picture",
+                vec![("src", &src), ("alt", &alt), ("cropLeft", "10")],
+                image.len() + 32 + 4096 + 64,
+            ),
+            (
+                slide,
+                "picture",
+                vec![("src", &src), ("name", &a), ("alt", &b), ("link", url)],
+                image.len() + 32 + 256 + url.len(),
+            ),
+        ] {
+            for reverse in [false, true] {
+                let mut ordered = fields.clone();
+                if reverse {
+                    ordered.reverse();
+                }
+                for limit in [cost - 1, cost] {
+                    let node = ordered.iter().fold(NewNode::wire(kind), |n, &(key, v)| {
+                        n.prop(Key::wire(key), v)
+                    });
+                    let options = EditOptions::new().semantic_limits(
+                        SemanticLimits::builder()
+                            .max_staged_bytes(limit)
+                            .unwrap()
+                            .build()
+                            .unwrap(),
+                    );
+                    let added = file.edit_with_options(options, |tx| tx.add(path, node));
+                    if limit < cost {
+                        assert_eq!(
+                            added.err().map(|e| e.code()),
+                            Some(Code::LimitExceeded),
+                            "{kind} at {limit}"
+                        );
+                    } else {
+                        let committed = added.unwrap_or_else(|e| panic!("{kind} at {limit}: {e}"));
+                        assert!(committed.diagnostics().changed());
+                        assert!(
+                            committed
+                                .file()
+                                .get(committed.value().to_string().as_str())
+                                .is_ok()
+                        );
+                    }
+                    assert!(file.to_bytes().unwrap() == original);
+                }
+            }
+        }
+    }
+}

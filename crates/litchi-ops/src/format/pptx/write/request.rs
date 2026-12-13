@@ -195,6 +195,23 @@ pub(in crate::format::pptx) struct Request {
 
 impl Request {
     pub(super) fn admit(kind: Kind, props: &Props<'_>, limits: &SemanticLimits) -> Result<Self> {
+        Self::prepare(kind, props, limits, Operation::Set)
+    }
+
+    pub(in crate::format::pptx) fn for_add(
+        kind: Kind,
+        props: &Props<'_>,
+        limits: &SemanticLimits,
+    ) -> Result<Self> {
+        Self::prepare(kind, props, limits, Operation::Add)
+    }
+
+    fn prepare(
+        kind: Kind,
+        props: &Props<'_>,
+        limits: &SemanticLimits,
+        operation: Operation,
+    ) -> Result<Self> {
         let mut request = Self::default();
         let mut fields = Vec::new();
         fields
@@ -221,7 +238,11 @@ impl Request {
                 }
             }
         }
-        request.charge(kind, props, &fields)?;
+        if matches!(operation, Operation::Add) {
+            request.charge_insert(kind, &fields);
+        } else {
+            request.charge(kind, props, &fields)?;
+        }
         request.check_limit(limits)?;
         Ok(request)
     }
@@ -301,6 +322,35 @@ impl Request {
         let total = &mut self.charges[owner as usize];
         *total = total.saturating_add(bytes);
     }
+    /// Reserve every retained part of the insertion before any owner
+    /// starts staging. The picture reader uses the balance for decoded
+    /// image bytes, including when the source is a file rather than a URI.
+    fn charge_insert(&mut self, kind: Kind, fields: &[Field<'_>]) {
+        if matches!(kind, Kind::Shape | Kind::Picture) {
+            self.add(Owner::Frame, size_of::<[i64; 4]>());
+        }
+        let mut format = matches!(kind, Kind::Run | Kind::Paragraph);
+        for field in fields {
+            let bytes = field.value.as_text().map_or(0, str::len);
+            match field.key {
+                "src" if kind == Kind::Picture => {},
+                "x" | "y" | "width" | "height" => {},
+                "link" | "tooltip" => self.add(Owner::Hyperlink, bytes),
+                "name" | "alt" => self.add(Owner::Frame, bytes),
+                "text" => self.add(Owner::Body, bytes),
+                key => {
+                    format = true;
+                    if matches!(key, "font" | "font.latin" | "font.ea" | "font.cs" | "lang") {
+                        self.add(Owner::Body, bytes);
+                    }
+                },
+            }
+        }
+        if format {
+            self.add(Owner::Body, text::FORMAT_BYTES);
+        }
+    }
+
     fn charge(&mut self, kind: Kind, props: &Props<'_>, fields: &[Field<'_>]) -> Result<()> {
         let mut metadata_fields = Props::new();
         let mut frame = false;

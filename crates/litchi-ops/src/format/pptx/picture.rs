@@ -88,7 +88,10 @@ pub(super) fn read_source(src: &str, maximum: usize) -> Result<Vec<u8>> {
     data.try_reserve_exact(usize::try_from(length).unwrap_or(0))
         .map_err(allocation)?;
     std::fs::File::open(src)
-        .and_then(|file| file.take(maximum as u64 + 1).read_to_end(&mut data))
+        .and_then(|file| {
+            file.take((maximum as u64).saturating_add(1))
+                .read_to_end(&mut data)
+        })
         .map_err(|source| crate::Error::from(source).with_property_wire("src"))?;
     bound(LimitKind::StagedBytes, data.len(), maximum)?;
     Ok(data)
@@ -116,6 +119,7 @@ impl Pptx {
             .with_suggestion("omit placement or use Placement::End"));
         }
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
+        let request = super::write::request::Request::for_add(Kind::Picture, node.props(), limits)?;
         let mut src = None;
         let mut name = None;
         let mut alt = None;
@@ -175,7 +179,8 @@ impl Pptx {
         let src = src.ok_or_else(|| {
             error(Code::MissingProperty, "pictures require a src").with_property_wire("src")
         })?;
-        let data = read_source(&src, limits.max_staged_bytes())?;
+        let balance = request.limits(super::write::request::Owner::Payload, limits);
+        let data = read_source(&src, balance.max_staged_bytes())?;
         let (content_type, extension) = classify(&data).ok_or_else(|| {
             error(
                 Code::UnsupportedCapability,
