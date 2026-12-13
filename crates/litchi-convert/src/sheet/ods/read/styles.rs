@@ -17,6 +17,7 @@ pub(super) struct Formats<'a> {
     named_xfs: HashMap<String, u32>,
     fallback_formats: HashMap<(u32, u16), u32>,
     scientific: HashMap<u16, u8>,
+    locked_columns: HashMap<u32, u32>,
     clock: Option<u16>,
     timestamp: Option<u16>,
     audited: HashSet<Node<'a, 'a>>,
@@ -30,6 +31,7 @@ impl<'a> Formats<'a> {
             named_xfs: HashMap::new(),
             fallback_formats: HashMap::new(),
             scientific: HashMap::new(),
+            locked_columns: HashMap::new(),
             clock: None,
             timestamp: None,
             audited: HashSet::new(),
@@ -493,6 +495,19 @@ impl<'a> Formats<'a> {
                 xf.number_format = format;
                 intern(&mut styles.cell_xfs, xf)
             })
+    }
+    /// Retain the selected column's visual format when an incompatible
+    /// row lock prevents opening the cell to edits.
+    pub(super) fn with_lock(&mut self, styles: &mut Styles, base: u32) -> u32 {
+        *self.locked_columns.entry(base).or_insert_with(|| {
+            let mut xf = styles.cell_xfs[base as usize].clone();
+            xf.locked = true;
+            // Keep a nonzero XF. The binary writer's implicit Normal
+            // uses different font metrics from an explicit Calc style.
+            let index = styles.cell_xfs.len() as u32;
+            styles.cell_xfs.push(xf);
+            index
+        })
     }
     fn font(&self, family: &str, name: &str, mut font: Font) -> Font {
         let a = |ns, key| {

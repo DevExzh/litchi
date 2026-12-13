@@ -98,6 +98,19 @@ pub(in crate::sheet) fn read_for_target(
         )?;
     }
     formats.named_styles(common.iter().chain([&doc]), &mut book, target, rec)?;
+    // A default-style attribute alone does not unlock implicit Calc
+    // cells. Avoid making it the binary workbook's global permission.
+    // Explicit named and local styles still resolve their own locks.
+    let implicit_lock = target == FileFormat::Xlsb
+        && !book.styles.cell_xfs[0].locked
+        && formats.styles.get("table-cell", "Default").is_none()
+        && body.children().any(|t| {
+            t.has_tag_name((TABLENS, "table"))
+                && matches!(t.attribute((TABLENS, "protected")), Some("true" | "1"))
+        });
+    if implicit_lock {
+        book.styles.cell_xfs[0].locked = true;
+    }
     let mut retained = 0u64;
     let mut binary_cells = 0u64;
     let mut ambiguous_outline = None;
@@ -126,7 +139,7 @@ pub(in crate::sheet) fn read_for_target(
         }
         sheet.protection.protected =
             matches!(table.copied((TABLENS, "protected")), Some("true" | "1"));
-        if sheet.protection.protected && !book.styles.cell_xfs[0].locked {
+        if sheet.protection.protected && (implicit_lock || !book.styles.cell_xfs[0].locked) {
             // Calc can keep an implicit cell locked despite an unlocked
             // default style. The Excel writers apply the workbook XF.
             rec.degraded(Category::Protection, loc, Reason::Approximated)?;
@@ -1618,6 +1631,14 @@ impl Grid<'_, '_, '_> {
                     && self.book.styles.cell_xfs[row as usize].locked
                         != self.book.styles.cell_xfs[col as usize].locked
                 {
+                    // The row already reported the conflicting defaults.
+                    // An ambiguous inherited format cannot grant edit access
+                    // on a protected binary sheet.
+                    if self.target == FileFormat::Xlsb
+                        && self.book.styles.cell_xfs[row as usize].locked
+                    {
+                        return self.formats.with_lock(&mut self.book.styles, col);
+                    }
                     return col;
                 }
                 row_xf.or(column_xf).unwrap_or(0)

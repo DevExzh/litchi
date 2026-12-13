@@ -2204,3 +2204,43 @@ fn scientific_values_keep_space_for_the_exponent_and_sign() {
         assert_eq!(cols[2].width, Some(1_440_000.0 / (9525.0 * 7.0)));
     }
 }
+
+#[test]
+fn binary_defaults_do_not_open_ambiguous_protected_cells() {
+    use crate::shared::odf::package::{StylesXml, sample_with_styles};
+    let styles=StylesXml{
+        styles:r#"<style:default-style style:family="table-cell"><style:table-cell-properties style:cell-protect="none"/></style:default-style>"#.into(),
+        ..Default::default()
+    };
+    let auto = r##"<style:style style:name="Open" style:family="table-cell"><style:table-cell-properties style:cell-protect="none" fo:background-color="#00bb44"/></style:style>
+        <style:style style:name="Lock" style:family="table-cell"><style:table-cell-properties style:cell-protect="protected"/></style:style>"##;
+    let table = r#"<table:table table:name="Sheet" table:protected="true">
+        <table:table-column table:default-cell-style-name="Open"/><table:table-column/>
+        <table:table-row table:default-cell-style-name="Lock"><table:table-cell office:value-type="float" office:value="1"/></table:table-row>
+        <table:table-row><table:table-cell table:style-name="Open" office:value-type="float" office:value="2"/>
+        <table:table-cell office:value-type="float" office:value="3"/></table:table-row></table:table>"#;
+    let bytes = sample_with_styles(Kind::Spreadsheet, auto, table, &styles);
+    let result = convert(&bytes, FileFormat::Xlsb, &Options::new()).unwrap();
+    assert!(
+        result
+            .report
+            .findings_in(Category::Protection)
+            .next()
+            .is_some()
+    );
+    let pkg = litchi_xlsb::Package::from_bytes(&result.output).unwrap();
+    let book = pkg.workbook().unwrap();
+    use litchi_core::sheet::Worksheet as _;
+    let grid = book.grid(0).unwrap().unwrap();
+    let locks = grid
+        .worksheet()
+        .cells()
+        .map(|c| {
+            book.style_details()
+                .format(c.unwrap().style_id() as usize)
+                .unwrap()
+                .locked
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(locks, [true, false, true]);
+}
