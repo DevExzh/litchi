@@ -525,7 +525,16 @@ fn is_xml_1_0(character: char) -> bool {
 }
 
 pub(crate) fn validate_palette(value: &Palette) -> Result<()> {
+    validate_name("color palette", value.name())?;
+    validate_slots(value)
+}
+
+pub(super) fn retained_palette(value: &Palette) -> Result<()> {
     validate_label("color palette", value.name())?;
+    validate_slots(value)
+}
+
+fn validate_slots(value: &Palette) -> Result<()> {
     if value.values.len() != Slot::ALL.len()
         || Slot::ALL.iter().any(|slot| value.color(*slot).is_none())
     {
@@ -555,6 +564,21 @@ pub(crate) fn validate_palette(value: &Palette) -> Result<()> {
 }
 
 pub(crate) fn validate_fonts(value: &FontSet) -> Result<()> {
+    check_faces(value, |kind, script| {
+        ScriptCode::new(script.code.as_str())
+            .map_err(|_| invalid(format!("invalid {kind} script code")))?;
+        validate_name("script typeface", &script.typeface)
+    })
+}
+
+pub(super) fn retained_fonts(value: &FontSet) -> Result<()> {
+    check_faces(value, |_, script| {
+        validate_label("theme script", script.code.as_str())?;
+        validate_label("script typeface", &script.typeface)
+    })
+}
+
+fn check_faces(value: &FontSet, check: impl Fn(&str, &Script) -> Result<()>) -> Result<()> {
     validate_name("font set", value.name())?;
     for (kind, face) in [("major", value.major()), ("minor", value.minor())] {
         validate_name(kind, &face.latin)?;
@@ -574,8 +598,7 @@ pub(crate) fn validate_fonts(value: &FontSet) -> Result<()> {
             return Err(invalid(format!("{kind} font has too many script entries")));
         }
         for script in &face.scripts {
-            validate_label("theme script", script.code.as_str())?;
-            validate_label("script typeface", &script.typeface)?;
+            check(kind, script)?;
         }
     }
     Ok(())

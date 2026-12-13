@@ -221,6 +221,25 @@ pub fn read(xml: &[u8], limits: Limits) -> Result<Theme> {
     })
 }
 
+/// Read a producer theme for a targeted scheme replacement. Empty
+/// labels and opaque script bindings survive edits to other slots. This
+/// representation is not the validated document theme.
+///
+/// # Errors
+/// Rejects missing schemes, invalid namespace declarations and exceeded limits.
+pub fn read_for_edit(xml: &[u8], limits: Limits) -> Result<Theme> {
+    let parsed = parse_part(xml, "theme", limits, true)?;
+    Ok(Theme {
+        name: parsed.name.unwrap_or_default(),
+        colors: parsed
+            .colors
+            .ok_or_else(|| invalid("theme has no color palette"))?,
+        fonts: parsed
+            .fonts
+            .ok_or_else(|| invalid("theme has no font set"))?,
+    })
+}
+
 /// Parse a theme override, retaining only its typed color and font schemes.
 /// # Errors
 ///
@@ -258,7 +277,7 @@ pub fn replace_scheme(
     // An edit to a different typeface may carry opaque script bindings
     // through the fragment. Do not admit a new, invalid code that way.
     if !replacement_stats.unrecognized_scripts.is_empty() {
-        let source = read(xml, limits)?;
+        let source = read_for_edit(xml, limits)?;
         let faces = [source.fonts.major(), source.fonts.minor()];
         for (face, index, code) in &replacement_stats.unrecognized_scripts {
             if faces[*face]
@@ -334,7 +353,7 @@ pub fn scheme_replacement_range(xml: &[u8], local: &[u8], limits: Limits) -> Res
 /// bound, or an underlying XML, MCE, I/O, or formatting operation fails.
 pub fn encode_palette_fragment(value: &Palette, limits: Limits) -> Result<Vec<u8>> {
     let limits = limits.validate()?;
-    validate_palette(value)?;
+    super::model::retained_palette(value)?;
     preflight_palette(value, true, limits)?;
     let output_len = serialized_palette_len(value, true)?;
     let mut output = output_string(output_len, limits)?;
@@ -348,7 +367,7 @@ pub fn encode_palette_fragment(value: &Palette, limits: Limits) -> Result<Vec<u8
 /// bound, or an underlying XML, MCE, I/O, or formatting operation fails.
 pub fn encode_fonts_fragment(value: &FontSet, limits: Limits) -> Result<Vec<u8>> {
     let limits = limits.validate()?;
-    validate_fonts(value)?;
+    super::model::retained_fonts(value)?;
     preflight_fonts(value, true, limits)?;
     let output_len = serialized_fonts_len(value, true)?;
     let mut output = output_string(output_len, limits)?;
@@ -751,6 +770,7 @@ fn output_string(length: usize, limits: Limits) -> Result<String> {
 
 #[derive(Default)]
 struct Parsed {
+    editing: bool,
     name: Option<String>,
     colors: Option<Palette>,
     fonts: Option<FontSet>,
@@ -814,6 +834,10 @@ fn is_font_face_parent(stack: &[Frame]) -> bool {
 }
 
 fn parse(xml: &[u8], root_name: &str, limits: Limits) -> Result<Parsed> {
+    parse_part(xml, root_name, limits, false)
+}
+
+fn parse_part(xml: &[u8], root_name: &str, limits: Limits, editing: bool) -> Result<Parsed> {
     let limits = limits.validate()?;
     if xml.len() > limits.max_xml_bytes {
         return Err(limit(LimitKind::XmlBytes, xml.len(), limits.max_xml_bytes));
@@ -826,13 +850,20 @@ fn parse(xml: &[u8], root_name: &str, limits: Limits) -> Result<Parsed> {
             limits.max_xml_bytes,
         ));
     }
-    let mut reader = NsReader::from_reader(processed.as_ref());
+    let mut reader = if editing {
+        NsReader::strict(processed.as_ref())
+    } else {
+        NsReader::from_reader(processed.as_ref())
+    };
     reader.config_mut().check_end_names = true;
     reader
         .resolver_mut()
         .set_max_declarations_per_element(limits.max_namespace_declarations);
     let mut stack: Vec<Frame> = Vec::new();
-    let mut parsed = Parsed::default();
+    let mut parsed = Parsed {
+        editing,
+        ..Parsed::default()
+    };
     let mut palette_name = String::new();
     let mut palette_values: Vec<(Slot, Color)> = Vec::new();
     let mut current_slot = None;
@@ -1019,10 +1050,11 @@ fn open(
             return Err(invalid("theme contains multiple color palettes"));
         }
         palette_name.clear();
-        palette_name.push_str(
-            &attr(element, b"name", decoder, limits)?
-                .ok_or_else(|| invalid("color scheme lacks its name attribute"))?,
-        );
+        let name = attr(element, b"name", decoder, limits)?;
+        if parsed.editing && name.is_none() {
+            return Err(invalid("color scheme lacks its name attribute"));
+        }
+        palette_name.push_str(name.as_deref().unwrap_or_default());
     } else if drawingml
         && depth == scheme_depth
         && local == b"fontScheme"
@@ -1113,9 +1145,14 @@ fn open(
                         attr(element, b"typeface", decoder, limits)?.unwrap_or_default();
                 },
                 b"font" => face.scripts.push(super::model::Script {
-                    code: ScriptCode::from_source(
-                        attr(element, b"script", decoder, limits)?.unwrap_or_default(),
-                    )?,
+                    code: {
+                        let code = attr(element, b"script", decoder, limits)?.unwrap_or_default();
+                        if parsed.editing {
+                            ScriptCode::from_source(code)?
+                        } else {
+                            ScriptCode::new(code)?
+                        }
+                    },
                     typeface: attr(element, b"typeface", decoder, limits)?
                         .ok_or_else(|| invalid("script face lacks typeface"))?,
                 }),
@@ -1148,7 +1185,11 @@ fn close(
         let palette = palette_values
             .drain(..)
             .fold(palette, |palette, (slot, color)| palette.with(slot, color));
-        validate_palette(&palette)?;
+        if parsed.editing {
+            super::model::retained_palette(&palette)?;
+        } else {
+            validate_palette(&palette)?;
+        }
         parsed.colors = Some(palette);
     } else if drawingml
         && local == b"fontScheme"
@@ -1165,7 +1206,11 @@ fn close(
             .minor
             .ok_or_else(|| invalid("font set lacks a minor face"))?;
         let value = FontSet::new(fonts.name, major, minor);
-        validate_fonts(&value)?;
+        if parsed.editing {
+            super::model::retained_fonts(&value)?;
+        } else {
+            validate_fonts(&value)?;
+        }
         parsed.fonts = Some(value);
     } else if drawingml
         && current_slot.is_some()
@@ -1217,7 +1262,9 @@ fn attr(
                 limits.max_attribute_value_bytes,
             )?;
             value = Some(
-                crate::lexical::decode(element.local_name().as_ref(), &attribute, decoder)?
+                attribute
+                    .decoded_and_normalized_value(quick_xml::XmlVersion::Explicit1_0, decoder)
+                    .map_err(|error| Error::Xml(error.to_string()))?
                     .into_owned(),
             );
         }
@@ -3033,7 +3080,8 @@ mod tests {
             "<a:clrScheme name=\"\"",
             1,
         );
-        let theme = read(empty.as_bytes()).unwrap();
+        assert!(read(empty.as_bytes()).is_err());
+        let theme = super::read_for_edit(empty.as_bytes(), Limits::DEFAULT).unwrap();
         assert_eq!(theme.colors.name(), "");
         let fragment = encode_palette_fragment(&theme.colors).unwrap();
         assert!(replace_scheme(empty.as_bytes(), b"clrScheme", &fragment).is_ok());

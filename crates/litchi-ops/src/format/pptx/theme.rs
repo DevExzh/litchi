@@ -240,14 +240,10 @@ impl Pptx {
         if steps.len() != 1 || !steps[0].name().eq_ignore_ascii_case("theme") {
             return Ok(None);
         }
-        // Resolve the path for its diagnostics (a predicate, a missing theme).
-        let node = crate::path::resolve::get(&super::Nav::new(self), path)?;
-        let super::node::Item::Theme(item) = node.item() else {
-            return Ok(None);
-        };
+        if !steps[0].predicates().is_empty() {
+            crate::path::resolve::get(&super::Nav::new(self), path)?;
+        }
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
-        let theme = Arc::clone(&item.theme);
-        drop(node);
         let mut colors: Vec<(Slot, Color)> = Vec::new();
         let mut faces: Vec<(bool, Writing, String)> = Vec::new();
         let mut name = None;
@@ -278,9 +274,7 @@ impl Pptx {
                     };
                     let hex = rgb_hex(&color)?;
                     let next = Color::rgb(&hex).map_err(leaf_error)?;
-                    if theme.colors.color(slot).and_then(reported_rgb) != reported_rgb(&next) {
-                        colors.push((slot, next));
-                    }
+                    colors.push((slot, next));
                 } else if let Some((major, script)) = typeface(key) {
                     let text = match value {
                         Some(Scalar::Text(text)) => text,
@@ -306,6 +300,12 @@ impl Pptx {
         let mut native = base
             .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
             .map_err(super::write::native_error)?;
+        let theme = native
+            .theme_for_update()?
+            .ok_or_else(|| error(Code::PathNotFound, "the presentation has no theme"))?;
+        colors.retain(|(slot, next)| {
+            theme.colors.color(*slot).and_then(reported_rgb) != reported_rgb(next)
+        });
         if !colors.is_empty() || name.is_some() {
             let next = palette(&theme.colors, name.as_deref(), &colors);
             native

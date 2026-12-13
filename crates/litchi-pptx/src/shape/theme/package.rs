@@ -106,6 +106,15 @@ pub fn load(package: &OpcPackage, theme_name: &str) -> Result<Theme> {
     )?)
 }
 
+pub(crate) fn load_for_edit(package: &OpcPackage, theme_name: &str) -> Result<Theme> {
+    let uri = uri(theme_name, "theme part")?;
+    require_type(package, &uri, ct::OFC_THEME)?;
+    Ok(codec::read_for_edit(
+        package.get_part(&uri)?.blob(),
+        codec::Limits::DEFAULT,
+    )?)
+}
+
 /// Read the permissive summary view used by producer-facing theme inspection.
 ///
 /// # Errors
@@ -143,18 +152,18 @@ pub(crate) fn put_colors(
         &codec::encode_palette_fragment(colors, codec::Limits::DEFAULT)?,
         codec::Limits::DEFAULT,
     )?;
-    if codec::read(&patched, codec::Limits::DEFAULT)?.colors != *colors {
+    if codec::read_for_edit(&patched, codec::Limits::DEFAULT)?.colors != *colors {
         return Err(invalid("color palette did not survive theme read-back"));
     }
     // A palette that patches to the stored bytes publishes nothing, so an
     // exact no-op keeps a signed package byte for byte.
     if patched == original {
-        return validate(package);
+        return validate_graph(package, true);
     }
     refuse_signed_change(package)?;
     package.get_part_mut(&uri)?.set_blob(patched);
     settle_unsigned_change(package)?;
-    validate(package)
+    validate_graph(package, true)
 }
 
 /// Replace only the font set of an existing theme part.
@@ -179,18 +188,18 @@ pub(crate) fn put_fonts(package: &mut OpcPackage, theme_name: &str, fonts: &Font
         &codec::encode_fonts_fragment(fonts, codec::Limits::DEFAULT)?,
         codec::Limits::DEFAULT,
     )?;
-    if codec::read(&patched, codec::Limits::DEFAULT)?.fonts != *fonts {
+    if codec::read_for_edit(&patched, codec::Limits::DEFAULT)?.fonts != *fonts {
         return Err(invalid("font set did not survive theme read-back"));
     }
     // A font set that patches to the stored bytes publishes nothing, so an
     // exact no-op keeps a signed package byte for byte.
     if patched == original {
-        return validate(package);
+        return validate_graph(package, true);
     }
     refuse_signed_change(package)?;
     package.get_part_mut(&uri)?.set_blob(patched);
     settle_unsigned_change(package)?;
-    validate(package)
+    validate_graph(package, true)
 }
 
 /// Create or replace a slide/layout theme override.
@@ -328,6 +337,10 @@ pub(crate) fn remove_override(package: &mut OpcPackage, parent_name: &str) -> Re
 ///
 /// Returns an error if the input cannot be read or is malformed.
 pub fn validate(package: &OpcPackage) -> Result<()> {
+    validate_graph(package, false)
+}
+
+fn validate_graph(package: &OpcPackage, editing: bool) -> Result<()> {
     for part in package.iter_parts() {
         if part.content_type() == ct::PML_SLIDE_MASTER {
             let mut themes = part
@@ -348,7 +361,12 @@ pub fn validate(package: &OpcPackage) -> Result<()> {
             }
             let target = theme.target_partname()?;
             require_type(package, &target, ct::OFC_THEME)?;
-            let _ = codec::read(package.get_part(&target)?.blob(), codec::Limits::DEFAULT)?;
+            let read = if editing {
+                codec::read_for_edit
+            } else {
+                codec::read
+            };
+            let _ = read(package.get_part(&target)?.blob(), codec::Limits::DEFAULT)?;
         }
         if matches!(part.content_type(), ct::PML_SLIDE | ct::PML_SLIDE_LAYOUT) {
             for relationship in part.rels().iter().filter(|r| is_override_rel(r.reltype())) {
