@@ -422,7 +422,7 @@ pub(crate) fn run_value(properties: &RunProperties, key: RunKey) -> Option<Value
         RunKey::Spacing => properties
             .spacing
             .and_then(|spacing| Value::number(f64::from(spacing.get()) / 100.0)),
-        RunKey::Baseline => properties.baseline.map(|baseline| {
+        RunKey::Baseline => properties.baseline.filter(|v| *v != 0).map(|baseline| {
             Value::Text(Cow::Owned(format!(
                 "{}%",
                 decimal(f64::from(baseline) / 1_000.0, 3)
@@ -434,7 +434,10 @@ pub(crate) fn run_value(properties: &RunProperties, key: RunKey) -> Option<Value
             .as_ref()
             .and_then(drawing_color)
             .map(Value::Color),
-        RunKey::Cap => properties.caps.map(|caps| Value::Token(caps.token())),
+        RunKey::Cap => properties
+            .caps
+            .filter(|caps| *caps != litchi_drawingml::text::Caps::None)
+            .map(|caps| Value::Token(caps.token())),
         RunKey::Kern => properties
             .kerning
             .map(|kerning| Value::Int(i64::from(kerning.get()))),

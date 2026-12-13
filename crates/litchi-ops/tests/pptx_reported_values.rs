@@ -33,7 +33,7 @@ fn check_unreadable(path: &Path, node: &str, error: &litchi_ops::Error) {
         error.code(),
     ) {
         (Some("scatter-chart.pptx"), "/slide[1]/chart[1]", litchi_ops::Code::CorruptFile)
-        | (Some("modern-comments.pptx"), "/" | "/theme", litchi_ops::Code::InvalidValue) => {},
+        | (Some("modern-comments.pptx"), "/theme", litchi_ops::Code::InvalidValue) => {},
         _ => panic!("{} {node}: {error}", path.display()),
     }
 }
