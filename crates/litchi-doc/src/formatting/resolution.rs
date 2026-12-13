@@ -77,7 +77,8 @@ impl RunFormatting {
         self.masked_latin == Some(language)
     }
 
-    /// Whether both interpretations agree on a single Boolean property.
+    /// Whether the direct operands and both style interpretations permit
+    /// skipping an assignment of this Boolean value.
     #[must_use]
     pub fn has_toggle_value(&self, property: FormatChecks, value: bool) -> bool {
         self.toggles.matches(property, value) && !self.ordered_format_checks().contains(property)
@@ -111,7 +112,7 @@ impl RunFormatting {
     }
 }
 
-fn toggle_values(style: &CharacterProperties) -> FormatChecks {
+pub(crate) fn toggle_values(style: &CharacterProperties) -> FormatChecks {
     let mut toggles = FormatChecks::empty();
     toggles.set(FormatChecks::BOLD, style.is_bold == Some(true));
     toggles.set(FormatChecks::ITALIC, style.is_italic == Some(true));
@@ -487,7 +488,11 @@ impl crate::Document {
         let style = self.formatting_paragraph(run)?.and_then(|p| p.style_index);
         let mut spans = Vec::new();
         for (_, group) in self.character_groups(run) {
-            spans.push(resolve(self.stylesheet(), style, group, true)?);
+            let mut span = resolve(self.stylesheet(), style, group, true)?;
+            // A purely inherited value must also be visible through the
+            // original inline projection before an edit can be skipped.
+            span.ordered |= toggle_values(run.properties()) ^ toggle_values(&span.properties);
+            spans.push(span);
         }
         if spans.is_empty() {
             spans.push(RunFormatting::defaults(run.properties()));
@@ -543,8 +548,9 @@ impl From<&CharacterProperties> for RunValues {
 }
 
 impl crate::Document {
-    /// The first stored span's formatting for a run-property query.
-    /// This does not consult the LibreOffice interpretation.
+    /// Run-property queries retain the inline view, including table styles.
+    /// Resolve the additional spacing and proofing fields separately. For
+    /// an explicit underline, use the stored KUL for exact token round trips.
     ///
     /// # Errors
     ///
@@ -559,7 +565,17 @@ impl crate::Document {
         if let Some((_, group)) = self.character_groups(run).next() {
             let style = paragraph.and_then(|p| p.style_index);
             let span = resolve(self.stylesheet(), style, group, false)?;
-            return Ok(RunValues::from(&span.properties));
+            let mut values = RunValues::from(run.properties());
+            let explicit = RunValues::from(&span.properties);
+            values.spacing = explicit.spacing;
+            values.languages = explicit.languages;
+            if Grpprl::parse(group)?
+                .iter()
+                .any(|sp| sp.opcode == crate::sprm_operations::SPRM_C_KUL)
+            {
+                values.underline = explicit.underline;
+            }
+            return Ok(values);
         }
         Ok(RunValues::from(run.properties()))
     }
@@ -578,6 +594,7 @@ impl RunFormatting {
         use FormatChecks as F;
 
         let mut latin = paragraph_latin;
+        let mut rgb = None;
         for sp in Grpprl::parse(group)?
             .iter()
             .filter(|sp| get_sprm_type(sp.opcode) == 2)
@@ -616,7 +633,11 @@ impl RunFormatting {
                 },
                 0x5f => F::COMPLEX_SCRIPT_LANGUAGE,
                 0x6e | 0x74 => F::EAST_ASIAN_LANGUAGE,
-                0x42 | 0x70 => F::COLOR,
+                0x42 => F::COLOR,
+                0x70 => {
+                    rgb = sp.operand_dword();
+                    F::COLOR
+                },
                 0x3c => F::HIDDEN,
                 _ => continue,
             };
@@ -626,6 +647,9 @@ impl RunFormatting {
                 0x37 | 0x3d | 0x3f | 0x41 | 0x44 | 0x46 | 0x49 | 0x4a | 0x4d => false,
                 0x5f => sp.opcode == op::SPRM_C_LID_BI,
                 0x40 => sp.opcode == op::SPRM_C_DXA_SPACE,
+                // Writer can retain an earlier RGB value across an indexed
+                // color reset. A matching automatic fallback is unambiguous.
+                0x42 => rgb.is_none() || (rgb == Some(u32::MAX) && sp.operand_byte() == Some(0)),
                 _ => true,
             };
             self.literal.set(property, literal);

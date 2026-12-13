@@ -606,7 +606,9 @@ impl Target {
             (run.relative_toggles() | run.ordered_format_checks()).contains(flag)
         };
         let required = match self {
-            Self::Paragraph { runs, .. } => runs.iter().any(|(r, _)| needs_patch(r)),
+            Self::Paragraph { runs, .. } => {
+                !uniform_source(runs, flag) || runs.iter().any(|(r, _)| needs_patch(r))
+            },
             Self::Run { spans, run, .. } => {
                 run.text().is_ok_and(|t| t.starts_with('\x0c'))
                     || spans.len() > 1
@@ -673,7 +675,10 @@ fn check_boundaries(after: &Doc, targets: &[Target], assignment: &Assignment) ->
 }
 
 fn scope_error() -> Error {
-    Error::new(Code::UnsupportedCapability,"the DOC formatting edit would change the addressed run and affect neighboring text on repetition").with_format(FileFormat::Doc)
+    Error::new(
+        Code::UnsupportedCapability,
+        "the DOC formatting edit would change the addressed run and affect neighboring text on repetition",
+    ).with_format(FileFormat::Doc)
 }
 
 fn uniform_source(spans: &[(RunFormatting, Option<String>)], key: FormatChecks) -> bool {

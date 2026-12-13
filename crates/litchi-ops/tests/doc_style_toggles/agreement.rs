@@ -64,10 +64,11 @@ fn verify(bytes: Vec<u8>, index: usize, ms: bool, office: bool, case: &str) {
                 output == bytes,
                 value == original[index]
                     && value == displayed[index]
-                    && super::can_skip(&bytes, index),
+                    && super::can_skip(&bytes, index, value),
                 "{case} {key}={value}"
             );
             let reopened = open_bytes(output.clone()).unwrap();
+            super::operands::check_display(&reopened, key, value);
             let old = original[index];
             original[index] = value;
             assert_eq!(values(&reopened), original, "{case} {key}={value}");
@@ -384,7 +385,7 @@ fn a_disputed_subrange_does_not_split_identically_formatted_text() {
 mod sequences;
 
 #[test]
-fn plain_retains_inherited_proofing_and_highlight_in_explicit_format_queries() {
+fn plain_keeps_the_original_highlight_view_and_extends_proofing_queries() {
     // A paragraph style supplies yellow and three language IDs. The
     // inline view of sprmCPlain starts with an empty property record.
     let paragraph = [
@@ -401,15 +402,31 @@ fn plain_retains_inherited_proofing_and_highlight_in_explicit_format_queries() {
         ("lang.ea", "en-US"),
         ("lang.cs", "ar-SA"),
     ] {
-        let mut format = run.view().format().unwrap();
-        assert_eq!(
-            format.find(|p| p.key() == key).unwrap().to_string(),
-            value,
-            "{key}"
-        );
+        let observed = run
+            .view()
+            .format()
+            .unwrap()
+            .find(|p| p.key() == key)
+            .map(|p| p.to_string());
+        if key == "highlight" {
+            // The inline reader clears this property on a plain reset.
+            assert_eq!(observed, None);
+        } else {
+            assert_eq!(observed.as_deref(), Some(value), "{key}");
+        }
         let result = input.set(RUN, props! {Key::wire(key)=>value}).unwrap();
         let written = result.to_bytes().unwrap();
         assert!(written != bytes, "{key}");
+        let actual = result
+            .get(RUN)
+            .unwrap()
+            .view()
+            .format()
+            .unwrap()
+            .find(|p| p.key() == key)
+            .unwrap()
+            .to_string();
+        assert_eq!(actual, value, "{key}");
         assert!(
             open_bytes(written.clone())
                 .unwrap()
@@ -420,4 +437,26 @@ fn plain_retains_inherited_proofing_and_highlight_in_explicit_format_queries() {
                 == written
         );
     }
+}
+
+#[test]
+fn automatic_color_after_a_style_supersedes_the_earlier_rgb_operand() {
+    let red = &[0x70, 0x68, 0xff, 0, 0, 0];
+    let direct = [red.as_slice(), CHILD, &[0x42, 0x2a, 0]].concat();
+    let bytes = document(&[], &[], &[], &direct);
+    let file = open_bytes(bytes.clone()).unwrap();
+    let auto = props! {Key::wire("color")=>"auto"};
+    let written = file.set(RUN, auto.clone()).unwrap().to_bytes().unwrap();
+    assert!(written != bytes);
+    let reopened = open_bytes(written.clone()).unwrap();
+    assert!(
+        !reopened
+            .get(RUN)
+            .unwrap()
+            .view()
+            .format()
+            .unwrap()
+            .any(|v| v.key() == "color")
+    );
+    assert!(reopened.set(RUN, auto).unwrap().to_bytes().unwrap() == written);
 }

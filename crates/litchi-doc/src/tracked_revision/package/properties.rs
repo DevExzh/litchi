@@ -72,6 +72,22 @@ impl RevisionEditor {
                 resolve(Some(styles), Some(*paragraph), group, true)?
             };
             let direct_value = source.has_literal(property);
+            if !direct_value && let Some((styles, index)) = &baseline {
+                let (_, _, paragraph) = styles.resolve_paragraph_style_sprms(*index)?;
+                let inline =
+                    crate::parts::paragraph_extractor::cascade_character_properties_with_table(
+                        Some(styles),
+                        &[],
+                        &paragraph,
+                        &Default::default(),
+                        group,
+                    )?;
+                if crate::formatting::resolution::toggle_values(&inline).contains(property)
+                    != (direct[2] == 1)
+                {
+                    return Ok(false);
+                }
+            }
             if literal
                 .replace(direct_value)
                 .is_some_and(|prior| prior != direct_value)

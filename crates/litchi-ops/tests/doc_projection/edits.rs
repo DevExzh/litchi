@@ -8,16 +8,7 @@ use std::collections::HashMap;
 const RUN: &str = "/body/p[1]/r[1]";
 const KEYS: [&str; 4] = ["bold", "italic", "hidden", "dstrike"];
 
-fn values(file: &litchi_ops::File) -> [bool; 4] {
-    let run = file.get(RUN).unwrap();
-    KEYS.map(|key| {
-        run.view()
-            .format()
-            .unwrap()
-            .find(|p| p.key() == key)
-            .is_some_and(|p| p.to_string() == "true")
-    })
-}
+use super::operands::resolved as values;
 
 #[test]
 fn toggle_references_remain_fixed_within_a_style() {
@@ -49,12 +40,13 @@ fn toggle_references_remain_fixed_within_a_style() {
                     output == bytes,
                     original[i] == value
                         && (office.as_bytes()[i] == b'1') == value
-                        && super::operands::can_skip(&bytes, i),
+                        && super::operands::can_skip(&bytes, i, value),
                     "{name} {key}={value}"
                 );
                 let mut wanted = original;
                 wanted[i] = value;
                 let after = open_bytes(output.clone()).unwrap();
+                super::operands::check_display(&after, key, value);
                 assert_eq!(values(&after), wanted, "{name} {key}={value}");
                 assert!(
                     after.set(RUN, property).unwrap().to_bytes().unwrap() == output,

@@ -78,7 +78,9 @@ fn matrix(data: &str, count: usize) {
                 let result = input.set(RUN, prop.clone()).unwrap().to_bytes().unwrap();
                 assert_eq!(
                     bytes == result,
-                    native[i] == value && office[i] == value && super::super::can_skip(&bytes, i),
+                    native[i] == value
+                        && office[i] == value
+                        && super::super::can_skip(&bytes, i, value),
                     "{number} {row} {key}={value}"
                 );
                 let assignment = match i {
@@ -104,6 +106,7 @@ fn matrix(data: &str, count: usize) {
                 let mut expected = native;
                 expected[i] = value;
                 let reopened = open_bytes(result.clone()).unwrap();
+                super::super::operands::check_display(&reopened, key, value);
                 assert_eq!(values(&reopened), expected, "{number} {row} {key}={value}");
                 let doc = litchi_doc::Package::from_bytes(&result).unwrap().document();
                 let paragraphs = doc.paragraphs().unwrap();

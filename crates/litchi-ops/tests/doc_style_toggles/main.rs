@@ -1,7 +1,7 @@
 //! Paragraph and character style toggles through the DOC reader and editor.
 #![cfg(feature = "doc")]
 
-use litchi_ops::{File, Key, open_bytes, props};
+use litchi_ops::{Key, open_bytes, props};
 use std::path::PathBuf;
 
 mod agreement;
@@ -59,16 +59,7 @@ fn replace_run_group(bytes: &mut [u8], modifiers: &[u8]) {
     page[start + 1..][..direct.len()].copy_from_slice(&direct);
 }
 
-fn values(file: &File) -> [bool; 4] {
-    let node = file.get(RUN).unwrap();
-    KEYS.map(|key| {
-        node.view()
-            .format()
-            .unwrap()
-            .find(|p| p.key() == key)
-            .is_some_and(|p| p.to_string() == "true")
-    })
-}
+use operands::resolved as values;
 
 // An explicit output directory lets the independent LibreOffice test
 // inspect the very same inputs and results as the Rust assertions.
@@ -99,10 +90,11 @@ fn check(name: &str, bytes: Vec<u8>, expected: [bool; 4]) {
             let data = changed.to_bytes().unwrap();
             assert_eq!(
                 data == bytes,
-                value == expected[index] && can_skip(&bytes, index),
+                value == expected[index] && can_skip(&bytes, index, value),
                 "{name} {key}={value}"
             );
             let reopened = open_bytes(data.clone()).unwrap();
+            operands::check_display(&reopened, key, value);
             let mut after = expected;
             after[index] = value;
             assert_eq!(values(&reopened), after, "{name} {key}={value}");
