@@ -434,12 +434,12 @@ impl Pptx {
             .with_suggestion("omit placement or use Placement::End"));
         }
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
+        super::write::request::Request::for_add(Kind::SmartArt, node.props(), limits)?;
         let mut layout = Layout::List;
         let mut outline = None;
         let mut name = None;
         let mut geometry = [None; 4];
         let mut assigned = 0_u32;
-        let mut staged_bytes = 0_usize;
         for (key, value) in node.props().iter() {
             let (index, entry) = SMARTART_WRITE_TABLE
                 .resolve(key.as_str())
@@ -454,14 +454,6 @@ impl Pptx {
             }
             assigned |= bit;
             entry.prepare(Operation::Add, value, |setter, scalar| {
-                if let Some(Scalar::Text(value)) = scalar {
-                    staged_bytes = staged_bytes.saturating_add(value.len());
-                    bound(
-                        LimitKind::StagedBytes,
-                        staged_bytes,
-                        limits.max_staged_bytes(),
-                    )?;
-                }
                 match setter {
                     SmartArtSetter::X
                     | SmartArtSetter::Y

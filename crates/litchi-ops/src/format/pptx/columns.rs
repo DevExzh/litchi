@@ -203,6 +203,8 @@ impl Pptx {
                 "the column position is past the last column",
             ));
         }
+        let geometry = size_of::<i64>();
+        bound(LimitKind::StagedBytes, geometry, limits.max_staged_bytes())?;
         let mut width = None;
         let mut text = String::new();
         let mut seen = 0_u8;
@@ -227,7 +229,8 @@ impl Pptx {
                     (ColumnSetter::Text, Some(Scalar::Text(value))) => {
                         bound(
                             LimitKind::StagedBytes,
-                            value.len().saturating_mul(text_cells(&table)?),
+                            geometry
+                                .saturating_add(value.len().saturating_mul(text_cells(&table)?)),
                             limits.max_staged_bytes(),
                         )?;
                         super::write::validate_text(value)?;

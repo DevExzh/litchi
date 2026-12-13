@@ -519,7 +519,17 @@ impl Pptx {
             .with_suggestion("omit placement or use Placement::End"));
         }
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
-        let input = input(node.props(), Operation::Add, limits)?;
+        let geometry = if shape.is_some() {
+            0
+        } else {
+            size_of::<[i64; 3]>()
+        };
+        bound(LimitKind::StagedBytes, geometry, limits.max_staged_bytes())?;
+        let input = input(
+            node.props(),
+            Operation::Add,
+            &limits.with_staged_budget(limits.max_staged_bytes() - geometry),
+        )?;
         let Some(content) = input.content.as_ref() else {
             return Err(error(
                 Code::MissingProperty,

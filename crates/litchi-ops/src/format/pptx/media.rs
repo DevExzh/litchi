@@ -155,6 +155,7 @@ impl Pptx {
             .with_suggestion("omit placement or use Placement::End"));
         }
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
+        let request = super::write::request::Request::for_add(Kind::Media, node.props(), limits)?;
         let mut src = None;
         let mut poster = None;
         let mut name = None;
@@ -219,12 +220,12 @@ impl Pptx {
             )
             .with_property_wire("src"));
         }
-        let data = super::picture::read_source(&src, limits.max_staged_bytes())?;
-        let image = super::picture::read_source(
-            &poster,
-            limits.max_staged_bytes().saturating_sub(data.len()),
-        )
-        .map_err(|error| error.with_property_wire("poster"))?;
+        let available = request
+            .limits(super::write::request::Owner::Payload, limits)
+            .max_staged_bytes();
+        let data = super::picture::read_source(&src, available)?;
+        let image = super::picture::read_source(&poster, available.saturating_sub(data.len()))
+            .map_err(|error| error.with_property_wire("poster"))?;
         let (image_type, image_extension) = super::picture::classify(&image).ok_or_else(|| {
             error(
                 Code::UnsupportedCapability,

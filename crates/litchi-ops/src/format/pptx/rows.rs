@@ -469,7 +469,8 @@ impl Pptx {
         };
         let mut height = None;
         let mut texts: Vec<String> = Vec::new();
-        let mut staged = 0_usize;
+        let mut staged = size_of::<i64>();
+        bound(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
         let mut seen = 0_u32;
         for (key, value) in node.props().iter() {
             let (index, entry) = ROW_WRITE_TABLE
@@ -645,6 +646,7 @@ impl Pptx {
             .with_suggestion("omit placement or use Placement::End"));
         }
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
+        super::write::request::Request::for_add(Kind::Table, node.props(), limits)?;
         let mut rows = None;
         let mut cols = None;
         let mut data: Option<String> = None;
@@ -670,11 +672,6 @@ impl Pptx {
                     (TableSetter::Rows, Some(Scalar::Int(value))) => rows = Some(value),
                     (TableSetter::Cols, Some(Scalar::Int(value))) => cols = Some(value),
                     (TableSetter::Data, Some(Scalar::Text(value))) => {
-                        bound(
-                            LimitKind::StagedBytes,
-                            value.len(),
-                            limits.max_staged_bytes(),
-                        )?;
                         validate_text(value).map_err(|e| e.with_property_wire("data"))?;
                         data = Some(value.to_owned());
                     },

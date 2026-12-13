@@ -101,11 +101,11 @@ impl Pptx {
             .with_suggestion("omit placement or use Placement::End"));
         }
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
+        super::write::request::Request::for_add(Kind::Chart, node.props(), limits)?;
         let mut props = AddProps::default();
         let mut name = None;
         let mut geometry = [None; 4];
         let mut assigned = shared::Assigned::default();
-        let mut staged_bytes = 0_usize;
         for (key, value) in node.props().iter() {
             let (index, entry) = CHART_WRITE_TABLE
                 .resolve(key.as_str())
@@ -118,14 +118,6 @@ impl Pptx {
                 .with_property_wire(entry.spec.name));
             }
             entry.prepare(Operation::Add, value, |setter, scalar| {
-                if let Some(Scalar::Text(value)) = scalar {
-                    staged_bytes = staged_bytes.saturating_add(value.len());
-                    bound(
-                        LimitKind::StagedBytes,
-                        staged_bytes,
-                        limits.max_staged_bytes(),
-                    )?;
-                }
                 match setter {
                     ChartSetter::X | ChartSetter::Y | ChartSetter::Width | ChartSetter::Height => {
                         let Some(Scalar::Length(value)) = scalar else {

@@ -75,6 +75,7 @@ impl Pptx {
         let slide = slide_parent(self, &parent, "placeholders require a slide parent")?;
         end_only(&node, "placeholder insertion supports end placement")?;
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
+        super::write::request::Request::for_add(Kind::Placeholder, node.props(), limits)?;
         let mut kind = None;
         let mut text = None;
         let mut assigned = 0_u8;

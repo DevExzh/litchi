@@ -1303,3 +1303,113 @@ fn child_additions_reject_ambiguous_slots_and_preserve_the_original() {
         }
     }
 }
+
+#[test]
+fn insertions_account_for_frame_and_payload_before_publication() {
+    use base64::Engine as _;
+    let name = "N".repeat(128);
+    let data = "D".repeat(128);
+    let style = "medium2-accent2";
+    let audio = "data:audio/mpeg;base64,SUQzAwAAAAAAAA==";
+    let payload = |src: &str| {
+        base64::engine::general_purpose::STANDARD
+            .decode(src.split_once(',').unwrap().1)
+            .unwrap()
+            .len()
+    };
+    let slide = "/slide[1]";
+    let table = "/slide[1]/table[1]";
+    let frame = size_of::<[i64; 4]>();
+    let bytes = fixture("ooxml/pptx/shapes.pptx");
+    for file in owners(&bytes) {
+        for (parent, kind, fields, expected) in [
+            (
+                slide,
+                "table",
+                vec![
+                    ("width", "2in"),
+                    ("height", "1in"),
+                    ("style", style),
+                    ("name", name.as_str()),
+                ],
+                frame + name.len() + style.len(),
+            ),
+            (
+                slide,
+                "table",
+                vec![
+                    ("data", data.as_str()),
+                    ("name", &name),
+                    ("style", style),
+                    ("w", "2in"),
+                    ("h", "1in"),
+                ],
+                frame + name.len() + data.len() + style.len(),
+            ),
+            (
+                slide,
+                "smartart",
+                vec![("text", "A\nB"), ("name", &name)],
+                frame + 3 + name.len(),
+            ),
+            (
+                slide,
+                "chart",
+                vec![
+                    ("chartType", "column"),
+                    ("name", &name),
+                    ("categories", "Q1,Q2"),
+                    ("data", "Sales:1,2"),
+                ],
+                frame + 6 + name.len() + 5 + 9,
+            ),
+            (
+                slide,
+                "audio",
+                vec![("src", audio), ("poster", PICTURE_DATA), ("name", &name)],
+                frame + payload(audio) + payload(PICTURE_DATA) + name.len(),
+            ),
+            (
+                table,
+                "tr",
+                vec![("height", "12pt"), ("c1", "one"), ("c2", "two")],
+                size_of::<i64>() + 6,
+            ),
+            (
+                table,
+                "col",
+                vec![("width", "1in"), ("text", "abc")],
+                size_of::<i64>() + 6,
+            ),
+        ] {
+            for reverse in [false, true] {
+                let mut fields = fields.clone();
+                if reverse {
+                    fields.reverse();
+                }
+                for n in [1, expected - 1, expected] {
+                    let options = EditOptions::new().semantic_limits(
+                        SemanticLimits::builder()
+                            .max_staged_bytes(n)
+                            .unwrap()
+                            .build()
+                            .unwrap(),
+                    );
+                    let (node, _) = add_request(kind, &fields, parent);
+                    let result = file.edit_with_options(options, |tx| tx.add(parent, node));
+                    if n < expected {
+                        assert_eq!(
+                            result.err().map(|e| e.code()),
+                            Some(Code::LimitExceeded),
+                            "{kind} at {n}"
+                        );
+                    } else {
+                        let added = result.unwrap_or_else(|e| panic!("{kind} at {n}: {e}"));
+                        assert!(added.file().get(added.value().to_string().as_str()).is_ok());
+                    }
+                    assert!(file.to_bytes().unwrap() == bytes);
+                }
+            }
+        }
+    }
+}

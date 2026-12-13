@@ -326,12 +326,33 @@ impl Request {
     /// starts staging. The picture reader uses the balance for decoded
     /// image bytes, including when the source is a file rather than a URI.
     fn charge_insert(&mut self, kind: Kind, fields: &[Field<'_>]) {
-        if matches!(kind, Kind::Shape | Kind::Picture) {
+        if matches!(
+            kind,
+            Kind::Shape
+                | Kind::Picture
+                | Kind::Table
+                | Kind::Media
+                | Kind::SmartArt
+                | Kind::Chart
+                | Kind::Placeholder
+        ) {
             self.add(Owner::Frame, size_of::<[i64; 4]>());
         }
         let mut format = matches!(kind, Kind::Run | Kind::Paragraph);
         for field in fields {
             let bytes = field.value.as_text().map_or(0, str::len);
+            if matches!(
+                kind,
+                Kind::Chart | Kind::Table | Kind::Media | Kind::SmartArt | Kind::Placeholder
+            ) {
+                match field.key {
+                    "x" | "y" | "width" | "height" | "rows" | "cols" => {},
+                    "src" | "poster" if kind == Kind::Media => {},
+                    "name" => self.add(Owner::Frame, bytes),
+                    _ => self.add(Owner::Body, bytes),
+                }
+                continue;
+            }
             match field.key {
                 "src" if kind == Kind::Picture => {},
                 "x" | "y" | "width" | "height" => {},
