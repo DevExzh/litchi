@@ -67,7 +67,20 @@ impl Patch {
     /// Encode a bounded exact source patch for replay after reopening its
     /// source.  The stable catalog keys are physical identities, so all wire
     /// positions continue to refer to the same slide after a reorder.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Refused`] with the operation name for source-local
+    /// edits outside the durable grammar. The edited package can still be
+    /// saved, and the in-memory patch retains its original semantics.
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
+        if let Some(operation) = self.local_only {
+            return Err(Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedOperation,
+                operation,
+                "this edit cannot be replayed from a durable patch. Save the edited presentation instead",
+            ));
+        }
         if !self.shape_removals {
             if let PatchData::Topology(data) = &self.data {
                 return data.to_bytes();
@@ -161,6 +174,7 @@ impl Patch {
             || bytes.starts_with(super::topology_wire::DEPENDENT_MAGIC)
         {
             return Ok(Self {
+                local_only: None,
                 shape_removals,
                 data: PatchData::Topology(Arc::new(super::topology::Patch::from_bytes(bytes)?)),
                 encoded_len_cache: Arc::new(OnceLock::new()),
@@ -269,6 +283,7 @@ impl Patch {
             });
         }
         Ok(Self {
+            local_only: None,
             shape_removals,
             data: PatchData::Durable(Data {
                 root,
