@@ -95,8 +95,21 @@ impl<'a> Lexer<'a> {
 
         while self.pos < self.input.len() {
             let remaining = self.remaining()?;
-            let Some((offset, delimiter)) = remaining
-                .as_bytes()
+            // Long runs of hexadecimal picture and object data dominate
+            // some documents. Every delimiter has a low nibble of at
+            // least 10. Adding six to each masked nibble sets bit 4 for
+            // possible delimiters and cannot carry into another byte.
+            let mut bytes = remaining.as_bytes();
+            while let Some((chunk, tail)) = bytes.split_first_chunk::<8>() {
+                let low = u64::from_ne_bytes(*chunk) & 0x0f0f_0f0f_0f0f_0f0f;
+                if (low + 0x0606_0606_0606_0606) & 0x1010_1010_1010_1010 != 0 {
+                    break;
+                }
+                bytes = tail;
+            }
+            // Scan the remaining bytes exactly. Only an ASCII delimiter
+            // or EOF can become a slice boundary, even for UTF-8 input.
+            let Some((offset, delimiter)) = bytes
                 .iter()
                 .copied()
                 .enumerate()
@@ -105,7 +118,7 @@ impl<'a> Lexer<'a> {
                 self.pos = self.input.len();
                 break;
             };
-            self.pos += offset;
+            self.pos += remaining.len() - bytes.len() + offset;
             if matches!(delimiter, b'\\' | b'{' | b'}') {
                 break;
             }

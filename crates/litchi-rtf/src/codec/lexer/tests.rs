@@ -88,6 +88,37 @@ fn test_tokenize_text() {
 }
 
 #[test]
+fn long_hex_text_stops_at_each_delimiter_on_every_byte_boundary() {
+    for n in 1..=40 {
+        let payload = &"aF0123456789".repeat(4)[..n];
+        for (delimiter, trailing) in [
+            ("{", "}"),
+            ("}", ""),
+            ("\\par", " "),
+            ("\r", ""),
+            ("\n", ""),
+            ("", ""),
+        ] {
+            let arena = Bump::new();
+            let input = format!("{payload}{delimiter}{trailing}");
+            let mut lexer = Lexer::new(&input, &arena);
+            let (tokens, spans) = lexer.tokenize_with_spans().unwrap();
+            assert_eq!(tokens[0], Token::Text(Cow::Borrowed(payload)));
+            // A physical line ending is consumed by the lexer but
+            // excluded from the borrowed text.
+            let line_end = usize::from(matches!(delimiter, "\r" | "\n"));
+            assert_eq!(spans[0], 0..payload.len() + line_end);
+        }
+        let arena = Bump::new();
+        let input = format!("{payload}Ā中🙂\nNext");
+        let mut lexer = Lexer::new(&input, &arena);
+        let (tokens, spans) = lexer.tokenize_with_spans().unwrap();
+        assert_eq!(tokens[0], Token::Text(Cow::Borrowed(&input[..n + 9])));
+        assert_eq!(spans[0], 0..n + 10);
+    }
+}
+
+#[test]
 fn plain_text_scan_preserves_utf8_delimiters_and_physical_line_breaks() {
     let arena = Bump::new();
     let input = "alpha 你好\r\n\n beta\\par gamma{delta}";
