@@ -62,6 +62,19 @@ impl<'a> CatalogChange<'a> {
         }
     }
 
+    // A name-typed attribute can have the spelling of a constant or a cell
+    // reference. It is a directory key, not an expression to tokenize.
+    fn changed_name(&self, scope: NameScope, spelling: &str) -> bool {
+        match (
+            self.before.lookup(spelling, scope, true),
+            self.after.lookup(spelling, scope, true),
+        ) {
+            (Some(a), Some(b)) => !a.same_identity(b) || a.kind != b.kind,
+            (None, None) => false,
+            _ => true,
+        }
+    }
+
     fn needs_scan(&self) -> Result<bool> {
         // Body edits and metadata changes do not alter the directory.
         let mut changed = self.old.len() != self.new.len();
@@ -200,7 +213,9 @@ impl<'a> CatalogChange<'a> {
             }
             // Sparkline, control and internal hyperlink operands can live
             // outside the grid and the ordinary CF/DV collections.
-            if parts::changed(xml, scope, index, |s, f| changed(s, s, f))? {
+            if parts::changed(self, Surface::Xml, xml, scope, index, |s, f| {
+                changed(s, s, f)
+            })? {
                 return Ok(Some(format!("/sheet[{}]", i + 1)));
             }
         }
@@ -223,13 +238,27 @@ impl<'a> CatalogChange<'a> {
                 continue;
             }
             if let Some(payload) = read(&uri, false)?
-                && parts::changed(payload.as_bytes(), NameScope::Workbook, index, |s, f| {
-                    changed(s, s, f)
-                })?
+                && parts::changed(
+                    self,
+                    Surface::Cache,
+                    payload.as_bytes(),
+                    NameScope::Workbook,
+                    index,
+                    |s, f| changed(s, s, f),
+                )?
             {
                 return Ok(Some(format!("/pivotcache[{}]", visited.len())));
             }
         }
+        // Table display names are workbook-wide, even for a declaration
+        // whose localSheetId confines its formula references to one sheet.
+        let introduced: std::collections::HashSet<_> = self
+            .after
+            .entries()
+            .iter()
+            .filter(|entry| self.before.declaration(entry).is_none())
+            .map(|entry| entry.formula_spelling().to_lowercase())
+            .collect();
         for (uri, surface) in parts {
             if visited.contains(&uri) {
                 continue;
@@ -242,13 +271,21 @@ impl<'a> CatalogChange<'a> {
             let Some(payload) = read(&uri, false)? else {
                 continue;
             };
+            if surface == Surface::Table && !introduced.is_empty() {
+                let display = parts::table_display_name(payload.as_bytes())?;
+                if introduced.contains(&display.to_lowercase()) {
+                    return Ok(Some(uri.to_string()));
+                }
+            }
             let found = if surface == Surface::Chart {
                 any_formula(payload.as_bytes(), |f| {
                     changed(NameScope::Workbook, NameScope::Workbook, f)
                 })?
             } else {
                 let scope = NameScope::from_sheet(owners.get(&uri).copied());
-                parts::changed(payload.as_bytes(), scope, index, |s, f| changed(s, s, f))?
+                parts::changed(self, surface, payload.as_bytes(), scope, index, |s, f| {
+                    changed(s, s, f)
+                })?
             };
             if found {
                 return Ok(Some(uri.to_string()));
@@ -326,8 +363,7 @@ impl std::io::Write for FormulaMarkup {
                 if byte == 0
                     || (matches!(self.previous[1], b'<' | b':') && matches!(byte, b'f' | b'h'))
                     || (matches!(self.previous[0], b'<' | b':')
-                        && self.previous[1] == b'c'
-                        && matches!(byte, b'f' | b'o'))
+                        && matches!((self.previous[1], byte), (b'c', b'f' | b'o') | (b'd', b'a')))
                 {
                     self.found = true;
                     break;
