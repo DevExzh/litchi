@@ -84,10 +84,26 @@ pub(crate) const SETTABLE: &[&str] = &[
 ];
 
 /// PPT elements the unified `add` verb creates.
-pub(crate) const ADDABLE: &[&str] = &["slide", "comment", "hyperlink", "equation", "tr", "col"];
+pub(crate) const ADDABLE: &[&str] = &[
+    "slide",
+    "comment",
+    "hyperlink",
+    "equation",
+    "tr",
+    "col",
+    "notes",
+];
 
 /// PPT elements the unified `remove` verb deletes.
-pub(crate) const REMOVABLE: &[&str] = &["slide", "comment", "hyperlink", "equation", "tr", "col"];
+pub(crate) const REMOVABLE: &[&str] = &[
+    "slide",
+    "comment",
+    "hyperlink",
+    "equation",
+    "tr",
+    "col",
+    "notes",
+];
 
 /// The capability property table of one PPT element, where its write
 /// registry differs from its read table.
@@ -119,6 +135,26 @@ pub(crate) fn capability_props(name: &str) -> Option<&'static [PropSpec]> {
 
 /// Operation gaps of the PPT write surface, listed in `capabilities()`.
 pub(crate) const WRITE_GAPS: &[GapSpec] = &[
+    GapSpec {
+        subject: Subject::OperationWire {
+            verb: "add",
+            element: "notes",
+            context: "notes-page",
+        },
+        code: Code::UnsupportedCapability,
+        follow_up: "Supply one nonempty text line without surrounding whitespace",
+        reason: "A new notes page needs an existing notes master and an unused notes identifier. Use set for an existing page. A newly attached notes page supports in-memory undo only.",
+    },
+    GapSpec {
+        subject: Subject::OperationWire {
+            verb: "remove",
+            element: "notes",
+            context: "notes-page",
+        },
+        code: Code::UnsupportedCapability,
+        follow_up: "Select one notes page",
+        reason: "A page with a shared or unresolved slide reference cannot be detached. Removing the reference retains the original revision history.",
+    },
     GapSpec {
         subject: Subject::OperationWire {
             verb: "set",

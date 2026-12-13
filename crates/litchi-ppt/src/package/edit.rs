@@ -379,6 +379,13 @@ impl Patch {
         &self,
         limits: litchi_core::patch::PatchLimits,
     ) -> Result<litchi_core::patch::Patch<litchi_core::patch::Reversible>> {
+        if self.inner.changes_persist_membership() {
+            return Err(Error::Native(slide_order::Error::Refused(
+                slide_order::Refusal::UnsupportedPatch {
+                    reason: "an inserted notes object needs the in-memory reversible patch",
+                },
+            )));
+        }
         if self.replayed && !self.is_noop() {
             return Err(Error::Native(slide_order::Error::Refused(
                 slide_order::Refusal::UnsupportedPatch {
@@ -673,6 +680,26 @@ impl Edit {
             })
         })?;
         self.stage_with(charge, true, |inner| inner.set_shape_text_chunks(chunks))
+    }
+
+    /// Attach a new speaker-notes page containing one line of text.
+    ///
+    /// # Errors
+    ///
+    /// Requires an existing notes master, a slide without notes, a unique
+    /// native notes identifier and a representable text line. The in-memory
+    /// patch is reversible. Durable export cannot insert notes objects.
+    pub fn add_notes_page(&mut self, position: Position, text: &str) -> Result<()> {
+        self.stage(1, |inner| inner.change_notes_page(position, Some(text)))
+    }
+
+    /// Detach a slide's speaker-notes page, retaining the original history.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a missing or shared notes reference and a signed source.
+    pub fn remove_notes_page(&mut self, position: Position) -> Result<()> {
+        self.stage(1, |inner| inner.change_notes_page(position, None))
     }
 
     /// Set the speaker-notes text of the slide at a zero-based position.

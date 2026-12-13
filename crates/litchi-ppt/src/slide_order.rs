@@ -683,6 +683,7 @@ mod duplicate;
 pub(crate) mod effective;
 mod elements;
 mod layout;
+mod notes;
 mod table;
 pub use layout::SlideLayout;
 pub use table::TableChange;
@@ -3089,7 +3090,7 @@ impl Transaction {
     /// Allocates the persist and slide identifiers of an inserted slide and
     /// stages its slide-list group and persisted record.
     fn insert_payload(&mut self, position: Position, payload: SlidePayload) -> Result<()> {
-        let persist_id = next_persist_id(&self.source, &self.inserted_records)?;
+        let persist_id = next_persist_id(&self.working, &self.inserted_records)?;
         let slide_id = next_slide_id(&self.document)?;
         let mut group = payload.group;
         rewrite_slide_persist(&mut group, persist_id, slide_id)?;
@@ -4120,6 +4121,10 @@ impl Patch {
             StructuralArtifact::After => self.after.artifact_digest(),
             StructuralArtifact::Intermediate(digest) => digest,
         }
+    }
+
+    pub(crate) fn changes_persist_membership(&self) -> bool {
+        self.formatting.iter().any(|change| matches!(change,FormattingChange::Element(element) if element.rewrites.iter().any(|r|r.before.is_empty() || r.after.is_empty())))
     }
 
     /// Converts this patch to the common bounded deterministic-JSON envelope.

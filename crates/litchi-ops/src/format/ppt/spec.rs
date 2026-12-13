@@ -1778,7 +1778,11 @@ const fn text_write_entries(readable: bool) -> [crate::registry::Entry<TextSette
     spec.access.get = readable;
     [Entry {
         spec,
-        access: WriteAccess::Set(TextSetter::Text),
+        access: if readable {
+            WriteAccess::SetAndAdd(TextSetter::Text)
+        } else {
+            WriteAccess::Set(TextSetter::Text)
+        },
         constraint: Constraint::None,
         clear: true,
     }]

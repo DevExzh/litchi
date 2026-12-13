@@ -176,3 +176,35 @@ fn master_nodes_resolve_the_slide_and_title_master_references() {
         assert_eq!(file.query("notesMaster").unwrap().count(), 1);
     }
 }
+
+#[test]
+fn attach_and_detach_a_notes_page_without_changing_existing_notes() {
+    use litchi_ops::{Key, NewNode};
+    let bytes =
+        include_bytes!("../../../test-data/microsoft-office/powerpoint/powerpoint-text-table.ppt");
+    for file in owners(bytes) {
+        let note = || NewNode::wire("notes").prop(Key::wire("text"), "Speaker 123");
+        let first = prop(&file, "notes");
+        assert!(file.add(SLIDE, note()).is_err());
+        let added = file.add("/slide[2]", note()).unwrap();
+        let path = "/slide[2]/notes";
+        assert_eq!(added.path.to_string(), path);
+        let reopened = litchi_ops::open_bytes(added.file.to_bytes().unwrap()).unwrap();
+        assert_eq!(
+            reopened
+                .get(path)
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .as_deref(),
+            Some("Speaker 123")
+        );
+        assert_eq!(prop(&reopened, "notes"), first);
+        let removed = reopened.remove(path).unwrap();
+        let reopened = litchi_ops::open_bytes(removed.to_bytes().unwrap()).unwrap();
+        assert_eq!(reopened.get(path).unwrap_err().code(), Code::PathNotFound);
+        assert_eq!(prop(&reopened, "notes"), first);
+        assert!(file.to_bytes().unwrap() == bytes);
+    }
+}

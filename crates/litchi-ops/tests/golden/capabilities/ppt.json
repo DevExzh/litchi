@@ -2735,11 +2735,11 @@
       "element": "notes",
       "parent": "slide",
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -2749,7 +2749,7 @@
       "properties": {
         "text": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         }
@@ -3904,6 +3904,24 @@
       "code": "unsupported_path",
       "followUp": "none: out of scope",
       "reason": "OfficeCLI's diagram renders Mermaid text into shapes or a picture; rendering is outside the unified API, and SmartArt is the smartart element"
+    },
+    {
+      "subject": "operation",
+      "verb": "add",
+      "element": "notes",
+      "context": "notes-page",
+      "code": "unsupported_capability",
+      "followUp": "Supply one nonempty text line without surrounding whitespace",
+      "reason": "A new notes page needs an existing notes master and an unused notes identifier. Use set for an existing page. A newly attached notes page supports in-memory undo only."
+    },
+    {
+      "subject": "operation",
+      "verb": "remove",
+      "element": "notes",
+      "context": "notes-page",
+      "code": "unsupported_capability",
+      "followUp": "Select one notes page",
+      "reason": "A page with a shared or unresolved slide reference cannot be detached. Removing the reference retains the original revision history."
     },
     {
       "subject": "operation",

@@ -192,6 +192,13 @@ pub(crate) fn publish(snapshot: &Snapshot, rewrites: &[Rewrite]) -> Result<Snaps
     )?;
     for rewrite in rewrites {
         let persist_id = owner_persist_id(snapshot, rewrite.owner)?;
+        if rewrite.before.is_empty()
+            && matches!(rewrite.owner, Owner::Persist(_))
+            && crate::record_wire::record_type(&rewrite.after)? == crate::RecordType::Notes.as_u16()
+        {
+            editor.insert_persisted_record(persist_id, rewrite.after.to_vec())?;
+            continue;
+        }
         if editor.persisted_record(persist_id)?.as_slice() != &*rewrite.before {
             return Err(PackageError::Corrupted(
                 "PPT element record changed before publication".into(),

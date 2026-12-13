@@ -539,6 +539,18 @@ pub(crate) fn remove_with_limits(
 ) -> Result<WriteCommit> {
     file.admit_edit_for_write()?;
     let nodes = resolve_remove_nodes(file, &target, limits)?;
+    if nodes.iter().any(|node| node.element() == Kind::Notes) {
+        let [node] = nodes.as_slice() else {
+            return Err(unsupported_target("remove one notes page at a time"));
+        };
+        admit_structural_targets(1, limits)?;
+        let slide = node
+            .slide()
+            .ok_or_else(|| unsupported_target("notes target has no slide"))?;
+        let native = stage_structural(file, 1, limits, |edit| edit.remove_notes_page(slide))?;
+        file.check_source_for_write()?;
+        return finish_commit(file, native, limits);
+    }
     if nodes
         .first()
         .is_some_and(|node| node.element() == Kind::Comment)
@@ -606,6 +618,35 @@ pub(crate) fn add_with_limits(
 ) -> Result<(WriteCommit, crate::path::Path<'static>)> {
     file.admit_edit_for_write()?;
     let parent = crate::path::resolve::get(&Nav::new(file), &parent)?;
+    if node.kind_name().eq_ignore_ascii_case("notes") {
+        if parent.element() != Kind::Slide
+            || !matches!(
+                node.placement(),
+                None | Some(Placement::End | Placement::Start)
+            )
+        {
+            return Err(unsupported_target(
+                "add one notes page under a slide without a position",
+            ));
+        }
+        let slide = parent
+            .slide()
+            .ok_or_else(|| unsupported_target("notes target has no slide"))?;
+        admit_structural_targets(1, limits)?;
+        let text = admit_text_prop(node.props(), &NOTES_WRITE_TABLE, limits)?;
+        bound(
+            LimitKind::StagedBytes,
+            text.len().saturating_add(size_of::<Position>()),
+            limits.max_staged_bytes(),
+        )?;
+        let native = stage_structural(file, 1, limits, |edit| edit.add_notes_page(slide, &text))?;
+        file.check_source_for_write()?;
+        let path = crate::path::Path::from_steps([
+            crate::path::Step::new("slide").with(crate::path::Predicate::Index(slide)),
+            crate::path::Step::new("notes"),
+        ]);
+        return Ok((finish_commit(file, native, limits)?, path));
+    }
     if node.kind_name().eq_ignore_ascii_case("comment") {
         return elements::add_comment(file, &parent, &node, limits);
     }
