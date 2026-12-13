@@ -82,6 +82,7 @@ test-data/ole/doc/table-merged-cells.doc
 test-data/ole/doc/tdf71749_with_footnote.doc
 test-data/ole/doc/testPictures.doc
 test-data/ole/doc/trigonometric_ratios.doc
+test-data/ole/doc/underline/blue.doc
 test-data/ole/doc/watermark.doc
 test-data/ole/doc/word6-no-table-stream.doc
 test-data/poi/test-data/document/47950_normal.doc

@@ -22,6 +22,9 @@ pub(super) const MATRICES: &[(&str, &str)] = &[
     ("script", include_str!("script.cases")),
     ("families", include_str!("families.cases")),
     ("operands", include_str!("operands.cases")),
+    ("writer", include_str!("writer.cases")),
+    ("languages", include_str!("langtrial.cases")),
+    ("east_asian", include_str!("mini.cases")),
 ];
 
 pub(super) fn case(row: &str) -> (&str, Vec<u8>) {
@@ -29,6 +32,7 @@ pub(super) fn case(row: &str) -> (&str, Vec<u8>) {
     let name = columns.next().unwrap();
     let template = columns.next().unwrap();
     let source: &[u8] = match template {
+        "Writer" => include_bytes!("../../../../test-data/ole/doc/underline/blue.doc"),
         "HeaderFooterUnicode" => {
             include_bytes!("../../../../test-data/ole/doc/HeaderFooterUnicode.doc")
         },
