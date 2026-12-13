@@ -113,6 +113,22 @@ pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Wor
     read_workbook(package, recorder, StyleReader::default(), |_| {})
 }
 
+/// Resolve inherited protection before translating row and column defaults.
+pub(in crate::sheet) fn read_for_binary(
+    package: &Package,
+    recorder: &mut Recorder<'_>,
+) -> Result<Workbook> {
+    read_workbook(
+        package,
+        recorder,
+        StyleReader {
+            resolve_defaults: false,
+            binary: true,
+        },
+        |_| {},
+    )
+}
+
 /// ODS needs both the effective cell format and the original type of ISO date strings.
 #[cfg(feature = "ods")]
 pub(in crate::sheet) fn read_for_ods(
@@ -156,6 +172,7 @@ pub(in crate::sheet) fn read_for_ods(
         recorder,
         StyleReader {
             resolve_defaults: true,
+            binary: false,
         },
         record_date,
     )
@@ -195,6 +212,13 @@ fn read_workbook(
         .map(differential)
         .collect();
     let positions = styles.read(&source, &mut workbook.styles);
+    if styles.binary {
+        styles.resolve_defaults = workbook
+            .styles
+            .cell_xfs
+            .iter()
+            .any(|xf| !xf.locked || xf.hidden);
+    }
     let xf_index: HashMap<litchi_xlsx::Style, u32> = source
         .styles()
         .map(|table| {
@@ -538,6 +562,7 @@ fn intern<T: PartialEq>(table: &mut Vec<T>, value: T) -> u32 {
 #[derive(Default)]
 struct StyleReader {
     resolve_defaults: bool,
+    binary: bool,
 }
 
 impl StyleReader {

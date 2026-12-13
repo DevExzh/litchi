@@ -28,6 +28,10 @@ pub struct DxfStyle {
     pub fill_fg_color: Option<u32>,
 }
 
+const LOCKED: u8 = 0x10;
+const FORMULA_HIDDEN: u8 = 0x20;
+const APPLY_PROTECTION: u8 = 0x20;
+
 /// Styles writer for XLSB with support for custom fonts, fills, borders, and DXFs
 pub struct StylesWriter {
     /// Custom fonts (index 0 is the default font)
@@ -36,7 +40,8 @@ pub struct StylesWriter {
     fills: Vec<Fill>,
     /// Custom borders (index 0 is the default border)
     borders: Vec<Border>,
-    cell_xfs: Vec<CellFormat>,
+    cell_xfs: Vec<(CellFormat, u8)>,
+    default_protection: u8,
     number_formats: Vec<String>,
     /// Differential formatting styles referenced by conditional formatting rules
     dxfs: Vec<DxfStyle>,
@@ -56,6 +61,7 @@ impl StylesWriter {
             ],
             borders: vec![Border::default()],
             cell_xfs: Vec::new(),
+            default_protection: LOCKED,
             number_formats: Vec::new(),
             dxfs: Vec::new(),
         }
@@ -131,8 +137,35 @@ impl StylesWriter {
     ///
     /// The returned index includes the writer's built-in default XF at zero.
     pub fn add_cell_xf(&mut self, format: CellFormat) -> usize {
-        self.cell_xfs.push(format);
+        self.cell_xfs.push((format, LOCKED));
         self.cell_xfs.len()
+    }
+
+    /// Set the effective lock and formula visibility on a worksheet XF.
+    ///
+    /// Index zero selects the default format. Other indices come from
+    /// [`Self::add_cell_xf`]. Sheet protection controls enforcement.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an index that has not been registered.
+    pub fn set_cell_xf_protection(
+        &mut self,
+        index: usize,
+        locked: bool,
+        formula_hidden: bool,
+    ) -> Result<()> {
+        let flags =
+            if locked { LOCKED } else { 0 } | if formula_hidden { FORMULA_HIDDEN } else { 0 };
+        if index == 0 {
+            self.default_protection = flags;
+        } else {
+            self.cell_xfs
+                .get_mut(index - 1)
+                .ok_or(Error::InvalidFormat("missing cell format for protection"))?
+                .1 = flags;
+        }
+        Ok(())
     }
 
     pub(crate) fn cell_xf_count(&self) -> u32 {
@@ -325,7 +358,7 @@ impl StylesWriter {
         writer.write_record(kind::BEGIN_CELL_STYLE_XFS, &count_data)?;
 
         // Parent index 0xFFFF to indicate no parent XF, matching SheetJS.
-        Self::write_xf_record(writer, 0xFFFF)?;
+        Self::write_xf_record(writer, 0xFFFF, LOCKED)?;
 
         writer.write_record(kind::END_CELL_STYLE_XFS, &[])?;
         Ok(())
@@ -339,9 +372,9 @@ impl StylesWriter {
         writer.write_record(kind::BEGIN_CELL_XFS, &count_data)?;
 
         // Parent index 0 for the normal cell XF.
-        Self::write_xf_record(writer, 0)?;
-        for xf in &self.cell_xfs {
-            Self::write_cell_xf_record(writer, xf)?;
+        Self::write_xf_record(writer, 0, self.default_protection)?;
+        for (xf, flags) in &self.cell_xfs {
+            Self::write_cell_xf_record(writer, xf, *flags)?;
         }
 
         writer.write_record(kind::END_CELL_XFS, &[])?;
@@ -496,7 +529,11 @@ impl StylesWriter {
     /// u8  xfGrbitAtr
     /// u8  reserved
     /// ```
-    fn write_xf_record<W: Write>(writer: &mut Encoder<W>, ixfe_parent: u16) -> Result<()> {
+    fn write_xf_record<W: Write>(
+        writer: &mut Encoder<W>,
+        ixfe_parent: u16,
+        protection: u8,
+    ) -> Result<()> {
         let mut xf_data = Vec::new();
         let mut temp_writer = Encoder::new(&mut xf_data, crate::raw::Limits::DEFAULT);
 
@@ -508,15 +545,23 @@ impl StylesWriter {
         temp_writer.write_u8(0)?; // trot
         temp_writer.write_u8(0)?; // indent
         temp_writer.write_u8(0)?; // flags
-        temp_writer.write_u8(0x10)?; // fLocked: the default sheet protection locks cells
-        temp_writer.write_u8(0)?; // xfGrbitAtr
+        temp_writer.write_u8(protection)?;
+        temp_writer.write_u8(if protection == LOCKED {
+            0
+        } else {
+            APPLY_PROTECTION
+        })?;
         temp_writer.write_u8(0)?; // reserved
 
         writer.write_record(kind::XF, &xf_data)?;
         Ok(())
     }
 
-    fn write_cell_xf_record<W: Write>(writer: &mut Encoder<W>, xf: &CellFormat) -> Result<()> {
+    fn write_cell_xf_record<W: Write>(
+        writer: &mut Encoder<W>,
+        xf: &CellFormat,
+        protection: u8,
+    ) -> Result<()> {
         let mut data = Vec::with_capacity(16);
         let mut temp = Encoder::new(&mut data, crate::raw::Limits::DEFAULT);
         temp.write_u16(0)?;
@@ -531,10 +576,15 @@ impl StylesWriter {
         let vertical = (alignment.vertical as u8) << 3;
         temp.write_u8(horizontal | vertical | if alignment.wrap_text { 0x40 } else { 0 })?;
         temp.write_u8(
-            0x10 | (alignment.text_direction & 0x03) << 2
+            protection
+                | (alignment.text_direction & 0x03) << 2
                 | if alignment.shrink_to_fit { 0x01 } else { 0 },
         )?;
-        temp.write_u8(0)?;
+        temp.write_u8(if protection == LOCKED {
+            0
+        } else {
+            APPLY_PROTECTION
+        })?;
         temp.write_u8(0)?;
         Ok(writer.write_record(kind::XF, &data)?)
     }
@@ -687,12 +737,39 @@ mod tests {
     use crate::package::styles_table::StylesTable;
 
     #[test]
+    fn explicit_protection_changes_only_the_selected_binary_format() {
+        let mut styles = StylesWriter::new();
+        let first = styles.add_cell_xf(CellFormat::default());
+        let last = styles.add_cell_xf(CellFormat::default());
+        styles.set_cell_xf_protection(first, false, true).unwrap();
+        assert!(
+            styles
+                .set_cell_xf_protection(last + 1, false, false)
+                .is_err()
+        );
+        let mut bytes = Vec::new();
+        styles
+            .write_default_cell_xfs(&mut Encoder::new(&mut bytes, crate::raw::Limits::DEFAULT))
+            .unwrap();
+        let flags = bytes
+            .windows(18)
+            .filter(|record| record[0] == kind::XF as u8 && record[1] == 16)
+            .map(|record| (record[15] & 0x30, record[16] & 0x20))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            flags,
+            [(LOCKED, 0), (FORMULA_HIDDEN, APPLY_PROTECTION), (LOCKED, 0)]
+        );
+    }
+
+    #[test]
     fn default_style_and_cell_formats_lock_protected_cells() {
         for parent in [0xffff, 0] {
             let mut bytes = Vec::new();
             StylesWriter::write_xf_record(
                 &mut Encoder::new(&mut bytes, crate::raw::Limits::DEFAULT),
                 parent,
+                LOCKED,
             )
             .unwrap();
             assert_ne!(bytes[bytes.len() - 3] & 0x10, 0);
@@ -701,6 +778,7 @@ mod tests {
         StylesWriter::write_cell_xf_record(
             &mut Encoder::new(&mut bytes, crate::raw::Limits::DEFAULT),
             &CellFormat::default(),
+            LOCKED,
         )
         .unwrap();
         assert_ne!(bytes[bytes.len() - 3] & 0x10, 0);

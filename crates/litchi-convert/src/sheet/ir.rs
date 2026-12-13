@@ -143,6 +143,9 @@ fn read(
                     ods_details,
                 });
             }
+            if target == FileFormat::Xlsb {
+                return xlsx::read::read_for_binary(&package, recorder).map(Model::from);
+            }
             xlsx::read::read(&package, recorder).map(Model::from)
         },
         FileFormat::Xlsb => {
