@@ -33,6 +33,7 @@ use crate::Code;
 use crate::node::spec::{GapSpec, PropSpec, Subject};
 use crate::{OpenOptions, Result};
 
+mod animation;
 mod children;
 mod elements;
 mod layout;

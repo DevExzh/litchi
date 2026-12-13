@@ -200,6 +200,17 @@ impl<'f> Children<'f> {
         }
         let mut extra = Vec::new();
         let mut failed = None;
+        if let Item::Slide(slide) = parent.item()
+            && kinds.contains(Kind::Animation)
+        {
+            match super::animation::nodes(parent, slide.position) {
+                Ok(nodes) => extra.extend(nodes),
+                Err(error) => failed = Some(error),
+            }
+        }
+        if kinds.contains(Kind::Series) && parent.element() == Kind::Chart {
+            extra.extend(super::nav::series_nodes(parent));
+        }
         if let Item::Presentation = parent.item() {
             for kind in [Kind::SlideMaster, Kind::NotesMaster] {
                 if kinds.contains(kind) {

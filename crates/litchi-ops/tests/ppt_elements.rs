@@ -295,9 +295,7 @@ fn table_cell_text_and_grid_changes_round_trip() {
         assert_eq!(text(&wider, "/slide[1]/table[1]/tr[2]/tc[3]"), "B2");
         let first = "/slide[1]/table[1]/tr[1]/tc[1]";
         let spans = ["rowspan=2"];
-        let merged = wider
-            .set(first, props::wire_entries(&spans[..]))
-            .unwrap();
+        let merged = wider.set(first, props::wire_entries(&spans[..])).unwrap();
         assert_eq!(
             prop(&reopen(&merged), first, "rowspan").as_deref(),
             Some("2")
@@ -322,11 +320,7 @@ fn table_cell_text_and_grid_changes_round_trip() {
             &["rowspan=0"],
             &["colspan=2", "text=lost"],
         ] {
-            assert!(
-                source
-                    .set(first, props::wire_entries(fields))
-                    .is_err()
-            );
+            assert!(source.set(first, props::wire_entries(fields)).is_err());
         }
         assert!(
             source
@@ -731,8 +725,35 @@ fn embedded_graph_charts_read_like_pptx_charts() {
         Code::PathNotFound
     );
     assert_eq!(
-        deck.get("/slide[1]/chart[1]/series[1]").unwrap_err().code(),
-        Code::UnsupportedCapability
+        prop(&deck, "/slide[1]/chart[1]", "seriesCount").as_deref(),
+        Some("1")
+    );
+    assert_eq!(
+        prop(&deck, "/slide[1]/chart[1]/series[1]", "valueCount").as_deref(),
+        Some("4")
+    );
+    assert_eq!(
+        prop(&deck, "/slide[1]/chart[1]/series[1]", "categoryCount").as_deref(),
+        Some("4")
+    );
+    assert_eq!(
+        paths(&deck, "series"),
+        [
+            "/slide[1]/chart[1]/series[1]",
+            "/slide[1]/chart[2]/series[1]"
+        ]
+    );
+    assert!(
+        prop(&deck, "/slide[1]/chart[1]", "progId")
+            .unwrap()
+            .starts_with("MSGraph")
+    );
+    assert!(
+        deck.set(
+            "/slide[1]/chart[1]/series[1]",
+            props! {litchi_ops::Key::wire("name")=>"Sales"}
+        )
+        .is_err()
     );
 }
 
@@ -1359,5 +1380,48 @@ fn inserting_an_outline_style_preserves_later_slide_references() {
             .to_bytes()
             .unwrap(),
         edited.to_bytes().unwrap()
+    );
+}
+
+#[test]
+fn slide_animation_records_keep_legacy_effects_timing_and_builds_distinct() {
+    each_owner(
+        &fixture("microsoft-office/powerpoint/powerpoint-master-motion.ppt"),
+        |file| {
+            let list = paths(&file, "animation");
+            assert_eq!(
+                list,
+                [
+                    "/slide[2]/animation[1]",
+                    "/slide[2]/animation[2]",
+                    "/slide[2]/animation[3]"
+                ]
+            );
+            assert_eq!(
+                prop(&file, &list[0], "recordKind").as_deref(),
+                Some("legacy")
+            );
+            assert_eq!(prop(&file, &list[1], "class").as_deref(), Some("entr"));
+            assert_eq!(prop(&file, &list[1], "presetId").as_deref(), Some("2"));
+            assert_eq!(
+                prop(&file, &list[2], "recordKind").as_deref(),
+                Some("paragraphBuild")
+            );
+            assert_eq!(
+                prop(&file, &list[1], "shapeId"),
+                prop(&file, &list[2], "shapeId")
+            );
+            assert_eq!(
+                prop(&file, &list[1], "buildId"),
+                prop(&file, &list[2], "buildId")
+            );
+            assert!(
+                file.set(
+                    list[1].as_str(),
+                    props! {litchi_ops::Key::wire("delay")=>500i64}
+                )
+                .is_err()
+            );
+        },
     );
 }

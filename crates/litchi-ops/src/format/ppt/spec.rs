@@ -642,6 +642,10 @@ const CHART_PROPS: &[PropSpec] = &[
     PropSpec::new("chartType", ValueType::Text),
     PropSpec::new("title", ValueType::Text),
     PropSpec::new("alt", ValueType::Text),
+    PropSpec::new("progId", ValueType::Text),
+    PropSpec::new("objectId", ValueType::Int),
+    PropSpec::new("persistId", ValueType::Int),
+    PropSpec::new("seriesCount", ValueType::Int),
 ];
 
 /// An equation: an Equation Editor 3.0 (`Equation.3`) or MathType
@@ -949,20 +953,26 @@ static REPLY_GAP: GapSpec = element_gap(
     "wontfix: PPTX-only",
     "threaded-comment replies are a PowerPoint 2019 OOXML part; legacy PPT comments have no replies",
 );
-static ANIMATION_GAP: GapSpec = element_gap(
-    "animation",
-    "PPT animation nodes",
-    "the leaf animation codec reads the timing tree and the per-shape AnimationInfo atoms; they are not projected as per-shape nodes",
-);
-static SERIES_GAP: GapSpec = element_gap(
-    "series",
-    "PPT chart series and axes",
-    "the MS-OGRAPH chart model reads series, but the unified layer projects a chart node only (type, title, frame)",
-);
+const ANIMATION_PROPS: &[PropSpec] = &[
+    PropSpec::new("recordKind", ValueType::Text),
+    PropSpec::new("shapeId", ValueType::Int),
+    PropSpec::new("class", ValueType::Text),
+    PropSpec::new("effect", ValueType::Text),
+    PropSpec::new("presetId", ValueType::Int),
+    PropSpec::new("trigger", ValueType::Text),
+    PropSpec::new("order", ValueType::Int),
+    PropSpec::new("delay", ValueType::Int),
+    PropSpec::new("buildId", ValueType::Int),
+];
+const SERIES_PROPS: &[PropSpec] = &[
+    PropSpec::new("name", ValueType::Text),
+    PropSpec::new("valueCount", ValueType::Int),
+    PropSpec::new("categoryCount", ValueType::Int),
+];
 static AXIS_GAP: GapSpec = element_gap(
     "axis",
     "PPT chart series and axes",
-    "the MS-OGRAPH chart model reads axes, but the unified layer projects a chart node only (type, title, frame)",
+    "the MS-OGRAPH chart model reads axes, but the unified layer does not expose individual axis nodes",
 );
 static NOTE_SLIDE_GAP: GapSpec = element_gap(
     "noteSlide",
@@ -1032,6 +1042,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
                 Kind::Model3d,
                 Kind::ModernComment,
                 Kind::NoteSlide,
+                Kind::Animation,
             ],
             &[],
             &["/slide[N]"],
@@ -1042,7 +1053,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             "shape",
             &["shape", "textbox", "title"],
             TREE_PARENTS,
-            &[Kind::Paragraph, Kind::Hyperlink, Kind::Animation],
+            &[Kind::Paragraph, Kind::Hyperlink],
             SHAPE_IDS,
             &["/slide[N]/shape[N]"],
             SHAPE_PROPS,
@@ -1102,7 +1113,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             "chart",
             &["chart"],
             TREE_PARENTS,
-            &[Kind::Series, Kind::Axis, Kind::Animation],
+            &[Kind::Series, Kind::Axis],
             &[],
             &["/slide[N]/chart[N]"],
             CHART_PROPS,
@@ -1319,23 +1330,25 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             ],
             HYPERLINK_PROPS,
         ),
-        gap(
+        element(
             Kind::Animation,
             "animation",
             &["animate", "animation"],
-            &[Kind::Shape, Kind::Chart],
+            &[Kind::Slide],
             &[],
-            &["/slide[N]/shape[N]/animation[N]"],
-            &ANIMATION_GAP,
+            &[],
+            &["/slide[N]/animation[N]"],
+            ANIMATION_PROPS,
         ),
-        gap(
+        element(
             Kind::Series,
             "series",
             &["series"],
             &[Kind::Chart],
             &[],
+            &[],
             &["/slide[N]/chart[N]/series[N]"],
-            &SERIES_GAP,
+            SERIES_PROPS,
         ),
         gap(
             Kind::Axis,

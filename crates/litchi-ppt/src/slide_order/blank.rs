@@ -483,6 +483,63 @@ fn corrupted(message: &str) -> Error {
     PackageError::Corrupted(message.into()).into()
 }
 
+/// Change the shape counts of a single-cluster drawing. Never recycle a
+/// removed cell's identity. A producer can reserve more IDs than it uses.
+pub(super) fn resize_drawing(
+    document: &[u8],
+    drawing_id: u32,
+    ids: &std::collections::BTreeSet<u32>,
+    delta: i32,
+) -> Result<(Vec<u8>, u32)> {
+    let refusal = || {
+        Error::Refused(Refusal::UnsupportedElement {
+            element: "table",
+            reason: "the drawing needs a unique cluster with sufficient unused shape identifiers",
+        })
+    };
+    let mut group = drawing_group(document)?;
+    let mut candidates = group
+        .clusters
+        .iter_mut()
+        .enumerate()
+        .filter(|(_, (id, _))| *id == drawing_id);
+    let (index, (_, used)) = candidates.next().ok_or_else(refusal)?;
+    if drawing_id == 0 || candidates.next().is_some() || *used > CLUSTER_SIZE {
+        return Err(refusal());
+    }
+    let base = u32::try_from(index + 1)
+        .ok()
+        .and_then(|n| n.checked_mul(CLUSTER_SIZE))
+        .ok_or_else(refusal)?;
+    if ids.iter().any(|&id| id < base || id - base >= *used) {
+        return Err(refusal());
+    }
+    let first = base.checked_add(*used).ok_or_else(refusal)?;
+    if delta > 0 {
+        *used = used
+            .checked_add_signed(delta)
+            .filter(|v| *v <= CLUSTER_SIZE)
+            .ok_or_else(refusal)?;
+        let end = base
+            .checked_add(*used)
+            .filter(|&id| id <= MAX_SPID)
+            .ok_or_else(refusal)?;
+        group.spid_max = group.spid_max.max(end);
+    }
+    group.csp_saved = group
+        .csp_saved
+        .checked_add_signed(delta)
+        .ok_or_else(refusal)?;
+    Ok((
+        replace_nested(
+            document,
+            &[PP_DRAWING_GROUP, DGG_CONTAINER, FDGG],
+            &group.encode()?,
+        )?,
+        first,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -562,61 +619,4 @@ mod tests {
         assert_eq!(drawing.drawing_id, 7);
         assert_eq!(drawing.shape_ids, [5 * 1024, 5 * 1024 + 1]);
     }
-}
-
-/// Change the shape counts of a single-cluster drawing. Never recycle a
-/// removed cell's identity. A producer can reserve more IDs than it uses.
-pub(super) fn resize_drawing(
-    document: &[u8],
-    drawing_id: u32,
-    ids: &std::collections::BTreeSet<u32>,
-    delta: i32,
-) -> Result<(Vec<u8>, u32)> {
-    let refusal = || {
-        Error::Refused(Refusal::UnsupportedElement {
-            element: "table",
-            reason: "the drawing needs a unique cluster with sufficient unused shape identifiers",
-        })
-    };
-    let mut group = drawing_group(document)?;
-    let mut candidates = group
-        .clusters
-        .iter_mut()
-        .enumerate()
-        .filter(|(_, (id, _))| *id == drawing_id);
-    let (index, (_, used)) = candidates.next().ok_or_else(refusal)?;
-    if drawing_id == 0 || candidates.next().is_some() || *used > CLUSTER_SIZE {
-        return Err(refusal());
-    }
-    let base = u32::try_from(index + 1)
-        .ok()
-        .and_then(|n| n.checked_mul(CLUSTER_SIZE))
-        .ok_or_else(refusal)?;
-    if ids.iter().any(|&id| id < base || id - base >= *used) {
-        return Err(refusal());
-    }
-    let first = base.checked_add(*used).ok_or_else(refusal)?;
-    if delta > 0 {
-        *used = used
-            .checked_add_signed(delta)
-            .filter(|v| *v <= CLUSTER_SIZE)
-            .ok_or_else(refusal)?;
-        let end = base
-            .checked_add(*used)
-            .filter(|&id| id <= MAX_SPID)
-            .ok_or_else(refusal)?;
-        group.spid_max = group.spid_max.max(end);
-    }
-    group.csp_saved = group
-        .csp_saved
-        .checked_add_signed(delta)
-        .ok_or_else(refusal)?;
-    Ok((
-        replace_nested(
-            document,
-            &[PP_DRAWING_GROUP, DGG_CONTAINER, FDGG],
-            &group.encode()?,
-        )?,
-        first,
-    ))
 }

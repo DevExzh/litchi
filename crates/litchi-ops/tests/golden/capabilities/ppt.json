@@ -467,6 +467,10 @@
         {
           "element": "noteSlide",
           "pathSegment": "noteSlide"
+        },
+        {
+          "element": "animation",
+          "pathSegment": "animation"
         }
       ],
       "properties": {
@@ -487,6 +491,12 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "duplicateFrom": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
         },
         "hidden": {
           "type": "bool",
@@ -583,10 +593,6 @@
         {
           "element": "hyperlink",
           "pathSegment": "hyperlink"
-        },
-        {
-          "element": "animation",
-          "pathSegment": "animation"
         }
       ],
       "properties": {
@@ -1493,11 +1499,11 @@
         "row"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -1702,7 +1708,7 @@
         "colspan": {
           "type": "int",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "direction": {
@@ -1778,7 +1784,7 @@
         "rowspan": {
           "type": "int",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "size": {
@@ -1881,10 +1887,6 @@
         {
           "element": "axis",
           "pathSegment": "axis"
-        },
-        {
-          "element": "animation",
-          "pathSegment": "animation"
         }
       ],
       "properties": {
@@ -1911,6 +1913,30 @@
           "get": true,
           "set": true,
           "type": "string"
+        },
+        "objectId": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "persistId": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "progId": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "seriesCount": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
         },
         "title": {
           "type": "string",
@@ -3536,30 +3562,84 @@
     {
       "format": "ppt",
       "element": "animation",
-      "parent": [
-        "shape",
-        "chart"
-      ],
+      "parent": "slide",
       "elementAliases": [
         "animate"
       ],
       "operations": {
         "add": false,
         "set": false,
-        "get": false,
-        "query": false,
+        "get": true,
+        "query": true,
         "remove": false
       },
       "paths": {
         "positional": [
-          "/slide[N]/shape[N]/animation[N]"
+          "/slide[N]/animation[N]"
         ]
       },
-      "properties": {},
-      "gap": {
-        "code": "unsupported_capability",
-        "followUp": "PPT animation nodes",
-        "reason": "the leaf animation codec reads the timing tree and the per-shape AnimationInfo atoms; they are not projected as per-shape nodes"
+      "properties": {
+        "buildId": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "class": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "delay": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effect": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "order": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "presetId": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "recordKind": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "shapeId": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "trigger": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
       }
     },
     {
@@ -3569,8 +3649,8 @@
       "operations": {
         "add": false,
         "set": false,
-        "get": false,
-        "query": false,
+        "get": true,
+        "query": true,
         "remove": false
       },
       "paths": {
@@ -3578,11 +3658,32 @@
           "/slide[N]/chart[N]/series[N]"
         ]
       },
-      "properties": {},
-      "gap": {
-        "code": "unsupported_capability",
-        "followUp": "PPT chart series and axes",
-        "reason": "the MS-OGRAPH chart model reads series, but the unified layer projects a chart node only (type, title, frame)"
+      "properties": {
+        "categoryCount": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "name": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "valueCount": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
       }
     },
     {
@@ -3605,7 +3706,7 @@
       "gap": {
         "code": "unsupported_capability",
         "followUp": "PPT chart series and axes",
-        "reason": "the MS-OGRAPH chart model reads axes, but the unified layer projects a chart node only (type, title, frame)"
+        "reason": "the MS-OGRAPH chart model reads axes, but the unified layer does not expose individual axis nodes"
       }
     },
     {
@@ -3616,11 +3717,11 @@
         "column"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": false,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -3777,24 +3878,10 @@
     },
     {
       "subject": "element",
-      "element": "animation",
-      "code": "unsupported_capability",
-      "followUp": "PPT animation nodes",
-      "reason": "the leaf animation codec reads the timing tree and the per-shape AnimationInfo atoms; they are not projected as per-shape nodes"
-    },
-    {
-      "subject": "element",
-      "element": "series",
-      "code": "unsupported_capability",
-      "followUp": "PPT chart series and axes",
-      "reason": "the MS-OGRAPH chart model reads series, but the unified layer projects a chart node only (type, title, frame)"
-    },
-    {
-      "subject": "element",
       "element": "axis",
       "code": "unsupported_capability",
       "followUp": "PPT chart series and axes",
-      "reason": "the MS-OGRAPH chart model reads axes, but the unified layer projects a chart node only (type, title, frame)"
+      "reason": "the MS-OGRAPH chart model reads axes, but the unified layer does not expose individual axis nodes"
     },
     {
       "subject": "element",
@@ -3834,7 +3921,7 @@
       "context": "blank-layout",
       "code": "unsupported_capability",
       "followUp": "Add a blank slide, then set layout or layoutType",
-      "reason": "Slide insertion accepts only the blank layout."
+      "reason": "New slides start blank. To duplicate a self-contained slide, supply its one-based number in duplicateFrom alone. Speaker notes, pictures, animations, comments and external object dependencies prevent duplication."
     },
     {
       "code": "unsupported_capability",
@@ -3956,38 +4043,29 @@
     {
       "subject": "operation",
       "verb": "add",
-      "element": "tr",
+      "element": "table",
       "context": "table-layout",
       "code": "unsupported_capability",
-      "followUp": "PPT table re-layout",
-      "reason": "a legacy table is a group of positioned cell shapes and border lines; inserting a row would re-lay out every later cell, line and the group anchor, which the leaf does not model"
-    },
-    {
-      "subject": "operation",
-      "verb": "add",
-      "element": "col",
-      "context": "table-layout",
-      "code": "unsupported_capability",
-      "followUp": "PPT table re-layout",
-      "reason": "a legacy table is a group of positioned cell shapes and border lines; inserting a column would re-lay out every later cell, line and the group anchor, which the leaf does not model"
+      "followUp": "Insert one empty row or column at a position, start or end",
+      "reason": "Table edits require a top-level rectangular grid with independent cell shapes, native row heights, no divider lines and no dependent records. A drawing must have room in its shape identifier cluster."
     },
     {
       "subject": "operation",
       "verb": "remove",
-      "element": "tr",
+      "element": "table",
       "context": "table-layout",
       "code": "unsupported_capability",
-      "followUp": "PPT table re-layout",
-      "reason": "removing a row would re-lay out the table group's later cells and border lines, which the leaf does not model"
+      "followUp": "Select a single row or column of an unmerged rectangular table",
+      "reason": "The grid must retain at least one row and one column. Divider lines and dependent records prevent removal."
     },
     {
       "subject": "operation",
-      "verb": "remove",
-      "element": "col",
-      "context": "table-layout",
+      "verb": "set",
+      "element": "tc",
+      "context": "table-merge",
       "code": "unsupported_capability",
-      "followUp": "PPT table re-layout",
-      "reason": "removing a column would re-lay out the table group's later cells and border lines, which the leaf does not model"
+      "followUp": "Set rowspan and colspan on one top-left cell",
+      "reason": "Merging requires empty covered cells in a plain rectangular table. Each grid edge must remain identifiable. Set content and formatting separately."
     },
     {
       "subject": "operation",

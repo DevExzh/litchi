@@ -68,6 +68,15 @@ pub(crate) enum Element {
     LineBreak {
         shape: ShapeItem,
     },
+    Animation {
+        slide: usize,
+        animation: super::animation::Animation,
+    },
+    Series {
+        slide: usize,
+        chart: Arc<ChartSummary>,
+        index: usize,
+    },
     Master(super::layout::Master),
     /// The presentation theme.
     Theme(Arc<litchi_ppt::theme::Theme>),
@@ -210,8 +219,19 @@ pub(crate) struct ChartSummary {
     alt: Option<String>,
     name: Option<String>,
     pub(super) bounds: Option<(i32, i32, i32, i32)>,
+    program: Option<String>,
+    object_id: u32,
+    persist_id: u32,
+    pub(super) series: Option<Vec<Series>>,
     chart_type: Option<&'static str>,
     title: Option<String>,
+}
+
+#[derive(Debug)]
+pub(super) struct Series {
+    name: Option<String>,
+    categories: u16,
+    values: u16,
 }
 
 /// The PPTX `chartType` name of an MS-OGRAPH chart group family.
@@ -290,6 +310,24 @@ pub(crate) fn slide_charts(file: &super::Ppt, slide: usize) -> Result<Vec<ChartS
         let semantic = chart.semantic_chart(0).ok().flatten();
         out.push(ChartSummary {
             frame_index,
+            program: chart.info().program().map(str::to_owned),
+            object_id: chart.info().object_id(),
+            persist_id: chart.info().persist_id(),
+            series: semantic.as_ref().map(|model| {
+                model
+                    .series()
+                    .iter()
+                    .map(|s| Series {
+                        name: s
+                            .ai
+                            .get(litchi_ppt::chart::semantic::Role::Name)
+                            .text()
+                            .map(str::to_owned),
+                        categories: s.category_count.get(),
+                        values: s.value_count.get(),
+                    })
+                    .collect()
+            }),
             shape_id: frame.shape(),
             alt: shape.and_then(|p| p.description()).map(str::to_owned),
             name: shape.and_then(super::node::shape_name).map(str::to_owned),
@@ -368,6 +406,8 @@ impl Element {
             Self::Hyperlink { .. } => Kind::Hyperlink,
             Self::Run { .. } => Kind::Run,
             Self::LineBreak { .. } => Kind::LineBreak,
+            Self::Animation { .. } => Kind::Animation,
+            Self::Series { .. } => Kind::Series,
             Self::Master(m) => m.kind,
             Self::Theme(_) => Kind::Theme,
             Self::Chart { .. } => Kind::Chart,
@@ -386,7 +426,10 @@ impl Element {
             | Self::Run { shape, .. }
             | Self::LineBreak { shape, .. }
             | Self::Frame { shape, .. } => Some(shape.slide),
-            Self::Chart { slide, .. } | Self::Equation { slide, .. } => Some(*slide),
+            Self::Animation { slide, .. }
+            | Self::Series { slide, .. }
+            | Self::Chart { slide, .. }
+            | Self::Equation { slide, .. } => Some(*slide),
             Self::Theme(_) | Self::Master(_) => None,
         }
     }
@@ -401,7 +444,12 @@ impl Element {
             | Self::Run { shape, .. }
             | Self::LineBreak { shape, .. }
             | Self::Frame { shape, .. } => Some(shape),
-            Self::Theme(_) | Self::Master(_) | Self::Chart { .. } | Self::Equation { .. } => None,
+            Self::Animation { .. }
+            | Self::Series { .. }
+            | Self::Theme(_)
+            | Self::Master(_)
+            | Self::Chart { .. }
+            | Self::Equation { .. } => None,
         }
     }
 
@@ -427,6 +475,13 @@ impl Element {
             | Self::Frame { .. }
             | Self::Theme(_)
             | Self::Master(_) => None,
+            Self::Animation { .. } => None,
+            Self::Series { chart, index, .. } => chart
+                .series
+                .as_ref()
+                .and_then(|list| list.get(*index))
+                .and_then(|series| series.name.as_deref())
+                .map(Cow::Borrowed),
             Self::Chart { chart, .. } => chart.title.as_deref().map(Cow::Borrowed),
             Self::Equation { equation, .. } => equation_latex(equation).map(Cow::Owned),
         })
@@ -448,6 +503,8 @@ impl Element {
             | Self::Theme(_)
             | Self::Master(_)
             | Self::Frame { .. }
+            | Self::Animation { .. }
+            | Self::Series { .. }
             | Self::Chart { .. }
             | Self::Equation { .. } => 0,
             Self::Run { .. } => usize::from(run_click(node)?.is_some()),
@@ -559,6 +616,24 @@ impl Element {
                     })
                     .collect()
             },
+            Self::Animation { animation, .. } => {
+                props.iter().map(|p| animation.value(p.name)).collect()
+            },
+            Self::Series { chart, index, .. } => props
+                .iter()
+                .map(|p| {
+                    let series = chart.series.as_ref()?.get(*index)?;
+                    match p.name {
+                        "name" => series
+                            .name
+                            .as_deref()
+                            .map(|s| Value::Text(Cow::Borrowed(s))),
+                        "valueCount" => Some(Value::Int(i64::from(series.values))),
+                        "categoryCount" => Some(Value::Int(i64::from(series.categories))),
+                        _ => None,
+                    }
+                })
+                .collect(),
             Self::Chart { chart, .. } => props
                 .iter()
                 .map(|prop| match prop.name {
@@ -573,6 +648,16 @@ impl Element {
                     "width" => chart.bounds.map(|bounds| length(bounds.2)),
                     "height" => chart.bounds.map(|bounds| length(bounds.3)),
                     "chartType" => chart.chart_type.map(Value::Token),
+                    "progId" => chart
+                        .program
+                        .as_deref()
+                        .map(|s| Value::Text(Cow::Borrowed(s))),
+                    "objectId" => Some(Value::Int(i64::from(chart.object_id))),
+                    "persistId" => Some(Value::Int(i64::from(chart.persist_id))),
+                    "seriesCount" => chart
+                        .series
+                        .as_ref()
+                        .map(|series| super::node::count(series.len())),
                     "title" => chart
                         .title
                         .as_deref()

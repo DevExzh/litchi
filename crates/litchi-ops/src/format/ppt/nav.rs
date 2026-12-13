@@ -105,6 +105,22 @@ impl<'f> Nav<'f> {
             (Item::Slide(slide), Kind::Comment) => {
                 self.comment(parent, slide.position, step.select)
             },
+            (Item::Slide(slide), Kind::Animation) => {
+                let mut nodes = super::animation::nodes(parent, slide.position)?;
+                Ok(match ordinal(step.select, nodes.len()) {
+                    Some(Some(index)) => Lookup::Found(nodes.swap_remove(index)),
+                    Some(None) => Lookup::Missing,
+                    None => Lookup::NotApplicable,
+                })
+            },
+            (Item::Element(_), Kind::Series) if parent.element() == Kind::Chart => {
+                let mut nodes = series_nodes(parent);
+                Ok(match ordinal(step.select, nodes.len()) {
+                    Some(Some(index)) => Lookup::Found(nodes.swap_remove(index)),
+                    Some(None) => Lookup::Missing,
+                    None => Lookup::NotApplicable,
+                })
+            },
             (Item::Slide(slide), Kind::Chart) => {
                 let charts = super::elements::slide_charts(self.file, slide.position)?;
                 Ok(match ordinal(step.select, charts.len()) {
@@ -909,4 +925,25 @@ fn missing_slide(position: usize) -> crate::Error {
         format!("slide {} vanished from the catalog", position + 1),
     )
     .with_format(FileFormat::Ppt)
+}
+
+pub(super) fn series_nodes<'f>(parent: &Node<'f>) -> Vec<Node<'f>> {
+    use super::elements::Element;
+    let Some(Element::Chart { slide, chart }) = parent.element_item() else {
+        return Vec::new();
+    };
+    (0..chart.series.as_ref().map_or(0, Vec::len))
+        .map(|index| {
+            Node::element_node(
+                parent.file(),
+                parent.steps(),
+                PathStep::at(Kind::Series.name(), Position::new(index)),
+                Element::Series {
+                    slide: *slide,
+                    chart: std::sync::Arc::clone(chart),
+                    index,
+                },
+            )
+        })
+        .collect()
 }
