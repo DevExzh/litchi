@@ -322,9 +322,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 - **Breaking** In `litchi_numbers_wire::formula_dependencies`, struct literals
   for `ExecutionRequirements` now require `max_depth`. Exhaustive matches on
   `LimitKind` must handle `Depth`.
-- iWork reads reuse stored package data and count UTF-16 units directly
-  from validated UTF-8 text. Pages and Keynote stream text into Markdown,
-  and Numbers formats numeric cells directly into the text buffer.
+- iWork reads reuse stored package data. Pages stops scanning for section
+  boundaries at the last section start. Pages and Keynote stream text into
+  Markdown, and Numbers formats numeric cells directly into the text buffer.
 - Rasterizing an SVG that contains only shapes now skips system font loading.
 - XLSX opens and reads small workbooks faster and applies sparse cell edits across rows with Excel view and layout metadata. XLSB cell edits copy less data.
 - XLSX sparse edits preserve validated cell styles. Text stays inline when appending a shared string could resolve a dangling reference. Effective shared-string edits correct stale counts using resolved cell values.
