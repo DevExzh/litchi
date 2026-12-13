@@ -522,6 +522,92 @@ impl Edit {
         Ok(())
     }
 
+    /// Move an existing note to an unoccupied cell on its worksheet.
+    /// Preserve its text, formatting, author, identifiers and VML box.
+    pub fn move_note(
+        &mut self,
+        sheet: usize,
+        from: litchi_sheet::Cell,
+        to: litchi_sheet::Cell,
+    ) -> Result<bool> {
+        let worksheet = self.staged.worksheet(sheet)?;
+        let unsupported = || {
+            PackageError::refused(
+                litchi_core::edit::RefusalKind::UnsupportedContent,
+                "move_note",
+                "the note or its VML box cannot be addressed unambiguously",
+            )
+        };
+        if self
+            .staged
+            .opc()
+            .get_part(&worksheet)?
+            .rels()
+            .iter()
+            .any(|r| r.reltype().ends_with("/threadedComment"))
+        {
+            return Err(unsupported());
+        }
+        let (_, name) = self.part(&worksheet)?.ok_or_else(unsupported)?;
+        let bytes = self.staged.blob(&name)?;
+        let limits = self.staged.raw_limits();
+        let layout = layout(bytes, limits)?;
+        let at = |cell: litchi_sheet::Cell| (cell.row().get(), cell.column().get());
+        let mut selected = layout.notes.iter().filter(|(_, cell)| *cell == at(from));
+        let (span, _) = selected.next().ok_or_else(unsupported)?;
+        if selected.next().is_some() {
+            return Err(unsupported());
+        }
+        if from == to {
+            return Ok(false);
+        }
+        if layout.notes.iter().any(|(_, cell)| *cell == at(to)) {
+            return Err(invalid("the destination already has a note"));
+        }
+        let mut updated = bytes.to_vec();
+        let mut records = Records::new(&bytes[span.clone()], limits);
+        let start = loop {
+            let record = records.next().transpose()?.ok_or_else(unsupported)?;
+            if record.kind() == kind::BEGIN_COMMENT {
+                break span.start + records.offset() - record.payload().len();
+            }
+        };
+        for (i, (old, new)) in [
+            (from.row().get(), to.row().get()),
+            (from.row().get(), to.row().get()),
+            (from.column().get(), to.column().get()),
+            (from.column().get(), to.column().get()),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let offset = start + 4 + i * 4;
+            let slot = updated
+                .get_mut(offset..offset + 4)
+                .ok_or_else(unsupported)?;
+            if slot != old.to_le_bytes() {
+                return Err(unsupported());
+            }
+            slot.copy_from_slice(&new.to_le_bytes());
+        }
+        let (_, vml_uri) = self.vml(&worksheet)?.ok_or_else(unsupported)?;
+        let drawing = self.staged.blob(&vml_uri)?;
+        let limits = vml::Limits::from_source_limits(self.staged.opc().read_limits());
+        let boxes = vml::shapes(drawing, &limits)?;
+        let moved = litchi_sheet::note::retarget_vml(
+            drawing,
+            boxes.into_iter().map(|s| (s.span, s.note)),
+            from,
+            to,
+        )
+        .ok_or_else(unsupported)?;
+        let mut candidate = self.staged.clone();
+        candidate.replace_blob(&vml_uri, moved)?;
+        candidate.replace_blob(&name, updated)?;
+        self.staged = candidate;
+        Ok(true)
+    }
+
     fn remove_note_shape(&mut self, worksheet: &PackURI, row: u32, col: u32) -> Result<()> {
         let Some((id, name)) = self.vml(worksheet)? else {
             return Ok(());

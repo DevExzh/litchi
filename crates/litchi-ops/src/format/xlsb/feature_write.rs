@@ -1218,7 +1218,37 @@ impl Xlsb {
         let mut cell = (note.row, note.col);
         let mut author = note.author.clone();
         let mut text = note.text.clone();
-        for (key, name, arg) in admit(&features::COMMENT_TABLE, Operation::Set, props)? {
+        let admitted = admit(&features::COMMENT_TABLE, Operation::Set, props)?;
+        if let Some((_, key, value)) = admitted
+            .iter()
+            .find(|(key, _, _)| *key == CommentKey::AnchoredTo)
+        {
+            if admitted.len() != 1 {
+                return Err(error(
+                    Code::InvalidArgument,
+                    "set anchoredTo separately from other note properties",
+                ));
+            }
+            let catalog = self.catalog()?;
+            let sheet_name = catalog
+                .get(sheet)
+                .ok_or_else(|| error(Code::PathNotFound, "missing worksheet"))?
+                .name();
+            let target = litchi_sheet::note::anchor(&value.text().unwrap_or_default(), sheet_name)
+                .ok_or_else(|| invalid(key, "use a cell path on this sheet such as /Sheet1/C5"))?;
+            let from = litchi_sheet::Cell::from_a1(note.reference.as_str())
+                .map_err(|_| invalid(key, "invalid note cell"))?;
+            let source = self.editor_for_write()?;
+            let mut edit = source
+                .edit_comments_with_options(feature_edit_options!(
+                    comments,
+                    limits.max_snapshot_bytes()
+                ))
+                .map_err(native)?;
+            edit.move_note(sheet, from, target).map_err(authored)?;
+            return publish!(self, edit, limits);
+        }
+        for (key, name, arg) in admitted {
             match key {
                 CommentKey::Ref => cell = check_cell(name, &arg.text().unwrap_or_default())?,
                 CommentKey::Author => author = arg.text().unwrap_or_default(),

@@ -161,9 +161,10 @@ static XLSX_BORDER_LINE: Tokens = Tokens::new(
 pub(crate) enum SheetSetter {
     Name,
     Hidden,
+    Visibility,
 }
 
-pub(crate) const SHEET_WRITE_TABLE: Table<SheetSetter, 2, 0> = Table::new(
+pub(crate) const SHEET_WRITE_TABLE: Table<SheetSetter, 3, 0> = Table::new(
     [
         Entry {
             spec: PropSpec::new("name", ValueType::Text),
@@ -174,6 +175,12 @@ pub(crate) const SHEET_WRITE_TABLE: Table<SheetSetter, 2, 0> = Table::new(
         Entry {
             spec: PropSpec::new("hidden", ValueType::Bool),
             access: Access::SetAndAdd(SheetSetter::Hidden),
+            constraint: Constraint::None,
+            clear: false,
+        },
+        Entry {
+            spec: SHEET_PROPS[2],
+            access: Access::Set(SheetSetter::Visibility),
             constraint: Constraint::None,
             clear: false,
         },
@@ -1032,9 +1039,8 @@ const fn range_capability_array() -> [PropSpec; RANGE_PROPS.len() + CELL_WRITE_P
 pub(crate) static RANGE_CAPABILITY_PROPS: &[PropSpec] = &range_capability_array();
 
 /// Sheet capability projection: the shared read table remains in its existing
-/// order, while `name` and `hidden` gain their write flags from
-/// [`SHEET_WRITE_TABLE`].  `visibility` stays read-only until the native
-/// very-hidden policy is exposed by a later adapter.  Keeping this merge
+/// order, while tab properties gain their write flags from
+/// [`SHEET_WRITE_TABLE`]. Keeping this merge
 /// derived from the write table prevents capability metadata and admission
 /// from drifting apart.
 const fn sheet_capability_array() -> [PropSpec; SHEET_PROPS.len() + 1] {

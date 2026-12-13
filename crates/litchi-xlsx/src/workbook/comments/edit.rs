@@ -588,6 +588,75 @@ impl Edit {
         Ok(())
     }
 
+    /// Move an existing note to an unoccupied cell on its worksheet.
+    /// Preserve its text, formatting, author, identifiers and VML box.
+    pub fn move_note(
+        &mut self,
+        sheet: usize,
+        from: litchi_sheet::Cell,
+        to: litchi_sheet::Cell,
+    ) -> Result<bool> {
+        let worksheet = self.staged.worksheet(sheet)?;
+        let unsupported = || {
+            Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedContent,
+                "move_note",
+                "the note or its VML box cannot be addressed unambiguously",
+            )
+        };
+        if self
+            .staged
+            .opc()
+            .get_part(&worksheet)?
+            .rels()
+            .iter()
+            .any(|r| r.reltype().ends_with("/threadedComment"))
+        {
+            return Err(unsupported());
+        }
+        let part = load_from_worksheet(self.staged.opc(), &worksheet)?.ok_or_else(unsupported)?;
+        let name = PackURI::new(&part.part_name).map_err(|_| unsupported())?;
+        let xml = self.staged.blob(&name)?;
+        let layout = scan(xml)?;
+        let source = from.a1();
+        let target = to.a1();
+        let mut selected = layout.comments.iter().filter(|(r, _, _)| *r == source);
+        let (_, _, opening) = selected.next().ok_or_else(unsupported)?;
+        if selected.next().is_some() {
+            return Err(unsupported());
+        }
+        if from == to {
+            return Ok(false);
+        }
+        if part.comments.get(&target).is_some() {
+            return Err(invalid("the destination already has a note"));
+        }
+        let tag = std::str::from_utf8(&xml[opening.clone()]).map_err(|_| unsupported())?;
+        let needle = format!(" ref=\"{source}\"");
+        if tag.matches(&needle).count() != 1 {
+            return Err(unsupported());
+        }
+        let new = tag.replacen(&needle, &format!(" ref=\"{target}\""), 1);
+        let mut updated = xml.to_vec();
+        updated.splice(opening.clone(), new.into_bytes());
+        let (_, vml_uri) = self.vml(&worksheet)?.ok_or_else(unsupported)?;
+        let drawing = self.staged.blob(&vml_uri)?;
+        let limits = VmlLimits::from_source_limits(self.staged.opc().read_limits());
+        let boxes = shapes(drawing, &limits)?;
+        let moved = litchi_sheet::note::retarget_vml(
+            drawing,
+            boxes.into_iter().map(|s| (s.span, s.note)),
+            from,
+            to,
+        )
+        .ok_or_else(unsupported)?;
+        let mut candidate = self.staged.clone();
+        candidate.replace_blob(&vml_uri, moved)?;
+        candidate.replace_blob(&name, updated)?;
+        self.staged = candidate;
+        Ok(true)
+    }
+
     fn remove_note_shape(&mut self, worksheet: &PackURI, row: u32, column: u32) -> Result<()> {
         let Some((id, name)) = self.vml(worksheet)? else {
             return Ok(());

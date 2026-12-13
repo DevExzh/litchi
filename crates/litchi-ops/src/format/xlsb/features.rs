@@ -822,7 +822,7 @@ keyed!(CommentKey, CommentKey, COMMENT_TABLE, COMMENT_PROPS, COMMENT_KEYS, [
     entry(read("ref", TEXT), Access::SetAndAdd(CommentKey::Ref)) => Ref,
     entry(read("author", TEXT), Access::SetAndAdd(CommentKey::Author)) => Author,
     entry(read("text", TEXT), Access::SetAndAdd(CommentKey::Text)) => Text,
-    entry(read("anchoredTo", TEXT), Access::ReadOnly) => AnchoredTo,
+    entry(read("anchoredTo", TEXT), Access::Set(CommentKey::AnchoredTo)) => AnchoredTo,
 ], []);
 
 fn comment_value(note: &Note, key: CommentKey) -> Option<Value<'_>> {

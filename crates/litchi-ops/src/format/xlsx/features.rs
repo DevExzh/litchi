@@ -848,7 +848,7 @@ keyed!(CommentKey, CommentKey, COMMENT_TABLE, COMMENT_PROPS, COMMENT_KEYS, [
     entry(read("ref", TEXT), Access::SetAndAdd(CommentKey::Ref)) => Ref,
     entry(read("author", TEXT), Access::SetAndAdd(CommentKey::Author)) => Author,
     entry(read("text", TEXT), Access::SetAndAdd(CommentKey::Text)) => Text,
-    entry(read("anchoredTo", TEXT), Access::ReadOnly) => AnchoredTo,
+    entry(read("anchoredTo", TEXT), Access::Set(CommentKey::AnchoredTo)) => AnchoredTo,
     entry(read("font.bold", BOOL), Access::SetAndAdd(CommentKey::FontBold)) => FontBold,
     entry(read("font.italic", BOOL), Access::SetAndAdd(CommentKey::FontItalic)) => FontItalic,
     entry(read("font.underline", TEXT), Access::SetAndAdd(CommentKey::FontUnderline)) => FontUnderline,

@@ -829,7 +829,38 @@ impl Xlsx {
         let mut text = note.text.clone();
         let mut font = NoteFont::default();
         let mut runs = None;
-        for (key, name, arg) in admit(&features::COMMENT_TABLE, Operation::Set, props)? {
+        let admitted = admit(&features::COMMENT_TABLE, Operation::Set, props)?;
+        if let Some((_, key, value)) = admitted
+            .iter()
+            .find(|(key, _, _)| *key == CommentKey::AnchoredTo)
+        {
+            if admitted.len() != 1 {
+                return Err(error(
+                    Code::InvalidArgument,
+                    "set anchoredTo separately from other note properties",
+                ));
+            }
+            let sheet_name = super::node::sheet_name(self, sheet);
+            let target = litchi_sheet::note::anchor(&value.text().unwrap_or_default(), sheet_name)
+                .ok_or_else(|| invalid(key, "use a cell path on this sheet such as /Sheet1/C5"))?;
+            let from = litchi_sheet::Cell::from_a1(note.reference.as_str())
+                .map_err(|_| invalid(key, "invalid note cell"))?;
+            let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
+            let mut edit = source.edit_comments_with_options(part_edit_options(
+                &source,
+                limits.max_snapshot_bytes(),
+            ))?;
+            edit.move_note(sheet, from, target).map_err(authored)?;
+            let (after, changed, charge) = split(edit.commit()?);
+            return self.publish_with_limit(
+                source,
+                after,
+                changed,
+                charge,
+                limits.max_snapshot_bytes(),
+            );
+        }
+        for (key, name, arg) in admitted {
             if font.admit(key, name, &arg)? {
                 continue;
             }

@@ -30,6 +30,7 @@ use crate::value::Scalar;
 pub(crate) struct SheetAssignments {
     pub(crate) name: Option<Name>,
     pub(crate) hidden: Option<bool>,
+    very_hidden: bool,
 }
 
 const WRITE_ENTRY_OVERHEAD: usize = 64;
@@ -89,7 +90,9 @@ pub(crate) fn try_set_sheet(
                 tab.rename(name.clone()).map_err(native_error)?;
             }
             if let Some(hidden) = assignments.hidden {
-                if hidden {
+                if assignments.very_hidden {
+                    tab.very_hide();
+                } else if hidden {
                     tab.hide();
                 } else {
                     tab.show();
@@ -430,6 +433,19 @@ pub(crate) fn admit_sheet_properties(
                             native_property_error(xlsx::Error::from(error), entry.spec.name)
                         })?;
                         assignments.name = Some(name);
+                    },
+                    SheetSetter::Visibility => {
+                        if assignments.hidden.is_some() {
+                            return Err(duplicate_property(entry.spec.name));
+                        }
+                        let Some(Scalar::Token(state)) = value else {
+                            return Err(invalid_property(
+                                entry.spec.name,
+                                "invalid sheet visibility",
+                            ));
+                        };
+                        assignments.hidden = Some(state != "visible");
+                        assignments.very_hidden = state == "veryHidden";
                     },
                     SheetSetter::Hidden => {
                         if assignments.hidden.is_some() {
