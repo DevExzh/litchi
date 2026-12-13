@@ -9,13 +9,14 @@ use litchi_ooxml_common::mce::{InScopeNamespaces, Limits as MceLimits};
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use litchi_ooxml_common::xml::{
     DRAWINGML_NAMESPACE, STRICT_DRAWINGML_NAMESPACE, decode_xml_reference,
+    unqualified_attribute_value,
 };
 use quick_xml::XmlVersion;
 use quick_xml::events::Event;
 use quick_xml::name::{Namespace, NamespaceResolver, PrefixDeclaration, QName, ResolveResult};
 use quick_xml::reader::NsReader;
 
-use super::{CellBorder, CellEdge, GridNode};
+use super::{CellBorder, CellEdge};
 use crate::{Error, Result};
 #[cfg(test)]
 use litchi_drawingml::line::PresetDash;
@@ -137,19 +138,9 @@ impl<'a> Table<'a> {
             .into_iter()
             .next()
             .ok_or_else(|| Error::PartNotFound("DrawingML table not found".into()))?;
-        let context = match context {
-            Some(context) => Some(context.child(span.start)?),
-            None => {
-                let context = NamespaceContext {
-                    owner: xml,
-                    offset: span.start,
-                };
-                let mut reader = NsReader::from_reader(span.get(xml)?);
-                *reader.resolver_mut() = context.resolver()?;
-                let (namespace, _) = reader.read_resolved_event()?;
-                matches!(namespace, ResolveResult::Bound(_)).then_some(context)
-            },
-        };
+        let context = context
+            .map(|context| context.child(span.start))
+            .transpose()?;
         Ok(Self { xml, span, context })
     }
 
@@ -278,9 +269,18 @@ impl<'a> Table<'a> {
     }
 
     fn read_layout(self, display: bool) -> Result<super::Layout> {
+        let owner = self.context.unwrap_or(NamespaceContext {
+            owner: self.xml,
+            offset: self.span.start,
+        });
+        let scope = owner.resolver()?;
+        let xml = self.xml()?;
+        let mut reader = NsReader::from_reader(xml);
+        *reader.resolver_mut() = scope.clone();
+        let bound = matches!(reader.read_resolved_event()?.0, ResolveResult::Bound(_));
         super::layout::read(
-            self.xml()?,
-            self.context.map(NamespaceContext::resolver).transpose()?,
+            xml,
+            (bound || self.context.is_some()).then_some(scope),
             display,
         )
     }
@@ -422,7 +422,7 @@ impl<'a> Table<'a> {
                         .checked_sub(2)
                         .and_then(|index| stack[index].as_deref());
                     match (local.as_deref(), parent, grandparent) {
-                        (Some(b"tr"), Some(b"tbl"), _) if stack.len() == 1 => {
+                        (Some(b"tr"), Some(b"tbl"), _) => {
                             if counts.len() >= MAX_ROWS {
                                 return Err(limit(
                                     crate::error::CodecLimitKind::TableRows,
@@ -432,7 +432,7 @@ impl<'a> Table<'a> {
                             }
                             counts.push(0);
                         },
-                        (Some(b"tc"), Some(b"tr"), Some(b"tbl")) if stack.len() == 2 => {
+                        (Some(b"tc"), Some(b"tr"), Some(b"tbl")) => {
                             if let Some(count) = counts.last_mut() {
                                 *count += 1;
                             }
@@ -502,7 +502,7 @@ impl<'a> Table<'a> {
     /// # Errors
     ///
     /// Returns an error for a malformed grid or a column without a
-    /// DrawingML coordinate width.
+    /// non-negative integer width.
     pub fn grid_columns(self) -> Result<Vec<i64>> {
         let table = self.xml()?;
         match self.context {
@@ -567,9 +567,7 @@ enum Step {
 /// The open elements of a cell text scan, as the index sees them.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mark {
-    Frame,
-    Graphic,
-    Data,
+    /// An element of a frame around the table.
     Outside,
     Table,
     Row,
@@ -634,10 +632,7 @@ impl CellTextScan {
         let index = &mut self.index;
         let mark = match (self.stack.last().copied(), dml, local) {
             // The fragment's one table; a frame's other elements are outside.
-            (None, _, b"graphicFrame") => Mark::Frame,
-            (Some(Mark::Frame), true, b"graphic") => Mark::Graphic,
-            (Some(Mark::Graphic), true, b"graphicData") => Mark::Data,
-            (None | Some(Mark::Frame | Mark::Data), true, b"tbl") => {
+            (None | Some(Mark::Outside), true, b"tbl") => {
                 if self.tabled {
                     return Ok(Step::Unvouched);
                 }
@@ -656,7 +651,7 @@ impl CellTextScan {
                 Mark::Cell
             },
             (_, true, b"tr" | b"tc") => return Ok(Step::Unvouched),
-            (Some(Mark::Cell), _, b"txBody") if dml || self.read => {
+            (Some(Mark::Cell), _, b"txBody") => {
                 if self.bodied {
                     return Ok(Step::Unvouched);
                 }
@@ -698,12 +693,7 @@ impl CellTextScan {
                     Step::Next
                 },
                 Mark::Table => Step::Unvouched,
-                Mark::Body
-                | Mark::Other
-                | Mark::Outside
-                | Mark::Frame
-                | Mark::Graphic
-                | Mark::Data => Step::Next,
+                Mark::Body | Mark::Other | Mark::Outside => Step::Next,
             });
         }
         if self.stack.len() >= MAX_DEPTH {
@@ -1420,7 +1410,82 @@ impl<'a> Cell<'a> {
         self,
         shared: Option<&NamespaceResolver>,
     ) -> Result<Option<litchi_drawingml::text::body::Body>> {
-        self.read_body(shared, litchi_drawingml::text::body::reader::read)
+        let xml = self.xml()?;
+        let mut reader = quick_xml::Reader::from_reader(xml);
+        let origin = ReaderOrigin::of(xml);
+        let mut depth = 0usize;
+        let mut body: Option<(usize, usize)> = None;
+        loop {
+            let start = origin
+                .offset(reader.buffer_position())
+                .ok_or_else(|| invalid("table cell offset overflows usize"))?;
+            let event = reader
+                .read_event()
+                .map_err(|_| invalid("malformed table cell XML"))?;
+            match event {
+                Event::Start(element) => {
+                    if depth == 1 && element.local_name().as_ref() == b"txBody" {
+                        if body.is_some() {
+                            return Err(invalid("table cell holds two text bodies"));
+                        }
+                        body = Some((start, 0));
+                    }
+                    depth += 1;
+                },
+                Event::Empty(element) => {
+                    if depth == 1 && element.local_name().as_ref() == b"txBody" {
+                        return Ok(None);
+                    }
+                },
+                Event::End(_) => {
+                    depth = depth
+                        .checked_sub(1)
+                        .ok_or_else(|| invalid("malformed table cell XML"))?;
+                    if depth == 1
+                        && let Some((start, 0)) = body
+                    {
+                        let end = origin
+                            .offset(reader.buffer_position())
+                            .ok_or_else(|| invalid("table cell offset overflows usize"))?;
+                        body = Some((start, end));
+                    }
+                },
+                Event::Eof => break,
+                _ => {},
+            }
+        }
+        let Some((start, end)) = body.filter(|(_, end)| *end > 0) else {
+            return Ok(None);
+        };
+        let scope = match (shared, self.context) {
+            (Some(shared), _) => shared.clone(),
+            (None, Some(context)) => context.child(start)?.resolver()?,
+            // A fragment cut from its part: its own prefix is DrawingML's,
+            // as the cell text reader assumes.
+            (None, None) => {
+                let mut resolver = NamespaceResolver::default();
+                let tag = &xml[start..end];
+                let name_end = tag
+                    .iter()
+                    .position(|byte| matches!(byte, b' ' | b'>' | b'/' | b'\t' | b'\n' | b'\r'))
+                    .unwrap_or(tag.len());
+                let name = &tag[1.min(name_end)..name_end];
+                let declaration = match name.iter().position(|byte| *byte == b':') {
+                    Some(colon) => PrefixDeclaration::Named(&name[..colon]),
+                    None => PrefixDeclaration::Default,
+                };
+                resolver
+                    .add(declaration, Namespace(DRAWINGML_MAIN))
+                    .map_err(|_| invalid("table cell namespace scope is invalid"))?;
+                resolver
+            },
+        };
+        let body = litchi_drawingml::text::body::reader::read(
+            &xml[start..end],
+            scope,
+            litchi_drawingml::text::body::reader::Limits::DEFAULT,
+        )?;
+        Ok(Some(body))
     }
 
     /// Read the cell text for display. An invalid optional scalar omits only
@@ -1524,16 +1589,32 @@ impl<'a> Cell<'a> {
     ///
     /// # Errors
     ///
-    /// Returns an error for malformed cell XML or an invalid RGB value.
-    /// Cell inset attributes must be integers.
+    /// Returns an error if the cell XML is malformed, an inset is not an
+    /// integer, or an RGB value is not six hexadecimal digits.
     pub fn properties(self) -> Result<CellProperties> {
         self.properties_in(None)
     }
 
     fn properties_in(self, scope: Option<&NamespaceResolver>) -> Result<CellProperties> {
+        let mut properties = self.source_properties()?;
+        let xml = self.xml()?;
+        if memchr::memmem::find(xml, b"ln").is_some()
+            || memchr::memmem::find(xml, b"vert").is_some()
+        {
+            self.additional_properties(scope, &mut properties)?;
+        }
+        Ok(properties)
+    }
+
+    // The extension fields are independent of the original local-name
+    // projection. They never replace a producer's fill, anchor or insets.
+    fn additional_properties(
+        self,
+        scope: Option<&NamespaceResolver>,
+        properties: &mut CellProperties,
+    ) -> Result<()> {
         let mut reader = self.scoped_reader(scope)?;
         reader.config_mut().check_end_names = true;
-        let mut properties = CellProperties::default();
         use super::border::{Stroke, StrokeNode};
         let mut line: Option<(CellEdge, Stroke)> = None;
         // Local names below the cell root.
@@ -1549,10 +1630,10 @@ impl<'a> Cell<'a> {
                     path.pop();
                     continue;
                 },
-                Event::Eof => return Ok(properties),
+                Event::Eof => return Ok(()),
                 _ => continue,
             };
-            if !property_namespace(&ns, start.decoder())?
+            if !is_drawingml(&ns, start.name(), start.local_name().as_ref(), &None, false)
                 || (path.len() == 1 && start.local_name().as_ref() != b"tcPr")
             {
                 if !empty {
@@ -1561,47 +1642,10 @@ impl<'a> Cell<'a> {
                 continue;
             }
             let local = start.local_name().as_ref().to_vec();
-            let value = |key: &[u8]| -> Result<Option<Vec<u8>>> {
-                Ok(
-                    litchi_drawingml::lexical::attribute(start, key, start.decoder())?
-                        .map(String::into_bytes),
-                )
-            };
-            match (path.len(), path.get(1).map(Vec::as_slice), local.as_slice()) {
-                (1, _, b"tcPr") => {
-                    properties.direction =
-                        value(b"vert")?.and_then(|v| std::str::from_utf8(&v).ok()?.parse().ok());
-                    if let Some(anchor) = value(b"anchor")? {
-                        properties.anchor = std::str::from_utf8(&anchor)
-                            .ok()
-                            .and_then(|token| token.parse().ok());
-                    }
-                    for (index, name) in
-                        [&b"marL"[..], b"marR", b"marT", b"marB"].iter().enumerate()
-                    {
-                        if let Some(attr) = start
-                            .try_get_attribute(name)
-                            .map_err(|_| invalid("malformed table cell XML"))?
-                        {
-                            properties.margins[index] = Some(
-                                std::str::from_utf8(&attr.value)
-                                    .ok()
-                                    .and_then(|v| v.trim().parse::<i64>().ok())
-                                    .ok_or_else(|| {
-                                        invalid("a table cell inset is not an integer")
-                                    })?,
-                            );
-                        }
-                    }
-                },
-                (2, Some(b"tcPr"), b"noFill") => {
-                    properties.fill = Some(crate::opened::CellFill::None);
-                },
-                (2, Some(b"tcPr"), b"solidFill") if !empty => {
-                    properties.fill = base_cell_color(&mut reader)?;
-                    continue;
-                },
-                _ => {},
+            if path.len() == 1 && local == b"tcPr" {
+                properties.direction =
+                    litchi_drawingml::lexical::attribute(start, b"vert", start.decoder())?
+                        .and_then(|v| v.parse().ok());
             }
             if path.get(1).is_some_and(|v| v == b"tcPr") {
                 if path.len() == 2 {
@@ -1626,7 +1670,87 @@ impl<'a> Cell<'a> {
         }
     }
 
-    /// The cell's local base RGB color before transforms (`a:tcPr/a:solidFill/a:srgbClr`).
+    fn source_properties(self) -> Result<CellProperties> {
+        let xml = self.xml()?;
+        let mut reader = quick_xml::Reader::from_reader(xml);
+        reader.config_mut().check_end_names = true;
+        let mut properties = CellProperties::default();
+        // Local names below the cell root.
+        let mut path: Vec<Vec<u8>> = Vec::new();
+        loop {
+            let event = reader
+                .read_event()
+                .map_err(|_| invalid("malformed table cell XML"))?;
+            let (start, empty) = match &event {
+                Event::Start(start) => (start, false),
+                Event::Empty(start) => (start, true),
+                Event::End(_) => {
+                    path.pop();
+                    continue;
+                },
+                Event::Eof => return Ok(properties),
+                _ => continue,
+            };
+            let local = start.local_name().as_ref().to_vec();
+            let value = |name: &[u8]| -> Result<Option<Vec<u8>>> {
+                for attribute in start.checked_attributes() {
+                    let attribute = attribute.map_err(|_| invalid("malformed table cell XML"))?;
+                    if attribute.key.as_ref() == name {
+                        return Ok(Some(attribute.value.into_owned()));
+                    }
+                }
+                Ok(None)
+            };
+            match (path.len(), path.get(1).map(Vec::as_slice), local.as_slice()) {
+                (1, _, b"tcPr") => {
+                    if let Some(anchor) = value(b"anchor")? {
+                        properties.anchor = std::str::from_utf8(&anchor)
+                            .ok()
+                            .and_then(|token| token.parse().ok());
+                    }
+                    for (index, name) in
+                        [&b"marL"[..], b"marR", b"marT", b"marB"].iter().enumerate()
+                    {
+                        if let Some(margin) = value(name)? {
+                            properties.margins[index] = Some(
+                                std::str::from_utf8(&margin)
+                                    .ok()
+                                    .and_then(|value| value.trim().parse::<i64>().ok())
+                                    .ok_or_else(|| {
+                                        invalid("a table cell inset is not an integer")
+                                    })?,
+                            );
+                        }
+                    }
+                },
+                (2, Some(b"tcPr"), b"noFill") => {
+                    properties.fill = Some(crate::opened::CellFill::None);
+                },
+                (3, Some(b"tcPr"), b"srgbClr") if path[2].as_slice() == b"solidFill" => {
+                    let rgb =
+                        value(b"val")?.ok_or_else(|| invalid("table cell colour has no value"))?;
+                    properties.fill = Some(crate::opened::CellFill::Rgb(crate::opened::Rgb(
+                        parse_rgb(&rgb)?,
+                    )));
+                },
+                (3, Some(b"tcPr"), b"schemeClr") if path[2].as_slice() == b"solidFill" => {
+                    properties.fill = value(b"val")?
+                        .and_then(|token| {
+                            litchi_drawingml::color::Scheme::from_token(
+                                std::str::from_utf8(&token).ok()?,
+                            )
+                        })
+                        .map(crate::opened::CellFill::Scheme);
+                },
+                _ => {},
+            }
+            if !empty {
+                path.push(local);
+            }
+        }
+    }
+
+    /// The cell's local solid RGB fill (`a:tcPr/a:solidFill/a:srgbClr`).
     ///
     /// Scheme, preset and system colours, gradient, picture and pattern
     /// fills, and fills inherited from a table style return `None`.
@@ -1636,13 +1760,14 @@ impl<'a> Cell<'a> {
     /// Returns an error if the cell XML is malformed or its colour value is
     /// not six hexadecimal digits.
     pub fn fill(self) -> Result<Option<[u8; 3]>> {
-        let mut reader = self.scoped_reader(None)?;
+        let xml = self.xml()?;
+        let mut reader = quick_xml::Reader::from_reader(xml);
         reader.config_mut().check_end_names = true;
         // Path of local names below the cell root.
         let mut path: Vec<Vec<u8>> = Vec::new();
         loop {
-            let (ns, event) = reader
-                .read_resolved_event()
+            let event = reader
+                .read_event()
                 .map_err(|_| invalid("malformed table cell XML"))?;
             let (start, empty) = match &event {
                 Event::Start(start) => (Some(start), false),
@@ -1655,87 +1780,22 @@ impl<'a> Cell<'a> {
                 _ => continue,
             };
             let Some(start) = start else { continue };
-            if !property_namespace(&ns, start.decoder())?
-                || (path.len() == 1 && start.local_name().as_ref() != b"tcPr")
-            {
-                if !empty {
-                    reader.read_to_end(start.name())?;
-                }
-                continue;
-            }
             let local = start.local_name().as_ref().to_vec();
-            if path.len() == 2 && path[1] == b"tcPr" && local == b"solidFill" && !empty {
-                return Ok(match base_cell_color(&mut reader)? {
-                    Some(crate::opened::CellFill::Rgb(rgb)) => Some(rgb.0),
-                    _ => None,
-                });
+            let inside = path.len() == 3
+                && path[1].as_slice() == b"tcPr"
+                && path[2].as_slice() == b"solidFill";
+            if inside && local.as_slice() == b"srgbClr" {
+                for attribute in start.checked_attributes() {
+                    let attribute = attribute.map_err(|_| invalid("malformed table cell XML"))?;
+                    if attribute.key.as_ref() == b"val" {
+                        return parse_rgb(&attribute.value).map(Some);
+                    }
+                }
+                return Err(invalid("table cell colour has no value"));
             }
             if !empty {
                 path.push(local);
             }
-        }
-    }
-}
-
-// Cell properties were historically projected by local name. Recognize
-// both URI spellings here without changing the lexical row or cell list.
-fn property_namespace(
-    ns: &ResolveResult<'_>,
-    decoder: quick_xml::encoding::Decoder,
-) -> Result<bool> {
-    let ResolveResult::Bound(Namespace(raw)) = ns else {
-        return Ok(false);
-    };
-    let drawing =
-        |value: &[u8]| value == DRAWINGML_NAMESPACE || value == STRICT_DRAWINGML_NAMESPACE;
-    if drawing(raw) || !raw.contains(&b'&') {
-        return Ok(drawing(raw));
-    }
-    Ok(drawing(
-        litchi_opc::xml_namespace::decoded_uri(raw, decoder)?.as_bytes(),
-    ))
-}
-
-/// The public cell getters expose the producer's base color. Modifiers
-/// belong to the original paint and must survive a matching assignment.
-fn base_cell_color(reader: &mut NsReader<&[u8]>) -> Result<Option<crate::opened::CellFill>> {
-    use crate::opened::{CellFill, Rgb};
-    let mut paint = None;
-    let mut depth = 0;
-    loop {
-        let (ns, event) = reader.read_resolved_event()?;
-        let empty = matches!(event, Event::Empty(_));
-        match event {
-            Event::Start(tag) | Event::Empty(tag) => {
-                let local = tag.local_name();
-                if depth == 0 && property_namespace(&ns, tag.decoder())? {
-                    let value = litchi_drawingml::lexical::attribute(&tag, b"val", tag.decoder())?;
-                    paint = match local.as_ref() {
-                        b"srgbClr" => {
-                            let value =
-                                value.ok_or_else(|| invalid("table cell colour has no value"))?;
-                            Some(CellFill::Rgb(Rgb(parse_rgb(value.as_bytes())?)))
-                        },
-                        b"schemeClr" => value
-                            .as_deref()
-                            .and_then(litchi_drawingml::color::Scheme::from_token)
-                            .map(CellFill::Scheme),
-                        _ => None,
-                    };
-                } else if depth == 0 {
-                    if !empty {
-                        reader.read_to_end(tag.name())?;
-                    }
-                    continue;
-                }
-                if !empty {
-                    depth += 1;
-                }
-            },
-            Event::End(_) if depth == 0 => return Ok(paint),
-            Event::End(_) => depth -= 1,
-            Event::Eof => return Err(invalid("unterminated table cell fill")),
-            _ => {},
         }
     }
 }
@@ -1746,8 +1806,7 @@ fn base_cell_color(reader: &mut NsReader<&[u8]>) -> Result<Option<crate::opened:
 pub struct CellProperties {
     /// The local fill: solid RGB or theme colour, or no fill.
     pub fill: Option<crate::opened::CellFill>,
-    /// Local borders in [`CellEdge::ALL`] order. An inherited border or a
-    /// paint outside the direct RGB stroke model has no descriptor.
+    /// Local borders in [`CellEdge::ALL`] order.
     pub borders: [Option<CellBorder>; 6],
     /// Direct text orientation of the cell.
     pub direction: Option<litchi_drawingml::text::Direction>,
@@ -1764,8 +1823,17 @@ pub(super) fn grid_coordinate(value: &str) -> Result<i64> {
 }
 
 pub(crate) fn parse_rgb(value: &[u8]) -> Result<[u8; 3]> {
-    let value = std::str::from_utf8(value).map_err(|_| invalid("invalid table cell colour"))?;
-    Ok(litchi_drawingml::color::Rgb::parse(litchi_drawingml::lexical::scalar(value))?.into())
+    if value.len() != 6 {
+        return Err(invalid("table cell colour is not six hexadecimal digits"));
+    }
+    let mut rgb = [0u8; 3];
+    for (index, slot) in rgb.iter_mut().enumerate() {
+        let pair = std::str::from_utf8(&value[index * 2..index * 2 + 2])
+            .map_err(|_| invalid("table cell colour is not hexadecimal"))?;
+        *slot = u8::from_str_radix(pair, 16)
+            .map_err(|_| invalid("table cell colour is not hexadecimal"))?;
+    }
+    Ok(rgb)
 }
 
 pub(super) fn invalid(message: impl Into<String>) -> Error {
@@ -1820,6 +1888,15 @@ fn scan_with_scope(
     scope: Option<NamespaceResolver>,
     allow_fragment_fallback: bool,
 ) -> Result<Vec<Span>> {
+    enum ScanEvent {
+        Start { local: Vec<u8>, matched: bool },
+        Empty { matched: bool },
+        End { local: Vec<u8> },
+        Other,
+        Forbidden,
+        Eof,
+    }
+
     if xml.len() > MAX_XML_BYTES {
         return Err(limit(
             crate::error::CodecLimitKind::XmlBytes,
@@ -1832,14 +1909,7 @@ fn scan_with_scope(
         *reader.resolver_mut() = scope;
     }
     let origin = ReaderOrigin::of(xml);
-    let wanted = match target {
-        b"tbl" => GridNode::Table,
-        b"tblPr" => GridNode::Properties,
-        b"tr" => GridNode::Row,
-        b"tc" => GridNode::Cell,
-        _ => return Err(invalid("unknown table element")),
-    };
-    let mut stack: Vec<(usize, GridNode)> = Vec::new();
+    let mut stack: Vec<(usize, Vec<u8>, bool)> = Vec::new();
     let mut fragment_prefix: Option<Option<Vec<u8>>> = None;
     let mut spans = Vec::new();
     let mut nodes = 0usize;
@@ -1848,10 +1918,54 @@ fn scan_with_scope(
         let start = origin
             .offset(reader.buffer_position())
             .ok_or_else(|| invalid("table XML offset exceeds usize"))?;
-        let (namespace, event) = reader
-            .read_resolved_event()
-            .map_err(|error| Error::Xml(error.to_string()))?;
-        let empty = matches!(event, Event::Empty(_));
+        let event = {
+            let (namespace, event) = reader
+                .read_resolved_event()
+                .map_err(|error| Error::Xml(error.to_string()))?;
+            match event {
+                Event::Start(element) => {
+                    if fragment_prefix.is_none() && !matches!(namespace, ResolveResult::Bound(_)) {
+                        fragment_prefix =
+                            Some(element.name().prefix().map(|p| p.into_inner().to_vec()));
+                    }
+                    let matched = is_drawingml(
+                        &namespace,
+                        element.name(),
+                        target,
+                        &fragment_prefix,
+                        allow_fragment_fallback,
+                    );
+                    ScanEvent::Start {
+                        local: element.local_name().as_ref().to_vec(),
+                        matched,
+                    }
+                },
+                Event::Empty(element) => {
+                    if fragment_prefix.is_none() && !matches!(namespace, ResolveResult::Bound(_)) {
+                        fragment_prefix =
+                            Some(element.name().prefix().map(|p| p.into_inner().to_vec()));
+                    }
+                    ScanEvent::Empty {
+                        matched: is_drawingml(
+                            &namespace,
+                            element.name(),
+                            target,
+                            &fragment_prefix,
+                            allow_fragment_fallback,
+                        ),
+                    }
+                },
+                Event::End(element) => ScanEvent::End {
+                    local: element.local_name().as_ref().to_vec(),
+                },
+                Event::DocType(_) | Event::PI(_) => ScanEvent::Forbidden,
+                Event::Eof => ScanEvent::Eof,
+                _ => ScanEvent::Other,
+            }
+        };
+        let end = origin
+            .offset(reader.buffer_position())
+            .ok_or_else(|| invalid("table XML offset exceeds usize"))?;
         nodes = nodes
             .checked_add(1)
             .ok_or_else(|| invalid("table XML node count overflow"))?;
@@ -1864,57 +1978,39 @@ fn scan_with_scope(
         }
 
         match event {
-            Event::Start(tag) | Event::Empty(tag) => {
-                if stack.is_empty() && !matches!(namespace, ResolveResult::Bound(_)) {
-                    fragment_prefix = Some(tag.name().prefix().map(|p| p.into_inner().to_vec()));
+            ScanEvent::Start { local, matched } => {
+                let depth = stack
+                    .len()
+                    .checked_add(1)
+                    .ok_or_else(|| invalid("table XML depth overflow"))?;
+                if depth > MAX_DEPTH {
+                    return Err(limit(
+                        crate::error::CodecLimitKind::XmlDepth,
+                        depth,
+                        MAX_DEPTH,
+                    ));
                 }
-                let local = tag.local_name();
-                let dml = is_drawingml(
-                    &namespace,
-                    tag.name(),
-                    local.as_ref(),
-                    &fragment_prefix,
-                    allow_fragment_fallback,
-                );
-                let kind = GridNode::child(stack.last().map(|s| s.1), local.as_ref(), dml, true);
-                if empty {
-                    if kind == wanted {
-                        spans.push(Span {
-                            start,
-                            end: origin
-                                .offset(reader.buffer_position())
-                                .ok_or_else(|| invalid("table offset overflow"))?,
-                        });
-                    }
-                } else {
-                    if stack.len() >= MAX_DEPTH {
-                        return Err(limit(
-                            crate::error::CodecLimitKind::XmlDepth,
-                            stack.len() + 1,
-                            MAX_DEPTH,
-                        ));
-                    }
-                    stack.push((start, kind));
+                stack.push((start, local, matched));
+            },
+            ScanEvent::Empty { matched } => {
+                if matched {
+                    spans.push(Span { start, end });
                 }
             },
-            Event::End(_) => {
-                let Some((start, kind)) = stack.pop() else {
+            ScanEvent::End { local: closing } => {
+                let Some((open, local, matched)) = stack.pop() else {
                     return Err(invalid("table XML has an unexpected closing element"));
                 };
-                if kind == wanted {
-                    spans.push(Span {
-                        start,
-                        end: origin
-                            .offset(reader.buffer_position())
-                            .ok_or_else(|| invalid("table offset overflow"))?,
-                    });
+                if local.as_slice() != closing.as_slice() {
+                    return Err(invalid("table XML closing element does not match"));
+                }
+                if matched {
+                    spans.push(Span { start: open, end });
                 }
             },
-            Event::DocType(_) | Event::PI(_) => {
-                return Err(invalid("table XML contains forbidden markup"));
-            },
-            Event::Eof => break,
-            _ => {},
+            ScanEvent::Forbidden => return Err(invalid("table XML contains forbidden markup")),
+            ScanEvent::Eof => break,
+            ScanEvent::Other => {},
         }
     }
     if !stack.is_empty() {
@@ -1956,6 +2052,7 @@ fn parse_properties(
     let mut style = String::new();
 
     loop {
+        let decoder = reader.decoder();
         let (namespace, event) = reader
             .read_resolved_event()
             .map_err(|error| Error::Xml(error.to_string()))?;
@@ -1991,7 +2088,15 @@ fn parse_properties(
                     if properties.is_some() {
                         return Err(invalid("table has multiple tblPr elements"));
                     }
-                    properties = Some(style_switches(&element)?);
+                    properties = Some(Properties {
+                        first_row: on_off(&element, b"firstRow", decoder)?,
+                        first_col: on_off(&element, b"firstCol", decoder)?,
+                        last_row: on_off(&element, b"lastRow", decoder)?,
+                        last_col: on_off(&element, b"lastCol", decoder)?,
+                        band_row: on_off(&element, b"bandRow", decoder)?,
+                        band_col: on_off(&element, b"bandCol", decoder)?,
+                        style_id: None,
+                    });
                     property_depth = Some(depth);
                 } else if property_depth == Some(depth - 1)
                     && is_drawingml(
@@ -2037,13 +2142,25 @@ fn parse_properties(
                     if properties.is_some() {
                         return Err(invalid("table has multiple tblPr elements"));
                     }
-                    properties = Some(style_switches(&element)?);
+                    properties = Some(Properties {
+                        first_row: on_off(&element, b"firstRow", decoder)?,
+                        first_col: on_off(&element, b"firstCol", decoder)?,
+                        last_row: on_off(&element, b"lastRow", decoder)?,
+                        last_col: on_off(&element, b"lastCol", decoder)?,
+                        band_row: on_off(&element, b"bandRow", decoder)?,
+                        band_col: on_off(&element, b"bandCol", decoder)?,
+                        style_id: None,
+                    });
                 }
             },
-            event @ (Event::Text(_) | Event::CData(_) | Event::GeneralRef(_))
-                if style_depth.is_some() =>
-            {
-                append_style_text(&mut style, event)?
+            Event::Text(text) if style_depth.is_some() => {
+                let decoded = text
+                    .xml_content(XmlVersion::Explicit1_0)
+                    .map_err(|error| Error::Xml(error.to_string()))?;
+                style.push_str(
+                    &quick_xml::escape::unescape(&decoded)
+                        .map_err(|error| Error::Xml(error.to_string()))?,
+                );
             },
             Event::End(element) => {
                 if style_depth == Some(depth)
@@ -2093,6 +2210,21 @@ fn parse_properties(
     Ok(properties)
 }
 
+fn on_off(
+    element: &quick_xml::events::BytesStart<'_>,
+    name: &[u8],
+    decoder: quick_xml::encoding::Decoder,
+) -> Result<bool> {
+    match unqualified_attribute_value(element, name, decoder)? {
+        None => Ok(false),
+        Some(value) => match value.as_str() {
+            "true" | "1" | "on" => Ok(true),
+            "false" | "0" | "off" => Ok(false),
+            _ => Err(invalid(format!("invalid table property value '{value}'"))),
+        },
+    }
+}
+
 const SWITCH_NAMES: [&[u8]; 6] = [
     b"firstRow",
     b"firstCol",
@@ -2132,11 +2264,6 @@ pub(super) fn display_switches(
     Ok(result)
 }
 
-pub(super) fn style_switches(element: &quick_xml::events::BytesStart<'_>) -> Result<Properties> {
-    properties_from_switches(display_switches(element)?)
-        .ok_or_else(|| invalid("invalid table property switch"))
-}
-
 pub(super) fn properties_from_switches(values: [Option<bool>; 6]) -> Option<Properties> {
     let [first_row, first_col, last_row, last_col, band_row, band_col] = values;
     Some(Properties {
@@ -2166,8 +2293,6 @@ fn extract_text(xml: &[u8], context: Option<NamespaceContext<'_>>) -> Result<Str
     let mut fragment_prefix = None;
     let mut depth = 0usize;
     let mut text_depth = None;
-    let mut in_body = false;
-    let mut ignored = None;
     // Depth of an open `a:tabLst`: its `a:tab` children are tab stops.
     let mut tab_list_depth = None;
     let mut result = String::new();
@@ -2192,31 +2317,6 @@ fn extract_text(xml: &[u8], context: Option<NamespaceContext<'_>>) -> Result<Str
                         depth,
                         MAX_DEPTH,
                     ));
-                }
-                if depth == 2 {
-                    in_body = is_drawingml(
-                        &namespace,
-                        element.name(),
-                        b"txBody",
-                        &fragment_prefix,
-                        allow_fragment_fallback,
-                    );
-                }
-                if !in_body || ignored.is_some() {
-                    continue;
-                }
-                let local = element.local_name();
-                if local.as_ref() == b"extLst"
-                    || !is_drawingml(
-                        &namespace,
-                        element.name(),
-                        local.as_ref(),
-                        &fragment_prefix,
-                        allow_fragment_fallback,
-                    )
-                {
-                    ignored = Some(depth);
-                    continue;
                 }
                 if is_drawingml(
                     &namespace,
@@ -2270,9 +2370,6 @@ fn extract_text(xml: &[u8], context: Option<NamespaceContext<'_>>) -> Result<Str
                 }
             },
             Event::Empty(element) => {
-                if !in_body || ignored.is_some() {
-                    continue;
-                }
                 if fragment_prefix.is_none() && !matches!(namespace, ResolveResult::Bound(_)) {
                     fragment_prefix =
                         Some(element.name().prefix().map(|p| p.into_inner().to_vec()));
@@ -2299,7 +2396,7 @@ fn extract_text(xml: &[u8], context: Option<NamespaceContext<'_>>) -> Result<Str
                     result.push('\t');
                 }
             },
-            Event::Text(text) if text_depth.is_some() && ignored.is_none() => {
+            Event::Text(text) if text_depth.is_some() => {
                 let decoded = text
                     .xml_content(XmlVersion::Explicit1_0)
                     .map_err(|error| Error::Xml(error.to_string()))?;
@@ -2308,23 +2405,17 @@ fn extract_text(xml: &[u8], context: Option<NamespaceContext<'_>>) -> Result<Str
                         .map_err(|error| Error::Xml(error.to_string()))?,
                 );
             },
-            Event::CData(text) if text_depth.is_some() && ignored.is_none() => {
+            Event::CData(text) if text_depth.is_some() => {
                 result.push_str(
                     &text
                         .xml_content(XmlVersion::Explicit1_0)
                         .map_err(|error| Error::Xml(error.to_string()))?,
                 );
             },
-            Event::GeneralRef(reference) if text_depth.is_some() && ignored.is_none() => {
+            Event::GeneralRef(reference) if text_depth.is_some() => {
                 result.push_str(&decode_xml_reference(&reference)?);
             },
             Event::End(element) => {
-                if ignored == Some(depth) {
-                    ignored = None;
-                }
-                if depth == 2 {
-                    in_body = false;
-                }
                 if text_depth == Some(depth)
                     && is_drawingml(
                         &namespace,
@@ -2655,12 +2746,13 @@ fn cell_base_colors_survive_alpha_and_luminance_transforms() {
 
 #[cfg(test)]
 #[test]
-fn cell_reads_ignore_foreign_properties_colors_and_text_bodies() {
+fn cell_reads_keep_legacy_local_name_projection_separate_from_edit_selection() {
     let xml = br#"<a:tbl xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:v="urn:vendor"><a:tr><a:tc><v:txBody/><a:txBody><a:bodyPr/><a:p><a:r><a:t>actual</a:t></a:r></a:p></a:txBody><a:tcPr><a:solidFill><v:srgbClr val="FF0000"/><a:srgbClr val="123456"/></a:solidFill></a:tcPr><v:tcPr marL="123"/></a:tc></a:tr></a:tbl>"#;
     let cell = Table::from_xml(xml).unwrap().cell(0, 0).unwrap().unwrap();
-    assert_eq!(cell.fill().unwrap(), Some([0x12, 0x34, 0x56]));
-    assert_eq!(cell.properties().unwrap().margins, [None; 4]);
-    assert!(cell.text_body().unwrap().is_some());
+    assert_eq!(cell.fill().unwrap(), Some([255, 0, 0]));
+    assert_eq!(cell.properties().unwrap().margins[0], Some(123));
+    assert!(cell.text_body().unwrap().is_none());
+    assert!(cell.display_text_body().unwrap().is_some());
 }
 
 #[cfg(test)]

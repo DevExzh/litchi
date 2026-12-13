@@ -394,3 +394,65 @@ fn font_bytes_and_chart_axis_ids_keep_their_original_numeric_admission() {
         }
     }
 }
+
+#[test]
+fn existing_cell_projections_keep_local_names_and_raw_attribute_values() {
+    use litchi_ops::Code::CorruptFile;
+    let path = "/slide[1]/table[1]/tr[1]/tc[1]";
+    for (properties, key, expected) in [
+        (r#"<a:tcPr anchor="c&#116;r"/>"#, "valign", None),
+        (r#"<a:tcPr anchor=" ctr "/>"#, "valign", None),
+        (r#"<a:tcPr anchor="ctr"/>"#, "valign", Some("center")),
+        (
+            r#"<a:tcPr><a:solidFill><a:schemeClr val="accent&#49;"/></a:solidFill></a:tcPr>"#,
+            "fill",
+            None,
+        ),
+        (
+            r#"<a:tcPr xmlns:a="urn:foreign" marL="25400"/>"#,
+            "padding.left",
+            Some("2pt"),
+        ),
+        (
+            r#"<a:tcPr><a:solidFill><a:srgbClr xmlns:a="urn:foreign" val="FF0000"/></a:solidFill></a:tcPr>"#,
+            "fill",
+            Some("#FF0000"),
+        ),
+    ] {
+        let bytes = variant(SHAPES, SLIDE, |s| s.replacen("<a:tcPr/>", properties, 1));
+        for file in owners(&bytes) {
+            assert_eq!(
+                display(&file, path, key).as_deref(),
+                expected,
+                "{properties}"
+            );
+            if let Some(value) = expected {
+                let applied = file
+                    .set(path, litchi_ops::props! {litchi_ops::Key::wire(key)=>value})
+                    .unwrap();
+                assert!(applied.to_bytes().unwrap() == bytes);
+            }
+        }
+    }
+    for value in ["FF&#48;000", " FF0000 ", "FF00ZZ", "&#32;FF0000"] {
+        let bytes = variant(SHAPES, SLIDE, |s| {
+            s.replacen("<a:tcPr/>",&format!(r#"<a:tcPr marL="25400"><a:solidFill><a:srgbClr val="{value}"/></a:solidFill></a:tcPr>"#),1)
+        });
+        let deck =
+            pptx::SourceBackedPresentation::from_read_at(Arc::new(OwnedSource::new(bytes.clone())))
+                .unwrap();
+        let slide = deck.slides().next().unwrap();
+        let scene = slide.scene().unwrap();
+        let handle = scene
+            .roots()
+            .find(|h| matches!(h.view(), pptx::shape::Shape::Table(_)))
+            .unwrap();
+        let cell = handle.table().unwrap().cell(0, 0).unwrap().unwrap();
+        assert!(matches!(cell.fill(), Err(pptx::Error::Invalid(_))));
+        assert!(matches!(cell.properties(), Err(pptx::Error::Invalid(_))));
+        for file in owners(&bytes) {
+            let read = file.get(path).and_then(|n| n.view().format().map(|_| ()));
+            assert_eq!(read.err().map(|e| e.code()), Some(CorruptFile), "{value}");
+        }
+    }
+}
