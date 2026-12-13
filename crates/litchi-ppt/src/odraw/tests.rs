@@ -387,3 +387,37 @@ fn drawing_text_visits_nested_siblings_in_wire_order_and_checks_ignored_tails() 
     data.push(0);
     assert!(text_from_drawing(&root(&data), limits).is_err());
 }
+
+#[test]
+fn grouped_text_resumes_each_parent_after_a_deeply_nested_shape() {
+    let textbox = |text: &[u8]| record(0, 0, RecordKind::ClientTextbox.raw(), text);
+    let atom = |text: &[u8]| record(0, 0, 4008, text);
+    let first = record(15, 0, 1000, &atom(b"inner"));
+    let mut group = textbox(&[first, atom(b"outer")].concat());
+    for word in [b"third".as_slice(), b"second", b"first"] {
+        group = record(
+            15,
+            0,
+            RecordKind::SpgrContainer.raw(),
+            &[group, textbox(&atom(word))].concat(),
+        );
+    }
+    let root = record(15, 0, RecordKind::DgContainer.raw(), &group);
+    let read = |depth| {
+        let limits = crate::SourceLimits::builder()
+            .max_depth(depth)
+            .unwrap()
+            .build()
+            .unwrap();
+        text_from_drawing(&root, limits)
+    };
+    assert_eq!(read(3).unwrap(), "inner\nouter\nthird\nsecond\nfirst\n");
+    assert!(matches!(
+        read(2),
+        Err(crate::package::Error::Limit {
+            kind: crate::SourceLimitKind::Depth,
+            observed: 3,
+            maximum: 2,
+        })
+    ));
+}
