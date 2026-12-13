@@ -660,11 +660,17 @@ fn text_from_container(
     let max_records = usize::try_from(limits.max_records).unwrap_or(usize::MAX);
     let max_depth = usize::from(limits.max_depth);
 
-    let mut pending = Vec::new();
-    push_children(container, 0, &mut pending, max_records)?;
+    // Keep only the cursor for each enclosing container. Materializing and
+    // reversing every sibling also copies the record limits for non-text atoms.
+    let mut pending = vec![container.children()];
     let mut visited = 0usize;
+    while let Some(cursor) = pending.last_mut() {
+        let Some(record) = cursor.next() else {
+            pending.pop();
+            continue;
+        };
+        let record = record?;
 
-    while let Some((record, depth)) = pending.pop() {
         visited = visited.checked_add(1).ok_or(Error::Limit {
             kind: SourceLimitKind::Events,
             observed: usize::MAX,
@@ -716,6 +722,7 @@ fn text_from_container(
         }
 
         if record.is_container() {
+            let depth = pending.len() - 1;
             if depth >= max_depth {
                 return Err(Error::Limit {
                     kind: SourceLimitKind::Depth,
@@ -724,7 +731,7 @@ fn text_from_container(
                 });
             }
             let nested = Container::try_new(record)?;
-            push_children(&nested, depth + 1, &mut pending, max_records)?;
+            pending.push(nested.children());
         }
     }
     Ok(())
@@ -752,27 +759,6 @@ fn outline_text_into(
         },
         Err(error) => Err(error),
     }
-}
-
-fn push_children<'data>(
-    container: &Container<'data>,
-    depth: usize,
-    pending: &mut Vec<(Record<'data>, usize)>,
-    max_records: usize,
-) -> Result<()> {
-    let start = pending.len();
-    for child in container.children() {
-        if pending.len() >= max_records {
-            return Err(Error::Limit {
-                kind: SourceLimitKind::Events,
-                observed: pending.len().saturating_add(1),
-                maximum: max_records,
-            });
-        }
-        pending.push((child?, depth));
-    }
-    pending[start..].reverse();
-    Ok(())
 }
 
 pub(super) fn text_from_ppt_records(

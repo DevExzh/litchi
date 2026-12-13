@@ -354,3 +354,36 @@ fn ppt_client_anchor_projects_small_rect_order() {
     assert_eq!((anchor.right(), anchor.bottom()), (110, 70));
     assert_eq!((anchor.width(), anchor.height()), (100, 50));
 }
+
+#[test]
+fn drawing_text_visits_nested_siblings_in_wire_order_and_checks_ignored_tails() {
+    let textbox = |s: &[u8]| {
+        record(
+            0,
+            0,
+            RecordKind::ClientTextbox.raw(),
+            &record(0, 0, 4008, s),
+        )
+    };
+    let nested = record(
+        15,
+        0,
+        RecordKind::SpContainer.raw(),
+        &[textbox(b"two"), textbox(b"three")].concat(),
+    );
+    let group = record(
+        15,
+        0,
+        RecordKind::SpgrContainer.raw(),
+        &[textbox(b"one"), nested, textbox(b"four")].concat(),
+    );
+    let mut data = [group, textbox(b"five")].concat();
+    let root = |d: &[u8]| record(15, 0, RecordKind::DgContainer.raw(), d);
+    let limits = crate::SourceLimits::default();
+    assert_eq!(
+        text_from_drawing(&root(&data), limits).unwrap(),
+        "one\ntwo\nthree\nfour\nfive\n"
+    );
+    data.push(0);
+    assert!(text_from_drawing(&root(&data), limits).is_err());
+}
