@@ -1079,7 +1079,7 @@ fn adjacent_number_style_literals_coalesce_and_conflicting_fields_fall_back() {
     assert!(!loss);
     assert!(xml.contains("<number:text>,&#32;</number:text>"));
     assert!(!xml.contains("</number:text><number:text>"));
-    for code in ["000-00-0000", "0@", "yyyy0", "$0.00E+00", "0.0E+00%"] {
+    for code in ["0.0\" kg\"#", "0@", "yyyy0", "$0.00E+00", "0.0E+00%"] {
         xml.clear();
         let (kind, loss) = numfmt::data_style(code, "N", &mut xml);
         assert!(loss && kind == numfmt::Kind::Number);
@@ -1125,4 +1125,39 @@ fn repeating_column_formats_survive_style_cache_collisions() {
     assert!(styles.cell(0).1 == numfmt::Kind::Number);
     assert!(styles.cell(1).1 == numfmt::Kind::Date);
     assert!(styles.cell(65).1 == numfmt::Kind::Percentage);
+}
+
+#[test]
+fn identifiers_have_one_numeric_field_with_positioned_separators() {
+    for (code, digits, places, positions) in [
+        ("000-00-0000", 9, 0, &[4, 6][..]),
+        (r#"00000"-"0000"#, 9, 0, &[4][..]),
+        (r#"0000\-0000"#, 8, 0, &[4][..]),
+        (r#""("000") "000"-"0000"#, 10, 0, &[4, 7][..]),
+        (r#"00" / "0000"#, 6, 0, &[4][..]),
+        (r#"0.00 "per "0"#, 1, 3, &[-3][..]),
+    ] {
+        let mut xml = String::new();
+        let (kind, loss) = numfmt::data_style(code, "N", &mut xml);
+        assert!(!loss && kind == numfmt::Kind::Number, "{code}: {xml}");
+        assert_eq!(xml.matches("<number:number ").count(), 1);
+        assert!(xml.contains(&format!(
+            r#"number:min-integer-digits="{digits}" number:decimal-places="{places}""#
+        )));
+        assert_eq!(
+            xml.matches("<number:embedded-text ").count(),
+            positions.len()
+        );
+        for pos in positions {
+            assert!(
+                xml.contains(&format!(r#"number:position="{pos}""#)),
+                "{code}: {xml}"
+            );
+        }
+    }
+    let mut xml = String::new();
+    let (_, loss) = numfmt::data_style(r#""USD"0.00"USD";[Red]00"&"00"#, "N", &mut xml);
+    assert!(!loss);
+    assert_eq!(xml.matches(">USD</number:text>").count(), 2);
+    assert!(xml.contains(">&amp;</number:embedded-text>"));
 }

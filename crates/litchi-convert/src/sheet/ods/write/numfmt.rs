@@ -1,6 +1,8 @@
 //! Number and date styles for Excel display format codes.
 
 use std::fmt::Write as _;
+use std::iter::Peekable;
+use std::str::Chars;
 
 use crate::shared::odf::xml::push_text;
 
@@ -72,6 +74,10 @@ impl Section {
     }
 
     fn literal(&mut self, value: &str) {
+        self.emit_literal(value, true);
+    }
+
+    fn emit_literal(&mut self, value: &str, detect_currency: bool) {
         let iso = match value {
             "$" | "USD" | "US$" => Some("USD"),
             "€" | "EUR" => Some("EUR"),
@@ -81,7 +87,7 @@ impl Section {
             "₹" | "INR" => Some("INR"),
             _ => None,
         };
-        let tag = if let Some(iso) = iso {
+        let tag = if let Some(iso) = iso.filter(|_| detect_currency) {
             self.select(Kind::Currency(iso));
             "currency-symbol"
         } else {
@@ -95,6 +101,89 @@ impl Section {
         }
         push_text(&mut self.parts, value);
         let _ = write!(self.parts, "</number:{tag}>");
+    }
+
+    /// Consume additional required digit groups, leaving any trailing
+    /// literal for the regular suffix parser. Embedded positions count
+    /// from the decimal point, independently of the value's magnitude.
+    fn grouped_digits(&mut self, pattern: &str, chars: &mut Peekable<Chars<'_>>) -> bool {
+        let (integer, fractional) = pattern.split_once('.').unwrap_or((pattern, ""));
+        if !integer.bytes().all(|c| c == b'0') || !fractional.bytes().all(|c| c == b'0') {
+            return false;
+        }
+        let mut padding = integer.len();
+        let mut decimals = fractional.len();
+        let mut separators = Vec::new();
+        loop {
+            let mut next = chars.clone();
+            let mut separator = String::new();
+            loop {
+                match next.peek() {
+                    Some('"') => {
+                        next.next();
+                        for ch in next.by_ref() {
+                            if ch == '"' {
+                                break;
+                            }
+                            separator.push(ch);
+                        }
+                    },
+                    Some('\\') => {
+                        next.next();
+                        if let Some(escaped) = next.next() {
+                            separator.push(escaped);
+                        }
+                    },
+                    Some(' ' | '-' | '+' | '(' | ')' | ':') => {
+                        if let Some(literal) = next.next() {
+                            separator.push(literal);
+                        }
+                    },
+                    _ => break,
+                }
+            }
+            if separator.is_empty() || next.peek() != Some(&'0') {
+                break;
+            }
+            let mut digits = 0;
+            while next.next_if_eq(&'0').is_some() {
+                digits += 1
+            }
+            if matches!(next.peek(), Some('#' | '?' | '.' | ',' | 'E' | 'e')) {
+                break;
+            }
+            *chars = next;
+            if decimals == 0 {
+                separators.push((padding, separator));
+                padding += digits;
+            } else {
+                separators.push((decimals, separator));
+                decimals += digits;
+            }
+        }
+        if separators.is_empty() {
+            return false;
+        }
+        self.number_field();
+        let _ = write!(
+            self.parts,
+            r#"<number:number number:min-integer-digits="{padding}" number:decimal-places="{decimals}" number:min-decimal-places="{decimals}">"#
+        );
+        for (preceding, text) in separators.into_iter().rev() {
+            let position = if decimals == 0 {
+                (padding - preceding) as i64
+            } else {
+                -(preceding as i64) - 1
+            };
+            let _ = write!(
+                self.parts,
+                r#"<number:embedded-text number:position="{position}">"#
+            );
+            push_text(&mut self.parts, &text);
+            self.parts.push_str("</number:embedded-text>");
+        }
+        self.parts.push_str("</number:number>");
+        true
     }
 
     fn decimal(&mut self, pattern: &str) {
@@ -259,10 +348,12 @@ pub(super) fn export_style(
         }
         if c == '"' {
             let literal = chars.by_ref().take_while(|&v| v != '"').collect::<String>();
-            current.literal(&literal);
+            // Quoted currency names and symbols are literal display text.
+            // More than one currency-symbol child would be invalid ODF.
+            current.emit_literal(&literal, !fallback);
         } else if c == '\\' {
             if let Some(quoted) = chars.next() {
-                current.literal(&quoted.to_string());
+                current.emit_literal(&quoted.to_string(), !fallback);
             }
         } else if c == '_' || c == '*' {
             chars.next();
@@ -346,7 +437,9 @@ pub(super) fn export_style(
                 }
             }
             current.approximate |= pattern.contains('?');
-            current.decimal(&pattern);
+            if !fallback || !current.grouped_digits(&pattern, &mut chars) {
+                current.decimal(&pattern);
+            }
         } else if c == '@' {
             current.select(Kind::Text);
             current.parts.push_str("<number:text-content/>");
