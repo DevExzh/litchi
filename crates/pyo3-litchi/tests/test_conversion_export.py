@@ -45,6 +45,13 @@ class ConversionExportTests(unittest.TestCase):
             with self.assertRaisesRegex(L.LitchiError, "OutputNotEquivalent"):
                 source.convert_to(target, on_loss=L.OnLoss.Fail, verify_output=False)
 
+    def test_strict_word_source_default_names_the_unresolved_property(self) -> None:
+        source = L.open_bytes(br"{\rtf1\ansi{\fonttbl{\f0\fnil\fcharset128 Arial Unicode MS;}}"
+                              br"{\f0\lang1033 \u26085?\u26412?}\par}")
+        self.assertFalse(source.convert_to("docx").report.findings)
+        with self.assertRaisesRegex(L.LitchiError, "ImplicitEastAsianSize"):
+            source.convert_to("docx", on_loss=L.OnLoss.Fail, verify_output=False)
+
     def test_rtf_unicode_fallback_visibility(self) -> None:
         source = L.open_bytes(br"{\rtf1\ansi {\uc1 A\u233\v HiddenText}Visible}")
         for target in (L.FileFormat.Doc, L.FileFormat.Docx):

@@ -58,6 +58,19 @@ control in ODT can change where Word breaks a page. This comparison still
 runs when `verify_output` is disabled. The default policy skips the comparison,
 so an empty report alone cannot predict strict publication.
 
+Strict mode also checks which properties the source declares. For ODT,
+including flat XML, the selected page layout must specify both dimensions
+and the writing direction. Missing declarations can produce
+`ImplicitPageSize` or `ImplicitWritingDirection`. The supported paragraph
+styles must specify uniform pair kerning. `ImplicitKerning` identifies a
+missing setting that could change line breaks when opening a package.
+For RTF, `ImplicitEastAsianSize` means an East Asian run lacks an explicit
+font size. Set the size again after a plain formatting reset.
+
+The RTF profile uses left-to-right text by default. Applications configured
+for a right-to-left locale may override that direction. Use an explicit
+paragraph direction when exchanging documents across locales.
+
 The default policy returns an `UnverifiedRendering` finding for combinations
 outside the verified contexts. Check for `AmbiguousUnicodeFallback` before
 sharing an RTF conversion. Litchi counts a control in the Unicode fallback
