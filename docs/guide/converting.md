@@ -72,19 +72,20 @@ fidelity check. The report still includes losses found while reading the source
 and writing the target. A loss visible only in the generated output can go
 unreported, including under `ConversionOnLoss::Fail`.
 
-For ODS and ODP sources, strict conversion also checks the source layout
-against combinations verified by rendering tests. This runs even when you
-disable output verification. Conversion itself does not launch an office
-application.
+For ODS to XLSX, XLS or XLSB and ODP to PPTX, strict conversion checks the
+source layout against combinations verified by rendering tests. It then
+reopens the written bytes and compares effective properties before publication.
+An unknown or changed property can return `Reason::OutputNotEquivalent`.
+These checks still run with `verify_output(false)`. Conversion itself does
+not launch an office application.
 
-- Calc can export multiple sheets, including populated grids on a fixed
-  Letter page with a blank master. XLSX also supports A4. The checked grids
-  use explicit column widths, row heights, fonts and alignment. They can
-  contain text, numbers, dates, direct arithmetic on earlier numeric cells,
-  simple horizontal merges and hidden bands. Unused automatic styles and a
-  repeat count of one leave this decision unchanged. For XLS the converter
-  also checks the calculated result of supported integer arithmetic and
-  the available print width after padding and hidden columns.
+- Fixed Calc grids require a referenced paper size and margins, an explicit
+  Default cell style with a known font and size, and explicit column widths,
+  row heights and cell formatting. The comparison covers absolute dimensions,
+  printed values, formulas, protection and print settings. Locale-dependent
+  displays can cause refusal. A grid with text, integers, simple arithmetic,
+  ISO dates and a merged heading can pass for XLSX. Binary formats can lose
+  default formatting or print settings even on the same grid.
 - Impress can export multiple solid-background slides to PPTX on supported
   standard and widescreen pages. Checked combinations include positioned PNG
   pictures and painted rectangular custom shapes. Visible title and body

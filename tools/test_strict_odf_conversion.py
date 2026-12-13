@@ -367,7 +367,7 @@ def compare(cli, files, office, work, group, required=None):
         formats = ("xls", "xlsx", "xlsb") if source.suffix.lower() == ".ods" else ("ppt", "pptx")
         if required is not None:
             formats = required[source]
-        elif group == "layouts" and source.suffix == ".odp":
+        elif group in ("layouts", "defaults") and source.suffix == ".odp":
             formats = ("pptx",)
         for fmt in formats:
             counts["requests"] += 1
@@ -378,7 +378,8 @@ def compare(cli, files, office, work, group, required=None):
             if group == "layouts":
                 if source.stem in {"explicit0", "unused0", "repeat0-1", "commonMoneystart",
                                    "commonDatestart", "negative-zero"}:
-                    assert call.returncode == 0, (source, fmt, call.stderr)
+                    # The grid uses the application's default style.
+                    assert call.returncode == 5, (source, fmt, call.stderr)
                 if call.returncode:
                     reason = {
                         ("multiply", "xls"): "Formulas", ("summary0", "xls"): "Dimensions",
@@ -418,13 +419,16 @@ def compare(cli, files, office, work, group, required=None):
     if group == "layouts":
         assert counts["inputs"] == 416 and counts["requests"] == 916, counts
         assert counts["loss"] + counts["matched"] == counts["requests"], counts
+    if group == "defaults":
+        assert counts["inputs"] == 117 and counts["requests"] == 319, counts
+        assert counts["loss"] + counts["matched"] == counts["requests"], counts
     if group == "regressions":
         # A malformed-input error must not count as a loss-policy refusal.
         assert counts["inputs"] == 104
         assert counts["loss"] + counts["matched"] == counts["requests"], counts
 
 
-def ordinary_print_controls(cli, office, work, layouts):
+def ordinary_print_controls(cli, office, work, layouts, defaults):
     """Check the exported binary workbook even when other losses are reported."""
     def export(source, target):
         output = work / (source.name + "." + target)
@@ -437,12 +441,48 @@ def ordinary_print_controls(cli, office, work, layouts):
     validation = tracked / "poi/test-data/spreadsheet/dataValidationTableRange.xlsx"
     protected = tracked / "microsoft-office/excel/excel-interaction-print.xlsx"
     requests = [(src, [export(src, "xlsb")]) for src in [*heights, validation, protected]]
+    template = tracked / "poi/test-data/spreadsheet/workbookProtection-sheet_password-2013.xlsx"
+    locks = list(defaults.protection_inputs(work, base))
+    populated = list(defaults.populated_inputs(work, template))
+    assert len(locks) == 16 and len(populated) == 46
+    loss = set()
+    for src in locks + populated:
+        dst = export(src, "xlsb")
+        test = work / "strict.xlsb"
+        test.write_bytes(b"original")
+        proc = subprocess.run([cli, "convert", "--fail-on-loss", src, test],
+                              capture_output=True, text=True, timeout=120)
+        if proc.returncode:
+            assert proc.returncode == 5 and test.read_bytes() == b"original", src
+            assert ("Protection" if src in locks else "Dimensions") in proc.stderr, src
+            loss.add(src)
+        else:
+            assert test.read_bytes() == dst.read_bytes(), src
+        requests.append((src, [dst]))
     exponent = work / "num-exponent.ods"
     requests.append((exponent, [export(exponent, fmt) for fmt in ("xls", "xlsx", "xlsb")]))
+    inherited = {}
+    for name in ("normal-X-0", "normal-Money-2", "date-Default0"):
+        src = work / "defaults" / (name + ".ods")
+        inherited[src] = [export(src, fmt) for fmt in ("xlsx", "xls")]
+        requests.append((src, inherited[src]))
     checked = 0
     for src, dst, before, after in paired_digests(requests, office, work):
         left, right = (doc["semantic"]["sheets"][0] for doc in (before, after))
-        if src == protected:
+        if src in inherited:
+            assert not list(differences(before, after)), (src, dst, next(differences(before, after)))
+        elif src in populated:
+            if src.stem in ("filled-13-44", "filled-20-30"):
+                assert len(before["pages"]) == len(after["pages"]) == 2, src
+            if src not in loss:
+                assert left["heights"] == right["heights"], src
+                assert len(before["pages"]) == len(after["pages"]), src
+        elif src in locks:
+            assert left["protected"] and right["protected"]
+            if src.stem.startswith("normal") or src not in loss:
+                for address, cell in left["cells"].items():
+                    assert cell["lock"] == right["cells"][address]["lock"], (src, address)
+        elif src == protected:
             assert not left["cells"]["1,1"]["lock"][0]
             assert right["protected"] == left["protected"]
             for address, cell in left["cells"].items():
@@ -460,8 +500,10 @@ def ordinary_print_controls(cli, office, work, layouts):
 
 def controls(cli, office, work):
     if __package__:
+        from . import odf_default_cases as defaults
         from . import odf_render_samples as samples, odf_render_profiles as profiles, odf_print_cases as layouts
     else:
+        import odf_default_cases as defaults
         import odf_render_samples as samples, odf_render_profiles as profiles, odf_print_cases as layouts
 
     pairs = [(left, [right]) for left, right in samples.controls(work)]
@@ -476,12 +518,34 @@ def controls(cli, office, work):
     # Guard against a policy that just refuses all inputs.
     required = dict(samples.accepted(work))
     required.update(profiles.accepted(work))
+    formerly = {p: required.pop(p) for p in list(required) if p.suffix == ".ods"}
+    compare(cli, list(formerly), office, work, "outside", formerly)
+    stated = work / "explicit"
+    stated.mkdir()
+    cases = list(defaults.explicit(stated))
+    required.update({path: ("xlsx",) for path in cases})
     compare(cli, list(required), office, work, "positive", required)
+    variants = work / "defaults"
+    variants.mkdir()
+    probes = defaults.inheritance(variants)
+    inert = list(defaults.inert(variants))
+    compare(cli, probes + inert, office, work, "defaults")
+    # Ensure a refusal is not introduced (or hidden) by an inert declaration.
+    for group in [cases, inert]:
+        for target in ("xls", "xlsx", "xlsb"):
+            decisions = set()
+            for path in group:
+                out = work / ("inert." + target)
+                out.write_bytes(b"original")
+                call = subprocess.run([cli, "convert", "--fail-on-loss", "--no-verify-output", path, out],
+                                      capture_output=True, text=True, timeout=120)
+                decisions.add((call.returncode, call.stderr, out.read_bytes()))
+            assert len(decisions) == 1 and call.returncode in (0, 5), (path, target, call.stderr)
     outside = dict(profiles.refused(work))
     compare(cli, list(outside), office, work, "outside", outside)
     compare(cli, list(samples.regression_inputs(work)), office, work, "regressions")
     compare(cli, layouts.generate(work / "layouts"), office, work, "layouts")
-    ordinary_print_controls(cli, office, work, layouts)
+    ordinary_print_controls(cli, office, work, layouts, defaults)
 
 
 def main():
