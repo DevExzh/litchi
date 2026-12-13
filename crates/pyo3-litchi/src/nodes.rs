@@ -5,7 +5,8 @@
 //! the members `path`, `type`, `text`, `preview`, `style`, `childCount`,
 //! `format` and `children`, in that order. `text`, `preview`, `style` and
 //! `childCount` are left out when the node has none, as the JSON form omits
-//! them, so a dict equals `json.loads` of the node view's JSON.
+//! them. Numbers amounts that Python floats cannot preserve use the exact
+//! integer or decimal spelling.
 //!
 //! A call runs in two phases:
 //!
@@ -318,8 +319,30 @@ impl Projection<'_, '_> {
             dict.set_item(intern!(py, "childCount"), count)?;
         }
         let format = PyDict::new(py);
-        for prop in self.props.get(record.format.clone()).unwrap_or_default() {
-            format.set_item(out.shared(prop.key()), out.value(prop)?)?;
+        let props = self.props.get(record.format.clone()).unwrap_or_default();
+        let numbers_cell = node.format() == litchi::FileFormat::Numbers
+            && node.kind().as_str() == "cell"
+            && props
+                .iter()
+                .any(|p| p.key() == "type" && matches!(p.value(), Value::Text(t) if t == "number"));
+        for prop in props {
+            let value = if numbers_cell
+                && prop.key() == "value"
+                && let Value::Number(number) = prop.value()
+                && let Some(amount) = litchi::numbers::cell::Decimal::from_shortest_f64(*number)
+                && amount.exact_f64().is_none()
+            {
+                // The native number round-trips through decimal text. A
+                // PyFloat alone exposes its binary approximation instead.
+                let spelling = amount.to_string();
+                match spelling.parse::<i64>() {
+                    Ok(integer) => integer.into_pyobject(py)?.into_any(),
+                    Err(_) => PyString::new(py, &spelling).into_any(),
+                }
+            } else {
+                out.value(prop)?
+            };
+            format.set_item(out.shared(prop.key()), value)?;
         }
         dict.set_item(intern!(py, "format"), format)?;
         dict.set_item(intern!(py, "children"), children)?;

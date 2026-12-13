@@ -35,6 +35,40 @@ def cell_text(file: File, path: PathArg) -> str | None:
 
 
 class ImportTests(unittest.TestCase):
+    def test_numbers_text_and_mixed_cell_selectors_keep_their_types(self) -> None:
+        blank = L.create(FileFormat.Numbers)
+        table = "/sheet[1]/table[1]"
+        for data, key, literal in [
+            ("10%", "text", "10%"),
+            ("15pt", "value", "15pt"),
+            ("1e6145", "text", "1e6145"),
+            ("1,2001-01-01T00:00:00.1", "value", "1"),
+            ("1,1e6145", "value", "1"),
+            ("1,99999999999999999999999999999999999t", "value", "1"),
+        ]:
+            with self.subTest(data=data):
+                source = L.open_bytes(blank.import_csv(table, data).file.to_bytes())
+                selector = f"{table}/cell[{key}={literal}]"
+                self.assertEqual([n["path"] for n in source.query(selector)], [f"{table}/A1"])
+                edited = L.open_bytes(source.set(selector, {"value": "changed"}).to_bytes())
+                self.assertEqual(cell_text(edited, f"{table}/A1"), "changed")
+                if "," in data:
+                    self.assertEqual(edited.get(f"{table}/B1", 0), source.get(f"{table}/B1", 0))
+
+    def test_numbers_float_ties_remain_valid_formula_inputs(self) -> None:
+        blank = L.create(FileFormat.Numbers)
+        table = "/sheet[1]/table[1]"
+        for number, expected in [
+            (123456789012345.125, "123456789012345.13"),
+            (1000000000000000.25, "1000000000000000.3"),
+        ]:
+            cell = blank.set(f"{table}/A1", {"value": number})
+            source = L.open_bytes(cell.to_bytes())
+            self.assertEqual(Decimal(cell_text(source, f"{table}/A1")), Decimal(expected))
+            edited = source.set(f"{table}/B1", {"formula": "=A1"})
+            reopened = L.open_bytes(edited.to_bytes())
+            self.assertEqual(cell_text(reopened, f"{table}/B1"), "=A1")
+
     def test_numbers_decimal_projection_and_selector_writes(self) -> None:
         table = "/sheet[1]/table[1]"
         blank = L.create(FileFormat.Numbers)
