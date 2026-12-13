@@ -369,9 +369,10 @@ impl SourceWorksheet {
 
     /// Printed page orientation and odd-page text outside the cell grid.
     pub fn print_settings(&self) -> Result<litchi_sheet::print::Settings> {
-        self.finish_result(self.blocks().and_then(|blocks| {
-            crate::sheet::settings::print::read(blocks.xml())
-        }))
+        self.finish_result(
+            self.blocks()
+                .and_then(|blocks| crate::sheet::settings::print::read(blocks.xml())),
+        )
     }
 
     /// Sheet protection and protected ranges stored outside the cell grid.

@@ -180,7 +180,8 @@ impl Xlsx {
             if print.is_empty() {
                 edit.set(position, &settings).map_err(native_error)?;
             } else {
-                edit.set_print_settings(position, &print).map_err(native_error)?;
+                edit.set_print_settings(position, &print)
+                    .map_err(native_error)?;
             }
             if let Some(areas) = &change.print_area {
                 edit.set_print_areas(position, areas)
