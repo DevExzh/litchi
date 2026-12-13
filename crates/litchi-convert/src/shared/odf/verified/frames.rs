@@ -12,6 +12,7 @@ pub(super) struct Frames {
     presentation: BTreeSet<String>,
     paragraph: BTreeMap<String, u16>,
     text: BTreeMap<String, u16>,
+    pub(super) visible_text: bool,
     title: bool,
     body: bool,
     has_notes: bool,
@@ -160,6 +161,7 @@ impl Frames {
             return None;
         }
         let text = self.paragraph(n, w, h)?;
+        self.visible_text = true;
         match n.attribute(CLASS)? {
             "title" if !self.title && n.parent_element()?.attribute((DRAWNS, "name"))? == text => {
                 self.title = true

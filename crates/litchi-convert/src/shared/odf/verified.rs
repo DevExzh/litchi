@@ -396,6 +396,13 @@ impl Rendering {
         if self.target == self.source {
             return Ok(());
         }
+        // Keep the geometry mapping for fixed canvases. The nominal line
+        // spacing still moves the printed baseline on PowerPoint import, even
+        // when a low-resolution raster rounds to the same pixels.
+        #[cfg(feature = "odp")]
+        if self.frames.visible_text {
+            self.uncertain.insert(Category::ParagraphFormatting);
+        }
         if self.source == FileFormat::Odp
             && (self.masters != 1 || self.layouts != 1 || self.pages == 0)
         {

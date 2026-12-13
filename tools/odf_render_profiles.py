@@ -66,6 +66,12 @@ def accepted(folder):
     yield bill(folder, "legacy", margin="1.5cm"), ("xls", "xlsx", "xlsb")
     yield bill(folder, "regional", margin="1.5cm", hidden=True, second=True, width="3.5cm"), ("xls", "xlsx", "xlsb")
 
+    yield deck(folder, "graphic", visible_text=False), ("pptx",)
+    yield deck(folder, "image", visible_text=False, picture=True), ("pptx",)
+    yield deck(folder, "speaker", visible_text=False, notes=note_frame()), ("pptx",)
+
+
+def refused(folder):
     for name, options in [
         ("notes", dict(notes=note_frame())),
         ("title", dict(outline=False, shape=None)),
@@ -80,7 +86,6 @@ def accepted(folder):
         yield deck(folder, name, **options), ("pptx",)
 
 
-def refused(folder):
     yield bill(folder, "large-font", margin="1.5cm", size=16, height=20, weight="bold",
                font="Arial", title="Value", amount="0", second=True), ("xls",)
     yield bill(folder, "tight-row", margin="1.5cm", size=14, height=16, weight="bold",
@@ -104,7 +109,7 @@ def refused(folder):
 def deck(folder, name, *, title="Budget", text="Sales outlook", points=18, foreground="#213769",
          background="#ffffff", position="2.54cm", line=None, picture=False, shape="rectangle",
          outline=True, end=False, notes="", fill="solid", bullet=False, table=False,
-         page_size=("25cm", "18cm")):
+         page_size=("25cm", "18cm"), visible_text=True):
     """A title and body with separate paragraph, character and graphic styles."""
     styles = ('<style:style style:name="Page" style:family="drawing-page">'
               f'<style:drawing-page-properties draw:fill="solid" draw:fill-color="{background}"/>'
@@ -125,8 +130,8 @@ def deck(folder, name, *, title="Budget", text="Sales outlook", points=18, foreg
                 f'<text:span text:style-name="F">{content}</text:span></text:p>'
                 '</draw:text-box></draw:frame>')
 
-    items = block("title", title, position)
-    if outline:
+    items = block("title", title, position) if visible_text else ""
+    if visible_text and outline:
         body = block("outline", text, "7.62cm")
         if bullet:
             styles += ('<text:list-style style:name="B"><text:list-level-style-bullet '
