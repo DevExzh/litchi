@@ -12,7 +12,7 @@ mod validation;
 
 pub use builder_context::BuilderContext;
 pub use compiler::Compiler;
-pub(crate) use model::{CompilationContext, DefinedName};
+pub(crate) use model::CompilationContext;
 pub(crate) use validation::{FORMULA_ERRORS, excel_name_eq};
 
 #[cfg(test)]

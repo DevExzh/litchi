@@ -32,8 +32,8 @@ use litchi_opc::{OpcPackage, PackURI};
 use crate::Workbook;
 use crate::formula::{ParsedFormula, Range};
 use crate::package::error::{Error, Result};
-use crate::package::formula::excel_name_eq;
 use crate::raw::{Encoder, Header, Kind, Limits as RawLimits, Records, kind};
+use litchi_sheet::names::{BuiltinName, NameBinding, NameScope, NameTable};
 
 /// `PtgRef3d` and `PtgArea3d` with absolute rows and columns.
 const PTG_REF_3D: u8 = 0x3A;
@@ -343,24 +343,108 @@ pub(crate) fn rewrite(
         .filter(|(_, record)| record.kind == kind::NAME)
         .map(|(index, _)| index)
         .collect::<Vec<_>>();
-    let mut existing = None;
+    let mut table = NameTable::default();
     // The workbook catalog recorded any repairs when it admitted these names.
     // Read the same source records under its documented default repairs.
     let mut report = crate::ToleranceReport::default();
     for (ordinal, &index) in names.iter().enumerate() {
-        let definition = crate::named_ranges::Definition::parse_with(
+        let (definition, _, flags) = crate::named_ranges::details(
             &stream[records[index].payload.clone()],
             u32::try_from(ordinal).unwrap_or(u32::MAX),
             crate::leniency::Tolerance::recording(&mut report),
             raw_limits,
         )?;
-        if (!builtin || read_u32(&stream[records[index].payload.clone()], 0)? & 0x20 != 0)
-            && excel_name_eq(&definition.name, name)
-            && definition.sheet_id.unwrap_or(u32::MAX) == scope_wire
+        let binding = definition.binding(ordinal, flags);
+        if flags & 0x20 != 0 && binding.builtin.is_none() {
+            return Err(Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedContent,
+                "edit",
+                "unknown built-in name identity",
+            ));
+        }
+        table.push_binding(binding);
+    }
+    // Textual callers select a built-in explicitly with the SpreadsheetML
+    // prefix. A settings edit already supplies the Print_Area identity.
+    let scope = NameScope::from_sheet(scope);
+    let identity = if builtin {
+        NameBinding::new(0, scope, Some(BuiltinName::PrintArea), name.to_owned())
+    } else {
+        NameBinding::from_xml(0, scope, name)
+    };
+    let name = identity.spelling.as_str();
+    let builtin = identity.builtin.is_some();
+    let existing = table.declaration(&identity);
+    if existing.is_some_and(|entry| entry.kind.is_procedure())
+        || (existing.is_none()
+            && table
+                .entries()
+                .iter()
+                .any(|entry| entry.same_identity(&identity)))
+    {
+        return Err(Error::refused(
+            litchi_core::edit::RefusalKind::UnsupportedContent,
+            "edit",
+            "ambiguous or procedure-defined name",
+        ));
+    }
+    // Binary formulas select ordinals. Appending an entry cannot redirect
+    // them, and removal validates and remaps the original tokens below.
+    // Charts are XML even in an XLSB package and select names lexically.
+    let mut charts = package
+        .iter_parts()
+        .filter(|p| litchi_spreadsheet_drawing::chart::is_chart(p.content_type()))
+        .peekable();
+    if target.is_some() != existing.is_some() && charts.peek().is_some() {
+        let mut after = NameTable::default();
+        for entry in table.entries() {
+            if !entry.same_identity(&identity) {
+                after.push_binding(entry.clone());
+            }
+        }
+        if target.is_some() {
+            after.push_binding(identity.clone());
+        }
+        let mut tabs = Vec::new();
+        for r in records
+            .iter()
+            .filter(|record| record.kind == kind::BUNDLE_SH)
         {
-            existing = Some(index);
+            tabs.push(
+                crate::package::records::BundleSheetRecord::parse_with(
+                    &stream[r.payload.clone()],
+                    u32::try_from(tabs.len()).unwrap_or(u32::MAX),
+                    crate::leniency::Tolerance::recording(&mut report),
+                    raw_limits,
+                )?
+                .name,
+            );
+        }
+        for part in charts {
+            if litchi_spreadsheet_drawing::chart::any_formula(
+                package.get_part(part.partname())?.blob(),
+                |formula| {
+                    table.changes_formula(
+                        &after,
+                        formula,
+                        NameScope::Workbook,
+                        NameScope::Workbook,
+                        |s| {
+                            tabs.iter()
+                                .position(|t| t.to_lowercase() == s.to_lowercase())
+                        },
+                    )
+                },
+            )? {
+                return Err(Error::refused(
+                    litchi_core::edit::RefusalKind::UnsupportedContent,
+                    "edit",
+                    "the proposed name catalog changes an existing chart formula binding",
+                ));
+            }
         }
     }
+    let existing = existing.map(|entry| names[entry.ordinal]);
     let mut splices = Vec::new();
     let mut related = Vec::new();
     match target {

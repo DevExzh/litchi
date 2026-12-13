@@ -1031,6 +1031,8 @@ impl Workbook {
             external_sheets: info.external_sheets.into(),
             external_books: external_books.into(),
             defined_names: info.defined_names.into(),
+            name_bindings: info.name_bindings.into(),
+            name_projection: None,
             tables: tables.into(),
             pivot_views: pivot_views.into(),
             pivot_name_scopes: Vec::new().into(),

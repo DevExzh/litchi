@@ -1,2 +1,11 @@
 - `inline-rich.xls` is a BIFF8 workbook with an inline RString cell. Source project: Litchi. Upstream path: this directory. License: Apache-2.0.
 - `surrogate-sst.xls` is a BIFF8 workbook with an unpaired UTF-16 surrogate in a shared string. Source project: Litchi. Upstream path: this directory. License: Apache-2.0.
+- `workbook-builtins.xlsx` contains formulas referencing the fourteen built-in Excel names. Source project: Litchi. Upstream path: this directory. License: Apache-2.0.
+- `shadowed-workbook-name.xls` uses a shadowed workbook name in a cell and two worksheet rules. Source project: Litchi. Upstream path: this directory. License: Apache-2.0.
+- `builtin-and-user-name.xls` contains indexed references to a built-in and a user name with the same spelling. Source project: Litchi. Upstream path: this directory. License: Apache-2.0.
+- `local-name-alias.xls` binds a workbook alias to a sheet-local BIFF name. Source project: Litchi. Upstream path: this directory. License: Apache-2.0.
+- `unordered-rule-ranges.xls` contains conditional and validation rules on two disjoint ranges. Source project: Litchi. Upstream path: this directory. License: Apache-2.0.
+- `comma-list-item.xls` stores a literal comma inside a validation list item. Source project: Litchi. Upstream path: this directory. License: Apache-2.0.
+- `shared-conditional-range.xls` has two conditional expressions with the same target range. Source project: Litchi. Upstream path: this directory. License: Apache-2.0.
+- `ordinary-validation-operands.xls` encodes relative validation operands with ordinary BIFF cell references. Source project: Litchi. Upstream path: this directory. License: Apache-2.0.
+- `crossed-rule-ranges.xls` has disjoint rule ranges whose leftmost range starts on a later row. Source project: Litchi. Upstream path: this directory. License: Apache-2.0.

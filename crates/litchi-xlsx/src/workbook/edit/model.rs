@@ -3219,6 +3219,13 @@ impl Patch {
         if !self.svg_final_guards.is_empty() || !self.svg_parts.is_empty() {
             validate_svg_final_removals(&package, &self.svg_parts)?;
         }
+        if let Some((before, after)) = self
+            .package_changes
+            .iter()
+            .find_map(PackageChange::defined_names)
+        {
+            crate::workbook::name_use::CatalogChange::new(before, after).guard(&package)?;
+        }
         let workbook = Workbook::from_package_with_styles(package, Some(workbook))?;
         if !self.svg_final_guards.is_empty() {
             super::svg_lifecycle::validate_final_guards(&workbook, &self.svg_final_guards)?;

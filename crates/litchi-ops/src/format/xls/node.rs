@@ -533,7 +533,11 @@ impl<'a> Props<'a> {
                     .as_deref()
                     .filter(|comment| !comment.is_empty())
                     .map(|comment| Value::Text(Cow::Borrowed(comment))),
-                NamedRangeKey::Volatile => name.function.then_some(Value::Bool(true)),
+                NamedRangeKey::Volatile => name
+                    .formula
+                    .as_deref()
+                    .is_some_and(crate::format::workbook::volatile)
+                    .then_some(Value::Bool(true)),
             },
         }
     }

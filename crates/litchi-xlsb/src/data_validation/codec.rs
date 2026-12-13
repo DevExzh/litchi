@@ -361,9 +361,12 @@ fn render_formula<F: FormulaBinary, R: Resolution>(
     let tokens =
         Parser::with_base_cell_and_extra(formula.rgce(), formula.rgcb(), base.0, base.1, limits)
             .parse()?;
-    Ok(Some(Compiler::try_tokens_to_string_with_resolution(
-        &tokens, context,
-    )?))
+    match Compiler::try_tokens_to_string_with_resolution(&tokens, context) {
+        Err(crate::formula::Error::UnresolvedDependency(_)) if context.projecting_names() => {
+            Ok(None)
+        },
+        rendered => Ok(Some(rendered?)),
+    }
 }
 
 fn format_ranges(ranges: &[(u32, u32, u32, u32)]) -> String {

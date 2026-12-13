@@ -21,6 +21,15 @@ impl Workbook {
         index: usize,
         catalog_position: usize,
     ) -> Result<Worksheet> {
+        self.parse_worksheet_with_context(index, catalog_position, &self.formula_context)
+    }
+
+    pub(crate) fn parse_worksheet_with_context(
+        &self,
+        index: usize,
+        catalog_position: usize,
+        context: &Context,
+    ) -> Result<Worksheet> {
         let name = self
             .formula_context
             .worksheet_names
@@ -83,7 +92,7 @@ impl Workbook {
             cursor,
             name.clone(),
             &self.shared_strings,
-            &self.formula_context,
+            context,
             catalog_position,
             self.styles.cell_xfs.len(),
             self.raw_limits,

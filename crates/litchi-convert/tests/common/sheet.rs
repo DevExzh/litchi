@@ -427,7 +427,12 @@ fn xls(bytes: &[u8]) -> Book {
                 ));
             }
         }
-        xls_features(&package, book.sheets.len(), &mut sheet);
+        let formats = tab
+            .parsed_worksheet_index()
+            .and_then(|index| reader.xls_worksheet(index).ok())
+            .map(|sheet| sheet.visual_rules(reader))
+            .unwrap_or_default();
+        xls_features(&package, book.sheets.len(), &mut sheet, formats);
         if let Some(worksheet) = tab
             .parsed_worksheet_index()
             .and_then(|index| reader.xls_worksheet(index).ok())
@@ -739,7 +744,15 @@ fn parse_sqref(text: &str) -> String {
     }))
 }
 
-fn xls_features(package: &litchi_xls::Package, tab: usize, sheet: &mut SheetSnap) {
+fn xls_features(
+    package: &litchi_xls::Package,
+    tab: usize,
+    sheet: &mut SheetSnap,
+    formats: Vec<(
+        litchi_xls::sheet_features::ConditionalFormat,
+        litchi_xls::sheet_features::VisualDetails,
+    )>,
+) {
     let Ok(features) = package.sheet_features(tab, litchi_xls::sheet_features::FeatureSet::ALL)
     else {
         return;
@@ -794,7 +807,7 @@ fn xls_features(package: &litchi_xls::Package, tab: usize, sheet: &mut SheetSnap
                 .unwrap_or_default()
         ));
     }
-    for format in &features.formats {
+    for (format, _) in formats {
         let Some(rule) = &format.rule else { continue };
         let kind = match rule.rule_type {
             litchi_xls::sheet_features::RuleType::CellIs => "cellIs",

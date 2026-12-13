@@ -93,7 +93,6 @@ pub struct Edit {
     pub(super) workbook: Arc<[u8]>,
     limits: Limits,
     charts: Vec<StoredChart>,
-    lazy: Option<(crate::scoped::Base, crate::Package, Limits)>,
 }
 
 impl Edit {
@@ -136,11 +135,10 @@ impl Edit {
             workbook,
             limits,
             charts,
-            lazy: None,
         })
     }
 
-    fn lazy(base: crate::scoped::Base, package: crate::Package, limits: Limits) -> Result<Self> {
+    fn lazy(package: &crate::Package, limits: Limits) -> Result<Self> {
         validate_limits(limits)?;
         if package.is_encrypted() {
             return Err(Error::refused(
@@ -150,47 +148,58 @@ impl Edit {
             ));
         }
         Ok(Self {
-            base,
+            base: Some(package.clone()),
             package: None,
             workbook_path: Vec::new(),
             workbook: Arc::new([]),
             limits,
             charts: Vec::new(),
-            lazy: Some((None, package, limits)),
         })
     }
 
     fn ensure_open(&mut self) -> Result<()> {
-        let Some((base, package, limits)) = self.lazy.take() else {
+        if self.package.is_none() {
+            let source = self
+                .base
+                .as_ref()
+                .ok_or(Error::Internal("missing chart source"))?;
+            let (base, bytes) = crate::scoped::capture(source)?;
+            *self = Self::open_based(base, bytes, self.limits)?;
+        }
+        Ok(())
+    }
+
+    // Inventory reads only need the BIFF stream. Capture the editable compound
+    // file on the first mutation or commit. Source-backed and signed packages
+    // retain their original version and admission checks at first access.
+    fn ensure_inventory(&mut self) -> Result<()> {
+        if !self.workbook.is_empty() {
             return Ok(());
-        };
-        let (captured_base, bytes) = match crate::scoped::capture(&package) {
-            Ok(captured) => captured,
-            Err(error) => {
-                self.lazy = Some((base, package, limits));
-                return Err(error);
-            },
-        };
-        let eager = match Self::open_based(captured_base, bytes, limits) {
-            Ok(eager) => eager,
-            Err(error) => {
-                self.lazy = Some((base, package, limits));
-                return Err(error);
-            },
-        };
-        self.base = eager.base;
-        self.package = eager.package;
-        self.workbook_path = eager.workbook_path;
-        self.workbook = eager.workbook;
-        self.limits = eager.limits;
-        self.charts = eager.charts;
+        }
+        let source = self
+            .base
+            .as_ref()
+            .ok_or(Error::Internal("missing chart source"))?;
+        if source.is_source_backed() || source.is_signed() {
+            return self.ensure_open();
+        }
+        let workbook = source
+            .workbook_stream()
+            .map_err(crate::scoped::package_error)?;
+        if workbook.len() > self.limits.max_workbook_bytes {
+            return invalid(CHART, "Workbook stream exceeds chart editor limit");
+        }
+        let charts = parse_workbook_charts(&workbook, self.limits, None, false)?;
+        remember_repairs(source, &charts);
+        self.workbook = workbook;
+        self.charts = charts;
         Ok(())
     }
 
     /// Iterates borrowed chart entries in workbook drawing order.
     #[must_use]
     pub fn charts(&mut self) -> Result<impl ExactSizeIterator<Item = &Entry>> {
-        self.ensure_open()?;
+        self.ensure_inventory()?;
         Ok(self.charts.iter().map(|value| &value.entry))
     }
 
@@ -206,7 +215,7 @@ impl Edit {
     /// Returns the first semantic validation error found in the discovered
     /// chart entries.
     pub fn validate_semantics(&mut self) -> Result<()> {
-        self.ensure_open()?;
+        self.ensure_inventory()?;
         for value in &self.charts {
             value.entry.chart.validate_semantics(self.limits)?;
         }
@@ -356,7 +365,7 @@ impl Edit {
     /// Consume the editor and return the parsed chart inventory without persisting.
     #[must_use]
     pub fn into_charts(mut self) -> Result<Vec<Entry>> {
-        self.ensure_open()?;
+        self.ensure_inventory()?;
         Ok(self.charts.into_iter().map(|value| value.entry).collect())
     }
 
@@ -377,7 +386,7 @@ impl Edit {
     ///
     /// Returns an error if the deferred chart inventory cannot be opened.
     pub fn at(&mut self, location: &Location) -> Result<Option<&Chart>> {
-        self.ensure_open()?;
+        self.ensure_inventory()?;
         Ok(self
             .charts
             .iter()
@@ -1039,7 +1048,7 @@ impl crate::Package {
     /// when the package exceeds `options`.
     pub fn edit_charts_with_options(&self, options: EditOptions) -> Result<Edit> {
         self.refuse_read_only("edit charts")?;
-        Edit::lazy(Some(self.clone()), self.clone(), options.limits_value())
+        Edit::lazy(self, options.limits_value())
     }
 
     /// Replay a chart patch onto the exact package it was made from.

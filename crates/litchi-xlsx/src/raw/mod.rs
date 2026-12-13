@@ -640,6 +640,24 @@ pub struct DefinedName {
     pub publish_to_server: bool,
     pub workbook_parameter: bool,
 }
+impl DefinedName {
+    /// Resolve SpreadsheetML's qualified built-in spelling and localSheetId.
+    pub fn binding(&self, ordinal: usize) -> litchi_sheet::names::NameBinding {
+        use litchi_sheet::names::{NameBinding, NameScope};
+        let mut binding = NameBinding::from_xml(
+            ordinal,
+            NameScope::from_sheet(self.local_sheet_id.map(|i| i as usize)),
+            &self.name,
+        );
+        binding.hidden = self.hidden;
+        binding.kind = litchi_sheet::names::NameKind {
+            function: self.function,
+            vb_procedure: self.vb_procedure,
+            xlm: self.xlm,
+        };
+        binding
+    }
+}
 
 /// Workbook-level pivot-cache relationship record.
 #[derive(Debug, Clone, PartialEq, Eq)]

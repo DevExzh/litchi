@@ -1,7 +1,7 @@
 //! BIFF wire-level helpers shared by workbook semantic collectors.
 
 use crate::error::{Error, Result};
-use crate::formula::{FormulaContext, render_formula, render_shared_formula};
+use crate::formula::{FormulaContext, NumberText, render_formula, render_shared_with_numbers};
 
 #[derive(Debug)]
 pub(super) struct SharedFormulaTemplate {
@@ -11,6 +11,7 @@ pub(super) struct SharedFormulaTemplate {
     pub(super) last_col: u16,
     tokens: Vec<u8>,
     relative: bool,
+    numbers: NumberText,
 }
 
 impl SharedFormulaTemplate {
@@ -24,7 +25,7 @@ impl SharedFormulaTemplate {
     }
 
     pub(super) fn render(
-        &self,
+        &mut self,
         context: Option<&FormulaContext>,
         row: u16,
         col: u16,
@@ -33,7 +34,7 @@ impl SharedFormulaTemplate {
             return None;
         }
         if self.relative {
-            render_shared_formula(&self.tokens, context, row, col)
+            render_shared_with_numbers(&self.tokens, context, row, col, Some(&mut self.numbers))
         } else {
             render_formula(&self.tokens, context)
         }
@@ -98,6 +99,7 @@ pub(super) fn parse_shared_formula_template(
         last_col,
         tokens,
         relative: true,
+        numbers: NumberText::default(),
     })
 }
 
