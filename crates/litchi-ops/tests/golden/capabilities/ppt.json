@@ -945,6 +945,12 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "zorder": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -1236,6 +1242,12 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "zorder": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -1392,6 +1404,12 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "zorder": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -1478,6 +1496,12 @@
         },
         "y": {
           "type": "length",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "zorder": {
+          "type": "int",
           "add": false,
           "set": true,
           "get": true
@@ -1961,6 +1985,12 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "zorder": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -2111,6 +2141,12 @@
         },
         "y": {
           "type": "length",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "zorder": {
+          "type": "int",
           "add": false,
           "set": true,
           "get": true
@@ -2290,6 +2326,12 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "zorder": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -2399,6 +2441,12 @@
         },
         "y": {
           "type": "length",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "zorder": {
+          "type": "int",
           "add": false,
           "set": true,
           "get": true
@@ -2887,6 +2935,12 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "zorder": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -2954,6 +3008,12 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "zorder": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -3018,6 +3078,12 @@
         },
         "y": {
           "type": "length",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "zorder": {
+          "type": "int",
           "add": false,
           "set": true,
           "get": true
@@ -3904,6 +3970,15 @@
       "code": "unsupported_path",
       "followUp": "none: out of scope",
       "reason": "OfficeCLI's diagram renders Mermaid text into shapes or a picture; rendering is outside the unified API, and SmartArt is the smartart element"
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
+      "element": "shape",
+      "context": "stacking-order",
+      "code": "unsupported_capability",
+      "followUp": "Set zorder separately on one top-level drawing object",
+      "reason": "The stacking position counts all top-level shapes, starting at one at the back. Moving a shape can change its path. Missing picture previews or ambiguous drawing records prevent safe positioning."
     },
     {
       "subject": "operation",

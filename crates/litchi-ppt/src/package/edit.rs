@@ -710,6 +710,17 @@ impl Edit {
         self.stage(1, move |inner| inner.set_notes_text(position, value.into()))
     }
 
+    /// Move a top-level shape, picture, table or group to a zero-based
+    /// back-to-front stacking position. Its complete drawing record moves
+    /// with it. Shape ordinals can change after the move.
+    ///
+    /// # Errors
+    ///
+    /// Refuses missing or ambiguous owners and out-of-range destinations.
+    pub fn set_shape_order(&mut self, target: Target, destination: Position) -> Result<()> {
+        self.stage(1, |inner| inner.set_shape_order(target, destination))
+    }
+
     /// Set one existing shape's complete checked client anchor.
     pub fn set_shape_anchor(&mut self, target: Target, anchor: crate::Anchor) -> Result<()> {
         self.stage(1, |inner| inner.set_shape_anchor(target, anchor))

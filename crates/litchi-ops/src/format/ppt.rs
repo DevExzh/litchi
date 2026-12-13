@@ -137,6 +137,16 @@ pub(crate) fn capability_props(name: &str) -> Option<&'static [PropSpec]> {
 pub(crate) const WRITE_GAPS: &[GapSpec] = &[
     GapSpec {
         subject: Subject::OperationWire {
+            verb: "set",
+            element: "shape",
+            context: "stacking-order",
+        },
+        code: Code::UnsupportedCapability,
+        follow_up: "Set zorder separately on one top-level drawing object",
+        reason: "The stacking position counts all top-level shapes, starting at one at the back. Moving a shape can change its path. Missing picture previews or ambiguous drawing records prevent safe positioning.",
+    },
+    GapSpec {
+        subject: Subject::OperationWire {
             verb: "add",
             element: "notes",
             context: "notes-page",

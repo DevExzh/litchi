@@ -418,6 +418,7 @@ const SHAPE_PROPS: &[PropSpec] = &[
     RUN_PROPS[7],
     HYPERLINK_PROPS[0],
     HYPERLINK_PROPS[1],
+    PropSpec::new("zorder", ValueType::Int),
 ];
 
 const PLACEHOLDER_PROPS: &[PropSpec] = &[
@@ -461,6 +462,7 @@ const PLACEHOLDER_PROPS: &[PropSpec] = &[
     RUN_PROPS[7],
     HYPERLINK_PROPS[0],
     HYPERLINK_PROPS[1],
+    PropSpec::new("zorder", ValueType::Int),
 ];
 
 const PICTURE_PROPS: &[PropSpec] = &[
@@ -486,6 +488,7 @@ const PICTURE_PROPS: &[PropSpec] = &[
     PropSpec::new("contrast", ValueType::Int),
     HYPERLINK_PROPS[0],
     HYPERLINK_PROPS[1],
+    PropSpec::new("zorder", ValueType::Int),
 ];
 
 const TABLE_PROPS: &[PropSpec] = &[
@@ -499,6 +502,7 @@ const TABLE_PROPS: &[PropSpec] = &[
     length("y", LengthSpec::POSITION),
     length("width", LengthSpec::EXTENT),
     length("height", LengthSpec::EXTENT),
+    PropSpec::new("zorder", ValueType::Int),
 ];
 
 const GROUP_PROPS: &[PropSpec] = &[
@@ -516,6 +520,7 @@ const GROUP_PROPS: &[PropSpec] = &[
     PropSpec::new("keepAspect", ValueType::Bool),
     HYPERLINK_PROPS[0],
     HYPERLINK_PROPS[1],
+    PropSpec::new("zorder", ValueType::Int),
 ];
 
 const CONNECTOR_PROPS: &[PropSpec] = &[
@@ -539,6 +544,7 @@ const CONNECTOR_PROPS: &[PropSpec] = &[
     PropSpec::new("rotation", ValueType::Number),
     PropSpec::new("flipH", ValueType::Bool),
     PropSpec::new("flipV", ValueType::Bool),
+    PropSpec::new("zorder", ValueType::Int),
 ];
 
 const TREE: &[Kind] = &[
@@ -615,6 +621,7 @@ const OLE_PROPS: &[PropSpec] = &[
     length("width", LengthSpec::EXTENT),
     length("height", LengthSpec::EXTENT),
     PropSpec::new("alt", ValueType::Text),
+    PropSpec::new("zorder", ValueType::Int),
 ];
 
 /// A media frame: a picture frame playing a movie (`video`) or
@@ -627,6 +634,7 @@ const MEDIA_PROPS: &[PropSpec] = &[
     length("width", LengthSpec::EXTENT),
     length("height", LengthSpec::EXTENT),
     PropSpec::new("alt", ValueType::Text),
+    PropSpec::new("zorder", ValueType::Int),
 ];
 
 /// An embedded chart: a Microsoft Graph or Excel chart object
@@ -646,6 +654,7 @@ const CHART_PROPS: &[PropSpec] = &[
     PropSpec::new("objectId", ValueType::Int),
     PropSpec::new("persistId", ValueType::Int),
     PropSpec::new("seriesCount", ValueType::Int),
+    PropSpec::new("zorder", ValueType::Int),
 ];
 
 /// An equation: an Equation Editor 3.0 (`Equation.3`) or MathType
@@ -1409,6 +1418,7 @@ const _: () = assert!(SPEC.elements.len() <= 128);
 /// Setter keys shared by the PPT shape and placeholder registries.
 #[derive(Clone, Copy)]
 pub(super) enum ShapeSetter {
+    Order,
     Drawing,
     Text,
     FlipH,
@@ -1550,6 +1560,8 @@ const fn shape_write_entries<const N: usize>(
             || (matches!(kind, Kind::Table) && same_name(readable[index].name, "alt"));
         let setter = if label_read_only {
             None
+        } else if same_name(readable[index].name, "zorder") {
+            Some(ShapeSetter::Order)
         } else if drawing_key(readable[index].name)
             || matches!(kind, Kind::Connector) && same_name(readable[index].name, "color")
         {
@@ -1576,7 +1588,12 @@ const fn shape_write_entries<const N: usize>(
         if let Some(setter) = setter {
             entries[index].access = WriteAccess::Set(setter);
             entries[index].constraint = drawing_constraint(readable[index].name);
-            if matches!(setter, ShapeSetter::Width | ShapeSetter::Height) {
+            if matches!(setter, ShapeSetter::Order) {
+                entries[index].constraint = Constraint::Int {
+                    min: 1,
+                    max: u32::MAX as i64,
+                };
+            } else if matches!(setter, ShapeSetter::Width | ShapeSetter::Height) {
                 entries[index].constraint = Constraint::Length {
                     min: crate::value::Length::from_emu(0),
                     max: crate::value::Length::from_emu(i64::MAX),

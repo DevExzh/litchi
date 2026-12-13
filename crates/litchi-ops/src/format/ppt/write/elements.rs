@@ -128,6 +128,7 @@ fn comment_target(node: &Node<'_>) -> Result<(Position, Position)> {
 /// lets the caller check the complete request before eliding equal properties.
 #[derive(Debug, Clone)]
 pub(super) enum Action {
+    Order(super::NativeTarget, Position),
     Table(super::NativeTarget, litchi_ppt::slide_order::TableChange),
     Comment(Position, Position, CommentChange),
     CellText(super::NativeTarget, Position, Position, String),
@@ -160,6 +161,7 @@ impl Action {
     ) -> std::result::Result<(), litchi_ppt::package::edit::Error> {
         match self {
             Self::Comment(slide, comment, change) => edit.set_comment(slide, comment, &change),
+            Self::Order(target, position) => edit.set_shape_order(target, position),
             Self::Table(target, change) => edit.change_table(target, change),
             Self::CellText(target, row, col, text) => {
                 edit.set_table_cell_text(target, row, col, &text)

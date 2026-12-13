@@ -79,6 +79,7 @@ pub(crate) struct WriteCommit {
 
 #[derive(Debug, Clone, Default)]
 struct ShapeValues {
+    order: Option<Position>,
     drawing: Vec<litchi_ppt::slide_order::DrawingChange>,
     text: Option<String>,
     geometry: [Option<i64>; 4],
@@ -477,6 +478,15 @@ fn plan_set(
     masks: &[u128],
     limits: &SemanticLimits,
 ) -> Result<Prepared> {
+    if props
+        .iter()
+        .any(|(key, _)| key.eq_ignore_ascii_case("zorder"))
+        && (props.len() != 1 || nodes.len() != 1)
+    {
+        return Err(unsupported_target(
+            "set zorder separately on one top-level shape",
+        ));
+    }
     let pending = Assignments { props, masks };
     if let Some(result) = elements::plan(file, nodes, &pending, limits) {
         return Ok(Prepared {
@@ -1539,6 +1549,10 @@ fn build_plans(
             let target = node.native_shape_target().ok_or_else(|| {
                 unsupported_target("nested PPT group shape writes are not integrated")
             })?;
+            if let Some(position) = values.order {
+                plans.push(Plan::Element(elements::Action::Order(target, position)));
+                continue;
+            }
             if values.text.is_some()
                 && let Some(shape) = node.shape()
                 && super::node::has_text_body(shape)
@@ -1880,6 +1894,16 @@ fn admit_shape_props_from_table<const N: usize, const A: usize>(
         seen_properties |= bit;
         entry
             .prepare(Operation::Set, value, |setter, value| match setter {
+                ShapeSetter::Order => {
+                    let Some(Scalar::Int(number)) = value else {
+                        return Err(invalid_geometry("expected a one-based stacking position"));
+                    };
+                    values.order = Some(Position::new(
+                        usize::try_from(number - 1)
+                            .map_err(|_| invalid_geometry("invalid stacking position"))?,
+                    ));
+                    Ok(())
+                },
                 ShapeSetter::Drawing => {
                     if let Some(Scalar::Text(s)) = value {
                         bound(LimitKind::StagedBytes, s.len(), limits.max_staged_bytes())?;
@@ -1931,6 +1955,7 @@ fn admit_shape_props_from_table<const N: usize, const A: usize>(
             .map_err(|error| error.with_format(FileFormat::Ppt))?;
     }
     if values.drawing.is_empty()
+        && values.order.is_none()
         && values.text.is_none()
         && !values.has_geometry()
         && values.flips == [None; 2]

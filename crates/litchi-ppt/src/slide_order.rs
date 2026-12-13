@@ -684,6 +684,7 @@ pub(crate) mod effective;
 mod elements;
 mod layout;
 mod notes;
+mod stacking;
 mod table;
 pub use layout::SlideLayout;
 pub use table::TableChange;

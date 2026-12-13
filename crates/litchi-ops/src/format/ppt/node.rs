@@ -864,7 +864,7 @@ fn shape_value<'a>(
     index: usize,
 ) -> Option<Value<'a>> {
     let key = kind.spec().props.get(index)?.name;
-    if matches!(key, "name" | "alt" | "sourceIndex") {
+    if matches!(key, "name" | "alt" | "sourceIndex" | "zorder") {
         return identity_value(shape, key);
     }
     match kind {
@@ -981,6 +981,7 @@ fn identity_value<'a>(shape: &'a ShapeEnum<'static>, key: &str) -> Option<Value<
             .description()
             .map(|alt| Value::Text(Cow::Borrowed(alt))),
         "sourceIndex" => shape.source_index().map(count),
+        "zorder" => shape.source_index().map(|i| count(i + 1)),
         _ => None,
     }
 }

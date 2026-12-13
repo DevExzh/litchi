@@ -215,6 +215,7 @@ fn base64_encode(bytes: &[u8]) -> String {
 #[derive(Debug)]
 pub(crate) struct ChartSummary {
     pub(super) frame_index: Option<usize>,
+    zorder: Option<usize>,
     shape_id: u32,
     alt: Option<String>,
     name: Option<String>,
@@ -310,6 +311,7 @@ pub(crate) fn slide_charts(file: &super::Ppt, slide: usize) -> Result<Vec<ChartS
         let semantic = chart.semantic_chart(0).ok().flatten();
         out.push(ChartSummary {
             frame_index,
+            zorder: shape.and_then(|s| s.source_index()).map(|i| i + 1),
             program: chart.info().program().map(str::to_owned),
             object_id: chart.info().object_id(),
             persist_id: chart.info().persist_id(),
@@ -597,6 +599,9 @@ impl Element {
                 props
                     .iter()
                     .map(|prop| match prop.name {
+                        "zorder" => picture
+                            .and_then(|s| s.source_index())
+                            .map(|i| super::node::count(i + 1)),
                         "id" => picture.map(|shape| Value::Int(i64::from(shape.id()))),
                         "alt" => picture
                             .and_then(|p| p.description())
@@ -637,6 +642,7 @@ impl Element {
             Self::Chart { chart, .. } => props
                 .iter()
                 .map(|prop| match prop.name {
+                    "zorder" => chart.zorder.map(super::node::count),
                     "id" => Some(Value::Int(i64::from(chart.shape_id))),
                     "alt" => chart.alt.as_deref().map(|s| Value::Text(Cow::Borrowed(s))),
                     "name" => chart

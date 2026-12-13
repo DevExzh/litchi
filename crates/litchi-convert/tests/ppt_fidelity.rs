@@ -796,3 +796,23 @@ fn strict_conversion_reports_unmatched_layout_slots_and_cover_direction() {
         );
     }
 }
+
+#[test]
+fn moving_a_drawing_object_changes_the_pptx_shape_tree_order() {
+    use litchi_ppt::{slide_order::Position, text_edit::Target};
+    let mut writer = litchi_ppt::writer::Builder::new();
+    let slide = writer.add_slide().unwrap();
+    for text in ["First box", "Second box"] {
+        writer.add_textbox(slide, 10, 20, 100, 40, text).unwrap();
+    }
+    let source = writer.build().unwrap();
+    let mut edit = source.edit().unwrap();
+    let first = Position::new(0);
+    edit.set_shape_order(Target::new(first, first), Position::new(1))
+        .unwrap();
+    let bytes = edit.commit().unwrap().into_package().to_bytes().unwrap();
+    let converted = convert(&bytes, FileFormat::Pptx, &Options::new()).unwrap();
+    let package = litchi_pptx::Package::from_bytes(&converted.output).unwrap();
+    let slide = xml(package.opc().unwrap(), "/ppt/slides/slide1.xml");
+    assert!(slide.find("Second box").unwrap() < slide.find("First box").unwrap());
+}
