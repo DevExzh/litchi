@@ -588,6 +588,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Removing a locally formatted PPTX shape restores patch serialization when the remaining changes can be replayed. A refusal now names the text setter the caller used.
 - PPTX text and bounds edits can follow local formatting, run, paragraph and transition changes. Valid text changes outside the durable patch format, including those on compatibility-processed slides, can still be saved and undone locally.
 - PPTX edits validate combined changes against the original slide after removing embedded content. Serializing a source patch now identifies edits that cannot be replayed, while the edited presentation can still be saved.
 - PPTX edits check connector targets before removing shapes and preserve legacy control identifiers when adding text boxes or replaying patches.
