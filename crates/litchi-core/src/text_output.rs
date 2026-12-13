@@ -110,20 +110,61 @@ pub fn push_sparse_cell_reference(out: &mut String, sheet: &str, row: u32, colum
         push_sparse_escaped(out, character);
     }
     out.push_str("'!");
-    let mut letters = [0_u8; 7];
-    let mut start = letters.len();
-    let mut remaining = column.max(1);
-    while remaining > 0 {
-        remaining -= 1;
-        start -= 1;
-        letters[start] = b'A' + u8::try_from(remaining % 26).unwrap_or_default();
-        remaining /= 26;
-    }
-    for &letter in &letters[start..] {
-        out.push(char::from(letter));
-    }
-    out.push_str(&row.to_string());
+    out.push_str(a1_bytes(row, column.max(1), false, false, &mut [0; 19]));
     out.push('\t');
+}
+
+/// Render a one-based spreadsheet coordinate with optional dollar signs.
+/// Callers are responsible for checking their format's grid limits.
+///
+/// This is shared by the binary and XML writers.
+#[doc(hidden)]
+#[must_use]
+pub fn format_cell_reference(
+    row: u32,
+    column: u32,
+    row_absolute: bool,
+    column_absolute: bool,
+) -> String {
+    a1_bytes(row, column, row_absolute, column_absolute, &mut [0; 19]).to_owned()
+}
+
+// A u32 takes at most seven bijective base-26 letters or ten decimal
+// digits. Write backwards so there is no column reversal or temporary
+// allocation for either coordinate.
+#[inline]
+fn a1_bytes(
+    mut row: u32,
+    mut column: u32,
+    row_absolute: bool,
+    column_absolute: bool,
+    bytes: &mut [u8; 19],
+) -> &str {
+    let mut start = bytes.len();
+    loop {
+        start -= 1;
+        bytes[start] = b'0' + (row % 10) as u8;
+        row /= 10;
+        if row == 0 {
+            break;
+        }
+    }
+    if row_absolute {
+        start -= 1;
+        bytes[start] = b'$';
+    }
+    while column != 0 {
+        column -= 1;
+        start -= 1;
+        bytes[start] = b'A' + (column % 26) as u8;
+        column /= 26;
+    }
+    if column_absolute {
+        start -= 1;
+        bytes[start] = b'$';
+    }
+    std::str::from_utf8(&bytes[start..])
+        .expect("cell label consists only of ASCII letters, digits and dollar signs")
 }
 
 /// Append a cell's text in the sparse layout: a backslash, tab, line feed
@@ -1033,5 +1074,63 @@ mod tests {
                 ..
             }
         ));
+    }
+}
+
+#[cfg(test)]
+mod reference_tests {
+    use super::*;
+
+    #[test]
+    fn decimal_rows_and_bijective_columns_match_formatted_labels() {
+        let mut sample = 0x9ad3_1f75_u32;
+        for column in [
+            0,
+            1,
+            25,
+            26,
+            27,
+            52,
+            702,
+            703,
+            16_384,
+            12_356_630,
+            321_272_407,
+            u32::MAX,
+        ]
+        .into_iter()
+        .chain((0..4096).map(|_| {
+            sample = sample.wrapping_mul(1664525).wrapping_add(1013904223);
+            sample
+        })) {
+            let mut col = column;
+            let mut label = String::new();
+            while col > 0 {
+                col -= 1;
+                label.insert(0, char::from(b'A' + (col % 26) as u8));
+                col /= 26;
+            }
+            for (row, row_abs, col_abs) in [
+                (1, false, false),
+                (10, true, false),
+                (column.rotate_left(13), false, true),
+                (u32::MAX, true, true),
+            ] {
+                let expected = format!(
+                    "{}{}{}{}",
+                    if col_abs { "$" } else { "" },
+                    label,
+                    if row_abs { "$" } else { "" },
+                    row
+                );
+                assert_eq!(
+                    format_cell_reference(row, column, row_abs, col_abs),
+                    expected
+                );
+            }
+        }
+        let mut text = String::from("before");
+        push_sparse_cell_reference(&mut text, "a'b", 0, 0);
+        assert_eq!(text, "before'a''b'!A0\t");
     }
 }
