@@ -20,6 +20,9 @@ use crate::formula::{Resolution, Result as FormulaResult, TableReference};
 use self::validation::owner_formula_resolution;
 
 impl Resolution for Context {
+    fn projecting_names(&self) -> bool {
+        self.name_projection.is_some()
+    }
     fn sheet_prefix(&self, index: u16) -> FormulaResult<String> {
         owner_formula_resolution(self.resolve_sheet_prefix(index))
     }

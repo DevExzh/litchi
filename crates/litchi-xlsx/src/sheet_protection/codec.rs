@@ -370,8 +370,12 @@ fn parse_selected(xml: &[u8]) -> Result<Metadata> {
                 return Err(invalid("DTD and processing instructions are rejected"));
             },
             Event::GeneralRef(reference) => {
-                let name = reference.decode().map_err(xml_error)?;
-                if !matches!(name.as_ref(), "amp" | "lt" | "gt" | "apos" | "quot") {
+                if reference.resolve_char_ref().map_err(xml_error)?.is_none()
+                    && !matches!(
+                        reference.decode().map_err(xml_error)?.as_ref(),
+                        "amp" | "lt" | "gt" | "apos" | "quot"
+                    )
+                {
                     return Err(invalid("custom XML entities are rejected"));
                 }
             },

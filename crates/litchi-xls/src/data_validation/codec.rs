@@ -1,7 +1,7 @@
 //! BIFF8 DVAL and DV payload codecs.
 
 use super::model::{ErrorStyle, Formula, ImeMode, Kind, Operator, Range, Rule, Settings};
-use crate::formula::{FormulaContext, render_validation_formula};
+use crate::formula::{FormulaContext, render_shared_formula};
 use crate::{Error, Result};
 
 const MAX_VALIDATION_RANGES: usize = 432;
@@ -196,11 +196,11 @@ pub(crate) fn parse_dv_reporting(
     // deterministic preview at the top-left of the first source range.
     let anchor = &ranges[0]; // range_count was checked to be nonzero above.
     for formula in [&mut formula1, &mut formula2].into_iter().flatten() {
-        formula.rendered = render_validation_formula(
+        formula.rendered = render_shared_formula(
             &formula.tokens,
             formula_context,
             anchor.first_row,
-            anchor.first_column,
+            u16::from(anchor.first_column),
         );
     }
     let rule = Rule {
@@ -222,6 +222,24 @@ pub(crate) fn parse_dv_reporting(
         ranges,
     };
     Ok((rule, unused))
+}
+
+/// Byte ranges of the two rgce operands, followed by the sqref offset.
+pub(crate) fn operand_layout(data: &[u8]) -> Result<([std::ops::Range<usize>; 2], usize)> {
+    let mut cursor = Cursor::new(data);
+    cursor.take(4)?;
+    for limit in [32, 32, 255, 225] {
+        cursor.unicode_string(limit)?;
+    }
+    let mut fields = [0..0, 0..0];
+    for field in &mut fields {
+        let size = usize::from(cursor.u16()?);
+        cursor.take(2)?;
+        let start = cursor.position;
+        cursor.take(size)?;
+        *field = start..cursor.position;
+    }
+    Ok((fields, cursor.position))
 }
 
 fn invalid<T>(message: String) -> Result<T> {

@@ -2068,7 +2068,10 @@ mod tests {
         let ods = convert(&xlsx, FileFormat::Ods, &options).unwrap().output;
         let xlsx = convert(&ods, FileFormat::Xlsx, &options).unwrap().output;
         let pkg = litchi_xlsx::Package::from_bytes(&xlsx).unwrap();
-        let restored = crate::sheet::xlsx::read::read(&pkg, &mut Recorder::new(&options)).unwrap();
+        let restored =
+            crate::sheet::xlsx::read::read(&pkg, FileFormat::Xlsx, &mut Recorder::new(&options))
+                .unwrap()
+                .workbook;
         let again = convert(&xlsx, FileFormat::Ods, &options).unwrap().output;
         let again = read(&again, &mut Recorder::new(&options)).unwrap();
         for target in [&restored, &again] {

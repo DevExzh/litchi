@@ -41,8 +41,34 @@ pub(super) enum Format<'a> {
     Visual(&'a VisualFormat),
 }
 
+pub(super) struct FormatGroup<'a> {
+    pub(super) ranges: &'a [Range],
+    pub(super) rules: Vec<(usize, Format<'a>)>,
+}
+
 impl SheetObjects {
-    pub(super) fn formats<'a>(&'a self, sheet: &'a Sheet) -> impl Iterator<Item = Format<'a>> {
+    /// SpreadsheetML puts all rule priorities for an sqref in one element.
+    pub(super) fn format_groups<'a>(&'a self, sheet: &'a Sheet) -> Vec<FormatGroup<'a>> {
+        let mut slots = BTreeMap::new();
+        let mut groups = Vec::new();
+        for (ordinal, format) in self.formats(sheet).enumerate() {
+            let ranges = match format {
+                Format::Classic(rule) => rule.ranges.as_slice(),
+                Format::Visual(rule) => rule.ranges.as_slice(),
+            };
+            let slot = *slots.entry(ranges).or_insert_with(|| {
+                groups.push(FormatGroup {
+                    ranges,
+                    rules: Vec::new(),
+                });
+                groups.len() - 1
+            });
+            groups[slot].rules.push((ordinal + 1, format));
+        }
+        groups
+    }
+
+    fn formats<'a>(&'a self, sheet: &'a Sheet) -> impl Iterator<Item = Format<'a>> {
         (0..=sheet.conditional_formats.len()).flat_map(move |index| {
             self.visuals
                 .get(&index)
@@ -60,6 +86,7 @@ impl SheetObjects {
 #[non_exhaustive]
 pub struct ObjectParts {
     pub(super) open_document: bool,
+    pub(super) external_links: BTreeMap<usize, Vec<u8>>,
     pub(super) sheets: BTreeMap<usize, SheetObjects>,
     pub(super) macro_enabled: bool,
     pub(super) workbook_code_name: Option<String>,
@@ -76,6 +103,32 @@ impl ObjectParts {
             open_document: true,
             ..Self::default()
         }
+    }
+
+    /// Retain inert names and cell caches for an external workbook directory
+    /// at the given zero-based position in the authored workbook.
+    pub fn set_external_link_data(
+        &mut self,
+        index: usize,
+        book: &super::model::ExternalBook,
+        defined_names: Vec<crate::external_links::DefinedName>,
+        cached_sheets: Vec<crate::external_links::SheetData>,
+    ) -> Result<(), crate::external_links::Error> {
+        use crate::external_links::{Link, Target, Workbook};
+        let link = Link::Workbook(Workbook {
+            target: Target {
+                relationship_id: "rId1".into(),
+                target: book.target.clone(),
+                relationship_type: super::opc::REL_EXTERNAL_LINK_PATH.into(),
+            },
+            sheet_names: book.sheets.clone(),
+            defined_names,
+            cached_sheets,
+            alternate_urls: None,
+        });
+        let data = link.to_xml(&litchi_opc::SourceLimits::default())?;
+        self.external_links.insert(index, data);
+        Ok(())
     }
 
     /// Select the macro-enabled SpreadsheetML main part even for an empty project.

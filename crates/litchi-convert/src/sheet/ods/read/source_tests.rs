@@ -391,9 +391,9 @@ fn biff_rounding_preserves_its_arithmetic_guard_and_reference() {
         .output;
     let pkg = litchi_xls::Package::from_bytes(&bytes).unwrap();
     let options = Options::new();
-    let (book, _) =
-        crate::sheet::xls::read::read(&pkg, FileFormat::Xlsx, &mut Recorder::new(&options))
-            .unwrap();
+    let book = crate::sheet::xls::read::read(&pkg, FileFormat::Xlsx, &mut Recorder::new(&options))
+        .unwrap()
+        .workbook;
     for (i, name) in [(1, "FLOOR"), (2, "CEILING")] {
         let expr = &book.sheets[0].cells[i].formula.as_ref().unwrap().expr;
         let stored = litchi_sheet::formula::text::print(expr);
@@ -939,7 +939,8 @@ fn binary_builtin_cell_formats_survive_beyond_the_individual_edit_limit() {
     let package = litchi_xlsb::Package::from_bytes(&result.output).unwrap();
     let back =
         crate::sheet::xlsb::read::read(&package, FileFormat::Xlsx, &mut Recorder::new(&options))
-            .unwrap();
+            .unwrap()
+            .workbook;
     let last = back.sheets[0].cells.last().unwrap();
     assert_ne!(back.styles.cell_xfs[last.xf as usize].fill, 0);
 }
@@ -989,8 +990,9 @@ fn repeated_binary_custom_formats_keep_their_code_past_the_cell_edit_ceiling() {
     let options = Options::new();
     let result = convert(&src, FileFormat::Xlsb, &options).unwrap();
     let p = litchi_xlsb::Package::from_bytes(&result.output).unwrap();
-    let model =
-        crate::sheet::xlsb::read::read(&p, FileFormat::Xlsx, &mut Recorder::new(&options)).unwrap();
+    let model = crate::sheet::xlsb::read::read(&p, FileFormat::Xlsx, &mut Recorder::new(&options))
+        .unwrap()
+        .workbook;
     let xf = &model.styles.cell_xfs[model.sheets[0].cells.last().unwrap().xf as usize];
     assert_eq!(
         model.styles.number_format_code(xf.number_format).as_deref(),
@@ -1320,7 +1322,9 @@ fn repeated_blank_format_resets_keep_one_attribute_per_contiguous_cell() {
     let options = Options::new();
     let bytes = convert(&input, FileFormat::Xlsx, &options).unwrap().output;
     let pkg = litchi_xlsx::Package::from_bytes(&bytes).unwrap();
-    let book = crate::sheet::xlsx::read::read(&pkg, &mut Recorder::new(&options)).unwrap();
+    let book = crate::sheet::xlsx::read::read(&pkg, FileFormat::Xlsx, &mut Recorder::new(&options))
+        .unwrap()
+        .workbook;
     let cells = &book.sheets[0].cells;
     let positions = cells
         .iter()
@@ -1614,7 +1618,13 @@ fn sheet_name_whitespace_cannot_alias_another_tab_or_break_references() {
             );
             let pkg = litchi_xlsx::Package::from_bytes(&result.output).unwrap();
             let options = Options::new();
-            let sheet = crate::sheet::xlsx::read::read(&pkg, &mut Recorder::new(&options)).unwrap();
+            let sheet = crate::sheet::xlsx::read::read(
+                &pkg,
+                FileFormat::Xlsx,
+                &mut Recorder::new(&options),
+            )
+            .unwrap()
+            .workbook;
             assert_eq!(sheet.sheets[1].name, "Sheet1");
             let print = litchi_sheet::formula::text::print;
             assert!(
@@ -1920,7 +1930,8 @@ fn xlsb_retains_hidden_blank_rows_before_between_and_after_values() {
     let package = litchi_xlsb::Package::from_bytes(&converted.output).unwrap();
     let book =
         crate::sheet::xlsb::read::read(&package, FileFormat::Xlsx, &mut Recorder::new(&options))
-            .unwrap();
+            .unwrap()
+            .workbook;
     for row in 0..32 {
         assert_eq!(
             book.sheets[0].rows.get(&row).is_some_and(|r| r.hidden),
@@ -2030,7 +2041,13 @@ fn xlsx_literal_escapes_keep_their_text_and_unambiguous_sheet_identity() {
         let options = Options::new();
         let output = convert(&src, FileFormat::Xlsx, &options).unwrap().output;
         let package = litchi_xlsx::Package::from_bytes(&output).unwrap();
-        let back = crate::sheet::xlsx::read::read(&package, &mut Recorder::new(&options)).unwrap();
+        let back = crate::sheet::xlsx::read::read(
+            &package,
+            FileFormat::Xlsx,
+            &mut Recorder::new(&options),
+        )
+        .unwrap()
+        .workbook;
         assert_eq!(back.sheets[0].name, "Sheet1");
         assert_eq!(back.strings[0].text, literal);
         let report = convert(&src, FileFormat::Xlsx, &options).unwrap().report;

@@ -8,9 +8,7 @@
 
 use super::model::{Builder, SheetSlot};
 use crate::package::error::{Error, Result};
-use crate::package::formula::{
-    CompilationContext, Context, DefinedName, ExternalSheet, SupportingLink,
-};
+use crate::package::formula::{CompilationContext, Context, ExternalSheet, SupportingLink};
 use crate::raw::Encoder;
 use litchi_core::xml::escape_xml;
 use litchi_opc::constants::{content_type as ct, relationship_type as rel};
@@ -461,14 +459,10 @@ impl Builder {
                 SheetSlot::ChartSheet(_) => None,
             })
             .collect::<std::collections::HashMap<_, _>>();
-        let defined_names = self
-            .named_ranges
-            .iter()
-            .map(|named_range| DefinedName {
-                name: named_range.name.clone(),
-                sheet_id: named_range.sheet_id,
-            })
-            .collect::<Vec<_>>();
+        let mut defined_names = litchi_sheet::names::NameTable::default();
+        for (index, record) in self.named_ranges.iter().enumerate() {
+            defined_names.push_binding(record.binding(index));
+        }
         let formula_sheet_ranges = std::cell::RefCell::new(Vec::new());
         // Compile every context-dependent formula before serializing any
         // worksheet. Besides making the final XTI table available to
@@ -567,6 +561,8 @@ impl Builder {
                 external_sheets: external_sheets.into(),
                 external_books: Vec::new().into(),
                 defined_names: context_defined_names.into(),
+                name_bindings: Default::default(),
+                name_projection: None,
                 tables: Vec::new().into(),
                 pivot_views: Vec::new().into(),
                 pivot_name_scopes: Vec::new().into(),

@@ -152,3 +152,71 @@ fn smartart_removals_beside_a_missing_drawing_part_compose() {
         );
     }
 }
+
+fn assert_replays(input: &[u8], commit: litchi_pptx::source::Commit) {
+    let (after, patch) = commit.into_parts();
+    let output = after.to_bytes().unwrap();
+    let forward = Patch::from_bytes(&patch.to_bytes().unwrap()).unwrap();
+    let inverse = Patch::from_bytes(&patch.inverse().to_bytes().unwrap()).unwrap();
+    let applied = open(input).apply(&forward).unwrap().into_package();
+    assert!(applied.to_bytes().unwrap() == output);
+    assert!(
+        after
+            .apply(&inverse)
+            .unwrap()
+            .into_package()
+            .to_bytes()
+            .unwrap()
+            == input
+    );
+    assert!(
+        members(
+            &open(&output)
+                .apply(&inverse)
+                .unwrap()
+                .into_package()
+                .to_bytes()
+                .unwrap()
+        ) == members(input)
+    );
+}
+
+#[test]
+fn released_parts_keep_the_original_slide_for_composed_text_checks() {
+    for (fixture, frame, new_shape) in [
+        ("ooxml/pptx/line-chart.pptx", 1usize, 1usize),
+        ("ooxml/pptx/pie-chart.pptx", 1, 1),
+        ("ooxml/pptx/smartart-center-cycle.pptx", 0, 0),
+        ("ooxml/pptx/smartart-simple.pptx", 0, 1),
+        ("ooxml/pptx/smartart-font-size.pptx", 2, 2),
+        ("libreoffice-core/sd/qa/unit/data/pptx/tdf114821.pptx", 0, 0),
+    ] {
+        let input = data(fixture);
+        let source = open(&input);
+        let mut edit = source.edit().unwrap();
+        assert!(edit.remove_shape(0, frame).unwrap());
+        edit.add_text_box(0, "Garden", (1, 2, 90000, 190000))
+            .unwrap();
+        // A multiline replacement would invalidate the canonical suffix.
+        assert!(
+            edit.set_shape_text(0, new_shape, "Alpha\nBeta").is_err(),
+            "{fixture}"
+        );
+        assert_replays(&input, edit.commit().unwrap());
+        assert!(source.to_bytes().unwrap() == input);
+    }
+}
+
+#[test]
+fn adding_after_an_enclosed_ole_removal_is_failure_atomic() {
+    let input = data("libreoffice-core/sd/qa/unit/data/pptx/tdf103477.pptx");
+    let source = open(&input);
+    let mut edit = source.edit().unwrap();
+    assert!(edit.remove_shape(0, 0usize).unwrap());
+    assert!(
+        edit.add_text_box(0, "Garden", (1, 2, 90000, 190000))
+            .is_err()
+    );
+    assert_replays(&input, edit.commit().unwrap());
+    assert!(source.to_bytes().unwrap() == input);
+}

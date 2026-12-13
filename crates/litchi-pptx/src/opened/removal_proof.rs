@@ -1,5 +1,6 @@
 //! Lexical proof for reversible shape removal and group refitting, and canonical text-box additions.
-use super::xml::{shape_reference_ids, span_bytes, validate_shape_removal_dependencies};
+use super::model::invalid;
+use super::xml::{shape_tree_boundary, span_bytes, validate_shape_removal_dependencies};
 use crate::{Error, Result};
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -53,7 +54,6 @@ pub(crate) fn normalize_shape_removal_pair_with_limits(
         .map_err(allocation)?;
     candidate_roots.extend(next.roots());
 
-    let conformance = crate::media_parts::document_conformance(candidate)?;
     let mut retained_indices = Vec::new();
     retained_indices
         .try_reserve_exact(candidate_roots.len())
@@ -79,13 +79,14 @@ pub(crate) fn normalize_shape_removal_pair_with_limits(
     // while keeping arbitrary metadata edits outside the proof.
     let mut retained_count = retained_indices.len();
     if replacements {
+        let conformance = crate::media_parts::document_conformance(candidate)?;
         while retained_count > 0 {
             let candidate_root = candidate_roots[retained_count - 1];
             let complete_root = complete_roots[retained_indices[retained_count - 1]];
             if candidate_root.xml()? == complete_root.xml()? {
                 break;
             }
-            if !canonical_text_box(candidate_root, conformance)? {
+            if canonical_text_box(candidate_root, conformance)?.is_none() {
                 break;
             }
             retained_count -= 1;
@@ -103,6 +104,14 @@ pub(crate) fn normalize_shape_removal_pair_with_limits(
             retained_cursor += 1;
         } else {
             spans.push(root.common().span()?.range(complete.len())?);
+        }
+    }
+    // A newly authored root may reuse the ID of a removed group child.
+    // Its canonical bytes and identity floor are checked below. Only the
+    // retained part of the candidate can prove a child survived.
+    for root in &candidate_roots[retained_count..] {
+        if let Some(id) = root.id() {
+            ids.remove(&id);
         }
     }
     // A retained group may also have lost children. Use the outermost
@@ -137,6 +146,8 @@ pub(crate) fn normalize_shape_removal_pair_with_limits(
     if spans.is_empty() {
         return Ok(None);
     }
+    drop(ids);
+    validate_removal_source(complete, &scene)?;
     let mut removed_ids = BTreeSet::new();
     let mut range_index = 0;
     let mut retained_max = 0;
@@ -171,41 +182,15 @@ pub(crate) fn normalize_shape_removal_pair_with_limits(
         Err(Error::Refused(_)) => return Ok(None),
         Err(error) => return Err(error),
     };
-    let mut added = Vec::new();
-    added
-        .try_reserve_exact(candidate_roots.len().saturating_sub(retained_count))
-        .map_err(allocation)?;
-    for shape in candidate_roots.iter().skip(retained_count).copied() {
-        if !canonical_text_box(shape, conformance)? {
-            return Ok(None);
-        }
-        added.push(shape.common().span()?.range(candidate.len())?);
-    }
-    let normalized_candidate = strip_ranges(candidate, &added)?;
-
-    // The allocator may leave gaps after temporary additions, but every
-    // authored ID still has to be above all identities that survive in the
-    // normalized candidate. Otherwise a forged suffix could collide with a
-    // dangling timing/control/connector reference.
-    let retained_reference_max = if added.is_empty() {
-        0
-    } else {
-        match shape_reference_ids(&normalized_candidate) {
-            Ok(references) => references.into_iter().max().unwrap_or(0),
-            Err(Error::Refused(_)) => return Ok(None),
-            Err(error) => return Err(error),
-        }
+    let Some(normalized_candidate) = strip_text_box_suffix(
+        candidate,
+        &candidate_roots[retained_count..],
+        retained_max,
+        None,
+    )?
+    else {
+        return Ok(None);
     };
-    let mut allocation_floor = retained_max.max(retained_reference_max);
-    for shape in candidate_roots.iter().skip(retained_count) {
-        let Some(id) = shape.id() else {
-            return Ok(None);
-        };
-        if id <= allocation_floor {
-            return Ok(None);
-        }
-        allocation_floor = id;
-    }
 
     // Check the real candidate, including the authored suffix. An unsafe
     // direction is not a proof; the caller may still prove its inverse.
@@ -227,21 +212,146 @@ pub(crate) fn normalize_shape_removal_pair_with_limits(
     }))
 }
 
-pub(super) fn canonical_text_box(
+/// A reversible removal must also be able to restore the entire source
+/// tree, including identities outside the visible scene.
+pub(super) fn validate_removal_source(xml: &[u8], scene: &crate::shape::Scene<'_>) -> Result<()> {
+    if let Some(last) = scene.roots().last() {
+        check_tree_order(xml, last.span()?.range(xml.len())?.end)?;
+    }
+    let mut ids = BTreeSet::new();
+    let mut unique = true;
+    super::transaction::visit_shape_ids(xml, |id| unique &= ids.insert(id), |_| {})?;
+    if !unique {
+        return Err(invalid(
+            "shape removal would restore duplicate non-visual IDs",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn check_tree_order(
+    xml: &[u8],
+    end: usize,
+) -> Result<(usize, usize, quick_xml::encoding::Decoder)> {
+    let boundary = shape_tree_boundary(xml)?;
+    if end > boundary.0 {
+        return Err(invalid(
+            "a shape follows the shape tree's p:extLst. Please regenerate the edit from the original presentation",
+        ));
+    }
+    Ok(boundary)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TextBoxEncoding {
+    Current,
+    Legacy,
+}
+
+/// Both plain append and remove-and-replace must prove the exact authored
+/// suffix. For replacements, stripping the new boxes gives the surviving
+/// identities and references against which the allocator ran.
+pub(super) fn strip_text_box_suffix(
+    candidate: &[u8],
+    added: &[crate::shape::Shape<'_>],
+    retained_max: u32,
+    append_source: Option<&[u8]>,
+) -> Result<Option<Vec<u8>>> {
+    let Some(first) = added.first() else {
+        return Ok(Some(strip_ranges(candidate, &[])?));
+    };
+    let conformance = crate::media_parts::document_conformance(candidate)?;
+    let Some(encoding) = canonical_text_box(*first, conformance)? else {
+        return Ok(None);
+    };
+    let legacy = encoding == TextBoxEncoding::Legacy;
+    let mut span = first.span()?.range(candidate.len())?;
+    let Some(first_id) = first.id() else {
+        return Ok(None);
+    };
+    let mut last_id = first_id;
+    // A replacement can remove an original or a temporary shape after
+    // allocating its successors. Only pure appends require consecutive IDs.
+    let consecutive = append_source.is_some();
+    for shape in &added[1..] {
+        let next = shape.span()?.range(candidate.len())?;
+        let Some(id) = shape.id() else {
+            return Ok(None);
+        };
+        if next.start != span.end
+            || id <= last_id
+            || (consecutive && last_id.checked_add(1) != Some(id))
+            || canonical_text_box(*shape, conformance)? != Some(encoding)
+        {
+            return Ok(None);
+        }
+        span.end = next.end;
+        last_id = id;
+    }
+    let boundary = check_tree_order(candidate, span.end)?.0;
+    if span.end != boundary {
+        return Ok(None);
+    }
+    if let Some(before) = append_source
+        && before[shape_tree_boundary(before)?.0..] != candidate[boundary..]
+    {
+        return Ok(None);
+    }
+    let stripped = strip_ranges(candidate, &[span])?;
+    let retained = append_source.unwrap_or(&stripped);
+    let mut floor = retained_max.max(1);
+    // A replacement can leave gaps, so compare actual IDs rather than
+    // the interval containing them. A decoded reference must not acquire
+    // a newly added target that the lexical reader could not see.
+    let added_id = |id| {
+        added
+            .binary_search_by_key(&Some(id), |shape| shape.id())
+            .is_ok()
+    };
+    let mut identities = BTreeSet::new();
+    let mut collision = false;
+    let mut referenced = false;
+    let decoded_max = super::transaction::visit_shape_ids(
+        retained,
+        |id| {
+            if legacy {
+                collision |= !identities.insert(id) || added_id(id);
+            } else {
+                floor = floor.max(id);
+            }
+        },
+        |id| referenced |= legacy && added_id(id),
+    )?;
+    if collision || referenced {
+        return Ok(None);
+    }
+    let reference = if legacy {
+        super::transaction::lexical_reference_max(retained)?
+    } else {
+        decoded_max
+    };
+    floor = floor.max(reference.unwrap_or(1));
+    if first_id <= floor || (consecutive && floor.checked_add(1) != Some(first_id)) {
+        return Ok(None);
+    }
+    Ok(Some(stripped))
+}
+
+fn canonical_text_box(
     shape: crate::shape::Shape<'_>,
     conformance: crate::media_parts::Conformance,
-) -> Result<bool> {
+) -> Result<Option<TextBoxEncoding>> {
     let crate::shape::Shape::Auto(_) = shape else {
-        return Ok(false);
+        return Ok(None);
     };
     let Some(id) = shape.id() else {
-        return Ok(false);
+        return Ok(None);
     };
     if shape.placeholder().is_some() {
-        return Ok(false);
+        return Ok(None);
     }
     let (Some(bounds), Some(text)) = (shape.bounds(), shape.text()) else {
-        return Ok(false);
+        return Ok(None);
     };
     let xml = shape.xml()?;
     let preset = if shape.name() == Some(&format!("Text Box {id}")) {
@@ -249,21 +359,21 @@ pub(super) fn canonical_text_box(
     } else if shape.name() == Some(&format!("Shape {id}")) {
         let marker = b"<a:prstGeom prst=\"";
         let Some(start) = memchr::memmem::find(xml, marker) else {
-            return Ok(false);
+            return Ok(None);
         };
         let token = &xml[start + marker.len()..];
         let Some(end) = memchr::memchr(b'"', token) else {
-            return Ok(false);
+            return Ok(None);
         };
         let Some(preset) = std::str::from_utf8(&token[..end])
             .ok()
             .and_then(|s| s.parse().ok())
         else {
-            return Ok(false);
+            return Ok(None);
         };
         Some(preset)
     } else {
-        return Ok(false);
+        return Ok(None);
     };
     let fragment = super::text_shape_fragment(
         preset,
@@ -273,7 +383,20 @@ pub(super) fn canonical_text_box(
         conformance,
         super::Limits::default(),
     )?;
-    Ok(shape.xml()? == fragment.as_bytes())
+    if xml == fragment.as_bytes() {
+        return Ok(Some(TextBoxEncoding::Current));
+    }
+    // Older durable patches used this exact start tag on the generated run.
+    // Match the rest byte for byte in either direction, without normalizing
+    // unrelated attributes or changing the writer.
+    Ok(fragment
+        .split_once("<a:t>")
+        .is_some_and(|(prefix, suffix)| {
+            xml.strip_prefix(prefix.as_bytes())
+                .and_then(|tail| tail.strip_prefix(br#"<a:t xml:space="preserve">"#))
+                == Some(suffix.as_bytes())
+        })
+        .then_some(TextBoxEncoding::Legacy))
 }
 
 fn strip_ranges(xml: &[u8], spans: &[Range<usize>]) -> Result<Vec<u8>> {

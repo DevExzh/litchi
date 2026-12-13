@@ -22,7 +22,6 @@ enum Key {
     Ref,
     Scope,
     Comment,
-    Volatile,
 }
 const fn field(name: &'static str, ty: ValueType, key: Key, clear: bool) -> Entry<Key> {
     Entry {
@@ -38,7 +37,7 @@ const TABLE: Table<Key, 5, 0> = Table::new(
         field("ref", ValueType::Text, Key::Ref, false),
         field("scope", ValueType::Text, Key::Scope, false),
         field("comment", ValueType::Text, Key::Comment, true),
-        field("volatile", ValueType::Bool, Key::Volatile, false),
+        Entry::read(PropSpec::new("volatile", ValueType::Bool)),
     ],
     [],
 );
@@ -101,12 +100,6 @@ impl Xlsx {
                             _ => None,
                         })
                     },
-                    Key::Volatile => {
-                        let Some(Scalar::Bool(v)) = value else {
-                            return Err(invalid("volatile"));
-                        };
-                        name.function = v;
-                    },
                     Key::Scope => {
                         let s = text()?;
                         name.local_sheet_id = if s.eq_ignore_ascii_case("workbook") {
@@ -136,48 +129,44 @@ impl Xlsx {
             )
             .with_format(FileFormat::Xlsx));
         }
-        let folded = name.name.to_lowercase();
-        if names.iter().enumerate().any(|(i, n)| {
-            i != index && n.local_sheet_id == name.local_sheet_id && n.name.to_lowercase() == folded
-        }) {
+        let identity = name.binding(index);
+        if names
+            .iter()
+            .enumerate()
+            .any(|(i, n)| i != index && n.binding(i).same_identity(&identity))
+        {
             return Err(Error::new(
                 Code::DuplicateName,
                 "a defined name already exists in this scope",
             )
             .with_format(FileFormat::Xlsx));
         }
-        let changing_identity = names.get(index).is_some_and(|old| {
-            old.name.to_lowercase() != folded || old.local_sheet_id != name.local_sheet_id
-        });
         if let Some(old) = names.get_mut(index) {
             *old = name;
         } else {
             names.push(name);
         }
-        self.publish_names(&names, changing_identity.then_some(index), limits)
+        self.publish_names(&names, limits)
     }
 
-    fn publish_names(
-        &self,
-        names: &[DefinedName],
-        check_dependency: Option<usize>,
-        limits: &SemanticLimits,
-    ) -> Result<Commit> {
+    fn publish_names(&self, names: &[DefinedName], limits: &SemanticLimits) -> Result<Commit> {
         let base = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
-        if let Some(index) = check_dependency
-            && let Some(path) = base.workbook_ref().defined_name_dependency(index)?
-        {
-            return Err(Error::new(
-                Code::InvalidArgument,
-                format!("the defined name is used by the formula at {path}"),
-            )
-            .with_format(FileFormat::Xlsx));
-        }
         let mut edit = base.edit_worksheet_settings(super::feature_write::part_edit_options(
             &base,
             limits.max_snapshot_bytes(),
         ))?;
-        edit.replace_defined_names(names)?;
+        if let Err(error) = edit.replace_defined_names(names) {
+            if matches!(&error,litchi_xlsx::Error::Refused(refusal) if refusal.operation()=="replace_defined_names")
+                && let Some(path) = base.workbook_ref().defined_name_change_dependency(names)?
+            {
+                return Err(Error::new(
+                    Code::InvalidArgument,
+                    format!("the proposed name catalog changes the formula binding at {path}"),
+                )
+                .with_format(FileFormat::Xlsx));
+            }
+            return Err(Error::from(error));
+        }
         let commit = edit.commit()?;
         let size = commit.patch().retained_bytes();
         let changed = commit.diagnostics().changed();
@@ -251,6 +240,6 @@ impl Xlsx {
         }
         let mut names = super::node::defined_names(self).to_vec();
         names.remove(*index);
-        self.publish_names(&names, Some(*index), limits).map(Some)
+        self.publish_names(&names, limits).map(Some)
     }
 }

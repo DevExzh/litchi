@@ -22,8 +22,9 @@ const DIALOGSHEET_REL: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/dialogsheet";
 const STRICT_DIALOGSHEET_REL: &str =
     "http://purl.oclc.org/ooxml/officeDocument/relationships/dialogsheet";
-const MACROSHEET_REL: &str = "http://schemas.microsoft.com/office/2006/relationships/xlMacrosheet";
-const INTL_MACROSHEET_REL: &str =
+pub(super) const MACROSHEET_REL: &str =
+    "http://schemas.microsoft.com/office/2006/relationships/xlMacrosheet";
+pub(super) const INTL_MACROSHEET_REL: &str =
     "http://schemas.microsoft.com/office/2006/relationships/xlIntlMacrosheet";
 const CHARTSHEET_CONTENT_TYPE: &str =
     "application/vnd.openxmlformats-officedocument.spreadsheetml.chartsheet+xml";

@@ -15,7 +15,7 @@ pub(crate) mod cell_search;
 mod codec;
 mod drawing;
 mod model;
-mod name_use;
+pub(crate) mod name_use;
 mod package;
 
 #[cfg(test)]

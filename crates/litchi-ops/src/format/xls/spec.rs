@@ -129,6 +129,8 @@ pub(crate) static CELL_PROPS: &[PropSpec] = &cell_props();
 /// array, or a data table before replacing its record group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CellSetter {
+    Locked,
+    FormulaHidden,
     Value,
     Clear,
     Formula,
@@ -166,7 +168,7 @@ const fn write_only(name: &'static str, ty: ValueType) -> PropSpec {
     spec
 }
 
-pub(crate) const CELL_WRITE_TABLE: Table<CellSetter, 15, 1> = Table::new(
+pub(crate) const CELL_WRITE_TABLE: Table<CellSetter, 17, 1> = Table::new(
     [
         Entry {
             spec: write_only("value", ValueType::Scalar),
@@ -203,6 +205,8 @@ pub(crate) const CELL_WRITE_TABLE: Table<CellSetter, 15, 1> = Table::new(
         format_entry("fillPattern", CellSetter::FillPattern, false),
         format_entry("fill", CellSetter::Fill, false),
         format_entry("fillBg", CellSetter::FillBg, false),
+        format_entry("protection.locked", CellSetter::Locked, false),
+        format_entry("protection.hidden", CellSetter::FormulaHidden, false),
     ],
     // `text` names `value`, as in the XLSX cell registry.
     [Alias {
@@ -767,8 +771,8 @@ pub(crate) static WRITE_GAPS: [GapSpec; 9] = [
         "set",
         "cell",
         "non-scalar-properties",
-        "XLS font, number-format and protection setters",
-        "alignment, border line styles and palette fill colors are written through a reused or authored XF; font, border colors, number format, protection, rotation and reading order are read-only because a new XF must keep an existing font/number-format/protection prefix, and formatting is set in its own call rather than together with value, clear or formula",
+        "XLS font and number-format setters",
+        "alignment, border line styles, palette fill colors and cell protection are writable in a formatting operation. Changing protection on an XF with a formatting extension requires copying that extension. Font, border colors, number format, rotation and reading order have no setter",
     ),
     operation_gap(
         "set",

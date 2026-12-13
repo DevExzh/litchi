@@ -35,6 +35,7 @@ mod sst;
 mod validation;
 mod vba;
 mod workbook;
+pub(crate) use workbook::write_external_supbook;
 mod worksheet;
 
 pub(crate) use cells::write_table;

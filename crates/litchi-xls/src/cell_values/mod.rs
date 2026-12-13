@@ -444,6 +444,26 @@ struct SheetData {
     workbook_index: usize,
     entries: Arc<Vec<Entry>>,
     cell_index: Arc<CellIndex>,
+    default_styles: Arc<DefaultStyles>,
+}
+
+/// Explicit row and column XFs for coordinates without a cell record.
+#[derive(Debug, Default)]
+struct DefaultStyles {
+    rows: BTreeMap<u16, StyleIndex>,
+    columns: Vec<(u16, u16, StyleIndex)>,
+}
+
+impl DefaultStyles {
+    fn at(&self, reference: Reference) -> Option<StyleIndex> {
+        self.rows.get(&reference.row()).copied().or_else(|| {
+            let column = u16::from(reference.column());
+            self.columns
+                .iter()
+                .find(|(first, last, _)| (*first..=*last).contains(&column))
+                .map(|entry| entry.2)
+        })
+    }
 }
 
 /// Immutable coordinate index for one worksheet's source-order cell inventory.
@@ -690,6 +710,7 @@ struct Inner {
     shared_strings: Arc<Vec<String>>,
     shared_string_properties: Arc<Vec<Option<Box<crate::records::SharedStringProperties>>>>,
     xf_records: Arc<Vec<Vec<u8>>>,
+    normal_xf: StyleIndex,
     sheets: Vec<SheetData>,
     source_policy: SourcePolicyFacts,
     /// Signed sources are read through the private, read-only probe.  The
@@ -981,6 +1002,7 @@ impl Snapshot {
             external_link_limits,
         )?;
         let source_policy = SourcePolicyFacts::from_workbook(&workbook, &sheets)?;
+        let normal_xf = StyleIndex(workbook.normal_xf());
         let shared_strings = workbook.shared_strings_shared();
         let shared_string_properties =
             retained_shared_string_properties(&workbook, shared_strings.len())?;
@@ -1008,6 +1030,7 @@ impl Snapshot {
                 shared_strings,
                 shared_string_properties,
                 xf_records: Arc::new(xf_records),
+                normal_xf,
                 sheets,
                 source_policy,
                 signed,
@@ -1056,6 +1079,7 @@ impl Snapshot {
                     &source_snapshot.inner.shared_string_properties,
                 ),
                 xf_records: Arc::clone(&source_snapshot.inner.xf_records),
+                normal_xf: source_snapshot.inner.normal_xf,
                 sheets,
                 source_policy,
                 signed: source_snapshot.inner.signed,
@@ -1092,6 +1116,7 @@ impl Snapshot {
                 shared_strings: Arc::clone(&inner.shared_strings),
                 shared_string_properties: Arc::clone(&inner.shared_string_properties),
                 xf_records: Arc::clone(&inner.xf_records),
+                normal_xf: inner.normal_xf,
                 sheets: inner.sheets.clone(),
                 source_policy: inner.source_policy,
                 signed: inner.signed,
@@ -3406,7 +3431,7 @@ impl Edit {
     /// The cell's effective XF is rewritten with the requested fields; an
     /// identical effective XF is reused, otherwise one XF resource is
     /// authored in this edit. An absent coordinate gains a formatting-only
-    /// `Blank` cell whose base is the workbook's default cell XF. An empty or
+    /// `Blank` cell which inherits its row, column or default cell XF. An empty or
     /// ineffective change is an exact no-op.
     ///
     /// ```
@@ -3440,14 +3465,20 @@ impl Edit {
             return Ok(());
         }
         let sheet = self.require_sheet(selector, "cell format")?;
+        if self.structural_index.cell(sheet, reference).is_some() {
+            return Err(Error::refused(
+                RefusalKind::UnsupportedOperation,
+                "edit cells",
+                "cell formatting overlaps a pending cell edit; combine format fields in one change",
+            ));
+        }
         let current = self.source.inner.sheets[sheet]
             .unique_entry_index(reference)?
             .map(|index| self.source.inner.sheets[sheet].entries[index].cell.style);
-        let base = match current {
-            Some(style) => style,
-            None => scalar_default_style(&self.source)?,
-        };
-        let payload = self
+        let assigned =
+            current.or_else(|| self.source.inner.sheets[sheet].default_styles.at(reference));
+        let base = assigned.unwrap_or(self.source.inner.normal_xf);
+        let mut payload = self
             .effective_xf_payload(base)
             .ok_or_else(|| {
                 Error::refused(
@@ -3457,12 +3488,26 @@ impl Edit {
                 )
             })?
             .to_vec();
+        if assigned.is_none() && payload.get(4).is_some_and(|flags| flags & 4 != 0) {
+            // Materialize a cell XF inheriting Normal. Its stored protection
+            // bits must agree with Normal even when XF 15 is a custom format.
+            let flags = (base.get() << 4) | u16::from(payload[4] & 3);
+            payload[4..6].copy_from_slice(&flags.to_le_bytes());
+            *payload
+                .get_mut(9)
+                .ok_or(Error::Eof("Normal XF attributes"))? &= 3;
+        }
         let palette = if change.fill_foreground.is_some() || change.fill_background.is_some() {
             format::workbook_palette(&self.source.inner.workbook_stream)?
         } else {
             crate::Palette::default()
         };
-        let target = format::apply(&payload, change, &palette)?;
+        let target = format::apply(&payload, change, &palette, |parent| {
+            self.effective_xf_payload(StyleIndex(parent))?
+                .get(4)
+                .copied()
+                .filter(|flags| flags & 4 != 0)
+        })?;
         if target == payload {
             return Ok(());
         }
@@ -3527,10 +3572,8 @@ impl Edit {
 
     /// Authors one validated BIFF8 XF payload as the next workbook resource.
     ///
-    /// The payload is the exact 20-byte body of an XF record. Its six-byte
-    /// font, number-format, protection, kind, and parent-style dependency prefix
-    /// must match an effective XF; the remaining formatting bytes are retained
-    /// exactly.
+    /// The payload is the exact 20-byte body of an XF record. Its font, number format, XF kind, quote prefix and parent style
+    /// must match an effective XF.
     ///
     /// # Errors
     ///
@@ -3769,22 +3812,25 @@ impl Edit {
     }
 
     fn has_xf_dependency(&self, payload: &[u8]) -> bool {
-        let Some(prefix) = payload.get(..6) else {
+        // fLocked and fHidden are values, not references to workbook resources.
+        fn dependencies(payload: &[u8]) -> Option<[u8; 6]> {
+            let mut fields = <[u8; 6]>::try_from(payload.get(..6)?).ok()?;
+            fields[4] &= !3;
+            Some(fields)
+        }
+        let Some(expected) = dependencies(payload) else {
             return false;
         };
         self.source
             .inner
             .xf_records
             .iter()
-            .any(|candidate| candidate.get(..6) == Some(prefix))
-            || self.resource_changes.iter().any(|candidate| {
+            .any(|xf| dependencies(xf) == Some(expected))
+            || self.resource_changes.iter().any(|change| {
                 matches!(
-                    candidate,
-                    ResourceChange::ExtendedFormat {
-                        payload: existing,
-                        insert: true,
-                        ..
-                    } if existing.get(..6) == Some(prefix)
+                    change,
+                    ResourceChange::ExtendedFormat { payload, insert: true, .. }
+                        if dependencies(payload) == Some(expected)
                 )
             })
     }
@@ -9086,7 +9132,8 @@ fn parse_workbook_stream(source: &Arc<[u8]>) -> Result<(Vec<SheetData>, Vec<Vec<
             record_type: BOUND_SHEET,
             message: "BoundSheet8 points outside the Workbook stream".into(),
         })?;
-        let entries = parse_worksheet(data, start)?;
+        let mut default_styles = DefaultStyles::default();
+        let entries = parse_worksheet(data, start, &mut default_styles)?;
         let cell_index = CellIndex::from_entries(&entries)?;
         sheets
             .try_reserve(1)
@@ -9096,6 +9143,7 @@ fn parse_workbook_stream(source: &Arc<[u8]>) -> Result<(Vec<SheetData>, Vec<Vec<
             workbook_index,
             entries: Arc::new(entries),
             cell_index: Arc::new(cell_index),
+            default_styles: Arc::new(default_styles),
         });
     }
     if xf_records.is_empty() {
@@ -9122,7 +9170,11 @@ fn parse_workbook_stream(source: &Arc<[u8]>) -> Result<(Vec<SheetData>, Vec<Vec<
     Ok((sheets, xf_records))
 }
 
-fn parse_worksheet(data: &[u8], base_offset: usize) -> Result<Vec<Entry>> {
+fn parse_worksheet(
+    data: &[u8],
+    base_offset: usize,
+    default_styles: &mut DefaultStyles,
+) -> Result<Vec<Entry>> {
     let mut records = Records::new(data, litchi_biff::Limits::default())?;
     let first = records.next().ok_or(Error::Eof("worksheet BOF"))??;
     require_bof(first.payload(), WORKSHEET)?;
@@ -9202,6 +9254,25 @@ fn parse_worksheet(data: &[u8], base_offset: usize) -> Result<Vec<Entry>> {
             .checked_add(record.offset())
             .ok_or_else(|| Error::InvalidData("cell record offset overflow".into()))?;
         match kind {
+            0x0208 => {
+                // Row.fGhostDirty and ixfe ([MS-XLS] 2.4.221).
+                let data = record.payload();
+                if binary::read_u16_le_at(data, 12)? & 0x80 != 0 {
+                    default_styles.rows.insert(
+                        binary::read_u16_le_at(data, 0)?,
+                        StyleIndex(binary::read_u16_le_at(data, 14)? & 0x0fff),
+                    );
+                }
+            },
+            0x007d => {
+                // ColInfo.ixfe ([MS-XLS] 2.4.53).
+                let data = record.payload();
+                default_styles.columns.push((
+                    binary::read_u16_le_at(data, 0)?,
+                    binary::read_u16_le_at(data, 2)?,
+                    parse_style(data, 6)?,
+                ));
+            },
             NUMBER => {
                 require_payload(record.payload(), NUMBER_PAYLOAD_BYTES)?;
                 let reference = parse_reference(record.payload(), kind)?;

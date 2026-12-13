@@ -19,7 +19,9 @@
 //! decision is returned as a [`crate::writer::book::Finding`], so the written file always stays
 //! valid.
 
+mod external;
 mod model;
+pub use external::ExternalLink;
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -278,8 +280,51 @@ pub(crate) fn write_with_property_streams(
     options: crate::OpenOptions<'_>,
     property_streams_override: Option<Vec<(&'static str, Vec<u8>)>>,
 ) -> Result<Written, WriteError> {
-    let mut writer = Writer::new(book);
-    let features = writer.features();
+    publish(
+        Writer::new(book, None, &[]),
+        options,
+        property_streams_override,
+        &mut Vec::new(),
+    )
+}
+
+/// Write SpreadsheetML operands, retaining any explicitly selected binary
+/// name ordinals. Each pair binds a reserved formula spelling to a zero-based
+/// declaration in `book.names`.
+pub fn write_projected(
+    book: &Book,
+    indexed_operands: &[(usize, String)],
+    links: &[Option<ExternalLink>],
+) -> Result<Written, WriteError> {
+    write_projected_with_rule_indices(book, indexed_operands, links).map(|(written, _)| written)
+}
+
+/// Like [`write_projected`], also returning the zero-based input rule index
+/// for each [`Finding::FeatureFormulaNotEncoded`], in finding order.
+/// Validation and conditional-format positions are counted separately per sheet.
+pub fn write_projected_with_rule_indices(
+    book: &Book,
+    indexed_operands: &[(usize, String)],
+    links: &[Option<ExternalLink>],
+) -> Result<(Written, Vec<usize>), WriteError> {
+    let mut indices = Vec::new();
+    let written = publish(
+        Writer::new(book, Some(indexed_operands), links),
+        crate::OpenOptions::default(),
+        None,
+        &mut indices,
+    )?;
+    Ok((written, indices))
+}
+
+fn publish(
+    mut writer: Writer<'_>,
+    options: crate::OpenOptions<'_>,
+    property_streams_override: Option<Vec<(&'static str, Vec<u8>)>>,
+    indices: &mut Vec<usize>,
+) -> Result<Written, WriteError> {
+    let book = writer.book;
+    let features = writer.features(indices);
     let stream = writer.workbook_stream();
     let mut ole = litchi_cfb::writer::OleWriter::new();
     ole.create_stream_owned(&["Workbook"], stream)
@@ -412,22 +457,28 @@ enum SupBook {
     External {
         book: u32,
         sheets: Vec<String>,
-        names: Vec<String>,
+        names: litchi_sheet::names::NameTable,
     },
     AddIn {
-        names: Vec<String>,
+        names: litchi_sheet::names::NameTable,
     },
 }
 
 /// The workbook-wide link tables formulas are encoded against.
 struct Links<'a> {
+    prepared: &'a [Option<ExternalLink>],
     book: &'a Book,
     books: Vec<SupBook>,
     xti: Vec<(u16, i16, i16)>,
     /// NAME records: the book's names first, then `_xlfn.` function names.
     names: Vec<NameRecord>,
+    bindings: litchi_sheet::names::NameTable,
+    syntax: litchi_sheet::names::NameSyntax,
     /// The sheet whose formula is being encoded.
     current_sheet: Option<usize>,
+    // Collect the exact resolved ordinals while encoding each NAME once.
+    dependencies: Option<Vec<usize>>,
+    unavailable: std::collections::HashSet<usize>,
 }
 
 struct NameRecord {
@@ -477,7 +528,7 @@ impl Links<'_> {
         };
         let index = sheets
             .iter()
-            .position(|held| held == sheet)
+            .position(|held| crate::sheet_name::equivalent(held, sheet))
             .unwrap_or_else(|| {
                 sheets.push(sheet.to_owned());
                 sheets.len() - 1
@@ -493,22 +544,27 @@ impl Links<'_> {
         Some(self.book_index(SupBook::External {
             book,
             sheets: external.sheets.clone(),
-            names: external.names.clone(),
+            names: litchi_sheet::names::NameTable::biff_catalog(
+                external.names.iter().enumerate().map(|(i, n)| {
+                    litchi_sheet::names::NameBinding::new(
+                        i,
+                        litchi_sheet::names::NameScope::Workbook,
+                        None,
+                        n.clone(),
+                    )
+                }),
+            ),
         }))
     }
 
     fn add_in(&mut self, name: &str) -> Option<NameToken> {
-        let book = self.book_index(SupBook::AddIn { names: Vec::new() });
+        let book = self.book_index(SupBook::AddIn {
+            names: Default::default(),
+        });
         let Some(SupBook::AddIn { names }) = self.books.get_mut(usize::from(book)) else {
             return None;
         };
-        let index = names
-            .iter()
-            .position(|held| held == name)
-            .unwrap_or_else(|| {
-                names.push(name.to_owned());
-                names.len() - 1
-            });
+        let index = names.intern_user(name)?;
         let ixti = self.xti((book, -2, -2));
         Some(NameToken::NameX(ixti, u16_of(index + 1)))
     }
@@ -547,43 +603,39 @@ impl EncodeContext for Links<'_> {
 
     fn name(&mut self, name: &NameRef) -> Option<NameToken> {
         match &name.scope {
-            SheetScope::Local => {
-                let scoped = self.current_sheet.and_then(|sheet| {
-                    self.names.iter().position(|record| {
-                        record.scope == Some(sheet) && record.name.eq_ignore_ascii_case(&name.name)
-                    })
-                });
-                let global = || {
-                    self.names.iter().position(|record| {
-                        record.scope.is_none() && record.name.eq_ignore_ascii_case(&name.name)
-                    })
-                };
-                let index = scoped.or_else(global)?;
-                Some(NameToken::Name(u16_of(index + 1)))
+            SheetScope::Local | SheetScope::Sheet(_) => {
+                let binding = self.bindings.resolve(
+                    name,
+                    litchi_sheet::names::NameScope::from_sheet(self.current_sheet),
+                    |sheet| self.book.sheet_index(sheet),
+                    self.syntax,
+                )?;
+                if self.unavailable.contains(&binding.ordinal) {
+                    return None;
+                }
+                if let Some(deps) = &mut self.dependencies {
+                    deps.push(binding.ordinal);
+                }
+                let index = u16::try_from(binding.ordinal + 1).ok()?;
+                // The NAME ordinal already selects the exact local scope.
+                // Internal PtgNameX can fail on forward references in NAME bodies.
+                Some(NameToken::Name(index))
             },
-            SheetScope::Sheet(sheet) => {
-                let sheet_index = self.book.sheet_index(sheet)?;
-                let index = self.names.iter().position(|record| {
-                    record.scope == Some(sheet_index)
-                        && record.name.eq_ignore_ascii_case(&name.name)
-                })?;
-                let ixti = self.ixti(&name.scope)?;
-                Some(NameToken::NameX(ixti, u16_of(index + 1)))
-            },
-            SheetScope::External { book, .. } => {
+            SheetScope::External { book, first, .. } => {
                 let book_index = self.external_book(*book)?;
+                if let Some(prepared) = self.prepared.get((*book as usize).checked_sub(1)?) {
+                    let index = prepared
+                        .as_ref()?
+                        .name_index(first.as_deref(), &name.name)?;
+                    let ixti = self.xti((book_index, -2, -2));
+                    return Some(NameToken::NameX(ixti, u16::try_from(index + 1).ok()?));
+                }
                 let Some(SupBook::External { names, .. }) =
                     self.books.get_mut(usize::from(book_index))
                 else {
                     return None;
                 };
-                let index = names
-                    .iter()
-                    .position(|held| *held == name.name)
-                    .unwrap_or_else(|| {
-                        names.push(name.name.clone());
-                        names.len() - 1
-                    });
+                let index = names.intern_user(&name.name)?;
                 let ixti = self.xti((book_index, -2, -2));
                 Some(NameToken::NameX(ixti, u16_of(index + 1)))
             },
@@ -596,12 +648,17 @@ impl EncodeContext for Links<'_> {
             Function::Named(name) => name.clone(),
             Function::Custom(name) if name.scope == SheetScope::Local => {
                 // A user-defined function: a workbook name when one exists.
-                if let Some(index) = self
-                    .names
-                    .iter()
-                    .position(|record| record.name.eq_ignore_ascii_case(&name.name))
+                if self
+                    .bindings
+                    .resolve(
+                        name,
+                        litchi_sheet::names::NameScope::from_sheet(self.current_sheet),
+                        |s| self.book.sheet_index(s),
+                        self.syntax,
+                    )
+                    .is_some()
                 {
-                    return Some(NameToken::Name(u16_of(index + 1)));
+                    return self.name(name);
                 }
                 return self.add_in(&name.name);
             },
@@ -620,10 +677,15 @@ impl EncodeContext for Links<'_> {
         }
         let future = format!("_xlfn.{bare}");
         let index = self
-            .names
-            .iter()
-            .position(|record| record.scope.is_none() && record.name == future)
+            .bindings
+            .lookup(&future, litchi_sheet::names::NameScope::Workbook, false)
+            .map(|binding| binding.ordinal)
             .unwrap_or_else(|| {
+                self.bindings.push(
+                    litchi_sheet::names::NameScope::Workbook,
+                    None,
+                    future.clone(),
+                );
                 self.names.push(NameRecord {
                     name: future,
                     builtin: None,
@@ -808,7 +870,11 @@ struct Writer<'a> {
 }
 
 impl<'a> Writer<'a> {
-    fn new(book: &'a Book) -> Self {
+    fn new(
+        book: &'a Book,
+        projected: Option<&[(usize, String)]>,
+        prepared: &'a [Option<ExternalLink>],
+    ) -> Self {
         let palette: Vec<RGBColor> = match &book.palette {
             Some(palette) => palette.to_vec(),
             None => crate::palette::DEFAULT_PALETTE
@@ -822,10 +888,19 @@ impl<'a> Writer<'a> {
             summary: Summary::default(),
             links: Links {
                 book,
+                prepared,
                 books: Vec::new(),
                 xti: Vec::new(),
                 names: Vec::new(),
+                bindings: Default::default(),
+                syntax: if projected.is_some() {
+                    litchi_sheet::names::NameSyntax::SpreadsheetMl
+                } else {
+                    litchi_sheet::names::NameSyntax::Biff
+                },
                 current_sheet: None,
+                dependencies: None,
+                unavailable: Default::default(),
             },
             formulas: Vec::new(),
             xfs: XfLayout {
@@ -842,7 +917,12 @@ impl<'a> Writer<'a> {
         };
         writer.sheet_names();
         writer.layout_xfs();
-        writer.encode_names();
+        for (i, link) in prepared.iter().enumerate() {
+            if link.is_some() {
+                writer.links.external_book((i + 1) as u32);
+            }
+        }
+        writer.encode_names(projected.unwrap_or_default());
         writer.encode_formulas();
         writer
     }
@@ -945,10 +1025,18 @@ impl<'a> Writer<'a> {
         self.xfs = XfLayout { style, cell, order };
     }
 
-    fn encode_names(&mut self) {
+    fn encode_names(&mut self, indexed_operands: &[(usize, String)]) {
         // Every name gets a NAME record first, so formulas can refer to
         // names defined later in the list.
         for name in &self.book.names {
+            let scope = match name.scope {
+                NameScope::Workbook => litchi_sheet::names::NameScope::Workbook,
+                NameScope::Sheet(i) => litchi_sheet::names::NameScope::Sheet(i),
+            };
+            let builtin = name
+                .builtin
+                .and_then(|b| litchi_sheet::names::BuiltinName::from_name(b.canonical_name()));
+            self.links.bindings.push(scope, builtin, name.name.clone());
             self.links.names.push(NameRecord {
                 name: name.name.clone(),
                 builtin: name.builtin.map(|builtin| builtin as u8),
@@ -961,23 +1049,50 @@ impl<'a> Writer<'a> {
                 tokens: Encoded::default(),
             });
         }
+        for (ordinal, operand) in indexed_operands {
+            self.links.bindings.bind_indexed_operand(operand, *ordinal);
+        }
+        let mut dependencies = Vec::with_capacity(self.book.names.len());
+        let mut failed = Vec::new();
         for (index, name) in self.book.names.iter().enumerate() {
-            let Some(formula) = &name.formula else {
-                continue;
-            };
-            self.links.current_sheet = match name.scope {
-                NameScope::Workbook => None,
-                NameScope::Sheet(sheet) => Some(sheet),
-            };
-            match formula_expr::encode(&normalized(formula), Root::Name, &mut self.links) {
+            self.links.dependencies = Some(Vec::new());
+            self.links.current_sheet =
+                Some(self.links.bindings.entries()[index].scope.formula_sheet());
+            let encoded = name
+                .formula
+                .as_ref()
+                .ok_or(EncodeError::Reference)
+                .and_then(|formula| {
+                    formula_expr::encode(&normalized(formula), Root::Name, &mut self.links)
+                });
+            dependencies.push(self.links.dependencies.take().unwrap_or_default());
+            match encoded {
                 Ok(tokens) => self.links.names[index].tokens = tokens,
                 Err(error) => {
                     self.findings.push(Finding::NameNotEncoded { index, error });
-                    self.links.names[index].tokens = Encoded {
-                        rgce: vec![0x1C, ErrorValue::Ref.code()],
-                        extra: Vec::new(),
-                    };
+                    failed.push(index);
                 },
+            }
+        }
+        if failed.is_empty() {
+            return;
+        }
+        self.links.unavailable =
+            litchi_sheet::names::unavailable_names(&dependencies, failed.iter().copied());
+        // Keep ordinals stable while preventing a live alias from resolving
+        // to an error. All consumers subsequently take the cache/loss path.
+        for (index, record) in self.links.names.iter_mut().enumerate() {
+            if self.links.unavailable.contains(&index) {
+                if failed.binary_search(&index).is_err() {
+                    self.findings.push(Finding::NameNotEncoded {
+                        index,
+                        error: EncodeError::Reference,
+                    });
+                }
+                record.tokens = Encoded {
+                    rgce: vec![0x1c, ErrorValue::Ref.code()],
+                    extra: Vec::new(),
+                };
             }
         }
     }
@@ -1017,24 +1132,34 @@ impl<'a> Writer<'a> {
 
     /// Encodes a validation or conditional-format formula, which carries no
     /// trailing array data.
-    fn encode_plain(&mut self, formula: &Expr, root: Root) -> Result<Vec<u8>, EncodeError> {
-        formula_expr::encode(formula, root, &mut self.links).and_then(|encoded| {
-            if encoded.extra.is_empty() {
-                Ok(encoded.rgce)
-            } else {
-                Err(EncodeError::Reference)
-            }
-        })
+    fn encode_plain(
+        &mut self,
+        formula: &Expr,
+        root: Root,
+        ranges: &[Range],
+    ) -> Result<Vec<u8>, EncodeError> {
+        let origin = ranges
+            .first()
+            .map(|range| (range.first_row, range.first_column));
+        formula_expr::encode_with_origin(formula, root, &mut self.links, origin).and_then(
+            |encoded| {
+                if encoded.extra.is_empty() {
+                    Ok(encoded.rgce)
+                } else {
+                    Err(EncodeError::Reference)
+                }
+            },
+        )
     }
 
     /// Encodes the validations and conditional formats of every sheet.
-    fn features(&mut self) -> Vec<SheetFeatures> {
+    fn features(&mut self, indices: &mut Vec<usize>) -> Vec<SheetFeatures> {
         let book = self.book;
         let mut out = Vec::new();
         for (index, sheet) in book.sheets.iter().enumerate() {
             let mut features = SheetFeatures::default();
             self.links.current_sheet = Some(index);
-            for validation in &sheet.validations {
+            for (rule_index, validation) in sheet.validations.iter().enumerate() {
                 let list = validation.kind == ValidationKind::List
                     && matches!(validation.formula1, Some(Expr::Text(_)));
                 let root = if validation.kind == ValidationKind::List {
@@ -1049,11 +1174,12 @@ impl<'a> Writer<'a> {
                         formula_expr::encode(&Expr::Text(joined), Root::Cell, &mut self.links)
                             .map(|encoded| encoded.rgce)
                     },
-                    Some(formula) => self.encode_plain(formula, root),
+                    Some(formula) => self.encode_plain(formula, root, &validation.ranges),
                 };
                 let formulas = encode(&validation.formula1)
                     .and_then(|first| encode(&validation.formula2).map(|second| (first, second)));
                 let Ok((formula1, formula2)) = formulas else {
+                    indices.push(rule_index);
                     self.findings.push(Finding::FeatureFormulaNotEncoded {
                         item: Item::Validation,
                         sheet: index,
@@ -1078,16 +1204,16 @@ impl<'a> Writer<'a> {
                     error: validation.error.clone(),
                 });
             }
-            for format in &sheet.conditional_formats {
+            for (rule_index, format) in sheet.conditional_formats.iter().enumerate() {
                 let rule = match &format.rule {
                     FormatRule::CellIs { operator, formulas } => {
                         let first = formulas
                             .first()
-                            .map(|formula| self.encode_plain(formula, Root::Cell))
+                            .map(|formula| self.encode_plain(formula, Root::Cell, &format.ranges))
                             .transpose();
                         let second = formulas
                             .get(1)
-                            .map(|formula| self.encode_plain(formula, Root::Cell))
+                            .map(|formula| self.encode_plain(formula, Root::Cell, &format.ranges))
                             .transpose();
                         match (first, second) {
                             (Ok(first), Ok(second)) => Some(feature::FormatRule::CellIs {
@@ -1098,7 +1224,7 @@ impl<'a> Writer<'a> {
                         }
                     },
                     FormatRule::Expression(formula) => self
-                        .encode_plain(formula, Root::Cell)
+                        .encode_plain(formula, Root::Cell, &format.ranges)
                         .ok()
                         .map(feature::FormatRule::Expression),
                     FormatRule::Top { top, percent, rank } => Some(feature::FormatRule::TopN {
@@ -1108,6 +1234,7 @@ impl<'a> Writer<'a> {
                     }),
                 };
                 let Some(rule) = rule else {
+                    indices.push(rule_index);
                     self.findings.push(Finding::FeatureFormulaNotEncoded {
                         item: Item::ConditionalFormat,
                         sheet: index,
@@ -1587,10 +1714,10 @@ impl<'a> Writer<'a> {
         if self.links.books.is_empty() && self.links.xti.is_empty() {
             return;
         }
-        let external_names = |records: &mut Records, names: &[String]| {
-            for name in names {
+        let external_names = |records: &mut Records, names: &litchi_sheet::names::NameTable| {
+            for name in names.entries() {
                 let mut payload = vec![0, 0, 0, 0, 0, 0];
-                short_string(&mut payload, name);
+                short_string(&mut payload, &name.spelling);
                 payload.extend_from_slice(&[0x02, 0x00, 0x1C, 0x17]);
                 records.push(0x0023, &payload);
             }
@@ -1612,6 +1739,12 @@ impl<'a> Writer<'a> {
                     sheets,
                     names,
                 } => {
+                    if let Some(Some(link)) =
+                        self.links.prepared.get((*book as usize).saturating_sub(1))
+                    {
+                        records.data.extend_from_slice(&link.data);
+                        continue;
+                    }
                     let target = self
                         .book
                         .external_books

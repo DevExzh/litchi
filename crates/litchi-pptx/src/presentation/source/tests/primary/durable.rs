@@ -498,3 +498,495 @@ fn durable_catalog_counts_are_bounded_before_reserving() {
     root_consumes_frame[52..60].copy_from_slice(&(remaining as u64).to_le_bytes());
     assert!(Patch::from_bytes(&root_consumes_frame).is_err());
 }
+
+#[test]
+fn historical_text_box_and_inverse_accept_only_the_original_spelling() {
+    let original = fixture();
+    let source = fresh(original.clone());
+    let mut edit = source.edit().unwrap();
+    edit.add_text_box(0, "New", (0, 0, 100, 100)).unwrap();
+    let commit = edit.commit().unwrap();
+    let forward = commit.patch().to_bytes().unwrap();
+    let inverse = commit.patch().inverse().to_bytes().unwrap();
+    let (before, after) = xmls(&forward);
+    // Recreate both historical wire payloads including their XML length fields.
+    let current = std::str::from_utf8(after).unwrap();
+    let historical = current.replace("<a:t>New", r#"<a:t xml:space="preserve">New"#);
+    assert_ne!(current, historical);
+    let forward = with_xmls(&forward, before, historical.as_bytes());
+    let inverse = with_xmls(&inverse, historical.as_bytes(), before);
+    let patch = Patch::from_bytes(&forward).unwrap();
+    let undo = Patch::from_bytes(&inverse).unwrap();
+    assert_eq!(patch.inverse().to_bytes().unwrap(), inverse);
+    let changed = source.apply(&patch).unwrap().into_package();
+    let reopened = fresh(changed.to_bytes().unwrap());
+    assert_eq!(
+        changed
+            .apply(&undo)
+            .unwrap()
+            .into_package()
+            .to_bytes()
+            .unwrap(),
+        original
+    );
+    assert_eq!(
+        text(&reopened.apply(&undo).unwrap().into_package(), 0),
+        "First slide"
+    );
+
+    for attribute in [
+        r#"xml:space="default""#,
+        r#"xml:space="preserve" other="1""#,
+        "xml:space='preserve'",
+    ] {
+        let forged = historical.replace(r#"xml:space="preserve""#, attribute);
+        assert!(Patch::from_bytes(&with_xmls(&forward, before, forged.as_bytes())).is_err());
+        assert!(Patch::from_bytes(&with_xmls(&inverse, forged.as_bytes(), before)).is_err());
+    }
+}
+
+/// Reconstruct a text-box addition or a remove-and-add replacement with
+/// the requested historical ID and the original durable framing.
+fn text_box_pair(
+    tree_id: u32,
+    remove: bool,
+    tail: &str,
+    id: u32,
+    legacy: bool,
+) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+    let xml = format!(
+        r#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="{tree_id}" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/><p:sp><p:nvSpPr><p:cNvPr id="2" name="First"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/></p:sp><p:sp><p:nvSpPr><p:cNvPr id="4" name="Last"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/></p:sp>{tail}</p:spTree></p:cSld></p:sld>"#
+    );
+    let bytes = with_first_slide(xml.as_bytes());
+    let source = fresh(bytes.clone());
+    let mut edit = source.edit().unwrap();
+    if remove {
+        edit.remove_shape(0, 1usize).unwrap();
+    }
+    let allocated = edit.add_text_box(0, "New", (0, 0, 100, 100)).unwrap();
+    let patch = edit.commit().unwrap();
+    let forward = patch.patch().to_bytes().unwrap();
+    let inverse = patch.patch().inverse().to_bytes().unwrap();
+    let header = if remove { b"LPSX0004".as_slice() } else { &[] };
+    let body = forward.strip_prefix(header).unwrap();
+    let (before, after) = xmls(body);
+    let mut historical = std::str::from_utf8(after).unwrap().replace(
+        &format!(r#"id="{allocated}" name="Text Box {allocated}""#),
+        &format!(r#"id="{id}" name="Text Box {id}""#),
+    );
+    if legacy {
+        historical = historical.replace("<a:t>New", r#"<a:t xml:space="preserve">New"#);
+    }
+    if tail == "<p:extLst/>" {
+        historical = historical.replace(tail, "");
+        let start = historical.rfind("<p:sp ").unwrap();
+        historical.insert_str(start, tail);
+    }
+    let encode = |body, left, right| [header, &with_xmls(body, left, right)].concat();
+    let add = encode(body, before, historical.as_bytes());
+    let undo = encode(
+        inverse.strip_prefix(header).unwrap(),
+        historical.as_bytes(),
+        before,
+    );
+    (bytes, add, undo)
+}
+
+#[test]
+fn replacement_suffix_must_reserve_the_shape_tree_id() {
+    for legacy in [true, false] {
+        let (_, add, undo) = text_box_pair(3, true, "", 3, legacy);
+        assert!(Patch::from_bytes(&add).is_err());
+        assert!(Patch::from_bytes(&undo).is_err());
+    }
+}
+
+#[test]
+fn replacement_suffix_must_precede_the_tree_extension_list() {
+    let (_, add, undo) = text_box_pair(1, true, "<p:extLst/>", 3, true);
+    assert!(Patch::from_bytes(&add).is_err());
+    assert!(Patch::from_bytes(&undo).is_err());
+}
+
+#[test]
+fn misplaced_historical_text_box_requests_regeneration() {
+    let (_, add, undo) = text_box_pair(1, false, "<p:extLst/>", 5, true);
+    for wire in [add, undo] {
+        let error = Patch::from_bytes(&wire).unwrap_err().to_string();
+        assert!(
+            error.contains("p:extLst") && error.contains("regenerate"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn historical_allocation_allows_a_higher_noncolliding_tree_id_only_for_legacy_boxes() {
+    for (remove, id) in [(false, 5), (true, 3)] {
+        let (bytes, add, undo) = text_box_pair(42, remove, "", id, true);
+        let source = fresh(bytes.clone());
+        let patch = Patch::from_bytes(&add).unwrap();
+        let inverse = Patch::from_bytes(&undo).unwrap();
+        let changed = source.apply(&patch).unwrap().into_package();
+        assert_eq!(
+            changed
+                .apply(&inverse)
+                .unwrap()
+                .into_package()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+        let mut edit = source.edit().unwrap();
+        assert_eq!(edit.add_text_box(0, "New", (0, 0, 100, 100)).unwrap(), 43);
+        for (tail, forged_id, legacy) in [
+            ("", id, false),
+            ("", if remove { 2 } else { id + 1 }, true),
+            (
+                r#"<p:extLst><p:ext uri="urn:test"><p:spTgt spid="5"/></p:ext></p:extLst>"#,
+                5,
+                true,
+            ),
+        ] {
+            let (_, add, undo) = text_box_pair(42, remove, tail, forged_id, legacy);
+            assert!(Patch::from_bytes(&add).is_err());
+            assert!(Patch::from_bytes(&undo).is_err());
+        }
+    }
+}
+
+#[test]
+fn replacement_suffix_cannot_restore_an_invalid_box_as_a_reversed_deletion() {
+    for (root, tail) in [(5, ""), (1, "<p:extLst/>")] {
+        let (_, add, undo) = text_box_pair(root, false, tail, 5, true);
+        for wire in [add, undo] {
+            // A removal envelope also tries the inverse direction. Deleting
+            // the bad box cannot prove that restoring it is safe.
+            let wrapped = [b"LPSX0004".as_slice(), &wire].concat();
+            assert!(Patch::from_bytes(&wrapped).is_err());
+        }
+    }
+}
+#[test]
+fn historical_replacements_check_surviving_ids_across_gaps() {
+    for root in [1, 5, 6, 42] {
+        let (bytes, forward, inverse) = text_box_pair(root, true, "", 4, true);
+        let header = b"LPSX0004";
+        let (before, after) = xmls(&forward[header.len()..]);
+        let xml = std::str::from_utf8(after).unwrap();
+        let start = xml.rfind("<p:sp ").unwrap();
+        let end = xml.rfind("</p:spTree>").unwrap();
+        // The original editor could add three boxes and remove the middle
+        // one. Only the two remaining IDs have to be free.
+        let extra = xml[start..end]
+            .replace("Text Box 4", "Text Box 6")
+            .replace(r#"id="4""#, r#"id="6""#);
+        let after = format!("{}{}{}", &xml[..end], extra, &xml[end..]);
+        let add = [
+            header.as_slice(),
+            &with_xmls(&forward[header.len()..], before, after.as_bytes()),
+        ]
+        .concat();
+        let undo = [
+            header.as_slice(),
+            &with_xmls(&inverse[header.len()..], after.as_bytes(), before),
+        ]
+        .concat();
+        if root == 6 {
+            assert!(Patch::from_bytes(&add).is_err());
+            assert!(Patch::from_bytes(&undo).is_err());
+            continue;
+        }
+        let source = fresh(bytes.clone());
+        let changed = source
+            .apply(&Patch::from_bytes(&add).unwrap())
+            .unwrap()
+            .into_package();
+        let inverse = Patch::from_bytes(&undo).unwrap();
+        assert_eq!(
+            changed
+                .apply(&inverse)
+                .unwrap()
+                .into_package()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+        let _ = fresh(changed.to_bytes().unwrap()).apply(&inverse).unwrap();
+    }
+}
+
+#[test]
+fn historical_replacement_can_add_before_removing_the_largest_shape() {
+    let (bytes, add, undo) = text_box_pair(42, true, "", 5, true);
+    let changed = fresh(bytes.clone())
+        .apply(&Patch::from_bytes(&add).unwrap())
+        .unwrap()
+        .into_package();
+    assert_eq!(
+        changed
+            .apply(&Patch::from_bytes(&undo).unwrap())
+            .unwrap()
+            .into_package()
+            .to_bytes()
+            .unwrap(),
+        bytes
+    );
+}
+
+#[test]
+fn historical_namespace_aliases_cannot_hide_collisions_or_misplaced_boxes() {
+    const URI: &str = "http://schemas.openxmlformats.org/presentationml/2006/main";
+    for (root, tail, id, accepted) in [
+        (42, "", 3, true),
+        (3, "", 3, false),
+        (1, "<p:extLst/>", 3, false),
+    ] {
+        let (_, add, undo) = text_box_pair(root, true, tail, id, true);
+        for spelling in ["main", "ma&#105;n", "ma&#x69;n"] {
+            let uri = URI.replace("main", spelling);
+            for prefix in ["z:", ""] {
+                let binding = if prefix.is_empty() {
+                    "xmlns"
+                } else {
+                    "xmlns:z"
+                };
+                let rewrite = |xml: &[u8]| {
+                    std::str::from_utf8(xml)
+                        .unwrap()
+                        .replacen(
+                            "<p:cNvPr",
+                            &format!(r#"<{prefix}cNvPr {binding}="{uri}""#),
+                            1,
+                        )
+                        .replace(
+                            "<p:extLst/>",
+                            &format!(r#"<{prefix}extLst {binding}="{uri}"/>"#),
+                        )
+                };
+                for wire in [&add, &undo] {
+                    let body = &wire[8..];
+                    let (before, after) = xmls(body);
+                    let encoded = [
+                        &wire[..8],
+                        &with_xmls(body, rewrite(before).as_bytes(), rewrite(after).as_bytes()),
+                    ]
+                    .concat();
+                    assert_eq!(
+                        Patch::from_bytes(&encoded).is_ok(),
+                        accepted,
+                        "root {root}, namespace {uri}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Recreate the historical length-prefixed payloads using the ID allocated
+/// from the lexical scene. Decode the two directions independently.
+fn check_legacy_addition(xml: &str, historical_id: u32, accepted: bool, fresh_id: u32) {
+    let bytes = with_first_slide(xml.as_bytes());
+    let source = fresh(bytes.clone());
+    let mut edit = source.edit().unwrap();
+    assert_eq!(
+        edit.add_text_box(0, "New", (0, 0, 100, 100)).unwrap(),
+        fresh_id
+    );
+    let commit = edit.commit().unwrap();
+    let forward = commit.patch().to_bytes().unwrap();
+    let inverse = commit.patch().inverse().to_bytes().unwrap();
+    let (before, after) = xmls(&forward);
+    let historical = std::str::from_utf8(after)
+        .unwrap()
+        .replace(
+            &format!(r#"id="{fresh_id}" name="Text Box {fresh_id}""#),
+            &format!(r#"id="{historical_id}" name="Text Box {historical_id}""#),
+        )
+        .replace("<a:t>New", r#"<a:t xml:space="preserve">New"#);
+    let add = Patch::from_bytes(&with_xmls(&forward, before, historical.as_bytes()));
+    let undo = Patch::from_bytes(&with_xmls(&inverse, historical.as_bytes(), before));
+    if !accepted {
+        assert!(add.is_err() && undo.is_err());
+        return;
+    }
+    let changed = source.apply(&add.unwrap()).unwrap().into_package();
+    let undo = undo.unwrap();
+    assert_eq!(
+        changed
+            .apply(&undo)
+            .unwrap()
+            .into_package()
+            .to_bytes()
+            .unwrap(),
+        bytes
+    );
+    let _ = fresh(changed.to_bytes().unwrap()).apply(&undo).unwrap();
+}
+
+#[test]
+fn legacy_mixed_identity_patches_use_the_lexical_scene_and_decoded_collisions() {
+    const PML: &str = "http://schemas.openxmlformats.org/presentationml/2006/main";
+    const DML: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
+    let element = r#"<p:sp><p:nvSpPr><p:cNvPr id="5" name="Shape 5"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/></p:sp>"#;
+    let group = |tag: &str, id: u32, child: &str| {
+        format!(
+            r#"<p:grpSp><p:nvGrpSpPr><{tag} id="{id}" name="Group"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>{child}</p:grpSp>"#
+        )
+    };
+    let picture = r#"<p:pic><p:nvPicPr><z:cNvPr id="5" name="Photo"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr/></p:pic>"#;
+    let uri = PML.replace("/main", "/ma&#x69;n");
+    let escaped = element.replace("<p:cNvPr", "<z:cNvPr");
+    let child = element.replace(r#"id="5""#, r#"id="3""#);
+    // Each case pairs the old XML with the ID chosen from its lexical
+    // scene. Only the two group cases collide with the tree's own ID 4.
+    for (target, id) in [
+        (escaped.clone(), 3),
+        (element.replace("p:nvSpPr", "z:nvSpPr"), 6),
+        (element.replace("p:", "z:"), 3),
+        (element.replace("p:sp>", "z:sp>"), 3),
+        (group("p:cNvPr", 3, &escaped), 4),
+        (picture.to_owned(), 3),
+        (group("z:cNvPr", 5, &child), 4),
+        (element.to_owned(), 6),
+        (element.replace(r#"id="5""#, r#"id="&#53;""#), 6),
+        (
+            element.replace("<p:cNvPr", &format!(r#"<cNvPr xmlns="{uri}""#)),
+            3,
+        ),
+        (element.replace(r#"id="5""#, r#"id=" 05 ""#), 3),
+    ] {
+        let xml = format!(
+            r#"<p:sld xmlns:p="{PML}" xmlns:a="{DML}" xmlns:z="{uri}"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="4" name="Group"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>{}{}</p:spTree></p:cSld></p:sld>"#,
+            element.replace(r#"id="5""#, r#"id="2""#),
+            target
+        );
+        check_legacy_addition(&xml, id, id != 4, 6);
+    }
+}
+
+fn connector(target: u32) -> String {
+    format!(
+        r#"<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="1" name="link"/><p:cNvCxnSpPr><d:stCxn xmlns:d="http://schemas.openxmlformats.org/drawingml/2006/ma&#105;n" id="{target}" idx="0"/></p:cNvCxnSpPr><p:nvPr/></p:nvCxnSpPr><p:spPr/></p:cxnSp>"#
+    )
+}
+
+#[test]
+fn legacy_connector_references_reserve_only_their_actual_decoded_target() {
+    let wire = wire(&fresh(fixture()), "changed");
+    let (before, _) = xmls(&wire);
+    for (id, accepted) in [(3, false), (91, true)] {
+        let xml = std::str::from_utf8(before)
+            .unwrap()
+            .replace("</p:spTree>", &format!("{}</p:spTree>", connector(id)));
+        check_legacy_addition(&xml, 3, accepted, id + 1);
+    }
+}
+
+#[test]
+fn legacy_removal_cannot_orphan_a_connector_hidden_by_a_namespace_reference() {
+    let encoded = wire(&fresh(fixture()), "changed");
+    let (slide, _) = xmls(&encoded);
+    let before = std::str::from_utf8(slide)
+        .unwrap()
+        .replace("</p:spTree>", &format!("{}</p:spTree>", connector(2)));
+    let mut after = before.clone();
+    let first = after.find("<p:sp>").unwrap();
+    let end = after.find("</p:sp>").unwrap() + "</p:sp>".len();
+    after.replace_range(first..end, "");
+    for (from, to) in [(&before, &after), (&after, &before)] {
+        let patch = [
+            b"LPSX0004".as_slice(),
+            &with_xmls(&encoded, from.as_bytes(), to.as_bytes()),
+        ]
+        .concat();
+        assert!(Patch::from_bytes(&patch).is_err());
+    }
+}
+
+#[test]
+fn undecodable_owner_namespace_refuses_durable_replay() {
+    let encoded = wire(&fresh(fixture()), "changed");
+    let (before, after) = xmls(&encoded);
+    let malformed = |part: &[u8]| {
+        std::str::from_utf8(part).unwrap().replace(
+            "<p:spTree>",
+            r#"<p:spTree xmlns:unused="urn:&unresolved;">"#,
+        )
+    };
+    let xml = malformed(before);
+    assert!(matches!(
+        Patch::from_bytes(&with_xmls(
+            &encoded,
+            xml.as_bytes(),
+            malformed(after).as_bytes()
+        )),
+        Err(Error::Xml(_))
+    ));
+}
+
+#[test]
+fn activex_control_tokens_preserve_historical_and_fresh_additions() {
+    use soapberry_zip::office::{ArchiveLimits, ArchiveReader, StreamingArchiveLimits};
+    let input =
+        include_bytes!("../../../../../../../test-data/ooxml/pptx/activex/activex_checkbox.pptx");
+    let archive = ArchiveReader::new(input, ArchiveLimits::default()).unwrap();
+    let mut writer = StreamingArchiveWriter::new(StreamingArchiveLimits::default());
+    for name in archive.file_names() {
+        let mut data = archive.read(name).unwrap();
+        if name == "ppt/slides/slide1.xml" {
+            let mut slide = String::from_utf8(data).unwrap();
+            // Keep the fixture's VML control choices and the original relationships.
+            while let Some(start) = slide.find("<mc:AlternateContent") {
+                let choice = start + slide[start..].find("<p:control ").unwrap();
+                let end = choice + slide[choice..].find("/>").unwrap() + 2;
+                let close = end
+                    + slide[end..].find("</mc:AlternateContent>").unwrap()
+                    + "</mc:AlternateContent>".len();
+                slide.replace_range(end..close, "");
+                slide.replace_range(start..choice, "");
+            }
+            let replacement = concat!(
+                r#"<q:control xmlns:q="http://schemas.openxmlformats.org/"#,
+                r#"presentationml/2006/ma&#x69;n" spid="_x0000_s1031""#,
+            );
+            data = slide
+                .replacen(r#"<p:control spid="1031""#, replacement, 1)
+                .into_bytes();
+        }
+        writer.write_stored(name, &data).unwrap();
+    }
+    let bytes = writer.finish_to_bytes().unwrap();
+    let source = fresh(bytes.clone());
+    let mut edit = source.edit().unwrap();
+    assert_eq!(edit.add_text_box(0, "New", (0, 0, 100, 100)).unwrap(), 1034);
+    let (committed, patch) = edit.commit().unwrap().into_parts();
+    let forward = patch.to_bytes().unwrap();
+    let undo = patch.inverse().to_bytes().unwrap();
+    let (before, after) = xmls(&forward);
+    assert!(
+        std::str::from_utf8(before)
+            .unwrap()
+            .contains("_x0000_s1031")
+    );
+    let legacy = std::str::from_utf8(after)
+        .unwrap()
+        .replace("<a:t>New", r#"<a:t xml:space="preserve">New"#);
+    for xml in [after, legacy.as_bytes()] {
+        let add = Patch::from_bytes(&with_xmls(&forward, before, xml)).unwrap();
+        let inverse = Patch::from_bytes(&with_xmls(&undo, xml, before)).unwrap();
+        let changed = source.apply(&add).unwrap().into_package();
+        if xml == after {
+            assert_eq!(changed.to_bytes().unwrap(), committed.to_bytes().unwrap());
+        }
+        assert_eq!(
+            changed
+                .apply(&inverse)
+                .unwrap()
+                .into_package()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+    }
+}

@@ -13,7 +13,7 @@ use litchi_xlsb::package::styles::{
 };
 use litchi_xlsb::package::styles_table::{Fill as XlsbFill, Font as XlsbFont};
 use litchi_xlsb::styles::{self, CellFormat};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::error::{Error, Result};
 use crate::report::{Category, Location, Reason, Recorder};
@@ -25,7 +25,7 @@ use crate::sheet::model::{
 
 /// Formula text the XLSB compiler accepts: whole rows and columns become
 /// explicit areas.
-fn xlsb_text(expr: &crate::sheet::formula::Expr) -> String {
+pub(super) fn xlsb_text(expr: &crate::sheet::formula::Expr) -> String {
     use crate::sheet::formula::{CellRef, Expr, MAX_COLUMN, MAX_ROW, Target};
     let mut whole_axis = false;
     expr.walk(&mut |node| {
@@ -381,10 +381,39 @@ fn cell_value(workbook: &Workbook, value: &Value, normalize_zero: bool) -> CellV
     }
 }
 
+/// Read the actual name ordinals chosen by the native token compiler. This
+/// includes operands inside calls and grouped formulas.
+pub(super) fn compile_names(
+    context: &BuilderContext,
+    text: &str,
+    sheet: u32,
+    origin: Option<(u32, u32)>,
+) -> Option<(litchi_xlsb::formula::ParsedFormula, Vec<usize>)> {
+    let parsed = context.compile_at(text, sheet, origin).ok()?;
+    let refs = if context.name_bindings().entries().is_empty() {
+        Vec::new()
+    } else {
+        litchi_xlsb::formula::Parser::with_base_cell_and_extra(
+            &parsed.rgce,
+            &parsed.rgcb,
+            origin.unwrap_or_default().0,
+            origin.unwrap_or_default().1,
+            litchi_xlsb::raw::Limits::DEFAULT,
+        )
+        .parse()
+        .ok()?
+        .iter()
+        .filter_map(litchi_xlsb::formula::Token::name_ordinal)
+        .collect()
+    };
+    Some((parsed, refs))
+}
+
 /// Writes `workbook` as an XLSB package.
 pub(crate) fn write(
     workbook: &Workbook,
     source: FileFormat,
+    indexed_operands: &[(usize, String)],
     recorder: &mut Recorder<'_>,
 ) -> Result<Package> {
     // Keep native strict writes subject to the leaf writer's Xnum check.
@@ -400,44 +429,83 @@ pub(crate) fn write(
     let style_indexes = register_styles(workbook, source, &mut builder, recorder)?;
     builder.set_date_system(workbook.date1904);
     // Names first: the builder's name table order is the compile context.
-    let mut definitions = Vec::new();
     for (index, name) in workbook.names.iter().enumerate() {
-        let Some(formula) = &name.formula else {
-            continue;
-        };
-        let display = match name.builtin {
-            Some(builtin) => format!("_xlnm.{}", builtin.name()),
-            None => name.name.clone(),
-        };
-        let sheet = match name.scope {
-            NameScope::Workbook => None,
-            NameScope::Sheet(sheet) => u32::try_from(sheet).ok(),
-        };
-        definitions.push((index, display, sheet, formula, name.hidden));
+        let binding = name.binding(index);
+        context.add_name_binding(binding);
     }
-    for (_, display, sheet, _, _) in &definitions {
-        context.add_defined_name(display.clone(), *sheet);
+    for (ordinal, operand) in indexed_operands {
+        // The projection reserved this spelling against every declaration.
+        let inserted = context.bind_indexed_operand(operand, *ordinal);
+        debug_assert!(inserted);
     }
-    for (index, display, sheet, formula, hidden) in &definitions {
-        match context.compile(&xlsb_text(formula), sheet.unwrap_or(0)) {
-            Ok(parsed) if parsed.rgcb.is_empty() => builder.add_named_range(
-                litchi_xlsb::named_ranges::Definition::new(display.clone(), *sheet)
-                    .with_formula(parsed.rgce)
-                    .with_hidden(*hidden),
-            ),
-            _ => {
-                recorder.dropped(
-                    Category::DefinedNames,
-                    Location::DefinedName { index: *index },
-                    Reason::FormulaNotTranslatable,
-                )?;
-                builder.add_named_range(
-                    litchi_xlsb::named_ranges::Definition::new(display.clone(), *sheet)
-                        .with_formula(vec![0x1C, 0x17])
-                        .with_hidden(*hidden),
-                );
-            },
+    let table = context.name_bindings();
+    let mut tokens = Vec::with_capacity(workbook.names.len());
+    let mut dependencies = Vec::with_capacity(workbook.names.len());
+    let mut unavailable = HashSet::new();
+    for (index, name) in workbook.names.iter().enumerate() {
+        let parsed = name
+            .formula
+            .as_ref()
+            .and_then(|f| {
+                compile_names(
+                    &context,
+                    &xlsb_text(f),
+                    name.scope.formula_sheet() as u32,
+                    None,
+                )
+            })
+            .filter(|(p, _)| p.rgcb.is_empty());
+        if parsed.is_none() {
+            unavailable.insert(index);
         }
+        let (body, refs) =
+            parsed.map_or_else(|| (None, Vec::new()), |(p, refs)| (Some(p.rgce), refs));
+        tokens.push(body);
+        dependencies.push(refs);
+    }
+    let unavailable = table.unavailable_xlsb_operands(&dependencies, unavailable);
+    for (binding, body) in table.entries().iter().zip(tokens) {
+        let index = binding.ordinal;
+        let name = &workbook.names[index];
+        let usable = body.filter(|_| !dependencies[index].iter().any(|i| unavailable.contains(i)));
+        let tokens = if let Some(tokens) = usable {
+            tokens
+        } else {
+            recorder.dropped(
+                Category::DefinedNames,
+                Location::DefinedName { index },
+                Reason::FormulaNotTranslatable,
+            )?;
+            vec![0x1c, 0x17]
+        };
+        let scope = match binding.scope {
+            NameScope::Workbook => None,
+            NameScope::Sheet(i) => Some(i as u32),
+        };
+        let definition =
+            litchi_xlsb::named_ranges::Definition::new(binding.spelling.clone(), scope)
+                .with_formula(tokens)
+                .with_hidden(name.hidden);
+        let mut comment = name.comment.as_deref();
+        if let Some(s) = comment
+            && s.encode_utf16().count() > 255
+        {
+            recorder.degraded(
+                Category::DefinedNames,
+                Location::DefinedName { index },
+                Reason::ExceedsTargetLimit {
+                    limit: crate::report::TargetLimit::TextLength,
+                    value: s.encode_utf16().count() as u64,
+                    maximum: 255,
+                },
+            )?;
+            comment = None;
+        }
+        builder.add_name_with_comment(
+            definition,
+            binding.builtin.is_some(),
+            comment.map(str::to_owned),
+        );
     }
     let mut styled: Vec<Vec<(u32, u32, u32)>> = Vec::new();
     for (sheet_index, sheet) in workbook.sheets.iter().enumerate() {
@@ -451,6 +519,7 @@ pub(crate) fn write(
         let mut target = Worksheet::new(sheet.name.clone());
 
         let mut cells_styled = Vec::new();
+        let mut arrays = Vec::new();
         let current = u32::try_from(sheet_index).unwrap_or(0);
         for cell in &sheet.cells {
             let location = Location::Cell {
@@ -467,65 +536,31 @@ pub(crate) fn write(
             let plain = cell_value(workbook, &cell.value, normalize_zero);
             if let Some(formula) = &cell.formula {
                 let text = xlsb_text(&formula.expr);
-                if context.compile(&text, current).is_err() {
-                    recorder.degraded(
-                        Category::Formulas,
-                        location,
-                        Reason::FormulaNotTranslatable,
-                    )?;
-                    target.set_cell_with_style(cell.row, cell.column, plain, index);
-                } else {
+                let compiled = compile_names(&context, &text, current, None)
+                    .filter(|(_, refs)| !refs.iter().any(|i| unavailable.contains(i)));
+                if let Some((parsed, _)) = compiled {
                     match &formula.kind {
-                        FormulaKind::Normal => target.set_cell_with_style(
-                            cell.row,
-                            cell.column,
-                            CellValue::Formula {
-                                formula: text,
-                                cached_value: (!matches!(cell.value, Value::Blank))
-                                    .then(|| Box::new(plain)),
-                                is_array: false,
-                                array_range: None,
-                            },
-                            index,
-                        ),
+                        FormulaKind::Normal => {
+                            target.set_cell_formula_binary(
+                                cell.row,
+                                cell.column,
+                                plain,
+                                parsed,
+                                matches!(cell.value, Value::Blank),
+                                index,
+                            );
+                            recorder.converted(Category::Formulas, 1);
+                        },
                         FormulaKind::Array(range) => {
-                            if index != 0 {
-                                target.set_cell_with_style(
-                                    cell.row,
-                                    cell.column,
-                                    CellValue::Empty,
-                                    index,
-                                );
-                            }
-                            if !matches!(cell.value, Value::Blank | Value::Number(0.0)) {
-                                // The builder writes array formulas without
-                                // their cached results.
-                                recorder.degraded(
-                                    Category::Calculation,
-                                    location,
-                                    Reason::Approximated,
-                                )?;
-                            }
-                            if target
-                                .set_array_formula(
-                                    range.first_row,
-                                    range.first_column,
-                                    range.last_row,
-                                    range.last_column,
-                                    &text,
-                                )
-                                .is_err()
-                            {
-                                recorder.degraded(
-                                    Category::Formulas,
-                                    location,
-                                    Reason::FormulaNotTranslatable,
-                                )?;
-                                target.set_cell_with_style(cell.row, cell.column, plain, index);
-                            }
+                            // Install groups after their members have been written so every
+                            // original cache is available when the builder makes the group.
+                            target.set_cell_with_style(cell.row, cell.column, plain, index);
+                            arrays.push((*range, parsed, location));
                         },
                     }
-                    recorder.converted(Category::Formulas, 1);
+                } else {
+                    crate::sheet::names::lost_formula(recorder, location, &cell.value)?;
+                    target.set_cell_with_style(cell.row, cell.column, plain, index);
                 }
             } else if !matches!(cell.value, Value::Blank) {
                 if let Value::Text(index) = cell.value
@@ -546,6 +581,37 @@ pub(crate) fn write(
             }
             if cell.xf != 0 && index == 0 {
                 cells_styled.push((cell.row, cell.column, cell.xf));
+            }
+        }
+        for (range, formula, location) in arrays {
+            use litchi_xlsb::formula::{Group, GroupKind, Range};
+            let binary_range = Range::new(
+                range.first_row,
+                range.last_row,
+                range.first_column,
+                range.last_column,
+            );
+            let installed = binary_range
+                .ok()
+                .filter(|v| {
+                    (u64::from(v.row_last - v.row_first) + 1)
+                        * (u64::from(v.col_last - v.col_first) + 1)
+                        <= recorder.options().limits.max_output_bytes / 8
+                })
+                .is_some_and(|range| {
+                    target
+                        .set_formula_group_binary(Group {
+                            kind: GroupKind::Array,
+                            range,
+                            formula,
+                            always_calculate: false,
+                        })
+                        .is_ok()
+                });
+            if installed {
+                recorder.converted(Category::Formulas, 1);
+            } else {
+                recorder.degraded(Category::Formulas, location, Reason::FormulaNotTranslatable)?;
             }
         }
         recorder.converted(Category::Cells, sheet.cells.len() as u64);
@@ -681,16 +747,14 @@ pub(crate) fn write(
             target.add_hyperlink(hyperlink);
             recorder.converted(Category::Hyperlinks, 1);
         }
-        if !sheet.validations.is_empty() {
-            recorder.dropped(Category::DataValidation, location, Reason::NotYetSupported)?;
-        }
-        if !sheet.conditional_formats.is_empty() {
-            recorder.dropped(
-                Category::ConditionalFormatting,
-                location,
-                Reason::NotYetSupported,
-            )?;
-        }
+        super::rules::write(
+            sheet,
+            sheet_index,
+            &context,
+            &unavailable,
+            &mut target,
+            recorder,
+        )?;
         if let Some(range) = sheet.autofilter {
             target.set_auto_filter(
                 range.first_row,
@@ -778,8 +842,7 @@ pub(crate) fn write(
             continue;
         };
         let mut lossy_reported = false;
-        let mut cache: std::collections::HashMap<u32, (Format, bool)> =
-            std::collections::HashMap::new();
+        let mut cache: HashMap<u32, (Format, bool)> = HashMap::new();
         for (row, column, xf) in cells {
             let (cell_format, lossy) = cache.entry(*xf).or_insert_with(|| {
                 workbook.styles.cell_xfs.get(*xf as usize).map_or(
@@ -892,7 +955,7 @@ mod tests {
                 });
             }
             model.sheets.push(sheet);
-            let binary = write(&model, source, &mut Recorder::new(&opts)).unwrap();
+            let binary = write(&model, source, &[], &mut Recorder::new(&opts)).unwrap();
             let book = binary.workbook().unwrap();
             let grid = book.grid(0).unwrap().unwrap();
             let flags = grid

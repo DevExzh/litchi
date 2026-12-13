@@ -549,6 +549,8 @@ fn admit_cell_property(props: &Props<'_>, limits: &SemanticLimits) -> Result<Cel
                 | CellSetter::Vertical
                 | CellSetter::WrapText
                 | CellSetter::Indent
+                | CellSetter::Locked
+                | CellSetter::FormulaHidden
                 | CellSetter::ShrinkToFit
                 | CellSetter::BorderLeft
                 | CellSetter::BorderRight
@@ -677,6 +679,22 @@ fn stage_format(
             "alignment.indent",
             match value {
                 Some(Scalar::Int(value)) => u8::try_from(value).ok().filter(|value| *value <= 15),
+                _ => None,
+            }
+        ),
+        CellSetter::Locked => assign!(
+            locked,
+            "protection.locked",
+            match value {
+                Some(Scalar::Bool(value)) => Some(value),
+                _ => None,
+            }
+        ),
+        CellSetter::FormulaHidden => assign!(
+            formula_hidden,
+            "protection.hidden",
+            match value {
+                Some(Scalar::Bool(value)) => Some(value),
                 _ => None,
             }
         ),

@@ -15,16 +15,27 @@ use crate::error::{Error, Result};
 use crate::report::{Category, Location, Reason, Recorder};
 use crate::sheet::formula::{ErrorValue, text};
 use crate::sheet::model::{
-    Alignment, Border, BuiltinName, Cell, Color, ColumnInfo, DefinedName, Fill, Font, Formula,
-    FormulaKind, HAlign, Line, LineStyle, NameScope, Pane, Pattern, Range, RichText, RowInfo, Run,
-    Script, Sheet, SheetKind, SheetView, Styles, Underline, VAlign, Value, Visibility, Workbook,
-    Xf,
+    Alignment, Border, Cell, Color, ColumnInfo, DefinedName, Fill, Font, Formula, FormulaKind,
+    HAlign, Line, LineStyle, Pane, Pattern, Range, RichText, RowInfo, Run, Script, Sheet,
+    SheetKind, SheetView, Styles, Underline, VAlign, Value, Visibility, Workbook, Xf,
 };
+
+/// The extension audit already visits the admitted worksheet XML. Negative
+/// matches let the converter skip full rule and style parses. A prefix or a
+/// false positive still takes the typed parser path.
+#[derive(Default)]
+struct RuleSources {
+    validations: bool,
+    formats: bool,
+    filters: bool,
+    dxfs: Vec<crate::sheet::model::Dxf>,
+}
 
 // Only worksheet members already read for their grids can own these
 // features. Resolve the workbook's sheet relationships before opening them.
 // Thread payloads are unnecessary to report a lost conversation.
-fn audit_extensions(package: &Package, recorder: &mut Recorder<'_>) -> Result<()> {
+fn audit_extensions(package: &Package, recorder: &mut Recorder<'_>) -> Result<RuleSources> {
+    let mut rules = RuleSources::default();
     use litchi_opc::constants::relationship_type as rt;
     let opc = package.clone().into_plain_opc();
     let read = |e| Error::read(FileFormat::Xlsx, litchi_xlsx::Error::from(e));
@@ -72,8 +83,14 @@ fn audit_extensions(package: &Package, recorder: &mut Recorder<'_>) -> Result<()
         }
         let bytes = part.blob();
         let Ok(xml) = std::str::from_utf8(bytes) else {
+            rules.formats = true;
+            rules.validations = true;
+            rules.filters = true;
             continue;
         };
+        rules.formats |= xml.contains("conditionalFormatting");
+        rules.validations |= xml.contains("dataValidation");
+        rules.filters |= xml.contains("autoFilter");
         if xml.contains("sparklineGroups") {
             match litchi_xlsx::sheet::sparklines::parse_groups(xml) {
                 Ok(groups) if !groups.is_empty() => recorder.dropped(
@@ -105,27 +122,16 @@ fn audit_extensions(package: &Package, recorder: &mut Recorder<'_>) -> Result<()
             }
         }
     }
-    Ok(())
+    Ok(rules)
 }
 
 /// Reads `package` into a workbook.
-pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Workbook> {
-    read_workbook(package, recorder, StyleReader::default(), None, |_| {})
-}
-
-/// BIFF shares plain string values. Intern them while the source grid is
-/// alive so repeated occurrences need only one owned neutral string.
-pub(in crate::sheet) fn read_for_xls(
+pub(crate) fn read(
     package: &Package,
+    target: FileFormat,
     recorder: &mut Recorder<'_>,
-) -> Result<Workbook> {
-    read_workbook(
-        package,
-        recorder,
-        StyleReader::default(),
-        Some(HashMap::new()),
-        |_| {},
-    )
+) -> Result<crate::sheet::ir::Model> {
+    read_workbook(package, target, recorder, |_| {})
 }
 
 /// ODS needs both the effective cell format and the original type of ISO date strings.
@@ -168,24 +174,20 @@ pub(in crate::sheet) fn read_for_ods(
             )?;
         }
     }
-    read_workbook(
-        package,
-        recorder,
-        StyleReader {
-            resolve_defaults: true,
-        },
-        None,
-        record_date,
-    )
+    read_workbook(package, FileFormat::Ods, recorder, record_date).map(|m| m.workbook)
 }
 
 fn read_workbook(
     package: &Package,
+    target: FileFormat,
     recorder: &mut Recorder<'_>,
-    mut styles: StyleReader,
-    mut plain_indices: Option<HashMap<litchi_xlsx::cell::Text, u32>>,
     mut record_date: impl FnMut(u32),
-) -> Result<Workbook> {
+) -> Result<crate::sheet::ir::Model> {
+    // BIFF shares plain strings. Intern them while the source is available.
+    let mut plain_indices = (target == FileFormat::Xls).then(HashMap::new);
+    let mut styles = StyleReader {
+        resolve_defaults: target == FileFormat::Ods,
+    };
     let source = package.workbook();
     let mut workbook = Workbook {
         date1904: source.date_system() == litchi_xlsx::DateSystem::Excel1904,
@@ -207,12 +209,15 @@ fn read_workbook(
         workbook.protection.structure = protection.structure_locked();
         workbook.protection.windows = protection.windows_locked();
     }
-    let dxfs: Vec<crate::sheet::model::Dxf> = source
-        .differential_formats()
-        .unwrap_or_default()
-        .iter()
-        .map(differential)
-        .collect();
+    let mut rules = audit_extensions(package, recorder)?;
+    if rules.formats {
+        rules.dxfs = source
+            .differential_formats()
+            .unwrap_or_default()
+            .iter()
+            .map(differential)
+            .collect();
+    }
     let positions = styles.read(&source, &mut workbook.styles);
     let xf_index: HashMap<litchi_xlsx::Style, u32> = source
         .styles()
@@ -253,7 +258,7 @@ fn read_workbook(
                 &xf_index,
                 &mut styles,
                 &mut workbook.styles,
-                &dxfs,
+                &rules,
                 recorder,
             )
             .map_err(|error| match error {
@@ -269,12 +274,25 @@ fn read_workbook(
         }
         workbook.sheets.push(sheet);
     }
-    read_names(&source, &mut workbook, recorder)?;
-    audit_extensions(package, recorder)?;
+    let bindings = read_names(&source, &mut workbook, recorder)?;
     for index in 0..workbook.sheets.len() {
         let location = Location::Sheet { sheet: index };
-        if package.chart_count(index).unwrap_or(0) > 0 {
-            recorder.dropped(Category::Charts, location, Reason::NotYetSupported)?;
+        let charts = package.chart_count(index).unwrap_or(0);
+        if target == FileFormat::Ods {
+            if charts != 0 {
+                recorder.dropped(Category::Charts, location, Reason::NotYetSupported)?;
+            }
+        } else {
+            for ordinal in 0..charts {
+                recorder.dropped(
+                    Category::Charts,
+                    Location::SheetObject {
+                        sheet: index,
+                        index: ordinal,
+                    },
+                    Reason::NotYetSupported,
+                )?;
+            }
         }
         if !package
             .drawing_elements(index)
@@ -301,14 +319,39 @@ fn read_workbook(
             Reason::NotYetSupported,
         )?;
     }
+    let mut external_links = Vec::new();
     if let Ok(mut links) = package.edit_external_links()
         && let Ok(entries) = links.entries()
     {
-        let mut entries: Vec<_> = entries.to_vec();
+        let mut entries: Vec<_> = entries.iter().collect();
         entries.sort_by_key(|entry| entry.index);
         for entry in entries {
+            let link = match (&entry.link, target) {
+                (litchi_xlsx::external_links::Link::Workbook(book), FileFormat::Xls) => {
+                    super::external::prepare(book)
+                },
+                _ => None,
+            };
+            if target != FileFormat::Ods
+                && link.is_none()
+                && matches!(entry.link, litchi_xlsx::external_links::Link::Workbook(_))
+            {
+                recorder.dropped(
+                    Category::ExternalLinks,
+                    Location::Document,
+                    Reason::NotRepresentable,
+                )?;
+            }
+            external_links.push(link);
             let book = match &entry.link {
                 litchi_xlsx::external_links::Link::Workbook(book) => {
+                    if target == FileFormat::Xls && book.alternate_urls.is_some() {
+                        recorder.degraded(
+                            Category::ExternalLinks,
+                            Location::Document,
+                            Reason::NotRepresentable,
+                        )?;
+                    }
                     crate::sheet::model::ExternalBook {
                         target: book.target.target.clone(),
                         sheets: book.sheet_names.clone(),
@@ -331,7 +374,16 @@ fn read_workbook(
             workbook.external_books.push(book);
         }
     }
-    Ok(workbook)
+    use crate::sheet::names::{Target, check_consumers};
+    let destination = if target == FileFormat::Ods {
+        Target::OpenFormula
+    } else {
+        Target::Excel(&external_links)
+    };
+    check_consumers(&mut workbook, &bindings, destination, recorder)?;
+    let mut model = crate::sheet::ir::Model::from(workbook);
+    model.external_links = external_links;
+    Ok(model)
 }
 
 enum ReadError {
@@ -700,9 +752,10 @@ fn read_dimensions(
     sheet: &mut Sheet,
     style_handles: &HashMap<litchi_xlsx::Style, u32>,
     resolve_defaults: bool,
+    retain_visible_rows: bool,
 ) -> std::result::Result<(), ReadError> {
     let defaults = worksheet.defaults()?;
-    let keep_visible = resolve_defaults && defaults.is_some_and(|d| d.hidden());
+    let keep_visible = retain_visible_rows && defaults.is_some_and(|d| d.hidden());
     if let Some(defaults) = defaults {
         sheet.default_row_height = Some((defaults.height().get() * 20.0).round() as u16);
         sheet.default_column_width = Some(f64::from(defaults.base_width()));
@@ -793,11 +846,17 @@ fn read_sheet(
     xf_index: &HashMap<litchi_xlsx::Style, u32>,
     reader: &mut StyleReader,
     styles: &mut Styles,
-    dxfs: &[crate::sheet::model::Dxf],
+    rules: &RuleSources,
     recorder: &mut Recorder<'_>,
 ) -> std::result::Result<(), ReadError> {
     let style_handles = xf_index;
-    read_dimensions(worksheet, sheet, style_handles, reader.resolve_defaults)?;
+    read_dimensions(
+        worksheet,
+        sheet,
+        style_handles,
+        reader.resolve_defaults,
+        reader.resolve_defaults && recorder.options().on_loss != crate::OnLoss::Fail,
+    )?;
     if let Some(extent) = worksheet.stored_extent()? {
         for (at, cell) in worksheet.cells(extent)? {
             let row = at.row().get();
@@ -837,19 +896,9 @@ fn read_sheet(
                                 .unwrap_or(Range::cell(row, column)),
                         )),
                         litchi_xlsx::formula::Kind::Scalar => Some(FormulaKind::Normal),
-                        _ => {
-                            recorder.degraded(
-                                Category::Formulas,
-                                Location::Cell {
-                                    sheet: index,
-                                    row,
-                                    column,
-                                },
-                                Reason::CachedValueOnly,
-                            )?;
-                            None
-                        },
+                        _ => None,
                     };
+                    let unsupported = kind.is_none();
                     let parsed = kind.and_then(|kind| {
                         let text = source.text();
                         if text.is_empty() {
@@ -857,15 +906,15 @@ fn read_sheet(
                         }
                         text::parse(text).ok().map(|expr| Formula { expr, kind })
                     });
-                    if parsed.is_none() && !source.text().is_empty() {
-                        recorder.degraded(
-                            Category::Formulas,
+                    if parsed.is_none() && (unsupported || !source.text().is_empty()) {
+                        crate::sheet::names::lost_formula(
+                            recorder,
                             Location::Cell {
                                 sheet: index,
                                 row,
                                 column,
                             },
-                            Reason::CachedValueOnly,
+                            &cached,
                         )?;
                     }
                     (cached, parsed.map(Box::new))
@@ -932,7 +981,7 @@ fn read_sheet(
     if !worksheet.tables().unwrap_or_default().is_empty() {
         recorder.dropped(Category::WorksheetTables, location, Reason::NotYetSupported)?;
     }
-    read_features(worksheet, index, sheet, dxfs, recorder)?;
+    read_features(worksheet, index, sheet, rules, recorder)?;
     let protection = worksheet.protection()?;
     if let Some(protection) = protection.sheet_protection() {
         sheet.protection.protected = protection.sheet_locked();
@@ -1034,12 +1083,11 @@ fn read_names(
     source: &litchi_xlsx::Workbook,
     workbook: &mut Workbook,
     recorder: &mut Recorder<'_>,
-) -> Result<()> {
+) -> Result<litchi_sheet::names::NameTable> {
+    let mut bindings = litchi_sheet::names::NameTable::default();
     for (index, name) in source.defined_names().iter().enumerate() {
-        let builtin = name
-            .name
-            .strip_prefix("_xlnm.")
-            .and_then(BuiltinName::from_name);
+        let binding = name.binding(index);
+        bindings.push_binding(binding.clone());
         let formula = text::parse(&name.reference).ok();
         if formula.is_none() {
             recorder.dropped(
@@ -1047,21 +1095,18 @@ fn read_names(
                 Location::DefinedName { index },
                 Reason::UnreadableSource,
             )?;
-            continue;
         }
         workbook.names.push(DefinedName {
-            name: builtin.map_or_else(|| name.name.clone(), |builtin| builtin.name().to_owned()),
-            builtin,
-            scope: name.local_sheet_id.map_or(NameScope::Workbook, |sheet| {
-                NameScope::Sheet(sheet as usize)
-            }),
+            name: binding.spelling,
+            builtin: binding.builtin,
+            scope: binding.scope,
             hidden: name.hidden,
             function: name.function,
             comment: name.comment.clone(),
             formula,
         });
     }
-    Ok(())
+    Ok(bindings)
 }
 
 /// The value of attribute `name` in the first element of `xml` that has it.
@@ -1156,24 +1201,56 @@ fn read_features(
     worksheet: &litchi_xlsx::Worksheet,
     index: usize,
     sheet: &mut Sheet,
-    dxfs: &[crate::sheet::model::Dxf],
+    rules: &RuleSources,
     recorder: &mut Recorder<'_>,
 ) -> std::result::Result<(), ReadError> {
     use crate::sheet::model::{CfRule, CompareOp, ConditionalFormat, DvKind, Validation};
     use litchi_xlsx::conditional_formatting::{DifferentialRef, Kind};
     let location = Location::Sheet { sheet: index };
-    for collection in worksheet.data_validations().unwrap_or_default() {
+    let mut dv_index = 0;
+    let mut validations = Vec::new();
+    let collections = if rules.validations {
+        match worksheet.data_validations() {
+            Ok(collections) => collections,
+            Err(_) => {
+                recorder.dropped(Category::DataValidation, location, Reason::UnreadableSource)?;
+                Vec::new()
+            },
+        }
+    } else {
+        Vec::new()
+    };
+    for collection in collections {
         for validation in collection.validations() {
+            let location = Location::SheetObject {
+                sheet: index,
+                index: dv_index,
+            };
+            dv_index += 1;
             let formula1 = match validation.formula1() {
                 Some(litchi_xlsx::data_validation::ListSource::Formula(formula)) => {
-                    text::parse(formula.as_str()).ok()
+                    let text = formula.as_str();
+                    // A single quoted choice list needs no expression parser.
+                    // Doubled quotes or embedded expressions take the full path.
+                    if let Some(value) = text.strip_prefix('"').and_then(|s| s.strip_suffix('"'))
+                        && !value.contains('"')
+                    {
+                        Some(crate::sheet::formula::Expr::Text(value.to_owned()))
+                    } else {
+                        text::parse(text).ok()
+                    }
                 },
                 Some(litchi_xlsx::data_validation::ListSource::QuotedList(list)) => {
                     Some(crate::sheet::formula::Expr::Text(list.clone()))
                 },
                 None => None,
             };
-            if validation.formula1().is_some() && formula1.is_none() {
+            let formula2 = validation
+                .formula2()
+                .and_then(|f| text::parse(f.as_str()).ok());
+            if (validation.formula1().is_some() && formula1.is_none())
+                || (validation.formula2().is_some() && formula2.is_none())
+            {
                 recorder.dropped(
                     Category::DataValidation,
                     location,
@@ -1181,6 +1258,7 @@ fn read_features(
                 )?;
                 continue;
             }
+            validations.push(dv_index - 1);
             sheet.validations.push(Validation {
                 ranges: ranges_of(
                     validation
@@ -1208,26 +1286,35 @@ fn read_features(
                 error_title: validation.error_title().map(str::to_owned),
                 error: validation.error().map(str::to_owned),
                 formula1,
-                formula2: validation
-                    .formula2()
-                    .and_then(|formula| text::parse(formula.as_str()).ok()),
+                formula2,
             });
         }
     }
-    let formattings = match worksheet.conditional_formattings() {
-        Ok(formattings) => formattings,
-        Err(_) => {
-            recorder.dropped(
-                Category::ConditionalFormatting,
-                location,
-                Reason::UnreadableSource,
-            )?;
-            Vec::new()
-        },
+    let formattings = if rules.formats {
+        match worksheet.conditional_formattings() {
+            Ok(formattings) => formattings,
+            Err(_) => {
+                recorder.dropped(
+                    Category::ConditionalFormatting,
+                    location,
+                    Reason::UnreadableSource,
+                )?;
+                Vec::new()
+            },
+        }
+    } else {
+        Vec::new()
     };
+    let mut cf_index = 0;
+    let mut projected = Vec::new();
     for formatting in formattings {
         let ranges = ranges_of(formatting.ranges.iter().map(|range| range.as_str()));
         for rule in &formatting.rules {
+            let location = Location::SheetObject {
+                sheet: index,
+                index: cf_index,
+            };
+            cf_index += 1;
             if matches!(
                 rule.rule_type,
                 Some(Kind::ColorScale | Kind::DataBar | Kind::IconSet)
@@ -1287,21 +1374,39 @@ fn read_features(
                 },
             };
             let style = match &rule.differential_format {
-                Some(DifferentialRef::StylesIndex(position)) => {
-                    dxfs.get(*position as usize).cloned().unwrap_or_default()
-                },
+                Some(DifferentialRef::StylesIndex(position)) => rules
+                    .dxfs
+                    .get(*position as usize)
+                    .cloned()
+                    .unwrap_or_default(),
                 Some(DifferentialRef::Inline(inline)) => differential(inline),
                 None => crate::sheet::model::Dxf::default(),
             };
-            sheet.conditional_formats.push(ConditionalFormat {
-                ranges: ranges.clone(),
-                rule: model,
-                style,
-                stop_if_true: rule.stop_if_true,
-            });
+            projected.push((
+                rule.priority.unwrap_or(i32::MAX),
+                cf_index - 1,
+                ConditionalFormat {
+                    ranges: ranges.clone(),
+                    rule: model,
+                    style,
+                    stop_if_true: rule.stop_if_true,
+                },
+            ));
         }
     }
-    if let Some(filter) = worksheet.auto_filter()? {
+    // Priorities are worksheet-wide, even for rules stored in separate
+    // range groups. Preserve document order only to break ties.
+    projected.sort_by_key(|(priority, ..)| *priority);
+    recorder.project_rules(index, Category::DataValidation, validations);
+    recorder.project_rules(
+        index,
+        Category::ConditionalFormatting,
+        projected.iter().map(|(_, i, _)| *i).collect(),
+    );
+    sheet.conditional_formats = projected.into_iter().map(|(_, _, rule)| rule).collect();
+    if rules.filters
+        && let Some(filter) = worksheet.auto_filter()?
+    {
         sheet.autofilter = filter
             .reference()
             .and_then(|range| Range::parse(range.as_str()));

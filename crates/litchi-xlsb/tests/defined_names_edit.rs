@@ -80,11 +80,23 @@ fn existing_names_keep_their_records_and_new_names_append() {
     let source = fixture("bug66682.xlsb");
     let before = entries(&source);
     assert_eq!(before.len(), 2);
-    let first = before[0].clone();
+    // The hidden _xlfn record identifies a future function by both flags
+    // and its #NAME? body. Replacing it with a range would change its kind.
     let mut edit = source.edit().unwrap();
+    assert!(before[0].formula_binding);
+    assert!(matches!(
+        edit.set_defined_name(
+            &before[0].name,
+            before[0].scope.map(Into::into),
+            0,
+            area(9, 9, 2, 3)
+        ),
+        Err(litchi_xlsb::package::PackageError::Refused(_))
+    ));
+    assert!(!before[1].formula_binding);
     edit.set_defined_name(
-        &first.name,
-        first.scope.map(|scope| scope.into()),
+        &before[1].name,
+        before[1].scope.map(Into::into),
         0,
         area(9, 9, 2, 3),
     )
@@ -96,15 +108,18 @@ fn existing_names_keep_their_records_and_new_names_append() {
     let after = edit.commit().unwrap().into_package();
     let names = entries(&after);
     assert_eq!(names.len(), 3);
-    assert_eq!(names[0].name, first.name);
+    assert_eq!(
+        names[0], before[0],
+        "the function marker survives unchanged"
+    );
+    assert_eq!(names[1].name, before[1].name);
     assert!(
-        names[0]
+        names[1]
             .formula
             .as_deref()
             .unwrap()
             .ends_with("!$C$10:$D$10")
     );
-    assert_eq!(names[1], before[1], "an untouched name is unchanged");
     assert_eq!(names[2].name, "Appended");
 }
 
