@@ -976,6 +976,13 @@ fn require_exact_capacity<T>(
     Ok(())
 }
 
+// In valid UTF-8, each four-byte sequence starts with exactly one byte
+// at or above 0xf0. Its scalar needs one extra UTF-16 unit. Both counts
+// can use byte scans and their sum is bounded by the string's byte length.
+fn utf16_units(text: &str) -> usize {
+    text.chars().count() + text.bytes().filter(|&byte| byte >= 0xf0).count()
+}
+
 fn preflight_root_text(source: &[u8], limits: RewriteLimits) -> RewriteResult<TextPreflight> {
     if source.len() > limits.max_message_bytes() {
         return Err(RewriteError::LimitExceeded {
@@ -1027,10 +1034,7 @@ fn preflight_root_text(source: &[u8], limits: RewriteLimits) -> RewriteResult<Te
                     error.valid_up_to()
                 ))
             })?;
-            for character in fragment.chars() {
-                utf16_len =
-                    checked_add(utf16_len, character.len_utf16(), "preflight UTF-16 length")?;
-            }
+            utf16_len = checked_add(utf16_len, utf16_units(fragment), "preflight UTF-16 length")?;
         }
         if field.number() == 1 {
             storage_kind = Some(field.canonical_varint("TSWP storage kind")?);
@@ -1226,9 +1230,7 @@ fn text_lengths<'source>(
     for fragment in fragments {
         utf8_len = checked_add(utf8_len, fragment.len(), "aggregate UTF-8 length")?;
         enforce_limit("text bytes", utf8_len, text_limit)?;
-        for character in fragment.chars() {
-            utf16_len = checked_add(utf16_len, character.len_utf16(), "aggregate UTF-16 length")?;
-        }
+        utf16_len = checked_add(utf16_len, utf16_units(fragment), "aggregate UTF-16 length")?;
     }
     let _utf16_u32 =
         u32::try_from(utf16_len).map_err(|_error| arithmetic("source UTF-16 u32 length"))?;
@@ -2816,13 +2818,11 @@ fn materialize_validated_storage<'source>(
             "materialized UTF-8 length",
         )?;
         enforce_limit("text bytes", observed_text_bytes, limits.max_text_bytes())?;
-        for character in fragment.chars() {
-            observed_utf16_len = checked_add(
-                observed_utf16_len,
-                character.len_utf16(),
-                "materialized UTF-16 length",
-            )?;
-        }
+        observed_utf16_len = checked_add(
+            observed_utf16_len,
+            utf16_units(fragment),
+            "materialized UTF-16 length",
+        )?;
 
         let start = text.len();
         let length = fragment.len();
@@ -3940,6 +3940,20 @@ mod tests {
         .concat();
 
         assert_eq!(result.bytes(), expected);
+    }
+
+    #[test]
+    fn fragment_unit_counts_match_utf16_for_every_unicode_scalar() {
+        assert_eq!(utf16_units(""), 0);
+        let mut fragment = String::new();
+        for scalar in '\0'..=char::MAX {
+            fragment.push(scalar);
+            if fragment.len() >= 1021 {
+                assert_eq!(utf16_units(&fragment), fragment.encode_utf16().count());
+                fragment.clear();
+            }
+        }
+        assert_eq!(utf16_units(&fragment), fragment.encode_utf16().count());
     }
 
     #[test]
