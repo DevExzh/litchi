@@ -13,13 +13,16 @@ fn variant(name: &str, part: &str, change: impl FnOnce(&str) -> String) -> Vec<u
         let mut file = input.by_index(i).unwrap();
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes).unwrap();
-        if file.name() == part {
+        if file.name().unwrap() == part {
             let new = replace.take().unwrap()(std::str::from_utf8(&bytes).unwrap());
             assert_ne!(bytes, new.as_bytes());
             bytes = new.into_bytes();
         }
-        out.start_file(file.name(), zip::write::SimpleFileOptions::default())
-            .unwrap();
+        out.start_file(
+            file.name().unwrap().into_owned(),
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
         out.write_all(&bytes).unwrap();
     }
     assert!(replace.is_none());
