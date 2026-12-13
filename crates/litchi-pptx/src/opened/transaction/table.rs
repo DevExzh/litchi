@@ -443,14 +443,10 @@ impl Edit {
             return Err(invalid("the selected shape is not a table"));
         };
         let span = shape.common().span()?.range(xml.len())?;
-        let table = frame_table(xml, span.clone())?;
-        let before_widths = if change.height_only() {
-            Vec::new()
-        } else {
-            table.grid_columns()?
-        };
+        let grid = crate::table::columns::edit_grid(xml, span.clone(), change, false)?;
+        let before_widths = grid.widths;
         let before = before_widths.len();
-        let cells: Vec<usize> = table.rows()?.iter().map(|row| row.cell_count()).collect();
+        let cells = grid.cells;
         if matches!(change, Change::Widths(_) | Change::Width { .. })
             && shape.transform()?.and_then(|t| t.extent()).is_none()
         {
@@ -498,14 +494,14 @@ impl Edit {
         }
         let shape = staged.shape(key)?;
 
-        let after = frame_table(&next, shape.common().span()?.range(next.len())?)?;
-        let widths = if change.height_only() {
-            Vec::new()
-        } else {
-            after.grid_columns()?
-        };
-        let rows = after.rows()?;
-        let staged_cells: Vec<_> = rows.iter().map(|row| Some(row.cell_count())).collect();
+        let grid = crate::table::columns::edit_grid(
+            &next,
+            shape.common().span()?.range(next.len())?,
+            change,
+            true,
+        )?;
+        let widths = grid.widths;
+        let staged_cells: Vec<_> = grid.cells.into_iter().map(Some).collect();
         let dimensions_match = match change {
             Change::Widths(_) | Change::Width { .. } => {
                 let matches = match change {
@@ -532,11 +528,9 @@ impl Edit {
                     .and_then(|t| t.extent())
                     .is_some_and(|size| {
                         i128::from(size.height().as_emu())
-                            == i128::from(expected) * rows.len() as i128
+                            == i128::from(expected) * grid.heights.len() as i128
                     });
-                for row in rows {
-                    equal &= row.height()? == Some(expected);
-                }
+                equal &= grid.heights.iter().all(|height| *height == expected);
                 equal
             },
             _ => true,

@@ -525,6 +525,43 @@ fn read_grid(xml: &[u8], frame: Range<usize>) -> Result<Grid> {
     read_grid_with_fragment_fallback(xml, frame, false, NsReader::strict(xml))
 }
 
+/// Measurements for a native grid edit. Use the identity scan on both
+/// sides of the transaction. A document projection may see fewer columns
+/// if a producer used character references in a namespace declaration.
+pub(crate) struct EditGrid {
+    pub(crate) widths: Vec<i64>,
+    pub(crate) cells: Vec<usize>,
+    pub(crate) heights: Vec<i64>,
+}
+
+pub(crate) fn edit_grid(
+    xml: &[u8],
+    frame: Range<usize>,
+    change: Change<'_>,
+    staged: bool,
+) -> Result<EditGrid> {
+    let grid = read_grid(xml, frame)?;
+    let widths = if change.height_only() {
+        Vec::new()
+    } else {
+        grid.columns
+            .iter()
+            .map(|(_, width)| parse_width(width))
+            .collect::<Result<_>>()?
+    };
+    let cells = grid.rows.iter().map(|row| row.cells.len()).collect();
+    let heights = if staged && matches!(change, Change::UniformRowHeight(_)) {
+        row_heights(&grid)?
+    } else {
+        Vec::new()
+    };
+    Ok(EditGrid {
+        widths,
+        cells,
+        heights,
+    })
+}
+
 fn read_grid_with_fragment_fallback(
     xml: &[u8],
     frame: Range<usize>,
