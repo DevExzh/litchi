@@ -33,8 +33,8 @@ impl Expression {
     ///
     /// # Errors
     ///
-    /// [`Error::InexactLiteral`] for numeric literals that the formula engine
-    /// cannot represent exactly, [`Error::Syntax`] for text outside the accepted language (including
+    /// [`Error::InexactLiteral`] for numeric literals that do not round-trip
+    /// through the formula engine's binary64 representation, [`Error::Syntax`] for text outside the accepted language (including
     /// cross-table references), [`Error::UnsupportedFunction`] or
     /// [`Error::InvalidArity`] for a function outside the authorable subset,
     /// and the construction errors of the individual expression builders.
@@ -263,7 +263,7 @@ impl Parser<'_> {
                 crate::cell::DecimalError::Syntax => Error::Syntax { offset: start },
                 crate::cell::DecimalError::Range => Error::InexactLiteral,
             })?;
-        Expression::number(decimal.exact_f64().ok_or(Error::InexactLiteral)?)
+        Expression::number(decimal.roundtrip_f64().ok_or(Error::InexactLiteral)?)
     }
 
     fn text(&mut self) -> Result<Expression, Error> {

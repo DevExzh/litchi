@@ -1130,7 +1130,7 @@ pub(super) fn prepare_final_cache(
         for change in changes {
             let value = match change.input_ref() {
                 None => cache::FinalValue::clear(),
-                Some(Input::Decimal(value)) => litchi_numbers_wire::exact_decimal_number(*value)
+                Some(Input::Decimal(value)) => litchi_numbers_wire::formula_decimal_number(*value)
                     .map_or_else(
                         cache::FinalValue::unrepresentable,
                         cache::FinalValue::number,
@@ -1238,7 +1238,7 @@ pub(super) fn prepare_final_overlay(
             let value = match change.input_ref() {
                 Some(Input::Formula { .. }) => continue,
                 None => cache::FinalValue::clear(),
-                Some(Input::Decimal(value)) => litchi_numbers_wire::exact_decimal_number(*value)
+                Some(Input::Decimal(value)) => litchi_numbers_wire::formula_decimal_number(*value)
                     .map_or_else(
                         cache::FinalValue::unrepresentable,
                         cache::FinalValue::number,
@@ -1449,7 +1449,7 @@ impl SemanticBaseline {
             match cell.value() {
                 Value::Empty => {},
                 Value::Decimal(decimal) => {
-                    match litchi_numbers_wire::exact_decimal_number(*decimal) {
+                    match litchi_numbers_wire::formula_decimal_number(*decimal) {
                         Some(value) => values.push((coordinate, cache::ScalarValue::Number(value))),
                         None => unsupported.push(coordinate),
                     }
@@ -1627,7 +1627,7 @@ impl cache::CacheBaseline for FinalBaseline<'_> {
         {
             crate::table::View::Missing | crate::table::View::Stored(Value::Empty) => Ok(None),
             crate::table::View::Stored(Value::Decimal(decimal)) => {
-                litchi_numbers_wire::exact_decimal_number(*decimal)
+                litchi_numbers_wire::formula_decimal_number(*decimal)
                     .map(|value| Some(cache::ScalarValue::Number(value)))
                     .ok_or(cache::Error::UnsupportedDependency(
                         cache::Unsupported::CacheType,

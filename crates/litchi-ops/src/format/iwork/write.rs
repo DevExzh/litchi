@@ -320,14 +320,11 @@ pub(crate) fn font_property(
     Ok(true)
 }
 
-/// A binary64-only cell or formula cache must preserve both the integer
-/// and its shortest decimal spelling on publication.
+/// The shortest binary64 spelling must reproduce the original integer.
 #[cfg(any(feature = "keynote", feature = "pages", feature = "numbers"))]
 pub(crate) fn cell_integer(value: i64) -> Result<f64> {
     let number = value as f64;
-    if value.unsigned_abs() > 1 << 53
-        && (number as i128 != i128::from(value) || number.to_string().parse::<i64>() != Ok(value))
-    {
+    if value.unsigned_abs() > 1 << 53 && number.to_string().parse::<i64>() != Ok(value) {
         return Err(refusal(
             Code::InvalidValue,
             "this cell or formula cache cannot store the integer exactly",

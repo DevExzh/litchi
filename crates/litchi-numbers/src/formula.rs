@@ -67,7 +67,7 @@ pub enum Error {
         /// Elements or bytes requested.
         amount: usize,
     },
-    /// A numeric literal cannot be represented exactly by the formula engine.
+    /// The shortest binary64 spelling would change a numeric literal.
     InexactLiteral,
     /// The function name is not in the authorable Numbers subset.
     UnsupportedFunction,
@@ -100,7 +100,7 @@ impl fmt::Display for Error {
                 )
             },
             Self::InexactLiteral => {
-                formatter.write_str("Numbers cannot evaluate this numeric literal exactly")
+                formatter.write_str("this numeric literal does not round-trip through binary64")
             },
             Self::UnsupportedFunction => {
                 formatter.write_str("unsupported Numbers formula function")

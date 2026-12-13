@@ -1801,10 +1801,10 @@ fn decimal_imports_and_setters_round_trip_through_native_cells() {
         prop(&reopen(dependent.file()), path, "value").as_deref(),
         Some("0.375")
     );
-    unsupported_dependency(
-        file.import(table, b"0.3,=A1+1", &Import::csv().formulas(true))
-            .unwrap_err(),
-        litchi_numbers::table::cells::DependencyKind::FormulaCache,
+    let decimal = csv_import(&file, "0.3,=A1+1");
+    assert_eq!(
+        cached_number(leaf(&decimal).table(0usize, 0usize).unwrap().unwrap(), 0, 1),
+        1.3
     );
     let zero = file.import(table, b"0", &Import::csv()).unwrap();
     let negative = zero.file().import(table, b"-0", &Import::csv()).unwrap();
@@ -2445,6 +2445,8 @@ fn decimal_selectors_compare_exactly_before_query_and_mutation() {
         ("9007199254740995", "9007199254740996", "<"),
         ("123456789012345.12", "123456789012345.13", "<"),
         ("1e-400", "0", ">"),
+        ("0.1", "0.10000000000000001", "<"),
+        ("0.3333333333333333", "0.33333333333333331", "<"),
         ("-1e-400", "0", "<"),
         ("1000000000000000100", "1000000000000000000", ">"),
         (
@@ -2504,18 +2506,20 @@ fn decimal_selectors_compare_exactly_before_query_and_mutation() {
 }
 
 #[test]
-fn shortest_float_spellings_do_not_admit_inexact_operands() {
+fn non_roundtripping_operands_refuse_in_every_cache_path() {
     use litchi_numbers::table::cells::DependencyKind::FormulaCache;
     let blank = create(FileFormat::Numbers).unwrap();
     let options = litchi_ops::import::Options::csv().formulas(true);
     let t = "/sheet[1]/table[1]";
     for (a, b) in [
-        ("1000000000000000100", "1000000000000000000"),
-        ("100000000000000010000000", "100000000000000000000000"),
-        ("1e23", "99999999999999900000000"),
-        ("1e23", "100000000000001000000000"),
-        ("123456789012345.1", "123456789012345"),
-        ("900719925474099.1", "900719925474099"),
+        ("9007199254740993", "9007199254740992"),
+        ("1000000000000000101", "1000000000000000000"),
+        ("1234567890123456789012345678901234", "0"),
+        ("123456789012345.12", "123456789012345"),
+        ("1e-400", "0"),
+        ("-1e-400", "0"),
+        ("1e400", "1"),
+        ("0.10000000000000001", "0.1"),
     ] {
         let source = csv_import(&blank, &format!("{a},{b}"));
         let unchanged = source.to_bytes().unwrap();
@@ -2540,7 +2544,99 @@ fn shortest_float_spellings_do_not_admit_inexact_operands() {
 }
 
 #[test]
-fn formula_literals_require_exact_binary64_before_parsing() {
+fn ordinary_decimal_operands_and_formula_literals_match_binary64() {
+    let blank = create(FileFormat::Numbers).unwrap();
+    let table = "/sheet[1]/table[1]";
+    let target = "/sheet[1]/table[1]/B1";
+    let one = csv_import(&blank, "1");
+    let dependent = csv_import(&blank, "1,=A1");
+    for literal in [
+        "0.1",
+        "0.2",
+        "0.3",
+        "0.3333333333333333",
+        "1.5",
+        "2.675",
+        "123.45",
+        "1e-300",
+        "1.7976931348623157e308",
+        "-0.0",
+    ] {
+        let expected = literal.parse::<f64>().unwrap();
+        let formula = format!("=A1*{literal}");
+        let direct = one
+            .set(
+                target,
+                props! {litchi_ops::Key::wire("formula") => formula.as_str()},
+            )
+            .unwrap();
+        let source = csv_import(&blank, literal);
+        let existing = source
+            .set(target, props! {litchi_ops::Key::wire("formula") => "=A1"})
+            .unwrap();
+        let refresh = dependent
+            .import(
+                table,
+                literal.as_bytes(),
+                &litchi_ops::import::Options::csv(),
+            )
+            .unwrap();
+        for (route, file) in [
+            ("literal setter", reopen(&direct)),
+            ("CSV literal", csv_import(&blank, &format!("1,{formula}"))),
+            ("CSV constant", csv_import(&blank, &format!("1,={literal}"))),
+            ("CSV operand", csv_import(&blank, &format!("{literal},=A1"))),
+            ("existing operand", reopen(&existing)),
+            ("refresh", reopen(refresh.file())),
+        ] {
+            let package = leaf(&file);
+            let sheet = package.table(0usize, 0usize).unwrap().unwrap();
+            assert_eq!(
+                cached_number(sheet, 0, 1).to_bits(),
+                expected.to_bits(),
+                "{route} {literal}"
+            );
+        }
+    }
+    let sum = csv_import(&blank, "=0.1+0.2");
+    assert_eq!(
+        cached_number(leaf(&sum).table(0usize, 0usize).unwrap().unwrap(), 0, 0),
+        0.1 + 0.2
+    );
+}
+
+#[test]
+fn shortest_large_decimals_keep_their_cell_amount_and_use_binary64_for_formulas() {
+    let blank = create(FileFormat::Numbers).unwrap();
+    for (a, b) in [
+        ("1000000000000000100", "1000000000000000000"),
+        ("100000000000000010000000", "100000000000000000000000"),
+        ("1e23", "99999999999999900000000"),
+        ("1e23", "100000000000001000000000"),
+        ("123456789012345.1", "123456789012345"),
+        ("900719925474099.1", "900719925474099"),
+    ] {
+        let file = csv_import(&blank, &format!("{a},{b},=A1-B1,={a}-{b}"));
+        let package = leaf(&file);
+        let sheet = package.table(0usize, 0usize).unwrap().unwrap();
+        let amount = sheet.get(litchi_numbers::At::new(0, 0)).unwrap();
+        assert_eq!(
+            amount.as_text().parse::<litchi_numbers::cell::Decimal>(),
+            a.parse()
+        );
+        let expected = a.parse::<f64>().unwrap() - b.parse::<f64>().unwrap();
+        for column in [2, 3] {
+            assert_eq!(
+                cached_number(sheet, 0, column).to_bits(),
+                expected.to_bits(),
+                "{a} - {b}"
+            );
+        }
+    }
+}
+
+#[test]
+fn formula_literals_must_round_trip_through_binary64() {
     use litchi_numbers::formula::{Error, Expression};
     let blank = create(FileFormat::Numbers).unwrap();
     let path = "/sheet[1]/table[1]/A1";
@@ -2552,13 +2648,11 @@ fn formula_literals_require_exact_binary64_before_parsing() {
         "=1e-400",
         "=1e-400=0",
         "=123456789012345.12",
-        "=123456789012345.13",
+        "=1234567890123456789012345678901234",
         "=1000000000000000.2-1000000000000000",
         "=1.000000000000000000001-1",
-        "=1000000000000000100-1000000000000000000",
-        "=0.1+0.2",
-        "=0.3",
-        "=1E100",
+        "=1000000000000000101-1000000000000000000",
+        "=0.10000000000000001",
         "=1e+400",
     ] {
         assert!(
@@ -2592,9 +2686,9 @@ fn binary_formula_cache_results_survive_formatter_ties_and_refresh() {
         ("=1000000000000+1/512", 1000000000000.0 + 1.0 / 512.0),
         ("=1000000000000000+25%", 1_000_000_000_000_000.0 + 0.25),
         ("=1000000000000000+0.25", 1_000_000_000_000_000.0 + 0.25),
-        ("=123456789012345.125", 123_456_789_012_345.0 + 0.125),
-        ("=1000000000000000.25", 1_000_000_000_000_000.0 + 0.25),
-        ("=1000000000000000128", 1e18 + 128.0),
+        ("=123456789012345.13", 123_456_789_012_345.0 + 0.125),
+        ("=1000000000000000.3", 1_000_000_000_000_000.0 + 0.25),
+        ("=1000000000000000100", 1e18 + 128.0),
     ] {
         let setter = blank
             .set(a, props! {litchi_ops::Key::wire("formula")=>expr})

@@ -104,6 +104,32 @@ impl Decimal {
         Some(if self.negative { -magnitude } else { magnitude })
     }
 
+    /// Return the nearest binary64 if its shortest display spelling is
+    /// the same decimal, including signed zero. This is the admission rule
+    /// for Numbers formulas. Use [`Self::exact_f64`] for mathematical equality.
+    #[must_use]
+    pub fn roundtrip_f64(self) -> Option<f64> {
+        use std::io::Write as _;
+
+        // Every decimal with up to fifteen significant digits in the normal
+        // range survives a binary64 round trip. Avoid formatting common cells.
+        let value = self.nearest_f64()?;
+        if self.coefficient() < 1_000_000_000_000_000 && (-307..=292).contains(&self.exponent()) {
+            return Some(value);
+        }
+        // LowerExp and Display choose the same shortest digits. Scientific
+        // notation bounds the buffer even at the binary64 exponent limits.
+        let mut bytes = [0u8; 32];
+        let mut out = std::io::Cursor::new(&mut bytes[..]);
+        write!(out, "{value:e}").ok()?;
+        let count = out.position() as usize;
+        let shortest = std::str::from_utf8(&bytes[..count])
+            .ok()?
+            .parse::<Self>()
+            .ok()?;
+        (shortest == self).then_some(value)
+    }
+
     /// Compare mathematical values, treating both signs of zero as equal.
     #[must_use]
     pub fn numeric_cmp(self, other: Self) -> std::cmp::Ordering {
@@ -138,6 +164,10 @@ impl Decimal {
     /// decimal may round to signed zero.
     #[must_use]
     pub fn to_f64_lossy(self) -> Option<f64> {
+        self.nearest_f64()
+    }
+
+    fn nearest_f64(self) -> Option<f64> {
         use std::io::Write as _;
         let coefficient = self.coefficient();
         let exponent = self.exponent();
@@ -292,6 +322,52 @@ mod tests {
             "900719925474099.1",
         ] {
             assert_eq!(text.parse::<Decimal>().unwrap().exact_f64(), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn shortest_binary64_spelling_governs_formula_admission() {
+        for text in [
+            "0.1",
+            "0.2",
+            "0.3",
+            "0.3333333333333333",
+            "1.5",
+            "2.675",
+            "123.45",
+            "1e-300",
+            "1.7976931348623157e308",
+            "-0.0",
+            "5e-324",
+            "1.2300e+2",
+            "1000000000000000100",
+            "1e23",
+            "123456789012345.1",
+            "900719925474099.1",
+        ] {
+            let value = text.parse::<Decimal>().unwrap();
+            let number = value.roundtrip_f64().unwrap();
+            assert_eq!(
+                number.to_bits(),
+                text.parse::<f64>().unwrap().to_bits(),
+                "{text}"
+            );
+            assert_eq!(number.to_string().parse(), Ok(value), "{text}");
+        }
+        for text in [
+            "9007199254740993",
+            "1234567890123456789012345678901234",
+            "123456789012345.12",
+            "1e-400",
+            "-1e-400",
+            "1e400",
+            "1e-324",
+        ] {
+            assert_eq!(
+                text.parse::<Decimal>().unwrap().roundtrip_f64(),
+                None,
+                "{text}"
+            );
         }
     }
 

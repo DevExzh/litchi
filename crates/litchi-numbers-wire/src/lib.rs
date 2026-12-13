@@ -846,7 +846,9 @@ impl BncCell {
         let formula = self.formula_identifier()?;
         let formula_error = self.fields.get(&FORMULA_ERROR_FLAG).cloned();
         self.set_number(value)?;
-        if self.fields.contains_key(&DECIMAL_FLAG) && stored_number_operand(value).is_none() {
+        if let Some(bytes) = self.fields.get(&DECIMAL_FLAG)
+            && decode_decimal(bytes)?.exact_f64() != Some(value)
+        {
             self.replace_value(self.prefix[1], NUMBER_FLAG, value.to_le_bytes().to_vec());
         }
         self.fields
@@ -3187,7 +3189,7 @@ fn cached_scalar_from(
             .map(if formula {
                 legacy_formula_number
             } else {
-                exact_decimal_number
+                formula_decimal_number
             })
             .unwrap_or(fields.number)
             .map(CachedScalar::Number)
@@ -3278,10 +3280,17 @@ fn encode_decimal(value: Decimal) -> [u8; 16] {
         .to_le_bytes()
 }
 
-/// Project a decimal operand into the binary64 formula engine without rounding.
+/// Project a decimal into binary64 only if mathematically exact.
 #[must_use]
 pub fn exact_decimal_number(decimal: Decimal) -> Option<FiniteF64> {
     FiniteF64::new(decimal.exact_f64()?).ok()
+}
+
+/// Admit a Numbers formula operand if its shortest binary64 spelling
+/// reproduces the input decimal. The semantic cell retains its exact amount.
+#[must_use]
+pub fn formula_decimal_number(decimal: Decimal) -> Option<FiniteF64> {
+    FiniteF64::new(decimal.roundtrip_f64()?).ok()
 }
 
 /// A float supplied to a cell setter is published as its shortest decimal
@@ -3289,7 +3298,7 @@ pub fn exact_decimal_number(decimal: Decimal) -> Option<FiniteF64> {
 #[must_use]
 pub fn stored_number_operand(number: f64) -> Option<FiniteF64> {
     let stored = decode_decimal(&decimal128_le(number).ok()?).ok()?;
-    exact_decimal_number(stored)
+    formula_decimal_number(stored)
 }
 
 // Older formula writers serialized a binary64 result as its shortest
@@ -3298,7 +3307,7 @@ pub fn stored_number_operand(number: f64) -> Option<FiniteF64> {
 // Source cell operands never take this compatibility path.
 fn legacy_formula_number(decimal: Decimal) -> Option<FiniteF64> {
     use std::io::Write as _;
-    if let Some(value) = exact_decimal_number(decimal) {
+    if let Some(value) = exact_decimal_number(decimal).or_else(|| formula_decimal_number(decimal)) {
         return Some(value);
     }
     let mut buffer = [0u8; 48];
@@ -3385,11 +3394,9 @@ mod tests {
             "123456789012345.12",
             "1e-400",
             "-1e400",
-            "1000000000000000100",
-            "1e23",
-            "123456789012345.1",
-            "900719925474099.1",
-            "0.1",
+            "1000000000000000129",
+            "1.000000000000000000000000000000001",
+            "1234567890123456789012345678901234",
         ] {
             let decimal = spelling.parse().unwrap();
             let input = ScalarValue::Decimal(decimal);
@@ -3435,7 +3442,11 @@ mod tests {
                 old.plan_formula_cache_rewrite(expected).unwrap().output_len,
                 Some(updated.len())
             );
-            if stored_number_operand(number).is_none() {
+            if decode_decimal(&decimal128_le(number).unwrap())
+                .unwrap()
+                .exact_f64()
+                .is_none()
+            {
                 assert_eq!(
                     reopened.field(NUMBER_FLAG),
                     Some(number.to_le_bytes().as_slice())

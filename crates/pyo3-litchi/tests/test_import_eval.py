@@ -61,15 +61,30 @@ class ImportTests(unittest.TestCase):
                         self.assertEqual(cell_text(changed, f"{table}/B1"), cell_text(source, f"{table}/B1"))
                 self.assertEqual(before, source.to_bytes())
 
+    def test_numbers_ordinary_decimals_accept_operands_and_literals(self) -> None:
+        table = "/sheet[1]/table[1]"
+        blank = L.create(FileFormat.Numbers)
+        for amount in (
+            "0.1", "0.2", "0.3", "0.3333333333333333", "2.675",
+            "123.45", "1e-300", "1.7976931348623157e308", "-0.0",
+        ):
+            with self.subTest(amount=amount):
+                csv = f"{amount},=A1,={amount},=A1*0.1"
+                commit = blank.import_csv(table, csv, formulas=True)
+                opened = L.open_bytes(commit.file.to_bytes())
+                self.assertEqual(Decimal(cell_text(opened, f"{table}/A1")), Decimal(amount))
+                self.assertTrue(opened.import_csv(table, csv, formulas=True).patch.is_noop())
+
     def test_numbers_formula_precision_and_cache_publication(self) -> None:
         table = "/sheet[1]/table[1]"
         blank = L.create(FileFormat.Numbers)
         before = blank.to_bytes()
         for csv in [
-            "1000000000000000100,1000000000000000000,=A1-B1",
-            "123456789012345.1,123456789012345,=A1-B1",
-            "900719925474099.1,900719925474099,=A1-B1",
-            "1e23,99999999999999900000000,=A1-B1",
+            "9007199254740993,9007199254740992,=A1-B1",
+            "123456789012345.12,123456789012345,=A1-B1",
+            "1234567890123456789012345678901234,=A1",
+            "1e400,=A1",
+            "1e-400,=A1",
             "=9007199254740993-9007199254740992",
             "=9007199254740993=9007199254740992",
             "=1e-400",

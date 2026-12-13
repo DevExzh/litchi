@@ -83,11 +83,13 @@ a 34-digit coefficient. Values that would require rounding or fall outside
 this range stay as text. Use `--no-infer` to keep all fields as text.
 
 Numbers compares cell values and numeric selector literals as exact decimals.
-The formula engine uses binary64 arithmetic. A formula can read `0.125`
-exactly. A decimal such as `0.1` imports as a cell value, but using it as a
-formula operand or numeric literal returns `unsupported_capability`. Numbers
-also refuses to create a formula in a table tile that has not yet been
-allocated. In each refusal the workbook stays unchanged.
+The formula engine uses binary64 arithmetic. Decimal operands and numeric
+literals must round-trip through the nearest binary64 value and its shortest
+display spelling. For example, `=A1*0.1` is supported. A formula that reads
+`9007199254740993` or uses `1e-400` as a literal returns
+`unsupported_capability`. Numbers also refuses to create a formula in a table
+tile that has not yet been allocated. In each refusal the workbook stays
+unchanged.
 
 `import`, `merge` and `refresh` take `--max-cells`, `--max-replacements`,
 `--max-changes` and `--max-bytes` limits; the defaults are 65,536 items and
