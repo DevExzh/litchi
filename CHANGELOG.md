@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- Binary PowerPoint exposes slide layouts, master text styles, animation and build records, and embedded chart series. You can reassign compatible layouts and masters, duplicate self-contained slides, attach or detach notes pages, add transitions, insert or remove rows and columns in plain tables, and merge empty neighboring cells.
+- PPT-to-PPTX conversion recognizes blank layouts, keeps centered title and subtitle placeholders, and carries supported click-triggered entrance and exit effects into the timing tree. Conversion reports unsupported builds and approximate animation mappings.
 - `litchi_pptx::source::Slide::strict_shape_counts` returns the number of direct auto shapes and the total number of shapes, including group descendants.
 - Binary PowerPoint edits now support shape fills, outlines and rotation, picture cropping, brightness and contrast, text and table cell formatting, paragraph margins and indents, row values, hyperlinks, notes, slide timing, metadata and print settings.
   In `litchi-ppt`, `Presentation::shared_shape_text_runs` shares decoded runs across queries and `ShapeEnum::paragraph_text` preserves leading blank paragraphs for addressing. Damaged character formatting blocks text edits but still allows paragraph navigation and changes to a shape’s appearance, name and position.
