@@ -52,6 +52,9 @@ pub struct TextLink {
 /// The text, character runs and hyperlinks of one text body.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextRuns {
+    // No style atom implies level zero. Unreadable runs cannot select an
+    // inherited style or a shared ruler slot.
+    unknown_levels: bool,
     ruler: Option<Box<crate::TextRuler>>,
     text_type: u16,
     text: String,
@@ -75,6 +78,9 @@ impl TextRuns {
             .get(self.runs.partition_point(|r| r.start + r.length <= offset))?;
         let defaults = crate::slide_order::effective::Defaults::for_slide(presentation, slide);
         let level = self.paragraph_style_at(offset).map_or(0, |(n, _)| n);
+        if self.unknown_levels {
+            return Some(run.format.clone());
+        }
         let mut style = defaults
             .text(self.text_type)
             .character_style(level, &run.format);
@@ -104,7 +110,8 @@ impl TextRuns {
         slide: &crate::Slide<'_>,
         offset: usize,
     ) -> Option<ParagraphFormat> {
-        if offset >= self.runs.last().map_or(0, |run| run.start + run.length) {
+        if self.unknown_levels || offset >= self.runs.last().map_or(0, |run| run.start + run.length)
+        {
             return None;
         }
         let empty = crate::text_format_exception::TextPFException::default();
@@ -138,7 +145,10 @@ impl TextRuns {
         slide: &crate::Slide<'_>,
         range: std::ops::Range<usize>,
     ) -> Option<TextStyle> {
-        if range.is_empty() || range.end > self.runs.last().map(|r| r.start + r.length)? {
+        if self.unknown_levels
+            || range.is_empty()
+            || range.end > self.runs.last().map(|r| r.start + r.length)?
+        {
             return None;
         }
         let defaults = crate::slide_order::effective::Defaults::for_slide(presentation, slide);
@@ -185,6 +195,9 @@ impl TextRuns {
         index: Option<usize>,
     ) -> (Option<i16>, Option<i32>) {
         let defaults = crate::slide_order::effective::Defaults::for_slide(presentation, slide);
+        if self.unknown_levels {
+            return (None, None);
+        }
         let styles = defaults.text(self.text_type);
         let Some(range) = self.paragraph_range(index) else {
             return (None, None);
@@ -380,6 +393,7 @@ fn parse_body<'a>(
     let units = text.encode_utf16().count();
     let mut runs = Vec::new();
     let mut paragraphs = Vec::new();
+    let mut unknown_levels = false;
     for record in &records {
         if record_type(record)? != RecordType::StyleTextPropAtom as u16 {
             continue;
@@ -411,11 +425,15 @@ fn parse_body<'a>(
                     // Writers use master-style margin masks in ordinary text.
                     // Read the framed exception independently of that restriction.
                     let level = u16::from_le_bytes([bytes[4], bytes[5]]);
-                    if let Ok((format, _)) =
-                        crate::text_format_exception::TextPFException::parse_prefix(&bytes[6..])
+                    if level <= 4
+                        && end <= units + 1
+                        && let Ok((format, used)) =
+                            crate::text_format_exception::TextPFException::parse_prefix(&bytes[6..])
+                        && used == bytes.len() - 6
                     {
-                        paragraphs.push((end, level.min(4), format));
+                        paragraphs.push((end, level, format));
                     } else {
+                        unknown_levels = true;
                         paragraphs.clear();
                         break;
                     }
@@ -484,6 +502,7 @@ fn parse_body<'a>(
         .and_then(|n| crate::text_interaction::TextType::parse(n).ok())
         .map_or(4, |t| t.value() as u16);
     Ok(TextRuns {
+        unknown_levels,
         ruler: None,
         text_type: kind,
         text,
@@ -700,6 +719,9 @@ pub(crate) fn rewrite_ruler(
         if outline_owners(drawing_payload(drawing)?, index, 0)? != 1 {
             return Err(Error::Refused(Refusal::AmbiguousTextbox));
         }
+    }
+    if body.unknown_levels {
+        return Err(Error::Refused(Refusal::UnsupportedDependency));
     }
     let styles = defaults.text(body.text_type);
     let mut selected = 0u8;
@@ -983,6 +1005,9 @@ pub(crate) fn style_body(
 ) -> Result<Option<Vec<u8>>> {
     let body = parse_body(records.iter().copied(), limits)?;
     let units = body.text.encode_utf16().count();
+    if body.unknown_levels {
+        return Err(Error::Refused(Refusal::UnsupportedDependency));
+    }
     let pf = style.paragraph != ParagraphFormat::default();
     let boundary = |at: usize| {
         if at == 0 || at == units + 1 {
@@ -1151,6 +1176,19 @@ pub(crate) fn link_body(
     let position = |v| u32::try_from(v).map_err(|_| Error::Refused(Refusal::DependencyClosure));
     let range = TextRange::new(position(start)?, position(end)?)?;
     range.validate_for_text(units)?;
+    if click.is_some() {
+        // A field owns its character and is expanded at presentation time.
+        // A text link over that position disappears during import.
+        for pin in super::body::positioned_ranges(records.iter().copied(), units as usize + 1)? {
+            if let super::body::PositionedRange::Field {
+                position, record, ..
+            } = pin
+                && (start..end).contains(&position)
+            {
+                return Err(Error::Refused(Refusal::TextRangeDependency { record }));
+            }
+        }
+    }
     let bounds = crate::text_interaction::limits_for_source(*limits);
     let mut parsed = records
         .iter()

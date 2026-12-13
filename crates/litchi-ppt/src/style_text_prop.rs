@@ -49,7 +49,7 @@ impl TextPFRun {
     /// Parse one `TextPFRun` from the start of `data`.
     ///
     /// Returns the decoded run and the number of bytes consumed.
-    pub(crate) fn parse_prefix(data: &[u8]) -> Result<(Self, usize)> {
+    fn parse_prefix(data: &[u8], allow_ruler_fields: bool) -> Result<(Self, usize)> {
         require_bytes(data, 0, 6, "TextPFRun header")?;
         let count = read_u32(data, 0);
         if count == 0 {
@@ -60,7 +60,7 @@ impl TextPFRun {
             return Err(corrupted("TextPFRun indent level is out of range"));
         }
         let (paragraph, paragraph_len) = TextPFException::parse_prefix(&data[6..])?;
-        if paragraph.masks() & PF_RUN_FORBIDDEN_MASKS != 0 {
+        if !allow_ruler_fields && paragraph.masks() & PF_RUN_FORBIDDEN_MASKS != 0 {
             return Err(corrupted("TextPFRun has forbidden paragraph masks set"));
         }
         Ok((
@@ -181,6 +181,10 @@ impl StyleTextPropAtom {
     ///
     /// Returns an error if the input cannot be read or is malformed.
     pub fn parse(data: &[u8], text_length: usize) -> Result<Self> {
+        Self::parse_payload(data, text_length, false)
+    }
+
+    fn parse_payload(data: &[u8], text_length: usize, allow_ruler_fields: bool) -> Result<Self> {
         let style_length = u32::try_from(text_length)
             .ok()
             .and_then(|length| length.checked_add(1))
@@ -190,7 +194,7 @@ impl StyleTextPropAtom {
         let mut paragraph_runs = Vec::new();
         let mut paragraph_coverage = 0u32;
         while paragraph_coverage < style_length {
-            let (run, consumed) = TextPFRun::parse_prefix(&data[offset..])?;
+            let (run, consumed) = TextPFRun::parse_prefix(&data[offset..], allow_ruler_fields)?;
             if run.count > style_length - paragraph_coverage {
                 return Err(corrupted("TextPFRun has invalid character coverage"));
             }
@@ -287,6 +291,26 @@ impl StyleTextPropAtom {
         data
     }
 
+    /// Impress also emits the master-only margin, indent and tab fields
+    /// inside local paragraph runs. Admit them only on the edit path and
+    /// only when every byte, including the header and counts, is reproduced.
+    fn for_edit(bytes: &[u8], units: usize) -> crate::text_edit::Result<Self> {
+        use crate::text_edit::{Error as EditError, Refusal};
+        let (record, consumed) = Record::parse_strict(bytes, 0)?;
+        let unsupported = || EditError::Refused(Refusal::UnsupportedDependency);
+        if consumed != bytes.len() {
+            return Err(unsupported());
+        }
+        let parsed = Self::parse_payload(&record.data, units, true).map_err(|e| match e {
+            Error::Corrupted(_) => unsupported(),
+            other => other.into(),
+        })?;
+        if parsed.to_bytes() != bytes {
+            return Err(unsupported());
+        }
+        Ok(parsed)
+    }
+
     /// Split only the runs intersecting the selected complete paragraphs.
     pub(crate) fn rewrite_paragraph_format(
         bytes: Option<&[u8]>,
@@ -294,16 +318,9 @@ impl StyleTextPropAtom {
         range: std::ops::Range<usize>,
         change: &crate::text_edit::ParagraphFormat,
         defaults: &crate::slide_order::effective::TextDefaults,
-    ) -> Result<Vec<u8>> {
+    ) -> crate::text_edit::Result<Vec<u8>> {
         let mut atom = if let Some(bytes) = bytes {
-            let (record, _) = Record::parse_strict(bytes, 0)?;
-            let atom = Self::parse_record(&record, units)?;
-            if atom.to_bytes() != bytes {
-                return Err(corrupted(
-                    "the paragraph style atom cannot be reproduced exactly",
-                ));
-            }
-            atom
+            Self::for_edit(bytes, units)?
         } else {
             let count = u32::try_from(units.saturating_add(1))
                 .map_err(|_| corrupted("paragraph count overflow"))?;
@@ -377,7 +394,7 @@ impl StyleTextPropAtom {
         start: usize,
         end: usize,
         apply: impl Fn(&TextCFException, std::ops::Range<usize>) -> TextCFException,
-    ) -> Result<Option<Vec<u8>>> {
+    ) -> crate::text_edit::Result<Option<Vec<u8>>> {
         let coverage = text_length
             .checked_add(1)
             .and_then(|length| u32::try_from(length).ok())
@@ -387,30 +404,16 @@ impl StyleTextPropAtom {
             u32::try_from(end).map_err(|_err| corrupted("run end exceeds u32"))?,
         );
         if start >= end || end > coverage {
-            return Err(corrupted("run range is outside the text body"));
+            return Err(corrupted("run range is outside the text body").into());
         }
         let (header, paragraph_bytes, runs) = match record_bytes {
             Some(bytes) => {
-                let (record, consumed) = Record::parse_strict(bytes, 0)?;
-                if consumed != bytes.len() {
-                    return Err(corrupted("StyleTextPropAtom has trailing record bytes"));
-                }
-                let parsed = Self::parse_record(&record, text_length)?;
+                let parsed = Self::for_edit(bytes, text_length)?;
                 let paragraph = parsed
                     .paragraph_runs
                     .iter()
                     .flat_map(TextPFRun::to_payload)
                     .collect::<Vec<_>>();
-                let character = parsed
-                    .character_runs
-                    .iter()
-                    .flat_map(TextCFRun::to_payload)
-                    .collect::<Vec<_>>();
-                // The raw record stays authoritative: refuse a payload the
-                // typed runs would not reproduce byte for byte.
-                if [paragraph.as_slice(), character.as_slice()].concat() != record.data.as_ref() {
-                    return Ok(None);
-                }
                 (bytes[..4].to_vec(), paragraph, parsed.character_runs)
             },
             None => {
