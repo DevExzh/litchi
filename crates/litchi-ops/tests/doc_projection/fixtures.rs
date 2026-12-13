@@ -1,0 +1,49 @@
+//! Each input is a named, fixed-length mutation of a tracked DOC.
+//! Byte offsets are decimal, replacement bytes are hexadecimal. The
+//! templates retain their original CFB stream layout and directory.
+
+pub(super) const MATRICES: &[(&str, &str)] = &[
+    ("styles", include_str!("styles.cases")),
+    ("tables", include_str!("tables.cases")),
+    ("annotations", include_str!("annotations.cases")),
+    ("sequences", include_str!("sequences.cases")),
+    ("ranges", include_str!("ranges.cases")),
+    ("spans", include_str!("spans.cases")),
+    ("layers", include_str!("layers.cases")),
+];
+
+pub(super) fn case(row: &str) -> (&str, Vec<u8>) {
+    let mut columns = row.split('\t');
+    let name = columns.next().unwrap();
+    let template = columns.next().unwrap();
+    let source: &[u8] = match template {
+        "HeaderFooterUnicode" => {
+            include_bytes!("../../../../test-data/ole/doc/HeaderFooterUnicode.doc")
+        },
+        "word6-no-table-stream" => {
+            include_bytes!("../../../../test-data/ole/doc/word6-no-table-stream.doc")
+        },
+        "lists-margins" => include_bytes!("../../../../test-data/ole/doc/lists-margins.doc"),
+        "hyperlink" => include_bytes!("../../../../test-data/ole/doc/hyperlink.doc"),
+        "image-comment-at-char" => {
+            include_bytes!("../../../../test-data/ole/doc/image-comment-at-char.doc")
+        },
+        "commented-table" => include_bytes!("../../../../test-data/ole/doc/commented-table.doc"),
+        _ => panic!("unknown DOC template {template}"),
+    };
+    let mut bytes = source.to_vec();
+    for patch in columns
+        .next()
+        .unwrap()
+        .split_whitespace()
+        .filter(|p| *p != "-")
+    {
+        let (offset, hex) = patch.split_once('=').unwrap();
+        let start = offset.parse::<usize>().unwrap();
+        assert!(hex.len().is_multiple_of(2));
+        for (i, pair) in hex.as_bytes().chunks_exact(2).enumerate() {
+            bytes[start + i] = u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap();
+        }
+    }
+    (name, bytes)
+}
