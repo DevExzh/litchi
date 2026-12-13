@@ -488,3 +488,22 @@ fn note_anchor_uses_the_original_object_even_when_the_cell_order_changes() {
         assert_eq!(file.to_bytes().unwrap(), bytes);
     }
 }
+
+#[test]
+fn a_note_with_only_an_author_caption_cannot_be_reanchored() {
+    let source = crate::open(fixture("ole/xls/SimpleWithComments.xls")).unwrap();
+    let path = "/sheet[1]/comment[1]";
+    let empty = source
+        .set(
+            path,
+            props! {Key::wire("author") => "Alex", Key::wire("text") => "Alex:\n"},
+        )
+        .unwrap();
+    let before = empty.to_bytes().unwrap();
+    assert!(
+        empty
+            .set(path, props! {Key::wire("anchoredTo") => "/Sheet1/G28"})
+            .is_err()
+    );
+    assert_eq!(empty.to_bytes().unwrap(), before);
+}

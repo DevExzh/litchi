@@ -1053,8 +1053,9 @@ impl Edit {
     ///
     /// # Errors
     ///
-    /// Refuses an absent or ambiguous source, an occupied target, and an
-    /// invalid cell. The note and its matching Obj must both be present.
+    /// Refuses an absent or ambiguous source, an occupied target, a note
+    /// without body text and an invalid cell. The note and its matching
+    /// Obj must both be present.
     pub fn set_note_anchor(
         &mut self,
         sheet: usize,
@@ -1108,6 +1109,25 @@ impl Edit {
             .ok_or_else(unsupported)?;
         let operations = self.next_operation()?;
         if cell != target {
+            // Calc omits notes containing only the author caption. Check
+            // the staged TXO as it may already have changed in this edit.
+            let notes = self.features(sheet, super::FeatureSet::NOTES)?.notes;
+            let note = notes
+                .iter()
+                .find(|n| n.object_id == object_id)
+                .ok_or_else(unsupported)?;
+            let text = note.text.trim();
+            if text.is_empty()
+                || note
+                    .author
+                    .as_deref()
+                    .is_some_and(|author| text.strip_suffix(':') == Some(author))
+            {
+                return Err(refused(
+                    RefusalKind::UnsupportedContent,
+                    "the note needs body text before it can be moved",
+                ));
+            }
             // Feature edits cannot change row or column visibility. Use the
             // original sheet's effective layout for NoteSh ([MS-XLS] 2.5.186).
             let reader = self.base.reader_ref()?;
