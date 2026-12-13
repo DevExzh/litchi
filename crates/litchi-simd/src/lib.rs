@@ -1,6 +1,15 @@
-//! Byte scans for XML serialization. Input need not be valid UTF-8.
+//! Portable byte comparison, XML scanning, hexadecimal conversion and XOR.
+//!
+//! The slice interfaces are safe on every supported architecture. Existing
+//! register-level comparisons retain their CPU feature preconditions.
 #![no_std]
 #![deny(unsafe_code, missing_docs)]
+
+extern crate alloc;
+
+pub mod cmp;
+pub mod fmt;
+pub mod xor;
 
 #[cfg(any(test, target_arch = "x86_64"))]
 extern crate std;

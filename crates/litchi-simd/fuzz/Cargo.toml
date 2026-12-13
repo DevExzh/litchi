@@ -28,4 +28,11 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "byte_kernels"
+path = "fuzz_targets/byte_kernels.rs"
+test = false
+doc = false
+bench = false
+
 [workspace]

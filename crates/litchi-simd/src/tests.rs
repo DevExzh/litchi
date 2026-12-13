@@ -70,3 +70,109 @@ fn every_byte_length_and_alignment() {
         }
     }
 }
+
+fn check_binary(a: &[u8], b: &[u8], offset: usize) {
+    use crate::{cmp, fmt, xor};
+    use alloc::{string::String, vec};
+    use core::fmt::Write;
+
+    let mut result = vec![0xaa; offset + a.len() + 1];
+    let end = offset + a.len();
+    for invert in [false, true] {
+        let compare = if invert {
+            cmp::simd_ne_u8
+        } else {
+            cmp::simd_eq_u8
+        };
+        compare(a, b, &mut result[offset..end]);
+        for ((&x, &y), &byte) in a.iter().zip(b).zip(&result[offset..end]) {
+            assert_eq!(byte, if (x == y) ^ invert { 255 } else { 0 });
+        }
+        assert!(result[..offset].iter().all(|&v| v == 0xaa));
+        assert_eq!(result[end], 0xaa);
+    }
+    assert_eq!(cmp::is_all_zero(a), a.iter().all(|&byte| byte == 0));
+
+    for lower in [false, true] {
+        let mut expected = String::new();
+        for byte in a {
+            if lower {
+                write!(expected, "{byte:02x}").unwrap();
+            } else {
+                write!(expected, "{byte:02X}").unwrap();
+            }
+        }
+        let mut actual = String::from("prefix");
+        fmt::hex_encode_to_string(a, &mut actual, lower);
+        assert_eq!(actual.strip_prefix("prefix"), Some(expected.as_str()));
+        #[cfg(all(target_arch = "x86_64", not(miri)))]
+        fmt::x86::check_encoders(a, lower, &expected);
+        let pairs = expected.as_bytes().as_chunks::<2>().0;
+        assert_eq!(fmt::decode_pairs(pairs).unwrap(), a);
+    }
+    let pairs = a.as_chunks::<2>().0;
+    if let Some(index) = pairs
+        .as_flattened()
+        .iter()
+        .position(|b| !b.is_ascii_hexdigit())
+    {
+        assert_eq!(fmt::decode_pairs(pairs), Err(fmt::InvalidHex(index)));
+    }
+    if let (Some(src), Some(key)) = (a.first_chunk::<16>(), b.first_chunk::<16>()) {
+        xor::xor_16_bytes(&mut result[offset..offset + 16], src, key);
+        for i in 0..16 {
+            assert_eq!(result[offset + i], a[i] ^ b[i]);
+        }
+        if let Some(data) = a.first_chunk::<32>() {
+            let block = &mut result[offset..offset + 32];
+            block.copy_from_slice(data);
+            xor::xor_32_bytes_inplace(block, key);
+            for i in 0..32 {
+                assert_eq!(block[i], data[i] ^ key[i % 16]);
+            }
+        }
+    }
+}
+
+#[test]
+fn binary_edges() {
+    for n in [0, 1, 15, 16, 31, 32, 63, 64, 65, 129, 257] {
+        let mut a = [0; 257];
+        let mut b = [0; 257];
+        for (i, byte) in b.iter_mut().enumerate() {
+            *byte = i as u8;
+        }
+        check_binary(&a[..n], &b[..n], 1);
+        a[..14].copy_from_slice(b"\xed\xa0\x80\x00\xd8\xdc\x00\x00\xdc\xd8\x00\x80\x7f\xff");
+        check_binary(&a[..n], &b[..n], 3);
+    }
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "full alignment sweep runs natively")]
+fn binary_lengths_and_alignments() {
+    let mut a = [0; 320];
+    let mut b = [0; 320];
+    let mut seed = 0x71b0_1692_3431_2331_u64;
+    for len in 0..=257 {
+        for i in 0..a.len() {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            a[i] = seed as u8;
+            b[i] = if seed & 256 != 0 {
+                a[i]
+            } else {
+                (seed >> 16) as u8
+            };
+        }
+        for start in 0..64 {
+            let other = (start * 7) % 64;
+            check_binary(
+                &a[start..start + len],
+                &b[other..other + len],
+                (start * 17) % 64,
+            );
+        }
+    }
+}
