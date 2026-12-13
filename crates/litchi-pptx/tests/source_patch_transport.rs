@@ -213,14 +213,56 @@ fn a_later_plain_splice_cannot_certify_an_earlier_transition() {
 }
 
 #[test]
-fn an_unproven_local_change_keeps_existing_rewrite_guards() {
+fn a_local_marker_never_authorizes_an_invalid_text_change() {
     let source = sample();
     let mut edit = source.edit().unwrap();
     stage(&mut edit, "set_text_properties").unwrap();
-    assert!(edit.set_shape_text(0, 1usize, "A & B").is_err());
+    assert!(edit.set_shape_text(0, 1usize, "invalid\0text").is_err());
     let (after, patch) = edit.commit().unwrap().into_parts();
     assert_refused(&patch, "set_text_properties");
     assert!(after.to_bytes().unwrap() != source.to_bytes().unwrap());
+}
+
+#[test]
+fn a_valid_text_edit_outside_the_patch_grammar_can_be_saved_in_either_order() {
+    let source = sample();
+    for local_first in [true, false] {
+        let mut edit = source.edit().unwrap();
+        if local_first {
+            stage(&mut edit, "set_text_properties").unwrap();
+        }
+        edit.set_shape_text(0, 1usize, "A & B").unwrap();
+        if !local_first {
+            stage(&mut edit, "set_text_properties").unwrap();
+        }
+        let (after, patch) = edit.commit().unwrap().into_parts();
+        assert_refused(
+            &patch,
+            if local_first {
+                "set_text_properties"
+            } else {
+                "set_shape_texts"
+            },
+        );
+        assert!(
+            source
+                .apply(&patch)
+                .unwrap()
+                .into_package()
+                .to_bytes()
+                .unwrap()
+                == after.to_bytes().unwrap()
+        );
+        assert!(
+            after
+                .apply(&patch.inverse())
+                .unwrap()
+                .into_package()
+                .to_bytes()
+                .unwrap()
+                == source.to_bytes().unwrap()
+        );
+    }
 }
 
 fn paragraph_deck() -> Package {
@@ -431,4 +473,32 @@ fn an_earlier_transition_cannot_mask_an_invalid_slide_property_step() {
     ));
     let (_, patch) = edit.commit().unwrap().into_parts();
     assert_refused(&patch, "set_slide_transition");
+}
+
+#[test]
+fn formatting_and_appending_a_multiline_box_work_in_either_order() {
+    let bytes = include_bytes!("../../../test-data/ooxml/pptx/shape-glow-effect.pptx");
+    let source = Package::from_read_at(Arc::new(OwnedSource::new(bytes.to_vec()))).unwrap();
+    for local_first in [false, true] {
+        let mut edit = source.edit().unwrap();
+        if local_first {
+            stage(&mut edit, "set_text_properties").unwrap();
+        }
+        stage(&mut edit, "append").unwrap();
+        edit_step(&mut edit, "multiline").unwrap();
+        if !local_first {
+            stage(&mut edit, "set_text_properties").unwrap();
+        }
+        let (after, patch) = edit.commit().unwrap().into_parts();
+        assert_refused(&patch, "set_shape_texts");
+        assert!(
+            after
+                .apply(&patch.inverse())
+                .unwrap()
+                .into_package()
+                .to_bytes()
+                .unwrap()
+                == bytes
+        );
+    }
 }

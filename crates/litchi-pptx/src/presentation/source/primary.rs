@@ -1692,7 +1692,7 @@ pub struct Edit {
 enum SlideEditSurface {
     Append,
     Local(&'static str),
-    TextOrBounds,
+    TextOrBounds(&'static str),
     Expanded,
 }
 
@@ -2095,6 +2095,9 @@ impl Edit {
     }
 
     /// Replace text in one shape, composing with earlier staged changes.
+    ///
+    /// A text rewrite outside the durable patch grammar can still be saved
+    /// and undone locally. [`Patch::to_bytes`] refuses such a patch.
     pub fn set_shape_text<'k>(
         &mut self,
         slide: impl Into<Position>,
@@ -2113,7 +2116,7 @@ impl Edit {
     ) -> Result<usize> {
         self.stage_slide_edit(
             slide.into(),
-            SlideEditSurface::TextOrBounds,
+            SlideEditSurface::TextOrBounds("set_shape_texts"),
             |package, snapshot| reserve_edit(package, snapshot, replacements),
             move |edit| edit.set_shape_texts(replacements),
         )
@@ -2132,7 +2135,7 @@ impl Edit {
     ) -> Result<usize> {
         self.stage_slide_edit(
             slide.into(),
-            SlideEditSurface::TextOrBounds,
+            SlideEditSurface::TextOrBounds("set_shape_text_chunks"),
             |_package, _snapshot| Ok(None),
             |edit| edit.set_shape_text_chunks(chunks),
         )
@@ -2141,8 +2144,9 @@ impl Edit {
     /// Atomically replace text and bounds together on one effective slide.
     ///
     /// Each shape contributes one combined update. Failed validation leaves
-    /// every earlier staged operation intact; successful changes participate
-    /// in source-local and transported replay, including topology revisions.
+    /// every earlier staged operation intact. Changes outside the durable
+    /// patch grammar remain local. Structural revisions require a replayable
+    /// change to the slide.
     pub fn set_shape_properties(
         &mut self,
         slide: impl Into<Position>,
@@ -2150,7 +2154,7 @@ impl Edit {
     ) -> Result<usize> {
         self.stage_slide_edit(
             slide.into(),
-            SlideEditSurface::TextOrBounds,
+            SlideEditSurface::TextOrBounds("set_shape_properties"),
             |_package, _snapshot| Ok(None),
             |edit| edit.set_shape_properties(replacements),
         )
@@ -2170,7 +2174,7 @@ impl Edit {
     ) -> Result<usize> {
         self.stage_slide_edit(
             slide.into(),
-            SlideEditSurface::TextOrBounds,
+            SlideEditSurface::TextOrBounds("set_shape_property_chunks"),
             |_package, _snapshot| Ok(None),
             |edit| edit.set_shape_property_chunks(chunks),
         )
@@ -2405,37 +2409,56 @@ impl Edit {
             && let Some(xml) = after.xml.unmanaged_bytes()
             && match surface {
                 SlideEditSurface::Append => self.working.owner.text_boxes.admitted_xml(&xml),
-                SlideEditSurface::TextOrBounds => self.working.owner.single_text.admitted_xml(&xml),
+                SlideEditSurface::TextOrBounds(_) => {
+                    self.working.owner.single_text.admitted_xml(&xml)
+                },
                 _ => false,
             }
         {
             return Ok(None);
         }
-        // An earlier local edit is outside the transport grammar. Prove
-        // subsequent shape and slide changes against the working slide.
-        // A local verb can undo that edit, so check it against the original.
-        let before = match (previous, surface) {
-            (None, _) | (_, SlideEditSurface::Local(_)) => original,
-            _ => current,
+
+        let semantic = crate::open_options::selected(current.semantic_limits.as_ref());
+        let prove = |before: &SourceBackedSlideSnapshot| {
+            durable::prove_pair_with_limits(
+                before.xml.as_bytes(),
+                after.xml.as_bytes(),
+                None,
+                current.context.as_ref(),
+                shape_removals,
+                semantic.shape(),
+                semantic.transition(),
+            )
         };
-        let semantic = crate::open_options::selected(before.semantic_limits.as_ref());
-        let proof = durable::validate_pair_with_limits(
-            before.xml.as_bytes(),
-            after.xml.as_bytes(),
-            None,
-            before.context.as_ref(),
-            shape_removals,
-            semantic.shape(),
-            semantic.transition(),
-        );
-        match (proof, surface) {
-            (Ok(()), SlideEditSurface::Local(_)) => Ok(None),
-            (Ok(()), _) => Ok(previous),
-            (Err(_), SlideEditSurface::Local(operation)) => {
-                Ok(Some(previous.unwrap_or(*operation)))
-            },
-            (Err(error), _) => Err(error),
+        // A local verb can undo an earlier local change. Only a complete
+        // proof against the original slide can clear the restriction.
+        if let SlideEditSurface::Local(operation) = surface {
+            return Ok(if matches!(prove(original), Ok(true)) {
+                None
+            } else {
+                Some(previous.unwrap_or(*operation))
+            });
         }
+
+        // Once the slide carries a local edit, validate each new step
+        // independently. A valid step cannot certify the earlier edit.
+        let before = if previous.is_some() {
+            current
+        } else {
+            original
+        };
+        if prove(before)? {
+            return Ok(previous);
+        }
+        // The native writer has validated the text or bounds and read
+        // them back. A valid in-memory change can exceed the durable
+        // grammar. Structural patches still require a complete proof.
+        if let SlideEditSurface::TextOrBounds(operation) = surface
+            && self.working.topology.is_none()
+        {
+            return Ok(Some(previous.unwrap_or(*operation)));
+        }
+        Err(durable::outside_surface(shape_removals))
     }
 
     fn stage_slide_edit(

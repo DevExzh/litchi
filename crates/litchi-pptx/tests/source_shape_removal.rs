@@ -1298,14 +1298,31 @@ fn undecodable_bindings_never_enter_the_text_slot_cache() {
 }
 
 #[test]
-fn a_composed_text_edit_must_preserve_the_appended_box_proof() {
+fn a_noncanonical_text_box_can_be_saved_but_never_encoded_as_a_canonical_append() {
     let source = open_source(&fixture(1, 2));
+    let original = source.to_bytes().unwrap();
     let mut edit = source.edit().unwrap();
     edit.add_text_box(0, "added", (0, 0, 100, 100)).unwrap();
-    // The shape editor can change a text slot without producing the
-    // canonical fragment required to replay an addition.
-    assert!(edit.set_shape_text(0, 2usize, "two\nlines").is_err());
+    edit.set_shape_text(0, 2usize, "two\nlines").unwrap();
     let (after, patch) = edit.commit().unwrap().into_parts();
-    assert_eq!(source_texts(&after)[2], "added");
-    assert_published_source_patch(&source, &after, &patch);
+    assert_eq!(
+        source_texts(&open_source(&after.to_bytes().unwrap()))[2],
+        "two\nlines"
+    );
+    for direction in [&patch, &patch.inverse()] {
+        let error = direction.to_bytes().unwrap_err();
+        assert_eq!(
+            error.refusal().unwrap().kind(),
+            litchi_core::edit::RefusalKind::UnsupportedOperation
+        );
+    }
+    assert!(
+        after
+            .apply(&patch.inverse())
+            .unwrap()
+            .into_package()
+            .to_bytes()
+            .unwrap()
+            == original
+    );
 }

@@ -460,6 +460,40 @@ pub(super) fn validate_pair_with_limits(
     shape_limits: crate::shape::Limits,
     transition_limits: crate::transition::Limits,
 ) -> Result<()> {
+    if prove_pair_with_limits(
+        before,
+        after,
+        limits,
+        context,
+        shape_removals,
+        shape_limits,
+        transition_limits,
+    )? {
+        Ok(())
+    } else {
+        Err(outside_surface(shape_removals))
+    }
+}
+
+pub(super) fn outside_surface(shape_removals: bool) -> Error {
+    invalid(if shape_removals {
+        "patch changes XML outside editable shape properties or shape removal"
+    } else {
+        "patch changes XML outside editable shape properties"
+    })
+}
+
+/// A false result distinguishes an unsupported XML change from invalid
+/// input, exhausted limits and other failures, which remain errors.
+pub(super) fn prove_pair_with_limits(
+    before: &[u8],
+    after: &[u8],
+    limits: Option<litchi_opc::SourceLimits>,
+    context: Option<&litchi_core::ExecutionContext>,
+    shape_removals: bool,
+    shape_limits: crate::shape::Limits,
+    transition_limits: crate::transition::Limits,
+) -> Result<bool> {
     let _proof_reservation = context
         .map(|context| {
             let maximum = crate::opened::Limits::default().max_patch_bytes();
@@ -518,7 +552,7 @@ pub(super) fn validate_pair_with_limits(
             shape_limits,
             transition_limits,
         )? {
-            return Ok(());
+            return Ok(true);
         }
     }
     for xml in [before, after] {
@@ -543,7 +577,7 @@ pub(super) fn validate_pair_with_limits(
     if !shape_removals {
         let before_skeleton = crate::opened::shape_text_skeleton_with_limits(before, shape_limits)?;
         let after_skeleton = crate::opened::shape_text_skeleton_with_limits(after, shape_limits)?;
-        if before_skeleton == after_skeleton
+        return Ok(before_skeleton == after_skeleton
             || validate_property_surface(
                 before,
                 after,
@@ -552,13 +586,7 @@ pub(super) fn validate_pair_with_limits(
                 context,
                 false,
                 shape_limits,
-            )?
-        {
-            return Ok(());
-        }
-        return Err(invalid(
-            "patch changes XML outside editable shape properties",
-        ));
+            )?);
     }
 
     // The expanded envelope admits managed slide attributes. A matching
@@ -567,7 +595,7 @@ pub(super) fn validate_pair_with_limits(
     if crate::opened::slide_properties_skeleton(before)?
         == crate::opened::slide_properties_skeleton(after)?
     {
-        return Ok(());
+        return Ok(true);
     }
     let normalized_before = crate::opened::normalize_slide_properties(before)?;
     let normalized_after = crate::opened::normalize_slide_properties(after)?;
@@ -575,7 +603,7 @@ pub(super) fn validate_pair_with_limits(
         crate::opened::shape_text_skeleton_with_limits(&normalized_before, shape_limits)?;
     let after_skeleton =
         crate::opened::shape_text_skeleton_with_limits(&normalized_after, shape_limits)?;
-    if validate_property_surface(
+    validate_property_surface(
         &normalized_before,
         &normalized_after,
         before_skeleton,
@@ -583,12 +611,7 @@ pub(super) fn validate_pair_with_limits(
         context,
         true,
         shape_limits,
-    )? {
-        return Ok(());
-    }
-    Err(invalid(
-        "patch changes XML outside editable shape properties or shape removal",
-    ))
+    )
 }
 
 /// Apply the existing bounded text, geometry, append, and optional removal
