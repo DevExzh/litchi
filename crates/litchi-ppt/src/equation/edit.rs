@@ -402,6 +402,11 @@ impl Edit {
                 MtefTarget::SameAs,
             );
         let (native, _, losses) = equation_native(source, Some(kind), limits)?;
+        // Two inputs can encode the same MTEF even when the displayed
+        // LaTeX has normalized spacing or the input was OMML.
+        if native.as_slice() == old_native.as_ref() && losses.is_empty() {
+            return Ok(Written { shape_id, losses });
+        }
         let storage = object::storage_record(
             object::replace_native(&compound, &native)?,
             stored.compression().is_zlib(),

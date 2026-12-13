@@ -6,7 +6,8 @@
 //! payload (MS-PPT 2.9.76) or one text body of a `SlideListWithText`
 //! container (MS-PPT 2.4.14.3).
 //!
-//! A replacement is read as its minimal edit: the longest common prefix and
+//! A run replacement supplies explicit UTF-16 boundaries. For a whole
+//! body the replacement is read as its minimal edit: the longest common prefix and
 //! suffix of the old and new text are unchanged, and only the span between
 //! them is replaced ([`TextChange`]). Every position after the span moves by
 //! the length difference. Formatting runs keep their exact exception bytes;
@@ -24,56 +25,139 @@ use crate::package::Error as PackageError;
 /// The paragraph mark that ends every paragraph of a text atom.
 const PARAGRAPH_MARK: u16 = 0x000D;
 
-/// The minimal edit from an old text to its replacement, in UTF-16 units.
+/// One minimal splice, positioned in both the original and final UTF-16 text.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct TextChange {
-    /// First replaced position (the common prefix length).
+struct Splice {
     start: usize,
-    /// End of the replaced span in the old text.
     old_end: usize,
-    /// End of the replacement span in the new text.
+    new_start: usize,
     new_end: usize,
-    /// Length of the old text.
-    old_len: usize,
-    /// A single metacharacter marker in each replaced span, when the two
-    /// can be paired without choosing between candidates.
     marker: Option<(usize, usize)>,
-    /// The new text.
-    new_units: Vec<u16>,
 }
 
-impl TextChange {
-    /// The minimal edit from `old` to `new`.
-    pub(super) fn between(old: &[u16], new: &[u16]) -> Self {
-        let prefix = old
-            .iter()
-            .zip(new)
-            .take_while(|(left, right)| left == right)
-            .count();
-        let limit = old.len().min(new.len()) - prefix;
-        let suffix = old
+impl Splice {
+    fn minimal(old: &[u16], new: &[u16], old_at: usize, new_at: usize) -> Self {
+        let prefix = old.iter().zip(new).take_while(|(l, r)| l == r).count();
+        let suffix = old[prefix..]
             .iter()
             .rev()
-            .zip(new.iter().rev())
-            .take(limit)
-            .take_while(|(left, right)| left == right)
+            .zip(new[prefix..].iter().rev())
+            .take_while(|(l, r)| l == r)
             .count();
-        let marker = |units: &[u16]| {
+        Self::with_edges(old, new, old_at, new_at, prefix, suffix)
+    }
+
+    fn with_edges(
+        old: &[u16],
+        new: &[u16],
+        old_at: usize,
+        new_at: usize,
+        prefix: usize,
+        suffix: usize,
+    ) -> Self {
+        let marker = |units: &[u16], at| {
             let mut positions = units[prefix..units.len() - suffix]
                 .iter()
                 .enumerate()
                 .filter(|(_, unit)| **unit == u16::from(b'*'));
             let (position, _) = positions.next()?;
-            positions.next().is_none().then_some(prefix + position)
+            positions.next().is_none().then_some(at + prefix + position)
         };
         Self {
-            marker: marker(old).zip(marker(new)),
-            start: prefix,
-            old_end: old.len() - suffix,
-            new_end: new.len() - suffix,
+            marker: marker(old, old_at).zip(marker(new, new_at)),
+            start: old_at + prefix,
+            old_end: old_at + old.len() - suffix,
+            new_start: new_at + prefix,
+            new_end: new_at + new.len() - suffix,
+        }
+    }
+
+    fn resized(&self) -> bool {
+        self.old_end - self.start != self.new_end - self.new_start
+    }
+
+    fn inside(&self, pos: usize) -> bool {
+        self.start < pos && pos < self.old_end
+    }
+}
+
+/// Ordered, disjoint edits. The unchanged gaps keep their original content
+/// and move by the cumulative delta of the preceding splices.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct TextChange {
+    edits: Vec<Splice>,
+    resized: bool,
+    old_len: usize,
+    new_units: Vec<u16>,
+}
+
+impl TextChange {
+    pub(super) fn between(old: &[u16], new: &[u16]) -> Self {
+        Self {
+            edits: vec![Splice::minimal(old, new, 0, 0)],
             old_len: old.len(),
+            resized: old.len() != new.len(),
             new_units: new.to_vec(),
         }
+    }
+
+    pub(super) fn with_edges(old: &[u16], new: &[u16], prefix: usize, suffix: usize) -> Self {
+        Self {
+            edits: vec![Splice::with_edges(old, new, 0, 0, prefix, suffix)],
+            old_len: old.len(),
+            resized: old.len() != new.len(),
+            new_units: new.to_vec(),
+        }
+    }
+
+    /// Resolve each selected paragraph on the actual atom. Keep its CR
+    /// outside the splice even when the replacement itself contains CRs.
+    pub(super) fn paragraphs(
+        old: &[u16],
+        new: Vec<u16>,
+        selected: &[usize],
+        units: usize,
+    ) -> Result<Self> {
+        let invalid = || Error::Refused(Refusal::DependencyClosure);
+        let mut edits = Vec::with_capacity(selected.len());
+        let mut selected = selected.iter().copied().peekable();
+        let (mut old_at, mut new_at) = (0usize, 0usize);
+        for (i, part) in old.split(|&unit| unit == PARAGRAPH_MARK).enumerate() {
+            let replace = selected.next_if_eq(&i).is_some();
+            let len = if replace { units } else { part.len() };
+            let end = new_at.checked_add(len).ok_or_else(invalid)?;
+            let updated = new.get(new_at..end).ok_or_else(invalid)?;
+            if replace && part != updated {
+                edits.push(Splice::minimal(part, updated, old_at, new_at));
+            } else if part != updated {
+                return Err(invalid());
+            }
+            old_at += part.len() + 1;
+            if old_at <= old.len() && new.get(end) != Some(&PARAGRAPH_MARK) {
+                return Err(invalid());
+            }
+            new_at = end + 1;
+        }
+        if new_at != new.len() + 1 || selected.next().is_some() {
+            return Err(invalid());
+        }
+        Ok(Self {
+            // Opposite length changes can cancel in the final text. Check
+            // once here and reuse the result for all links and bookmarks.
+            resized: edits.iter().any(Splice::resized),
+            edits,
+            old_len: old.len(),
+            new_units: new,
+        })
+    }
+
+    pub(super) fn resized(&self) -> bool {
+        self.resized
+    }
+
+    fn at(&self, pos: usize) -> Option<&Splice> {
+        let n = self.edits.partition_point(|edit| edit.start <= pos);
+        self.edits.get(..n)?.last()
     }
 
     /// The text units of an encoded text atom payload.
@@ -96,12 +180,16 @@ impl TextChange {
     /// end, and at the end of the replacement from inside it (the run that
     /// holds the span's start takes the replacement).
     fn boundary(&self, position: usize) -> usize {
-        if position <= self.start {
-            position
-        } else if position >= self.old_end {
-            (position - self.old_end).saturating_add(self.new_end)
+        let Some(edit) = self.at(position) else {
+            return position;
+        };
+        if position == edit.start {
+            edit.new_start
+        } else if position >= edit.old_end || edit.resized() {
+            edit.new_end + position.saturating_sub(edit.old_end)
         } else {
-            self.new_end
+            // A same-length change leaves character run boundaries intact.
+            edit.new_start + (position - edit.start)
         }
     }
 
@@ -115,19 +203,24 @@ impl TextChange {
         }
         let limit = self.new_len().checked_add(1)?;
         let map = |position: usize, after: bool| {
-            if position < self.start || (position == self.start && !after) {
-                position
-            } else if position >= self.old_end {
-                self.new_end.saturating_add(position - self.old_end)
+            let Some(edit) = self.at(position) else {
+                return position;
+            };
+            if position == edit.start && !after {
+                edit.new_start
+            } else if position >= edit.old_end {
+                edit.new_end.saturating_add(position - edit.old_end)
             } else {
-                position.min(self.new_end)
+                edit.new_start
+                    .saturating_add(position - edit.start)
+                    .min(edit.new_end)
             }
         };
         // An insertion at a range's start precedes the old subject. An
         // insertion at its end follows it.
         let left = map(begin, true);
         let right = map(end, false);
-        let inside = |p| self.start < p && p < self.old_end;
+        let inside = |p| self.at(p).is_some_and(|edit| edit.inside(p));
         let clamped = inside(begin) || inside(end) || right > limit;
         let range = (left.min(limit), right.min(limit), clamped);
         let boundary = |pos: usize| {
@@ -153,7 +246,8 @@ impl TextChange {
         {
             return Some(crate::Defect::RemovedEmptyTextInteraction);
         }
-        (self.start < begin && end < self.old_end)
+        self.at(begin)
+            .is_some_and(|edit| edit.start < begin && end < edit.old_end)
             .then_some(crate::Defect::RemovedReplacedTextInteraction)
     }
 
@@ -181,19 +275,23 @@ impl TextChange {
         Ok(true)
     }
 
-    /// Whether the one surviving metacharacter changes position within the edit.
+    /// Whether a surviving metacharacter changes position within its splice.
     pub(super) fn moves_marker(&self) -> bool {
-        self.marker.is_some_and(|(old, new)| old != new)
+        self.edits.iter().any(|e| {
+            e.marker
+                .is_some_and(|(old, new)| old - e.start != new - e.new_start)
+        })
     }
 
     /// The moved position of a field with an identifiable surviving character.
     fn field(&self, position: usize) -> Option<usize> {
-        if position < self.start {
-            Some(position)
-        } else if position >= self.old_end {
-            (position - self.old_end).checked_add(self.new_end)
+        let Some(edit) = self.at(position) else {
+            return Some(position);
+        };
+        if position >= edit.old_end {
+            (position - edit.old_end).checked_add(edit.new_end)
         } else {
-            self.marker
+            edit.marker
                 .and_then(|(old, new)| (old == position).then_some(new))
         }
     }
@@ -702,10 +800,11 @@ impl PositionedRange {
                 record,
                 kind,
             } => {
-                if change
-                    .marker
-                    .is_some_and(|(old, new)| old == position && old != new)
-                {
+                if change.at(position).is_some_and(|edit| {
+                    edit.marker.is_some_and(|(old, new)| {
+                        old == position && old - edit.start != new - edit.new_start
+                    })
+                }) {
                     return Ok(Some((crate::Defect::EditedTextRange, kind)));
                 }
                 (change.field(position).is_some(), record)
@@ -725,7 +824,7 @@ impl PositionedRange {
                         Err(Error::Refused(Refusal::TextRangeDependency { record }))
                     };
                 }
-                if change.old_len == change.new_len() {
+                if !change.resized() {
                     return Ok(None);
                 }
                 let (_, _, clamped) = change

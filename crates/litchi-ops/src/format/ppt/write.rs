@@ -17,6 +17,7 @@ use std::mem::size_of;
 
 use litchi_core::{FileFormat, Position};
 use litchi_ppt::Anchor;
+use litchi_ppt::slide_order::{ShapeTextReplacement, SlideAdvance, SlideTransitionVisual};
 use litchi_ppt::text_edit::Target as NativeTarget;
 
 use super::node::Node;
@@ -77,6 +78,7 @@ pub(crate) struct WriteCommit {
 
 #[derive(Debug, Clone, Default)]
 struct ShapeValues {
+    drawing: Vec<litchi_ppt::slide_order::DrawingChange>,
     text: Option<String>,
     geometry: [Option<i64>; 4],
     flips: [Option<bool>; 2],
@@ -101,17 +103,30 @@ impl ShapeValues {
             } else {
                 0
             })
+            .saturating_add(self.drawing.iter().fold(0usize, |n, d| {
+                use litchi_ppt::slide_order::DrawingChange::*;
+                n.saturating_add(size_of_val(d)).saturating_add(match d {
+                    Name(s) | Description(s) => s.len(),
+                    _ => 0,
+                })
+            }))
             .saturating_add(2 * size_of::<usize>())
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Default)]
 struct SlideValues {
-    hidden: bool,
+    speed: Option<litchi_ppt::TransitionSpeed>,
+    notes: Option<String>,
+    hidden: Option<bool>,
+    advance_click: Option<bool>,
+    advance_time: Option<Option<u32>>,
+    effect: Option<(litchi_ppt::TransitionType, litchi_ppt::TransitionDirection)>,
 }
 
 #[derive(Debug, Clone)]
 struct ShapePlan {
+    drawing: Vec<litchi_ppt::slide_order::DrawingChange>,
     target: NativeTarget,
     text: Option<String>,
     anchor: Option<Anchor>,
@@ -121,7 +136,9 @@ struct ShapePlan {
 #[derive(Debug, Clone, Copy)]
 struct SlidePlan {
     position: Position,
-    hidden: bool,
+    hidden: Option<bool>,
+    advance: Option<SlideAdvance>,
+    visual: Option<SlideTransitionVisual>,
 }
 
 #[derive(Debug, Clone)]
@@ -132,6 +149,18 @@ struct NotesPlan {
 
 #[derive(Debug, Clone)]
 enum Plan {
+    Element(elements::Action),
+    Paragraphs {
+        replacement: ShapeTextReplacement,
+        count: usize,
+    },
+    Ruler {
+        target: NativeTarget,
+        paragraph: Option<Position>,
+        margin: Option<i16>,
+        indent: Option<i16>,
+    },
+    Preferences(litchi_ppt::slide_order::Preferences),
     Dimensions(litchi_ppt::DocumentDimensions),
     Shape(ShapePlan),
     Slide(SlidePlan),
@@ -154,6 +183,11 @@ enum TargetIdentity {
     Equation {
         slide: usize,
         shape: u32,
+    },
+    Row {
+        slide: usize,
+        shape: usize,
+        row: usize,
     },
     Cell {
         slide: usize,
@@ -218,16 +252,271 @@ pub(crate) fn set_with_snapshot_budget<'p, 'v>(
     file.admit_edit_for_write()?;
     let props = Props::from_props(props)?;
     if crate::format::ole_metadata::is_target(&target) {
+        authored_charge(&props, 1, limits)?;
         return file.set_metadata(&props, limits);
     }
-    let nodes = resolve_nodes(file, &target, limits)?;
-    if let Some(commit) = elements::set(file, &nodes, &props, limits) {
-        return commit;
+    let mut nodes = resolve_nodes(file, &target, limits)?;
+    let authored = authored_charge(&props, nodes.len(), limits)?;
+    // Metadata and equation inputs are validated in full by their own
+    // typed owners. Neither permits mixing with primary record changes.
+    let root_metadata = matches!(nodes.as_slice(), [root] if root.element() == Kind::Presentation)
+        && props.iter().any(|(key, _)| {
+            super::spec::METADATA_KEYS
+                .iter()
+                .any(|k| key.eq_ignore_ascii_case(k))
+        });
+    let equations = nodes.iter().any(|node| node.element() == Kind::Equation);
+    if equations && nodes.iter().any(|node| node.element() != Kind::Equation) {
+        return Err(unsupported_target(
+            "one PPT write cannot mix equations with other targets",
+        ));
     }
-    let plans = build_plans(nodes, &props, limits)?;
-    let native = stage_plans(file, plans, limits, snapshot_budget)?;
+    if props.len() > 1 {
+        if root_metadata {
+            return file.set_root_metadata(&props, limits);
+        }
+        if equations {
+            return equations::set_equations(file, &nodes, &props, limits);
+        }
+    }
+    // A matching property can still be part of an invalid combination.
+    // Resolve and admit every multi-property request on every target before
+    // comparing any values, without opening a mutable native transaction.
+    let all = if props.len() >= 128 {
+        u128::MAX
+    } else {
+        (1u128 << props.len()) - 1
+    };
+    let mut masks = vec![all; nodes.len()];
+    let complete = if root_metadata || equations {
+        None
+    } else {
+        match plan_set(file, &nodes, &props, &masks, limits) {
+            Ok(batch) => {
+                admit_plans(&batch.plans, &batch.spans, authored, limits)?;
+                Some(batch)
+            },
+            // A single projected value can have no writable encoding (for
+            // example an unknown transition or a grouped run). Charge the
+            // selection and require exact identity on every target. Never
+            // discard a compound conflict or a resource error this way.
+            Err(error)
+                if props.len() == 1
+                    && matches!(
+                        error.code(),
+                        Code::InvalidValue
+                            | Code::UnsupportedCapability
+                            | Code::UnsupportedType
+                            | Code::OutOfRange
+                    ) =>
+            {
+                bound(
+                    LimitKind::StagedBytes,
+                    authored.saturating_add(nodes.len().saturating_mul(size_of::<Plan>())),
+                    limits.max_staged_bytes(),
+                )?;
+                for node in &nodes {
+                    if remaining(node, &props, limits)? != 0 {
+                        return Err(error);
+                    }
+                }
+                return identity_commit(file, limits, snapshot_budget);
+            },
+            Err(error) => return Err(error),
+        }
+    };
+    for (mask, node) in masks.iter_mut().zip(&nodes) {
+        *mask = remaining(node, &props, limits)? & all;
+    }
+    if masks.iter().all(|&m| m == 0) {
+        return identity_commit(file, limits, snapshot_budget);
+    }
+    if root_metadata {
+        return file.set_root_metadata(&props, limits);
+    }
+    let prepared = if let Some(batch) = complete.filter(|_| masks.iter().all(|&m| m == all)) {
+        batch
+    } else {
+        let mut active = masks.iter();
+        nodes.retain(|_| active.next() != Some(&0));
+        masks.retain(|m| *m != 0);
+        if equations {
+            return equations::set_equations(file, &nodes, &props, limits);
+        }
+        plan_set(file, &nodes, &props, &masks, limits)?
+    };
+    // The prepared targets own their data. Release the query's slide and
+    // shape projections before opening the native edit.
+    drop(nodes);
+    drop(masks);
+    let native = stage_plans(
+        file,
+        prepared.plans,
+        &prepared.spans,
+        limits,
+        snapshot_budget,
+    )?;
     file.check_source_for_write()?;
     finish_commit(file, native, limits)
+}
+
+/// Direct shape and coalesced text writes must observe the same style
+/// ownership check as edits addressed through paragraph nodes.
+fn check_shape_text(file: &Ppt, slide: usize, shape_id: u32) -> Result<()> {
+    file.reader()?
+        .shared_shape_text_runs(slide, shape_id)
+        .map_err(|e| text_edit_error(e.into()))?;
+    Ok(())
+}
+
+/// Keep readable display text available even when its native style table
+/// cannot be edited without loss.
+pub(super) fn text_edit_error(error: Error) -> Error {
+    if error.code() == Code::CorruptFile {
+        unsupported_target(
+            "repair the unresolved native text style in PowerPoint before editing text",
+        )
+    } else {
+        error
+    }
+}
+
+/// Count every authored scalar at each target before copying it into plans.
+/// Typed, fixed-width values are covered by their native actions.
+fn authored_charge(props: &Props<'_>, count: usize, limits: &SemanticLimits) -> Result<usize> {
+    let bytes = props
+        .iter()
+        .fold(0usize, |sum, (_, value)| {
+            let bytes = match value {
+                crate::PropValue::List(items) => {
+                    let separators = items
+                        .len()
+                        .saturating_sub(1)
+                        .saturating_mul(litchi_core::metadata::keywords::JOINER.len());
+                    items
+                        .iter()
+                        .fold(separators, |n, item| n.saturating_add(item.len()))
+                },
+                _ => value.as_text().map_or(0, str::len),
+            };
+            sum.saturating_add(bytes)
+        })
+        .saturating_mul(count);
+    bound(LimitKind::StagedBytes, bytes, limits.max_staged_bytes())?;
+    Ok(bytes)
+}
+
+/// The complete assignment and the actual native staging use one budget.
+/// Count owned payloads at least at their authored size, including any
+/// extra content retained to rebuild a paragraph or an existing hyperlink.
+fn admit_plans(
+    plans: &[Plan],
+    spans: &[elements::FormatSpan],
+    authored: usize,
+    limits: &SemanticLimits,
+) -> Result<()> {
+    use elements::Action;
+    use litchi_ppt::slide_order::DrawingChange;
+    let mut actions = size_of_val(plans).saturating_add(size_of_val(spans));
+    let mut payload = 0usize;
+    for plan in plans {
+        let drawing = match plan {
+            Plan::Shape(shape) => shape.drawing.as_slice(),
+            Plan::Element(Action::CellDrawing(_, _, _, drawing)) => drawing.as_slice(),
+            _ => &[],
+        };
+        actions = actions.saturating_add(size_of_val(drawing));
+        for value in drawing {
+            if let DrawingChange::Name(s) | DrawingChange::Description(s) = value {
+                payload = payload.saturating_add(s.len());
+            }
+        }
+        let text = match plan {
+            Plan::Paragraphs { replacement, count } => {
+                actions = actions.saturating_add(count.saturating_mul(size_of::<usize>()));
+                payload = payload.saturating_add(replacement.text().len());
+                None
+            },
+            Plan::Shape(shape) => shape.text.as_ref(),
+            Plan::Notes(notes) => Some(&notes.text),
+            Plan::Element(Action::Comment(_, _, change)) => change.text.as_ref(),
+            Plan::Element(Action::Run(_, _, _, text)) => text.as_ref(),
+            Plan::Element(Action::CellText(_, _, _, text)) => Some(text),
+            Plan::Element(Action::Link(_, Some(click))) => {
+                if let litchi_ppt::hyperlink::Target::Url(url) = &click.target {
+                    payload = payload.saturating_add(url.len());
+                }
+                click.tooltip.as_ref()
+            },
+            _ => None,
+        };
+        payload = payload.saturating_add(text.map_or(0, String::len));
+    }
+    bound(
+        LimitKind::StagedBytes,
+        actions.saturating_add(authored.max(payload)),
+        limits.max_staged_bytes(),
+    )
+}
+
+struct Prepared {
+    plans: Vec<Plan>,
+    spans: Vec<elements::FormatSpan>,
+}
+
+fn plan_set(
+    file: &Ppt,
+    nodes: &[Node<'_>],
+    props: &Props<'_>,
+    masks: &[u128],
+    limits: &SemanticLimits,
+) -> Result<Prepared> {
+    let pending = Assignments { props, masks };
+    if let Some(result) = elements::plan(file, nodes, &pending, limits) {
+        return Ok(Prepared {
+            plans: result?,
+            spans: Vec::new(),
+        });
+    }
+    let class = TargetClass::of(&nodes[0]);
+    if nodes.iter().any(|n| TargetClass::of(n) != class) {
+        return Err(unsupported_target(
+            "one PPT write cannot mix target classes",
+        ));
+    }
+    if class == TargetClass::Paragraph
+        && props.len() == 1
+        && props
+            .iter()
+            .any(|(key, _)| key.eq_ignore_ascii_case("text"))
+    {
+        return Ok(Prepared {
+            plans: build_paragraph_plans(nodes, props, limits)?,
+            spans: Vec::new(),
+        });
+    }
+    // Keep paragraph replacements on the same body together, and prepare
+    // each distinct subset against the original immutable presentation.
+    let mut groups = std::collections::BTreeMap::<u128, Vec<Node<'_>>>::new();
+    for (node, mask) in nodes.iter().cloned().zip(masks.iter()) {
+        groups.entry(*mask).or_default().push(node);
+    }
+    let mut plans = Vec::new();
+    let mut spans = Vec::new();
+    for (mask, nodes) in groups {
+        let requested = pending.subset(mask);
+        let requested = ruler_plans(&nodes, &requested, &mut plans, limits)?;
+
+        let formatting = elements::body_formats(&nodes, &requested, limits)?;
+        let ordinary = if let Some((rest, extra)) = formatting {
+            spans.extend(extra);
+            rest
+        } else {
+            requested
+        };
+        plans.extend(build_plans(nodes, &ordinary, limits)?);
+    }
+    Ok(Prepared { plans, spans })
 }
 
 /// Remove one slide or every slide selected by a scoped query.
@@ -474,6 +763,98 @@ pub(crate) fn swap_with_limits<'p, 'q>(
     finish_commit(file, native, limits)
 }
 
+/// A bit in the mask names an authored property, in wire order. The
+/// registry already bounds shape assignments to at most 128 distinct keys.
+struct Assignments<'p> {
+    props: &'p Props<'p>,
+    masks: &'p [u128],
+}
+impl Assignments<'_> {
+    fn at(&self, index: usize) -> Props<'_> {
+        self.subset(self.masks[index])
+    }
+    fn subset(&self, mask: u128) -> Props<'_> {
+        let mut result = Props::new();
+        for (i, (k, v)) in self.props.iter().enumerate() {
+            if mask == u128::MAX || mask & (1 << i) != 0 {
+                result.push(k.reborrow(), v.reborrow());
+            }
+        }
+        result
+    }
+}
+
+/// Compare each property only after admitting the complete assignment.
+fn remaining(node: &Node<'_>, props: &Props<'_>, limits: &SemanticLimits) -> Result<u128> {
+    let kind = node.property_kind();
+    let table = super::capability_props(kind.name()).unwrap_or(kind.spec().props);
+    if props.is_empty() || props.len() > 128 || props.len() > table.len() {
+        return Ok(u128::MAX);
+    }
+    let mut level = None;
+    let mut dependent = 0u128;
+    let mut current = None;
+    let mut mask = 0;
+    for (i, (key, requested)) in props.iter().enumerate() {
+        let Some(spec) = table
+            .iter()
+            .find(|s| s.access.set && key.eq_ignore_ascii_case(s.name))
+        else {
+            return Ok(u128::MAX);
+        };
+        if spec.name == "level" {
+            level = Some(i);
+        } else if super::spec::is_character_key(spec.name) {
+            dependent |= 1 << i;
+        }
+        if let Some(text) = requested.as_text() {
+            bound(
+                LimitKind::StagedBytes,
+                text.len(),
+                limits.max_staged_bytes(),
+            )?;
+        }
+        if spec.name == "text"
+            && let Ok(Some(text)) = node.text_member()
+        {
+            if requested.as_text() != Some(text.as_ref()) {
+                mask |= 1 << i;
+            }
+            continue;
+        }
+        let Some(format) = current
+            .get_or_insert_with(|| {
+                node.project_values(true)
+                    .ok()
+                    .map(|v| v.collect::<Vec<_>>())
+            })
+            .as_ref()
+        else {
+            return Ok(u128::MAX);
+        };
+        let equal = format
+            .iter()
+            .find(|p| p.key() == spec.name)
+            .is_some_and(|p| {
+                let value = p.value();
+                requested
+                    .with_coerced(spec.ty, |v| Ok(v == Some(value.as_scalar())))
+                    .unwrap_or(false)
+                    || requested.as_text().is_some_and(|s| s == value.to_string())
+            });
+        if !equal {
+            mask |= 1 << i;
+        }
+    }
+    // A new level changes the source of inherited paragraph, character
+    // and ruler values. Their native owners compare with the destination
+    // style after resolving the level and before materializing an override.
+    if level.is_some_and(|i| mask & (1 << i) != 0) {
+        mask |= dependent;
+    }
+    Ok(mask)
+}
+
 fn resolve_nodes<'f>(
     file: &'f Ppt,
     target: &TargetArg<'_>,
@@ -483,12 +864,11 @@ fn resolve_nodes<'f>(
     let mut seen = HashSet::new();
     let nav = Nav::new(file);
     if let Some(path) = target.path() {
-        append_node(
-            &mut nodes,
-            &mut seen,
-            crate::path::resolve::get(&nav, path)?,
-            limits,
-        )?;
+        let node = crate::path::resolve::get(&nav, path)?;
+        bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
+        // One path needs no target deduplication. The owner checks native
+        // editability if the requested value differs.
+        nodes.push(node);
     } else if let Some(query) = target.query() {
         let walk = crate::query::run(nav, query)?;
         if !walk.plan().diagnostics().is_empty() {
@@ -760,6 +1140,16 @@ fn append_node<'f>(
                 ));
             },
         },
+        Kind::Row => match (node.native_shape_target(), node.element_item()) {
+            (Some(target), Some(super::elements::Element::Row { row, .. })) => {
+                TargetIdentity::Row {
+                    slide: target.slide().get(),
+                    shape: target.shape().get(),
+                    row: *row,
+                }
+            },
+            _ => return Err(unsupported_target("nested table rows cannot be edited")),
+        },
         Kind::Cell => match (node.native_shape_target(), node.element_item()) {
             (Some(target), Some(super::elements::Element::Cell { row, column, .. })) => {
                 TargetIdentity::Cell {
@@ -780,7 +1170,7 @@ fn append_node<'f>(
                 (node.native_shape_target(), node.paragraph_index())
             else {
                 return Err(unsupported_target(
-                    "nested PPT group shape writes are not integrated",
+                    "ungroup the shape before editing its paragraphs",
                 ));
             };
             TargetIdentity::Paragraph {
@@ -821,6 +1211,75 @@ fn append_node<'f>(
     Ok(())
 }
 
+/// Ruler offsets are shared by a paragraph level. Keep the ordinary text
+/// formatting span separate so it can never emit master-only PF masks.
+fn ruler_plans<'a>(
+    nodes: &[Node<'_>],
+    requested: &'a Props<'_>,
+    plans: &mut Vec<Plan>,
+    limits: &SemanticLimits,
+) -> Result<Props<'a>> {
+    let mut other = Props::new();
+    let mut margin = None;
+    let mut indent = None;
+    for (key, value) in requested.iter() {
+        if !key.eq_ignore_ascii_case("marginLeft") && !key.eq_ignore_ascii_case("indent") {
+            other.push(key.reborrow(), value.reborrow());
+            continue;
+        }
+        if nodes.iter().any(|node| {
+            !matches!(
+                node.property_kind(),
+                Kind::Shape | Kind::Placeholder | Kind::Paragraph
+            )
+        }) {
+            return Err(unsupported_target(
+                "a text ruler requires a shape or paragraph",
+            ));
+        }
+        let (_, entry) = super::spec::PARAGRAPH_FORMAT_TABLE.resolve(key.as_str())?;
+        entry.prepare(Operation::Set, value, |(), scalar| {
+            let Some(Scalar::Length(len)) = scalar else {
+                return Err(invalid_geometry("a ruler offset requires a length"));
+            };
+            let n = i16::try_from(master_from_emu(len.emu(), entry.spec.name)?)
+                .map_err(|_| invalid_geometry("ruler offset exceeds signed master units"))?;
+            let slot = if entry.spec.name == "indent" {
+                &mut indent
+            } else {
+                &mut margin
+            };
+            if slot.replace(n).is_some() {
+                return Err(invalid_geometry("duplicate ruler offset"));
+            }
+            Ok(())
+        })?;
+    }
+    if indent.is_some() || margin.is_some() {
+        if other.iter().any(|(k, _)| k.eq_ignore_ascii_case("text")) {
+            return Err(invalid_geometry("set text and ruler offsets separately"));
+        }
+        bound(
+            LimitKind::StagedBytes,
+            nodes.len().saturating_mul(size_of::<Plan>()),
+            limits.max_staged_bytes(),
+        )?;
+        for node in nodes {
+            let target = node
+                .native_shape_target()
+                .ok_or_else(|| unsupported_target("ruler edits need a direct slide shape"))?;
+            super::elements::shape_runs(node).map_err(text_edit_error)?;
+            plans.push(Plan::Ruler {
+                target,
+                paragraph: node.paragraph_index().map(Position::new),
+                margin,
+                indent,
+            });
+        }
+    }
+    Ok(other)
+}
+
 fn dimension_plan(
     root: &Node<'_>,
     props: &Props<'_>,
@@ -839,7 +1298,9 @@ fn dimension_plan(
         .file()
         .slide_dimensions()?
         .ok_or_else(|| unsupported_target("PPT presentation has no unique slide dimensions"))?;
-    let mut assigned = 0u8;
+    let original = size;
+    let mut prefs = litchi_ppt::slide_order::Preferences::default();
+    let mut assigned = 0u64;
     for (key, value) in props.iter() {
         let (index, entry) = PRESENTATION_TABLE.resolve(key.as_str()).map_err(|e| {
             e.with_format(FileFormat::Ppt)
@@ -856,6 +1317,14 @@ fn dimension_plan(
         assigned |= 1 << index;
         entry
             .prepare(Operation::Set, value, |setter, value| {
+                if matches!(setter, DimensionSetter::Preference) {
+                    return super::metadata::preference(
+                        root.file(),
+                        &mut prefs,
+                        entry.spec.name,
+                        value,
+                    );
+                }
                 let Some(Scalar::Length(length)) = value else {
                     unreachable!("PPT dimension coercion requires a length")
                 };
@@ -865,6 +1334,7 @@ fn dimension_plan(
                 match setter {
                     DimensionSetter::Width => size.width = native,
                     DimensionSetter::Height => size.height = native,
+                    _ => return Err(unsupported_target("unexpected document setting")),
                 }
                 Ok(())
             })
@@ -873,7 +1343,30 @@ fn dimension_plan(
                     .with_property_wire(entry.spec.name)
             })?;
     }
-    Ok(vec![Plan::Dimensions(size)])
+    if prefs.print.is_some()
+        && props
+            .iter()
+            .filter(|(k, _)| {
+                k.as_str()
+                    .get(..6)
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case("print."))
+            })
+            .count()
+            != 5
+        && litchi_ppt::PrintOptions::parse(root.file().reader()?.live_document_ref()?)?.is_none()
+    {
+        return Err(unsupported_target(
+            "supply all five print properties to create missing print settings",
+        ));
+    }
+    let mut plans = Vec::new();
+    if size != original {
+        plans.push(Plan::Dimensions(size));
+    }
+    if prefs != Default::default() {
+        plans.push(Plan::Preferences(prefs));
+    }
+    Ok(plans)
 }
 
 fn build_plans(
@@ -902,9 +1395,22 @@ fn build_plans(
         let mut kinds = Vec::new();
         for node in &nodes {
             let kind = node.property_kind();
-            if !matches!(kind, Kind::Shape | Kind::Placeholder | Kind::Picture) {
+            if !matches!(
+                kind,
+                Kind::Shape
+                    | Kind::Placeholder
+                    | Kind::Picture
+                    | Kind::Table
+                    | Kind::Group
+                    | Kind::Connector
+                    | Kind::Chart
+                    | Kind::Ole
+                    | Kind::Video
+                    | Kind::Audio
+                    | Kind::Media
+            ) {
                 return Err(unsupported_target(
-                    "PPT shape writes require a shape, placeholder or picture",
+                    "this PPT element has no native shape anchor",
                 ));
             }
             if !kinds.contains(&kind) {
@@ -938,6 +1444,12 @@ fn build_plans(
             let target = node.native_shape_target().ok_or_else(|| {
                 unsupported_target("nested PPT group shape writes are not integrated")
             })?;
+            if values.text.is_some()
+                && let Some(shape) = node.shape()
+                && super::node::has_text_body(shape)
+            {
+                check_shape_text(node.file(), target.slide().get(), shape.id())?;
+            }
             let anchor = if values.has_geometry() {
                 build_anchor(&node, &values.geometry)?
             } else {
@@ -946,6 +1458,7 @@ fn build_plans(
             plans.push(Plan::Shape(ShapePlan {
                 target,
                 text: values.text.clone(),
+                drawing: values.drawing.clone(),
                 flips: values.flips,
                 anchor,
             }));
@@ -968,7 +1481,11 @@ fn build_plans(
             return Ok(Vec::new());
         }
         let values = admit_slide_props(props, limits)?;
-        let per_target = size_of::<SlideValues>() + 2 * size_of::<usize>();
+        let per_target = values
+            .notes
+            .as_ref()
+            .map_or(0, String::len)
+            .saturating_add(size_of::<SlideValues>() + 2 * size_of::<usize>());
         let staged = nodes
             .len()
             .checked_mul(per_target)
@@ -981,12 +1498,74 @@ fn build_plans(
             .try_reserve_exact(nodes.len())
             .map_err(|source| allocation(source, "PPT slide plans"))?;
         for node in nodes {
-            plans.push(Plan::Slide(SlidePlan {
-                position: node
-                    .slide_position()
-                    .map(Position::new)
+            let position = Position::new(
+                node.slide_position()
                     .ok_or_else(|| unsupported_target("slide target has no position"))?,
+            );
+            let mut advance = None;
+            let mut visual = None;
+            if values.advance_click.is_some()
+                || values.advance_time.is_some()
+                || values.effect.is_some()
+                || values.speed.is_some()
+            {
+                let slide = node
+                    .file()
+                    .reader()?
+                    .slide_at(position.get())?
+                    .ok_or_else(|| unsupported_target("slide not found"))?;
+                let t = slide
+                    .timing()
+                    .ok_or_else(|| unsupported_target("the slide has no editable timing record"))?;
+                if values.advance_click.is_some() || values.advance_time.is_some() {
+                    let click = values.advance_click.unwrap_or(t.advance_on_click);
+                    let auto = values.advance_time.map_or(t.auto_advance, |v| v.is_some());
+                    let delay = values.advance_time.flatten().unwrap_or(t.advance_time_ms);
+                    advance = Some(
+                        SlideAdvance::new(click, auto, delay)
+                            .map_err(|_| invalid_geometry("invalid slide advance delay"))?,
+                    );
+                }
+                if values.effect.is_some() || values.speed.is_some() {
+                    let current = slide.transition()?.ok_or_else(|| {
+                        unsupported_target("the slide has no editable transition record")
+                    })?;
+                    let (kind, default_dir) = values
+                        .effect
+                        .unwrap_or((current.transition_type, current.direction));
+                    if values.speed.is_some() && kind == litchi_ppt::TransitionType::None {
+                        return Err(unsupported_target(
+                            "transition speed requires a slide effect",
+                        ));
+                    }
+                    let dir = if current.transition_type == kind {
+                        current.direction
+                    } else {
+                        default_dir
+                    };
+                    visual = Some(
+                        SlideTransitionVisual::new(
+                            kind,
+                            dir,
+                            values.speed.unwrap_or(current.speed),
+                        )
+                        .map_err(|_| {
+                            unsupported_target("this transition has no exact binary representation")
+                        })?,
+                    );
+                }
+            }
+            if let Some(text) = &values.notes {
+                plans.push(Plan::Notes(NotesPlan {
+                    position,
+                    text: text.clone(),
+                }));
+            }
+            plans.push(Plan::Slide(SlidePlan {
+                position,
                 hidden: values.hidden,
+                advance,
+                visual,
             }));
         }
         plans.sort_by_key(|plan| match plan {
@@ -1086,14 +1665,8 @@ fn build_notes_plans(
     Ok(plans)
 }
 
-/// One native shape-text replacement per shape that holds selected
-/// paragraphs: the shape's text with each selected paragraph replaced.
-///
-/// Paragraphs are the text between the binary format's paragraph marks
-/// (`\r`). Replacing one therefore rewrites its shape's whole text body under
-/// the native closure rules: formatting runs follow the minimal edit of the
-/// text, and a changed length that would cut a field, bookmark or hyperlink
-/// range is refused.
+/// One final text image and a compact selection per shape. Keep the
+/// original paragraph boundaries for the native annotation rewrite.
 fn build_paragraph_plans(
     nodes: &[Node<'_>],
     props: &Props<'_>,
@@ -1103,52 +1676,40 @@ fn build_paragraph_plans(
         return Ok(Vec::new());
     }
     let text = admit_text_prop(props, &PARAGRAPH_WRITE_TABLE, limits)?;
-    let mut by_shape =
-        std::collections::BTreeMap::<(usize, usize), (NativeTarget, Vec<String>)>::new();
-    let mut staged = 0usize;
+    let mut by_shape = std::collections::BTreeMap::new();
     for node in nodes {
-        let (Some(target), Some(index), Some(shape)) = (
-            node.native_shape_target(),
-            node.paragraph_index(),
-            node.shape(),
-        ) else {
+        let (Some(target), Some(index)) = (node.native_shape_target(), node.paragraph_index())
+        else {
             return Err(unsupported_target(
-                "nested PPT group shape writes are not integrated",
+                "ungroup the shape before editing its paragraphs",
             ));
         };
         let key = (target.slide().get(), target.shape().get());
-        let entry = match by_shape.entry(key) {
-            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                let current = shape.text().map_err(Error::from)?;
-                staged = staged
-                    .saturating_add(current.len())
-                    .saturating_add(text.len());
-                bound(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
-                let paragraphs = super::node::paragraphs(&current)
-                    .map(str::to_owned)
-                    .collect::<Vec<_>>();
-                entry.insert((target, paragraphs))
-            },
-        };
-        let paragraph = entry.1.get_mut(index).ok_or_else(|| {
-            Error::new(Code::InternalError, "PPT paragraph vanished from its shape")
-                .with_format(FileFormat::Ppt)
-        })?;
-        paragraph.clear();
-        paragraph.push_str(&text);
+        by_shape
+            .entry(key)
+            .or_insert_with(|| (target, node, Vec::new()))
+            .2
+            .push(index);
     }
     let mut plans = Vec::new();
-    plans
-        .try_reserve_exact(by_shape.len())
-        .map_err(|source| allocation(source, "PPT paragraph plans"))?;
-    for (target, paragraphs) in by_shape.into_values() {
-        plans.push(Plan::Shape(ShapePlan {
-            target,
-            text: Some(paragraphs.join("\r")),
-            anchor: None,
-            flips: [None; 2],
-        }));
+    let mut staged = 0usize;
+    for (target, node, mut indices) in by_shape.into_values() {
+        let body = node.paragraph_source()?;
+        let current = body.replacement_source().ok_or_else(|| {
+            unsupported_target("select a shape with a single text body to replace paragraphs")
+        })?;
+        indices.sort_unstable();
+        let count = indices.len();
+        let replacement = ShapeTextReplacement::for_paragraphs(target, current, indices, &text)
+            .ok_or_else(|| {
+                Error::new(Code::InternalError, "PPT paragraph vanished from its shape")
+                    .with_format(FileFormat::Ppt)
+            })?;
+        staged = staged
+            .saturating_add(replacement.text().len())
+            .saturating_add(count.saturating_mul(size_of::<usize>()));
+        bound(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
+        plans.push(Plan::Paragraphs { replacement, count });
     }
     Ok(plans)
 }
@@ -1164,6 +1725,16 @@ fn admit_shape_props(
             admit_shape_props_from_table(props, &super::spec::PICTURE_WRITE_TABLE, limits)
         },
         Kind::Shape => admit_shape_props_from_table(props, &SHAPE_WRITE_TABLE, limits),
+        Kind::Table => admit_shape_props_from_table(props, &super::spec::TABLE_FRAME, limits),
+        Kind::Group => admit_shape_props_from_table(props, &super::spec::GROUP_FRAME, limits),
+        Kind::Connector => {
+            admit_shape_props_from_table(props, &super::spec::CONNECTOR_FRAME, limits)
+        },
+        Kind::Chart => admit_shape_props_from_table(props, &super::spec::CHART_FRAME, limits),
+        Kind::Ole => admit_shape_props_from_table(props, &super::spec::OLE_FRAME, limits),
+        Kind::Video => admit_shape_props_from_table(props, &super::spec::MEDIA_FRAME, limits),
+        Kind::Audio => admit_shape_props_from_table(props, &super::spec::MEDIA_FRAME, limits),
+        Kind::Media => admit_shape_props_from_table(props, &super::spec::MEDIA_FRAME, limits),
         _ => unreachable!("shape registry admission received an unsupported kind"),
     }
 }
@@ -1199,6 +1770,13 @@ fn admit_shape_props_from_table<const N: usize, const A: usize>(
         seen_properties |= bit;
         entry
             .prepare(Operation::Set, value, |setter, value| match setter {
+                ShapeSetter::Drawing => {
+                    if let Some(Scalar::Text(s)) = value {
+                        bound(LimitKind::StagedBytes, s.len(), limits.max_staged_bytes())?;
+                    }
+                    super::styles::admit(&mut values.drawing, entry.spec.name, value)
+                        .map_err(|e| e.with_property_wire(entry.spec.name))
+                },
                 ShapeSetter::Text => {
                     let text = match value {
                         Some(Scalar::Text(value)) => value,
@@ -1242,7 +1820,11 @@ fn admit_shape_props_from_table<const N: usize, const A: usize>(
             })
             .map_err(|error| error.with_format(FileFormat::Ppt))?;
     }
-    if values.text.is_none() && !values.has_geometry() && values.flips == [None; 2] {
+    if values.drawing.is_empty()
+        && values.text.is_none()
+        && !values.has_geometry()
+        && values.flips == [None; 2]
+    {
         return Err(Error::new(
             Code::InvalidArgument,
             "the PPT shape write has no writable property",
@@ -1252,8 +1834,8 @@ fn admit_shape_props_from_table<const N: usize, const A: usize>(
     Ok(values)
 }
 
-fn admit_slide_props(props: &Props<'_>, _limits: &SemanticLimits) -> Result<SlideValues> {
-    let mut hidden = None;
+fn admit_slide_props(props: &Props<'_>, limits: &SemanticLimits) -> Result<SlideValues> {
+    let mut values = SlideValues::default();
     let mut seen_properties = 0_u128;
     for (key, value) in props.iter() {
         let (index, entry) = SLIDE_WRITE_TABLE.resolve(key.as_str()).map_err(|error| {
@@ -1279,23 +1861,99 @@ fn admit_slide_props(props: &Props<'_>, _limits: &SemanticLimits) -> Result<Slid
         seen_properties |= bit;
         entry
             .prepare(Operation::Set, value, |setter, value| match setter {
+                SlideSetter::AdvanceClick => {
+                    let Some(Scalar::Bool(v)) = value else {
+                        unreachable!("click type")
+                    };
+                    values.advance_click = Some(v);
+                    Ok(())
+                },
+                SlideSetter::AdvanceTime => {
+                    values.advance_time = Some(match value {
+                        Some(Scalar::Int(v)) => Some(
+                            u32::try_from(v)
+                                .map_err(|_| invalid_geometry("invalid advance time"))?,
+                        ),
+                        None => None,
+                        _ => unreachable!("delay type"),
+                    });
+                    Ok(())
+                },
+                SlideSetter::Speed => {
+                    use litchi_ppt::TransitionSpeed;
+                    values.speed = Some(match value {
+                        Some(Scalar::Token("slow")) => TransitionSpeed::Slow,
+                        Some(Scalar::Token("medium")) => TransitionSpeed::Medium,
+                        Some(Scalar::Token("fast")) => TransitionSpeed::Fast,
+                        _ => return Err(invalid_geometry("unknown slide transition speed")),
+                    });
+                    Ok(())
+                },
+                SlideSetter::Notes => {
+                    let Some(Scalar::Text(text)) = value else {
+                        return Err(invalid_geometry("expected speaker notes text"));
+                    };
+                    bound(
+                        LimitKind::StagedBytes,
+                        text.len(),
+                        limits.max_staged_bytes(),
+                    )?;
+                    values.notes = Some(text.to_owned());
+                    Ok(())
+                },
+                SlideSetter::Transition => {
+                    let Some(Scalar::Text(v)) = value else {
+                        unreachable!("transition type")
+                    };
+                    values.effect = Some(transition_effect(v)?);
+                    Ok(())
+                },
                 SlideSetter::Hidden => {
                     let Some(Scalar::Bool(value)) = value else {
                         unreachable!("PPT hidden coercion returned a non-boolean scalar");
                     };
-                    hidden = Some(value);
+                    values.hidden = Some(value);
                     Ok(())
                 },
             })
             .map_err(|error| error.with_format(FileFormat::Ppt))?;
     }
-    hidden.map(|hidden| SlideValues { hidden }).ok_or_else(|| {
-        Error::new(
-            Code::InvalidArgument,
-            "the PPT slide write requires the `hidden` property",
-        )
-        .with_format(FileFormat::Ppt)
-    })
+    Ok(values)
+}
+
+fn transition_effect(
+    name: &str,
+) -> Result<(litchi_ppt::TransitionType, litchi_ppt::TransitionDirection)> {
+    use litchi_ppt::{TransitionDirection as D, TransitionType as T};
+    let supported = [
+        (T::None, D::None),
+        (T::Cut, D::ThroughBlack),
+        (T::Blinds, D::Vertical),
+        (T::Checkerboard, D::Horizontal),
+        (T::Cover, D::FromLeft),
+        (T::Dissolve, D::None),
+        (T::Fade, D::None),
+        (T::Uncover, D::FromLeft),
+        (T::RandomBars, D::Horizontal),
+        (T::Strips, D::LeftUp),
+        (T::Wipe, D::FromLeft),
+        (T::Box, D::Out),
+        (T::Split, D::HorizontalOut),
+        (T::Diamond, D::None),
+        (T::Plus, D::None),
+        (T::Wedge, D::None),
+        (T::Push, D::FromLeft),
+        (T::Comb, D::Horizontal),
+        (T::Newsflash, D::None),
+        (T::AlphaFade, D::None),
+        (T::Wheel, D::Spokes1),
+        (T::Circle, D::None),
+        (T::Random, D::None),
+    ];
+    supported
+        .into_iter()
+        .find(|(kind, _)| super::node::transition(*kind).eq_ignore_ascii_case(name))
+        .ok_or_else(|| invalid_geometry("unsupported binary slide transition effect"))
 }
 
 fn build_anchor(node: &Node<'_>, geometry: &[Option<i64>; 4]) -> Result<Option<Anchor>> {
@@ -1352,19 +2010,31 @@ fn build_anchor(node: &Node<'_>, geometry: &[Option<i64>; 4]) -> Result<Option<A
         invalid_geometry("PPT height is outside native range").with_property_wire("height")
     })?;
 
-    if let (Ok(left), Ok(top), Ok(right), Ok(bottom)) = (
+    let anchor = if let (Ok(l), Ok(t), Ok(r), Ok(b)) = (
         i16::try_from(left),
         i16::try_from(top),
         i16::try_from(right),
         i16::try_from(bottom),
     ) {
-        return Anchor::small(left, top, right, bottom)
-            .map(Some)
-            .map_err(native_anchor_error);
+        Anchor::small(l, t, r, b)
+    } else {
+        Anchor::full(left, top, right, bottom)
     }
-    Anchor::full(left, top, right, bottom)
+    .map_err(native_anchor_error)?;
+    let angle = if let (Some(shape), Some(index)) = (node.shape(), node.slide_position()) {
+        let slide = node
+            .file()
+            .reader()?
+            .slide_at(index)?
+            .ok_or_else(|| unsupported_target("the slide is missing"))?;
+        super::node::visual::ShapeStyle::read(&slide, shape.id(), node.file().reader()?)?.rotation
+    } else {
+        0
+    };
+    anchor
+        .for_rotation(0, angle)
         .map(Some)
-        .map_err(native_anchor_error)
+        .map_err(|_| unsupported_target("the rotated frame cannot represent this centre exactly"))
 }
 
 pub(super) fn master_from_emu(value: i64, property: &'static str) -> Result<i64> {
@@ -1423,20 +2093,34 @@ where
 fn stage_plans(
     file: &Ppt,
     plans: Vec<Plan>,
-    _limits: &SemanticLimits,
+    spans: &[elements::FormatSpan],
+    limits: &SemanticLimits,
     snapshot_budget: usize,
 ) -> Result<litchi_ppt::Commit> {
+    admit_plans(&plans, spans, 0, limits)?;
     let operations = plans
         .iter()
         .map(|plan| match plan {
             Plan::Shape(plan) => {
                 usize::from(plan.text.is_some())
                     + usize::from(plan.anchor.is_some())
+                    + usize::from(!plan.drawing.is_empty())
                     + usize::from(plan.flips != [None; 2])
             },
-            Plan::Slide(_) | Plan::Notes(_) | Plan::Dimensions(_) => 1,
+            Plan::Slide(plan) => {
+                usize::from(plan.hidden.is_some())
+                    + usize::from(plan.advance.is_some())
+                    + usize::from(plan.visual.is_some())
+            },
+            Plan::Paragraphs { .. } => 1,
+            Plan::Notes(_)
+            | Plan::Dimensions(_)
+            | Plan::Preferences(_)
+            | Plan::Ruler { .. }
+            | Plan::Element(_) => 1,
         })
-        .sum::<usize>();
+        .sum::<usize>()
+        .saturating_add(spans.len());
     let maximum = litchi_ppt::package::edit::MAX_OPERATIONS;
     if operations > maximum {
         return Err(native_edit_error(litchi_ppt::package::edit::Error::Limit {
@@ -1456,68 +2140,131 @@ fn stage_plans(
     }
     let package = file.editable_package_for_write_with_snapshot_limit(snapshot_budget)?;
     let mut edit = package.edit().map_err(native_edit_error)?;
-    if plans.len() > 1
-        && plans.iter().all(|plan| {
-            matches!(
-                plan,
-                Plan::Shape(ShapePlan {
-                    text: Some(_),
-                    anchor: None,
-                    flips: [None, None],
-                    ..
-                })
-            )
-        })
+    for &(target, start, length, format) in spans {
+        edit.set_text_style(target, None, start..start + length, &format)
+            .map_err(native_edit_error)?;
+    }
+    let paragraphs = matches!(plans.first(), Some(Plan::Paragraphs { .. }));
+    if paragraphs
+        || plans.len() > 1
+            && plans.iter().all(|plan| {
+                matches!(
+                    plan,
+                    Plan::Shape(ShapePlan {
+                        text: Some(_),
+                        anchor: None,
+                        flips: [None, None],
+                        drawing,
+                        ..
+                    }) if drawing.is_empty()
+                )
+            })
     {
         let mut replacements = Vec::new();
         replacements
             .try_reserve_exact(plans.len())
             .map_err(|source| allocation(source, "PPT text batch"))?;
         for plan in plans {
-            if let Plan::Shape(ShapePlan {
-                target,
-                text: Some(text),
-                ..
-            }) = plan
-            {
-                replacements.push(litchi_ppt::slide_order::ShapeTextReplacement::new(
-                    target, text,
-                ));
-            }
+            replacements.push(match plan {
+                Plan::Paragraphs { replacement, .. } => replacement,
+                Plan::Shape(ShapePlan {
+                    target,
+                    text: Some(text),
+                    ..
+                }) => ShapeTextReplacement::new(target, text),
+                _ => {
+                    return Err(unsupported_target(
+                        "set paragraph text separately from formatting",
+                    ));
+                },
+            });
         }
         let chunks = replacements
             .chunks(litchi_ppt::slide_order::MAX_SHAPE_TEXT_REPLACEMENTS)
             .collect::<Vec<_>>();
-        edit.set_shape_text_chunks(&chunks)
-            .map_err(native_edit_error)?;
+        edit.set_shape_text_chunks(&chunks).map_err(|error| {
+            let error = native_edit_error(error);
+            if paragraphs && error.code() == Code::UnsupportedCapability {
+                error
+                    .with_suggestion("Check the selected paragraphs for dependent fields or links.")
+            } else {
+                error
+            }
+        })?;
         return edit.commit().map_err(native_edit_error);
     }
     for plan in plans {
         match plan {
+            Plan::Paragraphs { .. } => {
+                return Err(unsupported_target(
+                    "set paragraph text separately from formatting",
+                ));
+            },
+            Plan::Element(action) => action.stage(&mut edit).map_err(native_edit_error)?,
             Plan::Shape(plan) => {
                 if let Some(text) = plan.text {
                     edit.set_shape_text(plan.target, text)
-                        .map_err(native_edit_error)?;
-                }
-                if plan.flips != [None; 2] {
-                    edit.set_shape_flip(plan.target, plan.flips[0], plan.flips[1])
                         .map_err(native_edit_error)?;
                 }
                 if let Some(anchor) = plan.anchor {
                     edit.set_shape_anchor(plan.target, anchor)
                         .map_err(native_edit_error)?;
                 }
+                if !plan.drawing.is_empty() {
+                    edit.set_drawing(plan.target, None, &plan.drawing)
+                        .map_err(native_edit_error)?;
+                }
+                if plan.flips != [None; 2] {
+                    edit.set_shape_flip(plan.target, plan.flips[0], plan.flips[1])
+                        .map_err(native_edit_error)?;
+                }
             },
-            Plan::Dimensions(size) => edit.set_slide_dimensions(size).map_err(native_edit_error)?,
-            Plan::Slide(plan) => edit
-                .set_slide_hidden(plan.position, plan.hidden)
+            Plan::Ruler {
+                target,
+                paragraph,
+                margin,
+                indent,
+            } => edit
+                .set_text_indentation(target, paragraph, margin, indent)
                 .map_err(native_edit_error)?,
+            Plan::Preferences(prefs) => edit.set_preferences(prefs).map_err(native_edit_error)?,
+            Plan::Dimensions(size) => edit.set_slide_dimensions(size).map_err(native_edit_error)?,
+            Plan::Slide(plan) => {
+                if let Some(v) = plan.hidden {
+                    edit.set_slide_hidden(plan.position, v)
+                        .map_err(native_edit_error)?;
+                }
+                if let Some(v) = plan.advance {
+                    edit.set_slide_advance(plan.position, v)
+                        .map_err(native_edit_error)?;
+                }
+                if let Some(v) = plan.visual {
+                    edit.set_slide_transition_visual(plan.position, v)
+                        .map_err(native_edit_error)?;
+                }
+            },
             Plan::Notes(plan) => edit
                 .set_notes_text(plan.position, plan.text)
                 .map_err(native_edit_error)?,
         }
     }
     edit.commit().map_err(native_edit_error)
+}
+
+fn identity_commit(
+    file: &Ppt,
+    limits: &SemanticLimits,
+    snapshot_budget: usize,
+) -> Result<WriteCommit> {
+    bound(LimitKind::Operations, 1, limits.max_operations())?;
+    file.preflight_snapshot_bytes(snapshot_budget, 0)?;
+    let original = file.original_package_for_noop()?;
+    let native = original
+        .edit()
+        .map_err(native_edit_error)?
+        .commit()
+        .map_err(native_edit_error)?;
+    finish_commit(file, native, limits)
 }
 
 fn finish_commit(

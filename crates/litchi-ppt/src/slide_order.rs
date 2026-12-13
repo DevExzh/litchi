@@ -678,7 +678,12 @@ mod artifact {
 use artifact::Artifact;
 
 mod blank;
+mod drawing;
+pub(crate) mod effective;
 mod elements;
+mod link_cache;
+pub use drawing::{DrawingChange, DrawingDefaults};
+pub use elements::Preferences;
 pub(crate) mod records;
 
 // Snapshots memoize their artifact digest through interior mutability
@@ -726,20 +731,29 @@ impl Snapshot {
     /// so a canonical package edit cannot silently fall back to strict while
     /// processing a caller-selected source.
     pub fn from_bytes_with_options(bytes: Vec<u8>, options: OpenOptions<'_>) -> Result<Self> {
+        Self::from_artifact(bytes, options)
+    }
+
+    // Reopened text publications already have an immutable artifact. Borrow
+    // it for parsing, then retain the same allocation for the patch endpoint.
+    fn from_artifact(
+        bytes: impl AsRef<[u8]> + Into<Arc<[u8]>>,
+        options: OpenOptions<'_>,
+    ) -> Result<Self> {
         let limits = options.source_limits_value();
-        if bytes.len() > limits.max_package_bytes {
+        if bytes.as_ref().len() > limits.max_package_bytes {
             return Err(PackageError::Limit {
                 kind: crate::SourceLimitKind::InputBytes,
-                observed: bytes.len(),
+                observed: bytes.as_ref().len(),
                 maximum: limits.max_package_bytes,
             }
             .into());
         }
-        let mut package = Reader::from_reader_with_options(Cursor::new(bytes.as_slice()), options)?;
+        let mut package = Reader::from_reader_with_options(Cursor::new(bytes.as_ref()), options)?;
         let has_signature = package.contains_signature_component()?;
         let presentation = package.presentation_with_options(options)?;
         drop(package);
-        let artifact = Arc::from(bytes.into_boxed_slice());
+        let artifact = bytes.into();
         Self::from_admitted(artifact, presentation, has_signature, options)
     }
 
@@ -992,7 +1006,7 @@ impl Snapshot {
         if document_changed {
             // Outline-backed text lives in the live document: reopen so the
             // retained document structure is the published one.
-            let reopened = Self::from_bytes_with_options(bytes.to_vec(), self.open_options())?;
+            let reopened = Self::from_artifact(bytes, self.open_options())?;
             // A text atom inserted into a slide-list body moves the later
             // slides' `SlidePersistAtom` records within the list; their
             // identities, flags and placeholder counts must not change.
@@ -1018,7 +1032,7 @@ impl Snapshot {
             return Ok((reopened, changes));
         }
         if self.limits != SourceLimits::default() {
-            let reopened = Self::from_bytes_with_options(bytes.to_vec(), self.open_options())?;
+            let reopened = Self::from_artifact(bytes, self.open_options())?;
             return Ok((reopened, changes));
         }
         if bytes.len() > self.limits.max_package_bytes {
@@ -1347,6 +1361,15 @@ impl Snapshot {
         Ok(current)
     }
 
+    /// Review metadata only constrains a new publication. A cycle that
+    /// needed a read-time repair cannot serve as an exact edit base.
+    pub(crate) fn require_intact_edit_chain(&self) -> Result<()> {
+        if self.chain_repaired && !self.has_signature {
+            return Err(Error::Refused(Refusal::RepairedUserEditChain));
+        }
+        Ok(())
+    }
+
     fn require_editable(&self) -> Result<()> {
         // A signed source may still be opened for a read-only transaction.
         // The individual operation owners perform the changed/no-op split so
@@ -1357,15 +1380,7 @@ impl Snapshot {
         if self.has_signature {
             return Ok(());
         }
-        // The append-only native editor intentionally reads the UserEdit
-        // chain with strict semantics.  A tolerated cyclic chain is safe for
-        // read projection, but cannot yet be used as an edit base because
-        // appending a new edit would otherwise retain an ambiguous history.
-        // Clean packages opened under the same leniency policy remain
-        // editable; selecting a policy alone is not a refusal.
-        if self.chain_repaired {
-            return Err(Error::Refused(Refusal::RepairedUserEditChain));
-        }
+        self.require_intact_edit_chain()?;
         if self.has_review_history {
             return Err(Error::Refused(Refusal::ReviewHistoryDependency));
         }
@@ -1449,6 +1464,8 @@ pub(crate) struct NotesTextChange {
 pub struct ShapeTextReplacement {
     target: crate::text_edit::Target,
     text: String,
+    // Original paragraph ordinals and the UTF-16 width of one replacement.
+    pub(crate) paragraphs: Option<(Vec<usize>, usize)>,
 }
 
 impl ShapeTextReplacement {
@@ -1459,7 +1476,45 @@ impl ShapeTextReplacement {
         Self {
             target,
             text: text.into(),
+            paragraphs: None,
         }
+    }
+
+    /// Replace the selected zero-based paragraphs of a native text atom.
+    ///
+    /// Supply the untrimmed text, including its original carriage returns.
+    /// Each selected paragraph takes its own formatting. Returns `None` for
+    /// an empty, unsorted, repeated or out-of-bounds selection.
+    #[must_use]
+    pub fn for_paragraphs(
+        target: crate::text_edit::Target,
+        original: &str,
+        indices: Vec<usize>,
+        value: &str,
+    ) -> Option<Self> {
+        if indices.is_empty() {
+            return None;
+        }
+        let mut selected = indices.iter().copied().peekable();
+        let mut text = String::new();
+        for (index, part) in original.split('\r').enumerate() {
+            if index != 0 {
+                text.push('\r');
+            }
+            text.push_str(if selected.next_if_eq(&index).is_some() {
+                value
+            } else {
+                part
+            });
+        }
+        if selected.next().is_some() {
+            return None;
+        }
+        Some(Self {
+            target,
+            text,
+            paragraphs: Some((indices, value.encode_utf16().count())),
+        })
     }
 
     /// Semantic target in the transaction's projected slide order.
@@ -1486,7 +1541,10 @@ impl ShapeTextReplacement {
 /// counter.
 fn flatten_shape_text_chunks<'a>(
     chunks: &[&'a [ShapeTextReplacement]],
-) -> Result<(Vec<(crate::text_edit::Target, &'a str)>, usize)> {
+) -> Result<(
+    Vec<(crate::text_edit::Target, &'a ShapeTextReplacement)>,
+    usize,
+)> {
     if chunks.len() > MAX_SHAPE_TEXT_CHUNKS {
         return Err(PackageError::ResourceLimit(format!(
             "PPT shape-text chunk count {} exceeds limit {}",
@@ -1533,7 +1591,7 @@ fn flatten_shape_text_chunks<'a>(
         flattened.extend(
             chunk
                 .iter()
-                .map(|replacement| (replacement.target(), replacement.text())),
+                .map(|replacement| (replacement.target(), replacement)),
         );
     }
     Ok((flattened, replacement_bytes))
@@ -2423,7 +2481,7 @@ impl Transaction {
         }
         if self.dual_text_only {
             return self
-                .set_shape_texts_mapped(&[(target, after.as_str())])
+                .set_shape_texts(&[ShapeTextReplacement::new(target, after)])
                 .map(drop);
         }
         let text_snapshot =
@@ -2437,14 +2495,14 @@ impl Transaction {
                 // document, and an empty or missing text body gains a text
                 // atom; the batch owner publishes those bodies.
                 return self
-                    .set_shape_texts_mapped(&[(target, after.as_str())])
+                    .set_shape_texts(&[ShapeTextReplacement::new(target, after)])
                     .map(drop);
             },
             Err(error) => return Err(error.into()),
         };
         if text_edit.has_positioned_annotations() {
             return self
-                .set_shape_texts_mapped(&[(target, after.as_str())])
+                .set_shape_texts(&[ShapeTextReplacement::new(target, after)])
                 .map(drop);
         }
         let before = text_edit.text().to_string();
@@ -2456,7 +2514,7 @@ impl Transaction {
                 crate::text_edit::Refusal::IncompatibleEncoding,
             )) => {
                 return self
-                    .set_shape_texts_mapped(&[(target, after.as_str())])
+                    .set_shape_texts(&[ShapeTextReplacement::new(target, after)])
                     .map(drop);
             },
             Err(error) => return Err(error.into()),
@@ -2584,14 +2642,14 @@ impl Transaction {
 
         let mapped = replacements
             .iter()
-            .map(|replacement| (replacement.target(), replacement.text()))
+            .map(|replacement| (replacement.target(), replacement))
             .collect::<Vec<_>>();
         self.set_shape_texts_mapped(&mapped)
     }
 
     fn set_shape_texts_mapped(
         &mut self,
-        replacements: &[(crate::text_edit::Target, &str)],
+        replacements: &[(crate::text_edit::Target, &ShapeTextReplacement)],
     ) -> Result<usize> {
         if replacements.is_empty() {
             return Ok(0);
@@ -2636,7 +2694,7 @@ impl Transaction {
                     *target,
                     self.source.open_options(),
                 )?;
-                if before != *replacement {
+                if before != replacement.text() {
                     return Err(Error::Refused(Refusal::Signed));
                 }
             }

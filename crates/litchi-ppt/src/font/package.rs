@@ -41,6 +41,17 @@ impl<R: Read + Seek> Reader<R> {
 
 /// Require every unrelated stream path and payload to remain exact.
 pub(crate) fn validate_unrelated_streams(before: &[u8], after: &[u8]) -> Result<()> {
+    validate_streams(before, after, None)
+}
+
+/// Require exact content for the expected side stream as well as all
+/// unrelated streams. The persisted document and Current User have separate
+/// record-level publication checks.
+pub(crate) fn validate_streams(
+    before: &[u8],
+    after: &[u8],
+    expected: Option<(&[String], &[u8])>,
+) -> Result<()> {
     let mut old = OleFile::open(Cursor::new(before), litchi_cfb::OleFileLimits::default())?;
     let mut new = OleFile::open(Cursor::new(after), litchi_cfb::OleFileLimits::default())?;
     let mut old_paths = old.list_streams();
@@ -60,7 +71,12 @@ pub(crate) fn validate_unrelated_streams(before: &[u8], after: &[u8]) -> Result<
             continue;
         }
         let refs: Vec<_> = path.iter().map(String::as_str).collect();
-        if old.open_stream(&refs)? != new.open_stream(&refs)? {
+        let matches = if let Some((_, bytes)) = expected.filter(|(p, _)| *p == path) {
+            bytes == new.open_stream(&refs)?
+        } else {
+            old.open_stream(&refs)? == new.open_stream(&refs)?
+        };
+        if !matches {
             return Err(crate::package::Error::Corrupted(format!(
                 "font publication changed unrelated stream {}",
                 path.join("/")

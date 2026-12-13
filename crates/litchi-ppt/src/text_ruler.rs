@@ -116,6 +116,38 @@ impl TextRuler {
         })
     }
 
+    /// Preserve the tab settings and every unselected level. Only the
+    /// optional offsets change, so their presence bits follow the values.
+    pub(crate) fn encode_record(&self) -> Result<Vec<u8>> {
+        let mut mask = self.mask & 7;
+        let mut data = vec![0; 4];
+        for value in [self.level_count, self.default_tab_size]
+            .into_iter()
+            .flatten()
+        {
+            data.extend_from_slice(&value.to_le_bytes());
+        }
+        if self.tab_stops_present {
+            let count = u16::try_from(self.tab_stops.len())
+                .map_err(|_| Error::ResourceLimit("too many text ruler tabs".into()))?;
+            data.extend_from_slice(&count.to_le_bytes());
+            for stop in &self.tab_stops {
+                data.extend_from_slice(&stop.position.to_le_bytes());
+                data.extend_from_slice(&stop.alignment.to_le_bytes());
+            }
+        }
+        for (index, level) in self.levels.iter().enumerate() {
+            for (bit, field) in [(8, level.left_margin), (256, level.indent)] {
+                if let Some(value) = field {
+                    mask |= bit << index;
+                    data.extend_from_slice(&value.to_le_bytes());
+                }
+            }
+        }
+        data[..4].copy_from_slice(&mask.to_le_bytes());
+        crate::record_wire::encode(RecordType::TextRulerAtom as u16, 0, 0, &data)
+    }
+
     /// Parse a `DefaultRulerAtom` payload and require all default fields.
     ///
     /// # Errors

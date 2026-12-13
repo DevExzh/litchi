@@ -234,7 +234,7 @@ impl<'a> TextBox<'a> {
     #[must_use]
     pub fn from_container(mut container: ShapeContainer<'a>) -> Self {
         // Extract text from container if available
-        let text = container.text_content.take().unwrap_or_default();
+        let text = std::mem::take(&mut container.text_content).into_display();
         let runs = if text.is_empty() {
             Vec::new()
         } else {

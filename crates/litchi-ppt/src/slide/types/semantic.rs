@@ -560,6 +560,43 @@ impl Slide<'_> {
             .transpose()
     }
 
+    /// Whether the slide's solver controls at least one connector endpoint.
+    /// Only the connector itself is constrained, not the shapes it joins.
+    pub(crate) fn is_attached_connector(&self, id: u32) -> Result<bool> {
+        use litchi_odraw::{Children, Container, RecordKind, rule};
+
+        let Some(data) = self.drawing_payload() else {
+            return Ok(false);
+        };
+        let limits = crate::odraw::limits_for_source(self.source_limits);
+        for root in Children::new(data, limits) {
+            let drawing = Container::try_new(root?)?;
+            for child in drawing.children() {
+                let child = child?;
+                if child.kind() != RecordKind::SolverContainer {
+                    continue;
+                }
+                for record in Container::try_new(child)?.children() {
+                    let record = record?;
+                    if record.kind() != RecordKind::ConnectorRule {
+                        continue;
+                    }
+                    // Producers keep a solver record after disconnection.
+                    // Site numbers alone do not identify an attached shape.
+                    if let rule::Rule::Connector(c) = rule::from_record(record, limits)?
+                        && c.connector_shape_id() == id
+                        && [c.start_shape_id(), c.end_shape_id()]
+                            .iter()
+                            .any(|&endpoint| !matches!(endpoint, 0 | u32::MAX))
+                    {
+                        return Ok(true);
+                    }
+                }
+            }
+        }
+        Ok(false)
+    }
+
     /// Get raw slide record for advanced use cases.
     #[inline]
     pub fn record(&self) -> &Record {
@@ -590,12 +627,21 @@ impl Slide<'_> {
         let Some(drawing) = self.record.find_child(RecordType::PPDrawing) else {
             return Ok(None);
         };
-        match crate::text_edit::runs::read(
+        Self::read_text_runs(
             &drawing.data,
             self.outline_text_bodies,
             shape_id,
             self.source_limits,
-        ) {
+        )
+    }
+
+    pub(super) fn read_text_runs(
+        drawing: &[u8],
+        outline: &[crate::OutlineTextBody],
+        shape_id: u32,
+        limits: crate::SourceLimits,
+    ) -> Result<Option<crate::text_edit::TextRuns>> {
+        match crate::text_edit::runs::read(drawing, outline, shape_id, limits) {
             Ok(runs) => Ok(runs),
             // A body the run model does not cover (several text atoms, an
             // ambiguous textbox) has no run projection.
