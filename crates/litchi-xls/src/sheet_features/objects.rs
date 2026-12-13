@@ -1404,6 +1404,58 @@ impl Edit {
         self.put_group(bytes, Some(range), group.continuation)
     }
 
+    /// Change only the movement and resizing flags of a picture. Supply the
+    /// sheet index and both identifiers from [`crate::sheet_features::Drawing`].
+    /// The two anchor points retain all sub-cell offsets.
+    ///
+    /// # Errors
+    ///
+    /// Refuses ambiguous identifiers, non-picture objects, noncanonical
+    /// drawings, and missing or malformed anchors.
+    pub fn set_picture_anchor_behavior(
+        &mut self,
+        sheet: usize,
+        shape_id: u32,
+        object_id: u16,
+        behavior: crate::AnchorBehavior,
+    ) -> Result<()> {
+        self.ensure_ready()?;
+        let (_, layout) = self.sheet(sheet)?;
+        let unsupported = || {
+            refused(
+                RefusalKind::UnsupportedTarget,
+                "the picture needs one unambiguous OfficeArt shape, object and cell anchor",
+            )
+        };
+        let block = Block::parse(&self.stream, &layout)?.ok_or_else(unsupported)?;
+        let at = block
+            .picture_anchor_offset(shape_id, object_id)
+            .ok_or_else(unsupported)?;
+        let mut cursor = 0;
+        let mut offset = None;
+        let mut owners = 0;
+        for (i, record) in layout.records.iter().enumerate() {
+            if record.kind == OBJ && u16_at(record.payload(&self.stream), 6) == object_id {
+                owners += 1;
+            }
+            if record.kind != MSO_DRAWING {
+                continue;
+            }
+            if !(block.first..block.end).contains(&i) {
+                return Err(unsupported());
+            }
+            let len = record.payload(&self.stream).len();
+            if at >= cursor && at + 18 <= cursor + len {
+                offset = Some(record.start + 4 + at - cursor);
+            }
+            cursor += len;
+        }
+        let offset = offset.filter(|_| owners == 1).ok_or_else(unsupported)?;
+        self.operations = self.next_operation()?;
+        self.stream[offset..offset + 2].copy_from_slice(&behavior.wire_flags().to_le_bytes());
+        Ok(())
+    }
+
     /// Change a picture or shape.
     ///
     /// # Errors

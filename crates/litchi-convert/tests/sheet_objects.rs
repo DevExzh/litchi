@@ -1129,3 +1129,56 @@ fn edited_xls_chart_titles_reach_xlsx_and_xlsb_reports_the_chart_loss() {
         Err(Error::LossRefused { .. })
     ));
 }
+
+#[test]
+fn edited_xls_picture_anchor_preserves_markers_in_xlsx_and_reports_xlsb_loss() {
+    use litchi_convert::{Error, OnLoss};
+    use litchi_xls::{AnchorBehavior, Package, sheet_features::FeatureSet};
+    let input = std::fs::read(fixture("ole/xls/SimpleWithImages.xls")).unwrap();
+    let source = Package::from_bytes(&input).unwrap();
+    let pictures = source
+        .sheet_features(0, FeatureSet::DRAWINGS)
+        .unwrap()
+        .drawings;
+    let mut edit = source.edit_sheet_features().unwrap();
+    assert!(
+        edit.set_picture_anchor_behavior(
+            0,
+            pictures[0].shape_id,
+            pictures[1].object_id,
+            AnchorBehavior::Absolute
+        )
+        .is_err()
+    );
+    edit.set_picture_anchor_behavior(
+        0,
+        pictures[1].shape_id,
+        pictures[1].object_id,
+        AnchorBehavior::Absolute,
+    )
+    .unwrap();
+    let commit = edit.commit().unwrap();
+    assert_eq!(commit.diagnostics().operation_count(), 1);
+    let after = commit.patch().after();
+    let drawing = |bytes: &[u8]| {
+        let result = convert(
+            bytes,
+            FileFormat::Xlsx,
+            &Options::new().on_loss(OnLoss::Fail),
+        )
+        .unwrap();
+        xml(&open(&result.output), "/xl/drawings/drawing1.xml").to_owned()
+    };
+    let edited = drawing(after);
+    assert_eq!(edited.matches("editAs=\"absolute\"").count(), 1);
+    assert_eq!(
+        edited.replace("editAs=\"absolute\"", "editAs=\"oneCell\""),
+        drawing(&input)
+    );
+    let xlsb = convert(after, FileFormat::Xlsb, &Options::new()).unwrap();
+    litchi_xlsb::workbook::Workbook::new(Cursor::new(xlsb.output)).unwrap();
+    assert!(
+        matches!(convert(after, FileFormat::Xlsb, &Options::new().on_loss(OnLoss::Fail)),
+        Err(Error::LossRefused { finding }) if finding.category == Category::Shapes)
+    );
+}

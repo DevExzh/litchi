@@ -388,3 +388,61 @@ fn chart_title_sets_use_the_selected_object_on_both_owners() {
         assert_eq!(property(&file, second, "title"), Some(title));
     }
 }
+
+#[test]
+fn picture_anchor_mode_does_not_snap_the_picture_to_the_grid() {
+    use litchi_xls::{AnchorBehavior, Package, sheet_features::FeatureSet};
+    let path = fixture("ole/xls/SimpleWithImages.xls");
+    let bytes = std::fs::read(&path).unwrap();
+    let read = |input: &[u8]| {
+        Package::from_bytes(input)
+            .unwrap()
+            .sheet_features(0, FeatureSet::DRAWINGS)
+            .unwrap()
+            .drawings
+    };
+    let before = read(&bytes);
+    let from = before[1].anchor.unwrap();
+    assert_ne!(from.top_left().x(), 0);
+    let path_to_pic = "/sheet[1]/picture[2]";
+    for file in [
+        crate::open(&path).unwrap(),
+        open_bytes(bytes.clone()).unwrap(),
+    ] {
+        let set =
+            |f: &File, value: &str| f.set(path_to_pic, props! {Key::wire("anchorMode") => value});
+        let noop = set(&file, "oneCell").unwrap();
+        assert_eq!(noop.to_bytes().unwrap(), bytes);
+        assert_eq!(
+            set(&file, "absolute ").unwrap_err().code(),
+            crate::Code::InvalidValue
+        );
+        assert!(
+            file.set(
+                path_to_pic,
+                props! {Key::wire("anchorMode") => "absolute", Key::wire("name") => "Other"}
+            )
+            .is_err()
+        );
+        let absolute = set(&file, "absolute").unwrap();
+        let reopened = open_bytes(absolute.to_bytes().unwrap()).unwrap();
+        assert_eq!(
+            property(&reopened, path_to_pic, "anchorMode").as_deref(),
+            Some("absolute")
+        );
+        for (mode, behavior) in [
+            ("absolute", AnchorBehavior::Absolute),
+            ("twoCell", AnchorBehavior::MoveAndResize),
+            ("oneCell", AnchorBehavior::MoveWithoutResize),
+        ] {
+            let result = set(&reopened, mode).unwrap();
+            let mut expected = before.clone();
+            expected[1].anchor = Some(
+                litchi_xls::SheetAnchor::new(from.top_left(), from.bottom_right(), behavior)
+                    .unwrap(),
+            );
+            assert_eq!(read(&result.to_bytes().unwrap()), expected);
+        }
+        assert_eq!(file.to_bytes().unwrap(), bytes);
+    }
+}

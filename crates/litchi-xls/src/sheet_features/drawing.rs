@@ -576,6 +576,60 @@ impl Block {
         }))
     }
 
+    /// The sole ClientAnchor of this picture, verified against both the
+    /// OfficeArt shape and its BIFF Obj. Reject duplicate atoms even if the
+    /// tolerant read projection was able to display one of them.
+    pub(super) fn picture_anchor_offset(&self, shape_id: u32, object_id: u16) -> Option<usize> {
+        if !self.canonical || shape_id == 0 || object_id == 0 {
+            return None;
+        }
+        let mut matches = self
+            .objects
+            .iter()
+            .filter(|o| o.shape_id == shape_id || o.obj.is_some_and(|(_, id)| id == object_id));
+        let object = matches.next()?;
+        if matches.next().is_some()
+            || object.shape_id != shape_id
+            || object.obj != Some((8, object_id))
+            || object.group
+            || object.ole.is_some()
+        {
+            return None;
+        }
+        let mut at = object.span.0 + 8;
+        let mut shape = None;
+        let mut anchor = None;
+        while at < object.span.1 {
+            let atom = header(&self.ds, at).ok()?;
+            at += 8;
+            match atom.kind {
+                FSP if shape.is_none() && atom.length == 8 => shape = Some(at),
+                CLIENT_ANCHOR
+                    if anchor.is_none()
+                        && atom.length == 18
+                        && atom.version == 0
+                        && atom.instance == 0 =>
+                {
+                    anchor = Some(at)
+                },
+                FSP | CLIENT_ANCHOR => return None,
+                _ => {},
+            }
+            at = at.checked_add(atom.length)?;
+        }
+        if at != object.span.1
+            || shape.is_none()
+            || shape != object.fsp_at
+            || anchor != object.anchor_at
+        {
+            return None;
+        }
+        let bytes = object.anchor.as_ref()?;
+        crate::AnchorBehavior::from_wire_flags(u16_at(bytes, 0)).ok()?;
+        super::read::sheet_anchor(bytes)?;
+        anchor
+    }
+
     /// The drawing-stream offset of the patriarch group's header.
     pub(super) const fn children_start_of_spgr(&self) -> usize {
         self.spgr_start

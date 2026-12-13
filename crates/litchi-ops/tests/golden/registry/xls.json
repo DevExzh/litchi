@@ -1873,7 +1873,7 @@
         "anchorMode": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "rotation": {

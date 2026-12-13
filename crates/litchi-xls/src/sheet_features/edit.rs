@@ -320,6 +320,17 @@ impl Edit {
         Ok(())
     }
 
+    fn next_operation(&self) -> Result<usize> {
+        if self.operations >= MAX_OPERATIONS {
+            return Err(Error::Limit {
+                kind: LimitKind::Operations,
+                observed: self.operations + 1,
+                maximum: MAX_OPERATIONS,
+            });
+        }
+        Ok(self.operations + 1)
+    }
+
     fn step(&mut self) -> Result<()> {
         self.operations += 1;
         if self.operations > MAX_OPERATIONS {
@@ -375,17 +386,11 @@ impl Edit {
     ) -> Result<()> {
         self.ensure_ready()?;
         let replacement = crate::chart::title_replacement(&self.stream, location, title)?;
-        if self.operations >= MAX_OPERATIONS {
-            return Err(Error::Limit {
-                kind: LimitKind::Operations,
-                observed: self.operations + 1,
-                maximum: MAX_OPERATIONS,
-            });
-        }
+        let operations = self.next_operation()?;
         if let Some((range, bytes)) = replacement {
             stream::splice(&mut self.stream, range.start, range.end, &bytes)?;
         }
-        self.operations += 1;
+        self.operations = operations;
         Ok(())
     }
 

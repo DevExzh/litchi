@@ -1271,8 +1271,35 @@ impl Xls {
         let mut flipped = false;
         let picture = feature.kind == Kind::Picture;
         let admitted: Vec<(&'static str, &'static str, Arg)> = if picture {
-            admit(&features::PICTURE_TABLE, Operation::Set, props)?
-                .into_iter()
+            let args = admit(&features::PICTURE_TABLE, Operation::Set, props)?;
+            if let Some((_, name, arg)) = args
+                .iter()
+                .find(|(key, _, _)| *key == PictureKey::AnchorMode)
+            {
+                if args.len() != 1 {
+                    return Err(error(
+                        Code::UnsupportedCapability,
+                        "set XLS picture anchorMode separately to preserve sub-cell offsets",
+                    ));
+                }
+                let behavior = match arg.text().as_deref() {
+                    Some("oneCell") => litchi_xls::AnchorBehavior::MoveWithoutResize,
+                    Some("absolute") => litchi_xls::AnchorBehavior::Absolute,
+                    Some("twoCell") => litchi_xls::AnchorBehavior::MoveAndResize,
+                    _ => return Err(invalid(name, "anchorMode is oneCell, twoCell or absolute")),
+                };
+                let (commit, ()) = publish!(self, limits, |edit| {
+                    edit.set_picture_anchor_behavior(
+                        sheet,
+                        drawing.shape_id,
+                        drawing.object_id,
+                        behavior,
+                    )
+                    .map_err(native)?;
+                });
+                return Ok(commit);
+            }
+            args.into_iter()
                 .map(|(key, name, arg)| {
                     let field = match key {
                         PictureKey::Name => "name",
