@@ -2095,6 +2095,7 @@ pub(crate) struct RootPublication {
 /// records only the semantic target and exact before/after text in its patch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RootShapeTextChange {
+    native_shape_id: u32,
     target: Target,
     before: String,
     after: String,
@@ -2969,6 +2970,9 @@ pub(crate) fn replace_shape_texts_batch(
         return Ok(None);
     }
 
+    drop(inspected_shapes);
+    drop(indexed_shapes);
+
     // Input order is retained in the semantic change list. Each native slide
     // drawing is rewritten exactly once after all of its shape replacements
     // succeed; the rewrite itself visits the OfficeArt tree once and applies
@@ -3051,6 +3055,22 @@ pub(crate) fn replace_shape_texts_batch(
         editor.replace_persisted_record(document_persist_id, staged)?;
     }
 
+    drop(outline);
+    drop(original_slides);
+    drop(live_document);
+    // Keep only the patch endpoints and identities across CFB emission
+    // and readback. The source records and remapping tables are spent.
+    let changes: Vec<_> = prepared
+        .into_iter()
+        .map(|prepared| RootShapeTextChange {
+            native_shape_id: prepared.resolved.native_shape_id,
+            target: prepared.resolved.target,
+            before: prepared.resolved.text,
+            after: prepared.replacement,
+            slide_persist_id: prepared.resolved.slide_persist_id,
+        })
+        .collect();
+
     let candidate = editor.finish()?;
     crate::font::validate_unrelated_streams(&editor_source, &candidate)?;
     if !Arc::ptr_eq(&editor_source, &source) {
@@ -3064,13 +3084,13 @@ pub(crate) fn replace_shape_texts_batch(
     // is provably equivalent to parsing them again.
     let reopened = presentation_shared(output.clone())?;
     let reopened_slides = reopened.slides()?;
-    let targets = prepared
+    let targets = changes
         .iter()
-        .map(|prepared| readback::ReadbackTarget {
-            target: prepared.resolved.target,
-            slide_persist_id: prepared.resolved.slide_persist_id,
-            native_shape_id: prepared.resolved.native_shape_id,
-            replacement: &prepared.replacement,
+        .map(|change| readback::ReadbackTarget {
+            target: change.target,
+            slide_persist_id: change.slide_persist_id,
+            native_shape_id: change.native_shape_id,
+            replacement: &change.after,
         })
         .collect::<Vec<_>>();
     let verified = if document_changed {
@@ -3081,16 +3101,6 @@ pub(crate) fn replace_shape_texts_batch(
         readback::readback(&reopened_slides, &targets, &source_views)?
     };
     drop(targets);
-    let changes = prepared
-        .into_iter()
-        .map(|prepared| RootShapeTextChange {
-            target: prepared.resolved.target,
-            before: prepared.resolved.text,
-            after: prepared.replacement,
-            slide_persist_id: prepared.resolved.slide_persist_id,
-        })
-        .collect();
-
     Ok(Some(RootBatchPublication {
         report,
         source,

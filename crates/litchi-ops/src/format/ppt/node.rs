@@ -358,14 +358,16 @@ impl<'f> Node<'f> {
     }
 
     pub(crate) fn paragraph_source(&self) -> Result<ParagraphSource> {
-        Ok(ParagraphSource {
-            body: super::elements::shape_runs(self).map_err(super::write::text_edit_error)?,
-            display: self
-                .shape()
+        let body = super::elements::shape_runs(self).map_err(super::write::text_edit_error)?;
+        let display = if body.is_none() {
+            self.shape()
                 .ok_or_else(vanished)?
                 .text()
-                .map_err(Error::from)?,
-        })
+                .map_err(Error::from)?
+        } else {
+            String::new()
+        };
+        Ok(ParagraphSource { body, display })
     }
 
     /// The zero-based paragraph index of a paragraph node.

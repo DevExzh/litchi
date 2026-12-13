@@ -21,8 +21,6 @@ pub use litchi_core::Position;
 use litchi_core::SourceVersion;
 use std::fmt;
 
-use crate::scoped::Lazy;
-
 /// The finite operation dimension of the primary PPT edit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -527,7 +525,7 @@ impl Commit {
 /// Detached primary PPT edit backed by the checked native slide-order owner.
 pub struct Edit {
     package: Package,
-    inner: Lazy<slide_order::Transaction>,
+    inner: Option<slide_order::Transaction>,
     options: EditOptions,
     operation_count: usize,
     expected_source: SourceVersion,
@@ -555,7 +553,7 @@ impl Edit {
         let expected_source = package.source_version().map_err(Error::Package)?;
         Ok(Self {
             package,
-            inner: Lazy::new(),
+            inner: None,
             options,
             operation_count: 0,
             expected_source,
@@ -565,33 +563,17 @@ impl Edit {
     fn initialize_inner(&self) -> Result<slide_order::Transaction> {
         let bytes = self.package.to_encrypted_bytes().map_err(Error::Package)?;
         ensure_source_version(&self.package, self.expected_source)?;
-        let snapshot =
-            slide_order::Snapshot::from_bytes_with_options(bytes, open_options(&self.package));
+        let snapshot = slide_order::Snapshot::from_package_with_options(
+            &self.package,
+            bytes.into(),
+            open_options(&self.package),
+        );
         ensure_source_version(&self.package, self.expected_source)?;
         let inner = snapshot?.start_edit(true);
         ensure_source_version(&self.package, self.expected_source)?;
         // The package's own projection was parsed from exactly these bytes;
         // target resolution reuses its parsed slides.
         Ok(inner?.with_opened_projection(self.package.presentation().map_err(Error::Package)?))
-    }
-
-    fn inner(&self) -> Result<&slide_order::Transaction> {
-        self.inner.get_or_try_init(|| self.initialize_inner())
-    }
-
-    fn inner_mut(&mut self) -> Result<&mut slide_order::Transaction> {
-        let package = self.package.clone();
-        let expected_source = self.expected_source;
-        self.inner.get_or_try_init_mut(|| {
-            let bytes = package.to_encrypted_bytes().map_err(Error::Package)?;
-            ensure_source_version(&package, expected_source)?;
-            let snapshot =
-                slide_order::Snapshot::from_bytes_with_options(bytes, open_options(&package));
-            ensure_source_version(&package, expected_source)?;
-            let inner = snapshot?.start_edit(true);
-            ensure_source_version(&package, expected_source)?;
-            Ok(inner?.with_opened_projection(package.presentation().map_err(Error::Package)?))
-        })
     }
 
     /// Immutable package that authorized this edit.
@@ -1056,12 +1038,12 @@ impl Edit {
                 diagnostics: Diagnostics::new(false, 0),
             });
         }
-        let verified = self.inner()?.verified_shapes();
-        let inner = self.inner.into_inner().ok_or_else(|| {
+        let inner = self.inner.ok_or_else(|| {
             Error::Package(PackageError::Corrupted(
                 "PPT edit native state was not initialized".into(),
             ))
         })?;
+        let verified = inner.verified_shapes();
         let repairs = inner.edit_report.clone();
         let native_commit = native(inner);
         ensure_source_version(&self.package, self.expected_source)?;
@@ -1109,19 +1091,23 @@ impl Edit {
     ) -> Result<T> {
         ensure_source_version(&self.package, self.expected_source)?;
         self.reserve_operations(charge)?;
-        let inner = self.inner()?;
-        if inner.dual_text_only && !shape_text {
+        // On the first stage the freshly initialized transaction is already
+        // private. Only an accepted earlier stage needs a rollback image.
+        let mut candidate = match &self.inner {
+            Some(inner) => inner.clone(),
+            None => self.initialize_inner()?,
+        };
+        if candidate.dual_text_only && !shape_text {
             return Err(Error::Native(slide_order::Error::Refused(
                 slide_order::Refusal::DualFormatSource,
             )));
         }
-        let mut candidate = inner.clone();
         let result = operation(&mut candidate);
         // Check the retained source even when the native operation failed.
         // A source change must never be hidden by a later semantic refusal.
         ensure_source_version(&self.package, self.expected_source)?;
         let result = result.map_err(Error::from)?;
-        *self.inner_mut()? = candidate;
+        self.inner = Some(candidate);
         self.operation_count = self
             .operation_count
             .checked_add(charge)
@@ -1385,7 +1371,7 @@ mod tests {
     fn primary_edit_construction_and_drop_do_not_open_native_state() {
         let package = Package::new().unwrap();
         let edit = Edit::from_package_with_options(package, EditOptions::new()).unwrap();
-        assert!(edit.inner.get().is_none());
+        assert!(edit.inner.is_none());
         drop(edit);
     }
 }

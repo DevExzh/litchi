@@ -345,6 +345,10 @@ pub(crate) fn set_with_snapshot_budget<'p, 'v>(
         }
         plan_set(file, &nodes, &props, &masks, limits)?
     };
+    // The prepared targets own their data. Release the query's slide and
+    // shape projections before opening the native edit.
+    drop(nodes);
+    drop(masks);
     let native = stage_plans(
         file,
         prepared.plans,
