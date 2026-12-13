@@ -692,22 +692,18 @@ fn canonical_noop(base: &Pptx, operations: usize, max_patch_bytes: usize) -> Res
             })
         },
         Editable::Eager(package) => {
-            let (target, patch) = package
-                .edit_with_options(opened_edit_options(max_patch_bytes))
-                .map_err(native_error)?
-                .commit()
-                .map_err(native_error)?
-                .into_parts();
-            let snapshot_bytes = patch.retained_bytes();
-            Ok(Commit {
-                after: base.clone(),
+            let patch = litchi_pptx::opened::Patch::identity(
+                package,
+                litchi_pptx::opened::Limits::default().with_max_patch_bytes(max_patch_bytes),
+            )
+            .map_err(native_error)?;
+            Ok(Commit::new(
+                base.clone(),
+                source.clone(),
                 source,
-                target: Editable::Eager(Arc::new(target)),
-                proof: Proof::Eager(patch),
+                Proof::Eager(patch),
                 operations,
-                snapshot_bytes,
-                retained_cache: OnceLock::from(snapshot_bytes),
-            })
+            ))
         },
     }
 }

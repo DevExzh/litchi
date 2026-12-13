@@ -389,6 +389,18 @@ pub(crate) enum SinglePartChange {
 }
 
 impl Patch {
+    /// Construct an empty patch for this package's presentation part.
+    /// An identity patch touches no resources. It requires neither an
+    /// editable snapshot nor a review of unrelated slide dependencies.
+    ///
+    /// # Errors
+    /// The package must identify its main part and the patch must fit
+    /// the supplied retention limit.
+    pub fn identity(package: &crate::Package, limits: Limits) -> Result<Self> {
+        let name = package.opc()?.main_document_part()?.partname().clone();
+        Self::new(name, Vec::new(), None, limits, Metadata::default())
+    }
+
     pub(crate) fn capture(
         source: &OpcPackage,
         target: &OpcPackage,

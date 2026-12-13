@@ -483,6 +483,17 @@ impl Run {
         let logical_noop = allow_repeated && logical_noop(&items);
         base.check_source_for_write()?;
         let result = (|| {
+            if items.is_empty() {
+                // No native writes remain. Opening the source as an editable
+                // snapshot could reject unrelated producer content.
+                let commit = super::canonical_noop(&base, authored_operations, max_snapshot_bytes)?;
+                bound(
+                    LimitKind::SnapshotBytes,
+                    commit.snapshot_bytes(),
+                    max_snapshot_bytes,
+                )?;
+                return Ok((base.clone(), commit, Vec::new()));
+            }
             let mut changes = Vec::new();
             let operations = stage_all(&mut edit, &items, &mut changes)?;
             let (mut after, mut commit) = commit_native(&base, source, edit, operations)?;
