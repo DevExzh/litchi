@@ -3241,6 +3241,22 @@ fn encode_empty_cell_tile(
     Ok(output)
 }
 
+/// Split an owner's references where additional cell tiles belong. All
+/// existing range links and their trailing sidecars stay together.
+pub fn split_tile_references(
+    references: &[u64],
+    first_range: Option<u64>,
+) -> Result<(&[u64], &[u64]), Error> {
+    let offset = match first_range {
+        Some(id) => references
+            .iter()
+            .position(|reference| *reference == id)
+            .ok_or(Error::InvalidGraph)?,
+        None => references.len(),
+    };
+    Ok(references.split_at(offset))
+}
+
 fn final_owner_references(owner: &SourceOwner<'_, '_>) -> Result<Vec<u64>, Error> {
     let new_count = owner
         .cell_tiles
@@ -3254,7 +3270,11 @@ fn final_owner_references(owner: &SourceOwner<'_, '_>) -> Result<Vec<u64>, Error
     // The owner lists cell tiles before range tiles. Merge new links at
     // their semantic position, preserving unrelated ArchiveInfo references
     // and the relative order of every existing link.
-    let mut remaining = owner.message.object_references;
+    let (mut remaining, range_links) = split_tile_references(
+        owner.message.object_references,
+        owner.range_tiles.first().map(|tile| tile.message.object_id),
+    )?;
+    let mut existing = owner.cell_tiles.len() - new_count;
     for tile in owner.cell_tiles {
         let id = tile.message.object_id;
         if tile.source_present {
@@ -3265,7 +3285,12 @@ fn final_owner_references(owner: &SourceOwner<'_, '_>) -> Result<Vec<u64>, Error
             let (prefix, rest) = remaining.split_at(index + 1);
             references.extend_from_slice(prefix);
             remaining = rest;
+            existing -= 1;
         } else {
+            if existing == 0 {
+                references.extend_from_slice(remaining);
+                remaining = &[];
+            }
             if owner.message.object_references.contains(&id) {
                 return Err(Error::InvalidGraph);
             }
@@ -3273,6 +3298,7 @@ fn final_owner_references(owner: &SourceOwner<'_, '_>) -> Result<Vec<u64>, Error
         }
     }
     references.extend_from_slice(remaining);
+    references.extend_from_slice(range_links);
     Ok(references)
 }
 

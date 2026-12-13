@@ -3805,20 +3805,30 @@ fn bind_formula_metadata_edits(
     {
         if owner.internal_owner_id == selected_owner.internal_owner_id {
             let before = selected_before;
+            let first_range = owner
+                .range_precedent_tiles
+                .first()
+                .map(|tile| message_object_identifier(source, tile.message, path))
+                .transpose()?;
+            let (prefix, suffix) = formula_metadata::split_tile_references(before, first_range)
+                .map_err(|error| map_formula_metadata_error(error, path))?;
+            let expected = prefix
+                .iter()
+                .copied()
+                .chain(
+                    dependency_tiles
+                        .assignments
+                        .iter()
+                        .map(|tile| tile.object_id),
+                )
+                .chain(suffix.iter().copied());
             if edit.object_id != message_object_identifier(source, owner.message, path)?
                 || edit.object_references.len()
                     != before
                         .len()
                         .checked_add(dependency_tiles.assignments.len())
                         .ok_or(Error::InvalidSource { path })?
-                || !edit.object_references.starts_with(before)
-                || edit.object_references[before.len()..]
-                    .iter()
-                    .copied()
-                    .ne(dependency_tiles
-                        .assignments
-                        .iter()
-                        .map(|tile| tile.object_id))
+                || edit.object_references.iter().copied().ne(expected)
             {
                 return Err(Error::Verification { path });
             }
