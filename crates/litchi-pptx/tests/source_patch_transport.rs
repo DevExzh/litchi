@@ -241,7 +241,7 @@ fn a_valid_text_edit_outside_the_patch_grammar_can_be_saved_in_either_order() {
             if local_first {
                 "set_text_properties"
             } else {
-                "set_shape_texts"
+                "set_shape_text"
             },
         );
         assert!(
@@ -490,7 +490,7 @@ fn formatting_and_appending_a_multiline_box_work_in_either_order() {
             stage(&mut edit, "set_text_properties").unwrap();
         }
         let (after, patch) = edit.commit().unwrap().into_parts();
-        assert_refused(&patch, "set_shape_texts");
+        assert_refused(&patch, "set_shape_text");
         assert!(
             after
                 .apply(&patch.inverse())
@@ -534,7 +534,7 @@ fn a_rewritten_text_scene_is_local_in_both_orders() {
             let (after, patch) = edit.commit().unwrap().into_parts();
             assert!(after.to_bytes().unwrap() != input);
             let operation = if slide == 0 && !local_first {
-                "set_shape_texts"
+                "set_shape_text"
             } else {
                 "set_slide_transition"
             };
@@ -554,3 +554,24 @@ fn a_rewritten_text_scene_is_local_in_both_orders() {
 
 #[path = "source_patch_transport/formatting_removal.rs"]
 mod formatting_removal;
+
+#[test]
+fn single_and_batch_text_refusals_name_the_called_operation() {
+    let source = sample();
+    for batch in [false, true] {
+        let mut edit = source.edit().unwrap();
+        let operation = if batch {
+            edit.set_shape_texts(
+                0,
+                &[litchi_pptx::opened::ShapeTextReplacement::at(1, "A & B")],
+            )
+            .unwrap();
+            "set_shape_texts"
+        } else {
+            edit.set_shape_text(0, 1usize, "A & B").unwrap();
+            "set_shape_text"
+        };
+        let (_, patch) = edit.commit().unwrap().into_parts();
+        assert_refused(&patch, operation);
+    }
+}

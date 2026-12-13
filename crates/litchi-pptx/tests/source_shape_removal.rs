@@ -1227,7 +1227,7 @@ fn published_shape_edits_and_transfers_replay_in_both_directions() {
                             refusal.kind(),
                             litchi_core::edit::RefusalKind::UnsupportedOperation
                         );
-                        assert_eq!(refusal.operation(), "set_shape_texts");
+                        assert_eq!(refusal.operation(), "set_shape_text");
                     }
                     let undo = after.apply(&patch.inverse()).unwrap().into_package();
                     assert!(undo.to_bytes().unwrap() == bytes);

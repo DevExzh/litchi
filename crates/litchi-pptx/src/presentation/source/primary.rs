@@ -2105,7 +2105,8 @@ impl Edit {
         text: impl AsRef<str>,
     ) -> Result<bool> {
         let replacement = crate::opened::ShapeTextReplacement::new(shape.into(), text.as_ref());
-        Ok(self.set_shape_texts(slide, std::slice::from_ref(&replacement))? != 0)
+        self.stage_shape_texts(slide.into(), &[replacement], "set_shape_text")
+            .map(|changed| changed != 0)
     }
 
     /// Atomically replace a bounded batch of shapes on one existing slide.
@@ -2114,9 +2115,18 @@ impl Edit {
         slide: impl Into<Position>,
         replacements: &[crate::opened::ShapeTextReplacement<'_>],
     ) -> Result<usize> {
+        self.stage_shape_texts(slide.into(), replacements, "set_shape_texts")
+    }
+
+    fn stage_shape_texts(
+        &mut self,
+        slide: Position,
+        replacements: &[crate::opened::ShapeTextReplacement<'_>],
+        operation: &'static str,
+    ) -> Result<usize> {
         self.stage_slide_edit(
-            slide.into(),
-            SlideEditSurface::TextOrBounds("set_shape_texts"),
+            slide,
+            SlideEditSurface::TextOrBounds(operation),
             |package, snapshot| reserve_edit(package, snapshot, replacements),
             move |edit| edit.set_shape_texts(replacements),
         )
