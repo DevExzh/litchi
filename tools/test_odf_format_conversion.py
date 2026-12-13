@@ -2,6 +2,7 @@
 
 Run with PyUNO, --office, --cli and --baseline. The reference CLI needs ODS
 output enabled. Without paths the test builds one workbook per format.
+Use --sweep to exercise the larger separator and precision matrix.
 Optional input directories contain single-column XLS, XLSB or XLSX controls.
 """
 
@@ -32,9 +33,10 @@ def export(cli, source, destination):
     return destination
 
 
-def generated(cli, work):
+def generated(cli, work, sweep):
     base = export(cli, odf_print_cases.book(work, "amount"), work / "base.xlsx")
-    for i, (code, values) in enumerate(odf_format_cases.masks()):
+    controls = odf_format_cases.sweep if sweep else odf_format_cases.masks
+    for i, (code, values) in enumerate(controls()):
         path = cases.formatted_workbook(base, work / f"case-{i}.xlsx",
                                         [(value, code) for value in values])
         yield path, code, len(values)
@@ -107,6 +109,7 @@ def main():
     parser.add_argument("--office", type=Path, required=True)
     parser.add_argument("--cli", type=Path)
     parser.add_argument("--baseline", type=Path)
+    parser.add_argument("--sweep", action="store_true")
     parser.add_argument("--measure", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("inputs", nargs="*", type=Path)
     args = parser.parse_args()
@@ -117,6 +120,8 @@ def main():
         os._exit(0)
     if not args.cli or not args.baseline:
         parser.error("supply --cli and --baseline")
+    if args.inputs and args.sweep:
+        parser.error("--sweep generates its own workbooks")
     with tempfile.TemporaryDirectory() as name:
         work = Path(name)
         if args.inputs:
@@ -124,7 +129,7 @@ def main():
                        for source in (sorted(path.iterdir()) if path.is_dir() else [path])
                        if source.suffix.lower() in (".xlsx", ".xls", ".xlsb")]
         else:
-            sources = list(generated(args.cli, work))
+            sources = list(generated(args.cli, work, args.sweep))
         compare(args.cli, args.baseline, args.office, work, sources)
 
 

@@ -12,7 +12,7 @@ type Input<'a> = Peekable<Chars<'a>>;
 pub(super) fn parse(code: &str) -> Option<Section> {
     // A semicolon can select another section even when escaped in an
     // Excel literal. Leave its handling to the original serializer.
-    if code.len() > 255 || code.contains(';') {
+    if code.len() > 255 || code.contains(';') || code.contains("\"\"\"") {
         return None;
     }
     let mut style = section();
@@ -67,7 +67,19 @@ fn literal(input: &mut Input<'_>) -> Option<String> {
             break;
         }
     }
-    Some(result)
+    // Calc re-parses quotes in embedded-text as delimiters, moving digits
+    // across the separator. Apply the same literal alphabet to all three
+    // positions so a quote cannot slip through a prefix or suffix either.
+    result
+        .chars()
+        .all(|c| {
+            (c.is_ascii_graphic() && c != '"')
+                || matches!(
+                    c,
+                    ' ' | '£' | '¥' | '°' | '²' | 'µ' | '·' | '‒' | '—' | '‰' | '€' | '▲'
+                )
+        })
+        .then_some(result)
 }
 
 fn text(style: &mut Section, literal: &str) {
@@ -129,48 +141,82 @@ impl Digits {
     }
 }
 
-fn numeric(code: &str, style: &mut Section) -> Option<()> {
-    let mut input = code.chars().peekable();
-    let locale_currency = code.starts_with("[$$-409]");
-    let mut currency = false;
-    let prefix = if locale_currency {
-        input = code.strip_prefix("[$$-409]")?.chars().peekable();
-        "$".to_string()
-    } else if let Some(c) = input.next_if(|c| matches!(c, '$' | '€')) {
-        currency = true;
-        c.to_string()
-    } else {
-        literal(&mut input)?
-    };
-    let integer = Digits::read(&mut input, false)?;
-    if integer.required == 0 {
+enum Prefix {
+    Text,
+    Currency,
+    LocaleDollar,
+}
+
+enum Field {
+    Decimal,
+    Percentage,
+    Scientific,
+}
+
+/// Allow only whole numeric grammars exercised by the Calc differential
+/// in tools/odf_format_cases.py. Digits::read enforces #*0+ on the left
+/// and 0*#* on the right, allowing literal separators between digits.
+fn admitted_kind(
+    prefix: Prefix,
+    field: &Field,
+    integer: &Digits,
+    fraction: &Digits,
+) -> Option<Kind> {
+    if !(1..=16).contains(&integer.count)
+        || integer.required == 0
+        || integer.separators.len() > 3
+        || fraction.count > 15
+        || fraction.separators.len() > 2
+    {
         return None;
     }
+    match (prefix, field) {
+        // Literal-decorated identifiers and decimals, e.g. #00-00-0000
+        // and 00"-"00.00"-"00.
+        (Prefix::Text, Field::Decimal) => Some(Kind::Number),
+        // A single trailing scale operator, e.g. 00" "00% or €0.0%.
+        (Prefix::Text | Prefix::Currency, Field::Percentage) => Some(Kind::Percentage),
+        // Calc imports the percent in [$$-409]0.0% as literal text.
+        (Prefix::LocaleDollar, Field::Percentage) => Some(Kind::Number),
+        // One mantissa digit, fixed decimals and E+00, e.g. $0.00E+00.
+        (Prefix::Text | Prefix::Currency, Field::Scientific)
+            if integer.count == 1
+                && (1..=3).contains(&fraction.count)
+                && fraction.required == fraction.count
+                && fraction.separators.is_empty() =>
+        {
+            Some(Kind::Number)
+        },
+        _ => None,
+    }
+}
+
+fn numeric(code: &str, style: &mut Section) -> Option<()> {
+    let mut input = code.chars().peekable();
+    let (prefix_kind, prefix) = if let Some(rest) = code.strip_prefix("[$$-409]") {
+        input = rest.chars().peekable();
+        (Prefix::LocaleDollar, "$".to_string())
+    } else if let Some(c) = input.next_if(|c| matches!(c, '$' | '€')) {
+        (Prefix::Currency, c.to_string())
+    } else {
+        (Prefix::Text, literal(&mut input)?)
+    };
+    let integer = Digits::read(&mut input, false)?;
     let fraction = if input.next_if_eq(&'.').is_some() {
         Digits::read(&mut input, true)?
     } else {
         Digits::default()
     };
-    if fraction.count > 15 {
-        return None;
-    }
-    let scientific = input.next_if_eq(&'E').is_some();
-    if scientific {
+    let field = if input.next_if_eq(&'E').is_some() {
         input.next_if_eq(&'+')?;
         input.next_if_eq(&'0')?;
         input.next_if_eq(&'0')?;
-        if integer.count != 1
-            || fraction.count != fraction.required
-            || !fraction.separators.is_empty()
-        {
-            return None;
-        }
-    }
-    let percent = input.next_if_eq(&'%').is_some();
-    if scientific && percent || locale_currency && !percent || currency && !(percent || scientific)
-    {
-        return None;
-    }
+        Field::Scientific
+    } else if input.next_if_eq(&'%').is_some() {
+        Field::Percentage
+    } else {
+        Field::Decimal
+    };
     let mut suffix = if input.peek().is_some() {
         literal(&mut input)?
     } else {
@@ -181,22 +227,13 @@ fn numeric(code: &str, style: &mut Section) -> Option<()> {
     if input.next().is_some() {
         return None;
     }
-    if percent {
+    style.kind = admitted_kind(prefix_kind, &field, &integer, &fraction)?;
+    if matches!(field, Field::Percentage) {
         suffix.insert(0, '%');
-        // Calc imports a bracketed currency token with a literal percent.
-        if !locale_currency {
-            style.kind = Kind::Percentage;
-        }
     }
     text(style, &prefix);
-    if scientific {
-        let mut pattern = String::from("0");
-        if fraction.count > 0 {
-            pattern.push('.');
-            pattern.extend(std::iter::repeat_n('0', fraction.count));
-        }
-        pattern.push_str("E+00");
-        style.decimal(&pattern);
+    if matches!(field, Field::Scientific) {
+        style.decimal(&format!("0.{}E+00", "0".repeat(fraction.count)));
     } else {
         let _ = write!(
             style.parts,

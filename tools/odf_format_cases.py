@@ -1,5 +1,6 @@
 """Source display masks and values for the Calc conversion differential."""
 
+from itertools import product
 from pathlib import Path
 
 INTEGER_VALUES = (123456, 12, 0, -253, 1234567891)
@@ -239,3 +240,47 @@ def masks():
         yield code, DECIMAL_VALUES
     for code in DATES:
         yield code, DATE_VALUES
+
+
+def sweep():
+    """Vary separator spelling, position, scale and optional precision."""
+    literals = (
+        "/", ":", " , ", ".", "-", "+", "@", "‒", "%", "% off", "kg", "X",
+        "e+", "x", "*", "/m", "?$", " ", "'", "€", "USD", "£", '""', "  ",
+        "", "▲", ";", "\\", "-x-", "&", "—", "°", "[h]", "(", ")", "E+00",
+    )
+    separators = [f'"{text}"' for text in literals]
+    separators.extend("\\" + char for char in "\"'\\%+-][5_!*@&/?#$€.,=:")
+    patterns = (
+        "00~00", "00-0~000", "0.0~00", "00~00.0#", "0.##~###", "000~##0",
+        "##~##0", "0.0~00%", "00~00%", "00~00.0~0", '0~0" "~0', "0.0~0~##",
+        "##0.0~#0", "##0.00~##", "00~0~00", '00~00" kg"', "~00-000",
+        "00-000~", "0.00E+00~", "~0.00E+00", "0.00%~", "~0.00%", '0.0~" "%"x"',
+    )
+    codes = [mask.replace("~", sep) for sep, mask in product(separators, patterns)]
+    prefixes = ("$", "€", '"USD"', '"%"', "[$$-409]", '"€ " "per"', '"€"', '"£"', '"JPY"', '""', "")
+    fields = (
+        "0", "0.00", "0.###", "##0-000", "0.00E+00", '0.0"-"0', '00"-"00',
+        '00"-"00.0#', "00000", "00.##", "##0.0000",
+    )
+    suffixes = (
+        "%", '"%"', '%"%"', '%"USD"', '%" fee"', '"€"', '"USD"', ' "pct"',
+        ' "0"', '%" " "x"',
+    )
+    codes.extend("".join(parts) for parts in product(prefixes, fields, suffixes))
+    codes.extend(("0 ?/?", "[ss].00", "[s].0", "[ss].000", "AM/PM"))
+    for places in range(1, 16):
+        for minimum in range(1, places + 1):
+            fixed = "0" * minimum
+            optional = "#" * (places - minimum)
+            codes.extend((
+                f'0.{fixed}"-"{optional}',
+                f'0.{fixed}"-"{"0" * (places - minimum)}',
+                f"00-00.{fixed}{optional}",
+                f'00-00.{fixed}"."{optional}%',
+            ))
+    values = (0, 1, -5.5, 0.375, 12.25, 0.03, 99.99999, 45678.789012345, 123456.125)
+    unique = dict.fromkeys(codes)
+    assert len(unique) == 3025
+    for code in unique:
+        yield code, values
