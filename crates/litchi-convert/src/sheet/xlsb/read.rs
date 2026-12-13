@@ -251,6 +251,45 @@ pub(crate) fn read(
         if let Some(setup) = page_features.page_setup {
             sheet.page_setup = page_setup(setup);
         }
+        if target == FileFormat::Xlsx {
+            let location = Location::Sheet { sheet: index };
+            match source.sheet_header_footer(index) {
+                Ok(Some(sections)) => {
+                    let header = sections.odd_header();
+                    let footer = sections.odd_footer();
+                    if sections.has_custom_layout()
+                        || !header
+                            .into_iter()
+                            .chain(footer)
+                            .all(litchi_sheet::print::Settings::valid_text)
+                    {
+                        recorder.dropped(
+                            Category::HeadersFooters,
+                            location,
+                            Reason::NotYetSupported,
+                        )?;
+                    } else if header.is_some() || footer.is_some() {
+                        sheet.page_setup.header = header.map(str::to_owned);
+                        sheet.page_setup.footer = footer.map(str::to_owned);
+                        recorder.converted(Category::HeadersFooters, 1);
+                    }
+                },
+                Ok(None) => {},
+                Err(
+                    litchi_xlsb::package::PackageError::InvalidFormat(_)
+                    | litchi_xlsb::package::PackageError::Wire(
+                        litchi_xlsb::raw::Error::InvalidUtf16 { .. }
+                        | litchi_xlsb::raw::Error::Truncated { .. }
+                        | litchi_xlsb::raw::Error::Trailing { .. },
+                    ),
+                ) => recorder.dropped(
+                    Category::HeadersFooters,
+                    location,
+                    Reason::UnreadableSource,
+                )?,
+                Err(error) => return Err(Error::read(FileFormat::Xlsb, error)),
+            }
+        }
         for cell in worksheet.cells() {
             let Ok(cell) = cell else {
                 recorder.dropped(

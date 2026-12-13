@@ -23,6 +23,9 @@ impl Worksheet {
         if let Some(setup) = &self.page_setup {
             setup.write(writer)?;
         }
+        if let Some(sections) = &self.header_footer {
+            writer.write_encoded_records(&sections.encode(writer.limits())?)?;
+        }
         Ok(())
     }
 

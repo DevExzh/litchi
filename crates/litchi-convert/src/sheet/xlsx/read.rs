@@ -25,6 +25,7 @@ use crate::sheet::model::{
 /// false positive still takes the typed parser path.
 #[derive(Default)]
 struct RuleSources {
+    to_xlsb: bool,
     validations: bool,
     formats: bool,
     filters: bool,
@@ -177,6 +178,7 @@ fn read_workbook(
         workbook.protection.windows = protection.windows_locked();
     }
     let mut rules = audit_extensions(package, recorder)?;
+    rules.to_xlsb = target == FileFormat::Xlsb;
     if rules.formats {
         rules.dxfs = source
             .differential_formats()
@@ -1419,7 +1421,12 @@ fn read_features(
     if let Some(header_footer) = worksheet.header_footer()? {
         setup.header = header_footer.odd_header().map(|text| text.raw().to_owned());
         setup.footer = header_footer.odd_footer().map(|text| text.raw().to_owned());
-        if header_footer.different_first() || header_footer.different_odd_even() {
+        if header_footer.different_first()
+            || header_footer.different_odd_even()
+            || (rules.to_xlsb
+                && (setup.header.is_some() || setup.footer.is_some())
+                && (!header_footer.scale_with_document() || !header_footer.align_with_margins()))
+        {
             recorder.degraded(Category::HeadersFooters, location, Reason::NotYetSupported)?;
         }
     }

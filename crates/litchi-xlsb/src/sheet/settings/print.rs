@@ -18,18 +18,57 @@ fn one(layout: &SheetLayout, kind: Kind) -> Result<Option<&Unit>> {
 
 // [MS-XLSB] 2.4.90. Preserve all flags and unselected strings, including
 // the distinction between a null and a zero-length string.
-struct Sections {
+/// Raw BIFF12 print strings and their layout flags.
+#[derive(Clone, Debug)]
+pub struct HeaderFooter {
     flags: u16,
     values: [Option<String>; 6],
 }
 
-impl Sections {
+impl HeaderFooter {
+    /// Text printed as the odd-page header, including Excel format codes.
+    pub fn odd_header(&self) -> Option<&str> {
+        self.values[0].as_deref().filter(|s| !s.is_empty())
+    }
+
+    /// Text printed as the odd-page footer, including Excel format codes.
+    pub fn odd_footer(&self) -> Option<&str> {
+        self.values[1].as_deref().filter(|s| !s.is_empty())
+    }
+
+    /// Whether repeating the odd-page strings with the default layout
+    /// would lose printed information.
+    pub fn has_custom_layout(&self) -> bool {
+        self.flags & 3 != 0
+            || (self.flags & 12 != 12
+                && (self.odd_header().is_some() || self.odd_footer().is_some()))
+    }
+
+    pub(crate) fn repeating(header: Option<&str>, footer: Option<&str>) -> Result<Self> {
+        if !header.into_iter().chain(footer).all(Settings::valid_text) {
+            return Err(Error::InvalidFormat("invalid Excel header or footer"));
+        }
+        Ok(Self {
+            flags: 12,
+            values: [
+                header.map(str::to_owned),
+                footer.map(str::to_owned),
+                None,
+                None,
+                None,
+                None,
+            ],
+        })
+    }
+
     fn parse(bytes: &[u8], limits: Limits) -> Result<Self> {
         let mut records = Records::new(bytes, limits);
         let bad = || Error::InvalidFormat("invalid worksheet header/footer collection");
         let begin = records.next().transpose()?.ok_or_else(bad)?;
         let end = records.next().transpose()?.ok_or_else(bad)?;
-        if begin.kind() != kind::BEGIN_HEADER_FOOTER
+        // Two flag bytes and six length-prefixed UTF-16 strings.
+        if begin.payload().len() > 2 + 6 * (4 + 2 * 255)
+            || begin.kind() != kind::BEGIN_HEADER_FOOTER
             || end.kind() != kind::END_HEADER_FOOTER
             || !end.payload().is_empty()
             || records.next().transpose()?.is_some()
@@ -52,7 +91,7 @@ impl Sections {
         Ok(Self { flags, values })
     }
 
-    fn encode(&self, limits: Limits) -> Result<Vec<u8>> {
+    pub(crate) fn encode(&self, limits: Limits) -> Result<Vec<u8>> {
         let mut payload = Vec::new();
         let mut encoder = Encoder::new(&mut payload, limits);
         encoder.write_u16(self.flags)?;
@@ -77,6 +116,16 @@ fn page_payload(bytes: &[u8], limits: Limits) -> Result<&[u8]> {
     Ok(record.payload())
 }
 
+pub(crate) fn sections(
+    bytes: &[u8],
+    layout: &SheetLayout,
+    limits: Limits,
+) -> Result<Option<HeaderFooter>> {
+    one(layout, kind::BEGIN_HEADER_FOOTER)?
+        .map(|unit| HeaderFooter::parse(&bytes[unit.span.clone()], limits))
+        .transpose()
+}
+
 pub(crate) fn read(bytes: &[u8], limits: Limits) -> Result<Settings> {
     let layout = SheetLayout::scan_with_limits(bytes, limits)?;
     let mut settings = Settings::default();
@@ -84,8 +133,8 @@ pub(crate) fn read(bytes: &[u8], limits: Limits) -> Result<Settings> {
         let payload = page_payload(&bytes[unit.span.clone()], limits)?;
         settings.landscape = crate::page_setup::parse_page_setup(payload)?.landscape;
     }
-    if let Some(unit) = one(&layout, kind::BEGIN_HEADER_FOOTER)? {
-        let [header, footer, ..] = Sections::parse(&bytes[unit.span.clone()], limits)?.values;
+    if let Some(sections) = sections(bytes, &layout, limits)? {
+        let [header, footer, ..] = sections.values;
         settings.header = header.filter(|s| !s.is_empty());
         settings.footer = footer.filter(|s| !s.is_empty());
     }
@@ -123,13 +172,13 @@ fn edited(bytes: &[u8], limits: Limits, change: &Settings) -> Result<Option<Vec<
         let (span, mut sections) = if let Some(unit) = one(&layout, kind::BEGIN_HEADER_FOOTER)? {
             (
                 unit.span.clone(),
-                Sections::parse(&bytes[unit.span.clone()], limits)?,
+                HeaderFooter::parse(&bytes[unit.span.clone()], limits)?,
             )
         } else {
             let at = layout.insertion(Rank::HeaderFooter);
             (
                 at..at,
-                Sections {
+                HeaderFooter {
                     flags: 0x0c,
                     values: Default::default(),
                 },
@@ -203,7 +252,7 @@ impl Edit {
 mod tests {
     use super::*;
 
-    fn worksheet(sections: &Sections, duplicate: bool) -> Vec<u8> {
+    fn worksheet(sections: &HeaderFooter, duplicate: bool) -> Vec<u8> {
         let limits = Limits::DEFAULT;
         let mut data = Vec::new();
         let mut writer = Encoder::new(&mut data, limits);
@@ -232,7 +281,7 @@ mod tests {
     #[test]
     fn preserves_alternate_strings_and_unrelated_flags() {
         let limits = Limits::DEFAULT;
-        let sections = Sections {
+        let sections = HeaderFooter {
             flags: 0x0f,
             values: [
                 None,
@@ -256,7 +305,7 @@ mod tests {
             .unwrap()
             .span
             .clone();
-        let after = Sections::parse(&result[span], limits).unwrap();
+        let after = HeaderFooter::parse(&result[span], limits).unwrap();
         assert_eq!(after.flags, sections.flags);
         assert_eq!(after.values[1..], sections.values[1..]);
         assert!(edited(&result, limits, &change).unwrap().is_none());

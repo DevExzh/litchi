@@ -694,11 +694,17 @@ fn write_workbook(
                 fit_to_page: setup.fit_to_page,
             });
             recorder.converted(Category::PrintSettings, 1);
-            if setup.header.is_some()
-                || setup.footer.is_some()
-                || !setup.row_breaks.is_empty()
-                || !setup.column_breaks.is_empty()
+            let mut missing_text = setup.header.is_some() || setup.footer.is_some();
+            if from_xlsx
+                && missing_text
+                && target
+                    .set_header_footer(setup.header.as_deref(), setup.footer.as_deref())
+                    .is_ok()
             {
+                recorder.converted(Category::HeadersFooters, 1);
+                missing_text = false;
+            }
+            if missing_text || !setup.row_breaks.is_empty() || !setup.column_breaks.is_empty() {
                 recorder.degraded(Category::PrintSettings, location, Reason::NotYetSupported)?;
             }
         }

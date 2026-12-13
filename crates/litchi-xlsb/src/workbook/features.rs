@@ -86,6 +86,17 @@ impl Workbook {
         )
     }
 
+    /// Header and footer strings at a complete-catalog worksheet position.
+    pub fn sheet_header_footer(
+        &self,
+        sheet: usize,
+    ) -> Result<Option<crate::sheet::settings::HeaderFooter>> {
+        let uri = crate::part_edit::worksheet_uri(self, sheet)?;
+        let data = self.package.get_part(&uri)?.blob();
+        let layout = crate::part_edit::SheetLayout::scan_with_limits(data, self.raw_limits)?;
+        crate::sheet::settings::print::sections(data, &layout, self.raw_limits)
+    }
+
     /// Printed page orientation and odd-page text at a complete-catalog worksheet position.
     pub fn sheet_print_settings(&self, sheet: usize) -> Result<litchi_sheet::print::Settings> {
         let uri = crate::part_edit::worksheet_uri(self, sheet)?;

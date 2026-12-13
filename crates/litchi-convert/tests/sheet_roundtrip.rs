@@ -46,6 +46,33 @@ fn xlsx_to_xlsb_keeps_frozen_pane_axes() {
     assert_frozen_at_c2(&features.view.unwrap().pane.unwrap());
 }
 
+#[test]
+fn repeating_headers_and_footers_survive_both_excel_packages() {
+    let mut text = litchi_sheet::print::Settings::default();
+    text.header = Some("&LQuarterly && yearly&R&D".into());
+    text.footer = Some("&CPage &P / &N".into());
+    text.landscape = Some(true);
+    let source = litchi_xlsx::Package::new().unwrap();
+    let mut edit = source.edit_worksheet_settings(Default::default()).unwrap();
+    edit.set_print_settings(0, &text).unwrap();
+    let bytes = edit.commit().unwrap().into_package().to_bytes().unwrap();
+    let strict = Options::new().on_loss(OnLoss::Fail);
+    let binary = convert(&bytes, FileFormat::Xlsb, &strict).unwrap();
+    let workbook = litchi_xlsb::Package::from_bytes(&binary.output).unwrap();
+    assert_eq!(
+        workbook
+            .workbook()
+            .unwrap()
+            .sheet_print_settings(0)
+            .unwrap(),
+        text
+    );
+    let back = convert(&binary.output, FileFormat::Xlsx, &strict).unwrap();
+    let workbook = litchi_xlsx::Package::from_bytes(&back.output).unwrap();
+    let sheet = workbook.workbook_ref().sheet(0usize).unwrap().unwrap();
+    assert_eq!(sheet.print_settings().unwrap(), text);
+}
+
 fn xlsx_with_pane(pane: litchi_xlsx::authoring::Pane) -> Vec<u8> {
     use litchi_xlsx::authoring::{self, Sheet, Workbook, Xf};
     let mut sheet = Sheet::new("Data");
