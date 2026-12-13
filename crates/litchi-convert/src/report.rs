@@ -513,6 +513,16 @@ pub enum Reason {
     OutputNotEquivalent,
     /// The source leaves the paper dimensions to the application.
     ImplicitPageSize,
+    /// The selected page layout leaves its margins to the application.
+    ImplicitPageMargins,
+    /// The source leaves the text font family to the application.
+    ImplicitFontFamily,
+    /// The source leaves the text size to the application.
+    ImplicitFontSize,
+    /// The source leaves the language or regional variant to the application.
+    ImplicitLanguage,
+    /// The source leaves paragraph alignment to the application.
+    ImplicitParagraphAlignment,
     /// The source leaves pair kerning to the application.
     ImplicitKerning,
     /// The source leaves the East Asian type size to the application.

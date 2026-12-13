@@ -70,7 +70,11 @@ pub(super) fn allowed(n: Node<'_, '_>, a: Option<Attribute<'_, '_>>, binary: boo
         (STYLENS, "page-layout-properties") if parent.has_tag_name((STYLENS, "page-layout")) => {
             match key {
                 None => true,
-                Some((FONS, "page-width" | "page-height" | "margin")) => absolute(value),
+                Some((
+                    FONS,
+                    "page-width" | "page-height" | "margin" | "margin-top" | "margin-bottom"
+                    | "margin-left" | "margin-right",
+                )) => absolute(value),
                 Some((STYLENS, "writing-mode")) => value == "lr-tb",
                 _ => false,
             }
@@ -152,12 +156,19 @@ pub(super) fn allowed(n: Node<'_, '_>, a: Option<Attribute<'_, '_>>, binary: boo
         (STYLENS, "style") => {
             parent.has_tag_name((OFFICENS, "automatic-styles"))
                 && matches!(n.attribute((STYLENS, "family")), Some("paragraph" | "text"))
-                && matches!(key, None | Some((STYLENS, "name" | "family")))
+                && (matches!(key, None | Some((STYLENS, "name" | "family")))
+                    || (key == Some((STYLENS, "master-page-name"))
+                        && n.attribute((STYLENS, "family")) == Some("paragraph")
+                        && !value.is_empty()))
         },
         (STYLENS, "text-properties") if parent.has_tag_name((STYLENS, "style")) => match key {
             None => true,
             Some((STYLENS, "letter-kerning")) => {
                 value == "true" && parent.attribute((STYLENS, "family")) == Some("paragraph")
+            },
+            Some((FONS, "language" | "country")) => {
+                n.attribute((FONS, "language")) == Some("en")
+                    && n.attribute((FONS, "country")) == Some("US")
             },
             Some((FONS, "font-style")) => matches!(value, "normal" | "italic"),
             Some((FONS, "font-weight")) => matches!(value, "normal" | "bold" | "400" | "700"),
@@ -174,6 +185,7 @@ pub(super) fn allowed(n: Node<'_, '_>, a: Option<Attribute<'_, '_>>, binary: boo
         },
         (STYLENS, "paragraph-properties") if parent.has_tag_name((STYLENS, "style")) => match key {
             None => true,
+            Some((STYLENS, "writing-mode")) => value == "lr-tb",
             Some((FONS, "text-align")) => {
                 matches!(value, "left" | "right" | "center" | "start" | "end")
             },

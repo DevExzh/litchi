@@ -16,6 +16,10 @@ pub(super) struct SourceDefaults {
     #[cfg(feature = "odt")]
     pub(super) page_size: bool,
     #[cfg(feature = "odt")]
+    pub(super) margins: bool,
+    #[cfg(feature = "odt")]
+    pub(super) trailing_space: bool,
+    #[cfg(feature = "odt")]
     pub(super) direction: bool,
     #[cfg(feature = "odt")]
     pub(super) kerning: bool,
@@ -27,31 +31,73 @@ impl SourceDefaults {
     // Application-dependent properties in the admitted source profiles.
     // The RTF profile uses its format defaults for paper, direction and
     // Western text. A font-table entry cannot establish an Asian type size.
-    // ODF has no fixed paper or page direction. Flat and packaged readers
-    // can also disagree about kerning even for the same paragraph content.
-    fn verify(&self, source: FileFormat, rec: &mut Recorder<'_>) -> Result<()> {
-        let (category, reason) = match source {
+    // ODF needs the selected page's dimensions, margins and direction,
+    // plus kerning, Western font family, size and language on each paragraph.
+    // Check the original marks, before merging Word's document defaults.
+    fn verify(&self, source: FileFormat, doc: &Document, rec: &mut Recorder<'_>) -> Result<()> {
+        let issue = match source {
             #[cfg(feature = "rtf")]
             FileFormat::Rtf if self.implicit_asian_size => {
-                (Category::CharacterFormatting, Reason::ImplicitEastAsianSize)
+                Some((Category::CharacterFormatting, Reason::ImplicitEastAsianSize))
             },
             #[cfg(feature = "odt")]
-            FileFormat::Odt if self.packaged && !self.kerning => {
-                (Category::CharacterFormatting, Reason::ImplicitKerning)
-            },
-            #[cfg(feature = "odt")]
-            FileFormat::Odt if !self.page_size => (Category::Sections, Reason::ImplicitPageSize),
-            #[cfg(feature = "odt")]
-            FileFormat::Odt if !self.direction => {
-                (Category::Sections, Reason::ImplicitWritingDirection)
-            },
-            #[cfg(feature = "odt")]
-            FileFormat::Odt if !self.kerning => {
-                (Category::CharacterFormatting, Reason::ImplicitKerning)
-            },
-            _ => return Ok(()),
+            FileFormat::Odt => self.odt_issue(doc),
+            _ => None,
         };
-        rec.degraded(category, Location::Document, reason)
+        #[cfg(not(feature = "odt"))]
+        let _ = doc;
+        if let Some((category, reason)) = issue {
+            rec.degraded(category, Location::Document, reason)?;
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "odt")]
+    fn odt_issue(&self, doc: &Document) -> Option<(Category, Reason)> {
+        use Category::{CharacterFormatting, Fonts, ParagraphFormatting, Sections};
+        // A package without a kerning declaration can use the legacy
+        // unkerned layout even when the same flat XML would kern pairs.
+        if self.packaged && !self.kerning {
+            return Some((CharacterFormatting, Reason::ImplicitKerning));
+        }
+        if !self.page_size {
+            return Some((Sections, Reason::ImplicitPageSize));
+        }
+        if self.trailing_space {
+            return Some((ParagraphFormatting, Reason::OutputNotEquivalent));
+        }
+        if !self.margins {
+            return Some((Sections, Reason::ImplicitPageMargins));
+        }
+        if !self.direction {
+            return Some((Sections, Reason::ImplicitWritingDirection));
+        }
+        if !self.kerning {
+            return Some((CharacterFormatting, Reason::ImplicitKerning));
+        }
+        for block in &doc.body {
+            let Block::Paragraph(p) = block else {
+                return Some((Category::Tables, Reason::OutputNotEquivalent));
+            };
+            if p.mark.fonts.ascii.is_none() {
+                return Some((Fonts, Reason::ImplicitFontFamily));
+            }
+            if p.mark.size.is_none() {
+                return Some((CharacterFormatting, Reason::ImplicitFontSize));
+            }
+            if p.mark.language.latin.is_none() {
+                return Some((CharacterFormatting, Reason::ImplicitLanguage));
+            }
+            // A right-to-left application can still select a different
+            // alignment when the source states only the page direction.
+            if p.props.bidi.is_none() {
+                return Some((ParagraphFormatting, Reason::ImplicitWritingDirection));
+            }
+            if p.props.alignment.is_none() {
+                return Some((ParagraphFormatting, Reason::ImplicitParagraphAlignment));
+            }
+        }
+        None
     }
 }
 
@@ -85,7 +131,7 @@ pub(super) fn verify(
         Err(Error::LossRefused { finding }) => return mismatch(rec, finding.category),
         Err(e) => return Err(e),
     };
-    defaults.verify(source, rec)?;
+    defaults.verify(source, &expected.0, rec)?;
     if let Err(category) = compare(expected, source, actual, target) {
         mismatch(rec, category)?;
     }

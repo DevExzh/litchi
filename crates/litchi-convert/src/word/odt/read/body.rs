@@ -116,6 +116,16 @@ impl<'a> Reader<'a, '_, '_> {
                     self.paragraph += 1;
                     let mut line = Line::default();
                     self.inlines(n, &run, &mut line)?;
+                    // Writer includes one collapsed end space in line
+                    // alignment. It has no corresponding run in our output.
+                    if line.pending.is_some()
+                        && p.props
+                            .alignment
+                            .or(self.doc.defaults.paragraph.alignment)
+                            .is_some_and(|a| a != Alignment::Left)
+                    {
+                        self.rendering.defaults.trailing_space = true;
+                    }
                     self.charge(retained::run_heap(&run) + retained::para_heap(&p.props))?;
                     p.mark = run;
                     p.inlines = line.inlines;

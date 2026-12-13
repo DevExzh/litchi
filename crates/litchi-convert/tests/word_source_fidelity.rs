@@ -1352,7 +1352,7 @@ fn rendered_word_contracts_distinguish_decoding_from_layout() {
             target,
             litchi_convert::Reason::ImplicitPageSize,
         );
-        let explicit = with_matching_widows("Apple");
+        let explicit = odt_with_declared_defaults("Apple");
         for accepted in [br"{\rtf1\ansi Apple}".as_slice(), explicit.as_bytes()] {
             let clean = convert(accepted, target, &Options::new().on_loss(OnLoss::Fail)).unwrap();
             assert_eq!(
@@ -1800,11 +1800,11 @@ fn implicit_color_is_independent_of_concrete_entry_zero() {
     }
 }
 
-fn with_matching_widows(text: &str) -> String {
+fn odt_with_declared_defaults(text: &str) -> String {
     let props = r#"<o:automatic-styles xmlns:f="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0">
         <s:style s:name="Body" s:family="paragraph">
-          <s:paragraph-properties f:widows="2" f:orphans="2"/>
-          <s:text-properties s:letter-kerning="true"/>
+          <s:paragraph-properties f:widows="2" f:orphans="2" f:text-align="left" s:writing-mode="lr-tb"/>
+          <s:text-properties s:letter-kerning="true" f:font-family="Times New Roman" f:font-size="12pt" f:language="en" f:country="US"/>
         </s:style>
         <s:page-layout s:name="Sheet"><s:page-layout-properties f:page-width="8.5in" f:page-height="11in" f:margin="56.7pt" s:writing-mode="lr-tb"/></s:page-layout>
         </o:automatic-styles>
@@ -1848,7 +1848,10 @@ fn strict_readback_resolves_tabs_gutters_and_item_spaces() {
             br"{\rtf1\ansi \trowd\cellx2400\cellx4800\pard\intbl 0          1\cell Next\cell\row}",
             target,
         );
-        require_readback_refusal(with_matching_widows("Left<t:tab/>Right").as_bytes(), target);
+        require_readback_refusal(
+            odt_with_declared_defaults("Left<t:tab/>Right").as_bytes(),
+            target,
+        );
         let dir = tempfile::tempdir().unwrap();
         let input = dir.path().join("in.rtf");
         let output = dir.path().join(if target == F::Docx {
@@ -1883,7 +1886,7 @@ fn an_additional_automatic_palette_slot_is_ambiguous_for_consumers() {
 #[test]
 fn strict_odt_defaults_must_come_from_the_selected_layout_and_paragraph() {
     use litchi_convert::Reason;
-    let explicit = with_matching_widows("AVAV To Wo");
+    let explicit = odt_with_declared_defaults("AVAV To Wo");
     for target in [F::Docx, F::Doc] {
         for (property, why) in [
             (r#"f:page-width="8.5in""#, Reason::ImplicitPageSize),
@@ -1892,9 +1895,17 @@ fn strict_odt_defaults_must_come_from_the_selected_layout_and_paragraph() {
                 r#"s:writing-mode="lr-tb""#,
                 Reason::ImplicitWritingDirection,
             ),
+            (r#"s:letter-kerning="true""#, Reason::ImplicitKerning),
+            (r#"f:margin="56.7pt""#, Reason::ImplicitPageMargins),
+            (r#"f:text-align="left""#, Reason::ImplicitParagraphAlignment),
             (
-                r#"<s:text-properties s:letter-kerning="true"/>"#,
-                Reason::ImplicitKerning,
+                r#"f:font-family="Times New Roman""#,
+                Reason::ImplicitFontFamily,
+            ),
+            (r#"f:font-size="12pt""#, Reason::ImplicitFontSize),
+            (
+                r#"f:language="en" f:country="US""#,
+                Reason::ImplicitLanguage,
             ),
         ] {
             let input = explicit.replace(property, "");
@@ -1915,5 +1926,54 @@ fn asian_type_size_is_scoped_even_when_the_value_equals_the_western_default() {
     for replacement in ["", r"{\fs24}", r"\fs24\plain\f0"] {
         let source = control.replace(r"\fs24", replacement);
         require_default_refusal(source.as_bytes(), F::Docx, Reason::ImplicitEastAsianSize);
+    }
+}
+
+#[test]
+fn only_the_master_selected_by_the_first_paragraph_supplies_the_page() {
+    let standard = odt_with_declared_defaults("Body text");
+    let unused = standard.replace(r#"s:name="Standard""#, r#"s:name="Other""#);
+    let named = unused.replace(
+        r#"s:family="paragraph""#,
+        r#"s:family="paragraph" s:master-page-name="Other""#,
+    );
+    let unresolved = named.replace(
+        r#"s:master-page-name="Other""#,
+        r#"s:master-page-name="Missing""#,
+    );
+    let options = Options::new().on_loss(OnLoss::Fail);
+    for target in [F::Docx, F::Doc] {
+        for source in [&unused, &unresolved] {
+            require_default_refusal(
+                source.as_bytes(),
+                target,
+                litchi_convert::Reason::ImplicitPageSize,
+            );
+        }
+        for source in [&standard, &named] {
+            convert(source.as_bytes(), target, &options).unwrap();
+        }
+    }
+}
+
+#[test]
+fn end_spaces_affect_the_position_of_right_and_centered_paragraphs() {
+    for side in ["right", "center"] {
+        for target in [F::Docx, F::Doc] {
+            let text = odt_with_declared_defaults("Amount 1").replace(
+                r#"f:text-align="left""#,
+                &format!(r#"f:text-align="{side}""#),
+            );
+            convert(
+                text.as_bytes(),
+                target,
+                &Options::new().on_loss(OnLoss::Fail),
+            )
+            .unwrap();
+            for suffix in [" ", "\t \n", "<t:span> </t:span>"] {
+                let input = text.replace("</t:p>", &format!("{suffix}</t:p>"));
+                require_readback_refusal(input.as_bytes(), target);
+            }
+        }
     }
 }

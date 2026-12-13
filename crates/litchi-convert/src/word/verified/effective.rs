@@ -114,6 +114,9 @@ impl Rendering {
         // supported size cannot be attached to an arbitrary font or label.
         match (family, size, effects, lang, r.revision.is_some()) {
             (None, 24, 0, None, false) => Some(Ink::Plain),
+            (Some("Times New Roman") | None, 24, 0, None | Some(1033), false) if !self.is_rtf() => {
+                Some(Ink::Plain)
+            },
             (None, 24, 0, None, true) if !self.binary => Some(Ink::Revision),
             (None, 24, 1, None, false) => Some(Ink::Emphasis),
             (None, 18 | 20 | 22 | 28 | 32 | 36, 0, None, false) => Some(Ink::Size),

@@ -237,16 +237,19 @@ impl<'a> Reader<'a, '_, '_> {
     }
 
     pub(super) fn mark_section(&mut self, n: Element<'a>, name: &'a str, at: usize) -> Result<()> {
-        let master = self
+        let selection = self
             .styles
             .node(n, "paragraph", name)
-            .and_then(|s| s.attribute((STYLENS, "master-page-name")))
-            .and_then(|s| {
-                self.masters
-                    .iter()
-                    .copied()
-                    .find(|m| m.attribute((STYLENS, "name")) == Some(s))
-            });
+            .and_then(|s| s.attribute((STYLENS, "master-page-name")));
+        if at == 0 {
+            self.first_master = selection;
+        }
+        let master = selection.and_then(|s| {
+            self.masters
+                .iter()
+                .copied()
+                .find(|m| m.attribute((STYLENS, "name")) == Some(s))
+        });
         if let Some(m) = master {
             self.section_start(
                 at,
@@ -322,9 +325,13 @@ impl<'a> Reader<'a, '_, '_> {
             }
             if let Some(p) = layout.and_then(|l| child(l, STYLENS, "page-layout-properties")) {
                 let len = |ns, attr| p.attribute((ns, attr)).and_then(twips);
-                // Record the dimensions on the selected master, never a
-                // declaration on an unused page layout or a fallback.
-                self.rendering.defaults.page_size = self.masters.len() == 1
+                // The permissive fallback to the first master does not
+                // establish which page style Writer applies to the body.
+                let selected = self.first_master.unwrap_or("Standard");
+                let applied = !selected.is_empty()
+                    && master.and_then(|m| m.attribute((STYLENS, "name"))) == Some(selected);
+                self.rendering.defaults.page_size = applied
+                    && self.masters.len() == 1
                     && self.layouts.len() == 1
                     && len(FONS, "page-width").is_some_and(|n| n > 0)
                     && len(FONS, "page-height").is_some_and(|n| n > 0);
@@ -344,6 +351,10 @@ impl<'a> Reader<'a, '_, '_> {
                     }
                 }
                 let margin = len(FONS, "margin");
+                self.rendering.defaults.margins = margin.is_some()
+                    || ["margin-left", "margin-right", "margin-top", "margin-bottom"]
+                        .into_iter()
+                        .all(|name| len(FONS, name).is_some());
                 if let Some(v) = len(FONS, "margin-left").or(margin) {
                     props.margin_left = v.max(0) as u32;
                 }
