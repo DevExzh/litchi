@@ -573,8 +573,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- Strict Calc conversion checks effective styles. XLS export also checks recalculated integer results and the available width of merged labels. Strict Impress conversion reports title and body text whose printed position can shift. See the [conversion guide](docs/guide/converting.md).
-- XLSB exports carry cell locks and formula visibility, distinguish automatic row heights from fixed heights and normalize negative zero. Calc exports widen implicit columns for signed exponents.
+- Strict ODS exports to Excel and ODP exports to PPTX reopen the written file and compare effective properties before publication. Unresolved defaults or differences can return `Reason::OutputNotEquivalent`, even with optional output verification disabled. See the [conversion guide](docs/guide/converting.md).
+- Calc exports honor inherited number formats from the named Default style and use supported default font metrics for explicit column widths. Unused automatic styles no longer affect layout checks. Impress reports visible text whose printed position can shift.
+- XLSX to XLSB conversion distinguishes Normal protection from explicit cell formats, including formatted blanks. Populated rows keep measured heights when the base font would shrink, with a finding for approximate automatic sizing. XLSB exports retain formula visibility and normalize negative zero. Calc exports widen implicit columns for signed exponents.
 - Calc exports use page margins from supported blank masters to position printed cells. Converting repeated styled blanks to XLSB now checks binary grid storage before expanding the rows.
 - Calc keeps visible columns in collapsed groups and leaves `INDIRECT` string arguments intact when renaming worksheets. XLSB retains hidden blank rows. Impress collapses ordinary paragraph whitespace across spans and reports uncertain shape fills and outlines.
 - XLSX exports carry conditional number formats and inherited conditional ranges. Calc exports preserve literal percent and comma suffixes and keep text visible when a numeric format hides numbers.
