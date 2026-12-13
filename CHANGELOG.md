@@ -320,11 +320,12 @@ The format is based on [Keep a Changelog], and this project adheres to
   `litchi_numbers_wire::ScalarValue` now need a `Decimal(amount)` arm.
   Preserve `amount` or use its `Display` implementation for exact text.
   Replace `Value::as_number()` and `Decimal::as_f64()` with `exact_f64()`.
-  It returns `None` when conversion would change the value. Call
-  `Decimal::to_f64_lossy()` only when rounding is acceptable.
+  It returns `None` when conversion would change the mathematical value.
+  Use `Decimal::roundtrip_f64()` to check formula compatibility or
+  `Decimal::to_f64_lossy()` when rounding is acceptable.
 - **Breaking** In `litchi_numbers_wire`, `read_decimal128_le_lossy` and
   `matches_decimal_encoding` name the rounding reader and encoding check.
-  Use `exact_decimal_number` for formula operands. Dependency plans now
+  Use `formula_decimal_number` for formula operands. Dependency plans now
   include `ExecutionRequirements::max_depth` and can report `LimitKind::Depth`
   in `formula_dependencies`.
 - Rasterizing an SVG that contains only shapes now skips system font loading.
@@ -916,13 +917,14 @@ The format is based on [Keep a Changelog], and this project adheres to
   that would require rounding stay as text. Imports can replace formulas
   and update cells beside unchanged formulas while refreshing dependents.
   Displayed amounts round-trip on reimport. Numeric cell selectors compare
-  exact decimals for both queries and edits. Formula operands and literals
-  must fit binary64 exactly. Calculated caches preserve the engine result
-  even when decimal formatters disagree. Imports refuse formulas that need
-  a new storage tile. Dependency rewrites preserve cell and range link order
-  and account for formula entries, tile headers and nesting. Imports reject duplicate formula
-  prefixes and report the resource limits reached during calculation and
-  reopening.
+  exact decimals for both queries and edits. Formulas accept ordinary decimal
+  operands and literals such as `0.1` whenever the nearest binary64 value's
+  shortest display spelling preserves the decimal amount. Calculated caches
+  preserve the engine result even when decimal formatters disagree. Imports
+  refuse formulas that need a new storage tile. Dependency rewrites preserve
+  cell and range link order and account for formula entries, tile headers and
+  nesting. Imports reject duplicate formula prefixes and report the resource
+  limits reached during calculation and reopening.
 - Pages rejects unsupported note placements, reports unknown note placement
   on note reads and counts retained formatter changes toward the edit budget.
 - Pages table queries report a corrupt table catalog consistently with the
