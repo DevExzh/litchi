@@ -814,7 +814,14 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
             let sheet_setting = element.name() == "sheet"
                 && matches!(
                     property.name(),
-                    "freeze" | "zoom" | "tabColor" | "protect" | "printArea"
+                    "freeze"
+                        | "zoom"
+                        | "tabColor"
+                        | "protect"
+                        | "printArea"
+                        | "header"
+                        | "footer"
+                        | "orientation"
                 );
             let cell_write = matches!(element.name(), "cell" | "range")
                 && matches!(
@@ -2122,7 +2129,15 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
             let sheet_setting = element.name() == "sheet"
                 && matches!(
                     name,
-                    "freeze" | "zoom" | "tabColor" | "protect" | "printArea" | "autoFilter"
+                    "freeze"
+                        | "zoom"
+                        | "tabColor"
+                        | "protect"
+                        | "printArea"
+                        | "header"
+                        | "footer"
+                        | "orientation"
+                        | "autoFilter"
                 );
             let payload = matches!(element.name(), "cell" | "range")
                 && matches!(name, "value" | "clear" | "border.all" | "border.all.color");

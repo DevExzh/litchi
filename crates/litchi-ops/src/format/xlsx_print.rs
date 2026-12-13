@@ -114,13 +114,11 @@ pub(crate) fn take<'a>(
     props: &Props<'a>,
     format: FileFormat,
 ) -> Result<(Option<settings::Change>, Print, Props<'a>)> {
-    let (mut change, rest) = settings::take(props, format)?;
+    let (change, rest) = settings::take(props, format)?;
     let mut print = Print::default();
-    let mut other = Props::new();
     let mut seen = [false; 3];
     for (key, value) in rest.iter() {
         let Some((i, entry)) = TABLE.lookup(key.as_str()) else {
-            other.push(key.clone(), value.clone());
             continue;
         };
         if std::mem::replace(&mut seen[i], true) {
@@ -160,17 +158,17 @@ pub(crate) fn take<'a>(
             })
             .map_err(|e| e.with_property_wire(entry.spec.name).with_format(format))?;
     }
-    if !print.is_empty() {
-        if change.is_some() || !other.is_empty() {
-            return Err(Error::new(
-                Code::UnsupportedCapability,
-                "set worksheet print settings separately from other sheet properties",
-            )
-            .with_format(format));
-        }
-        change.get_or_insert_default();
+    if print.is_empty() {
+        return Ok((change, print, rest));
     }
-    Ok((change, print, other))
+    if change.is_some() || seen.into_iter().filter(|&assigned| assigned).count() != rest.len() {
+        return Err(Error::new(
+            Code::UnsupportedCapability,
+            "set worksheet print settings separately from other sheet properties",
+        )
+        .with_format(format));
+    }
+    Ok((Some(settings::Change::default()), print, Props::new()))
 }
 
 pub(crate) fn check_limits(
@@ -182,7 +180,7 @@ pub(crate) fn check_limits(
     if print.is_empty() {
         return Ok(());
     }
-    let bytes = std::mem::size_of::<Print>()
+    let bytes = size_of::<Print>()
         .saturating_add(print.header.as_ref().map_or(0, String::len))
         .saturating_add(print.footer.as_ref().map_or(0, String::len));
     let observed = count.saturating_mul(bytes);

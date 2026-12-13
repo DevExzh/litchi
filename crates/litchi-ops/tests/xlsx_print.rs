@@ -30,11 +30,13 @@ fn reopen(file: &File, mode: SourceMode) -> File {
 }
 
 fn change() -> Props<'static> {
-    props! {
-        Key::wire("header") => "&LQuarterly <sales>&CProfit && loss&R&D",
-        Key::wire("footer") => "&CPage &P of &N",
-        Key::wire("orientation") => "landscape"
-    }
+    Props::new()
+        .with(
+            Key::wire("header"),
+            "&LQuarterly <sales>&CProfit && loss&R&D",
+        )
+        .with(Key::wire("footer"), "&CPage &P of &N")
+        .with(Key::wire("orientation"), "landscape")
 }
 
 #[test]
