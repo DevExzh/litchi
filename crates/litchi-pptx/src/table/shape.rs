@@ -1871,35 +1871,58 @@ pub(crate) fn is_drawingml(
     }
 }
 
-/// The public table selector takes the first completed table. A table
-/// nested in an extension may finish before the direct graphic payload.
-/// Never turn an address from one into a write to the other.
+/// The public table, row and cell selectors enumerate descendants, in
+/// closing-tag order. A nested row or cell in an extension can therefore
+/// occupy the position of an unrelated direct child. Require every visible
+/// structural element to be a direct child of its expected owner.
 pub(crate) fn check_table_target(owner: &[u8], frame: std::ops::Range<usize>) -> Result<()> {
-    let xml = &owner[frame.clone()];
-    // Avoid a second traversal of ordinary frames with a single table.
-    if memchr::memmem::find_iter(xml, b"tbl")
-        .filter(|i| {
-            matches!(
-                xml.get(i + 3),
-                Some(b'>' | b'/' | b' ' | b'\r' | b'\n' | b'\t')
-            )
-        })
-        .nth(2)
-        .is_none()
-    {
-        return Ok(());
-    }
-    let scope = NamespaceContext {
-        owner,
-        offset: frame.start,
-    };
-    let tables = scan_with_context(xml, b"tbl", Some(scope))?;
-    if tables.len() > 1 {
-        return Err(Error::refused(
-            litchi_core::edit::RefusalKind::UnsupportedContent,
-            "edit_table",
-            "the graphic frame contains multiple candidate tables",
-        ));
+    use super::GridNode::{self, Cell, Properties, Row, Table as TableNode};
+    let mut reader = crate::namespace::NsReader::strict(&owner[frame.clone()]);
+    *reader.resolver_mut() = inherited_scope(owner, frame.start)?;
+    let mut stack = Vec::new();
+    let mut table_seen = false;
+    loop {
+        let (ns, event) = reader.read_resolved_event()?;
+        match event {
+            Event::Start(ref tag) | Event::Empty(ref tag) => {
+                let drawing = matches!(ns, ResolveResult::Bound(Namespace(value))
+                    if value == DRAWINGML_NAMESPACE || value == STRICT_DRAWINGML_NAMESPACE);
+                let local = tag.local_name();
+                let kind = GridNode::child(
+                    stack.last().copied(),
+                    local.as_ref(),
+                    drawing,
+                    stack.is_empty(),
+                );
+                let ambiguous = drawing
+                    && match local.as_ref() {
+                        b"tbl" => table_seen || kind != TableNode,
+                        b"tblPr" => kind != Properties && stack.contains(&TableNode),
+                        b"tr" => kind != Row && stack.contains(&TableNode),
+                        b"tc" => kind != Cell && stack.contains(&Row),
+                        _ => false,
+                    };
+                if ambiguous {
+                    return Err(Error::refused(
+                        litchi_core::edit::RefusalKind::UnsupportedContent,
+                        "edit_table",
+                        "table navigation and the editable direct children select different elements",
+                    ));
+                }
+                table_seen |= kind == TableNode;
+                if matches!(event, Event::Start(_)) {
+                    if stack.len() >= MAX_DEPTH {
+                        return Err(invalid("the table is nested too deeply"));
+                    }
+                    stack.push(kind);
+                }
+            },
+            Event::End(_) => {
+                stack.pop();
+            },
+            Event::Eof => break,
+            _ => {},
+        }
     }
     Ok(())
 }

@@ -1413,3 +1413,63 @@ fn insertions_account_for_frame_and_payload_before_publication() {
         }
     }
 }
+
+#[test]
+fn extension_rows_and_cells_are_readable_but_cannot_redirect_an_edit() {
+    for tag in ["tr", "tc"] {
+        for wrap in ["<a:extLst><a:ext uri=\"urn:vendor\">", ""] {
+            let bytes = rewrite(&fixture("ooxml/pptx/shapes.pptx"), |part, xml| {
+                if part != "ppt/slides/slide1.xml" {
+                    return None;
+                }
+                let open = format!("<a:{tag}");
+                let start = xml.find(&open).unwrap();
+                let close = format!("</a:{tag}>");
+                let end = start + xml[start..].find(&close).unwrap() + close.len();
+                let mut result = xml.to_owned();
+                let wrapped = format!(
+                    r#"{wrap}<v:payload xmlns:v="urn:vendor" xmlns:q="http://schemas.openxmlformats.org/drawingml/2006/main">{}</v:payload>{}"#,
+                    xml[start..end]
+                        .replacen(&open, &format!("<q:{tag}"), 1)
+                        .replace(&close, &format!("</q:{tag}>")),
+                    if wrap.is_empty() {
+                        ""
+                    } else {
+                        "</a:ext></a:extLst>"
+                    }
+                );
+                result.replace_range(start..end, &wrapped);
+                Some(result)
+            });
+            for file in owners(&bytes) {
+                assert_eq!(
+                    file.get(CELL).unwrap().view().text().unwrap().as_deref(),
+                    Some("Column1")
+                );
+                for (name, value) in [
+                    ("border.left", "3pt solid FF2200"),
+                    ("text", "New"),
+                    ("fill", "123456"),
+                ] {
+                    refuses_position(&file, CELL, Some(Props::new().with(Key::wire(name), value)));
+                }
+                if tag == "tr" {
+                    let row = "/slide[1]/table[1]/tr[1]";
+                    refuses_position(
+                        &file,
+                        row,
+                        Some(Props::new().with(Key::wire("height"), "57pt")),
+                    );
+                    refuses_position(&file, row, None);
+                }
+                for kind in ["tr", "col"] {
+                    let parent = "/slide[1]/table[1]";
+                    let (node, item) = add_request(kind, &[], parent);
+                    assert!(file.add(parent, node).is_err());
+                    assert!(file.batch([item], BatchMode::Atomic).is_err());
+                }
+                assert!(file.to_bytes().unwrap() == bytes);
+            }
+        }
+    }
+}
