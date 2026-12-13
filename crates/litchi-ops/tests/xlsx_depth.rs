@@ -437,3 +437,148 @@ fn converted_notes_are_kept_and_dropped_drawings_are_reported() {
         ));
     }
 }
+
+fn cf_source(format: FileFormat) -> File {
+    let mut file = litchi_ops::create(format).unwrap();
+    for (value, fill) in [("1", "BA1616"), ("3", "15B81D")] {
+        file = file
+            .add(
+                "/Sheet1",
+                NewNode::wire("cf")
+                    .prop(Key::wire("type"), "cellIs")
+                    .prop(Key::wire("ref"), "A1:A10")
+                    .prop(Key::wire("operator"), "greaterThan")
+                    .prop(Key::wire("value"), value)
+                    .prop(Key::wire("fill"), fill),
+            )
+            .unwrap()
+            .file;
+    }
+    file
+}
+
+#[test]
+fn rule_priority_moves_competing_rules_without_reordering_their_addresses() {
+    for format in EXCEL {
+        let base = cf_source(format);
+        let first = "/Sheet1/cf[1]";
+        let second = "/Sheet1/cf[2]";
+        let assign = |book: &File| {
+            book.set(
+                first,
+                props! {Key::wire("priority")=>2,Key::wire("dxfId")=>1},
+            )
+        };
+        for mode in [SourceMode::Auto, SourceMode::Eager] {
+            let original = reopen(&base, mode);
+            let before = original.to_bytes().unwrap();
+            let file = assign(&original).unwrap();
+            let after = reopen(&file, mode);
+            assert_eq!(property(&after, first, "priority").as_deref(), Some("2"));
+            assert_eq!(property(&after, second, "priority").as_deref(), Some("1"));
+            assert_eq!(property(&after, first, "dxfId").as_deref(), Some("1"));
+            assert_eq!(
+                property(&after, first, "fill"),
+                property(&original, second, "fill")
+            );
+            for path in [first, second] {
+                for key in ["ref", "operator", "value"] {
+                    assert_eq!(property(&after, path, key), property(&original, path, key));
+                }
+            }
+            assert_eq!(
+                assign(&after).unwrap().to_bytes().unwrap(),
+                after.to_bytes().unwrap()
+            );
+            assert!(
+                original
+                    .set(
+                        first,
+                        props! {Key::wire("priority")=>2,Key::wire("dxfId")=>999}
+                    )
+                    .is_err()
+            );
+            for invalid in ["1.0", "-1", "+1", "0", " 2", "2147483648"] {
+                assert!(
+                    original
+                        .set(first, props! {Key::wire("priority")=>invalid})
+                        .is_err()
+                );
+            }
+            assert_eq!(original.to_bytes().unwrap(), before);
+        }
+    }
+}
+
+#[test]
+fn linked_data_bar_settings_are_bound_to_their_classic_rule() {
+    for (bytes, xml) in [
+        (
+            include_bytes!(
+                "../../../test-data/microsoft-office/excel/excel-conditional-drawings.xlsx"
+            )
+            .as_slice(),
+            true,
+        ),
+        (
+            include_bytes!(
+                "../../../test-data/microsoft-office/excel/excel-conditional-drawings.xlsb"
+            )
+            .as_slice(),
+            false,
+        ),
+    ] {
+        let file = litchi_ops::open_bytes(bytes.to_vec()).unwrap();
+        let path = file
+            .query("cf")
+            .unwrap()
+            .map(|v| v.unwrap().positional_path().to_string())
+            .find(|p| property(&file, p, "priority").as_deref() == Some("8"))
+            .unwrap();
+        assert_eq!(
+            property(&file, &path, "negativeColor").as_deref(),
+            Some("#FF0000")
+        );
+        assert_eq!(
+            property(&file, &path, "axisColor").as_deref(),
+            Some("#000000")
+        );
+        assert_eq!(
+            property(&file, &path, "axisPosition").as_deref(),
+            Some("automatic")
+        );
+        let change = |f: &File| {
+            f.set(&path,props!{Key::wire("negativeColor")=>"#156AA3",Key::wire("axisColor")=>"#DD2211",Key::wire("axisPosition")=>"middle"})
+        };
+        if !xml {
+            assert_eq!(
+                change(&file).unwrap_err().code(),
+                litchi_ops::Code::UnsupportedProperty
+            );
+            continue;
+        }
+        let after = change(&file).unwrap();
+        for mode in [SourceMode::Auto, SourceMode::Eager] {
+            let read = reopen(&after, mode);
+            for (key, expected) in [
+                ("negativeColor", "#156AA3"),
+                ("axisColor", "#DD2211"),
+                ("axisPosition", "middle"),
+            ] {
+                assert_eq!(property(&read, &path, key).as_deref(), Some(expected));
+            }
+            assert_eq!(
+                property(&read, &path, "color"),
+                property(&file, &path, "color")
+            );
+            assert_eq!(
+                change(&read).unwrap().to_bytes().unwrap(),
+                read.to_bytes().unwrap()
+            );
+            assert!(
+                read.set(&path, props! {Key::wire("axisPosition")=>"none"})
+                    .is_err()
+            );
+        }
+    }
+}

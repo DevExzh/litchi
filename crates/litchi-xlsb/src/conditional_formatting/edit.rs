@@ -610,6 +610,93 @@ impl Edit {
         self.splice(sheet, Some(index), &[]).map(|_| ())
     }
 
+    /// Change a classic rule's priority or its existing differential-style
+    /// reference by original worksheet-wide priority, retaining formula bytes.
+    pub fn set_rule_properties(
+        &mut self,
+        sheet: usize,
+        source: u32,
+        priority: Option<u32>,
+        dxf: Option<u32>,
+    ) -> Result<bool> {
+        let uri = self.staged.worksheet(sheet)?;
+        let unsupported = || {
+            PackageError::refused(
+                litchi_core::edit::RefusalKind::UnsupportedContent,
+                "set_rule_properties",
+                "the rule priority or extension binding is ambiguous",
+            )
+        };
+        let formats = self.staged.feature_pass(&uri, sheet)?.formats;
+        if formats.iter().any(|f| {
+            f.record_kind != RecordKind::Classic
+                || f.rules
+                    .iter()
+                    .any(|r| r.extension14.is_some() || r.classic_extension_guid.is_some())
+        }) {
+            return Err(unsupported());
+        }
+        let rules = formats.iter().flat_map(|f| f.rules.iter());
+        let order = litchi_sheet::rule_order::RuleOrder::new(
+            source,
+            priority.unwrap_or(source),
+            rules.clone().map(|r| r.priority),
+        )
+        .ok_or_else(unsupported)?;
+        if let Some(n) = dxf
+            && n as usize >= self.differential_formats()?.len()
+        {
+            return Err(invalid("the differential style does not exist"));
+        }
+        let limits = self.staged.raw_limits();
+        let bytes = self.staged.blob(&uri)?;
+        let mut edits = Vec::new();
+        let mut expected = rules;
+        let mut records = Records::new(bytes, limits);
+        while let Some(record) = records.next() {
+            let record = record?;
+            if matches!(record.kind(), kind::BEGIN_CF_RULE14 | kind::CF_RULE_EXT) {
+                return Err(unsupported());
+            }
+            if record.kind() != kind::BEGIN_CF_RULE {
+                continue;
+            }
+            let rule = expected.next().ok_or_else(unsupported)?;
+            let payload = record.payload();
+            // BrtBeginCFRule begins with iType, iTemplate, dxfId and priority.
+            if payload.get(12..16) != Some(rule.priority.to_le_bytes().as_slice()) {
+                return Err(unsupported());
+            }
+            let start = records.offset() - payload.len();
+            let next = order.apply(rule.priority);
+            if next != rule.priority {
+                edits.push((start + 12, next));
+            }
+            if rule.priority == source
+                && let Some(index) = dxf
+            {
+                let current = rule.dxf_id.ok_or_else(unsupported)?;
+                if payload.get(8..12) != Some(current.to_le_bytes().as_slice()) {
+                    return Err(unsupported());
+                }
+                if index != current {
+                    edits.push((start + 8, index));
+                }
+            }
+        }
+        if expected.next().is_some() {
+            return Err(unsupported());
+        }
+        if edits.is_empty() {
+            return Ok(false);
+        }
+        let mut output = bytes.to_vec();
+        for (start, value) in edits {
+            output[start..start + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        self.staged.replace_worksheet(&uri, output)
+    }
+
     /// Validate the staged package and publish it.
     ///
     /// # Errors

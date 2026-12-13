@@ -361,7 +361,7 @@ fn splice(bytes: &[u8], span: Range<usize>, replacement: &[u8]) -> Vec<u8> {
 }
 
 // Rewrite only an opening tag. Each untouched attribute retains its escaped value.
-fn attrs(xml: &[u8], changes: &[(&str, Option<String>)]) -> Result<Vec<u8>> {
+pub(crate) fn attrs(xml: &[u8], changes: &[(&str, Option<String>)]) -> Result<Vec<u8>> {
     let mut reader = quick_xml::Reader::from_reader(xml);
     let event = reader.read_event().map_err(malformed)?;
     let empty = matches!(event, Event::Empty(_));

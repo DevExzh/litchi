@@ -104,6 +104,7 @@ pub(crate) struct Note {
 pub(crate) struct CfData {
     pub(super) formatting: Formatting,
     pub(super) dxf: Option<DifferentialStyle>,
+    bar: Option<xlsb::conditional_formatting::Bar14>,
 }
 
 /// The A1 label of a zero-based cell.
@@ -590,7 +591,12 @@ pub(super) fn list_handle(file: &Xlsb, handle: &SheetHandle, kind: Kind) -> Resu
             .map(|link| Data::Hyperlink(Box::new(link)))
             .collect(),
         Kind::Cf => {
-            let formats = handle.features(xlsb::sheet::FeatureSet::FORMATS)?.formats;
+            let features = handle.features(xlsb::sheet::FeatureSet::FORMATS)?;
+            let formats = features.formats;
+            let mut bars = features
+                .linked_bars
+                .into_iter()
+                .collect::<std::collections::HashMap<_, _>>();
             let dxfs = if formats.is_empty() {
                 Vec::new()
             } else {
@@ -604,7 +610,15 @@ pub(super) fn list_handle(file: &Xlsb, handle: &SheetHandle, kind: Kind) -> Resu
                         .first()
                         .and_then(|rule| rule.dxf_id)
                         .and_then(|index| dxfs.get(index as usize).cloned());
-                    Data::Cf(Box::new(CfData { formatting, dxf }))
+                    let bar = formatting
+                        .rules
+                        .first()
+                        .and_then(|rule| bars.remove(&rule.priority));
+                    Data::Cf(Box::new(CfData {
+                        formatting,
+                        dxf,
+                        bar,
+                    }))
                 })
                 .collect()
         },
@@ -1209,9 +1223,9 @@ pub(crate) enum CfKey {
 keyed!(CfKey, CfKey, CF_TABLE, CF_PROPS, CF_KEYS, [
     entry(read("type", TEXT), Access::Add(CfKey::Type)) => Type,
     entry(read("ref", TEXT), Access::SetAndAdd(CfKey::Ref)) => Ref,
-    entry(read("priority", INT), Access::ReadOnly) => Priority,
+    entry(read("priority", INT), Access::Set(CfKey::Priority)) => Priority,
     entry(read("stopIfTrue", BOOL), Access::SetAndAdd(CfKey::StopIfTrue)) => StopIfTrue,
-    entry(read("dxfId", INT), Access::ReadOnly) => DxfId,
+    entry(read("dxfId", INT), Access::Set(CfKey::DxfId)) => DxfId,
     entry(read("operator", TEXT), Access::SetAndAdd(CfKey::Operator)) => Operator,
     entry(read("value", TEXT), Access::SetAndAdd(CfKey::Value)) => Value,
     entry(read("value2", TEXT), Access::SetAndAdd(CfKey::Value2)) => Value2,
@@ -1244,10 +1258,10 @@ keyed!(CfKey, CfKey, CF_TABLE, CF_PROPS, CF_KEYS, [
     entry(read("font.underline", TEXT), Access::SetAndAdd(CfKey::FontUnderline)) => FontUnderline,
     entry(read("font.size", FONT_SIZE), Access::SetAndAdd(CfKey::FontSize)) => FontSize,
     entry(read("font.name", TEXT), Access::SetAndAdd(CfKey::FontName)) => FontName,
-    entry(write_only("negativeColor", SHEET_COLOR), Access::Gap(&NEGATIVE_COLOR_GAP)) => NegativeColor,
-    entry(write_only("axisColor", SHEET_COLOR), Access::Gap(&AXIS_COLOR_GAP)) => AxisColor,
-    entry(write_only("axisPosition", TEXT), Access::Gap(&AXIS_POSITION_GAP)) => AxisPosition,
-    entry(write_only("direction", TEXT), Access::Gap(&DIRECTION_GAP)) => Direction,
+    entry(read("negativeColor", SHEET_COLOR), Access::Gap(&NEGATIVE_COLOR_GAP)) => NegativeColor,
+    entry(read("axisColor", SHEET_COLOR), Access::Gap(&AXIS_COLOR_GAP)) => AxisColor,
+    entry(read("axisPosition", TEXT), Access::Gap(&AXIS_POSITION_GAP)) => AxisPosition,
+    entry(read("direction", TEXT), Access::Gap(&DIRECTION_GAP)) => Direction,
 ], [
     alias("above", 13),
     alias("formula1", 8),
@@ -1462,7 +1476,18 @@ fn cf_value(cf: &CfData, key: CfKey) -> Option<Value<'_>> {
         }),
         CfKey::FontSize => dxf?.size.map(points),
         CfKey::FontName => dxf?.name.as_deref().map(text),
-        CfKey::NegativeColor | CfKey::AxisColor | CfKey::AxisPosition | CfKey::Direction => None,
+        CfKey::NegativeColor => color_record(cf.bar.as_ref()?.negative_color.as_ref()?),
+        CfKey::AxisColor => color_record(cf.bar.as_ref()?.axis_color.as_ref()?),
+        CfKey::AxisPosition => Some(Value::Token(match cf.bar.as_ref()?.axis_position {
+            xlsb::conditional_formatting::AxisPosition14::Automatic => "automatic",
+            xlsb::conditional_formatting::AxisPosition14::Midpoint => "middle",
+            xlsb::conditional_formatting::AxisPosition14::None => "none",
+        })),
+        CfKey::Direction => Some(Value::Token(match cf.bar.as_ref()?.direction {
+            xlsb::conditional_formatting::Direction14::Context => "context",
+            xlsb::conditional_formatting::Direction14::LeftToRight => "leftToRight",
+            xlsb::conditional_formatting::Direction14::RightToLeft => "rightToLeft",
+        })),
     }
 }
 

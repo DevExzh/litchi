@@ -2945,6 +2945,71 @@ impl Xlsb {
                 "a conditional-format node holds no format",
             ));
         };
+        if props.iter().any(|(key, _)| {
+            features::CF_TABLE
+                .lookup(key.as_str())
+                .is_some_and(|(_, e)| matches!(e.spec.name, "priority" | "dxfId"))
+        }) {
+            let Data::Cf(cf) = &feature.data else {
+                return Err(error(Code::InternalError, "missing conditional format"));
+            };
+            let rule = cf.formatting.rules.first().ok_or_else(|| {
+                error(
+                    Code::UnsupportedCapability,
+                    "the conditional format has no rule",
+                )
+            })?;
+            let old = rule.priority;
+            let mut priority = None;
+            let mut style = None;
+            for (key, value) in props.iter() {
+                let (_, entry) = features::CF_TABLE.resolve(key.as_str())?;
+                let name = entry.spec.name;
+                let slot = match name {
+                    "priority" => &mut priority,
+                    "dxfId" => &mut style,
+                    _ => {
+                        return Err(error(
+                            Code::InvalidArgument,
+                            "set the priority and style reference separately from rule content",
+                        ));
+                    },
+                };
+                if value
+                    .as_text()
+                    .is_some_and(|s| !s.bytes().all(|b| b.is_ascii_digit()))
+                {
+                    return Err(invalid(name, "expected an unsigned decimal integer"));
+                }
+                entry.prepare(Operation::Set, value, |_, value| {
+                    let Some(Scalar::Int(n)) = value else {
+                        return Err(invalid(name, "expected an integer"));
+                    };
+                    let n =
+                        u32::try_from(n).map_err(|_| invalid(name, "the index is out of range"))?;
+                    if name == "priority" && !(1..=i32::MAX as u32).contains(&n) {
+                        return Err(invalid(
+                            name,
+                            "the priority must be a positive signed integer",
+                        ));
+                    }
+                    if slot.replace(n).is_some() {
+                        return Err(error(Code::InvalidArgument, "duplicate rule assignment"));
+                    }
+                    Ok(())
+                })?;
+            }
+            let editor = self.editor_for_write()?;
+            let mut edit = editor
+                .edit_conditional_formats_with_options(feature_edit_options!(
+                    conditional_formatting,
+                    limits.max_snapshot_bytes()
+                ))
+                .map_err(native)?;
+            edit.set_rule_properties(sheet, old, priority, style)
+                .map_err(authored)?;
+            return publish!(self, edit, limits);
+        }
         let request = cf_request(Operation::Set, props)?;
         let mut format = cf.formatting.clone();
         if let Some(ranges) = &request.ranges {
