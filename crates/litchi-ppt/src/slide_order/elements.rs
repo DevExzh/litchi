@@ -209,12 +209,19 @@ impl Transaction {
             _ => false,
         };
         let shape_id = crate::text_edit::native_shape_id(shape);
+        let attached = slide.is_attached_connector(shape_id)?;
         self.stage_records(Some(position), false, |view| {
             let original = view.slide.ok_or_else(missing_record)?.bytes;
             let updated =
                 crate::hyperlink::edit::rewrite_slide_shape(original, shape_id, &mut |shape| {
                     set_fsp_flip(shape, horizontal, vertical, placeholder)
                 })?;
+            if attached && updated != original {
+                return Err(Error::Refused(Refusal::UnsupportedElement {
+                    element: "connector",
+                    reason: "a solver rule controls the connector endpoints",
+                }));
+            }
             if !supports_flip && updated != original {
                 return Err(Error::Refused(Refusal::UnsupportedElement {
                     element: "shape",

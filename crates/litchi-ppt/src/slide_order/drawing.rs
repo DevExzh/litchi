@@ -158,6 +158,10 @@ impl Transaction {
                 ));
             }
         }
+        let attached = changes
+            .iter()
+            .any(|change| matches!(change, DrawingChange::Scalar(Id::Rotation, _)))
+            && slide.is_attached_connector(id)?;
         let limits = crate::odraw::limits_for_source(self.source.limits());
         let defaults = super::effective::Defaults::for_slide(&presentation, &slide);
         self.stage_records(Some(position), false, |view| {
@@ -167,7 +171,7 @@ impl Transaction {
                 .bytes;
             let updated =
                 crate::hyperlink::edit::rewrite_slide_shape(original, id, &mut |bytes| {
-                    rewrite(bytes, changes, limits, &defaults)
+                    rewrite(bytes, changes, limits, &defaults, attached)
                 })?;
             Ok(Replacement {
                 slide: (updated != original).then_some(updated),
@@ -466,6 +470,7 @@ fn rewrite(
     changes: &[DrawingChange],
     limits: Limits,
     defaults: &super::effective::Defaults<'_>,
+    attached: bool,
 ) -> Result<Vec<u8>> {
     let mut fields = Fields::default();
     let mut secondary = Vec::new();
@@ -596,6 +601,11 @@ fn rewrite(
         .map_or(old_angle, |f| f.value);
     let mut rotated = None;
     if old_angle != new_angle {
+        if attached {
+            return Err(unsupported(
+                "a solver rule controls the connector endpoints",
+            ));
+        }
         for child in wire::children(shape)? {
             let child = child?;
             let ty = wire::record_type(child)?;
@@ -683,14 +693,27 @@ mod tests {
         let paint = DrawingChange::Fill(Some([2, 4, 6]));
         let change = std::slice::from_ref(&paint);
         let different = shape_with_fill_flags(0x0060_0000);
-        let result = rewrite(&different, change, Limits::default(), &Default::default()).unwrap();
+        let result = rewrite(
+            &different,
+            change,
+            Limits::default(),
+            &Default::default(),
+            false,
+        )
+        .unwrap();
         assert_eq!(
             wire::child_list(&different).unwrap().last(),
             wire::child_list(&result).unwrap().last()
         );
         let competing = shape_with_fill_flags(0x0010_0000);
         assert!(matches!(
-            rewrite(&competing, change, Limits::default(), &Default::default()),
+            rewrite(
+                &competing,
+                change,
+                Limits::default(),
+                &Default::default(),
+                false
+            ),
             Err(Error::Refused(Refusal::UnsupportedElement { .. }))
         ));
         assert!(
@@ -698,7 +721,8 @@ mod tests {
                 &competing,
                 &[DrawingChange::Name("Fresh".into())],
                 Limits::default(),
-                &Default::default()
+                &Default::default(),
+                false
             )
             .is_ok()
         );

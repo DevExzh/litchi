@@ -560,6 +560,41 @@ impl Slide<'_> {
             .transpose()
     }
 
+    /// Whether the slide's solver controls at least one connector endpoint.
+    /// Only the connector itself is constrained, not the shapes it joins.
+    pub(crate) fn is_attached_connector(&self, id: u32) -> Result<bool> {
+        use litchi_odraw::{Children, Container, RecordKind, rule};
+
+        let Some(data) = self.drawing_payload() else {
+            return Ok(false);
+        };
+        let limits = crate::odraw::limits_for_source(self.source_limits);
+        for root in Children::new(data, limits) {
+            let drawing = Container::try_new(root?)?;
+            for child in drawing.children() {
+                let child = child?;
+                if child.kind() != RecordKind::SolverContainer {
+                    continue;
+                }
+                for record in Container::try_new(child)?.children() {
+                    let record = record?;
+                    if record.kind() != RecordKind::ConnectorRule {
+                        continue;
+                    }
+                    if let rule::Rule::Connector(c) = rule::from_record(record, limits)?
+                        && c.connector_shape_id() == id
+                        && [c.start_shape_id(), c.end_shape_id()]
+                            .iter()
+                            .any(|&endpoint| endpoint != u32::MAX)
+                    {
+                        return Ok(true);
+                    }
+                }
+            }
+        }
+        Ok(false)
+    }
+
     /// Get raw slide record for advanced use cases.
     #[inline]
     pub fn record(&self) -> &Record {

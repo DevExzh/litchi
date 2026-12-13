@@ -72,7 +72,9 @@ pub(crate) mod runs;
 mod source_range;
 
 pub use family::{Commit, Diagnostics, Edit, LimitKind, Patch};
-pub use runs::{CharacterRun, ParagraphFormat, RunFormat, TextLink, TextRuns, TextStyle};
+pub use runs::{
+    CharacterRun, ParagraphFormat, RunFormat, TextLink, TextRuns, TextStyle,
+};
 
 const PPT_HEADER_LEN: usize = 8;
 const OFFICEART_SP_CONTAINER: u16 = 0xF004;
@@ -3622,6 +3624,12 @@ pub(crate) fn replace_shape_anchor(
             before,
             after: replacement,
         });
+    }
+    let slide = source_presentation
+        .slide_at(target.slide().get())?
+        .ok_or(Error::Refused(Refusal::UnsupportedDependency))?;
+    if slide.is_attached_connector(location.shape_id)? {
+        return Err(Error::Refused(Refusal::UnsupportedDependency));
     }
     let rewritten = rewrite_anchor(
         &location.slide_record,
