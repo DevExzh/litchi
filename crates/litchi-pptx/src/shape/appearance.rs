@@ -1,10 +1,10 @@
 //! Direct drawing properties in a selected PresentationML scene.
 
-use crate::namespace::NsReader;
 use crate::{Error, Result};
 use litchi_drawingml::text::{Anchor, Autofit, Coordinate32, Direction, Wrap};
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
+use quick_xml::reader::NsReader;
 
 /// A directly authored fill choice projected for a shape outline, shape or slide.
 #[derive(Clone)]
@@ -129,7 +129,7 @@ impl Appearance {
     ///
     /// Returns a typed error for malformed XML or a source or color limit.
     pub fn of_shape(shape: super::Shape<'_>) -> Result<Self> {
-        Self::read(&shape.self_contained_xml()?)
+        Self::read(&shape.self_contained_xml()?, true)
     }
 
     /// Inspect the direct background of an owned slide, layout or master.
@@ -138,10 +138,19 @@ impl Appearance {
     ///
     /// Returns a typed error for malformed XML or a source or color limit.
     pub fn of_scene(scene: &super::owned::Scene) -> Result<Self> {
-        Self::read(super::owned::raw::xml(scene))
+        Self::read(super::owned::raw::xml(scene), true)
     }
 
-    fn read(xml: &[u8]) -> Result<Self> {
+    /// Collect the additional text frame and stroke attributes without
+    /// interpreting paints already projected by the document reader.
+    ///
+    /// # Errors
+    /// Reports malformed markup or a resource limit.
+    pub fn attributes(xml: &[u8]) -> Result<Vec<Attribute>> {
+        Ok(Self::read(xml, false)?.attributes)
+    }
+
+    fn read(xml: &[u8], paints: bool) -> Result<Self> {
         use litchi_ooxml_common::xml::{DRAWINGML_NAMESPACE, STRICT_DRAWINGML_NAMESPACE};
         let mut result = Self::default();
         let mut reader = NsReader::from_reader(xml);
@@ -336,7 +345,7 @@ impl Appearance {
                     result.crop = Some(edges);
                     Part::Other
                 },
-                (Some(owner @ (Part::Fill | Part::LineFill)), _) if dml => {
+                (Some(owner @ (Part::Fill | Part::LineFill)), _) if dml && paints => {
                     if open {
                         reader.read_to_end(tag.name()).map_err(malformed)?;
                     }

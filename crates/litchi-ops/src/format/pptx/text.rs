@@ -535,18 +535,15 @@ pub(crate) fn drawing_color(value: &drawing::Value) -> Option<Color> {
                             if color.transforms().is_empty() {
                                 let channel = (f64::from(alpha) * 255.0 / 100_000.0).round();
                                 let channel = channel.clamp(0.0, 255.0) as u8;
-                                if channel != 255 {
-                                    color = Color::new(crate::value::Base::Rgb(
-                                        rgba.with_alpha(channel),
-                                    ));
-                                    continue;
-                                }
+                                color =
+                                    Color::new(crate::value::Base::Rgb(rgba.with_alpha(channel)));
+                                continue;
                             }
                         }
                         (TransformKind::Alpha, alpha)
                     },
-                    // The wire descriptor must account for every color transform.
-                    _ => return None,
+                    // OfficeCLI encodes only the transforms above.
+                    _ => continue,
                 };
                 if let Some(transform) = Transform::new(kind, value) {
                     color = color.with_transform(transform)?;
