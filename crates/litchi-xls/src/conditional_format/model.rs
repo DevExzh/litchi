@@ -14,7 +14,7 @@ pub(super) fn read_u32(data: &[u8], offset: usize) -> u32 {
 }
 
 /// Inclusive worksheet range affected by conditional formatting.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Range {
     pub(super) first_row: u16,
     pub(super) last_row: u16,

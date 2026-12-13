@@ -205,6 +205,22 @@ impl<R: Read + Seek> ValidationWorkbook<R> {
         self.workbook.sheet(index)
     }
 
+    /// XF named by the built-in Normal style. BIFF8 reserves XF zero for
+    /// Normal when the producer omits its STYLE record.
+    pub(crate) fn normal_xf(&self) -> u16 {
+        self.workbook
+            .cell_styles()
+            .iter()
+            .find_map(|style| {
+                matches!(
+                    style.kind(),
+                    crate::cell_style::CellStyleKind::BuiltIn { id: 0, .. }
+                )
+                .then(|| style.xf())
+            })
+            .unwrap_or(0)
+    }
+
     /// Workbook-level protection records.
     pub(crate) fn protection(&self) -> &WorkbookProtection {
         self.workbook.protection()

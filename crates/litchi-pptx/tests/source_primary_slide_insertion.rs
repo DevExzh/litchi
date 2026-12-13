@@ -116,6 +116,42 @@ fn insertion_positions_readback_and_source_immutability() {
     assert_eq!(source.to_bytes().unwrap(), before);
 }
 #[test]
+fn removal_of_a_committed_insertion_replays_in_both_directions() {
+    for strict in [false, true] {
+        let before = bytes(2, strict);
+        let source = open(&before);
+        let mut insert = source.edit().unwrap();
+        insert.insert_slide(Position::new(1), "Blank").unwrap();
+        let inserted = insert.commit().unwrap().into_package();
+        let frozen = inserted.to_bytes().unwrap();
+
+        let mut remove = inserted.edit().unwrap();
+        assert!(remove.remove_slide(Position::new(1)).unwrap());
+        let (restored, patch) = remove.commit().unwrap().into_parts();
+        assert_eq!(restored.to_bytes().unwrap(), before);
+        assert!(!patch.is_noop());
+        for delta in [patch.clone(), transported(&patch)] {
+            let result = inserted.apply(&delta).unwrap().into_package();
+            assert_eq!(result.to_bytes().unwrap(), before);
+            let inverse = result.apply(&delta.inverse()).unwrap().into_package();
+            assert_eq!(inverse.to_bytes().unwrap(), frozen);
+        }
+        let inverse = transported(&patch.inverse());
+        assert_eq!(
+            open(&before)
+                .apply(&inverse)
+                .unwrap()
+                .into_package()
+                .to_bytes()
+                .unwrap(),
+            frozen
+        );
+        assert_eq!(inserted.to_bytes().unwrap(), frozen);
+        assert_eq!(source.to_bytes().unwrap(), before);
+    }
+}
+
+#[test]
 fn empty_source_insertion_and_reopened_inverse_restore_exact_members() {
     for strict in [false, true] {
         let before = bytes(0, strict);

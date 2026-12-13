@@ -477,6 +477,19 @@ mod tests {
     use clap::CommandFactory as _;
 
     #[test]
+    fn import_help_names_the_numbers_table_and_origin() {
+        let mut command = super::Cli::command();
+        let help = command
+            .find_subcommand_mut("import")
+            .unwrap()
+            .render_long_help()
+            .to_string();
+        assert!(help.contains("Numbers"));
+        assert!(help.contains("/sheet[1]/table[1]/B2"));
+        assert!(help.contains("fit"));
+    }
+
+    #[test]
     fn grammar_is_consistent() {
         super::Cli::command().debug_assert();
     }

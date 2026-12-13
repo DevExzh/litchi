@@ -18,9 +18,11 @@ use crate::{exit, render};
 /// `litchi import FILE PATH [SOURCE]`, OfficeCLI's import shape.
 #[derive(Debug, Args)]
 pub(crate) struct Import {
-    /// The workbook (XLSX, XLSB, XLS or ODS).
+    /// The workbook (XLSX, XLSB, XLS, ODS or Numbers).
     pub(crate) file: PathBuf,
-    /// The worksheet (`/Sheet1`) or origin cell (`/Sheet1/B2`).
+    /// The worksheet (`/Sheet1`) or origin cell (`/Sheet1/B2`). For Numbers,
+    /// select an existing table (`/sheet[1]/table[1]`) or a cell in it
+    /// (`/sheet[1]/table[1]/B2`). The data must fit within that table.
     pub(crate) path: String,
     /// The CSV/TSV file to import (or `--file`, or `--stdin`).
     #[arg(value_name = "SOURCE", conflicts_with_all = ["source_file", "stdin"])]
@@ -42,7 +44,7 @@ pub(crate) struct Import {
     /// The first record is a header row, written as text.
     #[arg(long)]
     pub(crate) header: bool,
-    /// The origin cell when PATH names a sheet (default A1).
+    /// The origin cell when PATH names a sheet or a Numbers table (default A1).
     #[arg(long, value_name = "CELL")]
     pub(crate) start_cell: Option<String>,
     /// auto, utf-8, utf-16le or utf-16be (default auto: the byte-order mark,

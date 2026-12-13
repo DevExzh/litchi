@@ -57,7 +57,7 @@ fn convert_in_format(view: &PresentationView<'_>, options: &MarkdownOptions) -> 
 
     // Ordinary conversion is serial, so options never select a global worker
     // pool. Iterate in producer order to retain deterministic output.
-    let mut content_md = String::new();
+    let mut content_md = metadata_md;
     for (i, (slide_num, text)) in slide_texts.iter().enumerate() {
         if i > 0 {
             content_md.push_str("\n\n---\n\n");
@@ -73,11 +73,7 @@ fn convert_in_format(view: &PresentationView<'_>, options: &MarkdownOptions) -> 
         }
     }
 
-    // Combine metadata and content
-    let mut markdown = String::with_capacity(metadata_md.len().saturating_add(content_md.len()));
-    markdown.push_str(&metadata_md);
-    markdown.push_str(&content_md);
-    Ok(markdown)
+    Ok(content_md)
 }
 
 /// Text for a slide, with explicit breaks distinguished from run and shape separators.

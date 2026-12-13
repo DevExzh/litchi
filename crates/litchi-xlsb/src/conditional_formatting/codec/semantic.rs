@@ -607,9 +607,12 @@ pub(super) fn render_formula(
     let tokens =
         Parser::with_base_cell_and_extra(&formula.rgce, &formula.rgcb, base.0, base.1, limits)
             .parse()?;
-    Ok(Compiler::try_tokens_to_string_with_resolution(
-        &tokens, context,
-    )?)
+    match Compiler::try_tokens_to_string_with_resolution(&tokens, context) {
+        Err(crate::formula::Error::UnresolvedDependency(_)) if context.projecting_names() => {
+            Ok(String::new())
+        },
+        rendered => Ok(rendered?),
+    }
 }
 
 pub(super) fn format_number(value: f64) -> String {

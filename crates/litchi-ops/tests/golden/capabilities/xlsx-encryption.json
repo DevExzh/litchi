@@ -1886,8 +1886,8 @@
         },
         "volatile": {
           "type": "bool",
-          "add": true,
-          "set": true,
+          "add": false,
+          "set": false,
           "get": true
         }
       },

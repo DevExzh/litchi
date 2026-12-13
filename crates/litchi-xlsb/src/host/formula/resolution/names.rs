@@ -18,12 +18,26 @@ impl Context {
             .ok_or(Error::InvalidFormula(
                 "PtgName index is one-based and cannot be zero",
             ))?;
-        self.defined_names
+        let raw = self
+            .defined_names
             .get(index)
-            .cloned()
             .ok_or(Error::UnresolvedDependency(
                 "PtgName index exceeds workbook names",
+            ))?;
+        if let Some(plan) = &self.name_projection {
+            let reference = plan
+                .reference(index, litchi_sheet::names::NameUse::Formula, true)
+                .ok_or(Error::UnresolvedDependency(
+                    "name cannot be expressed in the target scope",
+                ))?;
+            Ok(litchi_sheet::formula::text::print(
+                &litchi_sheet::formula::Expr::Name(reference),
             ))
+        } else if let Some(binding) = self.name_bindings.indexed(index) {
+            Ok(binding.formula_spelling())
+        } else {
+            Ok(raw.clone())
+        }
     }
 
     pub(super) fn resolve_external_name(&self, xti_index: u16, name_index: u32) -> Result<String> {

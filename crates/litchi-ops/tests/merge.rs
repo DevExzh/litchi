@@ -420,7 +420,7 @@ fn pptx_template() -> File {
         .file;
     let bytes = rewrite(&file.to_bytes().unwrap(), "ppt/slides/slide1.xml", |xml| {
         xml.replace(
-            r#"<a:r><a:t xml:space="preserve">Hello {{name}}!</a:t></a:r>"#,
+            "<a:r><a:t>Hello {{name}}!</a:t></a:r>",
             r#"<a:r><a:rPr lang="en-US" b="1"/><a:t>Hello {{na</a:t></a:r><a:r><a:rPr lang="en-US" i="1"/><a:t>me}}! </a:t></a:r><a:br/><a:r><a:t>{{city}}</a:t></a:r>"#,
         )
     });

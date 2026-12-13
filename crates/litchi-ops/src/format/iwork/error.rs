@@ -55,6 +55,9 @@ pub enum LeafError {
     /// A Pages body-footnote lifecycle transaction failed.
     #[cfg(feature = "pages")]
     PagesFootnotes(litchi_pages::footnote::body::transaction::Error),
+    /// A Pages note placement could not be read or changed.
+    #[cfg(feature = "pages")]
+    PagesSettings(litchi_pages::document_settings::Error),
     /// A Pages document-properties transaction failed.
     #[cfg(feature = "pages")]
     PagesMetadata(litchi_pages::metadata::Error),
@@ -178,6 +181,8 @@ impl fmt::Display for LeafError {
             #[cfg(feature = "pages")]
             Self::PagesFootnotes(error) => error.fmt(formatter),
             #[cfg(feature = "pages")]
+            Self::PagesSettings(error) => error.fmt(formatter),
+            #[cfg(feature = "pages")]
             Self::PagesMetadata(error) => error.fmt(formatter),
             #[cfg(feature = "pages")]
             Self::PagesSave(error) => error.fmt(formatter),
@@ -269,6 +274,8 @@ impl std::error::Error for LeafError {
             Self::PagesFootnote(error) => Some(error),
             #[cfg(feature = "pages")]
             Self::PagesFootnotes(error) => Some(error),
+            #[cfg(feature = "pages")]
+            Self::PagesSettings(error) => Some(error),
             #[cfg(feature = "pages")]
             Self::PagesMetadata(error) => Some(error),
             #[cfg(feature = "pages")]
@@ -390,6 +397,8 @@ impl LeafError {
             Self::PagesFootnote(error) => pages_footnote_code(error),
             #[cfg(feature = "pages")]
             Self::PagesFootnotes(error) => pages_footnotes_code(error),
+            #[cfg(feature = "pages")]
+            Self::PagesSettings(error) => pages_settings_code(error),
             #[cfg(feature = "pages")]
             Self::PagesMetadata(error) => pages_metadata_code(error),
             #[cfg(feature = "pages")]
@@ -692,6 +701,18 @@ fn pages_footnotes_code(error: &litchi_pages::footnote::body::transaction::Error
     match error {
         E::Refused(refusal) => refused(refusal.kind()),
         E::Limit { .. } => Code::LimitExceeded,
+        E::InvalidSource | E::PatchConflict => Code::InvalidInput,
+        _ => Code::InternalError,
+    }
+}
+
+#[cfg(feature = "pages")]
+fn pages_settings_code(error: &litchi_pages::document_settings::Error) -> Code {
+    use litchi_pages::document_settings::Error as E;
+    match error {
+        E::Refused(refusal) => refused(refusal.kind()),
+        E::Limit { .. } => Code::LimitExceeded,
+        E::InvalidSettings(_) => Code::InvalidValue,
         E::InvalidSource | E::PatchConflict => Code::InvalidInput,
         _ => Code::InternalError,
     }

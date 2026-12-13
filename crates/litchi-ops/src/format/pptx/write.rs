@@ -19,6 +19,13 @@ use litchi_core::FileFormat;
 use std::collections::HashSet;
 use std::sync::{Arc, OnceLock};
 
+// A positional text patch can only replace existing run slots. Both the
+// direct writer and the command planner must route body changes together.
+fn needs_body_edit(old: &str, new: &str) -> bool {
+    old != new
+        && (old.is_empty() || old.contains(['\n', '\u{b}', '\t']) || new.contains(['\n', '\u{b}']))
+}
+
 pub(crate) enum Proof {
     Source(litchi_pptx::source::Patch),
     Eager(litchi_pptx::opened::Patch),
@@ -496,11 +503,8 @@ impl Pptx {
             // opened owner's reversible part patch.
             if let Some(new_text) = text {
                 let old = tree.handle.view().text().unwrap_or_default();
-                requires_opened_text |= tree.handle.scene().is_rewritten()
-                    || (old != new_text
-                        && (old.is_empty()
-                            || old.contains(['\n', '\u{b}', '\t'])
-                            || new_text.contains(['\n', '\u{b}'])));
+                requires_opened_text |=
+                    tree.handle.scene().is_rewritten() || needs_body_edit(old, new_text);
             }
             targets.push(Target {
                 slide: target.0,

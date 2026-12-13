@@ -10,11 +10,13 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- `litchi_pptx::source::Slide::strict_shape_counts` returns the number of direct auto shapes and the total number of shapes, including group descendants.
 - XLSB worksheets expose `SourceBackedWorksheet::visit_cached_values` for sequential reads of stored cells and cached formula results. DOCX indexed blocks expose their owning container through `IndexedBlock::into_container`.
 - Generated-input fuzz targets exercise OPC packages, compound workbooks, OpenDocument spreadsheet grids, and RTF groups from open through publication.
 - Fuzz targets build ZIP packages and compound files whose headers, sector chains, directory links and stream sizes disagree, and generate package XML, OpenDocument XML, RTF groups, spreadsheet repeat counts and BIFF cell ranges at and just above their limits.
 - Added fuzz coverage for Office editing and conversion, encrypted packages, spreadsheet formulas, OpenDocument round trips, iWork framing, and embedded equations.
 - Raw-input fuzz targets read arbitrary bytes as encrypted OOXML packages, VBA projects, OpenDocument spreadsheets and presentations, IWA snappy streams, DrawingML themes, OLE equation objects and facade documents under tight limits. Signature-checked parse targets start from small seed documents.
+- XLS cell edits support `protection.locked` and `protection.hidden`. Changing one flag preserves the other. When a cell has no stored format, protection edits use the row format, column format or Normal style, in that order. Protection edits refuse an unresolved parent style. Combine both flags in one native format edit.
 - Convert between DOC, DOCX, ODT and RTF in Rust, the CLI and Python, including flat OpenDocument text and templates. Word export supports large tables, styled RTF fields, physical right-to-left alignment and consecutive manual page breaks. DOCX keeps revision boundaries across styled spans and retains page and column breaks within changed text. DOC headers preserve decimal page numbers. DOCX keeps picture accessibility text and RTF latent styles through optional `litchi_docx::compose::CompositionResources`.
 - Strict ODT and RTF export to DOC and DOCX now reopens the generated document before saving it. `UnverifiedRendering` flags unsupported source combinations. `OutputNotEquivalent` refuses publication when effective properties differ or cannot be resolved, including differences in tab intervals, paragraph marks, list indentation and page layout.
 - RTF imports preserve colour table positions and distinguish automatic text colour from an explicit selection of entry zero. ODT character styles retain enclosing span properties and distinguish literal font families from font-face names.
@@ -238,6 +240,11 @@ The format is based on [Keep a Changelog], and this project adheres to
   `capabilities` and `tolerance_report`. Family views cover Pages documents,
   Keynote presentations, Numbers workbooks and ODS worksheets, including
   cached formula values.
+- The unified API imports CSV and TSV into existing Numbers tables, edits
+  document and section endnotes in Pages, and adds speaker notes to Keynote
+  slides that have none. Numbers imports reject inferred numbers and formula
+  literals whose shortest binary64 display would change the decimal value.
+  Disable inference to preserve numeric fields as text.
 - Bounded family text sinks through `File::text_to` and lazy paragraph, table,
   slide and worksheet iterators.
 - Bounded view options for documents, presentations and workbooks, with
@@ -317,7 +324,14 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- Source-backed PPTX edits reuse validated slide data for text-box additions and plain text replacements. Slide text and Markdown extraction share markup processing.
 - DOCX text, paragraph queries and Markdown export reuse XML and namespace data. XLSB worksheets store ordinary cells more compactly. OOXML readers resolve ordinary relative paths with a single allocation.
+- **Breaking** In `litchi_numbers_wire::formula_dependencies`, struct literals
+  for `ExecutionRequirements` now require `max_depth`. Exhaustive matches on
+  `LimitKind` must handle `Depth`.
+- iWork reads reuse stored package data. Pages stops scanning for section
+  boundaries at the last section start. Pages and Keynote stream text into
+  Markdown, and Numbers formats numeric cells directly into the text buffer.
 - Rasterizing an SVG that contains only shapes now skips system font loading.
 - XLSX opens and reads small workbooks faster and applies sparse cell edits across rows with Excel view and layout metadata. XLSB cell edits copy less data.
 - XLSX sparse edits preserve validated cell styles. Text stays inline when appending a shared string could resolve a dangling reference. Effective shared-string edits correct stale counts using resolved cell values.
@@ -325,6 +339,12 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Repeated DOCX text extraction uses bounded ZIP reads for larger in-memory documents.
 - ODT Markdown checks hyperlink, footnote and image placement together. XLSX-to-XLS conversion uses less peak memory.
 - Improved DOC Markdown extraction, PPT slide text extraction, RTF control-word parsing, XLS formula reads with repeated numeric operands and ODF manifest and worksheet parsing.
+- XLS reads keep long blank runs packed, reuse shared-formula literals and can read chart inventories from the workbook stream. Dense text export retains a tab for each column boundary, including gaps. Validation edits preserve untouched operands byte for byte and compile supplied formulas at the edited range. Visual thresholds require absolute references.
+- Excel conversion distinguishes workbook, sheet-local and built-in names. XLS export resolves workbook aliases from the first sheet, supports forward references to local names and preserves supported external range definitions, scopes and caches. XLSX export can use ordinary hidden names for filter ranges and aliases for shadowed workbook names. XLS charts can refer to workbook names directly. Name volatility is read-only.
+- XLSX name edits protect references in worksheet and macro-sheet cells and rules, aliases, print definitions, charts, table formulas, pivot sources and connection parameters. Changes to name identities are refused when query tables, slicer or timeline caches, or binary data models prevent verification.
+- XLS to ODS conversion keeps sheet qualifiers on local names. Strict ODS conversion refuses workbook expressions that would bind differently under first-sheet shadowing and references to unsupported Excel built-in names. Permissive conversion reports the affected definitions or cells and keeps available cached results.
+- XLSB export preserves built-in print areas, indexed XLS references to shadowed workbook names and name comments up to 255 UTF-16 code units. XLSB cell transfers check nested name dependencies. Excel conversions order supported conditional rules by worksheet priority. XLSB export reuses compiled inline choices and encoded validation rules. Conversion reports unsupported procedure references, unavailable external operands, unsupported sheet-local operands on XLSB routes and BIFF name encoding failures at affected definitions, cells or rules. For these formula losses, cells keep available cached results and missing caches produce dropped-formula findings.
+- Disjoint XLS rules split where relative references wrap differently. Formula XML preserves carriage returns. Conversion reports unsupported list items containing literal commas and XLSB validations when readers can disagree on the origin of a relative reference.
 - Strict ODT export to DOC and DOCX checks the master page selected by the first paragraph, falling back to `Standard`. It reports missing page dimensions, margins, writing direction, paragraph alignment, pair kerning, font family, size or language. It refuses trailing whitespace that could shift centred or right-aligned lines. Strict RTF export reports East Asian text without an explicit type size.
 - The RTF reader scans long runs of picture data faster and uses less temporary memory for tables with one paragraph per cell.
 - The public DOC header and footer mask constant `litchi_doc::sprm_operations::SPRM_S_GPRF_IHDT` changed from `0x300E` to `0x3014` to avoid changing the page number format. Update stored opcode values if you use the numeric constant directly.
@@ -593,6 +613,16 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Removing a locally formatted PPTX shape restores patch serialization when the remaining changes can be replayed. A refusal now names the text setter the caller used.
+- PPTX text and bounds edits can follow local formatting, run, paragraph and transition changes. Valid text changes outside the durable patch format, including those on compatibility-processed slides, can still be saved and undone locally.
+- PPTX edits validate combined changes against the original slide after removing embedded content. Serializing a source patch now identifies edits that cannot be replayed, while the edited presentation can still be saved.
+- PPTX edits check connector targets before removing shapes and preserve legacy control identifiers when adding text boxes or replaying patches.
+- PPTX shape additions reserve IDs and references hidden by XML character references. Historical patches can replay safe IDs chosen under the earlier namespace rules.
+- Plain PPTX shape transfers preserve inherited namespaces. Transfers involving compatibility markup, referenced namespace declarations or shape extensions retain the original behavior.
+- PPTX text-box patches accept the earlier whitespace attribute and gaps in historical replacement IDs. Duplicate IDs and additions after the shape-tree extension list are rejected.
+- Cross-presentation slide copy refuses plans whose inverse cannot restore the original ZIP bytes.
+- PPTX shape additions reserve the shape-tree ID, keep extension lists last and emit schema-valid text. Command and batch text edits now agree with direct edits on slides containing alternate content or line breaks.
+- Removing a PPTX slide inserted by an earlier commit produces a reversible patch that survives serialization.
 - Size and checksum mismatches found while reading a ZIP member through a positional reader keep their own error kind instead of surfacing as I/O errors, so callers report them as corrupt input.
 - XLSB `visit_cached_values` delivers cells only from completed rows. A limit reached mid-row now returns an error before any callback can see a provisional value.
 - Sequential XLSB reads validate tables and external links even on formula-free worksheets. A single worksheet can now hold a million cells under the default scan limits. Explicit binary-index limits still apply.
@@ -917,6 +947,12 @@ The format is based on [Keep a Changelog], and this project adheres to
   output limits while preserving path and in-memory text termination behavior.
 - Caller-imposed RTF builder source limits surface through unified errors as
   `limit_exceeded` with the native cause retained.
+- Numbers imports refresh dependents beside unchanged formulas and report
+  limits reached during calculation or reopening. Formula rewrites account
+  for new dependency tiles, range references and nesting, and preserve the
+  order of cell and range tile references.
+- Pages checks note placement before editing and counts intermediate note
+  snapshots toward the transaction byte limit.
 - Pages table queries report a corrupt table catalog consistently with the
   table view, while unrelated readable charts remain queryable.
 - Office XML readers preserve predefined and numeric character references in

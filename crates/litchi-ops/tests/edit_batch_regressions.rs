@@ -220,3 +220,26 @@ mod odf {
         }
     }
 }
+
+#[cfg(feature = "docx")]
+#[test]
+fn unsupported_import_precedes_inline_csv_argument_validation() {
+    use litchi_core::FileFormat;
+    use litchi_ops::{BatchMode, Code, batch, create};
+    let file = create(FileFormat::Docx).unwrap();
+    for input in [
+        r#"[{"command":"import"}]"#,
+        r#"[{"command":"import","from":"x.csv"}]"#,
+        r#"[{"command":"import","path":"/body","text":"1"}]"#,
+    ] {
+        let items = batch::from_bytes(input.as_bytes(), &Default::default()).unwrap();
+        assert_eq!(
+            file.apply(&items[0]).unwrap_err().code(),
+            Code::UnsupportedCapability
+        );
+        assert_eq!(
+            file.batch(&items, BatchMode::Atomic).unwrap_err().code(),
+            Code::UnsupportedCapability
+        );
+    }
+}

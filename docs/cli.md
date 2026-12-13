@@ -36,7 +36,7 @@ the same as in the Rust API (see [Reading files](guide/reading.md#paths-and-quer
 | `batch FILE (--input F \| --commands JSON) [--atomic \| --best-effort]` | Run a JSON array of batch items; `--input -` reads standard input. Atomic by default. |
 | `capabilities (FILE \| --format T)` | Print what a file or a format supports. |
 | `schema TYPE` | Print a format's properties: type, unit, values, aliases and constraints of each element's properties. |
-| `import FILE PATH [SOURCE \| --file F \| --stdin]` | Import CSV or TSV into a worksheet (XLSX, XLSB, XLS, ODS). |
+| `import FILE PATH [SOURCE \| --file F \| --stdin]` | Import CSV or TSV into an XLSX, XLSB, XLS or ODS worksheet or an existing Numbers table. |
 | `evaluate FILE PATH` | Print one cell's value, cached formula result or computed result. |
 | `recalculate FILE` | Recalculate every formula and compare it with its cached value. |
 | `merge TEMPLATE DATA --out FILE` | Fill `{{key}}` placeholders and Word merge fields from JSON or CSV data, one output per record. OfficeCLI's `merge TEMPLATE OUTPUT --data JSON` form is accepted too. |
@@ -70,6 +70,23 @@ exits 9.
 
 `refresh` never reads the system clock: date and time fields change only
 when `--clock` gives a date (`YYYY-MM-DD` or `YYYY-MM-DDTHH:MM[:SS]`).
+
+For Numbers, `import` requires an existing table such as `/sheet[1]/table[1]`
+or an origin cell such as `/sheet[1]/table[1]/B2`. A table path starts at A1
+unless you supply `--start-cell`. All rows and columns must fit in that table.
+A sheet path alone cannot select a destination.
+
+Numbers uses the native cell writer. Before writing an inferred number or
+a numeric formula literal, import checks that the nearest finite binary64
+value has the same decimal value in its shortest display. Spelling differences
+such as `1.50` and `1.5` are accepted. Values such as `9007199254740993` and
+`1e-400` cause `invalid_value` and leave the workbook unchanged. Use
+`--no-infer` with formula inference off to keep the fields as text.
+
+Native Numbers encoding, readback and verification rules still apply.
+A displayed value can differ from the input, and the native writer can
+refuse a value it cannot verify. Creating a formula in a table tile that
+has not yet been allocated is unsupported.
 
 `import`, `merge` and `refresh` take `--max-cells`, `--max-replacements`,
 `--max-changes` and `--max-bytes` limits; the defaults are 65,536 items and

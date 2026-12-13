@@ -2188,8 +2188,7 @@ fn commit_existing_scalar_tiles(
         .map_err(|error| map_tile_error(error, path))?;
         recorded?;
         if plan.execution_requirements().output_bytes() == 0
-            && (rich_prepared.keys[start..end].iter().any(Option::is_none)
-                || !cache_changes.is_empty())
+            && (expected_transitions != 0 || !cache_changes.is_empty())
         {
             return Err(Error::Verification { path });
         }
@@ -3801,20 +3800,30 @@ fn bind_formula_metadata_edits(
     {
         if owner.internal_owner_id == selected_owner.internal_owner_id {
             let before = selected_before;
+            let first_range = owner
+                .range_precedent_tiles
+                .first()
+                .map(|tile| message_object_identifier(source, tile.message, path))
+                .transpose()?;
+            let (prefix, suffix) = formula_metadata::split_tile_references(before, first_range)
+                .map_err(|error| map_formula_metadata_error(error, path))?;
+            let expected = prefix
+                .iter()
+                .copied()
+                .chain(
+                    dependency_tiles
+                        .assignments
+                        .iter()
+                        .map(|tile| tile.object_id),
+                )
+                .chain(suffix.iter().copied());
             if edit.object_id != message_object_identifier(source, owner.message, path)?
                 || edit.object_references.len()
                     != before
                         .len()
                         .checked_add(dependency_tiles.assignments.len())
                         .ok_or(Error::InvalidSource { path })?
-                || !edit.object_references.starts_with(before)
-                || edit.object_references[before.len()..]
-                    .iter()
-                    .copied()
-                    .ne(dependency_tiles
-                        .assignments
-                        .iter()
-                        .map(|tile| tile.object_id))
+                || edit.object_references.iter().copied().ne(expected)
             {
                 return Err(Error::Verification { path });
             }
@@ -4678,18 +4687,31 @@ fn prepare_narrow_formula_metadata<'source>(
             range_tiles: &range_sets[index],
         });
     }
-    let fact_count = authored.iter().try_fold(0usize, |count, formula| {
-        count
-            .checked_add(formula.precedents.len())
-            .and_then(|count| count.checked_add(formula.ranges.len()))
-            .ok_or(Error::InvalidSource { path })
-    })?;
-    let fact_bytes = fact_count
+    let (precedents, ranges) =
+        authored
+            .iter()
+            .try_fold((0usize, 0usize), |(cells, ranges), formula| {
+                Ok::<_, Error>((
+                    cells
+                        .checked_add(formula.precedents.len())
+                        .ok_or(Error::InvalidSource { path })?,
+                    ranges
+                        .checked_add(formula.ranges.len())
+                        .ok_or(Error::InvalidSource { path })?,
+                ))
+            })?;
+    let fact_bytes = precedents
         .checked_mul(size_of::<formula_metadata::Precedent>())
+        .and_then(|bytes| {
+            bytes.checked_add(ranges.checked_mul(size_of::<formula_metadata::Range>())?)
+        })
         .and_then(|bytes| {
             authored
                 .len()
-                .checked_mul(size_of::<Vec<formula_metadata::Precedent>>())
+                .checked_mul(
+                    size_of::<Vec<formula_metadata::Precedent>>()
+                        + size_of::<Vec<formula_metadata::Range>>(),
+                )
                 .and_then(|sets| bytes.checked_add(sets))
         })
         .and_then(|bytes| {
@@ -4704,9 +4726,16 @@ fn prepare_narrow_formula_metadata<'source>(
                 .and_then(|hosts| bytes.checked_add(hosts))
         })
         .ok_or(Error::InvalidSource { path })?;
+    // Two outer fact vectors, host keys and changes, plus one inner
+    // allocation per nonempty set of each kind.
     let fact_allocations = authored
-        .len()
-        .checked_add(3)
+        .iter()
+        .try_fold(4usize, |sum, formula| {
+            sum.checked_add(
+                usize::from(!formula.precedents.is_empty())
+                    + usize::from(!formula.ranges.is_empty()),
+            )
+        })
         .ok_or(Error::InvalidSource { path })?;
     budget.reserve_scratch(usize_u64(fact_bytes), usize_u64(fact_allocations))?;
     let mut precedent_sets = Vec::new();
@@ -4884,32 +4913,29 @@ fn prepare_narrow_formula_metadata<'source>(
             .and_then(|count| count.checked_add(range_upper))
             .ok_or(Error::InvalidSource { path })
     })?;
-    let precedent_upper = source_fact_upper
-        .checked_add(fact_count)
+    let range_upper = source_fact_upper
+        .checked_add(ranges)
         .ok_or(Error::InvalidSource { path })?;
-    if source_and_final_host_upper > limits.max_hosts
-        || precedent_upper > limits.max_precedents
-        || source_fact_upper > limits.max_ranges
-    {
-        return Err(Error::Limit {
-            path,
-            kind: crate::package::table_cells::LimitKind::FormulaWork,
-            observed: usize_u64(
-                source_and_final_host_upper
-                    .max(precedent_upper)
-                    .max(source_fact_upper),
-            ),
-            maximum: usize_u64(
-                limits
-                    .max_hosts
-                    .max(limits.max_precedents)
-                    .max(limits.max_ranges),
-            ),
-        });
+    let precedent_upper = source_fact_upper
+        .checked_add(precedents)
+        .ok_or(Error::InvalidSource { path })?;
+    for (observed, maximum) in [
+        (source_and_final_host_upper, limits.max_hosts),
+        (precedent_upper, limits.max_precedents),
+        (range_upper, limits.max_ranges),
+    ] {
+        if observed > maximum {
+            return Err(Error::Limit {
+                path,
+                kind: crate::package::table_cells::LimitKind::FormulaWork,
+                observed: usize_u64(observed),
+                maximum: usize_u64(maximum),
+            });
+        }
     }
     limits.max_hosts = source_and_final_host_upper;
     limits.max_precedents = precedent_upper;
-    limits.max_ranges = source_fact_upper;
+    limits.max_ranges = range_upper;
     let archive_reference_upper = engine
         .object_references
         .len()
@@ -5803,6 +5829,7 @@ fn map_formula_metadata_error(
                     crate::package::table_cells::LimitKind::RetainedBytes
                 },
                 formula_metadata::LimitKind::SourceBytes
+                | formula_metadata::LimitKind::Depth
                 | formula_metadata::LimitKind::Work
                 | formula_metadata::LimitKind::Messages
                 | formula_metadata::LimitKind::Hosts
@@ -5956,6 +5983,18 @@ fn validate_prepared_tile_transitions(
     if changes.len() != rich_keys.len() {
         return Err(Error::Verification { path });
     }
+    let mut unchanged = plan.unchanged_formulas().iter().peekable();
+    let mut skip = |index: usize| {
+        let change = &changes[index];
+        rich_keys[index].is_some()
+            || (matches!(change.input_ref(), Some(Input::Formula { .. }))
+                && unchanged
+                    .next_if(|proof| {
+                        proof.row == change.position().row() % tile_size
+                            && proof.column == change.position().column()
+                    })
+                    .is_some())
+    };
     let mut cursor = 0usize;
     let mut validation_error = None;
     let visited = plan
@@ -6036,7 +6075,7 @@ fn validate_prepared_tile_transitions(
                     cursor += 1;
                     return;
                 }
-                if rich_keys[cursor].is_some() {
+                if skip(cursor) {
                     cursor += 1;
                     continue;
                 }
@@ -6049,10 +6088,10 @@ fn validate_prepared_tile_transitions(
     if let Some(error) = validation_error {
         return Err(error);
     }
-    while cursor < changes.len() && rich_keys[cursor].is_some() {
+    while cursor < changes.len() && skip(cursor) {
         cursor += 1;
     }
-    if cursor != changes.len() {
+    if cursor != changes.len() || unchanged.next().is_some() {
         return Err(Error::Verification { path });
     }
     Ok(visited)
@@ -6301,6 +6340,16 @@ fn map_rewrite_error(
         rewrite::RewriteError::Allocation { amount } => Error::Allocation {
             kind: crate::package::table_cells::LimitKind::PeakScratchBytes,
             amount,
+        },
+        rewrite::RewriteError::CandidateLimit {
+            kind,
+            observed,
+            maximum,
+        } => Error::Limit {
+            kind,
+            observed,
+            maximum,
+            path,
         },
         rewrite::RewriteError::Limit => Error::Limit {
             kind: crate::package::table_cells::LimitKind::TransactionWork,

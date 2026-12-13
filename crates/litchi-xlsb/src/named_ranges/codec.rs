@@ -47,12 +47,31 @@ pub(crate) fn parse_with(
     details(data, ordinal, tolerance, limits).map(|(definition, _, _)| definition)
 }
 
-pub(super) fn details(
+pub(crate) fn details(
+    data: &[u8],
+    ordinal: u32,
+    tolerance: Tolerance<'_>,
+    limits: Limits,
+) -> Result<(Definition, Option<String>, u32)> {
+    let (definition, comment, flags, _) = complete(data, ordinal, tolerance, limits)?;
+    Ok((definition, comment, flags))
+}
+
+/// Transfer also needs ancillary bytes (for example array constants).
+pub(crate) fn body(data: &[u8], limits: Limits) -> Result<ParsedFormula> {
+    let (name, _, _, rgcb) = complete(data, 0, Tolerance::refusing(), limits)?;
+    Ok(ParsedFormula {
+        rgce: name.formula.unwrap_or_default(),
+        rgcb,
+    })
+}
+
+fn complete(
     data: &[u8],
     ordinal: u32,
     mut tolerance: Tolerance<'_>,
     limits: Limits,
-) -> Result<(Definition, Option<String>, u32)> {
+) -> Result<(Definition, Option<String>, u32, Vec<u8>)> {
     limits.validate()?;
     if data.len() > MAX_RECORD_BYTES {
         return Err(Error::InvalidLength {
@@ -188,23 +207,33 @@ pub(super) fn details(
         },
         comment,
         flags,
+        parsed_formula.rgcb,
     ))
 }
 
 impl Definition {
+    pub(crate) fn binding(&self, ordinal: usize, flags: u32) -> litchi_sheet::names::NameBinding {
+        let builtin = (flags & 0x20 != 0)
+            .then(|| litchi_sheet::names::BuiltinName::from_name(&self.name))
+            .flatten();
+        let mut binding = litchi_sheet::names::NameBinding::new(
+            ordinal,
+            litchi_sheet::names::NameScope::from_sheet(self.sheet_id.map(|i| i as usize)),
+            builtin,
+            self.name.clone(),
+        );
+        binding.hidden = self.hidden;
+        binding.kind = litchi_sheet::names::NameKind {
+            function: flags & 2 != 0,
+            vb_procedure: flags & 4 != 0,
+            xlm: flags & 8 != 0 && flags & 4 == 0,
+        };
+        binding
+    }
+
     /// Parse one complete `BrtName` payload.
     pub fn parse(data: &[u8], limits: Limits) -> Result<Self> {
         parse(data, limits)
-    }
-
-    /// Parse one `BrtName` payload, recording repairs through `tolerance`.
-    pub(crate) fn parse_with(
-        data: &[u8],
-        ordinal: u32,
-        tolerance: Tolerance<'_>,
-        limits: Limits,
-    ) -> Result<Self> {
-        parse_with(data, ordinal, tolerance, limits)
     }
 
     /// Create a 3D area formula token stream for a workbook-local range.

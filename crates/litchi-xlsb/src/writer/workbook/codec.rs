@@ -22,7 +22,8 @@ impl Builder {
         writer: &mut Encoder<W>,
         limits: crate::raw::Limits,
     ) -> Result<()> {
-        for named_range in &self.named_ranges {
+        for entry in &self.named_ranges {
+            let named_range = &entry.definition;
             if named_range.function {
                 return Err(Error::refused(
                     litchi_core::edit::RefusalKind::UnsupportedContent,
@@ -55,6 +56,9 @@ impl Builder {
             if named_range.hidden {
                 flags |= 0x0001;
             }
+            if entry.built_in {
+                flags |= 0x20; // BrtName.fBuiltin ([MS-XLSB] 2.4.718)
+            }
             temp_writer.write_u32(flags)?;
             temp_writer.write_u8(0)?; // chKey; zero for non-macro names
 
@@ -63,7 +67,11 @@ impl Builder {
             for byte in parsed_formula.to_bytes(temp_writer.limits())? {
                 temp_writer.write_u8(byte)?;
             }
-            temp_writer.write_u32(u32::MAX)?; // NULL comment
+            if let Some(comment) = &entry.comment {
+                temp_writer.write_wide_string(comment)?;
+            } else {
+                temp_writer.write_u32(u32::MAX)?;
+            }
 
             writer.write_record(kind::NAME, &data)?;
         }

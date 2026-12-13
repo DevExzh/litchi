@@ -108,7 +108,7 @@ fn write_placeholder(
 }
 
 fn write_text(xml: &mut BoundedString, text: &str) -> Result<()> {
-    xml.push_str(r#"<a:t xml:space="preserve">"#)?;
+    xml.push_str("<a:t>")?;
     xml.push_escaped_xml(text)?;
     xml.push_str("</a:t>")
 }

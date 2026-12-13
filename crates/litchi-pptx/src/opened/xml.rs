@@ -1,7 +1,9 @@
 //! Namespace-aware, range-preserving XML edits for the transaction root.
 
 mod empty_slides;
+mod single_text;
 use super::text_format::paragraphs;
+pub(crate) use single_text::SingleTextCache;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
@@ -10,6 +12,7 @@ use litchi_core::xml::ReaderOrigin;
 use litchi_ooxml_common::xml::{DRAWINGML_NAMESPACE, STRICT_DRAWINGML_NAMESPACE};
 use quick_xml::Reader;
 use quick_xml::encoding::Decoder;
+
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, NamespaceResolver, ResolveResult};
 use quick_xml::reader::NsReader;
@@ -19,7 +22,7 @@ use crate::{Error, Result};
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 
 pub(super) const MAX_XML_DEPTH: usize = 256;
-const MAX_XML_NODES: usize = 1_000_000;
+pub(super) const MAX_XML_NODES: usize = 1_000_000;
 
 /// The compacted bytes and the conservative witness that the document root
 /// survived byte-for-byte. The witness is transient and is not retained in a
@@ -1340,6 +1343,7 @@ pub(crate) fn rewrite_shape_text_with_limits(
         max_text_bytes,
         shape_limits.output_bytes(),
         refusals,
+        None,
     )?
     .ok_or_else(|| invalid("opened-presentation shape text rewrite disappeared"))
 }
@@ -1534,12 +1538,20 @@ pub(crate) fn shape_text_skeleton_with_limits(
     xml: &[u8],
     shape_limits: crate::shape::Limits,
 ) -> Result<[u8; 32]> {
+    try_shape_text_skeleton(xml, shape_limits)?
+        .ok_or_else(|| invalid("source patch text proof cannot select MCE branches"))
+}
+
+/// A rewritten scene can have valid text without direct source spans.
+/// Its shape slots cannot prove the XML pair for durable transport.
+pub(crate) fn try_shape_text_skeleton(
+    xml: &[u8],
+    shape_limits: crate::shape::Limits,
+) -> Result<Option<[u8; 32]>> {
     use sha2::{Digest, Sha256};
     let scene = crate::shape::Scene::read(xml, shape_limits)?;
     if scene.is_rewritten() {
-        return Err(invalid(
-            "source patch text proof cannot select MCE branches",
-        ));
+        return Ok(None);
     }
     let mut owners = Vec::new();
     owners
@@ -1588,7 +1600,7 @@ pub(crate) fn shape_text_skeleton_with_limits(
         }
     }
     hash.update(text_span_bytes(xml, cursor..xml.len())?);
-    Ok(hash.finalize().into())
+    Ok(Some(hash.finalize().into()))
 }
 
 /// Fold a trailing sequence of identical, ordinary paragraphs. The shape
@@ -1722,6 +1734,28 @@ pub(super) fn stage_shape_texts_admitted_with_limits(
     aggregate_text_limit: usize,
     shape_limits: crate::shape::Limits,
 ) -> Result<(Option<Vec<u8>>, usize)> {
+    stage_text_and_slot(
+        xml,
+        replacements,
+        max_text_bytes,
+        max_output_bytes,
+        selection_limit,
+        aggregate_text_limit,
+        shape_limits,
+        None,
+    )
+}
+
+fn stage_text_and_slot(
+    xml: &[u8],
+    replacements: &[super::ShapeTextReplacement<'_>],
+    max_text_bytes: usize,
+    max_output_bytes: usize,
+    selection_limit: usize,
+    aggregate_text_limit: usize,
+    shape_limits: crate::shape::Limits,
+    slot: Option<&mut Option<single_text::Slot>>,
+) -> Result<(Option<Vec<u8>>, usize)> {
     if replacements.is_empty() {
         return Ok((None, 0));
     }
@@ -1745,7 +1779,7 @@ pub(super) fn stage_shape_texts_admitted_with_limits(
         });
     }
 
-    let scene = crate::shape::Scene::read(xml, shape_limits)?;
+    let (scene, text_usage) = crate::shape::Scene::read_with_text_usage(xml, shape_limits)?;
     if replacements.len() > scene.len() {
         return Err(Error::Limit {
             kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::TextReplacements),
@@ -1812,12 +1846,14 @@ pub(super) fn stage_shape_texts_admitted_with_limits(
         }
     }
     let changed = edits.iter().filter(|edit| edit.changed).count();
+    let mut range = None;
     let staged = rewrite_shape_texts(
         xml,
         &edits,
         max_text_bytes,
         max_output_bytes,
         TextRefusals::SHAPE,
+        slot.is_some().then_some(&mut range),
     )?;
     let Some(candidate) = staged.as_deref() else {
         return Ok((None, 0));
@@ -1835,6 +1871,9 @@ pub(super) fn stage_shape_texts_admitted_with_limits(
             ));
         }
     }
+    if let (Some(slot), Some(range), [edit]) = (slot, range, edits.as_slice()) {
+        *slot = single_text::Slot::audited(edit.index, range, &scene, text_usage, edit.text);
+    }
     Ok((staged, changed))
 }
 
@@ -1844,6 +1883,7 @@ fn rewrite_shape_texts(
     max_text_bytes: usize,
     max_output_bytes: usize,
     refusals: TextRefusals,
+    mut single_slot: Option<&mut Option<Range<usize>>>,
 ) -> Result<Option<Vec<u8>>> {
     for edit in edits {
         if edit.text.len() > max_text_bytes {
@@ -1900,6 +1940,11 @@ fn rewrite_shape_texts(
             && !layout.slots.is_empty()
             && !edit.text.contains(['\n', '\u{b}'])
         {
+            if let (Some(found), [slot]) = (single_slot.take(), layout.slots.as_slice())
+                && slot.empty_name.is_none()
+            {
+                *found = Some(slot.span.clone());
+            }
             let escaped = escape_character_data(edit.text, max_output_bytes)?;
             for (i, slot) in layout.slots.iter().enumerate() {
                 output.append(text_span_bytes(xml, cursor..slot.span.start)?)?;
@@ -1956,13 +2001,22 @@ fn empty_text_open_end(raw: &[u8]) -> Result<usize> {
     Ok(open_end)
 }
 
-/// Locate the byte immediately before the closing presentation shape tree.
+/// Locate the end of the drawable sequence, before a direct `p:extLst`
+/// when present, otherwise at the closing shape-tree tag.
 ///
 /// The source authoring path appends native fragments at this exact boundary.
 /// Keeping the scan shared with the durable proof means the proof can require
 /// that an admitted shape really was appended by that path, rather than merely
 /// appearing somewhere among the direct scene roots.
 fn shape_tree_insertion(xml: &[u8]) -> Result<usize> {
+    Ok(shape_tree_boundary(xml)?.0)
+}
+
+pub(super) fn shape_tree_boundary(xml: &[u8]) -> Result<(usize, usize, Decoder)> {
+    scan_shape_tree(xml, true)
+}
+
+fn scan_shape_tree(xml: &[u8], before_extensions: bool) -> Result<(usize, usize, Decoder)> {
     let mut reader = NsReader::from_reader(xml);
     let origin = ReaderOrigin::of(xml);
     reader.config_mut().trim_text(false);
@@ -1973,12 +2027,21 @@ fn shape_tree_insertion(xml: &[u8]) -> Result<usize> {
     let mut insertion = None;
     loop {
         let start = position(&reader, origin)?;
-        let (namespace, event) = reader
-            .read_resolved_event()
-            .map_err(|error| Error::Xml(error.to_string()))?;
+        let (namespace, event) = if before_extensions {
+            let event = crate::namespace::reader::identity_event(&mut reader)?;
+            reader.resolver().resolve_event(event)
+        } else {
+            reader.read_resolved_event()?
+        };
         let pml_namespace = is_presentation_namespace(&namespace);
-        let event = event.into_owned();
-        drop(namespace);
+        if before_extensions
+            && tree_depth == Some(depth)
+            && pml_namespace
+            && let Event::Start(element) | Event::Empty(element) = &event
+            && element.local_name().as_ref() == b"extLst"
+        {
+            insertion.get_or_insert((start, depth, reader.decoder()));
+        }
         match event {
             Event::Start(element) => {
                 bump(&mut nodes)?;
@@ -2014,7 +2077,7 @@ fn shape_tree_insertion(xml: &[u8]) -> Result<usize> {
                     && pml_namespace
                     && element.local_name().as_ref() == b"spTree"
                 {
-                    insertion = Some(start);
+                    insertion.get_or_insert((start, depth, reader.decoder()));
                     tree_depth = None;
                 }
                 depth = depth
@@ -2042,7 +2105,10 @@ pub(crate) fn append_shape(xml: &[u8], fragment: &[u8]) -> Result<Vec<u8>> {
             "opened-presentation shape fragment cannot be empty",
         ));
     }
-    let insertion = shape_tree_insertion(xml)?;
+    append_shape_at(xml, fragment, shape_tree_insertion(xml)?)
+}
+
+pub(super) fn append_shape_at(xml: &[u8], fragment: &[u8], insertion: usize) -> Result<Vec<u8>> {
     let mut output = Vec::new();
     output
         .try_reserve_exact(xml.len().saturating_add(fragment.len()))
@@ -2062,6 +2128,15 @@ pub(crate) fn append_shape_with_limit(
     fragment: &[u8],
     max_output_bytes: usize,
 ) -> Result<Vec<u8>> {
+    append_with_placement(xml, fragment, max_output_bytes, true)
+}
+
+pub(super) fn append_with_placement(
+    xml: &[u8],
+    fragment: &[u8],
+    max_output_bytes: usize,
+    before_extensions: bool,
+) -> Result<Vec<u8>> {
     let output_len = xml.len().checked_add(fragment.len()).ok_or(Error::Limit {
         kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::OutputBytes),
         observed: usize::MAX,
@@ -2074,7 +2149,12 @@ pub(crate) fn append_shape_with_limit(
             maximum: max_output_bytes,
         });
     }
-    let output = append_shape(xml, fragment)?;
+    let output = if before_extensions {
+        append_shape(xml, fragment)?
+    } else {
+        // The original transfer route appends at the closing tag.
+        append_shape_at(xml, fragment, scan_shape_tree(xml, false)?.0)?
+    };
     if output.len() != output_len {
         return Err(invalid(
             "native shape append changed the preflighted output size",
@@ -2089,10 +2169,9 @@ pub(crate) fn append_shape_with_limit(
 /// Source patches already prove ordinary edits by hashing the XML outside
 /// DrawingML text slots.  A newly authored text box necessarily changes that
 /// skeleton, so this helper admits the one structural change that the source
-/// API owns: one or more canonical `p:sp` roots appended directly before the
-/// shape-tree end tag.  Returning `None` is deliberate for every other shape
-/// or placement; the caller then applies the ordinary skeleton proof and
-/// rejects the pair.
+/// API owns, one or more canonical `p:sp` roots immediately before the
+/// trailing extension list or the shape-tree end tag. Other changes return
+/// `None` so the caller can apply the ordinary skeleton proof.
 #[cfg(test)]
 pub(crate) fn strip_appended_text_boxes(before: &[u8], after: &[u8]) -> Result<Option<Vec<u8>>> {
     strip_appended_text_boxes_with_limits(before, after, crate::shape::Limits::DEFAULT)
@@ -2109,85 +2188,118 @@ pub(crate) fn strip_appended_text_boxes_with_limits(
         return Ok(None);
     }
 
-    let before_roots = before_scene
-        .roots()
-        .map(|shape| shape.span())
-        .collect::<Result<Vec<_>>>()?;
-    let after_roots = after_scene
-        .roots()
-        .map(|shape| shape.span())
-        .collect::<Result<Vec<_>>>()?;
-    if after_roots.len() <= before_roots.len() {
+    let retained_count = before_scene.roots().count();
+    let added = after_scene.roots().skip(retained_count).collect::<Vec<_>>();
+    if added.is_empty() {
         return Ok(None);
     }
-
-    let before_insertion = shape_tree_insertion(before)?;
-    let after_insertion = shape_tree_insertion(after)?;
-    if span_bytes(before, before_insertion..before.len())?
-        != span_bytes(after, after_insertion..after.len())?
-    {
-        return Ok(None);
-    }
-
-    let added = &after_roots[before_roots.len()..];
-    let added_ranges = added
+    let retained_max = before_scene
         .iter()
-        .map(|span| span.range(after.len()))
-        .collect::<Result<Vec<_>>>()?;
-    let Some(first) = added_ranges.first() else {
-        return Ok(None);
-    };
-    let Some(last) = added_ranges.last() else {
-        return Ok(None);
-    };
-    if last.end != after_insertion
-        || added_ranges
-            .windows(2)
-            .any(|pair| pair[0].end != pair[1].start)
-    {
-        return Ok(None);
-    }
+        .filter_map(crate::shape::Shape::id)
+        .max()
+        .unwrap_or(1);
+    super::removal_proof::strip_text_box_suffix(after, &added, retained_max, Some(before))
+}
 
-    let mut next_id = super::next_shape_id(&before_scene, "text box")?;
-    let conformance = crate::media_parts::document_conformance(after)?;
-    for (index, shape) in after_scene.roots().skip(before_roots.len()).enumerate() {
-        let crate::shape::Shape::Auto(_) = shape else {
-            return Ok(None);
-        };
-        let Some(id) = shape.id() else {
-            return Ok(None);
-        };
-        if id != next_id || shape.placeholder().is_some() {
-            return Ok(None);
+/// Choose one route for the whole transfer, including every connector target.
+/// A failed eligibility check leaves validation and diagnostics to the original
+/// raw-fragment operation.
+pub(super) fn plain_transfer(
+    source: &[u8],
+    selected: impl Iterator<Item = Range<usize>>,
+    destination: &[u8],
+) -> bool {
+    matches!(
+        crate::namespace::reader::referenced_declarations(source),
+        Ok(false)
+    ) && matches!(
+        crate::namespace::reader::referenced_declarations(destination),
+        Ok(false)
+    ) && plain_markup(source, selected, false).unwrap_or(false)
+        && plain_markup(destination, std::iter::once(0..destination.len()), true).unwrap_or(false)
+}
+
+/// Inspect resolved names, never character data. Source spans are the disjoint
+/// top-level roots in document order. A non-native subtree before the next
+/// selected span matters only when it encloses that span.
+fn plain_markup(
+    xml: &[u8],
+    mut spans: impl Iterator<Item = Range<usize>>,
+    destination: bool,
+) -> Result<bool> {
+    let Some(mut span) = spans.next() else {
+        return Ok(false);
+    };
+    let mut reader = NsReader::from_reader(xml);
+    let origin = ReaderOrigin::of(xml);
+    loop {
+        let start = position(&reader, origin)?;
+        if start >= span.end {
+            let Some(next) = spans.next() else {
+                return Ok(true);
+            };
+            span = next;
         }
-        if !super::removal_proof::canonical_text_box(shape, conformance)? {
-            return Ok(None);
+        let event = reader
+            .read_event()
+            .map_err(|error| Error::Xml(error.to_string()))?;
+        let (Event::Start(element) | Event::Empty(element)) = &event else {
+            if matches!(event, Event::Eof) {
+                return Ok(false);
+            }
+            continue;
+        };
+        let (namespace, local) = reader.resolver().resolve_element(element.name());
+        let pml = is_presentation_namespace(&namespace);
+        // A direct native extension list is a terminal insertion boundary.
+        // Its contents stay in the destination and are never transferred.
+        let opaque_tail = destination && pml && local.as_ref() == b"extLst";
+        if !opaque_tail
+            && (pml || is_drawing(&namespace))
+            && local.as_ref() != b"extLst"
+            && !(pml && local.as_ref() == b"ext")
+            && plain_attributes(element, reader.resolver())?
+        {
+            continue;
         }
-        if index + 1 < added.len() {
-            next_id = next_id
-                .checked_add(1)
-                .ok_or_else(|| invalid("source text-box shape ID overflow"))?;
+        if !opaque_tail && start >= span.start {
+            return Ok(false);
+        }
+        if matches!(event, Event::Start(_)) {
+            reader
+                .read_to_end(element.name())
+                .map_err(|error| Error::Xml(error.to_string()))?;
+            if !opaque_tail && position(&reader, origin)? > span.start {
+                return Ok(false);
+            }
         }
     }
+}
 
-    let mut stripped = Vec::new();
-    let retained = after
-        .len()
-        .checked_sub(last.end - first.start)
-        .ok_or_else(|| invalid("source text-box suffix span underflows"))?;
-    stripped
-        .try_reserve_exact(retained)
-        .map_err(|source| Error::Allocation {
-            resource: "source patch stripped text-box XML",
-            source,
-        })?;
-    stripped.extend_from_slice(span_bytes(after, 0..first.start)?);
-    stripped.extend_from_slice(span_bytes(after, last.end..after.len())?);
-    Ok(Some(stripped))
+fn plain_attributes(element: &BytesStart<'_>, resolver: &NamespaceResolver) -> Result<bool> {
+    for attribute in element.checked_attributes() {
+        let key = attribute
+            .map_err(|error| Error::Xml(error.to_string()))?
+            .key;
+        if key.as_ref() == b"xmlns" || key.as_ref().starts_with(b"xmlns:") {
+            continue;
+        }
+        match resolver.resolve_attribute(key).0 {
+            ResolveResult::Unbound => {},
+            ResolveResult::Bound(Namespace(
+                litchi_ooxml_common::relationships::TRANSITIONAL_NAMESPACE
+                | litchi_ooxml_common::relationships::STRICT_NAMESPACE
+                | b"http://www.w3.org/XML/1998/namespace",
+            )) => {},
+            _ => return Ok(false),
+        }
+    }
+    Ok(true)
 }
 
 pub(crate) fn remap_shape_fragment(
     source: &[u8],
+    self_contained: bool,
     root_source_id: u32,
     root_name: &str,
     shape_ids: &HashMap<u32, u32>,
@@ -2199,6 +2311,7 @@ pub(crate) fn remap_shape_fragment(
     let mut depth = 0usize;
     let mut roots = 0usize;
     let mut remap = ShapeRemap {
+        self_contained,
         root_source_id,
         root_name,
         shape_ids,
@@ -2410,6 +2523,7 @@ pub(crate) fn stage_shape_removal_from(
         ));
     }
     let (span, removed_identities, shape_count) = shape_removal_plan_in(&original, xml, key)?;
+    super::removal_proof::validate_removal_source(xml, &original)?;
     let candidate = super::group_bounds::remove_from(
         xml,
         &original,
@@ -2461,10 +2575,18 @@ pub(crate) fn validate_shape_removal_dependencies(
     removed_identities: &BTreeSet<u32>,
 ) -> Result<()> {
     let references = shape_reference_ids(candidate)?;
-    if references
-        .iter()
-        .any(|identity| removed_identities.contains(identity))
-    {
+    let mut dangling = !references.is_disjoint(removed_identities);
+    // Check both spellings before staging the candidate and when proving
+    // either direction of a durable removal. Keep the lexical guard for
+    // unknown associations that cannot safely be rewritten.
+    if !dangling && crate::namespace::reader::referenced_declarations(candidate)? {
+        super::transaction::visit_shape_ids(
+            candidate,
+            |_| {},
+            |id| dangling |= removed_identities.contains(&id),
+        )?;
+    }
+    if dangling {
         return Err(Error::refused(
             litchi_core::edit::RefusalKind::UnsupportedTarget,
             "remove_shape",
@@ -2586,6 +2708,7 @@ pub(crate) fn shape_reference_ids(source: &[u8]) -> Result<BTreeSet<u32>> {
 }
 
 struct ShapeRemap<'a> {
+    self_contained: bool,
     root_source_id: u32,
     root_name: &'a str,
     shape_ids: &'a HashMap<u32, u32>,
@@ -2639,8 +2762,16 @@ fn write_remapped_shape_start(
             Ok((source_id, destination_id))
         })
         .transpose()?;
+    // A self-contained fragment with no default namespace must also stay
+    // unqualified beneath a destination that declares a default.
+    let reset_default = remap.self_contained
+        && output.is_empty()
+        && !attributes.iter().any(|(key, _)| key == b"xmlns");
     output.push(b'<');
     output.extend_from_slice(element.name().as_ref());
+    if reset_default {
+        output.extend_from_slice(br#" xmlns="""#);
+    }
     for (key, decoded) in attributes {
         output.push(b' ');
         output.extend_from_slice(&key);
@@ -3687,6 +3818,18 @@ mod source_text_box_proof_tests {
 
     fn appended(xml: &[u8], fragment: &str) -> Result<Vec<u8>> {
         append_shape(xml, fragment.as_bytes())
+    }
+
+    #[test]
+    fn generated_text_is_plain_drawingml_character_data_with_spaces_intact() -> Result<()> {
+        for strict in [false, true] {
+            let fragment = text_box(strict, "  A & B  ", 2)?;
+            assert!(fragment.contains("<a:t>  A &amp; B  </a:t>"));
+            let xml = appended(&empty_slide(strict), &fragment)?;
+            let scene = crate::shape::Scene::read(&xml, crate::shape::Limits::DEFAULT)?;
+            assert_eq!(scene.at(0)?.text(), Some("  A & B  "));
+        }
+        Ok(())
     }
 
     #[test]

@@ -265,30 +265,6 @@ pub(super) fn cf_formula_ranges(payload: &[u8]) -> Result<[std::ops::Range<usize
     Ok([start..start + first, start + first..payload.len()])
 }
 
-/// The token ranges of a `DV` record's two formulas and the offset of its
-/// `sqref` (`[MS-XLS]` 2.4.112).
-fn dv_layout(payload: &[u8]) -> Result<([std::ops::Range<usize>; 2], usize)> {
-    let mut offset = 4_usize;
-    for _ in 0..4 {
-        let characters = usize::from(binary::read_u16_le_at(payload, offset)?);
-        let flags = *payload
-            .get(offset + 2)
-            .ok_or_else(|| Error::InvalidData("DV string is truncated".into()))?;
-        offset += 3 + characters * if flags & 1 != 0 { 2 } else { 1 };
-    }
-    let mut formulas: [std::ops::Range<usize>; 2] = [0..0, 0..0];
-    for formula in &mut formulas {
-        let length = usize::from(binary::read_u16_le_at(payload, offset)?);
-        let start = offset + 4;
-        *formula = start..start + length;
-        offset = start + length;
-    }
-    if formulas[1].end > payload.len() {
-        return Err(Error::InvalidData("DV formula is truncated".into()));
-    }
-    Ok((formulas, offset))
-}
-
 /// One `CFVO` (`[MS-XLS]` 2.5.39) at `offset`: its formula's token range and
 /// the offset after it.
 fn cfvo(payload: &[u8], offset: usize) -> Result<(std::ops::Range<usize>, usize)> {
@@ -390,7 +366,7 @@ fn rule_formula_ranges(kind: u16, payload: &[u8]) -> Result<Vec<std::ops::Range<
     match kind {
         CF => Ok(cf_formula_ranges(payload)?.to_vec()),
         CF12 => cf12_formula_ranges(payload),
-        DV => Ok(dv_layout(payload)?.0.to_vec()),
+        DV => Ok(crate::data_validation::operand_layout(payload)?.0.to_vec()),
         _ => Ok(Vec::new()),
     }
 }
@@ -472,7 +448,7 @@ pub(super) fn patch_rule_records(
                 }
             },
             DV => {
-                let (formulas, sqref) = dv_layout(payload)?;
+                let (formulas, sqref) = crate::data_validation::operand_layout(payload)?;
                 let cells = Bound::sqref(
                     payload
                         .get(sqref..)

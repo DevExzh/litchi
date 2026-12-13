@@ -935,8 +935,12 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
     let operations = named_range.operations();
     assert!(operations.get && operations.set && operations.add && operations.remove);
     for property in named_range.properties() {
-        assert!(
-            property.get() && property.set() && property.add(),
+        // Volatility is inferred from the formula, independently of the
+        // declaration's procedure flags.
+        let writable = property.name() != "volatile";
+        assert_eq!(
+            (property.get(), property.set(), property.add()),
+            (true, writable, writable),
             "namedrange.{}",
             property.name()
         );

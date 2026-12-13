@@ -28,7 +28,7 @@
 | Header and footer text in existing slots | 🟡 | ✅ | 🟡 |
 | Body footnotes | 🟡 | ✅ | 🟡 |
 | Body drawable stacking order | 🟡 | ✅ | 🟡 |
-| Endnote text lifecycle | ❌ | ❌ | ❌ |
+| Endnote text lifecycle | 🟡 | ✅ | 🟡 |
 
 ## Body tables
 
