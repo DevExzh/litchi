@@ -841,12 +841,6 @@ impl Worksheet {
             return Ok(());
         }
 
-        let position = match (freeze_cols > 0, freeze_rows > 0) {
-            (true, true) => Position::BottomRight,
-            (true, false) => Position::TopRight,
-            (false, true) => Position::BottomLeft,
-            (false, false) => unreachable!("zero freeze panes return early"),
-        };
         let top_left = Cell::at(freeze_rows, freeze_cols).map_err(|_error| {
             Error::refused(
                 litchi_core::edit::RefusalKind::InvalidValue,
@@ -854,6 +848,35 @@ impl Worksheet {
                 "the worksheet view freeze position is outside the XLSB range",
             )
         })?;
+        self.freeze_panes_at(freeze_rows, freeze_cols, top_left)
+    }
+
+    /// Freeze rows and columns and scroll the unfrozen pane to `top_left`.
+    ///
+    /// The selection starts at the first visible cell. The origin must be
+    /// outside the frozen rows and columns.
+    pub fn freeze_panes_at(
+        &mut self,
+        freeze_rows: u32,
+        freeze_cols: u32,
+        top_left: Cell,
+    ) -> Result<()> {
+        if (freeze_rows == 0 && freeze_cols == 0)
+            || top_left.row().get() < freeze_rows
+            || top_left.column().get() < freeze_cols
+        {
+            return Err(Error::refused(
+                litchi_core::edit::RefusalKind::InvalidValue,
+                "build_xlsb",
+                "the scroll origin must lie in the unfrozen pane",
+            ));
+        }
+        let position = match (freeze_cols > 0, freeze_rows > 0) {
+            (true, true) => Position::BottomRight,
+            (true, false) => Position::TopRight,
+            (false, true) => Position::BottomLeft,
+            (false, false) => unreachable!("zero freeze panes return early"),
+        };
         let horizontal = (freeze_cols > 0)
             .then(|| Split::new(f64::from(freeze_cols)))
             .transpose()

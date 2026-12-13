@@ -46,6 +46,67 @@ fn xlsx_to_xlsb_keeps_frozen_pane_axes() {
     assert_frozen_at_c2(&features.view.unwrap().pane.unwrap());
 }
 
+fn xlsx_with_pane(pane: litchi_xlsx::authoring::Pane) -> Vec<u8> {
+    use litchi_xlsx::authoring::{self, Sheet, Workbook, Xf};
+    let mut sheet = Sheet::new("Data");
+    sheet.view.pane = Some(pane);
+    let mut workbook = Workbook {
+        sheets: vec![sheet],
+        ..Workbook::default()
+    };
+    workbook.styles.cell_xfs.push(Xf::default());
+    authoring::write(&workbook, &authoring::Options::default()).unwrap()
+}
+
+#[test]
+fn xlsx_to_xlsb_distinguishes_scroll_origin_from_frozen_counts() {
+    for (rows, columns, top_row, left_column) in [(2, 1, 10, 4), (2, 0, 10, 0), (0, 1, 0, 4)] {
+        let input = xlsx_with_pane(litchi_xlsx::authoring::Pane::Frozen {
+            rows,
+            columns,
+            top_row,
+            left_column,
+        });
+        let source = litchi_xlsx::Package::from_bytes(&input).unwrap();
+        let expected = xlsx_pane(&source, "Data");
+        let options = Options::new().on_loss(OnLoss::Fail);
+        let converted = convert(&input, FileFormat::Xlsb, &options).unwrap();
+        let binary =
+            litchi_xlsb::SourceBackedWorkbook::from_reader(converted.output.as_slice()).unwrap();
+        let features = binary
+            .worksheet_by_name("Data")
+            .unwrap()
+            .unwrap()
+            .features(litchi_xlsb::sheet::FeatureSet::VIEW)
+            .unwrap();
+        assert_eq!(features.view.unwrap().pane, Some(expected));
+        let back = convert(&converted.output, FileFormat::Xlsx, &options).unwrap();
+        let xml = litchi_xlsx::Package::from_bytes(&back.output).unwrap();
+        assert_eq!(xlsx_pane(&xml, "Data"), expected);
+    }
+}
+
+#[test]
+fn xlsx_to_xlsb_reports_split_panes_and_refuses_strict_loss() {
+    let input = xlsx_with_pane(litchi_xlsx::authoring::Pane::Split {
+        x: 2000.0,
+        y: 750.0,
+        top_row: 4,
+        left_column: 3,
+    });
+    let converted = convert(&input, FileFormat::Xlsb, &Options::new()).unwrap();
+    let expected = litchi_convert::Finding::dropped(
+        Category::SheetViews,
+        litchi_convert::Location::Sheet { sheet: 0 },
+        Reason::NotYetSupported,
+    );
+    assert_eq!(converted.report.findings(), std::slice::from_ref(&expected));
+    assert!(matches!(
+        convert(&input, FileFormat::Xlsb, &Options::new().on_loss(OnLoss::Fail)),
+        Err(Error::LossRefused { finding }) if *finding == expected
+    ));
+}
+
 #[test]
 fn xlsb_to_xlsx_keeps_frozen_pane_axes() {
     let path = common::corpus_root().join("excel/excel-date1904-breaks.xlsb");
