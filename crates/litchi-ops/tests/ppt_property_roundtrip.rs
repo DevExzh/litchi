@@ -1628,6 +1628,7 @@ fn replace_blank_and_mixed_run_paragraphs_together() {
     let original = source.to_bytes().unwrap();
     for value in ["X", "書📊"] {
         let bytes = replace_paragraphs(&source, scope, value).unwrap();
+        assert_paragraph_publication(&source, scope, 3, value, &bytes);
         let changed = litchi_ops::open_bytes(bytes.clone()).unwrap();
         assert_eq!(text(&changed, scope), [value; 3].join("\r"));
         for i in 1..=3 {
@@ -1650,12 +1651,16 @@ fn replace_blank_and_mixed_run_paragraphs_together() {
 fn govdocs_multi_paragraph_selections() {
     use std::path::PathBuf;
     let folder = PathBuf::from(std::env::var_os("LITCHI_PPT_CORPUS").unwrap());
-    let mut paths: Vec<_> = std::fs::read_dir(folder)
+    let mut paths: Vec<_> = std::fs::read_dir(&folder)
         .unwrap()
         .map(|entry| entry.unwrap().path())
         .filter(|p| p.extension().is_some_and(|e| e == "ppt"))
         .collect();
     paths.sort();
+    let mixed = litchi_ops::open_bytes(std::fs::read(folder.join("000167.ppt")).unwrap()).unwrap();
+    let shape = "/slide[4]/shape[3]";
+    let batch = replace_paragraphs(&mixed, shape, "X").unwrap();
+    assert_paragraph_publication(&mixed, shape, 3, "X", &batch);
     let (mut applied, mut grouped) = (0, 0);
     for path in &paths[100..160] {
         let bytes = std::fs::read(path).unwrap();
@@ -1680,6 +1685,7 @@ fn govdocs_multi_paragraph_selections() {
                 continue;
             }
             let output = result.unwrap_or_else(|e| panic!("{path:?} {shape} {e}"));
+            assert_paragraph_publication(&file, &shape, count, "X", &output);
             let reopened = litchi_ops::open_bytes(output.clone()).unwrap();
             for i in 1..=count {
                 assert_eq!(
@@ -1728,4 +1734,82 @@ fn a_thousand_selected_paragraphs_stage_only_the_final_text() {
     assert_eq!(apply(1_999).unwrap_err().code(), Code::LimitExceeded);
     assert_eq!(apply(32 * 1024).unwrap(), bytes);
     assert_eq!(file.to_bytes().unwrap(), source);
+}
+
+// Compare the live bytes of a single publication with the reference sequence
+// of independent paragraph writes. Offsets and superseded revisions differ.
+fn assert_paragraph_publication(file: &File, shape: &str, count: usize, value: &str, batch: &[u8]) {
+    use litchi_ppt::{CurrentUser, PersistPtrHolder, Record, RecordType, SourceLimits};
+
+    let sequential = file
+        .edit(|edit| {
+            for i in (1..=count).rev() {
+                let path = format!("{shape}/paragraph[{i}]");
+                edit.set(
+                    path.as_str(),
+                    litchi_ops::props! {litchi_ops::Key::wire("text")=>value},
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap()
+        .into_file()
+        .to_bytes()
+        .unwrap();
+
+    let streams = |bytes: &[u8]| {
+        let mut ole = litchi_cfb::OleFile::open(
+            std::io::Cursor::new(bytes),
+            litchi_cfb::OleFileLimits::default(),
+        )
+        .unwrap();
+        ole.list_streams()
+            .into_iter()
+            .map(|path| {
+                let names = path.iter().map(String::as_str).collect::<Vec<_>>();
+                let data = ole.open_stream(&names).unwrap();
+                (path, data)
+            })
+            .collect::<BTreeMap<_, _>>()
+    };
+    let limits = SourceLimits::default();
+    let user = vec!["Current User".to_string()];
+    let document = vec!["PowerPoint Document".to_string()];
+    let source = streams(&file.to_bytes().unwrap());
+    let modern = ["PP97_DUALSTORAGE".to_string(), "Current User".to_string()];
+    let previous = CurrentUser::parse(
+        source.get(modern.as_slice()).unwrap_or(&source[&user]),
+        &limits,
+    )
+    .unwrap()
+    .current_edit_offset();
+    let live = |bytes: &[u8], single: bool| {
+        let mut parts = streams(bytes);
+        let data = parts.remove(&document).unwrap();
+        let current = parts.get_mut(&user).unwrap();
+        let offset = CurrentUser::parse(current, &limits)
+            .unwrap()
+            .current_edit_offset();
+        current[16..20].fill(0);
+        let (edit, _) = Record::parse(&data, offset as usize, &limits).unwrap();
+        assert_eq!(edit.record_type, RecordType::UserEditAtom);
+        if single {
+            assert_eq!(
+                u32::from_le_bytes(edit.data[8..12].try_into().unwrap()),
+                previous
+            );
+        }
+        let at = u32::from_le_bytes(edit.data[12..16].try_into().unwrap());
+        let (directory, _) = Record::parse(&data, at as usize, &limits).unwrap();
+        let holder = PersistPtrHolder::parse(&directory).unwrap();
+        let mut records = BTreeMap::new();
+        for (&id, &offset) in holder.slide_locations() {
+            let start = offset as usize;
+            let (_, size) = Record::parse(&data, start, &limits).unwrap();
+            records.insert(id, data[start..start + size].to_vec());
+        }
+        assert!(!records.is_empty());
+        (records, parts)
+    };
+    assert!(live(batch, true) == live(&sequential, false), "{shape}");
 }
