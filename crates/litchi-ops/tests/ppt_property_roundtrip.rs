@@ -1383,3 +1383,118 @@ fn empty_first_paragraph_can_create_a_missing_textbox() {
         same(&file, &first, &change);
     }
 }
+
+#[test]
+fn invalid_character_size_keeps_paragraph_addresses_but_blocks_writes() {
+    let mut bytes = set(&open(SHAPES), RUN, &["size=33pt"]).to_bytes().unwrap();
+    // Nine characters with only fontSize, then the implicit last mark.
+    let run = [9, 0, 0, 0, 0, 0, 2, 0, 33, 0, 1, 0, 0, 0, 0, 0, 0, 0];
+    let mut matches = bytes
+        .windows(run.len())
+        .enumerate()
+        .filter(|(_, v)| *v == run);
+    let (start, _) = matches.next().unwrap();
+    assert!(matches.next().is_none());
+    bytes[start + 8..start + 10].copy_from_slice(&i16::MAX.to_le_bytes());
+    let file = litchi_ops::open_bytes(bytes.clone()).unwrap();
+    let para = format!("{RECT}/paragraph[1]");
+    let listed = file
+        .query("paragraph")
+        .unwrap()
+        .map(Result::unwrap)
+        .find(|n| n.path().to_string() == para)
+        .unwrap();
+    assert_eq!(listed.view().text().unwrap().unwrap(), "Rectangle");
+    assert_eq!(text(&file, &para), "Rectangle");
+    assert!(
+        file.query("run")
+            .unwrap()
+            .any(|item| item.is_err_and(|e| e.code() == Code::CorruptFile))
+    );
+    for edit in ["text=Changed", "bold=true", "align=left", "marginLeft=24pt"] {
+        let err = file
+            .set(para.as_str(), wire_entries(&[edit][..]))
+            .unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedCapability, "{edit}: {err}");
+        assert_eq!(file.to_bytes().unwrap(), bytes);
+    }
+}
+
+#[test]
+fn disjoint_paragraph_changes_keep_the_middle_paragraph_style() {
+    use litchi_core::selector::{Path, Scope};
+    use litchi_ops::query::Query;
+    for (seed, value) in [
+        ("ABC\rKeep\rD\rEF", "QR"),
+        ("AB\rKeep\rC\rDEF", "Different"),
+        ("\rKeep\r\rLast\r", "K"),
+    ] {
+        let source = set(&open(SHAPES), RECT, &[&format!("text={seed}")]);
+        let middle = format!("{RECT}/paragraph[2]");
+        let run = format!("{middle}/run[1]");
+        let source = set(&source, &middle, &["align=right", "bold=true", "size=33pt"]);
+        let before = source.to_bytes().unwrap();
+        let query = Query::parse("paragraph[text!=Keep]")
+            .unwrap()
+            .with_scope(Scope::Path(Box::new(Path::parse(RECT).unwrap())));
+        let result = source.set(query, wire_entries(&[format!("text={value}").as_str()][..]));
+        assert_eq!(source.to_bytes().unwrap(), before);
+        match result {
+            Ok(g) => {
+                let reopened = litchi_ops::open_bytes(g.to_bytes().unwrap()).unwrap();
+                assert_eq!(text(&reopened, &middle), "Keep");
+                assert_eq!(text(&reopened, &run), "Keep");
+                assert_eq!(props(&reopened, &run), props(&source, &run));
+                assert_eq!(props(&reopened, &middle), props(&source, &middle));
+                assert_eq!(text(&reopened, &format!("{RECT}/paragraph[1]")), value);
+            },
+            Err(e) => assert_eq!(e.code(), Code::UnsupportedCapability),
+        }
+    }
+}
+
+#[test]
+fn keyword_lists_and_joined_text_pay_the_same_staging_charge() {
+    use litchi_ops::{EditOptions, Key, PropValue, transaction::SemanticLimits};
+    let f = open(SHAPES);
+    let before = f.to_bytes().unwrap();
+    let words = vec!["A".repeat(4096), "B".repeat(4096)];
+    let joined = words.join(", ");
+    let cost = joined.len() + 1;
+    for path in ["/metadata", "/"] {
+        for list in [true, false] {
+            let apply = |file: &File, limit| {
+                let limits = SemanticLimits::builder()
+                    .max_staged_bytes(limit)
+                    .unwrap()
+                    .build()
+                    .unwrap();
+                let value = if list {
+                    PropValue::from(words.clone())
+                } else {
+                    PropValue::from(joined.as_str())
+                };
+                file.edit_with_options(EditOptions::new().semantic_limits(limits), |ed| {
+                    ed.set(
+                        path,
+                        litchi_ops::props! {Key::wire("keywords")=>value,Key::wire("author")=>"X"},
+                    )
+                })
+                .map(|t| t.into_file())
+            };
+            for limit in [1, cost - 1] {
+                assert_eq!(apply(&f, limit).unwrap_err().code(), Code::LimitExceeded);
+                assert_eq!(f.to_bytes().unwrap(), before);
+            }
+            let g = apply(&f, cost).unwrap();
+            let bytes = g.to_bytes().unwrap();
+            let reopened = litchi_ops::open_bytes(bytes.clone()).unwrap();
+            assert_eq!(reopened.metadata().unwrap().unwrap().keywords, words);
+            assert_eq!(apply(&reopened, cost).unwrap().to_bytes().unwrap(), bytes);
+            assert_eq!(
+                apply(&reopened, cost - 1).unwrap_err().code(),
+                Code::LimitExceeded
+            );
+        }
+    }
+}
