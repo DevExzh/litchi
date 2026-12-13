@@ -88,7 +88,7 @@ fn ensure_unshared(package: &OpcPackage, target: &PackURI) -> Result<()> {
 pub fn plot_properties(xml: &[u8]) -> Result<litchi_sheet::drawing::plot::Properties> {
     drawing_layout(xml, &Limits::DEFAULT)?
         .plot_properties()
-        .map_err(|_| unsupported_drawing())
+        .map_err(|_error| unsupported_drawing())
 }
 
 fn drawing_layout(xml: &[u8], limits: &Limits) -> Result<litchi_sheet::drawing::Layout> {
@@ -101,35 +101,35 @@ fn drawing_layout(xml: &[u8], limits: &Limits) -> Result<litchi_sheet::drawing::
     let mut reader = quick_xml::Reader::from_reader(xml);
     let mut layout = litchi_sheet::drawing::Layout::default();
     loop {
-        let start = usize::try_from(reader.buffer_position()).map_err(|_| unsupported_drawing())?;
-        let event = reader.read_event().map_err(|_| unsupported_drawing())?;
-        let end = usize::try_from(reader.buffer_position()).map_err(|_| unsupported_drawing())?;
+        let start = usize::try_from(reader.buffer_position()).map_err(|_error| unsupported_drawing())?;
+        let event = reader.read_event().map_err(|_error| unsupported_drawing())?;
+        let end = usize::try_from(reader.buffer_position()).map_err(|_error| unsupported_drawing())?;
         let empty = matches!(event, Event::Empty(_));
         match event {
             Event::Start(tag) | Event::Empty(tag) => {
                 let name = std::str::from_utf8(tag.name().as_ref())
-                    .map_err(|_| unsupported_drawing())?
+                    .map_err(|_error| unsupported_drawing())?
                     .to_owned();
                 let mut attrs = Vec::new();
                 for attribute in tag.checked_attributes() {
-                    let attribute = attribute.map_err(|_| unsupported_drawing())?;
+                    let attribute = attribute.map_err(|_error| unsupported_drawing())?;
                     let key = std::str::from_utf8(attribute.key.as_ref())
-                        .map_err(|_| unsupported_drawing())?;
+                        .map_err(|_error| unsupported_drawing())?;
                     let value = attribute
                         .decoded_and_normalized_value(XmlVersion::Implicit1_0, reader.decoder())
-                        .map_err(|_| unsupported_drawing())?;
+                        .map_err(|_error| unsupported_drawing())?;
                     attrs.push((key.to_owned(), value.into_owned()));
                 }
                 layout
                     .open(start..end, name, attrs, empty)
-                    .map_err(|_| unsupported_drawing())?;
+                    .map_err(|_error| unsupported_drawing())?;
             },
             Event::End(_) => layout
                 .close(start..end)
-                .map_err(|_| unsupported_drawing())?,
+                .map_err(|_error| unsupported_drawing())?,
             Event::DocType(_) => return Err(unsupported_drawing()),
             Event::Eof => break,
-            _ => {},
+            Event::Text(_) | Event::CData(_) | Event::Comment(_) | Event::Decl(_) | Event::PI(_) | Event::GeneralRef(_) => {},
         }
     }
     Ok(layout)
@@ -429,7 +429,7 @@ impl Edit {
         let layout = drawing_layout(xml, &limits)?;
         let Some(updated) = layout
             .apply(xml, id, change, limits.max_drawing_bytes)
-            .map_err(|_| unsupported_drawing())?
+            .map_err(|_error| unsupported_drawing())?
         else {
             return Ok(false);
         };
@@ -464,7 +464,7 @@ impl Edit {
         let xml = self.staged.blob(&chart)?;
         let Some(updated) = drawing_layout(xml, &limits)?
             .edit_plot(xml, change, limits.max_drawing_bytes)
-            .map_err(|_| unsupported_drawing())?
+            .map_err(|_error| unsupported_drawing())?
         else {
             return Ok(false);
         };
