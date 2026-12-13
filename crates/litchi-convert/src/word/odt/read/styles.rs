@@ -558,13 +558,16 @@ impl<'a> Catalog<'a> {
         }
         for a in n.properties() {
             let v = a.value();
-            let font = || {
-                self.fonts
-                    .get(v)
-                    .copied()
-                    .unwrap_or(v)
-                    .trim_matches('\'')
-                    .to_owned()
+            // Only style:font-name references an identifier. A literal
+            // fo:font-family may happen to equal a different face's ID.
+            let named_font = |rec: &mut Recorder<'_>| -> Result<String> {
+                let family = if let Some(family) = self.fonts.get(v) {
+                    *family
+                } else {
+                    rec.degraded(Category::Fonts, Location::Document, Reason::NotYetSupported)?;
+                    v
+                };
+                Ok(family.trim_matches(['\'', '"']).to_owned())
             };
             let size = || parse_length(v)?.half_points()?.value.try_into().ok();
             let key = (a.namespace().unwrap_or(""), a.name());
@@ -614,12 +617,28 @@ impl<'a> Catalog<'a> {
                         }
                     }
                 },
-                (STYLENS, "font-name") | (FONS, "font-family") => {
-                    p.fonts.ascii = Some(font());
-                    p.fonts.high_ansi = Some(font());
+                (STYLENS, "font-name") => {
+                    let name = named_font(rec)?;
+                    if let Some(literal) = n.attribute((FONS, "font-family")) {
+                        if literal.trim_matches(['\'', '"']) != name {
+                            rec.degraded(
+                                Category::Fonts,
+                                Location::Document,
+                                Reason::Approximated,
+                            )?;
+                        }
+                    } else {
+                        p.fonts.ascii = Some(name.clone());
+                        p.fonts.high_ansi = Some(name);
+                    }
                 },
-                (STYLENS, "font-name-asian") => p.fonts.east_asia = Some(font()),
-                (STYLENS, "font-name-complex") => p.fonts.complex_script = Some(font()),
+                (FONS, "font-family") => {
+                    let family = v.trim_matches(['\'', '"']).to_owned();
+                    p.fonts.ascii = Some(family.clone());
+                    p.fonts.high_ansi = Some(family);
+                },
+                (STYLENS, "font-name-asian") => p.fonts.east_asia = Some(named_font(rec)?),
+                (STYLENS, "font-name-complex") => p.fonts.complex_script = Some(named_font(rec)?),
                 (FONS, "color") => p.color = rgb(v).map(Some),
                 (STYLENS, "use-window-font-color") if v == "true" && p.color.is_none() => {
                     p.color = Some(None)

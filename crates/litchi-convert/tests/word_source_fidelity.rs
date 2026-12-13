@@ -1737,3 +1737,25 @@ fn individually_verified_properties_do_not_authorize_unverified_combinations() {
         loss(small.as_bytes(), target, Category::Images);
     }
 }
+
+#[test]
+fn literal_family_is_independent_of_font_face_ids() {
+    let make = |attr: &str| {
+        odt(
+            &format!(
+                r#"<o:font-face-decls><s:font-face s:name="Courier New" v:font-family="Arial"/></o:font-face-decls><o:automatic-styles xmlns:f="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><s:style s:family="text" s:name="T"><s:text-properties {attr}/></s:style></o:automatic-styles>"#
+            ),
+            r#"<t:p><t:span t:style-name="T">Wide type</t:span></t:p>"#,
+        )
+    };
+    for (attr, face) in [
+        (r#"f:font-family="Courier New""#, "Courier New"),
+        (r#"s:font-name="Courier New""#, "Arial"),
+    ] {
+        let data = xml(&make(attr), "/word/document.xml");
+        assert!(data.contains(&format!(r#"w:ascii="{face}""#)), "{data}");
+    }
+    for target in [F::Docx, F::Doc] {
+        loss(&make(r#"s:font-name="Unknown""#), target, Category::Fonts);
+    }
+}
