@@ -109,6 +109,7 @@ struct XlsbState {
     catalog: OnceLock<Arc<owner::Catalog>>,
     /// Shared semantic workbook names; child reads borrow one owner snapshot.
     defined_names: OnceLock<Arc<[String]>>,
+    named_ranges: OnceLock<owner::NamedRanges>,
     name_entries: OnceLock<Box<[xlsb::named_ranges::Entry]>>,
     /// Core properties, read at open as the facade does.
     metadata: Metadata,
@@ -563,6 +564,7 @@ impl Xlsb {
             catalog: OnceLock::new(),
             defined_names: OnceLock::new(),
             name_entries: OnceLock::new(),
+            named_ranges: OnceLock::new(),
             metadata,
             metadata_repairs,
             retain_source: options.retain_source,

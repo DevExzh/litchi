@@ -210,9 +210,18 @@ pub(super) fn add_named_range(
         table.push_binding(binding(entry, i)?);
     }
     let identity = NameBinding::from_xml(0, NameScope::from_sheet(scope), &name);
-    let index = table
-        .declaration(&identity)
-        .map_or(entries.len(), |entry| entry.ordinal);
+    let ranges = file.named_ranges()?;
+    let index = match table.declaration(&identity) {
+        Some(entry) => ranges.position(entry.ordinal).ok_or_else(ambiguous_name)?,
+        None if table
+            .entries()
+            .iter()
+            .any(|entry| entry.same_identity(&identity)) =>
+        {
+            return Err(ambiguous_name());
+        },
+        None => ranges.names.len(),
+    };
     let mut edit = edit(file, limits)?;
     edit.set_defined_name(
         &name,
@@ -249,10 +258,31 @@ fn selected_name(file: &Xlsb, target: &TargetArg<'_>) -> Result<Option<NameBindi
     let Item::NamedRange(index) = node.item() else {
         return Ok(None);
     };
-    file.defined_name_entries()?
-        .get(*index)
-        .map(|entry| binding(entry, *index))
-        .transpose()
+    let ordinal = file
+        .named_ranges()?
+        .physical(*index)
+        .ok_or_else(ambiguous_name)?;
+    let entries = file.defined_name_entries()?;
+    let identity = binding(entries.get(ordinal).ok_or_else(ambiguous_name)?, ordinal)?;
+    // Native writes select by scoped spelling. Refuse a duplicate before
+    // passing that spelling to the editor.
+    for (i, other) in entries.iter().enumerate() {
+        if i != ordinal
+            && other.scope == entries[ordinal].scope
+            && binding(other, i)?.same_identity(&identity)
+        {
+            return Err(ambiguous_name());
+        }
+    }
+    Ok(Some(identity))
+}
+
+fn ambiguous_name() -> Error {
+    Error::new(
+        Code::UnsupportedCapability,
+        "the XLSB name does not identify one editable declaration",
+    )
+    .with_format(FileFormat::Xlsb)
 }
 
 fn selector(scope: NameScope) -> Option<NativeSelector<'static>> {
