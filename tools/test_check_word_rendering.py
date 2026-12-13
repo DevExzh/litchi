@@ -54,6 +54,41 @@ class RenderingTests(unittest.TestCase):
                                              ("en_US.UTF-8", "en_US.UTF-8"))
                             self.assertEqual(gate.os.environ["LC_ALL"], locale)
 
+    def test_locale_decisions_must_agree_even_if_each_is_valid_alone(self):
+        case = ("input.fodt", "docx", "valid")
+        with patch.object(gate, "check", side_effect=["rendered", "ImplicitPageSize"]) as check:
+            with self.assertRaisesRegex(ValueError, "locale decisions differ"):
+                gate.check_locales(case, None)
+            self.assertEqual([call.args[2] for call in check.call_args_list], list(gate.LOCALES))
+
+    def test_reject_renderer_that_forces_one_paper_locale(self):
+        letter = (None, [], [gate.Page(612, 792, [])], [])
+        with patch.object(gate, "render", return_value=letter):
+            with self.assertRaisesRegex(ValueError, "expected Letter and A4"):
+                gate.verify_render_locales(Path("."), "wrapper")
+
+    def test_second_locale_reaches_the_renderer_and_converter(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(gate, "extract"):
+            with patch.object(gate, "run") as run:
+                gate.render(Path("test.odt"), Path(temp) / "out", "wrapper", "C.UTF-8")
+                self.assertEqual(run.call_args.kwargs["env"]["LC_ALL"], "C.UTF-8")
+            with patch.object(gate.subprocess, "run",
+                              return_value=SimpleNamespace(returncode=0, stdout=b"{}")) as run:
+                gate.convert("cli", "src", "dst", locale="C.UTF-8")
+                self.assertEqual(run.call_args.kwargs["env"]["LC_ALL"], "C.UTF-8")
+
+    def test_page_selection_and_alignment_inputs_run_for_both_targets(self):
+        with tempfile.TemporaryDirectory() as temp:
+            items = {(p.name, t): status for p, t, status in gate.context_cases(Path(temp))
+                     if "body-layout" in p.parts}
+            self.assertEqual(len(items), 12)
+            for target in ("docx", "doc"):
+                for name in ("master-not-standard.fodt", "master-not-standard-pkg.odt"):
+                    self.assertEqual(items[name, target], "ImplicitPageSize")
+                for side in ("right", "center"):
+                    self.assertEqual(items[f"trailing-space-{side}.fodt", target], "readback")
+                self.assertEqual(items["implicit-margins.fodt", target], "ImplicitPageMargins")
+
     def test_namespaced_boxes_and_a_late_word(self):
         xml = b'<html xmlns="http://www.w3.org/1999/xhtml"><page width="612" height="792">' + (
             b'<word xMin="72" xMax="96" yMin="60" yMax="72">Pear</word>' * 101

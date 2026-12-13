@@ -5,9 +5,9 @@ The TSV needs source and ext columns. The optional permissive_code column
 records the result of an earlier export without strict loss refusal.
 Source paths are relative to one of
 --root's directories, or the last three path components of tracked fixtures.
-Requires Poppler, MuPDF tools, an en_US.UTF-8 locale and Pillow. A
+Requires Poppler, MuPDF tools, en_US.UTF-8 and C.UTF-8 locales and Pillow. A
 --renderer command takes an absolute input path and a PDF output path
-and must use a fresh profile in the output directory.
+and must honor LC_ALL and use a fresh profile in the output directory.
 """
 import argparse
 import csv
@@ -140,13 +140,19 @@ def extract(pdf):
     return pdf, pages, boxes, images
 
 
-def render(source, directory, renderer):
+LOCALES = ("en_US.UTF-8", "C.UTF-8")
+
+
+def locale_environment(locale):
+    # Set the subprocess environment, leaving parallel workers independent.
+    return dict(os.environ, LANG=locale, LC_ALL=locale, LANGUAGE=locale.split(".")[0],
+                SAL_USE_VCLPLUGIN="svp")
+
+
+def render(source, directory, renderer, locale=LOCALES[0]):
     directory.mkdir()
     pdf = directory / (source.stem + ".pdf")
-    # Keep the same paper, language and direction defaults even if
-    # parallel gate workers were launched from different host locales.
-    env = dict(os.environ, LANG="en_US.UTF-8", LC_ALL="en_US.UTF-8", LANGUAGE="en_US",
-               SAL_USE_VCLPLUGIN="svp")
+    env = locale_environment(locale)
     if renderer:
         run(renderer, source, pdf, env=env)
     else:
@@ -435,6 +441,17 @@ def context_cases(directory):
 
 
 def application_expectation(name, target):
+    if (name.startswith(("font-examples/", "run-examples/"))
+            and name.endswith(("/r-fs0.rtf", "/r-jp-fs0.rtf"))):
+        return "corrupt_file"
+    if name in {"body-layout/master-not-standard.fodt", "body-layout/master-not-standard-pkg.odt"}:
+        return "ImplicitPageSize"
+    if name == "body-layout/implicit-margins.fodt":
+        return "ImplicitPageMargins"
+    if name == "body-layout/he-il-explicit-page-direction.fodt":
+        return "ImplicitFontFamily"
+    if name in {"body-layout/trailing-space-right.fodt", "body-layout/trailing-space-center.fodt"}:
+        return "readback"
     if name in {"application-defaults/locale-plain.fodt", "application-defaults/locale-widows2.fodt",
                 "application-defaults/flat-kerning-control.fodt"}:
         return "ImplicitPageSize"
@@ -447,14 +464,27 @@ def application_expectation(name, target):
     return "valid"
 
 
-def seed_checks(directory, renderer):
+def verify_render_locales(directory, renderer):
+    # The strict converter must refuse this source. Outside conversion,
+    # its implicit paper is a control for wrappers that ignore LC_ALL.
+    source = directory / "application" / "application-defaults" / "locale-plain.fodt"
+    sizes = []
+    for locale in LOCALES:
+        _, _, pages, _ = render(source, directory / f"paper-{locale}", renderer, locale)
+        sizes.append((round(pages[0].width), round(pages[0].height)))
+    if sizes != [(612, 792), (595, 842)]:
+        raise ValueError(f"expected Letter and A4 from the renderer, got {sizes}")
+    print(f"Implicit paper control {dict(zip(LOCALES, sizes))}", flush=True)
+
+
+def seed_checks(directory, renderer, locale):
     """Independently render paired sources, including unchanged controls."""
     differences = identical = 0
-    for family in ("glyphs", "emphasis"):
+    for family in ("glyphs", "emphasis", "word-ink"):
         folder = directory / "application" / family
 
         def draw(path):
-            return render(path, folder / path.stem, renderer)
+            return render(path, folder / f"{path.stem}-{locale}", renderer, locale)
 
         base = draw(folder / "base.rtf")
         for path in sorted(folder.glob("*.rtf")):
@@ -468,24 +498,26 @@ def seed_checks(directory, renderer):
                 if not compare(base, draw(path)):
                     raise ValueError(f"missed rendering difference for {path.name}")
                 differences += 1
-    if (differences, identical) != (17, 10):
+    if (differences, identical) != (60, 20):
         raise ValueError("missing paired visibility inputs")
-    print(f"Detected {differences} visual differences, {identical} identical controls", flush=True)
+    print(f"{locale} detected {differences} visual differences, {identical} identical controls", flush=True)
 
 
 IMPLICIT = {"ImplicitPageSize", "ImplicitWritingDirection", "ImplicitKerning",
-            "ImplicitEastAsianSize"}
+            "ImplicitEastAsianSize", "ImplicitPageMargins", "ImplicitFontFamily",
+            "ImplicitFontSize", "ImplicitLanguage", "ImplicitParagraphAlignment"}
 
 
-def convert(cli, source, destination, strict=False):
+def convert(cli, source, destination, strict=False, locale=LOCALES[0]):
     args = [cli, "--json", "convert"]
     if strict:
         args.append("--fail-on-loss")
-    result = subprocess.run([*args, source, destination], capture_output=True, timeout=120)
+    result = subprocess.run([*args, source, destination], capture_output=True, timeout=120,
+                            env=locale_environment(locale))
     return result.returncode, json.loads(result.stderr if result.returncode else result.stdout)
 
 
-def check(case, args):
+def check(case, args, locale=LOCALES[0]):
     source, target, previous = case
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp).resolve()
@@ -493,8 +525,8 @@ def check(case, args):
         strict = root / ("strict." + target)
         sentinel = b"untouched destination"
         strict.write_bytes(sentinel)
-        rc, report = convert(args.cli, source, normal)
-        failed, result = convert(args.cli, source, strict, strict=True)
+        rc, report = convert(args.cli, source, normal, locale=locale)
+        failed, result = convert(args.cli, source, strict, strict=True, locale=locale)
         if failed and strict.read_bytes() != sentinel:
             raise ValueError("strict refusal replaced an existing file")
         if rc:
@@ -521,8 +553,8 @@ def check(case, args):
             if previous == "refuse":
                 # Exercise both renderings too. Equal visible pages can
                 # coexist with a real metadata or editing loss.
-                compare(render(source, root / "source", args.renderer),
-                        render(normal, root / "target", args.renderer))
+                compare(render(source, root / "source", args.renderer, locale),
+                        render(normal, root / "target", args.renderer, locale))
             return "loss"
         if previous == "refuse":
             raise ValueError("unverified context passed strict export")
@@ -543,11 +575,18 @@ def check(case, args):
             raise ValueError("unresolved defaults passed strict export")
         if not filecmp.cmp(strict, normal, shallow=False):
             raise ValueError("clean exports differ or strict mode failed")
-        difference = compare(render(source, root / "source", args.renderer),
-                             render(strict, root / "target", args.renderer))
+        difference = compare(render(source, root / "source", args.renderer, locale),
+                             render(strict, root / "target", args.renderer, locale))
         if difference:
             raise ValueError(difference)
         return "rendered"
+
+
+def check_locales(case, args):
+    decisions = [check(case, args, locale) for locale in LOCALES]
+    if len(set(decisions)) != 1:
+        raise ValueError(f"locale decisions differ {dict(zip(LOCALES, decisions))}")
+    return decisions[0]
 
 
 def main():
@@ -566,7 +605,7 @@ def main():
 
     def attempt(case):
         try:
-            return check(case, args)
+            return check_locales(case, args)
         except (ValueError, KeyError, OSError, ElementTree.ParseError, subprocess.SubprocessError) as exc:
             print(case[0], case[1], exc, flush=True)
             return "failed"
@@ -587,7 +626,9 @@ def main():
         print("Paired contexts", dict(paired), flush=True)
         contexts = Counter(workers.map(attempt, context_cases(Path(tmp).resolve())))
         print("Source contexts", dict(contexts), flush=True)
-        seed_checks(Path(tmp).resolve(), args.renderer)
+        verify_render_locales(Path(tmp).resolve(), args.renderer)
+        for locale in LOCALES:
+            seed_checks(Path(tmp).resolve(), args.renderer, locale)
         totals = Counter(workers.map(attempt, inputs))
     print(dict(totals))
     return int(not verified["rendered"] or verified["failed"] or paired["failed"] or contexts["failed"] or totals["failed"])

@@ -185,8 +185,9 @@ def contexts(directory: Path):
     # These declarations remove the locale and import-profile defaults.
     paragraph_style = (
         '<style:style style:name="Direct" style:family="paragraph">'
-        '<style:paragraph-properties fo:widows="2" fo:orphans="2"/>'
-        '<style:text-properties style:letter-kerning="true"/></style:style>'
+        '<style:paragraph-properties fo:widows="2" fo:orphans="2" fo:text-align="left" style:writing-mode="lr-tb"/>'
+        '<style:text-properties style:letter-kerning="true" fo:font-family="Times New Roman" '
+        'fo:font-size="12pt" fo:language="en" fo:country="US"/></style:style>'
     )
     page = (
         '<style:page-layout style:name="Page"><style:page-layout-properties '
@@ -203,13 +204,33 @@ def contexts(directory: Path):
         ("explicit-widows", style, "required"),
         ("explicit-a4", style.replace("8.5in", "595.3pt").replace("11in", "841.9pt"), "required"),
         ("no-direction", style.replace('style:writing-mode="lr-tb"', ''), "ImplicitWritingDirection"),
-        ("no-kerning", style.replace('<style:text-properties style:letter-kerning="true"/>', ''),
-         "ImplicitKerning"),
+        ("no-kerning", style.replace('style:letter-kerning="true"', ''), "ImplicitKerning"),
+        ("no-paragraph-direction", style.replace('style:writing-mode="lr-tb"', '', 1),
+         "ImplicitWritingDirection"),
+        ("no-alignment", style.replace('fo:text-align="left"', ''), "ImplicitParagraphAlignment"),
+        ("no-margins", style.replace('fo:margin="56.7pt"', ''), "ImplicitPageMargins"),
+        ("no-font", style.replace('fo:font-family="Times New Roman"', ''), "ImplicitFontFamily"),
+        ("no-size", style.replace('fo:font-size="12pt"', ''), "ImplicitFontSize"),
+        ("no-language", style.replace('fo:language="en" fo:country="US"', ''), "ImplicitLanguage"),
+        ("named-body", style.replace('style:name="Standard"', 'style:name="Custom"')
+         .replace('style:family="paragraph"', 'style:family="paragraph" style:master-page-name="Custom"'),
+         "required"),
+        ("unused-master", style.replace('style:name="Standard"', 'style:name="Custom"'),
+         "ImplicitPageSize"),
     ]:
         path = directory / f"{name}.fodt"
         path.write_text(flat(text, layout), encoding="utf-8")
         for target in ("docx", "doc"):
             yield path, target, expected
+
+    for side in ("right", "center"):
+        aligned = style.replace('fo:text-align="left"', f'fo:text-align="{side}"')
+        for tail in ("", " "):
+            path = directory / f"aligned-{side}-{len(tail)}.fodt"
+            body = text.replace("</text:p>", tail + "</text:p>")
+            path.write_text(flat(body, aligned), encoding="utf-8")
+            for target in ("docx", "doc"):
+                yield path, target, "readback" if tail else "required"
 
     # A package must select the page from styles.xml. Its body can
     # declare the paragraph style in the content part.
