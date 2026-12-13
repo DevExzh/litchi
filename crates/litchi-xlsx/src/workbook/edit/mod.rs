@@ -46,6 +46,7 @@ mod model;
 mod package;
 mod planning;
 mod semantic;
+mod strings;
 mod svg;
 mod svg_lifecycle;
 mod transfer;

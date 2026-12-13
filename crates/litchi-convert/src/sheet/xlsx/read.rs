@@ -150,6 +150,8 @@ fn read_workbook(
     recorder: &mut Recorder<'_>,
     mut record_date: impl FnMut(u32),
 ) -> Result<crate::sheet::ir::Model> {
+    // BIFF shares plain strings. Intern them while the source is available.
+    let mut plain_indices = (target == FileFormat::Xls).then(HashMap::new);
     let mut styles = StyleReader {
         resolve_defaults: target == FileFormat::Ods,
     };
@@ -218,6 +220,7 @@ fn read_workbook(
                 index,
                 &mut sheet,
                 &mut workbook.strings,
+                plain_indices.as_mut(),
                 &mut record_date,
                 &xf_index,
                 &mut styles,
@@ -662,13 +665,25 @@ impl StyleReader {
     }
 }
 
-fn value(value: &XValue, strings: &mut Vec<RichText>, record_date: &mut impl FnMut(u32)) -> Value {
+fn value(
+    value: &XValue,
+    strings: &mut Vec<RichText>,
+    plain_indices: Option<&mut HashMap<litchi_xlsx::cell::Text, u32>>,
+    record_date: &mut impl FnMut(u32),
+) -> Value {
     match value {
         XValue::Bool(flag) => Value::Bool(*flag),
         XValue::Number(number) => number.as_f64().map_or(Value::Blank, Value::Number),
         XValue::Text(text) => {
+            let id = u32::try_from(strings.len()).unwrap_or(0);
+            if let Some(indices) = plain_indices {
+                if let Some(existing) = indices.get(text) {
+                    return Value::Text(*existing);
+                }
+                indices.insert(text.clone(), id);
+            }
             strings.push(RichText::plain(text.as_str()));
-            Value::Text(u32::try_from(strings.len() - 1).unwrap_or(0))
+            Value::Text(id)
         },
         XValue::Date(date) => {
             let id = u32::try_from(strings.len()).unwrap_or(0);
@@ -790,6 +805,7 @@ fn read_sheet(
     index: usize,
     sheet: &mut Sheet,
     strings: &mut Vec<RichText>,
+    mut plain_indices: Option<&mut HashMap<litchi_xlsx::cell::Text, u32>>,
     record_date: &mut impl FnMut(u32),
     xf_index: &HashMap<litchi_xlsx::Style, u32>,
     reader: &mut StyleReader,
@@ -817,10 +833,18 @@ fn read_sheet(
                         None,
                     )
                 },
-                XCell::Value(source) => (value(source, strings, record_date), None),
+                XCell::Value(source) => (
+                    value(source, strings, plain_indices.as_deref_mut(), record_date),
+                    None,
+                ),
                 XCell::Formula(source) => {
                     let cached = source.cached().map_or(Value::Blank, |cache| {
-                        value(cache.value(), strings, record_date)
+                        value(
+                            cache.value(),
+                            strings,
+                            plain_indices.as_deref_mut(),
+                            record_date,
+                        )
                     });
                     let kind = match source.kind() {
                         litchi_xlsx::formula::Kind::Array { range } => Some(FormulaKind::Array(

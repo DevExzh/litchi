@@ -453,6 +453,7 @@ pub(crate) fn cfvo_value_formula(tokens: &[u8]) -> Option<Vec<u8>> {
     decoder.scan = ReferenceScan::Workbook;
     let mut root = None;
     let mut range_root = false;
+    let mut previous_number = NumberSpelling::default();
     while decoder.pos < tokens.len() {
         let at = decoder.pos;
         let op = decoder.byte().ok()?;
@@ -471,7 +472,7 @@ pub(crate) fn cfvo_value_formula(tokens: &[u8]) -> Option<Vec<u8>> {
                 },
                 _ => return None,
             }
-            decoder.decode_base(op).ok()?;
+            decoder.decode_base(op, &mut previous_number).ok()?;
         } else {
             let base = (op & 0x1f) | 0x20;
             match base {
@@ -614,6 +615,15 @@ struct FormulaDecoder<'a> {
     references_relative: Vec<FormulaReferenceSpan>,
 }
 
+/// A short numeric operand already formatted in this token expression.
+/// Operator rewrites can move its original bytes, so keep the spelling inline.
+#[derive(Default)]
+struct NumberSpelling {
+    bits: u64,
+    bytes: [u8; 32],
+    len: usize,
+}
+
 /// Appends to the operand buffer while its operand text stays within the
 /// rendering limit.
 struct OperandText<'t> {
@@ -676,10 +686,11 @@ impl<'a> FormulaDecoder<'a> {
             return Err(());
         }
 
+        let mut previous_number = NumberSpelling::default();
         while self.pos < self.data.len() {
             let opcode = self.byte()?;
             if opcode < 0x20 {
-                self.decode_base(opcode)?;
+                self.decode_base(opcode, &mut previous_number)?;
             } else {
                 self.decode_classified(opcode)?;
             }
@@ -775,7 +786,7 @@ impl<'a> FormulaDecoder<'a> {
         self.push_tail(start)
     }
 
-    fn decode_base(&mut self, opcode: u8) -> Result<(), ()> {
+    fn decode_base(&mut self, opcode: u8, previous: &mut NumberSpelling) -> Result<(), ()> {
         match opcode {
             0x03 => self.binary("+"),
             0x04 => self.binary("-"),
@@ -834,7 +845,22 @@ impl<'a> FormulaDecoder<'a> {
                     self.numbers = Some(numbers);
                     return result;
                 }
-                self.push_rendered(format_args!("{value}"))
+                if previous.len != 0 && previous.bits == value.to_bits() {
+                    let text =
+                        std::str::from_utf8(&previous.bytes[..previous.len]).map_err(|_| ())?;
+                    return self.push_text(text);
+                }
+                let start = self.text.len();
+                self.push_rendered(format_args!("{value}"))?;
+                let text = &self.text.as_bytes()[start..];
+                if let Some(bytes) = previous.bytes.get_mut(..text.len()) {
+                    bytes.copy_from_slice(text);
+                    previous.bits = value.to_bits();
+                    previous.len = bytes.len();
+                } else {
+                    previous.len = 0;
+                }
+                Ok(())
             },
             _ => Err(()),
         }
@@ -1545,6 +1571,22 @@ mod tests {
             None
         );
         assert!(context.add_extern_sheet(&[2, 0, 0, 0]).is_err());
+    }
+
+    #[test]
+    fn repeated_numeric_operands_keep_their_exact_spelling() {
+        for (a, b) in [
+            (18.82f64, 18.82),
+            (0.0, -0.0),
+            (f64::MIN_POSITIVE, f64::MIN_POSITIVE),
+        ] {
+            let mut tokens = vec![0x1f];
+            tokens.extend(a.to_le_bytes());
+            tokens.push(0x1f);
+            tokens.extend(b.to_le_bytes());
+            tokens.push(0x03);
+            assert_eq!(render_formula(&tokens, None), Some(format!("=({a}+{b})")));
+        }
     }
 
     #[test]

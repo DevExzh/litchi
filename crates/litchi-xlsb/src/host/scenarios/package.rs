@@ -13,93 +13,101 @@ use crate::raw::{Record, Records, kind};
 
 const MAX_MANAGER_RECORDS: usize = MAX_SCENARIOS * (MAX_CHANGED_CELLS + 2) + MAX_UNKNOWN_RECORDS;
 
-struct Block<'a> {
+/// Global collection state, independent of the worksheet's current section.
+/// Only a worksheet with a Scenario Manager needs the semantic decoder.
+#[derive(Default)]
+pub(crate) struct Collection {
+    active: Option<Box<codec::ManagerReader>>,
+    complete: Option<Box<Manager>>,
+    records: usize,
+}
+
+impl Collection {
+    #[inline]
+    pub(crate) fn observe(&mut self, record: Record<'_>, limits: crate::raw::Limits) -> Result<()> {
+        if self.active.is_some()
+            || matches!(record.kind(), kind::BEGIN_SCEN_MAN | kind::END_SCEN_MAN)
+        {
+            self.step(record, limits)?;
+        }
+        Ok(())
+    }
+
+    fn step(&mut self, record: Record<'_>, limits: crate::raw::Limits) -> Result<()> {
+        let invalid = |val| Error::Unrecognized {
+            typ: "Scenario Manager collection",
+            val,
+        };
+        match record.kind() {
+            kind::BEGIN_SCEN_MAN => {
+                if self.active.is_some() || self.complete.is_some() {
+                    return Err(invalid("multiple BrtBeginScenMan records"));
+                }
+                self.active = Some(Box::new(codec::ManagerReader::new(
+                    record.payload(),
+                    limits,
+                )?));
+            },
+            kind::END_SCEN_MAN => {
+                if self.complete.is_some() {
+                    return Err(invalid("multiple BrtEndScenMan records"));
+                }
+                let active = self
+                    .active
+                    .take()
+                    .ok_or_else(|| invalid("BrtEndScenMan has no matching BrtBeginScenMan"))?;
+                if !record.is_empty() {
+                    return Err(Error::InvalidLength {
+                        expected: 0,
+                        found: record.len(),
+                    });
+                }
+                self.complete = Some(Box::new(active.finish()?));
+            },
+            _ => {
+                if self.records >= MAX_MANAGER_RECORDS {
+                    return Err(invalid("record count exceeds"));
+                }
+                self.records += 1;
+                if let Some(active) = &mut self.active {
+                    active.feed(record, limits)?;
+                }
+            },
+        }
+        Ok(())
+    }
+
+    pub(crate) fn finish(&mut self) -> Result<Option<Manager>> {
+        if self.active.is_some() {
+            return Err(Error::UnexpectedEndOfStream("BrtEndScenMan"));
+        }
+        Ok(self.complete.take().map(|value| *value))
+    }
+}
+
+struct Block {
     begin: usize,
-    header: &'a [u8],
-    records: Vec<Record<'a>>,
+    manager: Manager,
     end: usize,
 }
 
-fn locate<'a>(data: &'a [u8], limits: crate::raw::Limits) -> Result<Option<Block<'a>>> {
+fn locate(data: &[u8], limits: crate::raw::Limits) -> Result<Option<Block>> {
     let mut iterator = Records::new(data, limits);
-    let mut begin = None;
-    let mut header = None;
-    let mut inner = Vec::new();
-    let mut end = None;
-
+    let mut collection = Collection::default();
+    let mut begin = 0;
+    let mut end = 0;
     while let Some(result) = iterator.next() {
         let record = result?;
-        if end.is_some() {
-            if record.kind() == codec::begin_manager() {
-                return Err(Error::Unrecognized {
-                    typ: "Scenario Manager collection",
-                    val: "multiple BrtBeginScenMan records",
-                });
-            }
-            if record.kind() == codec::end_manager() {
-                return Err(Error::Unrecognized {
-                    typ: "Scenario Manager collection",
-                    val: "multiple BrtEndScenMan records",
-                });
-            }
-            continue;
-        }
-
-        match begin {
-            None if record.kind() == codec::begin_manager() => {
-                begin = Some(record.offset());
-                header = Some(record.payload());
-            },
-            None if record.kind() == codec::end_manager() => {
-                return Err(Error::Unrecognized {
-                    typ: "Scenario Manager collection",
-                    val: "BrtEndScenMan has no matching BrtBeginScenMan",
-                });
-            },
-            None => {},
-            Some(_) if record.kind() == codec::begin_manager() => {
-                return Err(Error::Unrecognized {
-                    typ: "Scenario Manager collection",
-                    val: "multiple BrtBeginScenMan records",
-                });
-            },
-            Some(_) if record.kind() == codec::end_manager() => {
-                if !record.payload().is_empty() {
-                    return Err(Error::InvalidLength {
-                        expected: 0,
-                        found: record.payload().len(),
-                    });
-                }
-                end = Some(iterator.offset());
-            },
-            Some(_) => {
-                if inner.len() >= MAX_MANAGER_RECORDS {
-                    return Err(Error::Unrecognized {
-                        typ: "Scenario Manager collection",
-                        val: "record count exceeds",
-                    });
-                }
-                inner.push(record);
-            },
+        collection.observe(record, limits)?;
+        if record.kind() == kind::BEGIN_SCEN_MAN {
+            begin = record.offset();
+        } else if record.kind() == kind::END_SCEN_MAN {
+            end = iterator.offset();
         }
     }
-
-    let Some(begin) = begin else {
-        return Ok(None);
-    };
-    let Some(end) = end else {
-        return Err(Error::UnexpectedEndOfStream("BrtEndScenMan"));
-    };
-    let Some(header) = header else {
-        return Err(Error::Unrecognized {
-            typ: "Scenario Manager collection",
-            val: "BrtBeginScenMan has no payload",
-        });
-    };
-    Ok(Some(Block {
+    Ok(collection.finish()?.map(|manager| Block {
         begin,
-        header,
-        records: inner,
+        manager,
         end,
     }))
 }
@@ -126,11 +134,7 @@ fn end_sheet_offset(data: &[u8], limits: crate::raw::Limits) -> Result<usize> {
 
 /// Parse the worksheet's Scenario Manager collection, if present.
 pub fn parse_worksheet(data: &[u8], limits: crate::raw::Limits) -> Result<Option<Manager>> {
-    let Some(block) = locate(data, limits)? else {
-        return Ok(None);
-    };
-    let manager = codec::parse_manager(block.header, &block.records, limits)?;
-    Ok(Some(manager))
+    Ok(locate(data, limits)?.map(|block| block.manager))
 }
 
 /// Replace or remove the worksheet's Scenario Manager collection.
@@ -165,7 +169,7 @@ pub fn replace_worksheet(
         return Ok(output);
     };
 
-    let original = codec::parse_manager(block.header, &block.records, limits)?;
+    let original = block.manager;
     if manager.is_some_and(|candidate| candidate == &original) {
         return Ok(data.to_vec());
     }

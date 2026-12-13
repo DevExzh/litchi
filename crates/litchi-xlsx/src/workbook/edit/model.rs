@@ -129,16 +129,16 @@ impl State {
         }
     }
 
-    pub(super) fn rebind_style(&mut self, workbook: &Workbook) {
+    fn rebind_keys(&mut self, styles: &Workbook, strings: &Workbook) {
         if let Self::Cell {
             style,
             shared_string,
             ..
         } = self
         {
-            style.rebind(&workbook.inner.style_lineage);
+            style.rebind(&styles.inner.style_lineage);
             if let Some(shared_string) = shared_string {
-                shared_string.rebind(&workbook.inner.shared_string_lineage);
+                shared_string.rebind(&strings.inner.shared_string_lineage);
             }
         }
     }
@@ -1382,11 +1382,11 @@ impl Change {
         }
     }
 
-    pub(super) fn rebind_style(&mut self, workbook: &Workbook) {
+    pub(super) fn rebind_keys(&mut self, source: &Workbook, workbook: &Workbook) {
         match self {
             Self::Cell { before, after, .. } => {
-                before.rebind_style(workbook);
-                after.rebind_style(workbook);
+                before.rebind_keys(workbook, source);
+                after.rebind_keys(workbook, workbook);
             },
             Self::Column { before, after, .. } => {
                 before.rebind_style(&workbook.inner.style_lineage);
@@ -2349,6 +2349,7 @@ pub struct Patch {
     pub(super) graph: Box<[GraphChange]>,
     pub(super) web: Option<common_web::Patch>,
     pub(super) style_guard: Option<StyleGuard>,
+    pub(super) string_guard: Option<super::strings::Guard>,
     pub(super) source: Option<Workbook>,
     pub(super) target: Option<Workbook>,
     pub(super) svg_read_guards: Box<[SvgReadGuard]>,
@@ -2889,6 +2890,9 @@ impl Patch {
         // These terms account for patch-owned transition buffers and their
         // private source guards, including payloads that are also shared by an
         // endpoint. Counting them twice is intentional and conservative.
+        if let Some(guard) = &self.string_guard {
+            bytes = bytes.saturating_add(guard.retained_bytes());
+        }
         bytes = bytes.saturating_add(self.changes.len().saturating_mul(size_of::<Change>()));
         bytes = bytes.saturating_add(
             self.package_changes
@@ -3044,6 +3048,10 @@ impl Patch {
             style_guard: (!style_part_changed)
                 .then(|| self.style_guard.clone())
                 .flatten(),
+            string_guard: self
+                .string_guard
+                .as_ref()
+                .map(super::strings::Guard::inverse),
             source: self.target.clone(),
             target: self.source.clone(),
             authority: self.authority.as_ref().map(PatchAuthority::inverse),
@@ -3100,16 +3108,20 @@ impl Patch {
         if let Some(guard) = &self.style_guard {
             guard.validate(workbook)?;
         }
-        if self.parts.is_empty()
+        let mut patch = self.clone();
+        if let Some(mut guard) = patch.string_guard.take() {
+            guard.rebase(self.source()?, self.target()?, workbook, &mut patch)?;
+            patch.string_guard = Some(guard);
+        }
+        if patch.parts.is_empty()
             && self.relationships.is_empty()
             && self.content_types.is_none()
             && self.svg_parts.is_empty()
-            && self.graph.is_empty()
+            && patch.graph.is_empty()
             && self.web.is_none()
             && self.svg_read_guards.is_empty()
             && self.svg_final_guards.is_empty()
         {
-            let mut patch = self.clone();
             patch.source = Some(workbook.clone());
             patch.target = Some(workbook.clone());
             if patch.authority.is_some() {
@@ -3130,7 +3142,7 @@ impl Patch {
             super::svg_lifecycle::validate_before_guards(workbook, &self.svg_final_guards)?;
         }
         let mut package = workbook.inner.package.clone();
-        for change in &self.parts {
+        for change in &patch.parts {
             let part = package.get_part(&change.uri)?;
             if part.blob() != change.before.as_slice() {
                 return Err(Error::PatchConflict {
@@ -3149,7 +3161,7 @@ impl Patch {
                 change.validate(&package)?;
             }
         }
-        for change in &self.parts {
+        for change in &patch.parts {
             if let (Some(expected), Some(replacement)) =
                 (&change.before_source, &change.after_source)
             {
@@ -3186,7 +3198,7 @@ impl Patch {
         for change in &self.relationships {
             change.apply(&mut package)?;
         }
-        for change in &self.graph {
+        for change in &patch.graph {
             change.validate(&package)?;
             change.apply(&mut package)?;
         }
@@ -3226,9 +3238,8 @@ impl Patch {
         {
             validate_web_integrity(&workbook)?;
         }
-        let mut patch = self.clone();
         for change in &mut patch.changes {
-            change.rebind_style(&workbook);
+            change.rebind_keys(&source, &workbook);
         }
         if self.authority.is_some() {
             patch.authority = Some(PatchAuthority {
@@ -3236,6 +3247,8 @@ impl Patch {
                 target: workbook.clone(),
             });
         }
+        // The replayed endpoints may retain different unrelated worksheet bytes.
+        patch.retained = std::sync::OnceLock::new();
         patch.source = Some(source);
         patch.target = Some(workbook.clone());
         Ok(Commit::new(workbook, patch))

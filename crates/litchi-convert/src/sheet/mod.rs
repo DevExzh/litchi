@@ -135,7 +135,12 @@ pub fn xlsx_to_xls(
 ) -> Result<Converted<litchi_xls::Package>> {
     let mut recorder = Recorder::new(options);
     let model = xlsx::read::read(source, FileFormat::Xls, &mut recorder)?;
-    finish_xls(model.workbook, &[], &model.external_links, recorder)
+    finish_xls(
+        model.workbook,
+        &model.indexed_operands,
+        &model.external_links,
+        recorder,
+    )
 }
 
 /// Converts an XLSB package into an XLS workbook.
@@ -227,10 +232,35 @@ fn finish_xls(
     mut recorder: Recorder<'_>,
 ) -> Result<Converted<litchi_xls::Package>> {
     let bytes = xls::write::write(workbook, indexed_operands, external_links, &mut recorder)?;
-    let package =
-        litchi_xls::Package::from_bytes_with_options(&bytes, xls_open_options(recorder.options())?)
-            .map_err(|error| Error::write(FileFormat::Xls, error))?;
+    let package = reopen_xls(&bytes, recorder.options())?;
     Ok(recorder.finish(package))
+}
+
+fn reopen_xls(bytes: &[u8], options: &Options) -> Result<litchi_xls::Package> {
+    litchi_xls::Package::from_bytes_with_options(bytes, xls_open_options(options)?)
+        .map_err(|error| Error::write(FileFormat::Xls, error))
+}
+
+fn finish_xls_bytes(model: ir::Model, mut recorder: Recorder<'_>) -> Result<Converted<Vec<u8>>> {
+    let bytes = xls::write::write(
+        model.workbook,
+        &model.indexed_operands,
+        &model.external_links,
+        &mut recorder,
+    )?;
+    // Apply the caller's target reopen limits to the actual bounded output.
+    // Return those same bytes after validation.
+    reopen_xls(&bytes, recorder.options())?;
+    Ok(recorder.finish(bytes))
+}
+
+pub(crate) fn xlsx_to_xls_bytes(
+    source: &litchi_xlsx::Package,
+    options: &Options,
+) -> Result<Converted<Vec<u8>>> {
+    let mut recorder = Recorder::new(options);
+    let workbook = xlsx::read::read(source, FileFormat::Xls, &mut recorder)?;
+    finish_xls_bytes(workbook, recorder)
 }
 
 /// Opens an XLS source, tolerating the defects Excel itself tolerates
@@ -271,16 +301,16 @@ pub(crate) fn convert_bytes(
             })
         },
         (FileFormat::Xlsx, FileFormat::Xls) => {
-            let package =
-                litchi_xlsx::Package::from_bytes_with_options(input, xlsx_open_options(options)?)
-                    .map_err(|error| Error::read(source, error))?;
-            xlsx_to_xls(&package, options)?.try_map(|output| {
-                write_limited(
-                    options,
-                    |sink| output.write_to(sink),
-                    |error| Error::write(target, error),
+            let mut recorder = Recorder::new(options);
+            let workbook = {
+                let package = litchi_xlsx::Package::from_bytes_with_options(
+                    input,
+                    xlsx_open_options(options)?,
                 )
-            })
+                .map_err(|error| Error::read(source, error))?;
+                xlsx::read::read(&package, FileFormat::Xls, &mut recorder)?
+            };
+            finish_xls_bytes(workbook, recorder)
         },
         (FileFormat::Xlsb, FileFormat::Xls) => {
             let package =

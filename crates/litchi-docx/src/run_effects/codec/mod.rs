@@ -79,7 +79,7 @@ pub fn parse(xml: &[u8]) -> Result<super::model::Effects> {
     let mut nodes = 0usize;
     let mut root_phase = RootPhase::Prolog;
     let mut rpr_depth = None::<usize>;
-    let mut stack = Vec::<Frame>::new();
+    let mut stack = smallvec::SmallVec::<[Frame; 4]>::new();
     let mut effects = super::model::Effects::new();
 
     loop {
@@ -90,7 +90,6 @@ pub fn parse(xml: &[u8]) -> Result<super::model::Effects> {
             .read_resolved_event()
             .map_err(|error| Error::Xml(error.to_string()))?;
         let is_w14 = is_word2010(&namespace);
-        let event = event.into_owned();
         match event {
             Event::Start(element) => {
                 nodes = nodes
@@ -101,11 +100,11 @@ pub fn parse(xml: &[u8]) -> Result<super::model::Effects> {
                         "Word run effects exceed {MAX_NODES} XML nodes"
                     )));
                 }
-                let local = element.local_name().as_ref().to_vec();
+                let local = element.local_name();
                 match root_phase {
                     RootPhase::Prolog => {
                         root_phase = RootPhase::Rooted;
-                        if local.as_slice() != b"r" && local.as_slice() != b"rPr" {
+                        if local.as_ref() != b"r" && local.as_ref() != b"rPr" {
                             return Err(Error::InvalidFormat(
                                 "Word run effects XML must have r or rPr root".into(),
                             ));
@@ -125,13 +124,12 @@ pub fn parse(xml: &[u8]) -> Result<super::model::Effects> {
                 // Only the fragment's own `w:rPr` (the root, or a direct
                 // child of the `w:r` root) holds its effects: the `w:rPr` of
                 // a run in a text box inside this run is deeper.
-                if rpr_depth.is_none() && next_depth <= 2 && local.as_slice() == b"rPr" {
+                if rpr_depth.is_none() && next_depth <= 2 && local.as_ref() == b"rPr" {
                     rpr_depth = Some(next_depth);
                 }
                 stack.push(Frame {
                     start,
                     depth: next_depth,
-                    local,
                     is_w14,
                     direct,
                 });
@@ -146,11 +144,11 @@ pub fn parse(xml: &[u8]) -> Result<super::model::Effects> {
                         "Word run effects exceed {MAX_NODES} XML nodes"
                     )));
                 }
-                let local = element.local_name().as_ref().to_vec();
+                let local = element.local_name();
                 match root_phase {
                     RootPhase::Prolog => {
                         root_phase = RootPhase::Rooted;
-                        if local.as_slice() != b"r" && local.as_slice() != b"rPr" {
+                        if local.as_ref() != b"r" && local.as_ref() != b"rPr" {
                             return Err(Error::InvalidFormat(
                                 "Word run effects XML must have r or rPr root".into(),
                             ));
@@ -160,7 +158,7 @@ pub fn parse(xml: &[u8]) -> Result<super::model::Effects> {
                         let end = origin.offset(reader.buffer_position()).ok_or_else(|| {
                             Error::InvalidFormat("Word run effects XML offset overflow".into())
                         })?;
-                        consume_direct(&mut effects, &local, is_w14, &xml[start..end])?;
+                        consume_direct(&mut effects, local.as_ref(), is_w14, &xml[start..end])?;
                     },
                     // A later top-level empty element is not refused either;
                     // outside the fragment's `rPr` it carries no effect.
@@ -171,7 +169,10 @@ pub fn parse(xml: &[u8]) -> Result<super::model::Effects> {
                 let frame = stack
                     .pop()
                     .ok_or_else(|| Error::InvalidFormat("invalid Word run XML nesting".into()))?;
-                if frame.depth != depth || frame.local != element.local_name().as_ref() {
+                // End names are checked by the reader, so a frame only needs
+                // the opening tag's offset and classification.
+                let local = element.local_name();
+                if frame.depth != depth {
                     return Err(Error::InvalidFormat("mismatched Word run XML end".into()));
                 }
                 depth -= 1;
@@ -181,12 +182,12 @@ pub fn parse(xml: &[u8]) -> Result<super::model::Effects> {
                 if frame.direct {
                     consume_direct(
                         &mut effects,
-                        &frame.local,
+                        local.as_ref(),
                         frame.is_w14,
                         &xml[frame.start..end],
                     )?;
                 }
-                if rpr_depth == Some(frame.depth) && frame.local.as_slice() == b"rPr" {
+                if rpr_depth == Some(frame.depth) && local.as_ref() == b"rPr" {
                     rpr_depth = None;
                 }
             },
@@ -253,7 +254,6 @@ pub(crate) fn write(value: &super::model::Effects, output: &mut String) -> Resul
 struct Frame {
     start: usize,
     depth: usize,
-    local: Vec<u8>,
     is_w14: bool,
     direct: bool,
 }
@@ -306,9 +306,8 @@ fn parse_node(xml: &[u8]) -> Result<Node> {
         let decoder = reader.decoder();
         let event = reader
             .read_event()
-            .map_err(|error| Error::Xml(error.to_string()))?
-            .into_owned();
-        let resolver = reader.resolver().clone();
+            .map_err(|error| Error::Xml(error.to_string()))?;
+        let resolver = reader.resolver();
         let (namespace, event) = resolver.resolve_event(event);
         match event {
             Event::Start(element) => {
@@ -319,11 +318,11 @@ fn parse_node(xml: &[u8]) -> Result<Node> {
                         "run effect XML is nested too deeply".into(),
                     ));
                 }
-                stack.push(node_from_start(&element, decoder, &resolver)?);
+                stack.push(node_from_start(&element, decoder, resolver)?);
             },
             Event::Empty(element) => {
                 require_word2010(&namespace, element.local_name().as_ref())?;
-                let node = node_from_start(&element, decoder, &resolver)?;
+                let node = node_from_start(&element, decoder, resolver)?;
                 attach_node(&mut stack, &mut root, node)?;
             },
             Event::End(_) => {

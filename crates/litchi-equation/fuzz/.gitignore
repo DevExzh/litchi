@@ -1,4 +1,7 @@
-target
-corpus
-artifacts
-coverage
+/target/
+/artifacts/
+/coverage/
+/corpus/**
+!/corpus/**/
+!/corpus/parse_equation_object/equation3-sum.seed
+!/corpus/parse_equation_object/mathtype-fraction.seed

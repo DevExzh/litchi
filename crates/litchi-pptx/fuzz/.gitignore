@@ -1,0 +1,7 @@
+/target/
+/artifacts/
+/coverage/
+/corpus/**
+!/corpus/**/
+!/corpus/parse_pptx/tdf163852.pptx
+!/corpus/parse_pptx/modern-comments.pptx

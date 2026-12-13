@@ -50,6 +50,8 @@ pub(crate) fn write(
             map_finding(finding, recorder)?;
         }
     }
+    // Cache diagnostics above still need the translated cells.
+    drop(book);
     write_limited(
         recorder.options(),
         |sink| written.package.write_to(sink),

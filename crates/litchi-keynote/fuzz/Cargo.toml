@@ -53,7 +53,141 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "keynote_slide_text"
+path = "fuzz_targets/keynote_slide_text.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "keynote_show_settings"
+path = "fuzz_targets/keynote_show_settings.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "keynote_slide_transition"
+path = "fuzz_targets/keynote_slide_transition.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "keynote_slide_table_headers"
+path = "fuzz_targets/keynote_slide_table_headers.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "keynote_slide_table_lock_state"
+path = "fuzz_targets/keynote_slide_table_lock_state.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "keynote_slide_table_appearance"
+path = "fuzz_targets/keynote_slide_table_appearance.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "keynote_slide_table_dimension"
+path = "fuzz_targets/keynote_slide_table_dimension.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "keynote_slide_table_name"
+path = "fuzz_targets/keynote_slide_table_name.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "keynote_slide_table_sort_order"
+path = "fuzz_targets/keynote_slide_table_sort_order.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "keynote_slide_table_physical_sort"
+path = "fuzz_targets/keynote_slide_table_physical_sort.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "keynote_movie_playback"
+path = "fuzz_targets/keynote_movie_playback.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "keynote_soundtrack_items"
+path = "fuzz_targets/keynote_soundtrack_items.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "keynote_chart_title"
+path = "fuzz_targets/keynote_chart_title.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "keynote_chart_arrangement"
+path = "fuzz_targets/keynote_chart_arrangement.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "keynote_chart_axis_title"
+path = "fuzz_targets/keynote_chart_axis_title.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "keynote_chart_value_axis"
+path = "fuzz_targets/keynote_chart_value_axis.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "keynote_slide_deletion"
+path = "fuzz_targets/keynote_slide_deletion.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "keynote_slide_media_data"
+path = "fuzz_targets/keynote_slide_media_data.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "keynote_slide_media_lifecycle"
+path = "fuzz_targets/keynote_slide_media_lifecycle.rs"
+test = false
+doc = false
+bench = false
+
 [dependencies]
+sha1 = "0.11.0"
 libfuzzer-sys = "0.4.13"
 litchi-iwa-archive = { path = "../../litchi-iwa-archive" }
 litchi-iwa-common = { path = "../../litchi-iwa-common" }

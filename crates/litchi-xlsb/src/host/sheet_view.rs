@@ -398,7 +398,7 @@ pub fn write_selection_payload(
 }
 
 /// Read a `BrtBeginWsViews` collection through its matching end record.
-pub(crate) fn read_views<RS: std::io::Read + std::io::Seek>(
+pub(crate) fn read_views<RS: std::io::Read>(
     iter: &mut crate::package::records::Stream<RS>,
     buf: &mut Vec<u8>,
     limits: crate::raw::Limits,

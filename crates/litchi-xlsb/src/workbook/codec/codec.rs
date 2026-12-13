@@ -98,10 +98,6 @@ impl Workbook {
             self.raw_limits,
             self.leniency,
         )?;
-        worksheet.set_scenarios(crate::package::scenarios::parse_worksheet(
-            blob,
-            self.raw_limits,
-        )?);
         worksheet.set_slicers(
             crate::slicer::package::load_views(&self.package, &sheet_uri, self.raw_limits)?
                 .map(|part| part.views),
@@ -258,32 +254,10 @@ impl Workbook {
             leniency,
         )?;
 
-        // Read all cells
-        while let Some(cell) = cells_reader.next_cell()? {
-            worksheet.add_cell(cell);
-        }
-
-        // Transfer advanced features from reader to worksheet
-        for merged in cells_reader.merged_cells {
-            worksheet.add_merged_cell(merged);
-        }
-        for hyperlink in cells_reader.hyperlinks {
-            worksheet.add_hyperlink(hyperlink);
-        }
-        worksheet.set_column_infos(cells_reader.column_infos);
-        worksheet.set_row_infos(cells_reader.row_infos);
-        worksheet.set_auto_filter(cells_reader.auto_filter);
-        worksheet.set_sheet_protection(cells_reader.sheet_protection);
-        worksheet.set_strong_sheet_protection(cells_reader.strong_sheet_protection);
-        worksheet.set_data_validations(
-            cells_reader.data_validation_settings,
-            cells_reader.data_validation14_settings,
-            cells_reader.data_validations,
-        );
-        worksheet.set_conditional_formattings(cells_reader.conditional_formattings);
-        worksheet.set_web_extension_bindings(cells_reader.web_extension_bindings);
-        worksheet.set_views(cells_reader.views);
-        worksheet.set_tolerance_report(cells_reader.tolerance);
+        let flow = cells_reader.walk(&mut worksheet, usize::MAX)?;
+        debug_assert!(flow.is_continue());
+        let report = cells_reader.publish(&mut worksheet);
+        worksheet.set_tolerance_report(report);
 
         Ok(worksheet)
     }

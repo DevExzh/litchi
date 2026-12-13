@@ -529,3 +529,86 @@ fn late_native_payload_failure_reports_wire_index_and_discards_group() {
         );
     }
 }
+
+#[test]
+fn shared_string_batch_and_transaction_patches_reject_stale_inputs_atomically() {
+    let bytes = include_bytes!("../../../test-data/ooxml/xlsx/autofilter.xlsx");
+    let reuse = Props::from_wire([("value", "column3")]);
+    let append = Props::from_wire([("value", "Published")]);
+    for eager in [false, true] {
+        let original = open_owner(bytes, eager);
+        let transaction = original
+            .edit(|edit| {
+                edit.set(A1, reuse.clone())?;
+                edit.set(B1, append.clone())?;
+                Ok(())
+            })
+            .expect("commit the transaction");
+        let batch = original
+            .batch(
+                [batch_set(A1, reuse.clone()), batch_set(B1, append.clone())],
+                BatchMode::Atomic,
+            )
+            .expect("commit the atomic batch");
+        let published = transaction
+            .file()
+            .to_bytes()
+            .expect("serialize the transaction");
+        assert_eq!(
+            batch.file().to_bytes().expect("serialize the batch"),
+            published
+        );
+        let later = batch
+            .file()
+            .set(C1, append.clone())
+            .expect("reuse the appended item");
+        let branch = later.to_bytes().expect("serialize the branch");
+        for patch in [batch.patch(), transaction.patch()] {
+            let applied = patch
+                .apply(&open_owner(bytes, eager))
+                .expect("replay on a matching copy");
+            assert_eq!(applied.to_bytes().expect("serialize replay"), published);
+            assert_eq!(cell_text(&applied, A1).as_deref(), Some("column3"));
+            assert_eq!(cell_text(&applied, B1).as_deref(), Some("Published"));
+            let restored = patch
+                .inverse()
+                .apply(&applied)
+                .expect("undo the complete edit");
+            assert_eq!(restored.to_bytes().expect("serialize the original"), bytes);
+            for stale in [patch.clone(), patch.inverse()] {
+                let error = stale.apply(&later).expect_err("conflicting history");
+                assert!(matches!(
+                    error.leaf(),
+                    Source::Transaction(TransactionError::PatchConflict)
+                ));
+                assert_eq!(later.to_bytes().expect("serialize after rejection"), branch);
+                assert_eq!(cell_text(&later, C1).as_deref(), Some("Published"));
+            }
+        }
+        let invalid = Props::from_wire([("unknownProperty", "invalid")]);
+        assert!(
+            original
+                .batch(
+                    [
+                        batch_set(B1, append.clone()),
+                        batch_set(C1, invalid.clone())
+                    ],
+                    BatchMode::Atomic
+                )
+                .is_err()
+        );
+        assert!(
+            original
+                .edit(|edit| {
+                    edit.set(B1, append.clone())?;
+                    edit.set(C1, invalid.clone())?;
+                    Ok(())
+                })
+                .is_err()
+        );
+        assert_eq!(
+            original.to_bytes().expect("serialize untouched input"),
+            bytes
+        );
+    }
+}

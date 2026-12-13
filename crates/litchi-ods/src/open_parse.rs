@@ -93,7 +93,6 @@ impl OpenParse {
             crate::worksheet::validation::validate_content_xml_size(content_xml).err();
 
         let mut reader = ResolvedReader::from_xml(content_xml, xml_limits)?;
-        let mut buffer = Vec::new();
         let mut validate = ValidateHandler::default();
         let mut calculation = CalculationHandler::default();
         let mut locate = LocateHandler::default();
@@ -103,7 +102,7 @@ impl OpenParse {
 
         loop {
             let pos_before = reader.buffer_position();
-            let (namespace, event) = match reader.read_resolved_event_into(&mut buffer) {
+            let (namespace, event) = match reader.read_resolved_event() {
                 Ok(resolved) => resolved,
                 Err(error) => {
                     // A broken stream stops every pass.  Standalone, the
@@ -203,7 +202,13 @@ impl OpenParse {
             {
                 names_error = Some(error);
             }
-            if worksheet_error.is_none()
+            // A failed earlier pass already determines the result of finish().
+            // Keep validating the shared stream and earlier passes, but avoid
+            // materializing cells that cannot be returned to the caller.
+            if calculation_error.is_none()
+                && locate_error.is_none()
+                && names_error.is_none()
+                && worksheet_error.is_none()
                 && let Err(error) = worksheet.on_event(
                     worksheet_namespace,
                     &event,
@@ -215,7 +220,6 @@ impl OpenParse {
             {
                 worksheet_error = Some(error);
             }
-            buffer.clear();
             if is_eof {
                 break;
             }
@@ -431,6 +435,21 @@ mod tests {
         let calculation = calculation(&xml).expect("minimal document parses");
         assert!(calculation.is_some(), "fixture must declare settings");
         assert_equivalent("minimal", &xml);
+    }
+
+    #[test]
+    fn borrowed_events_reject_duplicate_and_invalid_cell_attributes() {
+        for attributes in [
+            r#"office:value="1" office:value="2""#,
+            r#"office:value="&undefined;""#,
+            r#"unbound:cell="bad""#,
+        ] {
+            let xml = format!(
+                r#"<office:document-content xmlns:office="{OFFICE}" xmlns:table="{TABLE}"><office:body><office:spreadsheet><table:table table:name="Sheet1"><table:table-row><table:table-cell {attributes}/></table:table-row></table:table></office:spreadsheet></office:body></office:document-content>"#
+            );
+            assert!(fused(&xml).is_err());
+            assert_equivalent("invalid cell attributes", &xml);
+        }
     }
 
     #[test]

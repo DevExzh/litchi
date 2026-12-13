@@ -141,13 +141,14 @@ pub(super) fn check_web_bindings(
     Ok(())
 }
 
-pub(super) fn create_sheets(
+pub(super) fn create_sheets<'a>(
     workbook: &Workbook,
     added: Vec<Added>,
     positions: &[usize],
     active: Option<usize>,
     changes: &mut Vec<Change>,
     needs_recalculation: &mut bool,
+    strings: impl Fn() -> Result<Option<&'a [crate::cell::Text]>>,
 ) -> Result<Vec<CreatedSheet>> {
     if added.is_empty() {
         return Ok(Vec::new());
@@ -497,7 +498,7 @@ pub(super) fn create_sheets(
                 },
             )?;
         }
-        let parsed = raw::worksheet::parse(&content, || workbook.inner.shared_strings())?;
+        let parsed = raw::worksheet::parse(&content, &strings)?;
         workbook.inner.validate_styles(&parsed)?;
         for change in &changes[change_start..] {
             match change {

@@ -24,8 +24,8 @@ use super::model::{
 };
 use super::semantic::{materialize, resolve_shared_formulas};
 use super::validation::{
-    current, optional_bool, optional_f64, optional_u32, parse_a1, parse_defaults_element,
-    parse_one_based_row, required_u32, text_target,
+    current, optional_bool, optional_u32, parse_a1, parse_defaults_element, parse_one_based_row,
+    text_target,
 };
 use super::x14ac;
 use crate::cell::{Store, Text};
@@ -359,33 +359,28 @@ impl<'c> Parser<'c> {
         let lane_enabled = true;
         #[cfg(test)]
         let lane_enabled = lane::route::enabled();
-        if let Some((entry, decoder)) = parser.drive(
+        if let Some(entry) = parser.drive(
             &mut reader,
             &mut stack,
             &mut closed_root,
             lane_enabled.then_some(bytes),
         )? {
-            match parser.lane_body(content, entry, decoder)? {
-                Some(resume) => {
-                    let spliced = lane::splice_without_body(bytes, entry.position, resume)?;
-                    let mut tail = NsReader::from_reader(spliced.as_slice());
-                    tail.config_mut().check_end_names = true;
-                    lane::skip_to(&mut tail, &spliced, entry.position)?;
-                    if parser
-                        .drive(&mut tail, &mut stack, &mut closed_root, None)?
-                        .is_some()
-                    {
-                        return Err(invalid("worksheet lane resumed at a second entry"));
-                    }
-                },
-                None => {
-                    if parser
-                        .drive(&mut reader, &mut stack, &mut closed_root, None)?
-                        .is_some()
-                    {
-                        return Err(invalid("worksheet lane resumed at a second entry"));
-                    }
-                },
+            if let Some(resume) = parser.lane_body(content, entry)? {
+                // The admitted body contains balanced, namespace-neutral rows.
+                // The resolver and element stack at the closing sheetData tag
+                // are exactly those at entry. Reader positions on the tail
+                // are relative to the same virtual document as a splice.
+                let tail = reader.get_mut();
+                if !std::ptr::eq(*tail, &bytes[entry.position..]) {
+                    return Err(invalid("worksheet reader lost its admitted body position"));
+                }
+                *tail = &bytes[resume..];
+            }
+            if parser
+                .drive(&mut reader, &mut stack, &mut closed_root, None)?
+                .is_some()
+            {
+                return Err(invalid("worksheet lane resumed at a second entry"));
             }
         }
 
@@ -403,7 +398,7 @@ impl<'c> Parser<'c> {
         stack: &mut Vec<Context>,
         closed_root: &mut bool,
         lane: Option<&[u8]>,
-    ) -> Result<Option<(lane::Entry, Decoder)>> {
+    ) -> Result<Option<lane::Entry>> {
         loop {
             let event_start = reader.buffer_position();
             let event = reader
@@ -435,7 +430,7 @@ impl<'c> Parser<'c> {
                 && stack.last() == Some(&Context::SheetData)
                 && lane::children_are_spreadsheetml(reader.resolver())
             {
-                return Ok(Some((entry, decoder)));
+                return Ok(Some(entry));
             }
         }
     }
@@ -447,12 +442,7 @@ impl<'c> Parser<'c> {
     /// have delivered, into the same parser methods and in the same order,
     /// so values and refusals are unchanged. `None` leaves the parser
     /// untouched for the ordinary reader.
-    fn lane_body(
-        &mut self,
-        content: &'c str,
-        entry: lane::Entry,
-        decoder: Decoder,
-    ) -> Result<Option<usize>> {
+    fn lane_body(&mut self, content: &'c str, entry: lane::Entry) -> Result<Option<usize>> {
         let bytes = content.as_bytes();
         let name = entry.name(bytes)?;
         let Some(summary) = lane::recognize(bytes, entry.position, name) else {
@@ -472,7 +462,7 @@ impl<'c> Parser<'c> {
             .map_err(|source| allocation("worksheet parser row index set", source))?;
         let mut open = None;
         let walked = lane::walk(bytes, entry.position, name, &mut |event| {
-            self.lane_event(content, event, decoder, &mut open)
+            self.lane_event(content, event, &mut open)
         })?;
         match walked {
             Some(walked) if walked == summary => Ok(Some(summary.end)),
@@ -492,13 +482,12 @@ impl<'c> Parser<'c> {
         &mut self,
         content: &'c str,
         event: lane::Event<'_>,
-        decoder: Decoder,
         open: &mut Option<OpenLaneCell<'c>>,
     ) -> Result<()> {
         match event {
-            lane::Event::Start(lane::Name::Row, tag) => self.start_lane_row(tag, decoder),
+            lane::Event::Start(lane::Name::Row, tag) => self.start_lane_row(tag),
             lane::Event::Empty(lane::Name::Row, tag) => {
-                self.start_lane_row(tag, decoder)?;
+                self.start_lane_row(tag)?;
                 self.finish(Context::Row)
             },
             lane::Event::End(lane::Name::Row, ..) => self.finish(Context::Row),
@@ -618,10 +607,17 @@ impl<'c> Parser<'c> {
         Ok(())
     }
 
-    fn start_lane_row(&mut self, tag: lane::Tag<'_>, decoder: Decoder) -> Result<()> {
-        // Rows are few; reuse the reader's own attribute handling verbatim.
-        let element = BytesStart::from_content(lane_text(tag.content)?, b"row".len());
-        self.start_row(&element, decoder)
+    fn start_lane_row(&mut self, tag: lane::Tag<'_>) -> Result<()> {
+        // Admission has already checked uniqueness, escaping and normalization
+        // for every attribute. Borrow just the values the row parser requests.
+        let fields: smallvec::SmallVec<[_; 12]> = tag.attributes().collect();
+        self.start_row_with(|key| {
+            fields
+                .iter()
+                .find(|(name, _)| *name == key)
+                .map(|(_, value)| lane_text(value).map(Cow::Borrowed))
+                .transpose()
+        })
     }
 
     fn finish_parse<'a, F>(mut self, strings: F) -> Result<Store>
@@ -1002,10 +998,18 @@ impl<'c> Parser<'c> {
     }
 
     fn start_row(&mut self, element: &BytesStart<'_>, decoder: Decoder) -> Result<()> {
+        let fields = crate::raw::attributes::Attributes::new(element, decoder);
+        self.start_row_with(|name| fields.get(name))
+    }
+
+    fn start_row_with<'a>(
+        &mut self,
+        mut attribute: impl FnMut(&[u8]) -> Result<Option<Cow<'a, str>>>,
+    ) -> Result<()> {
         if self.row.is_some() {
             return Err(invalid("nested worksheet row"));
         }
-        let number = match unqualified_attribute_value(element, b"r", decoder)? {
+        let number = match attribute(b"r")? {
             Some(value) => parse_one_based_row(&value)?,
             None => self
                 .previous_row
@@ -1039,7 +1043,14 @@ impl<'c> Parser<'c> {
             )?;
         }
         self.previous_row = number;
-        let height = match optional_f64(element, b"ht", decoder, "worksheet row height")? {
+        let height = match attribute(b"ht")?
+            .map(|value| {
+                value
+                    .parse::<f64>()
+                    .map_err(|_| invalid(format!("invalid worksheet row height '{value}'")))
+            })
+            .transpose()?
+        {
             None => None,
             Some(value) => match row::Height::new(value) {
                 Ok(height) => Some(height),
@@ -1053,24 +1064,19 @@ impl<'c> Parser<'c> {
                 },
             },
         };
-        let style = optional_u32(element, b"s", decoder, "worksheet row style")?;
+        let style = parse_cell_u32(attribute(b"s")?, "worksheet row style")?;
         if style.is_some_and(|style| style > MAX_CELL_STYLE) {
             return Err(invalid(format!(
                 "worksheet row style exceeds {MAX_CELL_STYLE}"
             )));
         }
         let outline = row::OutlineAt::from(
-            optional_u32(
-                element,
-                b"outlineLevel",
-                decoder,
-                "worksheet row outline level",
-            )?
-            .unwrap_or(0),
+            parse_cell_u32(attribute(b"outlineLevel")?, "worksheet row outline level")?
+                .unwrap_or(0),
         )
         .resolve()?;
         let mut flags = row::Flags::empty();
-        for (attribute, flag, field) in [
+        for (key, flag, field) in [
             (b"hidden".as_slice(), row::Flags::HIDDEN, "hidden"),
             (
                 b"customHeight".as_slice(),
@@ -1087,8 +1093,10 @@ impl<'c> Parser<'c> {
                 "customFormat",
             ),
         ] {
-            if optional_bool(element, attribute, decoder, field)?.unwrap_or(false) {
-                flags.insert(flag);
+            match attribute(key)?.as_deref() {
+                Some("1" | "true") => flags.insert(flag),
+                Some("0" | "false") | None => {},
+                Some(value) => return Err(invalid(format!("invalid {field} '{value}'"))),
             }
         }
         self.row = Some(PendingRow {
@@ -1151,14 +1159,19 @@ impl<'c> Parser<'c> {
     }
 
     fn start_column(&mut self, element: &BytesStart<'_>, decoder: Decoder) -> Result<()> {
-        let min = required_u32(element, b"min", decoder, "worksheet column minimum")?;
-        let max = required_u32(element, b"max", decoder, "worksheet column maximum")?;
+        let fields = crate::raw::attributes::Attributes::new(element, decoder);
+        let min = fields
+            .parsed::<u32>(b"min", "worksheet column minimum")?
+            .ok_or_else(|| invalid("missing worksheet column minimum"))?;
+        let max = fields
+            .parsed::<u32>(b"max", "worksheet column maximum")?
+            .ok_or_else(|| invalid("missing worksheet column maximum"))?;
         if min == 0 || max > COLUMNS || min > max {
             return Err(invalid(format!(
                 "invalid worksheet column range '{min}:{max}'"
             )));
         }
-        let width = match optional_f64(element, b"width", decoder, "worksheet column width")? {
+        let width = match fields.parsed::<f64>(b"width", "worksheet column width")? {
             None => None,
             Some(value) => match column::Width::new(value) {
                 Ok(width) => Some(width),
@@ -1175,19 +1188,15 @@ impl<'c> Parser<'c> {
                 },
             },
         };
-        let style = optional_u32(element, b"style", decoder, "worksheet column style")?;
+        let style = fields.parsed::<u32>(b"style", "worksheet column style")?;
         if style.is_some_and(|style| style > MAX_COLUMN_STYLE) {
             return Err(invalid(format!(
                 "worksheet column style exceeds {MAX_COLUMN_STYLE}"
             )));
         }
-        let outline_level = optional_u32(
-            element,
-            b"outlineLevel",
-            decoder,
-            "worksheet column outline level",
-        )?
-        .unwrap_or(0);
+        let outline_level = fields
+            .parsed::<u32>(b"outlineLevel", "worksheet column outline level")?
+            .unwrap_or(0);
         let outline = column::OutlineAt::from(outline_level).resolve()?;
         let mut flags = Flags::empty();
         for (attribute, flag, field) in [
@@ -1201,7 +1210,7 @@ impl<'c> Parser<'c> {
             (b"phonetic".as_slice(), Flags::PHONETIC, "phonetic"),
             (b"collapsed".as_slice(), Flags::COLLAPSED, "collapsed"),
         ] {
-            if optional_bool(element, attribute, decoder, field)?.unwrap_or(false) {
+            if fields.boolean(attribute, field)?.unwrap_or(false) {
                 flags.insert(flag);
             }
         }

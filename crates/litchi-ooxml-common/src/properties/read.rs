@@ -264,7 +264,6 @@ fn decode_reporting(xml: &str, recorder: &mut Recorder<'_>) -> Result<(Core, Dia
         });
     }
     let mut reader = NsReader::from_reader(xml.as_bytes());
-    let mut buffer = Vec::new();
     let mut props = Core::default();
     let mut seen = [false; CoreProperty::COUNT];
     let mut root_namespace: Option<Vec<u8>> = None;
@@ -288,12 +287,11 @@ fn decode_reporting(xml: &str, recorder: &mut Recorder<'_>) -> Result<(Core, Dia
                 observed: events,
             });
         }
-        let (namespace, event) = reader
-            .read_resolved_event_into(&mut buffer)
+        let event = reader
+            .read_event()
             .map_err(|error| Error::Xml(format!("core properties XML error: {error}")))?;
-        let namespace = bound_namespace(&namespace).map(<[u8]>::to_vec);
-        let namespace = namespace.as_deref();
-        let event = event.into_owned();
+        let (namespace, event) = reader.resolver().resolve_event(event);
+        let namespace = bound_namespace(&namespace);
         reject_markup_compatibility(namespace)?;
 
         if skip_depth > 0 {
@@ -355,7 +353,6 @@ fn decode_reporting(xml: &str, recorder: &mut Recorder<'_>) -> Result<(Core, Dia
                     )?;
                 },
             }
-            buffer.clear();
             continue;
         }
 
@@ -382,7 +379,6 @@ fn decode_reporting(xml: &str, recorder: &mut Recorder<'_>) -> Result<(Core, Dia
                 else {
                     validate_source_attributes(&reader, &element)?;
                     skip_depth = 1;
-                    buffer.clear();
                     continue;
                 };
                 active = Some(if property == CoreProperty::Keywords {
@@ -403,7 +399,6 @@ fn decode_reporting(xml: &str, recorder: &mut Recorder<'_>) -> Result<(Core, Dia
                 let Some(property) = admit_property(namespace, &element, &mut seen, recorder)?
                 else {
                     validate_source_attributes(&reader, &element)?;
-                    buffer.clear();
                     continue;
                 };
                 if property == CoreProperty::Keywords {
@@ -516,7 +511,6 @@ fn decode_reporting(xml: &str, recorder: &mut Recorder<'_>) -> Result<(Core, Dia
                 )?;
             },
         }
-        buffer.clear();
     }
     if root_namespace.is_none() || !root_closed || active.is_some() {
         return Err(Error::Invalid(

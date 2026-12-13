@@ -90,8 +90,7 @@ pub(super) fn parse_run_underline(xml_bytes: &[u8]) -> Result<Option<RunUnderlin
         let decoder = reader.decoder();
         let event = reader
             .read_event()
-            .map_err(|error| Error::Xml(error.to_string()))?
-            .into_owned();
+            .map_err(|error| Error::Xml(error.to_string()))?;
         let resolver = reader.resolver();
         let (namespace, event) = resolver.resolve_event(event);
 

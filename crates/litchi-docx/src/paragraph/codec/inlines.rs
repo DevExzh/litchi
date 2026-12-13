@@ -89,7 +89,7 @@ pub(in crate::paragraph) fn parse_inlines(
         let mut paragraph_depth = None;
         let mut capture = None::<(Child, usize, usize)>;
         let mut inlines = Vec::new();
-        let mut namespaces = crate::namespace::NamespaceCapture::default();
+        let mut namespaces = crate::namespace::NamespaceCapture::with_inherited(inherited);
         let mut saw_paragraph = false;
         let mut depth = 0usize;
         let mut nodes = 0usize;
@@ -100,8 +100,7 @@ pub(in crate::paragraph) fn parse_inlines(
             })?;
             let raw_event = reader
                 .read_event()
-                .map_err(|error| Error::Xml(error.to_string()))?
-                .into_owned();
+                .map_err(|error| Error::Xml(error.to_string()))?;
             let resolver = reader.resolver();
             let (namespace, event) = resolver.resolve_event(raw_event);
             let event_end = origin.offset(reader.buffer_position()).ok_or_else(|| {
@@ -239,6 +238,22 @@ pub(in crate::paragraph) fn parse_inlines(
             return Err(Error::InvalidFormat(
                 "paragraph XML has no WordprocessingML root".into(),
             ));
+        }
+        // A wrapper in a fragment without namespace declarations inherits the
+        // paragraph's exact scope. Keep that snapshot for nested child reads.
+        // A detached public slice may have no captured owner scope.
+        if !source.is_managed()
+            && !inherited.is_empty()
+            && inlines
+                .iter()
+                .any(|inline| matches!(inline, Inline::Unknown(_)))
+            && !xml.windows(5).any(|bytes| bytes == b"xmlns")
+        {
+            for inline in &mut inlines {
+                if let Inline::Unknown(child) = inline {
+                    child.namespaces = Some(std::sync::Arc::clone(inherited));
+                }
+            }
         }
         Ok(inlines)
     }

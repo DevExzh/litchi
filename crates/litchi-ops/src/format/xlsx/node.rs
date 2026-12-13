@@ -355,14 +355,7 @@ impl SheetHandle {
     pub(super) fn cell(&self, at: Address) -> Result<xlsx::SourceCellView> {
         match self {
             Self::Source { sheet, .. } => Ok(sheet.cell(at)?),
-            Self::Eager { sheet, .. } => match sheet.cell(at)? {
-                xlsx::cell::View::Missing => Ok(xlsx::SourceCellView::Missing),
-                xlsx::cell::View::Covered(range) => Ok(xlsx::SourceCellView::Covered(range)),
-                xlsx::cell::View::Stored(cell) => Ok(xlsx::SourceCellView::Stored(cell.clone())),
-                _ => Err(Error::from(xlsx::Error::Unsupported {
-                    feature: "unrecognized worksheet cell-view variant",
-                })),
-            },
+            Self::Eager { sheet, .. } => Ok(sheet.owned_cell(at)?),
         }
     }
 
@@ -1793,7 +1786,7 @@ macro_rules! timestamp {
 }
 
 fn workbook_value(file: &Xlsx, key: WorkbookKey) -> Option<Value<'_>> {
-    let metadata = &file.0.metadata;
+    let metadata = file.projected_metadata();
     match key {
         WorkbookKey::Title => optional(metadata.title.as_ref()),
         WorkbookKey::Author => optional(metadata.author.as_ref()),

@@ -890,9 +890,12 @@ fn load_metadata(
         .and_then(|limits| {
             limits.with_input_limits(
                 snappy_limits.max_compressed_chunk(),
-                snappy_limits.max_compressed_stream(),
+                SnappyStream::MAX_COMPRESSED_STREAM,
                 snappy_limits.max_frames(),
             )
+        })
+        .and_then(|limits| {
+            limits.with_compressed_stream_bytes(snappy_limits.max_compressed_stream())
         })
         .map_err(|_| Error::InvalidSource)?;
     let source_object_count = source_component.archive().objects.len();
