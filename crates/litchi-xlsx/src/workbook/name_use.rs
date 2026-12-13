@@ -1,6 +1,11 @@
 //! Compare the bindings of unchanged formula text across a proposed catalog edit.
 
-use super::{Workbook, cell_search};
+mod parts;
+
+use super::{
+    Workbook, cell_search,
+    package::{INTL_MACROSHEET_REL, MACROSHEET_REL},
+};
 use crate::conditional_formatting::{Payload, Rule, ValueKind};
 use crate::data_validation::ListSource;
 use crate::error::{Result, invalid};
@@ -10,7 +15,8 @@ use litchi_opc::{
     OpcPackage, PackURI, Relationships, SourceBackedPackage, constants::relationship_type as rt,
 };
 use litchi_sheet::names::{NameScope, NameTable};
-use litchi_spreadsheet_drawing::chart::{any_formula, is_chart};
+use litchi_spreadsheet_drawing::chart::any_formula;
+use parts::Surface;
 
 pub(crate) fn table(names: &[DefinedName]) -> NameTable {
     let mut table = NameTable::default();
@@ -88,17 +94,17 @@ impl<'a> CatalogChange<'a> {
         let book = package.main_document_part()?;
         let catalog = raw::parse_catalog(book.blob(), &package.read_limits())?;
         self.first_change(
-            &catalog.sheets,
+            &catalog,
             book.rels(),
-            |uri| {
+            |uri, _| {
                 Ok(Some(SourcePayload::Owned(
                     package.get_part(uri)?.blob_arc(),
                 )))
             },
-            package
-                .iter_parts()
-                .filter(|p| is_chart(p.content_type()))
-                .map(|p| p.partname().clone()),
+            |uri| Ok(package.get_part(uri)?.rels()),
+            package.iter_parts().filter_map(|p| {
+                parts::surface(p.content_type()).map(|surface| (p.partname().clone(), surface))
+            }),
         )
     }
 
@@ -108,34 +114,37 @@ impl<'a> CatalogChange<'a> {
         }
         let book = package.main_document_part()?;
         let catalog = raw::parse_catalog(xml, &package.read_limits())?;
-        check(
-            self.first_change(
-                &catalog.sheets,
-                book.rels(),
-                |uri| {
-                    let part = package.part(uri)?;
+        check(self.first_change(
+            &catalog,
+            book.rels(),
+            |uri, probe_grid| {
+                let part = package.part(uri)?;
+                if probe_grid {
                     let mut probe = FormulaMarkup::default();
                     part.stream_to(&mut probe)?;
                     if !probe.found {
                         return Ok(None);
                     }
-                    SourcePayload::from_part_data(package, part.data()?).map(Some)
-                },
-                package
-                    .iter_parts()
-                    .filter(|p| is_chart(p.content_type()))
-                    .map(|p| p.partname().clone()),
-            )?,
-        )
+                }
+                SourcePayload::from_part_data(package, part.data()?).map(Some)
+            },
+            |uri| Ok(package.part(uri)?.rels()),
+            package.iter_parts().filter_map(|p| {
+                parts::surface(p.content_type()).map(|surface| (p.partname().clone(), surface))
+            }),
+        )?)
     }
 
-    fn first_change(
+    fn first_change<'part>(
         &self,
-        tabs: &[raw::Sheet],
+        catalog: &raw::Catalog,
         rels: &Relationships,
-        read: impl Fn(&PackURI) -> Result<Option<SourcePayload>>,
-        charts: impl Iterator<Item = PackURI>,
+        read: impl Fn(&PackURI, bool) -> Result<Option<SourcePayload>>,
+        related: impl Fn(&PackURI) -> Result<&'part Relationships>,
+        parts: impl Iterator<Item = (PackURI, Surface)>,
     ) -> Result<Option<String>> {
+        let tabs = &catalog.sheets;
+        let mut owners = std::collections::HashMap::new();
         let index = |name: &str| {
             tabs.iter()
                 .position(|s| s.name.to_lowercase() == name.to_lowercase())
@@ -148,10 +157,18 @@ impl<'a> CatalogChange<'a> {
             let rel = rels
                 .get(&tab.relationship_id)
                 .ok_or_else(|| invalid("missing worksheet relationship"))?;
-            if !matches!(rel.reltype(), rt::WORKSHEET | rt::STRICT_WORKSHEET) {
+            let uri = rel.target_partname()?;
+            for link in related(&uri)?.iter().filter(|link| !link.is_external()) {
+                let target = link.target_partname()?;
+                owners.entry(target).or_insert(i);
+            }
+            if !matches!(
+                rel.reltype(),
+                rt::WORKSHEET | rt::STRICT_WORKSHEET | MACROSHEET_REL | INTL_MACROSHEET_REL
+            ) {
                 continue;
             }
-            let Some(payload) = read(&rel.target_partname()?)? else {
+            let Some(payload) = read(&uri, true)? else {
                 continue;
             };
             let xml = payload.as_bytes();
@@ -181,15 +198,59 @@ impl<'a> CatalogChange<'a> {
                     return Ok(Some(format!("/sheet[{}]/validation[{}]", i + 1, n + 1)));
                 }
             }
+            // Sparkline, control and internal hyperlink operands can live
+            // outside the grid and the ordinary CF/DV collections.
+            if parts::changed(xml, scope, index, |s, f| changed(s, s, f))? {
+                return Ok(Some(format!("/sheet[{}]", i + 1)));
+            }
         }
-        for uri in charts {
-            // Unqualified chart formulas use the workbook directory,
-            // independently of the sheet that owns the drawing.
-            if let Some(payload) = read(&uri)?
-                && any_formula(payload.as_bytes(), |f| {
-                    changed(NameScope::Workbook, NameScope::Workbook, f)
+        let mut visited = std::collections::HashSet::new();
+        // Use workbook order for the public cache path, including when
+        // relationship IDs and cache IDs are sparse or out of order.
+        let caches = catalog
+            .pivot_caches
+            .iter()
+            .filter_map(|c| rels.get(&c.relationship_id))
+            .chain(rels.iter().filter(|rel| {
+                matches!(
+                    rel.reltype(),
+                    rt::PIVOT_CACHE_DEFINITION | rt::STRICT_PIVOT_CACHE_DEFINITION
+                )
+            }));
+        for rel in caches {
+            let uri = rel.target_partname()?;
+            if !visited.insert(uri.clone()) {
+                continue;
+            }
+            if let Some(payload) = read(&uri, false)?
+                && parts::changed(payload.as_bytes(), NameScope::Workbook, index, |s, f| {
+                    changed(s, s, f)
                 })?
             {
+                return Ok(Some(format!("/pivotcache[{}]", visited.len())));
+            }
+        }
+        for (uri, surface) in parts {
+            if visited.contains(&uri) {
+                continue;
+            }
+            if surface == Surface::Opaque {
+                return Err(refused(
+                    "the workbook has opaque data model, query table, slicer or timeline bindings",
+                ));
+            }
+            let Some(payload) = read(&uri, false)? else {
+                continue;
+            };
+            let found = if surface == Surface::Chart {
+                any_formula(payload.as_bytes(), |f| {
+                    changed(NameScope::Workbook, NameScope::Workbook, f)
+                })?
+            } else {
+                let scope = NameScope::from_sheet(owners.get(&uri).copied());
+                parts::changed(payload.as_bytes(), scope, index, |s, f| changed(s, s, f))?
+            };
+            if found {
                 return Ok(Some(uri.to_string()));
             }
         }
@@ -251,23 +312,27 @@ fn rule_formulas(rule: &Rule) -> impl Iterator<Item = &str> {
 }
 
 /// A positional edit can verify a part with no formula-bearing elements
-/// without caching it. All formula elements start with f (including xm:f).
-/// Classic cfvo also holds a formula in its val attribute. Retain the last
-/// byte so a namespace delimiter or element name may cross a chunk boundary.
+/// without caching it. Track tag starts across chunk boundaries, including
+/// qualified f, formula, cfvo, control and hyperlink elements.
 #[derive(Default)]
 struct FormulaMarkup {
-    previous: u8,
+    previous: [u8; 2],
     found: bool,
 }
 impl std::io::Write for FormulaMarkup {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
         if !self.found {
             for &byte in bytes {
-                if byte == 0 || (byte == b'f' && matches!(self.previous, b'<' | b':' | b'c')) {
+                if byte == 0
+                    || (matches!(self.previous[1], b'<' | b':') && matches!(byte, b'f' | b'h'))
+                    || (matches!(self.previous[0], b'<' | b':')
+                        && self.previous[1] == b'c'
+                        && matches!(byte, b'f' | b'o'))
+                {
                     self.found = true;
                     break;
                 }
-                self.previous = byte;
+                self.previous = [self.previous[1], byte];
             }
         }
         Ok(bytes.len())

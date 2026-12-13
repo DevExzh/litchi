@@ -392,3 +392,225 @@ fn volatile_is_not_a_declaration_kind_setter() {
         .is_err()
     );
 }
+
+fn assert_name_edit_refused(input: &[u8], path: &str, scope: &str) {
+    let pkg = litchi_xlsx::Package::from_bytes(input).unwrap();
+    let used = pkg.workbook_ref().defined_name_dependency(0);
+    assert!(
+        matches!(&used,Ok(Some(location)) if location==path),
+        "{path}: {used:?}"
+    );
+    for mode in [crate::SourceMode::Auto, crate::SourceMode::Eager] {
+        let file =
+            crate::open_bytes_with(input.to_vec(), &OpenOptions::new().source_mode(mode)).unwrap();
+        for result in [
+            file.remove("/namedrange[1]"),
+            file.set(
+                "/namedrange[1]",
+                crate::props! {crate::Key::wire("name")=>"Other1"},
+            ),
+            file.set(
+                "/namedrange[1]",
+                crate::props! {crate::Key::wire("scope")=>scope},
+            ),
+        ] {
+            let err = result.unwrap_err();
+            assert_eq!(err.code(), Code::InvalidArgument, "{err}");
+            assert!(err.message().contains(path), "{err}");
+        }
+    }
+    let source = litchi_xlsx::SourceBackedWorkbook::from_read_at(Arc::new(
+        litchi_core::OwnedSource::new(input.to_vec()),
+    ))
+    .unwrap();
+    let mut edit = source.edit_defined_names().unwrap();
+    let before = edit.defined_names().unwrap().to_vec();
+    assert!(matches!(edit.clear(), Err(litchi_xlsx::Error::Refused(_))));
+    assert_eq!(edit.defined_names().unwrap(), before);
+}
+
+#[test]
+fn name_guard_checks_macro_cells_and_rules_on_both_macro_sheet_kinds() {
+    use super::{CT_PREFIX, PACKAGE_REL};
+    for kind in ["Macrosheet", "IntlMacrosheet"] {
+        for (body, path) in [
+            (
+                r#"<sheetData><row r="1"><c r="A1"><f>Rate*2</f><v>26</v></c></row></sheetData>"#,
+                "A1",
+            ),
+            (
+                r#"<sheetData/><conditionalFormatting sqref="D4"><cfRule type="expression" priority="1"><formula>Rate&gt;5</formula></cfRule></conditionalFormatting>"#,
+                "cf[1]",
+            ),
+            (
+                r#"<sheetData/><dataValidations count="1"><dataValidation type="whole" operator="greaterThan" sqref="D4"><formula1>Rate</formula1></dataValidation></dataValidations>"#,
+                "validation[1]",
+            ),
+        ] {
+            let types = format!(
+                r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/xl/workbook.xml" ContentType="{CT_PREFIX}.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="{CT_PREFIX}.worksheet+xml"/><Override PartName="/xl/macrosheets/sheet1.xml" ContentType="application/vnd.ms-excel.{}+xml"/></Types>"#,
+                kind.to_lowercase()
+            );
+            let root = format!(
+                r#"<Relationships xmlns="{PACKAGE_REL}"><Relationship Id="rId1" Type="{REL}/officeDocument" Target="xl/workbook.xml"/></Relationships>"#
+            );
+            let book = format!(
+                r#"<workbook xmlns="{SML}" xmlns:r="{REL}"><sheets><sheet name="Data" sheetId="1" r:id="rId1"/><sheet name="Macro1" sheetId="2" r:id="rId2"/></sheets><definedNames><definedName name="Rate">13</definedName></definedNames></workbook>"#
+            );
+            let rels = format!(
+                r#"<Relationships xmlns="{PACKAGE_REL}"><Relationship Id="rId1" Type="{REL}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.microsoft.com/office/2006/relationships/xl{kind}" Target="macrosheets/sheet1.xml"/></Relationships>"#
+            );
+            let sheet = format!(r#"<worksheet xmlns="{SML}"><sheetData/></worksheet>"#);
+            let macro_sheet = format!(
+                r#"<xm:macrosheet xmlns="{SML}" xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main">{body}</xm:macrosheet>"#
+            );
+            let bytes = super::zip(&[
+                ("[Content_Types].xml", types.as_bytes()),
+                ("_rels/.rels", root.as_bytes()),
+                ("xl/workbook.xml", book.as_bytes()),
+                ("xl/_rels/workbook.xml.rels", rels.as_bytes()),
+                ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
+                ("xl/macrosheets/sheet1.xml", macro_sheet.as_bytes()),
+            ]);
+            assert_name_edit_refused(&bytes, &format!("/sheet[2]/{path}"), "Data");
+            let file = crate::open_bytes(bytes).unwrap();
+            file.set(
+                "/namedrange[1]",
+                crate::props! {crate::Key::wire("comment")=>"retained"},
+            )
+            .unwrap();
+        }
+    }
+}
+
+fn pivot_name_source(local: bool, sheet: &str) -> Vec<u8> {
+    use litchi_opc::{OpcPackage, PackURI};
+    let source =
+        include_bytes!("../../../../../../test-data/ooxml/xlsx/ExcelPivotTableSample.xlsx");
+    let mut package = OpcPackage::from_bytes(source, Default::default()).unwrap();
+    let scope = if local { r#" localSheetId="0""# } else { "" };
+    let mut changes = Vec::new();
+    for (path, needle, value) in [
+        (
+            "/xl/workbook.xml",
+            "</sheets>",
+            format!(
+                r#"</sheets><definedNames><definedName name="PivotSrc"{scope}>Tabelle1!$A$1:$C$4</definedName></definedNames>"#
+            ),
+        ),
+        (
+            "/xl/pivotCache/pivotCacheDefinition1.xml",
+            r#"<worksheetSource ref="A1:C4" sheet="Tabelle1"/>"#,
+            format!(r#"<worksheetSource name="PivotSrc"{sheet}/>"#),
+        ),
+    ] {
+        let uri = PackURI::new(path).unwrap();
+        let xml = std::str::from_utf8(package.get_part(&uri).unwrap().blob()).unwrap();
+        assert!(xml.contains(needle));
+        changes.push((uri, xml.replace(needle, &value).into_bytes()));
+    }
+    package.replace_part_payloads(changes).unwrap();
+    let mut bytes = vec![];
+    package.write_to(&mut bytes).unwrap();
+    bytes
+}
+
+#[test]
+fn name_guard_checks_scoped_pivot_cache_sources() {
+    for (local, sheet) in [(false, ""), (true, r#" sheet="Tabelle1""#)] {
+        assert_name_edit_refused(
+            &pivot_name_source(local, sheet),
+            "/pivotcache[1]",
+            "Tabelle2",
+        );
+    }
+    // A local declaration on another tab cannot supply this source.
+    let input = pivot_name_source(true, r#" sheet="Tabelle2""#);
+    let wb = litchi_xlsx::Package::from_bytes(&input).unwrap();
+    assert_eq!(wb.workbook_ref().defined_name_dependency(0).unwrap(), None);
+}
+
+#[test]
+fn name_guard_checks_table_column_formulas() {
+    for tag in ["calculatedColumnFormula", "totalsRowFormula"] {
+        let mut sheet = small_sheet("Data", "");
+        sheet.table = Some(format!(
+            r#"<table xmlns="{SML}" id="1" displayName="Items" name="Items" ref="A1:A3"><tableColumns count="1"><tableColumn id="1" name="Col"><{tag}>Rate*2</{tag}></tableColumn></tableColumns></table>"#
+        ));
+        let input = workbook(
+            &[sheet, small_sheet("Elsewhere", "")],
+            r#"<definedNames><definedName name="Rate">13</definedName></definedNames>"#,
+            &[],
+            &styles(),
+        );
+        assert_name_edit_refused(&input, "/xl/tables/table1.xml", "Elsewhere");
+    }
+}
+
+fn support_name_package(content_type: &str, xml: &str) -> Vec<u8> {
+    use litchi_opc::{OpcPackage, PackURI, part::BlobPart};
+    let source = workbook(
+        &[small_sheet("Data", ""), small_sheet("Other", "")],
+        r#"<definedNames><definedName name="Rate">13</definedName></definedNames>"#,
+        &[],
+        &styles(),
+    );
+    let mut package = OpcPackage::from_bytes(&source, Default::default()).unwrap();
+    package
+        .try_add_part(Box::new(BlobPart::new(
+            PackURI::new("/xl/dependency.xml").unwrap(),
+            content_type.into(),
+            xml.as_bytes().to_vec(),
+        )))
+        .unwrap();
+    let mut bytes = Vec::new();
+    package.write_to(&mut bytes).unwrap();
+    bytes
+}
+
+#[test]
+fn name_guard_protects_connection_parameters_and_opaque_catalogs() {
+    let input = support_name_package(
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.connections+xml",
+        r#"<connections><connection><parameters><parameter parameterType="cell" cell="Rate"/></parameters></connection></connections>"#,
+    );
+    assert_name_edit_refused(&input, "/xl/dependency.xml", "Other");
+    for content_type in [
+        "application/vnd.openxmlformats-officedocument.model+data",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.queryTable+xml",
+        "application/vnd.ms-excel.slicerCache+xml",
+        "application/vnd.ms-excel.timelineCache+xml",
+    ] {
+        let bytes = support_name_package(content_type, "<opaque/>");
+        let pkg = litchi_xlsx::Package::from_bytes(&bytes).unwrap();
+        let mut edit = pkg.edit_worksheet_settings(Default::default()).unwrap();
+        assert!(
+            matches!(
+                edit.replace_defined_names(&[]),
+                Err(litchi_xlsx::Error::Refused(_))
+            ),
+            "{content_type}"
+        );
+        let mut proposed = pkg.workbook_ref().defined_names().to_vec();
+        proposed[0].comment = Some("metadata".into());
+        assert!(edit.replace_defined_names(&proposed).unwrap());
+        assert_eq!(
+            edit.commit()
+                .unwrap()
+                .into_package()
+                .workbook_ref()
+                .defined_names(),
+            proposed
+        );
+    }
+}
+
+#[test]
+fn name_guard_distinguishes_external_definitions_from_local_consumers() {
+    let bytes = support_name_package(
+        litchi_opc::constants::content_type::SML_EXTERNAL_LINK,
+        r#"<externalLink><externalBook><definedNames><definedName name="Rate" refersTo="Data!$C$1"/></definedNames></externalBook></externalLink>"#,
+    );
+    let pkg = litchi_xlsx::Package::from_bytes(&bytes).unwrap();
+    assert_eq!(pkg.workbook_ref().defined_name_dependency(0).unwrap(), None);
+}
