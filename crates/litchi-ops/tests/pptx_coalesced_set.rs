@@ -174,6 +174,40 @@ fn shape_commands_defer_rewritten_scenes_and_roll_back_a_late_refusal() {
 }
 
 #[test]
+fn structured_text_commands_use_the_same_edit_as_direct_set() {
+    let mut package = litchi_opc::OpcPackage::from_bytes(&fixture(2), Default::default()).unwrap();
+    let slide = package
+        .get_part_mut(&litchi_opc::PackURI::new("/ppt/slides/slide1.xml").unwrap())
+        .unwrap();
+    let xml = String::from_utf8(slide.blob().to_vec()).unwrap();
+    let split = "first</a:t></a:r><a:br/><a:r><a:t>second";
+    slide.set_blob(xml.replace("original-0", split).into_bytes());
+    let mut bytes = Vec::new();
+    package.write_to(Cursor::new(&mut bytes)).unwrap();
+    for eager in [false, true] {
+        let source = open(&bytes, eager);
+        let original = source.to_bytes().unwrap();
+        for (index, new) in [(1, "single line"), (2, "first\nsecond")] {
+            let props = Props::from_wire([("text", new)]);
+            let direct = source.set(&shape_path(index), props.clone()).unwrap();
+            let item = shape_item(index, props);
+            let applied = source.apply(&item).unwrap();
+            let batch = source.batch([&item], BatchMode::Atomic).unwrap();
+            for edited in [applied.file(), batch.file()] {
+                assert_eq!(edited.to_bytes().unwrap(), direct.to_bytes().unwrap());
+                assert_eq!(text(edited, index), text(&direct, index));
+            }
+            let missing = shape_item(3, Props::from_wire([("text", "unreachable")]));
+            let err = source
+                .batch([&item, &missing], BatchMode::Atomic)
+                .unwrap_err();
+            assert_eq!(err.item(), Some(1));
+            assert_eq!(source.to_bytes().unwrap(), original);
+        }
+    }
+}
+
+#[test]
 fn atomic_batch_coalesces_one_thousand_distinct_shapes_with_per_item_changes() {
     let bytes = fixture(LARGE_SHAPE_COUNT);
     for eager in [false, true] {
