@@ -2440,8 +2440,13 @@ impl Edit {
             });
         }
 
-        // Once the slide carries a local edit, validate each new step
-        // independently. A valid step cannot certify the earlier edit.
+        // Removing or overwriting a formatted shape can erase the only
+        // local change. Clear the marker only on a complete proof.
+        if previous.is_some() && matches!(prove(original), Ok(true)) {
+            return Ok(None);
+        }
+
+        // If a local change remains, validate the new step independently.
         let before = if previous.is_some() {
             current
         } else {

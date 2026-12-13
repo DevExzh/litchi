@@ -551,3 +551,6 @@ fn a_rewritten_text_scene_is_local_in_both_orders() {
         }
     }
 }
+
+#[path = "source_patch_transport/formatting_removal.rs"]
+mod formatting_removal;
