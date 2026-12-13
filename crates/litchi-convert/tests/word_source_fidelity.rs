@@ -1347,7 +1347,11 @@ fn rendered_word_contracts_distinguish_decoding_from_layout() {
     );
     let wide = odt("", &format!("<t:p>{}</t:p>", "Apple ".repeat(800)));
     for target in [F::Docx, F::Doc] {
-        require_readback_refusal(simple.as_bytes(), target);
+        require_default_refusal(
+            simple.as_bytes(),
+            target,
+            litchi_convert::Reason::ImplicitPageSize,
+        );
         let explicit = with_matching_widows("Apple");
         for accepted in [br"{\rtf1\ansi Apple}".as_slice(), explicit.as_bytes()] {
             let clean = convert(accepted, target, &Options::new().on_loss(OnLoss::Fail)).unwrap();
@@ -1797,7 +1801,14 @@ fn implicit_color_is_independent_of_concrete_entry_zero() {
 }
 
 fn with_matching_widows(text: &str) -> String {
-    let props = r#"<o:automatic-styles xmlns:f="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><s:style s:name="Body" s:family="paragraph"><s:paragraph-properties f:widows="2" f:orphans="2"/></s:style></o:automatic-styles>"#;
+    let props = r#"<o:automatic-styles xmlns:f="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0">
+        <s:style s:name="Body" s:family="paragraph">
+          <s:paragraph-properties f:widows="2" f:orphans="2"/>
+          <s:text-properties s:letter-kerning="true"/>
+        </s:style>
+        <s:page-layout s:name="Sheet"><s:page-layout-properties f:page-width="8.5in" f:page-height="11in" f:margin="56.7pt" s:writing-mode="lr-tb"/></s:page-layout>
+        </o:automatic-styles>
+        <o:master-styles><s:master-page s:name="Standard" s:page-layout-name="Sheet"/></o:master-styles>"#;
     let src = odt(props, &format!(r#"<t:p t:style-name="Body">{text}</t:p>"#));
     format!(
         "<?xml version=\"1.0\"?>{}",
@@ -1809,6 +1820,10 @@ fn with_matching_widows(text: &str) -> String {
 }
 
 fn require_readback_refusal(input: &[u8], target: F) {
+    require_default_refusal(input, target, litchi_convert::Reason::OutputNotEquivalent);
+}
+
+fn require_default_refusal(input: &[u8], target: F, reason: litchi_convert::Reason) {
     let normal = convert(input, target, &Options::new()).unwrap();
     assert!(
         normal.report.findings().is_empty(),
@@ -1819,7 +1834,7 @@ fn require_readback_refusal(input: &[u8], target: F) {
         let options = Options::new().verify_output(verify).on_loss(OnLoss::Fail);
         let err = convert(input, target, &options).unwrap_err();
         assert!(
-            matches!(&err,Error::LossRefused{finding} if finding.reason==litchi_convert::Reason::OutputNotEquivalent),
+            matches!(&err,Error::LossRefused{finding} if finding.reason == reason),
             "{err}"
         );
     }
@@ -1863,4 +1878,42 @@ fn an_additional_automatic_palette_slot_is_ambiguous_for_consumers() {
         loss(input, target, Category::CharacterFormatting);
     }
     assert!(xml(input, "/word/document.xml").contains("FFFFFF"));
+}
+
+#[test]
+fn strict_odt_defaults_must_come_from_the_selected_layout_and_paragraph() {
+    use litchi_convert::Reason;
+    let explicit = with_matching_widows("AVAV To Wo");
+    for target in [F::Docx, F::Doc] {
+        for (property, why) in [
+            (r#"f:page-width="8.5in""#, Reason::ImplicitPageSize),
+            (r#"f:page-height="11in""#, Reason::ImplicitPageSize),
+            (
+                r#"s:writing-mode="lr-tb""#,
+                Reason::ImplicitWritingDirection,
+            ),
+            (
+                r#"<s:text-properties s:letter-kerning="true"/>"#,
+                Reason::ImplicitKerning,
+            ),
+        ] {
+            let input = explicit.replace(property, "");
+            assert_ne!(input, explicit);
+            require_default_refusal(input.as_bytes(), target, why);
+        }
+        let mixed = explicit.replace("</t:p>", "</t:p><t:p>Unstyled</t:p>");
+        require_default_refusal(mixed.as_bytes(), target, Reason::ImplicitKerning);
+    }
+}
+
+#[test]
+fn asian_type_size_is_scoped_even_when_the_value_equals_the_western_default() {
+    use litchi_convert::Reason;
+    let control = r"{\rtf1\ansi{\fonttbl{\f0\fnil\fcharset128 Arial Unicode MS;}}{\f0\fs24\lang1033 \u26085?\u26412?}\par}";
+    let options = Options::new().on_loss(OnLoss::Fail);
+    convert(control.as_bytes(), F::Docx, &options).unwrap();
+    for replacement in ["", r"{\fs24}", r"\fs24\plain\f0"] {
+        let source = control.replace(r"\fs24", replacement);
+        require_default_refusal(source.as_bytes(), F::Docx, Reason::ImplicitEastAsianSize);
+    }
 }

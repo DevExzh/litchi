@@ -7,6 +7,54 @@ use super::verified::effective::{paragraph_layer, run_layer};
 use crate::report::{Category, Location, Reason, Recorder};
 use crate::{Error, FileFormat, Result};
 
+/// Evidence from the source, before any writer-compatible fallback is
+/// applied. A round trip of an assumed value cannot establish equivalence.
+#[derive(Default)]
+pub(super) struct SourceDefaults {
+    #[cfg(feature = "odt")]
+    pub(super) packaged: bool,
+    #[cfg(feature = "odt")]
+    pub(super) page_size: bool,
+    #[cfg(feature = "odt")]
+    pub(super) direction: bool,
+    #[cfg(feature = "odt")]
+    pub(super) kerning: bool,
+    #[cfg(feature = "rtf")]
+    pub(super) implicit_asian_size: bool,
+}
+
+impl SourceDefaults {
+    // Application-dependent properties in the admitted source profiles.
+    // The RTF profile uses its format defaults for paper, direction and
+    // Western text. A font-table entry cannot establish an Asian type size.
+    // ODF has no fixed paper or page direction. Flat and packaged readers
+    // can also disagree about kerning even for the same paragraph content.
+    fn verify(&self, source: FileFormat, rec: &mut Recorder<'_>) -> Result<()> {
+        let (category, reason) = match source {
+            #[cfg(feature = "rtf")]
+            FileFormat::Rtf if self.implicit_asian_size => {
+                (Category::CharacterFormatting, Reason::ImplicitEastAsianSize)
+            },
+            #[cfg(feature = "odt")]
+            FileFormat::Odt if self.packaged && !self.kerning => {
+                (Category::CharacterFormatting, Reason::ImplicitKerning)
+            },
+            #[cfg(feature = "odt")]
+            FileFormat::Odt if !self.page_size => (Category::Sections, Reason::ImplicitPageSize),
+            #[cfg(feature = "odt")]
+            FileFormat::Odt if !self.direction => {
+                (Category::Sections, Reason::ImplicitWritingDirection)
+            },
+            #[cfg(feature = "odt")]
+            FileFormat::Odt if !self.kerning => {
+                (Category::CharacterFormatting, Reason::ImplicitKerning)
+            },
+            _ => return Ok(()),
+        };
+        rec.degraded(category, Location::Document, reason)
+    }
+}
+
 type Check<T> = std::result::Result<T, Category>;
 
 pub(super) fn verify(
@@ -23,9 +71,11 @@ pub(super) fn verify(
     let original = match source {
         #[cfg(feature = "rtf")]
         FileFormat::Rtf => super::rtf::read::read_model(input, target, &mut check, true),
-        _ => super::read_ir(source, target, input, &mut check),
+        #[cfg(feature = "odt")]
+        FileFormat::Odt => super::odt::read::read_model(input, target, &mut check),
+        _ => return Err(Error::not_implemented(source, target)),
     };
-    let expected = match original {
+    let (expected, defaults) = match original {
         Ok(value) => value,
         Err(Error::LossRefused { finding }) => return mismatch(rec, finding.category),
         Err(e) => return Err(e),
@@ -35,6 +85,7 @@ pub(super) fn verify(
         Err(Error::LossRefused { finding }) => return mismatch(rec, finding.category),
         Err(e) => return Err(e),
     };
+    defaults.verify(source, rec)?;
     if let Err(category) = compare(expected, source, actual, target) {
         mismatch(rec, category)?;
     }

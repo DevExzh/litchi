@@ -658,6 +658,21 @@ impl<'a> Catalog<'a> {
                     )?,
                 },
                 (TEXTNS, "display") => p.hidden = Some(v == "none"),
+                // Inherited kerning can be overridden by spans. Only
+                // direct automatic paragraph declarations establish
+                // the uniform profile used for strict publication.
+                (STYLENS, "letter-kerning")
+                    if v == "true"
+                        && n.raw.parent_element().is_some_and(|style| {
+                            style.attribute((STYLENS, "family")) == Some("paragraph")
+                                && style.attribute((STYLENS, "parent-style-name")).is_none()
+                                && style.parent_element().is_some_and(|parent| {
+                                    parent.has_tag_name((OFFICENS, "automatic-styles"))
+                                })
+                        }) =>
+                {
+                    p.kerning = Some(1)
+                },
                 (STYLENS, "text-outline") => p.outline = Some(v == "true"),
                 (FONS, "text-shadow") => {
                     p.shadow = Some(v != "none");

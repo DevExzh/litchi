@@ -157,6 +157,16 @@ impl Rendering {
                     scope.list = true;
                 }
             }
+            // An explicit fs24 compares equal to the ordinary mark, but
+            // is significant for Asian text. Frame copies restore the
+            // declaration on group exit. A plain reset removes it.
+            if self.capture_source {
+                match name {
+                    "fs" => scope.explicit_size = v.is_some(),
+                    "plain" => scope.explicit_size = false,
+                    _ => {},
+                }
+            }
             scope.mark.apply(name, v);
             if scope.cell && (scope.paragraph_controls || scope.mark != Mark::default()) {
                 self.uncertain.insert(Category::Tables);
@@ -320,6 +330,7 @@ impl Rendering {
             && source.fonts().iter().any(|f| {
                 f.name() == "Arial Unicode MS" && f.charset().is_some_and(|v| v.id() == 128)
             });
+        self.defaults.implicit_asian_size &= self.rtf.japanese;
         if source
             .pictures()
             .iter()
@@ -361,6 +372,7 @@ impl Rendering {
         }
         // The pre-write limit bounds an eligible document to 1024 blocks.
         if self.capture_source && self.rtf.marks.len() <= 1024 {
+            self.defaults.implicit_asian_size |= scope.mark.font.is_some() && !scope.explicit_size;
             self.rtf.marks.push(scope.mark);
         }
         if !scope.mark.ordinary()
@@ -375,6 +387,9 @@ impl Rendering {
     }
 
     fn visible(&mut self, scope: &Frame) {
+        if self.capture_source && !scope.explicit_size {
+            self.defaults.implicit_asian_size = true;
+        }
         self.rtf.selected |= scope.mark.font.is_some();
         self.rtf.last_text = scope.mark;
         if scope.mark != Mark::default() {

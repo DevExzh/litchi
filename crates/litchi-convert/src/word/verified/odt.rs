@@ -20,6 +20,12 @@ fn flat_or_packaged(n: Node<'_, '_>) -> bool {
         && n.attribute((OFFICENS, "mimetype")) == Some("application/vnd.oasis.opendocument.text")
 }
 
+fn layout_part(n: Node<'_, '_>) -> bool {
+    n == n.document().root_element()
+        && (n.has_tag_name((OFFICENS, "document-styles"))
+            || (n.has_tag_name((OFFICENS, "document")) && flat_or_packaged(n)))
+}
+
 fn absolute(value: &str) -> bool {
     ["pt", "in", "cm", "mm"].iter().any(|unit| {
         value
@@ -41,8 +47,33 @@ pub(super) fn allowed(n: Node<'_, '_>, a: Option<Attribute<'_, '_>>, binary: boo
     let value = a.map(|v| v.value()).unwrap_or_default();
     let text = parent.has_tag_name((TEXTNS, "p"));
     match tag {
+        (OFFICENS, "master-styles") => a.is_none() && layout_part(parent),
+        (OFFICENS, "automatic-styles") if parent.has_tag_name((OFFICENS, "document-styles")) => {
+            a.is_none()
+                && layout_part(parent)
+                && n.children()
+                    .filter(Node::is_element)
+                    .all(|c| c.has_tag_name((STYLENS, "page-layout")))
+        },
         (OFFICENS, "body" | "automatic-styles" | "font-face-decls") => {
             a.is_none() && flat_or_packaged(parent)
+        },
+        (STYLENS, "master-page") => {
+            parent.has_tag_name((OFFICENS, "master-styles"))
+                && matches!(key, None | Some((STYLENS, "name" | "page-layout-name")))
+        },
+        (STYLENS, "page-layout") => {
+            parent.has_tag_name((OFFICENS, "automatic-styles"))
+                && parent.parent_element().is_some_and(layout_part)
+                && matches!(key, None | Some((STYLENS, "name")))
+        },
+        (STYLENS, "page-layout-properties") if parent.has_tag_name((STYLENS, "page-layout")) => {
+            match key {
+                None => true,
+                Some((FONS, "page-width" | "page-height" | "margin")) => absolute(value),
+                Some((STYLENS, "writing-mode")) => value == "lr-tb",
+                _ => false,
+            }
         },
         (OFFICENS, "text") => a.is_none() && parent.has_tag_name((OFFICENS, "body")),
         (TEXTNS, "p") => {
@@ -125,6 +156,9 @@ pub(super) fn allowed(n: Node<'_, '_>, a: Option<Attribute<'_, '_>>, binary: boo
         },
         (STYLENS, "text-properties") if parent.has_tag_name((STYLENS, "style")) => match key {
             None => true,
+            Some((STYLENS, "letter-kerning")) => {
+                value == "true" && parent.attribute((STYLENS, "family")) == Some("paragraph")
+            },
             Some((FONS, "font-style")) => matches!(value, "normal" | "italic"),
             Some((FONS, "font-weight")) => matches!(value, "normal" | "bold" | "400" | "700"),
             Some((FONS, "font-size")) => value

@@ -46,6 +46,7 @@ pub(in crate::word) enum Destination {
 }
 #[derive(Clone, Copy, Default)]
 pub(in crate::word) struct Frame {
+    pub(in crate::word) explicit_size: bool,
     pub(in crate::word) no_fallback: bool,
     pub(in crate::word) mark: crate::word::verified::Mark,
     pub(in crate::word) content: bool,

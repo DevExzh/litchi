@@ -2,6 +2,7 @@
 from base64 import b64encode
 from io import BytesIO
 from pathlib import Path
+from zipfile import ZipFile
 
 from PIL import Image
 
@@ -10,19 +11,26 @@ def paragraph(text):
     return f"<text:p>{text}</text:p>"
 
 
-def flat(body, styles=""):
+MIME = "application/vnd.oasis.opendocument.text"
+
+
+def odf_part(root, contents):
+    mime = f'office:mimetype="{MIME}" ' if root == "document" else ""
     return (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
-        '<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
+        f'<office:{root} xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
         'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" '
         'xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" '
         'xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" '
         'xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" '
         'xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" '
         'xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" '
-        'office:mimetype="application/vnd.oasis.opendocument.text" office:version="1.3">'
-        f'{styles}<office:body><office:text>{body}</office:text></office:body></office:document>'
+        f'{mime}office:version="1.3">{contents}</office:{root}>'
     )
+
+
+def flat(body, styles=""):
+    return odf_part("document", f"{styles}<office:body><office:text>{body}</office:text></office:body>")
 
 
 def direct(family, properties, body):
@@ -175,20 +183,25 @@ def contexts(directory: Path):
                     yield path, target, expected
 
     # These declarations remove the locale and import-profile defaults.
-    style = (
-        '<office:automatic-styles><style:style style:name="Direct" style:family="paragraph">'
+    paragraph_style = (
+        '<style:style style:name="Direct" style:family="paragraph">'
         '<style:paragraph-properties fo:widows="2" fo:orphans="2"/>'
         '<style:text-properties style:letter-kerning="true"/></style:style>'
+    )
+    page = (
         '<style:page-layout style:name="Page"><style:page-layout-properties '
-        'fo:page-width="8.5in" fo:page-height="11in" fo:margin="2cm" style:writing-mode="lr-tb"/>'
-        '</style:page-layout></office:automatic-styles>'
+        'fo:page-width="8.5in" fo:page-height="11in" fo:margin="56.7pt" style:writing-mode="lr-tb"/>'
+        '</style:page-layout>'
+    )
+    master = (
         '<office:master-styles><style:master-page style:name="Standard" '
         'style:page-layout-name="Page"/></office:master-styles>'
     )
+    style = f"<office:automatic-styles>{paragraph_style}{page}</office:automatic-styles>{master}"
     text = '<text:p text:style-name="Direct">AVAV To Wo 11</text:p>'
     for name, layout, expected in [
         ("explicit-widows", style, "required"),
-        ("explicit-a4", style.replace("8.5in", "21cm").replace("11in", "29.7cm"), "required"),
+        ("explicit-a4", style.replace("8.5in", "595.3pt").replace("11in", "841.9pt"), "required"),
         ("no-direction", style.replace('style:writing-mode="lr-tb"', ''), "ImplicitWritingDirection"),
         ("no-kerning", style.replace('<style:text-properties style:letter-kerning="true"/>', ''),
          "ImplicitKerning"),
@@ -197,3 +210,26 @@ def contexts(directory: Path):
         path.write_text(flat(text, layout), encoding="utf-8")
         for target in ("docx", "doc"):
             yield path, target, expected
+
+    # A package must select the page from styles.xml. Its body can
+    # declare the paragraph style in the content part.
+    content = odf_part("document-content", (
+        f"<office:automatic-styles>{paragraph_style}</office:automatic-styles>"
+        f"<office:body><office:text>{text}</office:text></office:body>"))
+    styles = odf_part("document-styles", (
+        f"<office:automatic-styles>{page}</office:automatic-styles>{master}"))
+    path = directory / "explicit-layout.odt"
+    with ZipFile(path, "w") as package:
+        package.writestr("mimetype", MIME)
+        package.writestr("content.xml", content)
+        package.writestr("styles.xml", styles)
+        package.writestr("META-INF/manifest.xml", (
+            '<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" '
+            'manifest:version="1.3">'
+            f'<manifest:file-entry manifest:full-path="/" manifest:media-type="{MIME}"/>'
+            '<manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>'
+            '<manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/>'
+            '</manifest:manifest>'
+        ))
+    for target in ("docx", "doc"):
+        yield path, target, "required"

@@ -322,6 +322,14 @@ impl<'a> Reader<'a, '_, '_> {
             }
             if let Some(p) = layout.and_then(|l| child(l, STYLENS, "page-layout-properties")) {
                 let len = |ns, attr| p.attribute((ns, attr)).and_then(twips);
+                // Record the dimensions on the selected master, never a
+                // declaration on an unused page layout or a fallback.
+                self.rendering.defaults.page_size = self.masters.len() == 1
+                    && self.layouts.len() == 1
+                    && len(FONS, "page-width").is_some_and(|n| n > 0)
+                    && len(FONS, "page-height").is_some_and(|n| n > 0);
+                self.rendering.defaults.direction =
+                    p.attribute((STYLENS, "writing-mode")) == Some("lr-tb");
                 let props = &mut s.props;
                 if let Some(v) = len(FONS, "page-width") {
                     props.page_width = v.max(1) as u32;

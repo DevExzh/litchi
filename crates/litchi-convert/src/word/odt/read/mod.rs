@@ -107,9 +107,18 @@ pub(in crate::word) fn read(
     target: FileFormat,
     rec: &mut Recorder<'_>,
 ) -> Result<Composition> {
+    read_model(bytes, target, rec).map(|(doc, _)| doc)
+}
+
+pub(in crate::word) fn read_model(
+    bytes: &[u8],
+    target: FileFormat,
+    rec: &mut Recorder<'_>,
+) -> Result<(Composition, crate::word::equivalence::SourceDefaults)> {
     let options = open_options(rec)?;
     let mut rendering = Rendering::new(target);
     if bytes.starts_with(litchi_core::detection::utils::ZIP_SIGNATURE) {
+        rendering.defaults.packaged = true;
         let package =
             litchi_odt::Package::from_bytes_with_options(bytes, options).map_err(read_error)?;
         let source = package.document().map_err(read_error)?;
@@ -207,7 +216,7 @@ fn lower<'a>(
     package: Option<&'a litchi_odt::Document>,
     rec: &mut Recorder<'_>,
     rendering: Rendering,
-) -> Result<Composition> {
+) -> Result<(Composition, crate::word::equivalence::SourceDefaults)> {
     let mut reader = Reader::new(metadata, package, rec);
     reader.rendering = rendering;
     reader
@@ -241,7 +250,7 @@ fn lower<'a>(
     }
     reader.rendering.finish(&mut reader.doc, reader.rec)?;
     bridge::count(&reader.doc, reader.rec);
-    Ok((reader.doc, reader.resources))
+    Ok(((reader.doc, reader.resources), reader.rendering.defaults))
 }
 
 impl<'a, 'r, 'o> Reader<'a, 'r, 'o> {

@@ -511,6 +511,14 @@ pub enum Reason {
     UnverifiedRendering,
     /// Strict readback found unequal or unresolved effective properties.
     OutputNotEquivalent,
+    /// The source leaves the paper dimensions to the application.
+    ImplicitPageSize,
+    /// The source leaves pair kerning to the application.
+    ImplicitKerning,
+    /// The source leaves the East Asian type size to the application.
+    ImplicitEastAsianSize,
+    /// The source leaves the writing direction to the application.
+    ImplicitWritingDirection,
     /// Some readers apply an RTF control that the Unicode fallback count skips.
     AmbiguousUnicodeFallback,
     /// A colour was replaced by the nearest entry of a fixed palette.

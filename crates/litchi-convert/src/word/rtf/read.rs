@@ -18,7 +18,7 @@ pub(in crate::word) fn read(
     target: FileFormat,
     rec: &mut Recorder<'_>,
 ) -> Result<Composition> {
-    read_model(bytes, target, rec, false)
+    read_model(bytes, target, rec, false).map(|(doc, _)| doc)
 }
 
 pub(in crate::word) fn read_model(
@@ -26,7 +26,7 @@ pub(in crate::word) fn read_model(
     target: FileFormat,
     rec: &mut Recorder<'_>,
     resolve_source: bool,
-) -> Result<Composition> {
+) -> Result<(Composition, crate::word::equivalence::SourceDefaults)> {
     let mut rendering = crate::word::verified::Rendering::new(target);
     rendering.capture_source = resolve_source;
     let source = super::coverage::open(bytes, &mut rendering, rec)?;
@@ -36,7 +36,7 @@ pub(in crate::word) fn read_model(
         rendering.resolve_source(&mut doc.0, source.raw(), rec)?;
     }
     bridge::count(&doc.0, rec);
-    Ok(doc)
+    Ok((doc, rendering.defaults))
 }
 
 enum Event {

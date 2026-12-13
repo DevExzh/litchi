@@ -15,6 +15,7 @@ use std::collections::BTreeSet;
 
 #[derive(Default)]
 pub(in crate::word) struct Rendering {
+    pub(super) defaults: super::equivalence::SourceDefaults,
     enabled: bool,
     #[cfg(feature = "rtf")]
     pub(super) capture_source: bool,
@@ -101,8 +102,20 @@ impl Rendering {
         if !self.enabled {
             return Ok(());
         }
-        // Both source formats render pair kerning by default. Word
-        // otherwise changes the width of pairs such as Wo, Tw and AV.
+        // Only a uniform paragraph declaration can establish an ODT
+        // default. Spans cannot override kerning in the admitted profile.
+        #[cfg(feature = "odt")]
+        if !self.is_rtf() && self.explicit_kerning {
+            self.defaults.kerning = doc
+                .body
+                .iter()
+                .all(|b| matches!(b, Block::Paragraph(p) if p.mark.kerning == Some(1)));
+            if self.defaults.kerning {
+                doc.defaults.run.kerning = Some(1);
+            }
+        }
+        // Preserve the permissive layout fallback. It is not evidence of
+        // the source value in the strict readback comparison.
         if !self.explicit_kerning {
             doc.defaults.run.kerning.get_or_insert(1);
         }
