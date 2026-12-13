@@ -319,6 +319,16 @@ fn set_cells_with_limits(
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<WriteCommit> {
+    if super::spec::has_link(props) {
+        let targets = resolve_cell_targets(file, &target, limits)?;
+        let [cell] = targets.as_slice() else {
+            return Err(
+                Error::new(Code::InvalidArgument, "a hyperlink edit needs one cell")
+                    .with_format(FileFormat::Xls),
+            );
+        };
+        return file.set_cell_link(cell.sheet, cell.reference, props, limits);
+    }
     let plan = admit_cell_property(props, limits)?;
     let targets = resolve_cell_targets(file, &target, limits)?;
     let staged = targets
@@ -1237,7 +1247,7 @@ fn expanded_limit(observed: usize, maximum: usize) -> Error {
     .with_format(FileFormat::Xls)
 }
 
-fn staged_limit(observed: usize, maximum: usize) -> Error {
+pub(super) fn staged_limit(observed: usize, maximum: usize) -> Error {
     Error::from(TransactionError::Limit {
         kind: LimitKind::StagedBytes,
         observed,
@@ -1457,7 +1467,7 @@ pub(crate) mod coalesce {
                 // `name` is the worksheet setter's discriminator.  Leave
                 // it to the ordinary dispatcher so a malformed sheet-cell
                 // combination keeps the existing sheet-property error.
-                if super::is_sheet_property(props) {
+                if super::is_sheet_property(props) || super::super::spec::has_link(props) {
                     return Ok(None);
                 }
                 let admitted = admit_cell_property(props, limits)?;

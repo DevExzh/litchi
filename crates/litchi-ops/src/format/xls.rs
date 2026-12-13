@@ -56,6 +56,12 @@ mod children;
 mod feature_write;
 mod features;
 mod layout;
+// The shared module is normally enabled by an OOXML spreadsheet feature.
+#[cfg(any(feature = "xlsx", feature = "xlsb"))]
+use super::workbook::links;
+#[cfg(not(any(feature = "xlsx", feature = "xlsb")))]
+#[path = "workbook/links.rs"]
+mod links;
 mod metadata;
 mod nav;
 mod node;
@@ -94,6 +100,7 @@ pub(crate) struct XlsState {
     sheet_catalog: OnceLock<Arc<[litchi_xls::SheetMetadata]>>,
     /// The sheet step of the last cell `get` ([`nav::SheetStep`]).
     sheet_step: nav::SheetStep,
+    links: links::Links,
 }
 
 impl XlsState {
@@ -102,6 +109,7 @@ impl XlsState {
             package,
             sheet_catalog: OnceLock::new(),
             sheet_step: nav::SheetStep::default(),
+            links: links::Links::default(),
         }
     }
 }

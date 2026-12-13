@@ -60,10 +60,12 @@ pub(crate) enum CellKey {
     NumFmtId,
     NumberFormat,
     Display,
+    Link,
+    Tooltip,
 }
 
 /// Each [`CellKey`] with its shared workbook property name, in table order.
-const CELL_KEYS: [(CellKey, &str); 28] = [
+const CELL_KEYS: [(CellKey, &str); 30] = [
     (CellKey::Type, "type"),
     (CellKey::Formula, "formula"),
     (CellKey::CachedValue, "cachedValue"),
@@ -92,6 +94,8 @@ const CELL_KEYS: [(CellKey, &str); 28] = [
     (CellKey::NumFmtId, "numFmtId"),
     (CellKey::NumberFormat, "numberformat"),
     (CellKey::Display, "display"),
+    (CellKey::Link, "link"),
+    (CellKey::Tooltip, "tooltip"),
 ];
 
 impl CellKey {
@@ -112,11 +116,39 @@ const fn shared_cell_prop(name: &str) -> PropSpec {
     panic!("XLS cell key is not a shared workbook cell property")
 }
 
+pub(super) const LINK_TABLE: Table<CellKey, 2, 0> = Table::new(
+    [
+        Entry {
+            spec: super::links::PROPS[0],
+            access: Access::Set(CellKey::Link),
+            constraint: Constraint::None,
+            clear: true,
+        },
+        Entry {
+            spec: super::links::PROPS[1],
+            access: Access::Set(CellKey::Tooltip),
+            constraint: Constraint::None,
+            clear: true,
+        },
+    ],
+    [],
+);
+
+pub(super) fn has_link(props: &crate::Props<'_>) -> bool {
+    props
+        .iter()
+        .any(|(key, _)| LINK_TABLE.lookup(key.as_str()).is_some())
+}
+
 const fn cell_props() -> [PropSpec; CELL_KEYS.len()] {
     let mut props = [PropSpec::new("", ValueType::Text); CELL_KEYS.len()];
     let mut index = 0;
     while index < CELL_KEYS.len() {
-        props[index] = shared_cell_prop(CELL_KEYS[index].1);
+        props[index] = match CELL_KEYS[index].0 {
+            CellKey::Link => LINK_TABLE.readable()[0],
+            CellKey::Tooltip => LINK_TABLE.readable()[1],
+            _ => shared_cell_prop(CELL_KEYS[index].1),
+        };
         index += 1;
     }
     props

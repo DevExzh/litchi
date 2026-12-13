@@ -771,6 +771,46 @@ fn hyperlink(
 }
 
 impl Xls {
+    pub(super) fn set_cell_link(
+        &self,
+        sheet: usize,
+        at: litchi_xls::cell_values::Reference,
+        props: &Props<'_>,
+        limits: &SemanticLimits,
+    ) -> Result<WriteCommit> {
+        use super::spec::{CellKey, LINK_TABLE};
+        let mut target = None;
+        let mut tooltip = None;
+        let mut staged = 0usize;
+        for (key, _, arg) in admit(&LINK_TABLE, Operation::Set, props)? {
+            let text = arg.text().unwrap_or_default();
+            staged = staged
+                .saturating_add(text.len())
+                .saturating_add(size_of::<String>());
+            if staged > limits.max_staged_bytes() {
+                return Err(super::write::staged_limit(
+                    staged,
+                    limits.max_staged_bytes(),
+                ));
+            }
+            match key {
+                CellKey::Link => target = Some(text),
+                CellKey::Tooltip => tooltip = Some(text),
+                _ => {
+                    return Err(error(
+                        Code::InvalidArgument,
+                        "set hyperlink properties separately",
+                    ));
+                },
+            }
+        }
+        let (commit, ()) = publish!(self, limits, |edit| {
+            edit.set_cell_link(sheet, at, target.as_deref(), tooltip.as_deref())
+                .map_err(native)?;
+        });
+        Ok(commit)
+    }
+
     fn add_hyperlink(
         &self,
         parent: &Parent,

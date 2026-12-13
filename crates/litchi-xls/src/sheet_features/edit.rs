@@ -34,6 +34,7 @@ pub use objects::{
     PictureSpec as Picture, ShapeGeometry, ShapeSpec as Shape,
 };
 
+mod links;
 mod names;
 
 #[path = "objects.rs"]

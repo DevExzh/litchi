@@ -107,17 +107,21 @@ pub(super) fn hyperlink(spec: &HyperlinkSpec) -> Result<Vec<u8>> {
     }
     let mut out = record(HLINK, &payload)?;
     if let Some(tooltip) = &spec.tooltip {
-        let units = tooltip.encode_utf16().count() + 1;
-        if units > 256 || tooltip.contains('\0') {
-            return Err(invalid("a hyperlink tooltip is longer than 255 characters"));
-        }
-        let mut payload = Vec::with_capacity(10 + units * 2);
-        payload.extend_from_slice(&HLINK_TOOLTIP.to_le_bytes());
-        ref8(&mut payload, spec.area);
-        utf16z(&mut payload, tooltip);
-        out.extend(record(HLINK_TOOLTIP, &payload)?);
+        out.extend(hyperlink_tooltip(spec.area, tooltip)?);
     }
     Ok(out)
+}
+
+pub(super) fn hyperlink_tooltip(area: Area, tooltip: &str) -> Result<Vec<u8>> {
+    let units = tooltip.encode_utf16().count() + 1;
+    if units > 256 || tooltip.contains('\0') {
+        return Err(invalid("a hyperlink tooltip is longer than 255 characters"));
+    }
+    let mut payload = Vec::with_capacity(10 + units * 2);
+    payload.extend_from_slice(&HLINK_TOOLTIP.to_le_bytes());
+    ref8(&mut payload, area);
+    utf16z(&mut payload, tooltip);
+    record(HLINK_TOOLTIP, &payload)
 }
 
 /// A `NoteSh` record.

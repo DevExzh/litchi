@@ -570,3 +570,103 @@ fn feature_sets_are_reversible_and_fail_atomically_in_batches() {
         assert_eq!(original.to_bytes().unwrap(), before);
     }
 }
+
+#[test]
+fn cell_links_and_tooltips_preserve_values_and_refuse_ambiguous_edits() {
+    let source = crate::create(litchi_core::FileFormat::Xls)
+        .unwrap()
+        .set("/Sheet1/C4", props! {Key::wire("value") => "Follow"})
+        .unwrap();
+    let original = source.to_bytes().unwrap();
+    for eager in [false, true] {
+        let file = crate::open_bytes_with(
+            original.clone(),
+            &crate::OpenOptions::new().source_mode(if eager {
+                crate::SourceMode::Eager
+            } else {
+                crate::SourceMode::Auto
+            }),
+        )
+        .unwrap();
+        let path = "/Sheet1/C4";
+        let external = "https://example.org/path";
+        let added = file
+            .set(
+                path,
+                props! {Key::wire("link") => external, Key::wire("tooltip") => "More"},
+            )
+            .unwrap();
+        let added = open_bytes(added.to_bytes().unwrap()).unwrap();
+        assert_eq!(property(&added, path, "link").as_deref(), Some(external));
+        assert_eq!(property(&added, path, "tooltip").as_deref(), Some("More"));
+        assert_eq!(
+            property(&added, "/Sheet1/hyperlink[1]", "ref").as_deref(),
+            Some("C4")
+        );
+        let before = added.to_bytes().unwrap();
+        let same = added
+            .set(path, props! {Key::wire("link") => external})
+            .unwrap();
+        assert_eq!(same.to_bytes().unwrap(), before);
+        for bad in [
+            "file:///example/item",
+            "javascript:run()",
+            "#",
+            " https://example.org",
+            "https://",
+        ] {
+            assert!(added.set(path, props! {Key::wire("link")=>bad}).is_err());
+        }
+        assert!(
+            added
+                .set(
+                    path,
+                    props! {Key::wire("link")=>"#Sheet1!A2",Key::wire("tooltip")=>"x".repeat(256)}
+                )
+                .is_err()
+        );
+        assert_eq!(added.to_bytes().unwrap(), before);
+        let changed = added
+            .edit(|tx| {
+                tx.set(path, props! {Key::wire("link") => "#Sheet1!A2"})?;
+                tx.set(path, props! {Key::wire("tooltip") => "Jump"})?;
+                Ok::<_, crate::Error>(())
+            })
+            .unwrap();
+        let moved = open_bytes(changed.file().to_bytes().unwrap()).unwrap();
+        assert_eq!(
+            property(&moved, path, "link").as_deref(),
+            Some("#Sheet1!A2")
+        );
+        assert_eq!(property(&moved, path, "tooltip").as_deref(), Some("Jump"));
+        assert_eq!(
+            moved.get(path).unwrap().view().text().unwrap().as_deref(),
+            Some("Follow")
+        );
+        assert_eq!(
+            changed
+                .patch()
+                .inverse()
+                .apply(changed.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            before
+        );
+        let removed = moved.set(path, props! {Key::wire("link") => ""}).unwrap();
+        assert_eq!(removed.query("hyperlink").unwrap().count(), 0);
+        assert_eq!(property(&removed, path, "tooltip"), None);
+        let range = file
+            .add(
+                "/Sheet1",
+                NewNode::wire("hyperlink")
+                    .prop(Key::wire("ref"), "B3:D6")
+                    .prop(Key::wire("url"), external),
+            )
+            .unwrap()
+            .file;
+        assert_eq!(property(&range, path, "link").as_deref(), Some(external));
+        assert!(range.set(path, props! {Key::wire("link") => ""}).is_err());
+        assert_eq!(file.to_bytes().unwrap(), original);
+    }
+}

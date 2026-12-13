@@ -675,6 +675,18 @@
           "set": false,
           "get": true
         },
+        "link": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "tooltip": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "value": {
           "type": "scalar",
           "add": false,
