@@ -325,10 +325,24 @@ fn write_compact_start(
         let attribute = attribute.map_err(|error| Error::Xml(error.to_string()))?;
         output.push(b' ');
         output.extend_from_slice(attribute.key.as_ref());
-        output.extend_from_slice(b"=\"");
         let value = attribute
             .decoded_and_normalized_value(quick_xml::XmlVersion::Implicit1_0, decoder)
             .map_err(|error| Error::Xml(error.to_string()))?;
+        if attribute.key.as_namespace_binding().is_some() {
+            // Validate the URI above, but keep its lexical spelling.
+            // Expanding a reference can change which elements the public
+            // document reader recognizes after an unrelated edit.
+            let quote = if attribute.value.contains(&b'"') {
+                b'\''
+            } else {
+                b'"'
+            };
+            output.extend_from_slice(&[b'=', quote]);
+            output.extend_from_slice(&attribute.value);
+            output.push(quote);
+            continue;
+        }
+        output.extend_from_slice(b"=\"");
         // Literal attribute whitespace is normalized to spaces on reparse.
         // Keep whitespace that originated in character references semantic.
         let escaped = quick_xml::escape::escape(value.as_ref());
