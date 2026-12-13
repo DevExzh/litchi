@@ -1200,15 +1200,17 @@ fn check_paragraph_neighbors(
         };
         let parts = body.text().split('\r').collect::<Vec<_>>();
         let raw_text = body.text();
-        let count = if raw_text[..raw_text.len() - raw_text.trim_start().len()].contains('\r') {
-            parts.len()
+        let visible = node.shape().unwrap().text().unwrap();
+        let displayed = if raw_text[..raw_text.len() - raw_text.trim_start().len()].contains('\r') {
+            raw_text
         } else {
-            node.shape().unwrap().text().unwrap().split('\r').count()
+            visible.as_str()
         };
-        assert_eq!(paths.len(), count, "{name:?} {shape}");
+        let displayed = displayed.split('\r').collect::<Vec<_>>();
+        assert_eq!(paths.len(), displayed.len(), "{name:?} {shape}");
         for (i, path) in paths.iter().enumerate() {
             let part = parts[i];
-            assert_eq!(text(source, path), part, "{name:?} {path}");
+            assert_eq!(text(source, path), displayed[i], "{name:?} {path}");
             let mut runs = String::new();
             for n in 1.. {
                 let Ok(run) = source.get(format!("{path}/run[{n}]").as_str()) else {
@@ -1244,7 +1246,7 @@ fn check_paragraph_neighbors(
             };
             edited += 1;
             assert_eq!(props(&changed, path)["align"], align, "{name:?} {path}");
-            assert_eq!(text(&changed, path), part, "{name:?} {path}");
+            assert_eq!(text(&changed, path), displayed[i], "{name:?} {path}");
             for neighbor in [i.checked_sub(1), i.checked_add(1)]
                 .into_iter()
                 .flatten()

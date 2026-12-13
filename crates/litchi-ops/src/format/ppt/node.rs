@@ -351,16 +351,15 @@ impl<'f> Node<'f> {
         }
     }
 
-    /// Native text retains all delimiters. Aggregate shape text is only a
-    /// read fallback for shapes with no unambiguous text atom.
-    pub(crate) fn paragraph_source(&self) -> Result<String> {
-        if let Some(body) = super::elements::shape_runs(self)? {
-            return Ok(body.text().to_owned());
-        }
-        self.shape()
-            .ok_or_else(vanished)?
-            .text()
-            .map_err(Error::from)
+    pub(crate) fn paragraph_source(&self) -> Result<ParagraphSource> {
+        Ok(ParagraphSource {
+            body: super::elements::shape_runs(self)?,
+            display: self
+                .shape()
+                .ok_or_else(vanished)?
+                .text()
+                .map_err(Error::from)?,
+        })
     }
 
     /// The zero-based paragraph index of a paragraph node.
@@ -435,7 +434,7 @@ impl<'f> Node<'f> {
             Item::Paragraph(paragraph) => {
                 let text = self.paragraph_source()?;
                 Ok(Some(Cow::Owned(
-                    paragraphs(&text)
+                    text.addressed()
                         .nth(paragraph.index)
                         .ok_or_else(vanished)?
                         .to_owned(),
@@ -792,28 +791,41 @@ pub(crate) fn paragraphs(text: &str) -> impl Iterator<Item = &str> {
     litchi_ppt::text_edit::paragraphs(text).map(|(part, _)| part)
 }
 
-/// Include leading blanks in the native ordinal. Keep the historical
-/// address surface at the end of a body, where trailing marks are not
-/// displayed. Those marks still participate in edits and ruler ownership.
+/// The native atom determines paragraph boundaries. The aggregate shape
+/// text records how the producer presented its outer whitespace and is the
+/// read fallback for a shape with no unique text atom.
+pub(crate) struct ParagraphSource {
+    body: Option<litchi_ppt::text_edit::TextRuns>,
+    display: String,
+}
+
+impl ParagraphSource {
+    pub(crate) fn original(&self) -> &str {
+        self.body.as_ref().map_or(&self.display, |body| body.text())
+    }
+
+    fn addressed(&self) -> impl Iterator<Item = &str> {
+        let text = self.original();
+        let prefix = &text[..text.len() - text.trim_start().len()];
+        // Preserve trimmed display only when it cannot shift a run to
+        // another paragraph. Unselected marks remain in the native body.
+        let trim = text != self.display && !prefix.contains('\r') && text.trim() == self.display;
+        let visible = if trim { text.trim_end() } else { text };
+        paragraphs(visible).enumerate().map(move |(index, part)| {
+            if index == 0 && trim {
+                part.trim_start()
+            } else {
+                part
+            }
+        })
+    }
+}
+
 pub(crate) fn paragraph_count(node: &Node<'_>) -> Result<usize> {
     if !node.shape().is_some_and(has_text_body) {
         return Ok(0);
     }
-    let visible = node
-        .shape()
-        .ok_or_else(vanished)?
-        .text()
-        .map_err(Error::from)?;
-    let Some(body) = super::elements::shape_runs(node)? else {
-        return Ok(paragraphs(&visible).count());
-    };
-    let text = body.text();
-    let leading = &text[..text.len() - text.trim_start().len()];
-    if leading.contains('\r') {
-        Ok(paragraphs(text).count())
-    } else {
-        Ok(paragraphs(&visible).count())
-    }
+    Ok(node.paragraph_source()?.addressed().count())
 }
 
 /// Whether a native shape holds a text body with paragraphs.

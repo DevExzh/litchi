@@ -166,7 +166,7 @@ fn read(file: &Ppt) -> Result<Vec<Text>> {
                                 path: item.path.clone(),
                                 target,
                             },
-                            paragraphs: paragraphs(&text).map(str::to_owned).collect(),
+                            paragraphs: paragraphs(text.original()).map(str::to_owned).collect(),
                         });
                     } else if item.kind == Kind::Group {
                         let mut children: Vec<Node<'_>> =
