@@ -106,7 +106,8 @@ pub(super) struct BlankCell {
 impl CellItem<'_> {
     pub(super) fn at(&self) -> (u32, u32) {
         match self {
-            Self::Eager(c) => (c.row(), c.column()),
+            // The sheet trait on a reference uses one-based coordinates.
+            Self::Eager(c) => (litchi_xls::Cell::row(c), litchi_xls::Cell::column(c)),
             Self::Blank(blank) => (blank.row.into(), blank.column.into()),
             Self::Grid((row, col), _) | Self::Direct((row, col), _) => {
                 (u32::from(*row), u32::from(*col))
