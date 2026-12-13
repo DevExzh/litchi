@@ -323,10 +323,21 @@ impl Transaction {
                 }
             }
         }
+        let mut drawings = slide
+            .record()
+            .children
+            .iter()
+            .filter(|record| record.record_type == RecordType::PPDrawing);
+        let drawing = drawings.next().ok_or_else(unsupported)?;
+        if drawings.next().is_some() {
+            return Err(unsupported());
+        }
+        let count = super::records::check_drawing(&drawing.data, self.working.limits)?;
         let refs = super::scan_slide_relationships(slide.record())?;
         if !refs.connector_shape_ids.is_empty()
             || !refs.other_shape_reference_ids.is_empty()
             || !refs.unsupported_dependencies.is_empty()
+            || refs.shape_ids.len() != count
             || refs.shape_ids.len() >= 1024
         {
             return Err(unsupported());

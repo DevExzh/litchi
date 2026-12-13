@@ -206,8 +206,8 @@ fn drawing(
     if stack.len() != 1 {
         return Err(ambiguous());
     }
+    super::records::check_drawing(wire::payload(stack[0].0)?, limits)?;
     let mut ids = std::collections::BTreeSet::new();
-    let mut remaining = limits.max_events();
     while let Some((container, start, depth)) = stack.pop() {
         if depth > limits.max_depth() {
             return Err(PackageError::ResourceLimit("PPT layout drawing depth".into()).into());
@@ -215,9 +215,6 @@ fn drawing(
         let mut offset = start + wire::HEADER_LEN;
         for child in wire::children(container)? {
             let child = child?;
-            remaining = remaining
-                .checked_sub(1)
-                .ok_or_else(|| PackageError::ResourceLimit("PPT layout drawing events".into()))?;
             match wire::record_type(child)? {
                 0xf002 | 0xf003 => stack.push((child, offset, depth + 1)),
                 0xf004 => {
@@ -292,6 +289,16 @@ fn master(snapshot: &super::Snapshot, id: u32, title: bool) -> Result<Placeholde
         kind if kind == RecordType::Slide.as_u16() && title => PlaceholderContext::TitleMaster,
         _ => return Err(refuse("a title master requires a title slide")),
     };
+    let atom = super::blank::find_nested(&bytes, &[RecordType::SlideAtom.as_u16()])?
+        .ok_or_else(ambiguous)?;
+    let expected = if context == PlaceholderContext::TitleMaster {
+        2
+    } else {
+        1
+    };
+    if atom.len() != 32 || atom[..2] != [2, 0] || super::read_payload_u32(atom, 8)? != expected {
+        return Err(ambiguous());
+    }
     drawing(&bytes, context, snapshot.limits, |_, _| Ok(()))
 }
 

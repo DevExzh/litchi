@@ -321,10 +321,6 @@ fn drawing_group(document: &[u8]) -> Result<DrawingGroup> {
     DrawingGroup::parse(payload(fdgg)?)
 }
 
-pub(super) fn drawing_shape_count(record: &[u8]) -> Result<usize> {
-    Ok(inserted_drawing(record)?.map_or(0, |d| d.shape_ids.len()))
-}
-
 /// The drawing identifier and every shape identifier of a slide record.
 fn inserted_drawing(record: &[u8]) -> Result<Option<InsertedDrawing>> {
     let Some(dg_container) = find_nested(record, &[PP_DRAWING, DG_CONTAINER])? else {

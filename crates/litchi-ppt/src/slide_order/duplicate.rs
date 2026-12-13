@@ -83,11 +83,12 @@ impl Transaction {
         let drawing = blank::find_nested(&source, &[RecordType::PPDrawing.as_u16()])?
             .ok_or_else(unsupported)?;
         let fdg = blank::find_nested(drawing, &[0xf002, 0xf008])?.ok_or_else(unsupported)?;
+        let actual = super::records::check_drawing(wire::payload(drawing)?, self.working.limits)?;
         let refs = super::scan_slide_relationships(&root)?;
         let count = super::read_payload_u32(fdg, 8)? as usize;
         // Some producers exclude the separate background shape from csp.
         // Count the actual FSPs and reject duplicate physical identities.
-        let actual = blank::drawing_shape_count(&source)?;
+
         let has_background = blank::find_nested(drawing, &[0xf002, 0xf004, 0xf00a])?
             .is_some_and(|shape| shape.len() == 16 && shape[13] & 4 != 0);
         if refs.shape_ids.is_empty()

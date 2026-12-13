@@ -340,3 +340,41 @@ pub(crate) fn apply_durable(
     }
     publish(snapshot, &rewrites)
 }
+
+/// Bound the recursive relationship reader and writer before a structural
+/// edit. Client data and text boxes contain nested PPT records even when
+/// their OfficeArt headers describe atoms.
+pub(super) fn check_drawing(drawing: &[u8], limits: crate::SourceLimits) -> Result<usize> {
+    use crate::record_wire as wire;
+    let mut stack = vec![(drawing, false)];
+    let mut remaining = limits.max_events();
+    let mut shapes = 0;
+    while let Some((bytes, host)) = stack.pop() {
+        if bytes.is_empty() {
+            continue;
+        }
+        let payload = wire::payload(bytes)?;
+        let ty = wire::record_type(bytes)?;
+        let rest = &bytes[wire::HEADER_LEN + payload.len()..];
+        remaining = remaining
+            .checked_sub(1)
+            .ok_or_else(|| PackageError::ResourceLimit("PPT structural drawing records".into()))?;
+        if !host && ty == 0xf00a {
+            shapes += 1;
+        }
+        stack.push((rest, host));
+        let embedded = !host && matches!(ty, 0xf00d | 0xf011);
+        if embedded
+            || (!host && wire::record_version(bytes)? == 15)
+            || (host && ty == crate::RecordType::InteractiveInfo.as_u16())
+        {
+            if stack.len() > limits.max_depth().min(64) {
+                return Err(
+                    PackageError::ResourceLimit("PPT structural drawing depth".into()).into(),
+                );
+            }
+            stack.push((payload, host || embedded));
+        }
+    }
+    Ok(shapes)
+}
