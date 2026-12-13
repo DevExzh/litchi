@@ -1,6 +1,6 @@
 //! Core visual conditional formats and their paired Office 2010 data bars.
 
-use super::objects::{SheetObjects, VisualFormat, VisualRule};
+use super::objects::{FormatGroup, VisualFormat, VisualRule};
 use super::opc::escape;
 use super::write::sqref;
 use crate::conditional_formatting::{Color, Value};
@@ -59,11 +59,7 @@ pub(super) fn core(xml: &mut String, format: &VisualFormat, sheet: usize, priori
         VisualRule::IconSet(_) => "iconSet",
         VisualRule::DataBar(_) => "dataBar",
     };
-    let _ = write!(
-        xml,
-        "<conditionalFormatting sqref=\"{}\"><cfRule type=\"{kind}\" priority=\"{priority}\"",
-        sqref(&format.ranges)
-    );
+    let _ = write!(xml, "<cfRule type=\"{kind}\" priority=\"{priority}\"");
     if format.stop_if_true {
         xml.push_str(" stopIfTrue=\"1\"");
     }
@@ -107,50 +103,51 @@ pub(super) fn core(xml: &mut String, format: &VisualFormat, sheet: usize, priori
             );
         },
     }
-    xml.push_str("</cfRule></conditionalFormatting>");
+    xml.push_str("</cfRule>");
 }
 
-pub(super) fn extensions(
-    xml: &mut String,
-    sheet: &super::model::Sheet,
-    objects: &SheetObjects,
-    sheet_index: usize,
-) {
+pub(super) fn extensions(xml: &mut String, groups: &[FormatGroup<'_>], sheet_index: usize) {
     let mut started = false;
-    if objects.visuals.is_empty() {
-        return;
-    }
-    for (index, format) in objects.formats(sheet).enumerate() {
-        let super::objects::Format::Visual(format) = format else {
-            continue;
-        };
-        let priority = index + 1;
-        let VisualRule::DataBar(bar) = &format.rule else {
-            continue;
-        };
-        if !started {
-            xml.push_str("<extLst><ext uri=\"{78C0D931-6437-407D-A8EE-F0AAD7539E65}\" xmlns:x14=\"http://schemas.microsoft.com/office/spreadsheetml/2009/9/main\"><x14:conditionalFormattings xmlns:xm=\"http://schemas.microsoft.com/office/excel/2006/main\">");
-            started = true;
+    for group in groups {
+        let mut opened = false;
+        for (priority, format) in &group.rules {
+            let super::objects::Format::Visual(format) = format else {
+                continue;
+            };
+            let VisualRule::DataBar(bar) = &format.rule else {
+                continue;
+            };
+            if !started {
+                xml.push_str("<extLst><ext uri=\"{78C0D931-6437-407D-A8EE-F0AAD7539E65}\" xmlns:x14=\"http://schemas.microsoft.com/office/spreadsheetml/2009/9/main\"><x14:conditionalFormattings xmlns:xm=\"http://schemas.microsoft.com/office/excel/2006/main\">");
+                started = true;
+            }
+            if !opened {
+                xml.push_str("<x14:conditionalFormatting>");
+                opened = true;
+            }
+            let _ = write!(
+                xml,
+                "<x14:cfRule type=\"dataBar\" id=\"{}\"><x14:dataBar minLength=\"{}\" maxLength=\"{}\" showValue=\"{}\" direction=\"{}\" axisPosition=\"{}\">",
+                id(sheet_index, *priority),
+                bar.min_length,
+                bar.max_length,
+                u8::from(bar.show_value),
+                bar.direction.as_str(),
+                bar.axis_position.as_str()
+            );
+            thresholds(xml, &bar.thresholds, true);
+            for c in &bar.colors {
+                color(xml, "x14:fillColor", &c.color);
+            }
+            xml.push_str("</x14:dataBar></x14:cfRule>");
         }
-        let _ = write!(
-            xml,
-            "<x14:conditionalFormatting><x14:cfRule type=\"dataBar\" id=\"{}\"><x14:dataBar minLength=\"{}\" maxLength=\"{}\" showValue=\"{}\" direction=\"{}\" axisPosition=\"{}\">",
-            id(sheet_index, priority),
-            bar.min_length,
-            bar.max_length,
-            u8::from(bar.show_value),
-            bar.direction.as_str(),
-            bar.axis_position.as_str()
-        );
-        thresholds(xml, &bar.thresholds, true);
-        for c in &bar.colors {
-            color(xml, "x14:fillColor", &c.color);
+        if opened {
+            let _ = write!(
+                xml,
+                "<xm:sqref>{}</xm:sqref></x14:conditionalFormatting>",
+                sqref(group.ranges)
+            );
         }
-        let _ = write!(
-            xml,
-            "</x14:dataBar></x14:cfRule><xm:sqref>{}</xm:sqref></x14:conditionalFormatting>",
-            sqref(&format.ranges)
-        );
     }
     if started {
         xml.push_str("</x14:conditionalFormattings></ext></extLst>");

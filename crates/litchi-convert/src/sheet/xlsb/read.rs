@@ -86,10 +86,18 @@ pub(crate) fn read(
     package: &Package,
     target: FileFormat,
     recorder: &mut Recorder<'_>,
-) -> Result<Workbook> {
+) -> Result<crate::sheet::ir::Model> {
     let source = package
         .workbook()
         .map_err(|error| Error::read(FileFormat::Xlsb, error))?;
+    let mut indexed_operands = Vec::new();
+    let projection = match target {
+        FileFormat::Xls => Some(source.project_formulas(litchi_sheet::names::NameOutput::Xls)),
+        FileFormat::Xlsx | FileFormat::Ods => Some(source.spreadsheetml_formulas()),
+        _ => None,
+    }
+    .transpose()
+    .map_err(|e| Error::read(FileFormat::Xlsb, e))?;
     let mut workbook = Workbook {
         date1904: source.is_1904_date_system(),
         active_sheet: source.active_catalog_position().unwrap_or(0),
@@ -188,9 +196,13 @@ pub(crate) fn read(
             },
             _ => SheetKind::Worksheet,
         };
-        let grid = tab
-            .worksheet_position()
-            .and_then(|_| source.grid(index).ok().flatten());
+        let grid = tab.worksheet_position().and_then(|_| {
+            projection
+                .as_ref()
+                .map_or_else(|| source.grid(index), |p| p.grid(index))
+                .ok()
+                .flatten()
+        });
         let Some(grid) = grid else {
             if target == FileFormat::Ods
                 && let Some(position) = tab.worksheet_position()
@@ -293,14 +305,14 @@ pub(crate) fn read(
                             kind,
                         });
                         if parsed.is_none() {
-                            recorder.degraded(
-                                Category::Formulas,
+                            crate::sheet::names::lost_formula(
+                                recorder,
                                 Location::Cell {
                                     sheet: index,
                                     row,
                                     column,
                                 },
-                                Reason::CachedValueOnly,
+                                &value,
                             )?;
                         }
                         parsed
@@ -334,14 +346,14 @@ pub(crate) fn read(
                 other => {
                     let value = plain(other, &mut workbook.strings);
                     if cell.formula_resolution_status().is_some() {
-                        recorder.degraded(
-                            Category::Formulas,
+                        crate::sheet::names::lost_formula(
+                            recorder,
                             Location::Cell {
                                 sheet: index,
                                 row,
                                 column,
                             },
-                            Reason::CachedValueOnly,
+                            &value,
                         )?;
                     }
                     (value, None)
@@ -430,15 +442,19 @@ pub(crate) fn read(
             });
         }
         let location = Location::Sheet { sheet: index };
-        if !worksheet.data_validations().is_empty() {
-            recorder.dropped(Category::DataValidation, location, Reason::NotYetSupported)?;
-        }
-        if !worksheet.conditional_formattings().is_empty() {
-            recorder.dropped(
-                Category::ConditionalFormatting,
-                location,
-                Reason::NotYetSupported,
-            )?;
+        if projection.is_some() {
+            super::rules::read(worksheet, index, &mut sheet, recorder)?;
+        } else {
+            if !worksheet.data_validations().is_empty() {
+                recorder.dropped(Category::DataValidation, location, Reason::NotYetSupported)?;
+            }
+            if !worksheet.conditional_formattings().is_empty() {
+                recorder.dropped(
+                    Category::ConditionalFormatting,
+                    location,
+                    Reason::NotYetSupported,
+                )?;
+            }
         }
         if worksheet.auto_filter().is_some() {
             recorder.dropped(Category::AutoFilters, location, Reason::NotYetSupported)?;
@@ -448,10 +464,28 @@ pub(crate) fn read(
         }
         workbook.sheets.push(sheet);
     }
-    let entries = source
-        .defined_name_entries()
-        .map_err(|error| Error::read(FileFormat::Xlsb, error))?;
-    for (index, entry) in entries.into_iter().enumerate() {
+    let native_entries;
+    let entries = if let Some(p) = &projection {
+        for drawing in source.sheet_drawings() {
+            for index in 0..drawing.charts.len() {
+                recorder.dropped(
+                    Category::Charts,
+                    Location::SheetObject {
+                        sheet: drawing.sheet_index,
+                        index,
+                    },
+                    Reason::NotYetSupported,
+                )?;
+            }
+        }
+        p.definitions()
+    } else {
+        native_entries = source
+            .defined_name_entries()
+            .map_err(|error| Error::read(FileFormat::Xlsb, error))?;
+        &native_entries
+    };
+    for (index, entry) in entries.iter().enumerate() {
         if entry.formula_binding {
             continue;
         }
@@ -468,20 +502,37 @@ pub(crate) fn read(
             )?;
             continue;
         }
-        let builtin = if entry.built_in || entry.name.starts_with("_xlnm.") {
-            BuiltinName::from_name(&entry.name)
-        } else {
-            None
-        };
-        workbook.names.push(DefinedName {
-            name: builtin.map_or(entry.name, |builtin| builtin.name().to_owned()),
+        let builtin = entry
+            .built_in
+            .then(|| BuiltinName::from_name(&entry.name))
+            .flatten();
+        let definition = DefinedName {
+            name: builtin.map_or_else(|| entry.name.clone(), |b| b.name().to_owned()),
             builtin,
             scope: entry.scope.map_or(NameScope::Workbook, NameScope::Sheet),
             hidden: entry.hidden,
             function: false,
-            comment: None,
+            comment: entry.comment.clone(),
             formula,
-        });
+        };
+        if let Some(p) = &projection {
+            let plan = p.projection();
+            let declaration = plan.declaration(index).expect("known BrtName ordinal");
+            if let Some(operand) = declaration.indexed_operand() {
+                indexed_operands.push((workbook.names.len(), operand.to_owned()));
+            }
+            super::super::names::publish(
+                &mut workbook,
+                &plan.table().entries()[index],
+                declaration,
+                definition,
+                recorder,
+            )?;
+        } else {
+            workbook.names.push(definition);
+        }
     }
-    Ok(workbook)
+    let mut model = crate::sheet::ir::Model::from(workbook);
+    model.indexed_operands = indexed_operands;
+    Ok(model)
 }

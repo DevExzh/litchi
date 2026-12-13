@@ -96,6 +96,13 @@ impl Cell {
         }
     }
 
+    /// A blank record with its stored format.
+    pub(crate) fn blank(row: u16, col: u16, xf_index: u16) -> Self {
+        let mut cell = Self::new(u32::from(row), u32::from(col), CellValue::Empty);
+        cell.xf_index = xf_index;
+        cell
+    }
+
     /// Create a cell with formula
     #[must_use]
     pub fn with_formula(row: u32, col: u32, value: CellValue, formula: String) -> Self {
@@ -283,10 +290,6 @@ fn record_xf_index(record: &CellRecord) -> u16 {
     }
 }
 
-fn table_is_date_time(formatting: Option<&Formatting>, format_id: u16) -> bool {
-    formatting.is_some_and(|table| table.is_date_time_format(format_id))
-}
-
 /// Decodes a record's scalar value without allocating the full semantic cell.
 /// LabelSst records are excluded because their shared-string payload is owned
 /// by the caller's resolver.
@@ -317,10 +320,7 @@ pub(crate) fn value_from_record(
             if serial.is_finite()
                 && serial >= 0.0
                 && formatting
-                    .and_then(|table| table.cell_format(record_xf_index(record)))
-                    .is_some_and(|format| {
-                        table_is_date_time(formatting, format.number_format_id())
-                    }) =>
+                    .is_some_and(|table| table.is_date_time_xf(record_xf_index(record))) =>
         {
             CellValue::DateTime(serial)
         },

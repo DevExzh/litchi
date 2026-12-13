@@ -129,7 +129,7 @@ fn decode_cell(
     shared_strings: &[String],
     formula_context: Option<&FormulaContext>,
     formatting: &Formatting,
-    shared_formulas: &HashMap<(u16, u16), SharedFormulaTemplate>,
+    shared_formulas: &mut HashMap<(u16, u16), SharedFormulaTemplate>,
 ) -> Cell {
     let mut cell = Cell::from_record_with_formula_context(
         record,
@@ -142,7 +142,7 @@ fn decode_cell(
     } = record
         && let Some(anchor) = ptg_exp_anchor(formula)
         && let Some(rendered) = shared_formulas
-            .get(&anchor)
+            .get_mut(&anchor)
             .and_then(|template| template.render(formula_context, *row, *col))
     {
         cell.set_rendered_formula(Some(rendered));
@@ -553,7 +553,7 @@ impl<R: Read + Seek> Reader<R> {
                                 &decode_strings,
                                 formula_context,
                                 &formatting,
-                                &shared_formulas,
+                                &mut shared_formulas,
                             )
                         },
                         &mut duplicate_cells,
@@ -898,7 +898,7 @@ impl<R: Read + Seek> Reader<R> {
                                     &decode_strings,
                                     formula_context,
                                     &formatting,
-                                    &shared_formulas,
+                                    &mut shared_formulas,
                                 )
                             },
                             &mut duplicate_cells,
@@ -915,7 +915,7 @@ impl<R: Read + Seek> Reader<R> {
                         &mut companion_claims,
                         tracking_limit,
                     )?;
-                    let template = parse_shared_formula_template(
+                    let mut template = parse_shared_formula_template(
                         record.kind().get(),
                         record.payload(),
                     )?;
@@ -1039,7 +1039,7 @@ impl<R: Read + Seek> Reader<R> {
                                     &decode_strings,
                                     formula_context,
                                     &formatting,
-                                    &shared_formulas,
+                                    &mut shared_formulas,
                                 )
                             },
                             &mut duplicate_cells,
@@ -1049,7 +1049,14 @@ impl<R: Read + Seek> Reader<R> {
                 }
 
                 0x00BE => { // MulBlank
-                    for cell_record in CellRecord::parse_mul_blank(record.payload())? {
+                    let (row, first, formats) = CellRecord::packed_blanks(record.payload())?;
+                    if S::KEEP_BLANK_RANGES && worksheet.append_blank_range(row, first, formats) {
+                        for &xf in formats {
+                            formatting.check_cell_xf(u16::from_le_bytes(xf), u32::from(row), tolerance);
+                        }
+                        continue;
+                    }
+                    for cell_record in CellRecord::blank_cells(row, first, formats) {
                         formatting.check_cell_xf(
                         cell_record_xf(&cell_record),
                         u32::from(cell_record.row()),
@@ -1065,7 +1072,7 @@ impl<R: Read + Seek> Reader<R> {
                                     &decode_strings,
                                     formula_context,
                                     &formatting,
-                                    &shared_formulas,
+                                    &mut shared_formulas,
                                 )
                             },
                             &mut duplicate_cells,

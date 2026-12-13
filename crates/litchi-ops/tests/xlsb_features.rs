@@ -1665,8 +1665,15 @@ fn excel_name_table_chart_axis_and_run_sets_match_batch_and_transaction_reads() 
             names = names
                 .with(Key::wire("name"), "ReviewedName")
                 .with(Key::wire("scope"), "Sheet1")
-                .with(Key::wire("comment"), "Quarterly")
-                .with(Key::wire("volatile"), true);
+                .with(Key::wire("comment"), "Quarterly");
+            let err = added
+                .file
+                .set(
+                    &added.path.to_string(),
+                    props! {Key::wire("volatile")=>true},
+                )
+                .unwrap_err();
+            assert_eq!(err.code(), Code::UnsupportedProperty);
         }
         check(&added.file, &added.path.to_string(), names);
         check(

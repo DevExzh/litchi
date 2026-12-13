@@ -5,7 +5,7 @@
 //! transaction operations live in the sibling package module.
 
 use crate::cell::Cell;
-use crate::defined_names::{BuiltInName, DefinedName, DefinedNameKind, NameScope};
+use crate::defined_names::{BuiltInName, DefinedName};
 use crate::error::{Error, Result};
 use crate::formula::FormulaContext;
 use crate::leniency::{Leniency, ToleranceReport};
@@ -17,6 +17,7 @@ use crate::sheet_metadata::SheetMetadata;
 use crate::source_limits::SourceLimits;
 use crate::worksheet::Worksheet;
 use litchi_cfb::OleFile;
+use litchi_sheet::names::{BuiltinName, NameScope, NameTable};
 use std::io::{Read, Seek};
 use std::sync::Arc;
 
@@ -621,26 +622,37 @@ impl<R: Read + Seek> Reader<R> {
     ///
     /// Its rendered formula describes the `AutoFilter` cell range.
     pub fn filter_database_name(&self, sheet_index: usize) -> Option<&DefinedName> {
-        self.defined_names.iter().find(|defined_name| {
-            defined_name.kind == DefinedNameKind::BuiltIn(BuiltInName::FilterDatabase)
-                && defined_name.scope == NameScope::Worksheet(sheet_index)
-        })
+        let table = NameTable::biff_catalog(
+            self.defined_names
+                .iter()
+                .enumerate()
+                .rev()
+                .map(|(i, n)| n.binding(i)),
+        );
+        let selected = table.builtin(BuiltinName::FilterDatabase, NameScope::Sheet(sheet_index))?;
+        self.defined_names.iter().rev().nth(selected.ordinal)
+    }
+
+    fn name_table(&self) -> NameTable {
+        NameTable::biff_catalog(self.defined_names.iter().enumerate().map(|(i, n)| {
+            let mut binding = n.binding(i);
+            binding.spelling = crate::sheet_name::key(&binding.spelling);
+            binding
+        }))
     }
 
     /// Case-insensitive name lookup with sheet-local-before-workbook precedence.
     /// Duplicate definitions use the last matching `Lbl` record.
     pub fn defined_name(&self, name: &str, sheet_index: Option<usize>) -> Option<&DefinedName> {
-        if let Some(sheet_index) = sheet_index
-            && let Some(local) = self.defined_names.iter().rev().find(|defined_name| {
-                defined_name.scope == NameScope::Worksheet(sheet_index)
-                    && names_equal(&defined_name.name, name)
-            })
-        {
-            return Some(local);
-        }
-        self.defined_names.iter().rev().find(|defined_name| {
-            defined_name.scope == NameScope::Workbook && names_equal(&defined_name.name, name)
-        })
+        let table = self.name_table();
+        let index = table
+            .lookup_biff(
+                &crate::sheet_name::key(name),
+                NameScope::from_sheet(sheet_index),
+                true,
+            )?
+            .ordinal;
+        self.defined_names.get(index)
     }
 
     /// Built-in print area for a worksheet, if present.
@@ -658,10 +670,12 @@ impl<R: Read + Seek> Reader<R> {
         sheet_index: usize,
         built_in: BuiltInName,
     ) -> Option<&DefinedName> {
-        self.defined_names.iter().rev().find(|defined_name| {
-            defined_name.scope == NameScope::Worksheet(sheet_index)
-                && defined_name.kind == DefinedNameKind::BuiltIn(built_in)
-        })
+        let builtin = BuiltinName::from_name(built_in.canonical_name())?;
+        let index = self
+            .name_table()
+            .builtin(builtin, NameScope::Sheet(sheet_index))?
+            .ordinal;
+        self.defined_names.get(index)
     }
 
     /// Return the parsed worksheet index selected by the primary BIFF8

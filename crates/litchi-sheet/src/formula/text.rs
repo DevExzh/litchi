@@ -748,7 +748,8 @@ fn scope_for(book: Option<u32>, sheets: Option<&str>) -> SheetScope {
             None => (Some(text.to_owned()), None),
         },
     };
-    match (book, first, last) {
+    // Link zero denotes this workbook, with the same lexical sheet rules.
+    match (book.filter(|id| *id != 0), first, last) {
         (Some(book), first, last) => SheetScope::External { book, first, last },
         (None, Some(first), Some(last)) => SheetScope::Span(first, last),
         (None, Some(first), None) => SheetScope::Sheet(first),

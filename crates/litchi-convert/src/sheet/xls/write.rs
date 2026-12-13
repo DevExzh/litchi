@@ -11,14 +11,47 @@ use crate::sheet::model;
 /// Writes the neutral workbook through `litchi-xls`'s typed BIFF8 authoring
 /// model. BIFF records and the compound-file container remain owned by the
 /// leaf crate.
-pub(crate) fn write(workbook: model::Workbook, recorder: &mut Recorder<'_>) -> Result<Vec<u8>> {
-    let book = translate_book(&workbook, recorder)?;
-    drop(workbook);
-    let written = leaf::write(&book).map_err(map_write_error)?;
-    drop(book);
+pub(crate) fn write(
+    workbook: model::Workbook,
+    indexed_operands: &[(usize, String)],
+    external_links: &[Option<leaf::ExternalLink>],
+    recorder: &mut Recorder<'_>,
+) -> Result<Vec<u8>> {
+    let book = translate_book(workbook, recorder)?;
+    let (written, indices) =
+        leaf::write_projected_with_rule_indices(&book, indexed_operands, external_links)
+            .map_err(map_write_error)?;
+    let mut indices = indices.into_iter();
     for finding in written.findings {
-        map_finding(finding, recorder)?;
+        if let leaf::Finding::FeatureFormulaNotEncoded { sheet, item } = finding
+            && let Some(index) = indices.next()
+        {
+            recorder.dropped(
+                category_for_item(item),
+                Location::SheetObject { sheet, index },
+                Reason::FormulaNotTranslatable,
+            )?;
+        } else if let leaf::Finding::FormulaNotEncoded {
+            location: leaf::Location::Cell { sheet, row, column },
+            ..
+        } = finding
+        {
+            let cells = &book.sheets[sheet].cells;
+            let cached = cells
+                .binary_search_by_key(&(row, column), |cell| (cell.row, cell.column))
+                .is_ok_and(|i| !matches!(cells[i].value, leaf::Value::Blank));
+            let location = Location::Cell { sheet, row, column };
+            if cached {
+                recorder.degraded(Category::Formulas, location, Reason::CachedValueOnly)?;
+            } else {
+                recorder.dropped(Category::Formulas, location, Reason::FormulaNotTranslatable)?;
+            }
+        } else {
+            map_finding(finding, recorder)?;
+        }
     }
+    // Cache diagnostics above still need the translated cells.
+    drop(book);
     write_limited(
         recorder.options(),
         |sink| written.package.write_to(sink),
@@ -151,14 +184,14 @@ fn map_location(location: leaf::Location) -> Location {
     }
 }
 
-fn translate_book(source: &model::Workbook, recorder: &mut Recorder<'_>) -> Result<leaf::Book> {
+fn translate_book(mut source: model::Workbook, recorder: &mut Recorder<'_>) -> Result<leaf::Book> {
     let mut book = leaf::Book {
         sheets: Vec::with_capacity(source.sheets.len()),
         active_sheet: source.active_sheet,
         first_visible_sheet: source.first_visible_sheet,
         date1904: source.date1904,
         names: Vec::with_capacity(source.names.len()),
-        styles: translate_styles(source, recorder)?,
+        styles: translate_styles(&source, recorder)?,
         external_books: source
             .external_books
             .iter()
@@ -179,14 +212,14 @@ fn translate_book(source: &model::Workbook, recorder: &mut Recorder<'_>) -> Resu
             .as_ref()
             .and_then(|palette| palette.clone().try_into().ok()),
     };
-    for (index, name) in source.names.iter().enumerate() {
+    for (index, name) in std::mem::take(&mut source.names).into_iter().enumerate() {
         book.names.push(leaf::DefinedName {
-            name: name.name.clone(),
+            name: name.name,
             builtin: name.builtin.map(map_builtin),
             scope: map_name_scope(name.scope),
             hidden: name.hidden,
             function: name.function,
-            formula: name.formula.clone(),
+            formula: name.formula,
         });
         if name.comment.is_some() {
             recorder.degraded(
@@ -196,7 +229,9 @@ fn translate_book(source: &model::Workbook, recorder: &mut Recorder<'_>) -> Resu
             )?;
         }
     }
-    for (index, sheet) in source.sheets.iter().enumerate() {
+    // Transfer formula trees to the BIFF writer. Only shared strings and
+    // theme colors are borrowed while the individual sheets are translated.
+    for (index, sheet) in std::mem::take(&mut source.sheets).into_iter().enumerate() {
         if sheet.kind != model::SheetKind::Worksheet {
             recorder.degraded(
                 Category::SheetKinds,
@@ -205,7 +240,7 @@ fn translate_book(source: &model::Workbook, recorder: &mut Recorder<'_>) -> Resu
             )?;
         }
         book.sheets
-            .push(translate_sheet(source, sheet, index, recorder)?);
+            .push(translate_sheet(&source, sheet, index, recorder)?);
     }
     Ok(book)
 }
@@ -306,12 +341,12 @@ fn map_xf(xf: &model::Xf) -> leaf::Xf {
 
 fn translate_sheet(
     source: &model::Workbook,
-    sheet: &model::Sheet,
+    sheet: model::Sheet,
     sheet_index: usize,
     recorder: &mut Recorder<'_>,
 ) -> Result<leaf::Sheet> {
     let mut result = leaf::Sheet {
-        name: sheet.name.clone(),
+        name: sheet.name,
         visibility: map_visibility(sheet.visibility),
         tab_color: sheet.tab_color.map(|color| map_color(source, color)),
         cells: Vec::with_capacity(sheet.cells.len()),
@@ -389,15 +424,15 @@ fn translate_sheet(
             text: comment.text.clone(),
         });
     }
-    for cell in &sheet.cells {
+    for cell in sheet.cells {
         result.cells.push(leaf::Cell {
             row: cell.row,
             column: cell.column,
             xf: cell.xf,
             value: map_value(source, &cell.value),
-            formula: cell.formula.as_ref().map(|formula| {
+            formula: cell.formula.map(|formula| {
                 Box::new(leaf::Formula {
-                    expr: formula.expr.clone(),
+                    expr: formula.expr,
                     kind: match formula.kind {
                         model::FormulaKind::Normal => leaf::FormulaKind::Normal,
                         model::FormulaKind::Array(range) => {

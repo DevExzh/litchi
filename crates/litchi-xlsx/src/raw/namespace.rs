@@ -29,6 +29,14 @@ pub fn is_spreadsheetml_name(
         )
 }
 
+/// A macro sheet reuses the SpreadsheetML grid and rule collections
+/// under Excel's macrosheet element.
+pub(crate) fn is_grid_root(namespace: &ResolveResult<'_>, name: QName<'_>) -> bool {
+    is_spreadsheetml_name(namespace, name, b"worksheet")
+        || (name.local_name().as_ref() == b"macrosheet"
+            && matches!(namespace,ResolveResult::Bound(uri) if uri.as_ref()==b"http://schemas.microsoft.com/office/excel/2006/main"))
+}
+
 /// Decode one relationship-namespace attribute while rejecting duplicates.
 pub fn relationship_attribute_value(
     element: &BytesStart<'_>,

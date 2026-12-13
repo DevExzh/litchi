@@ -119,6 +119,15 @@ impl Ref {
         self.col_rel
     }
 
+    fn as_cell_ref(self) -> litchi_sheet::formula::CellRef {
+        litchi_sheet::formula::CellRef::new(
+            self.row.into(),
+            self.col.into(),
+            !self.row_rel,
+            !self.col_rel,
+        )
+    }
+
     const fn col_flags(self) -> u16 {
         self.col as u16
             | if self.col_rel { 0x4000 } else { 0 }
@@ -1194,10 +1203,33 @@ fn try_encode_array_tokens(
 /// tokenizer's own table is a `PtgFunc` when its arity is fixed and a
 /// `PtgFuncVar` otherwise, with an argument count the function takes; every
 /// other token as [`encode_ptg_tokens`] encodes it.
-pub(crate) fn encode_ptg_tokens_by_arity(tokens: &[Ptg]) -> Result<Vec<u8>, Error> {
+pub(crate) fn encode_ptg_tokens_by_arity(
+    tokens: &[Ptg],
+    origin: Option<(u32, u32)>,
+) -> Result<Vec<u8>, Error> {
     let mut bytes = Vec::new();
     for token in tokens {
         match token {
+            Ptg::Ref(cell) => {
+                crate::formula_expr::push_reference(
+                    &mut bytes,
+                    cell.as_cell_ref(),
+                    None,
+                    0x20,
+                    None,
+                    origin,
+                );
+            },
+            Ptg::Area(area) => {
+                crate::formula_expr::push_reference(
+                    &mut bytes,
+                    area.first().as_cell_ref(),
+                    Some(area.last().as_cell_ref()),
+                    0x20,
+                    None,
+                    origin,
+                );
+            },
             Ptg::Func(index, arguments) if !FUNCTIONS.iter().any(|(_, held)| held == index) => {
                 let (min, max) = crate::formula::function_arity_range(*index).ok_or_else(|| {
                     Error::InvalidFormula(format!("function {index} is not a built-in function"))

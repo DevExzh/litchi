@@ -10,6 +10,8 @@
 
 /// Format-neutral formula expression tree.
 pub mod formula;
+/// Excel defined-name identities and formula binding.
+pub mod names;
 /// Locale-neutral Excel number formats and formatted cell text.
 pub mod number_format;
 /// Format-neutral sparkline vocabulary.

@@ -102,9 +102,9 @@ fn xls_xlsx_output(
     options: &Options,
 ) -> Result<Converted<(Vec<u8>, litchi_xlsx::Package)>> {
     let mut recorder = Recorder::new(options);
-    let (workbook, objects) = xls::read::read(source, FileFormat::Xlsx, &mut recorder)?;
-    let pivots = xls::pivots::read(source, &workbook, &mut recorder)?;
-    write_and_open_xlsx(workbook, pivots, objects, recorder)
+    let input = xls::read::read(source, FileFormat::Xlsx, &mut recorder)?;
+    let pivots = xls::pivots::read(source, &input.workbook, &mut recorder)?;
+    write_and_open_xlsx(input.workbook, pivots, input.objects, recorder)
 }
 
 /// Converts an XLS workbook into an XLSB package.
@@ -118,9 +118,8 @@ pub fn xls_to_xlsb(
     options: &Options,
 ) -> Result<Converted<litchi_xlsb::Package>> {
     let mut recorder = Recorder::new(options);
-    let (mut workbook, _) = xls::read::read(source, FileFormat::Xlsb, &mut recorder)?;
-    names::sanitize(&mut workbook, &mut recorder)?;
-    let package = xlsb::write::write(&workbook, &mut recorder)?;
+    let input = xls::read::read(source, FileFormat::Xlsb, &mut recorder)?;
+    let package = xlsb::write::write(&input.workbook, &input.indexed_operands, &mut recorder)?;
     Ok(recorder.finish(package))
 }
 
@@ -135,8 +134,13 @@ pub fn xlsx_to_xls(
     options: &Options,
 ) -> Result<Converted<litchi_xls::Package>> {
     let mut recorder = Recorder::new(options);
-    let workbook = xlsx::read::read_for_xls(source, &mut recorder)?;
-    finish_xls(workbook, recorder)
+    let model = xlsx::read::read(source, FileFormat::Xls, &mut recorder)?;
+    finish_xls(
+        model.workbook,
+        &model.indexed_operands,
+        &model.external_links,
+        recorder,
+    )
 }
 
 /// Converts an XLSB package into an XLS workbook.
@@ -150,8 +154,13 @@ pub fn xlsb_to_xls(
     options: &Options,
 ) -> Result<Converted<litchi_xls::Package>> {
     let mut recorder = Recorder::new(options);
-    let workbook = xlsb::read::read(source, FileFormat::Xls, &mut recorder)?;
-    finish_xls(workbook, recorder)
+    let model = xlsb::read::read(source, FileFormat::Xls, &mut recorder)?;
+    finish_xls(
+        model.workbook,
+        &model.indexed_operands,
+        &model.external_links,
+        recorder,
+    )
 }
 
 /// Converts an XLSX package into an XLSB package.
@@ -165,8 +174,8 @@ pub fn xlsx_to_xlsb(
     options: &Options,
 ) -> Result<Converted<litchi_xlsb::Package>> {
     let mut recorder = Recorder::new(options);
-    let workbook = xlsx::read::read(source, &mut recorder)?;
-    let package = xlsb::write::write(&workbook, &mut recorder)?;
+    let model = xlsx::read::read(source, FileFormat::Xlsb, &mut recorder)?;
+    let package = xlsb::write::write(&model.workbook, &[], &mut recorder)?;
     Ok(recorder.finish(package))
 }
 
@@ -181,9 +190,9 @@ pub fn xlsb_to_xlsx(
     options: &Options,
 ) -> Result<Converted<litchi_xlsx::Package>> {
     let mut recorder = Recorder::new(options);
-    let workbook = xlsb::read::read(source, FileFormat::Xlsx, &mut recorder)?;
+    let model = xlsb::read::read(source, FileFormat::Xlsx, &mut recorder)?;
     finish_xlsx(
-        workbook,
+        model.workbook,
         litchi_xlsx::authoring::PivotParts::default(),
         Default::default(),
         recorder,
@@ -218,9 +227,11 @@ fn write_and_open_xlsx(
 /// Writes `workbook` as XLS and reopens it with `litchi-xls`.
 fn finish_xls(
     workbook: model::Workbook,
+    indexed_operands: &[(usize, String)],
+    external_links: &[Option<litchi_xls::writer::book::ExternalLink>],
     mut recorder: Recorder<'_>,
 ) -> Result<Converted<litchi_xls::Package>> {
-    let bytes = xls::write::write(workbook, &mut recorder)?;
+    let bytes = xls::write::write(workbook, indexed_operands, external_links, &mut recorder)?;
     let package = reopen_xls(&bytes, recorder.options())?;
     Ok(recorder.finish(package))
 }
@@ -230,11 +241,13 @@ fn reopen_xls(bytes: &[u8], options: &Options) -> Result<litchi_xls::Package> {
         .map_err(|error| Error::write(FileFormat::Xls, error))
 }
 
-fn finish_xls_bytes(
-    workbook: model::Workbook,
-    mut recorder: Recorder<'_>,
-) -> Result<Converted<Vec<u8>>> {
-    let bytes = xls::write::write(workbook, &mut recorder)?;
+fn finish_xls_bytes(model: ir::Model, mut recorder: Recorder<'_>) -> Result<Converted<Vec<u8>>> {
+    let bytes = xls::write::write(
+        model.workbook,
+        &model.indexed_operands,
+        &model.external_links,
+        &mut recorder,
+    )?;
     // Apply the caller's target reopen limits to the actual bounded output.
     // Return those same bytes after validation.
     reopen_xls(&bytes, recorder.options())?;
@@ -246,7 +259,7 @@ pub(crate) fn xlsx_to_xls_bytes(
     options: &Options,
 ) -> Result<Converted<Vec<u8>>> {
     let mut recorder = Recorder::new(options);
-    let workbook = xlsx::read::read_for_xls(source, &mut recorder)?;
+    let workbook = xlsx::read::read(source, FileFormat::Xls, &mut recorder)?;
     finish_xls_bytes(workbook, recorder)
 }
 
@@ -295,7 +308,7 @@ pub(crate) fn convert_bytes(
                     xlsx_open_options(options)?,
                 )
                 .map_err(|error| Error::read(source, error))?;
-                xlsx::read::read_for_xls(&package, &mut recorder)?
+                xlsx::read::read(&package, FileFormat::Xls, &mut recorder)?
             };
             finish_xls_bytes(workbook, recorder)
         },

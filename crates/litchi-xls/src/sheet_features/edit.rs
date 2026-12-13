@@ -574,7 +574,7 @@ impl Edit {
     pub fn add_validation(&mut self, sheet: usize, spec: &ValidationSpec) -> Result<usize> {
         self.ensure_ready()?;
         self.step()?;
-        let bytes = encode::validation(spec).map_err(|_| {
+        let bytes = encode::validation(spec, None).map_err(|_| {
             refused(
                 RefusalKind::InvalidValue,
                 "the validation cannot be encoded",
@@ -613,18 +613,19 @@ impl Edit {
     ) -> Result<()> {
         self.ensure_ready()?;
         self.step()?;
-        let bytes = encode::validation(spec).map_err(|_| {
-            refused(
-                RefusalKind::InvalidValue,
-                "the validation cannot be encoded",
-            )
-        })?;
         let (_, layout) = self.sheet(sheet)?;
         let (_, rules) = Self::validation_records(&layout);
         let at = *rules.get(index).ok_or(refused(
             RefusalKind::NotFound,
             "the validation does not exist",
         ))?;
+        let bytes = encode::validation(spec, Some(layout.records[at].payload(&self.stream)))
+            .map_err(|_| {
+                refused(
+                    RefusalKind::InvalidValue,
+                    "the validation cannot be encoded",
+                )
+            })?;
         self.replace(&layout, at, at + 1, &bytes)
     }
 
@@ -738,7 +739,10 @@ impl Edit {
         let (_, layout) = self.sheet(sheet)?;
         let identifier = self.next_format_identifier(&layout);
         let priority = self.next_priority(&layout);
-        let bytes = format.encode(identifier, priority)?;
+        // Once an explicit priority exists, later classic rules would
+        // otherwise reuse positions already occupied by CF12 rules.
+        let explicit = layout.tail().any(|(_, r)| matches!(r.kind, CF12 | CF_EX));
+        let bytes = format.encode(identifier, priority, explicit)?;
         let position = self.format_units(&layout).len();
         let at = layout.formats_insert();
         self.insert(&layout, at, &bytes)?;
@@ -780,7 +784,7 @@ impl Edit {
         } else {
             self.next_priority(&layout)
         };
-        let bytes = format.encode(identifier, priority)?;
+        let bytes = format.encode(identifier, priority, future)?;
         self.replace(&layout, first, end, &bytes)
     }
 
@@ -1212,6 +1216,35 @@ fn cf12_priority(payload: &[u8]) -> Option<u16> {
 ///
 /// Returns [`Error::Refused`] for a formula the tokenizer cannot encode.
 pub fn compile_formula(formula: &str) -> Result<Vec<u8>> {
+    compile_formula_with_origin(formula, None)
+}
+
+/// Compile a worksheet rule's formula using its first target range as the
+/// origin of relative references.
+///
+/// # Errors
+///
+/// Returns a typed refusal for an invalid range or an unsupported formula.
+pub fn compile_rule_formula(formula: &str, first_range: Area) -> Result<Vec<u8>> {
+    if first_range.first_row > first_range.last_row
+        || first_range.first_column > first_range.last_column
+        || first_range.last_column > 255
+    {
+        return Err(refused(
+            RefusalKind::InvalidValue,
+            "the rule needs an ordered BIFF8 target range",
+        ));
+    }
+    compile_formula_with_origin(
+        formula,
+        Some((
+            first_range.first_row.into(),
+            first_range.first_column.into(),
+        )),
+    )
+}
+
+fn compile_formula_with_origin(formula: &str, origin: Option<(u32, u32)>) -> Result<Vec<u8>> {
     let tokens = crate::writer::FormulaTokenizer::extended()
         .tokenize(formula)
         .map_err(|_| {
@@ -1220,7 +1253,7 @@ pub fn compile_formula(formula: &str) -> Result<Vec<u8>> {
                 "the formula cannot be encoded as BIFF8 tokens",
             )
         })?;
-    crate::writer::formula::encode_ptg_tokens_by_arity(&tokens).map_err(|_| {
+    crate::writer::formula::encode_ptg_tokens_by_arity(&tokens, origin).map_err(|_| {
         refused(
             RefusalKind::InvalidValue,
             "the formula cannot be encoded as BIFF8 tokens",
@@ -1478,13 +1511,31 @@ pub struct Threshold {
 }
 
 impl Threshold {
-    fn encode(&self, out: &mut Vec<u8>) {
-        encode::cfvo(out, self.kind, self.number, self.formula.as_deref());
+    fn encode(&self, out: &mut Vec<u8>) -> Result<()> {
+        let formula = match (self.kind, self.formula.as_deref()) {
+            (7, Some(tokens)) => {
+                Some(crate::formula::cfvo_value_formula(tokens).ok_or_else(|| {
+                    refused(
+                        RefusalKind::InvalidValue,
+                        "a visual threshold needs an absolute scalar formula on the same sheet",
+                    )
+                })?)
+            },
+            (7, None) | (_, Some(_)) => {
+                return Err(refused(
+                    RefusalKind::InvalidValue,
+                    "visual threshold kind and formula disagree",
+                ));
+            },
+            (_, None) => None,
+        };
+        encode::cfvo(out, self.kind, self.number, formula.as_deref());
+        Ok(())
     }
 }
 
 impl Format {
-    fn encode(&self, identifier: u16, priority: u16) -> Result<Vec<u8>> {
+    fn encode(&self, identifier: u16, priority: u16, explicit: bool) -> Result<Vec<u8>> {
         let invalid = |_| {
             refused(
                 RefusalKind::InvalidValue,
@@ -1492,7 +1543,7 @@ impl Format {
             )
         };
         match &self.rule {
-            FormatRule::CellIs { operator, formulas } if !self.stop_if_true => {
+            FormatRule::CellIs { operator, formulas } if !self.stop_if_true && !explicit => {
                 encode::classic_format(
                     &self.ranges,
                     identifier,
@@ -1503,7 +1554,7 @@ impl Format {
                 )
                 .map_err(invalid)
             },
-            FormatRule::Expression(formula) if !self.stop_if_true => {
+            FormatRule::Expression(formula) if !self.stop_if_true && !explicit => {
                 encode::classic_format(&self.ranges, identifier, 2, 0, [formula, &[]], &self.style)
                     .map_err(invalid)
             },
@@ -1569,7 +1620,7 @@ impl Format {
                             }
                         };
                         for (index, (threshold, _)) in points.iter().enumerate() {
-                            threshold.encode(&mut cf12.payload);
+                            threshold.encode(&mut cf12.payload)?;
                             cf12.payload.extend_from_slice(&domain(index).to_le_bytes());
                         }
                         for (index, (_, color)) in points.iter().enumerate() {
@@ -1604,8 +1655,8 @@ impl Format {
                             *max_length,
                         ]);
                         encode::cf_color(&mut cf12.payload, *color);
-                        min.encode(&mut cf12.payload);
-                        max.encode(&mut cf12.payload);
+                        min.encode(&mut cf12.payload)?;
+                        max.encode(&mut cf12.payload)?;
                     },
                     FormatRule::IconSet {
                         set,
@@ -1622,7 +1673,7 @@ impl Format {
                         cf12.payload
                             .extend_from_slice(&[0, 0, 0, count, *set, flags]);
                         for threshold in thresholds {
-                            threshold.encode(&mut cf12.payload);
+                            threshold.encode(&mut cf12.payload)?;
                             // fEqual: the first icon's threshold is >=.
                             cf12.payload.push(1);
                             cf12.payload.extend_from_slice(&[0; 4]);

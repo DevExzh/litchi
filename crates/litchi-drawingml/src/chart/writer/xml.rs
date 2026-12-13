@@ -60,7 +60,8 @@ fn emit_escaped<E>(value: &str, mut emit: impl FnMut(&str) -> Result<(), E>) -> 
             '>' => "&gt;",
             '"' => "&quot;",
             '\'' => "&apos;",
-            '\t' | '\r' | '\n' => continue,
+            '\r' => "&#13;",
+            '\t' | '\n' => continue,
             '_' if value.as_bytes().get(index + 1..index + 7).is_some_and(|s| {
                 s[0] == b'x' && s[1..5].iter().all(u8::is_ascii_hexdigit) && s[5] == b'_'
             }) =>
