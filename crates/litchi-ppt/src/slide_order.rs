@@ -1455,6 +1455,8 @@ pub(crate) struct NotesTextChange {
 pub struct ShapeTextReplacement {
     target: crate::text_edit::Target,
     text: String,
+    // Original paragraph ordinals and the UTF-16 width of one replacement.
+    pub(crate) paragraphs: Option<(Vec<usize>, usize)>,
 }
 
 impl ShapeTextReplacement {
@@ -1465,7 +1467,45 @@ impl ShapeTextReplacement {
         Self {
             target,
             text: text.into(),
+            paragraphs: None,
         }
+    }
+
+    /// Replace the selected zero-based paragraphs of a native text atom.
+    ///
+    /// Supply the untrimmed text, including its original carriage returns.
+    /// Each selected paragraph takes its own formatting. Returns `None` for
+    /// an empty, unsorted, repeated or out-of-bounds selection.
+    #[must_use]
+    pub fn for_paragraphs(
+        target: crate::text_edit::Target,
+        original: &str,
+        indices: Vec<usize>,
+        value: &str,
+    ) -> Option<Self> {
+        if indices.is_empty() {
+            return None;
+        }
+        let mut selected = indices.iter().copied().peekable();
+        let mut text = String::new();
+        for (index, part) in original.split('\r').enumerate() {
+            if index != 0 {
+                text.push('\r');
+            }
+            text.push_str(if selected.next_if_eq(&index).is_some() {
+                value
+            } else {
+                part
+            });
+        }
+        if selected.next().is_some() {
+            return None;
+        }
+        Some(Self {
+            target,
+            text,
+            paragraphs: Some((indices, value.encode_utf16().count())),
+        })
     }
 
     /// Semantic target in the transaction's projected slide order.
@@ -1492,7 +1532,10 @@ impl ShapeTextReplacement {
 /// counter.
 fn flatten_shape_text_chunks<'a>(
     chunks: &[&'a [ShapeTextReplacement]],
-) -> Result<(Vec<(crate::text_edit::Target, &'a str)>, usize)> {
+) -> Result<(
+    Vec<(crate::text_edit::Target, &'a ShapeTextReplacement)>,
+    usize,
+)> {
     if chunks.len() > MAX_SHAPE_TEXT_CHUNKS {
         return Err(PackageError::ResourceLimit(format!(
             "PPT shape-text chunk count {} exceeds limit {}",
@@ -1539,7 +1582,7 @@ fn flatten_shape_text_chunks<'a>(
         flattened.extend(
             chunk
                 .iter()
-                .map(|replacement| (replacement.target(), replacement.text())),
+                .map(|replacement| (replacement.target(), replacement)),
         );
     }
     Ok((flattened, replacement_bytes))
@@ -2429,7 +2472,7 @@ impl Transaction {
         }
         if self.dual_text_only {
             return self
-                .set_shape_texts_mapped(&[(target, after.as_str())])
+                .set_shape_texts(&[ShapeTextReplacement::new(target, after)])
                 .map(drop);
         }
         let text_snapshot =
@@ -2443,14 +2486,14 @@ impl Transaction {
                 // document, and an empty or missing text body gains a text
                 // atom; the batch owner publishes those bodies.
                 return self
-                    .set_shape_texts_mapped(&[(target, after.as_str())])
+                    .set_shape_texts(&[ShapeTextReplacement::new(target, after)])
                     .map(drop);
             },
             Err(error) => return Err(error.into()),
         };
         if text_edit.has_positioned_annotations() {
             return self
-                .set_shape_texts_mapped(&[(target, after.as_str())])
+                .set_shape_texts(&[ShapeTextReplacement::new(target, after)])
                 .map(drop);
         }
         let before = text_edit.text().to_string();
@@ -2462,7 +2505,7 @@ impl Transaction {
                 crate::text_edit::Refusal::IncompatibleEncoding,
             )) => {
                 return self
-                    .set_shape_texts_mapped(&[(target, after.as_str())])
+                    .set_shape_texts(&[ShapeTextReplacement::new(target, after)])
                     .map(drop);
             },
             Err(error) => return Err(error.into()),
@@ -2590,14 +2633,14 @@ impl Transaction {
 
         let mapped = replacements
             .iter()
-            .map(|replacement| (replacement.target(), replacement.text()))
+            .map(|replacement| (replacement.target(), replacement))
             .collect::<Vec<_>>();
         self.set_shape_texts_mapped(&mapped)
     }
 
     fn set_shape_texts_mapped(
         &mut self,
-        replacements: &[(crate::text_edit::Target, &str)],
+        replacements: &[(crate::text_edit::Target, &ShapeTextReplacement)],
     ) -> Result<usize> {
         if replacements.is_empty() {
             return Ok(0);
@@ -2642,7 +2685,7 @@ impl Transaction {
                     *target,
                     self.source.open_options(),
                 )?;
-                if before != *replacement {
+                if before != replacement.text() {
                     return Err(Error::Refused(Refusal::Signed));
                 }
             }

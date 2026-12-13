@@ -17,7 +17,7 @@ use std::mem::size_of;
 
 use litchi_core::{FileFormat, Position};
 use litchi_ppt::Anchor;
-use litchi_ppt::slide_order::{SlideAdvance, SlideTransitionVisual};
+use litchi_ppt::slide_order::{ShapeTextReplacement, SlideAdvance, SlideTransitionVisual};
 use litchi_ppt::text_edit::Target as NativeTarget;
 
 use super::node::Node;
@@ -151,10 +151,8 @@ struct NotesPlan {
 enum Plan {
     Element(elements::Action),
     Paragraphs {
-        target: NativeTarget,
-        body: String,
-        ranges: Vec<std::ops::Range<usize>>,
-        text: String,
+        replacement: ShapeTextReplacement,
+        count: usize,
     },
     Ruler {
         target: NativeTarget,
@@ -430,18 +428,9 @@ fn admit_plans(
             }
         }
         let text = match plan {
-            Plan::Paragraphs {
-                body, ranges, text, ..
-            } => {
-                actions = actions.saturating_add(size_of_val(ranges.as_slice()));
-                // The native edit retains the successive text changes. Bound
-                // their before and after images before creating the edit.
-                let mut len = body.len();
-                for range in ranges.iter().rev() {
-                    payload = payload.saturating_add(len);
-                    len = len.saturating_sub(range.len()).saturating_add(text.len());
-                    payload = payload.saturating_add(len);
-                }
+            Plan::Paragraphs { replacement, count } => {
+                actions = actions.saturating_add(count.saturating_mul(size_of::<usize>()));
+                payload = payload.saturating_add(replacement.text().len());
                 None
             },
             Plan::Shape(shape) => shape.text.as_ref(),
@@ -490,6 +479,17 @@ fn plan_set(
         return Err(unsupported_target(
             "one PPT write cannot mix target classes",
         ));
+    }
+    if class == TargetClass::Paragraph
+        && props.len() == 1
+        && props
+            .iter()
+            .any(|(key, _)| key.eq_ignore_ascii_case("text"))
+    {
+        return Ok(Prepared {
+            plans: build_paragraph_plans(nodes, props, limits)?,
+            spans: Vec::new(),
+        });
     }
     // Keep paragraph replacements on the same body together, and prepare
     // each distinct subset against the original immutable presentation.
@@ -812,8 +812,10 @@ fn remaining(node: &Node<'_>, props: &Props<'_>, limits: &SemanticLimits) -> Res
         }
         if spec.name == "text"
             && let Ok(Some(text)) = node.text_member()
-            && requested.as_text() == Some(text.as_ref())
         {
+            if requested.as_text() != Some(text.as_ref()) {
+                mask |= 1 << i;
+            }
             continue;
         }
         let Some(format) = current
@@ -1659,9 +1661,8 @@ fn build_notes_plans(
     Ok(plans)
 }
 
-/// Select byte ranges in the original text atom, excluding each mark.
-/// Rebuild one paragraph at a time so the native minimal rewrite preserves
-/// the styles of intervening paragraphs, even when a selection crosses runs.
+/// One final text image and a compact selection per shape. Keep the
+/// original paragraph boundaries for the native annotation rewrite.
 fn build_paragraph_plans(
     nodes: &[Node<'_>],
     props: &Props<'_>,
@@ -1693,45 +1694,18 @@ fn build_paragraph_plans(
         let current = body.replacement_source().ok_or_else(|| {
             unsupported_target("select a shape with a single text body to replace paragraphs")
         })?;
-        staged = staged
-            .saturating_add(current.len())
-            .saturating_add(text.len().saturating_mul(indices.len()));
-        bound(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
         indices.sort_unstable();
-        let mut selected = indices.into_iter().peekable();
-        let mut ranges = Vec::new();
-        let mut start = 0;
-        for (index, part) in super::node::paragraphs(current).enumerate() {
-            let end = start + part.len();
-            if selected.next_if_eq(&index).is_some() {
-                ranges.push(start..end);
-            }
-            start = end + 1;
-        }
-        if selected.next().is_some() {
-            return Err(
+        let count = indices.len();
+        let replacement = ShapeTextReplacement::for_paragraphs(target, current, indices, &text)
+            .ok_or_else(|| {
                 Error::new(Code::InternalError, "PPT paragraph vanished from its shape")
-                    .with_format(FileFormat::Ppt),
-            );
-        }
-        let mut body = current.to_owned();
-        if let [range] = ranges.as_slice() {
-            body.replace_range(range.clone(), &text);
-            plans.push(Plan::Shape(ShapePlan {
-                target,
-                drawing: Vec::new(),
-                text: Some(body),
-                anchor: None,
-                flips: [None; 2],
-            }));
-        } else {
-            plans.push(Plan::Paragraphs {
-                target,
-                body,
-                ranges,
-                text: text.clone(),
-            });
-        }
+                    .with_format(FileFormat::Ppt)
+            })?;
+        staged = staged
+            .saturating_add(replacement.text().len())
+            .saturating_add(count.saturating_mul(size_of::<usize>()));
+        bound(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
+        plans.push(Plan::Paragraphs { replacement, count });
     }
     Ok(plans)
 }
@@ -2134,7 +2108,7 @@ fn stage_plans(
                     + usize::from(plan.advance.is_some())
                     + usize::from(plan.visual.is_some())
             },
-            Plan::Paragraphs { ranges, .. } => ranges.len(),
+            Plan::Paragraphs { .. } => 1,
             Plan::Notes(_)
             | Plan::Dimensions(_)
             | Plan::Preferences(_)
@@ -2166,65 +2140,61 @@ fn stage_plans(
         edit.set_text_style(target, None, start..start + length, &format)
             .map_err(native_edit_error)?;
     }
-    if plans.len() > 1
-        && plans.iter().all(|plan| {
-            matches!(
-                plan,
-                Plan::Shape(ShapePlan {
-                    text: Some(_),
-                    anchor: None,
-                    flips: [None, None],
-                    drawing,
-                    ..
-                }) if drawing.is_empty()
-            )
-        })
+    let paragraphs = matches!(plans.first(), Some(Plan::Paragraphs { .. }));
+    if paragraphs
+        || plans.len() > 1
+            && plans.iter().all(|plan| {
+                matches!(
+                    plan,
+                    Plan::Shape(ShapePlan {
+                        text: Some(_),
+                        anchor: None,
+                        flips: [None, None],
+                        drawing,
+                        ..
+                    }) if drawing.is_empty()
+                )
+            })
     {
         let mut replacements = Vec::new();
         replacements
             .try_reserve_exact(plans.len())
             .map_err(|source| allocation(source, "PPT text batch"))?;
         for plan in plans {
-            if let Plan::Shape(ShapePlan {
-                target,
-                text: Some(text),
-                ..
-            }) = plan
-            {
-                replacements.push(litchi_ppt::slide_order::ShapeTextReplacement::new(
-                    target, text,
-                ));
-            }
+            replacements.push(match plan {
+                Plan::Paragraphs { replacement, .. } => replacement,
+                Plan::Shape(ShapePlan {
+                    target,
+                    text: Some(text),
+                    ..
+                }) => ShapeTextReplacement::new(target, text),
+                _ => {
+                    return Err(unsupported_target(
+                        "set paragraph text separately from formatting",
+                    ));
+                },
+            });
         }
         let chunks = replacements
             .chunks(litchi_ppt::slide_order::MAX_SHAPE_TEXT_REPLACEMENTS)
             .collect::<Vec<_>>();
-        edit.set_shape_text_chunks(&chunks)
-            .map_err(native_edit_error)?;
+        edit.set_shape_text_chunks(&chunks).map_err(|error| {
+            let error = native_edit_error(error);
+            if paragraphs && error.code() == Code::UnsupportedCapability {
+                error
+                    .with_suggestion("Check the selected paragraphs for dependent fields or links.")
+            } else {
+                error
+            }
+        })?;
         return edit.commit().map_err(native_edit_error);
     }
     for plan in plans {
         match plan {
-            Plan::Paragraphs {
-                target,
-                mut body,
-                ranges,
-                text,
-            } => {
-                // Later splices leave the byte offsets of earlier ones intact.
-                for range in ranges.into_iter().rev() {
-                    body.replace_range(range, &text);
-                    let replacement =
-                        litchi_ppt::slide_order::ShapeTextReplacement::new(target, body.clone());
-                    edit.set_shape_texts(&[replacement]).map_err(|error| {
-                        let error = native_edit_error(error);
-                        if error.code() == Code::UnsupportedCapability {
-                            error.with_suggestion("Edit the paragraphs separately and check for dependent fields or links.")
-                        } else {
-                            error
-                        }
-                    })?;
-                }
+            Plan::Paragraphs { .. } => {
+                return Err(unsupported_target(
+                    "set paragraph text separately from formatting",
+                ));
             },
             Plan::Element(action) => action.stage(&mut edit).map_err(native_edit_error)?,
             Plan::Shape(plan) => {
