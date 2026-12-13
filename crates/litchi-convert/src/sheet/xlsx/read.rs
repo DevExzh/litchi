@@ -797,6 +797,8 @@ fn read_sheet(
 ) -> std::result::Result<(), ReadError> {
     let style_handles = xf_index;
     read_dimensions(worksheet, sheet, style_handles, reader)?;
+    let mut populated_row = None;
+    let mut measured = false;
     if let Some(extent) = worksheet.stored_extent()? {
         for (at, cell) in worksheet.cells(extent)? {
             let row = at.row().get();
@@ -863,6 +865,30 @@ fn read_sheet(
                 },
                 _ => (Value::Blank, None),
             };
+            if reader.binary
+                && populated_row != Some(row)
+                && (!matches!(cell_value, Value::Blank) || formula.is_some())
+            {
+                populated_row = Some(row);
+                let source_row = worksheet.row(at.row())?;
+                // A stored measurement is a useful print height on a row
+                // containing text or values. Let empty rows stay automatic.
+                if !source_row.explicit_custom_height()
+                    && source_row.descent().is_some()
+                    && let Some(height) = source_row.height()
+                {
+                    let twips = (height.get() * 20.).round() as u16;
+                    sheet.rows.entry(row).or_default().height = Some(twips);
+                    if !measured {
+                        recorder.degraded(
+                            Category::Dimensions,
+                            Location::Row { sheet: index, row },
+                            Reason::Approximated,
+                        )?;
+                        measured = true;
+                    }
+                }
+            }
             sheet.cells.push(Cell {
                 row,
                 column,
@@ -1359,4 +1385,23 @@ fn read_features(
         setup.column_breaks = columns.breaks().iter().map(|brk| brk.id()).collect();
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn populated_rows_keep_their_print_height_on_the_binary_route() {
+    let data = include_bytes!(
+        "../../../../../test-data/poi/test-data/spreadsheet/workbookProtection-sheet_password-2013.xlsx"
+    );
+    let package = Package::from_bytes(data).unwrap();
+    let options = crate::Options::new();
+    let mut rec = Recorder::new(&options);
+    let workbook = read_for_binary(&package, &mut rec).unwrap();
+    assert_eq!(workbook.sheets[0].rows[&0].height, Some(315));
+    assert!(
+        rec.finish(())
+            .report
+            .findings_in(Category::Dimensions)
+            .any(|f| f.reason == Reason::Approximated)
+    );
 }
