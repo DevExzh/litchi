@@ -273,6 +273,144 @@ fn effect(animation: &EffectInstance, target: u32) -> Option<ppt::ExtendedTimeNo
     Some(group)
 }
 
+fn main_sequence() -> ppt::ExtendedTimeNode {
+    use ppt::{
+        TimeConditionType as C, TimeEffectNodeType as R, TimeNodeKind as N, TimeTriggerEvent as E,
+    };
+    let mut main = node(N::Sequential, R::MainSequence);
+    main.atom.duration_ms = Some(-1);
+    main.sequence_data = Some(ppt::TimeSequenceData {
+        concurrent: Some(true),
+        next_action: Some(ppt::TimeSequenceNextAction::SeekToNaturalEnd),
+        previous_action: None,
+    });
+    main.begin_conditions.push(condition(C::Next, E::OnNext, 0));
+    main.end_conditions
+        .push(condition(C::Previous, E::OnPrevious, 0));
+    main
+}
+
+/// Recognize only complete main sequences of independent, click-triggered
+/// effects. A partial translation could hide a shape permanently or change
+/// the click order, so any unsupported group retains the legacy route.
+pub(super) fn read_clicks(
+    root: &ppt::ExtendedTimeNode,
+    shapes: &[super::model::Shape],
+    legacy_shapes: &[ppt::ShapeAnimation],
+) -> Option<Sequence> {
+    use litchi_pptx::animations::{Effect, Limits};
+    use ppt::{
+        TimeConditionType as C, TimeEffectNodeType as R, TimeEffectType as T,
+        TimeNodeBehavior as B, TimeNodeKind as N, TimeNodeProperty as P, TimeTriggerEvent as E,
+    };
+    use std::fmt::Write as _;
+
+    let [main] = root.children.as_slice() else {
+        return None;
+    };
+    let limits = Limits::DEFAULT;
+    if main.children.is_empty() || main.children.len() > limits.max_input_bytes / 2048 {
+        return None;
+    }
+    let mut expected_root = node(N::Parallel, R::TimingRoot);
+    expected_root.atom.duration_ms = Some(-1);
+    expected_root.atom.restart = Some(ppt::TimeNodeRestart::Never);
+    let mut expected_main = main_sequence();
+    let mut ids = HashSet::new();
+    let mut xml = String::from(
+        r#"<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst><p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst>"#,
+    );
+    for (i, click) in main.children.iter().enumerate() {
+        let [group] = click.children.as_slice() else {
+            return None;
+        };
+        let [action] = group.children.as_slice() else {
+            return None;
+        };
+        let [
+            P::EffectNodeType(R::ClickEffect),
+            P::EffectId(id),
+            P::EffectType(class),
+        ] = action.properties.as_ref()?.properties.as_slice()
+        else {
+            return None;
+        };
+        let entrance = match class {
+            T::Entrance => true,
+            T::Exit => false,
+            _ => return None,
+        };
+        let leaf = action.children.last()?;
+        let duration = u32::try_from(leaf.atom.duration_ms?)
+            .ok()
+            .filter(|&v| v > 0)?;
+        let delay = u32::try_from(group.begin_conditions.first()?.atom.delay_ms).ok()?;
+        let (target, filter) = match (id, leaf.behavior.as_ref()?) {
+            (1, B::Set(b)) => (&b.behavior.target, None),
+            (10, B::Effect(b)) => (&b.behavior.target, Some("fade")),
+            (9, B::Effect(b)) => (&b.behavior.target, Some("dissolve")),
+            _ => return None,
+        };
+        let ppt::TimeVisualElement::Shape {
+            shape_id_ref: target,
+            ..
+        } = *target
+        else {
+            return None;
+        };
+        let class = if entrance { "entr" } else { "exit" };
+        let animation = EffectInstance::new(target, Effect::Custom(format!("{class}:{id}")))
+            .with_duration_ms(duration);
+        let mut wrapper = node(N::Parallel, R::ClickParallel);
+        wrapper
+            .begin_conditions
+            .push(condition(C::Begin, E::None, -1));
+        let mut expected = node(N::Parallel, R::AfterGroup);
+        expected
+            .begin_conditions
+            .push(condition(C::Begin, E::None, delay as i32));
+        expected.children.push(effect(&animation, target)?);
+        wrapper.children.push(expected);
+        expected_main.children.push(wrapper);
+        ids.insert(target);
+
+        // Keep explicit behavior leaves. A preset label alone does not
+        // play a filter or hide the target on exit.
+        let base = 3 + i * 5;
+        let (group_id, effect_id, set_id, filter_id) = (base + 1, base + 2, base + 3, base + 4);
+        write!(xml,r#"<p:par><p:cTn id="{base}" fill="hold"><p:stCondLst><p:cond delay="indefinite"/></p:stCondLst><p:childTnLst><p:par><p:cTn id="{group_id}" fill="hold"><p:stCondLst><p:cond delay="{delay}"/></p:stCondLst><p:childTnLst><p:par><p:cTn id="{effect_id}" presetID="{id}" presetClass="{class}" presetSubtype="0" fill="hold" nodeType="clickEffect" dur="{duration}"><p:childTnLst>"#).ok()?;
+        if entrance || filter.is_none() {
+            let state = if entrance { "visible" } else { "hidden" };
+            write!(xml,r#"<p:set><p:cBhvr><p:cTn id="{set_id}" dur="1" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn><p:tgtEl><p:spTgt spid="{target}"/></p:tgtEl><p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="{state}"/></p:to></p:set>"#).ok()?;
+        }
+        if let Some(filter) = filter {
+            let transition = if entrance { "in" } else { "out" };
+            write!(xml,r#"<p:animEffect transition="{transition}" filter="{filter}"><p:cBhvr><p:cTn id="{filter_id}" dur="{duration}" fill="hold"/><p:tgtEl><p:spTgt spid="{target}"/></p:tgtEl></p:cBhvr></p:animEffect>"#).ok()?;
+        }
+        xml.push_str("</p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par>");
+    }
+    expected_root.children.push(expected_main);
+    if &expected_root != root || legacy_shapes.iter().any(|s| !ids.contains(&s.shape_id)) {
+        return None;
+    }
+    // A target must survive conversion exactly once, at slide scope.
+    let mut found = HashSet::new();
+    for shape in shapes {
+        if ids.contains(&shape.id) && !found.insert(shape.id) {
+            return None;
+        }
+        if matches!(shape.kind, super::model::ShapeKind::Group { .. }) {
+            return None;
+        }
+    }
+    if found != ids {
+        return None;
+    }
+    xml.push_str(r#"</p:childTnLst></p:cTn><p:prevCondLst><p:cond evt="onPrev" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:prevCondLst><p:nextCondLst><p:cond evt="onNext" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst></p:seq></p:childTnLst></p:cTn></p:par></p:tnLst></p:timing>"#);
+    let sequence = Sequence::parse_timing_xml(&xml, limits).ok()?;
+    (sequence.len() == main.children.len()).then_some(sequence)
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Target {
     pub location: Location,
@@ -315,16 +453,7 @@ pub(super) fn write(
             shape_index: None,
         })
     };
-    let mut main = node(N::Sequential, R::MainSequence);
-    main.atom.duration_ms = Some(-1);
-    main.sequence_data = Some(ppt::TimeSequenceData {
-        concurrent: Some(true),
-        next_action: Some(ppt::TimeSequenceNextAction::SeekToNaturalEnd),
-        previous_action: None,
-    });
-    main.begin_conditions.push(condition(C::Next, E::OnNext, 0));
-    main.end_conditions
-        .push(condition(C::Previous, E::OnPrevious, 0));
+    let mut main = main_sequence();
     let mut legacy_targets = HashSet::new();
     // Group starts and ends are relative to the most recent click. None
     // denotes an indefinite end that an automatic successor cannot pass.

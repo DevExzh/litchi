@@ -121,7 +121,8 @@ fn legacy_animation_direction(
     }
 }
 
-fn legacy_animations(
+fn slide_animations(
+    shapes: &[Shape],
     slide: &litchi_ppt::Slide<'_>,
     index: usize,
     recorder: &mut Recorder<'_>,
@@ -148,6 +149,50 @@ fn legacy_animations(
             return Ok(None);
         },
     };
+    let location = Location::Slide { slide: index };
+    match slide.animation_extension() {
+        Ok(Some(extension)) => {
+            let builds = extension
+                .build_list
+                .as_ref()
+                .is_some_and(|b| !b.builds.is_empty());
+            if builds {
+                recorder.dropped(Category::Animations, location, Reason::NotYetSupported)?;
+            }
+            if let Some(tree) = &extension.time_node
+                && (!tree.children.is_empty()
+                    || tree.behavior.is_some()
+                    || tree.visual_target.is_some()
+                    || !tree.sub_effects.is_empty())
+            {
+                let current = match extension.animation_hash_atom() {
+                    Some(stored) => litchi_ppt::animation::Hash10::from_animations(animations)
+                        .is_ok_and(|hash| hash == stored),
+                    None => true,
+                };
+                if current
+                    && !builds
+                    && let Some(converted) = super::animation::read_clicks(tree, shapes, animations)
+                {
+                    // The legacy fallback and extended tree describe the
+                    // same effects. Never emit both for the same target.
+                    recorder.degraded(Category::Animations, location, Reason::Approximated)?;
+                    recorder.converted(Category::Animations, converted.len() as u64);
+                    return Ok(Some(converted));
+                }
+                recorder.dropped(Category::Animations, location, Reason::NotYetSupported)?;
+            }
+        },
+        Ok(None) => {},
+        Err(
+            error @ (litchi_ppt::Error::Limit { .. }
+            | litchi_ppt::Error::ResourceLimit(_)
+            | litchi_ppt::Error::AllocationFailed(_)
+            | litchi_ppt::Error::Io(_)
+            | litchi_ppt::Error::Ole(_)),
+        ) => return Err(read_error(error)),
+        Err(_) => recorder.dropped(Category::Animations, location, Reason::UnreadableSource)?,
+    }
     for animation in animations {
         let Some(atom) = animation.animation.legacy_atom.as_ref() else {
             recorder.dropped(
@@ -860,7 +905,7 @@ impl Reader<'_, '_, '_> {
                 .collect::<Vec<_>>();
             self.recorder
                 .converted(Category::Comments, comments.len() as u64);
-            let animations = legacy_animations(slide, index, self.recorder)?;
+            let animations = slide_animations(&shapes, slide, index, self.recorder)?;
             let hidden = timing.as_ref().is_some_and(|timing| timing.hidden);
             deck.slides.push(Slide {
                 hide_master_shapes: !atom.follow_master_objects,
