@@ -16,15 +16,13 @@
 #[inline]
 pub fn escape_xml(s: &str) -> String {
     let bytes = s.as_bytes();
-    let Some(mut special) = bytes
-        .iter()
-        .position(|byte| matches!(byte, b'&' | b'<' | b'>' | b'"' | b'\''))
-    else {
+    let mut specials = litchi_simd::xml_escape_positions(bytes);
+    let Some(first) = specials.next() else {
         return s.to_string();
     };
     let mut out = String::with_capacity(s.len() + 16);
     let mut cursor = 0;
-    loop {
+    for special in std::iter::once(first).chain(specials) {
         // `special` and `cursor` are char boundaries because every matched
         // byte is ASCII.
         out.push_str(&s[cursor..special]);
@@ -36,13 +34,6 @@ pub fn escape_xml(s: &str) -> String {
             _ => "&apos;",
         });
         cursor = special + 1;
-        let Some(relative) = bytes[cursor..]
-            .iter()
-            .position(|byte| matches!(byte, b'&' | b'<' | b'>' | b'"' | b'\''))
-        else {
-            break;
-        };
-        special = cursor + relative;
     }
     out.push_str(&s[cursor..]);
     out
@@ -79,7 +70,7 @@ const ENTITIES: [(&str, &str); 5] = [
 #[inline]
 pub fn unescape_xml(s: &str) -> String {
     let bytes = s.as_bytes();
-    let Some(first) = bytes.iter().position(|byte| *byte == b'&') else {
+    let Some(first) = memchr::memchr(b'&', bytes) else {
         return s.to_string();
     };
     let mut out = String::with_capacity(s.len());
@@ -98,7 +89,7 @@ pub fn unescape_xml(s: &str) -> String {
         }
         // `cursor` stays on a char boundary: it advances past either an
         // ASCII `&` or a complete ASCII entity.
-        match bytes[cursor..].iter().position(|byte| *byte == b'&') {
+        match memchr::memchr(b'&', &bytes[cursor..]) {
             Some(relative) => {
                 out.push_str(&s[cursor..cursor + relative]);
                 cursor += relative;
@@ -151,6 +142,50 @@ mod tests {
     fn escape_and_unescape_round_trip() {
         for value in ["a & b", "<tag>\"x\"</tag>", "'", "&lt;already&gt;", "plain"] {
             assert_eq!(unescape_xml(&escape_xml(value)), value);
+        }
+    }
+
+    #[test]
+    fn mixed_text_matches_character_wise_replacement() {
+        let mut seed = 0x4d95_2d1b_u32;
+        let pieces = [
+            "a", "🤔", "裂", "é", "\0", "'", "<", "&", ">", "\"", "&amp;", "&amp;lt;", "&bad;",
+            "&quo",
+        ];
+        for len in 0..=257 {
+            let mut input = String::new();
+            while input.len() < len {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                input.push_str(pieces[seed as usize % pieces.len()]);
+            }
+            let mut expected = String::new();
+            for c in input.chars() {
+                match c {
+                    '<' => expected.push_str("&lt;"),
+                    '>' => expected.push_str("&gt;"),
+                    '&' => expected.push_str("&amp;"),
+                    '\'' => expected.push_str("&apos;"),
+                    '"' => expected.push_str("&quot;"),
+                    _ => expected.push(c),
+                }
+            }
+            assert_eq!(escape_xml(&input), expected);
+            assert_eq!(unescape_xml(&expected), input);
+            let mut raw = input.as_str();
+            let mut decoded = String::new();
+            while let Some(ch) = raw.chars().next() {
+                if let Some((name, value)) = super::ENTITIES
+                    .iter()
+                    .find(|(name, _)| raw.starts_with(name))
+                {
+                    raw = &raw[name.len()..];
+                    decoded.push_str(value);
+                } else {
+                    raw = &raw[ch.len_utf8()..];
+                    decoded.push(ch);
+                }
+            }
+            assert_eq!(unescape_xml(&input), decoded);
         }
     }
 }
