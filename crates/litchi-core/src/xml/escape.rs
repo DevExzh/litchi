@@ -25,7 +25,9 @@ pub fn escape_xml(s: &str) -> String {
     for special in std::iter::once(first).chain(specials) {
         // `special` and `cursor` are char boundaries because every matched
         // byte is ASCII.
-        out.push_str(&s[cursor..special]);
+        if cursor != special {
+            out.push_str(&s[cursor..special]);
+        }
         out.push_str(match bytes[special] {
             b'&' => "&amp;",
             b'<' => "&lt;",
@@ -51,6 +53,18 @@ const ENTITIES: [(&str, &str); 5] = [
     ("&apos;", "'"),
 ];
 
+// Short values and adjacent references need only a few byte comparisons.
+// The fixed prefix keeps the vector search off that path.
+#[inline]
+fn find_ampersand(bytes: &[u8]) -> Option<usize> {
+    let Some((head, rest)) = bytes.split_first_chunk::<16>() else {
+        return bytes.iter().position(|&byte| byte == b'&');
+    };
+    head.iter()
+        .position(|&byte| byte == b'&')
+        .or_else(|| memchr::memchr(b'&', rest).map(|index| head.len() + index))
+}
+
 /// Unescape XML special characters.
 ///
 /// Replaces the five standard XML entities with their corresponding characters.
@@ -70,7 +84,7 @@ const ENTITIES: [(&str, &str); 5] = [
 #[inline]
 pub fn unescape_xml(s: &str) -> String {
     let bytes = s.as_bytes();
-    let Some(first) = memchr::memchr(b'&', bytes) else {
+    let Some(first) = find_ampersand(bytes) else {
         return s.to_string();
     };
     let mut out = String::with_capacity(s.len());
@@ -89,7 +103,7 @@ pub fn unescape_xml(s: &str) -> String {
         }
         // `cursor` stays on a char boundary: it advances past either an
         // ASCII `&` or a complete ASCII entity.
-        match memchr::memchr(b'&', &bytes[cursor..]) {
+        match find_ampersand(&bytes[cursor..]) {
             Some(relative) => {
                 out.push_str(&s[cursor..cursor + relative]);
                 cursor += relative;
