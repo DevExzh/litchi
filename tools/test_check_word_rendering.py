@@ -21,6 +21,15 @@ class RenderingTests(unittest.TestCase):
             self.assertTrue(all(path.is_file() and expected == "valid"
                                 for path, _, expected in combinations))
 
+    def test_implicit_values_are_covered_on_both_word_routes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            inputs = {(path, target) for path, target, expected in gate.context_cases(Path(temp))
+                      if "defaults" in path.parts and expected == "valid"}
+            self.assertEqual(len(inputs), 2496)
+            for path, _ in inputs:
+                self.assertIn((path, "docx"), inputs)
+                self.assertIn((path, "doc"), inputs)
+
     def test_namespaced_boxes_and_a_late_word(self):
         xml = b'<html xmlns="http://www.w3.org/1999/xhtml"><page width="612" height="792">' + (
             b'<word xMin="72" xMax="96" yMin="60" yMax="72">Pear</word>' * 101

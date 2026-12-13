@@ -320,7 +320,7 @@ def context_cases(directory):
         "parameters/fallback-end.rtf": "corrupt_file",
         "stories/revision-field.rtf": "unsupported_capability",
     }
-    for archive in ("contexts", "combinations"):
+    for archive in ("contexts", "combinations", "defaults"):
         with ZipFile(fixtures / f"{archive}.zip") as package:
             for name in package.namelist():
                 source = Path(package.extract(name, directory / archive))
