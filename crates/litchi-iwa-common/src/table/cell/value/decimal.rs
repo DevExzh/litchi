@@ -70,10 +70,74 @@ impl Decimal {
         self.negative
     }
 
+    /// Return a binary64 only when it represents the exact mathematical
+    /// value. A shortest decimal spelling that happens to round-trip
+    /// through binary64 is insufficient.
+    #[must_use]
+    pub fn exact_f64(self) -> Option<f64> {
+        let coefficient = self.coefficient();
+        let exponent = self.exponent();
+        let magnitude = if exponent == 0 && coefficient <= 1 << 53 {
+            coefficient as f64
+        } else {
+            // Factor out powers of two. The remaining odd significand
+            // must fit in 53 bits, and a denominator may contain only twos.
+            let twos = coefficient.trailing_zeros();
+            let odd = coefficient >> twos;
+            let fives = 5u128.checked_pow(exponent.unsigned_abs())?;
+            let significand = if exponent < 0 {
+                if !odd.is_multiple_of(fives) {
+                    return None;
+                }
+                odd / fives
+            } else {
+                odd.checked_mul(fives)?
+            };
+            if significand >= 1 << 53 {
+                return None;
+            }
+            // With a 34-digit coefficient the remaining power is in the
+            // normal binary64 range whenever the factor of five fits.
+            let power = exponent + twos as i32;
+            significand as f64 * f64::from_bits(((1023 + power) as u64) << 52)
+        };
+        Some(if self.negative { -magnitude } else { magnitude })
+    }
+
+    /// Compare mathematical values, treating both signs of zero as equal.
+    #[must_use]
+    pub fn numeric_cmp(self, other: Self) -> std::cmp::Ordering {
+        use std::cmp::Ordering;
+        let (a, b) = (self.coefficient(), other.coefficient());
+        if a == 0 && b == 0 {
+            return Ordering::Equal;
+        }
+        if self.negative != other.negative {
+            return other.negative.cmp(&self.negative);
+        }
+        let order = if a == 0 || b == 0 {
+            a.cmp(&b)
+        } else {
+            let (da, db) = (a.ilog10(), b.ilog10());
+            (self.exponent() + da as i32)
+                .cmp(&(other.exponent() + db as i32))
+                .then_with(|| {
+                    // Align to the longer coefficient, never over 34 digits.
+                    let width = da.max(db);
+                    (a * 10u128.pow(width - da)).cmp(&(b * 10u128.pow(width - db)))
+                })
+        };
+        if self.negative {
+            order.reverse()
+        } else {
+            order
+        }
+    }
+
     /// The nearest binary64 value, or `None` on overflow. A tiny nonzero
     /// decimal may round to signed zero.
     #[must_use]
-    pub fn as_f64(self) -> Option<f64> {
+    pub fn to_f64_lossy(self) -> Option<f64> {
         use std::io::Write as _;
         let coefficient = self.coefficient();
         let exponent = self.exponent();
@@ -193,6 +257,78 @@ impl fmt::Display for Decimal {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exact_projection_checks_the_significand_and_denominator() {
+        for text in [
+            "0",
+            "-0",
+            "0.125",
+            "1.5",
+            "9007199254740992",
+            "9007199254740994",
+            "1000000000000000128",
+            "1e22",
+            "123456789012345.125",
+            "1000000000000000.25",
+        ] {
+            let value: Decimal = text.parse().unwrap();
+            assert_eq!(
+                value.exact_f64().unwrap().to_bits(),
+                text.parse::<f64>().unwrap().to_bits(),
+                "{text}"
+            );
+        }
+        for text in [
+            "0.1",
+            "0.3",
+            "1e-400",
+            "-1e-6176",
+            "1e6144",
+            "9007199254740993",
+            "1000000000000000100",
+            "1e23",
+            "123456789012345.1",
+            "900719925474099.1",
+        ] {
+            assert_eq!(text.parse::<Decimal>().unwrap().exact_f64(), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn orders_signed_decimal_magnitudes_without_binary64() {
+        let values = [
+            "-1e6144",
+            "-1.1",
+            "-1",
+            "-1e-6176",
+            "-0",
+            "1e-6176",
+            "1e-400",
+            "0.1",
+            "0.11",
+            "1",
+            "1.01",
+            "1e23",
+            "9999999999999999999999999999999999e6111",
+        ];
+        for (i, a) in values.iter().enumerate() {
+            for (j, b) in values.iter().enumerate() {
+                assert_eq!(
+                    a.parse::<Decimal>()
+                        .unwrap()
+                        .numeric_cmp(b.parse().unwrap()),
+                    i.cmp(&j)
+                );
+            }
+        }
+        assert!(
+            "0".parse::<Decimal>()
+                .unwrap()
+                .numeric_cmp("-0".parse().unwrap())
+                .is_eq()
+        );
+    }
 
     #[test]
     fn normalization_uses_all_available_exponent_and_coefficient_digits() {

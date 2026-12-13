@@ -375,6 +375,16 @@ pub struct BncCellView<'a> {
     limits: Limits,
 }
 
+/// Value fields used to verify a metadata-only rewrite. Numeric storage
+/// type tags may change with the display family, but the decimal amount,
+/// native double and date fields must survive exactly.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScalarSnapshot {
+    decimal: Option<Decimal>,
+    number: Option<u64>,
+    date: Option<u64>,
+}
+
 #[derive(Clone, Copy)]
 struct DecodedScalarFields {
     decimal: Option<Decimal>,
@@ -407,6 +417,7 @@ fn encoded_cache_matches(value: ScalarValue, encoded: &EncodedScalar) -> Result<
         decode_scalar_fields(|flag| {
             (flag == encoded.flag).then_some(&encoded.bytes[..encoded.length])
         })?,
+        false,
     );
     Ok(match value {
         ScalarValue::String(_) => encoded.cell_type == CELL_TYPE_TEXT,
@@ -803,7 +814,26 @@ impl BncCell {
     /// decimal128 field cannot be decoded, or a scalar is non-finite.
     pub fn cached_scalar(&self) -> Result<Option<CachedScalar>> {
         let fields = decode_scalar_fields(|flag| self.fields.get(&flag).map(Vec::as_slice))?;
-        Ok(cached_scalar_from(self.prefix[1], fields))
+        Ok(cached_scalar_from(
+            self.prefix[1],
+            fields,
+            self.fields.contains_key(&FORMULA_FLAG),
+        ))
+    }
+
+    /// Capture the original numeric fields without projecting a decimal
+    /// into the formula engine's scalar types.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for invalid numeric fields.
+    pub fn scalar_snapshot(&self) -> Result<ScalarSnapshot> {
+        let fields = decode_scalar_fields(|flag| self.fields.get(&flag).map(Vec::as_slice))?;
+        Ok(ScalarSnapshot {
+            decimal: fields.decimal,
+            number: fields.number.map(|value| value.get().to_bits()),
+            date: fields.date.map(|value| value.get().to_bits()),
+        })
     }
 
     /// Replaces a formula's cached result with a number.
@@ -816,6 +846,9 @@ impl BncCell {
         let formula = self.formula_identifier()?;
         let formula_error = self.fields.get(&FORMULA_ERROR_FLAG).cloned();
         self.set_number(value)?;
+        if self.fields.contains_key(&DECIMAL_FLAG) && stored_number_operand(value).is_none() {
+            self.replace_value(self.prefix[1], NUMBER_FLAG, value.to_le_bytes().to_vec());
+        }
         self.fields
             .insert(FORMULA_FLAG, formula.to_le_bytes().to_vec());
         if let Some(formula_error) = formula_error {
@@ -1965,7 +1998,7 @@ impl<'a> BncCellView<'a> {
         }
         let mut replacements = [(FORMULA_FLAG, 4usize), (0, 0)];
         let count = if let Some(cache) = cache {
-            let encoded = self.encode_scalar(cache)?;
+            let encoded = self.encode_cache(cache)?;
             replacements[1] = (encoded.flag, encoded.length);
             2
         } else {
@@ -1993,7 +2026,7 @@ impl<'a> BncCellView<'a> {
                 ));
             },
         };
-        let encoded = self.encode_scalar(scalar)?;
+        let encoded = self.encode_cache(scalar)?;
         Ok(RewritePlan {
             output_len: Some(
                 self.selected_fields_length(
@@ -2083,7 +2116,11 @@ impl<'a> BncCellView<'a> {
             flags,
             cell_type: data[1],
             fields,
-            cached_scalar: cached_scalar_from(data[1], decoded_scalar_fields),
+            cached_scalar: cached_scalar_from(
+                data[1],
+                decoded_scalar_fields,
+                flags & FORMULA_FLAG != 0,
+            ),
             decimal: decoded_scalar_fields.decimal,
             tail: &data[cursor..],
             limits: *limits,
@@ -2420,7 +2457,7 @@ impl<'a> BncCellView<'a> {
                 self.stored_value() == StoredValue::Number
                     && self.decimal.map_or_else(
                         || number_matches(self.cached_scalar, value),
-                        |stored| decimal_matches_f64(stored, value.get()),
+                        |stored| matches_decimal_encoding(stored, value.get()),
                     )
             },
             ScalarValue::Boolean(value) => {
@@ -2560,13 +2597,14 @@ impl<'a> BncCellView<'a> {
                 ));
             },
         };
-        let encoded = self.encode_scalar(scalar)?;
+        let encoded = self.encode_cache(scalar)?;
         if !matches!(
             cached_scalar_from(
                 encoded.cell_type,
                 decode_scalar_fields(|flag| {
                     (flag == encoded.flag).then_some(&encoded.bytes[..encoded.length])
                 })?,
+                false,
             ),
             Some(CachedScalar::Number(_) | CachedScalar::Boolean(_))
         ) {
@@ -2599,7 +2637,7 @@ impl<'a> BncCellView<'a> {
                 "Numbers formula key/cache is invalid".to_owned(),
             ));
         }
-        let encoded = self.encode_scalar(cache)?;
+        let encoded = self.encode_cache(cache)?;
         if !encoded_cache_matches(cache, &encoded)? {
             return Err(Error::InvalidFormat(
                 "Numbers formula cache encoding changed the requested kind".to_owned(),
@@ -2742,6 +2780,22 @@ impl<'a> BncCellView<'a> {
             bytes,
             length: 16,
         }
+    }
+
+    // Keep exact decimal caches in the existing layout. If the engine's
+    // binary result would change when written as decimal, publish its bits
+    // in the native double field. Planning and writing share this choice.
+    fn encode_cache(&self, value: ScalarValue) -> Result<EncodedScalar> {
+        let mut encoded = self.encode_scalar(value)?;
+        if let ScalarValue::Number(number) = value
+            && encoded.flag == DECIMAL_FLAG
+            && decode_decimal(&encoded.bytes)?.exact_f64() != Some(number.get())
+        {
+            encoded.flag = NUMBER_FLAG;
+            encoded.length = 8;
+            encoded.bytes[..8].copy_from_slice(&number.get().to_le_bytes());
+        }
+        Ok(encoded)
     }
 
     fn encode_scalar(&self, value: ScalarValue) -> Result<EncodedScalar> {
@@ -3122,11 +3176,19 @@ fn decode_scalar_fields<'a>(
     })
 }
 
-fn cached_scalar_from(cell_type: u8, fields: DecodedScalarFields) -> Option<CachedScalar> {
+fn cached_scalar_from(
+    cell_type: u8,
+    fields: DecodedScalarFields,
+    formula: bool,
+) -> Option<CachedScalar> {
     match cell_type {
         CELL_TYPE_NUMBER | CELL_TYPE_RICH_TEXT_OR_NUMBER | CELL_TYPE_ALTERNATE_NUMBER => fields
             .decimal
-            .map(decimal_number)
+            .map(if formula {
+                legacy_formula_number
+            } else {
+                exact_decimal_number
+            })
             .unwrap_or(fields.number)
             .map(CachedScalar::Number)
             .or(Some(CachedScalar::Unsupported(cell_type))),
@@ -3183,8 +3245,8 @@ fn finite_spreadsheet_days_to_seconds(days: FiniteF64) -> Result<FiniteF64> {
 ///
 /// Returns an error when `data` is not exactly one decimal128 value or the
 /// decoded result is non-finite.
-pub fn read_decimal128_le(data: &[u8]) -> Result<f64> {
-    decode_decimal(data)?.as_f64().ok_or_else(|| {
+pub fn read_decimal128_le_lossy(data: &[u8]) -> Result<f64> {
+    decode_decimal(data)?.to_f64_lossy().ok_or_else(|| {
         Error::ParseError("Numbers decimal128 field exceeds the finite f64 range".to_owned())
     })
 }
@@ -3216,41 +3278,46 @@ fn encode_decimal(value: Decimal) -> [u8; 16] {
         .to_le_bytes()
 }
 
-/// Project a stored decimal into the ordinary Numbers scalar domain only
-/// if both re-encoding and public display reproduce the original decimal.
-/// This is also the admission rule for decimal operands in the cache planner.
+/// Project a decimal operand into the binary64 formula engine without rounding.
 #[must_use]
-pub fn decimal_number(decimal: Decimal) -> Option<FiniteF64> {
-    use std::io::Write as _;
-
-    let value = decimal.as_f64()?;
-    // Fifteen significant digits in the normal range always round-trip.
-    if decimal.coefficient() >= 1_000_000_000_000_000 || !(-307..=292).contains(&decimal.exponent())
-    {
-        if !decimal_matches_f64(decimal, value) {
-            return None;
-        }
-        // Rust display and Ryu can choose different shortest spellings
-        // on a tie. LowerExp uses the same digits as Display, with a
-        // bounded exponent instead of hundreds of leading/trailing zeros.
-        let mut buffer = [0u8; 32];
-        let mut out = std::io::Cursor::new(&mut buffer[..]);
-        write!(out, "{value:e}").ok()?;
-        let len = out.position() as usize;
-        let displayed = std::str::from_utf8(&buffer[..len])
-            .ok()?
-            .parse::<Decimal>()
-            .ok()?;
-        if displayed != decimal {
-            return None;
-        }
-    }
-    FiniteF64::new(value).ok()
+pub fn exact_decimal_number(decimal: Decimal) -> Option<FiniteF64> {
+    FiniteF64::new(decimal.exact_f64()?).ok()
 }
 
-/// Whether the shortest round-trip spelling of a finite binary64 is
-/// exactly this decimal, including the sign of zero.
-pub fn decimal_matches_f64(decimal: Decimal, number: f64) -> bool {
+/// A float supplied to a cell setter is published as its shortest decimal
+/// spelling. Use the same admission rule on the overlay as on reopen.
+#[must_use]
+pub fn stored_number_operand(number: f64) -> Option<FiniteF64> {
+    let stored = decode_decimal(&decimal128_le(number).ok()?).ok()?;
+    exact_decimal_number(stored)
+}
+
+// Older formula writers serialized a binary64 result as its shortest
+// decimal spelling. Only invert that encoding for a formula cache, and
+// require proof that re-encoding recovers the original field exactly.
+// Source cell operands never take this compatibility path.
+fn legacy_formula_number(decimal: Decimal) -> Option<FiniteF64> {
+    use std::io::Write as _;
+    if let Some(value) = exact_decimal_number(decimal) {
+        return Some(value);
+    }
+    let mut buffer = [0u8; 48];
+    let mut out = std::io::Cursor::new(&mut buffer[..]);
+    write!(out, "{decimal}").ok()?;
+    let len = out.position() as usize;
+    let candidate = std::str::from_utf8(&buffer[..len])
+        .ok()?
+        .parse::<f64>()
+        .ok()?;
+    matches_decimal_encoding(decimal, candidate)
+        .then(|| FiniteF64::new(candidate).ok())
+        .flatten()
+}
+
+/// Whether writing a binary64 cell would produce these decimal bytes,
+/// including the sign of zero. Use [`Decimal::exact_f64`] for arithmetic
+/// or numeric equality. A shortest encoding can differ from the actual value.
+pub fn matches_decimal_encoding(decimal: Decimal, number: f64) -> bool {
     decimal128_le(number).is_ok_and(|bytes| bytes == encode_decimal(decimal))
 }
 
@@ -3313,7 +3380,17 @@ mod tests {
     fn non_roundtripping_decimals_never_become_numeric_cache_operands() {
         let source = BncCell::minimal().encode(&TEST_LIMITS).unwrap();
         let view = BncCellView::parse(&source, &TEST_LIMITS).unwrap();
-        for spelling in ["9007199254740993", "123456789012345.12", "1e-400", "-1e400"] {
+        for spelling in [
+            "9007199254740993",
+            "123456789012345.12",
+            "1e-400",
+            "-1e400",
+            "1000000000000000100",
+            "1e23",
+            "123456789012345.1",
+            "900719925474099.1",
+            "0.1",
+        ] {
             let decimal = spelling.parse().unwrap();
             let input = ScalarValue::Decimal(decimal);
             let bytes = view.rewrite_scalar(input, &TEST_LIMITS).unwrap();
@@ -3336,6 +3413,38 @@ mod tests {
     }
 
     #[test]
+    fn legacy_and_new_formula_results_are_binary64_even_at_display_ties() {
+        for number in [
+            1_000_000_000_000_000.0 + 0.25,
+            1_000_000_000_000_000.0 + 0.75,
+            123_456_789_012_345.0 + 0.125,
+            0.1,
+            f64::MAX,
+        ] {
+            let mut original = BncCell::minimal();
+            original.set_number(number).unwrap();
+            original.set_formula_reference(1);
+            let legacy = original.encode(&TEST_LIMITS).unwrap();
+            let old = BncCellView::parse(&legacy, &TEST_LIMITS).unwrap();
+            let expected = CachedScalar::Number(finite(number));
+            assert_eq!(old.cached_scalar(), Some(expected));
+            let updated = old.rewrite_formula_cache(expected, &TEST_LIMITS).unwrap();
+            let reopened = BncCellView::parse(&updated, &TEST_LIMITS).unwrap();
+            assert_eq!(reopened.cached_scalar(), Some(expected));
+            assert_eq!(
+                old.plan_formula_cache_rewrite(expected).unwrap().output_len,
+                Some(updated.len())
+            );
+            if stored_number_operand(number).is_none() {
+                assert_eq!(
+                    reopened.field(NUMBER_FLAG),
+                    Some(number.to_le_bytes().as_slice())
+                );
+            }
+        }
+    }
+
+    #[test]
     fn decimal128_rounds_once_and_preserves_signed_zero() {
         let amounts = (1..=100).map(|i| i as f64 / 100.0).chain([
             -0.0,
@@ -3354,7 +3463,7 @@ mod tests {
         for value in amounts {
             let bytes = decimal128_le(value).unwrap();
             assert_eq!(
-                read_decimal128_le(&bytes).unwrap().to_bits(),
+                read_decimal128_le_lossy(&bytes).unwrap().to_bits(),
                 value.to_bits(),
                 "{value}"
             );
@@ -3364,7 +3473,7 @@ mod tests {
         let encoded = coefficient
             | (((DECIMAL128_EXPONENT_BIAS - 33) as u128) << DECIMAL128_COEFFICIENT_BITS);
         assert_eq!(
-            read_decimal128_le(&encoded.to_le_bytes()).unwrap(),
+            read_decimal128_le_lossy(&encoded.to_le_bytes()).unwrap(),
             1.0 + f64::EPSILON
         );
     }
@@ -3647,7 +3756,7 @@ mod tests {
         decimal128_overflow[15] = 0x7f;
         non_finite_decimal.extend_from_slice(&decimal128_overflow);
         assert!(BncCell::parse(&non_finite_decimal, &TEST_LIMITS).is_err());
-        assert!(read_decimal128_le(&decimal128_overflow).is_err());
+        assert!(read_decimal128_le_lossy(&decimal128_overflow).is_err());
 
         for (cell_type, field) in [
             (CELL_TYPE_DATE, DATE_FLAG),

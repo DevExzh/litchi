@@ -67,6 +67,8 @@ pub enum Error {
         /// Elements or bytes requested.
         amount: usize,
     },
+    /// A numeric literal cannot be represented exactly by the formula engine.
+    InexactLiteral,
     /// The function name is not in the authorable Numbers subset.
     UnsupportedFunction,
     /// The function argument count is invalid.
@@ -96,6 +98,9 @@ impl fmt::Display for Error {
                     formatter,
                     "could not allocate {amount} units for a Numbers formula"
                 )
+            },
+            Self::InexactLiteral => {
+                formatter.write_str("Numbers cannot evaluate this numeric literal exactly")
             },
             Self::UnsupportedFunction => {
                 formatter.write_str("unsupported Numbers formula function")

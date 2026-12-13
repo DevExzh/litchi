@@ -190,10 +190,12 @@ impl Input {
         match (self, value) {
             (Self::Text(left), Value::Text(right)) => left == right,
             (Self::Decimal(left), Value::Decimal(right)) => left == right,
-            (Self::Number(right), Value::Decimal(left))
-            | (Self::Decimal(left), Value::Number(right)) => {
-                litchi_numbers_wire::decimal_matches_f64(*left, right.get())
+            (Self::Number(input), Value::Decimal(stored)) => {
+                litchi_numbers_wire::matches_decimal_encoding(*stored, input.get())
             },
+            (Self::Decimal(input), Value::Number(stored)) => input
+                .exact_f64()
+                .is_some_and(|number| number.to_bits() == stored.get().to_bits()),
             (Self::Number(left), Value::Number(right)) => {
                 left.get().to_bits() == right.get().to_bits()
             },

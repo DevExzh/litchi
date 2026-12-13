@@ -175,6 +175,14 @@ fn decode_bnc(source: &[u8], limits: &Limits) -> Result<CellValueSource, DecodeE
         StoredValue::Empty => ValueSource::Empty,
         StoredValue::Number => match (cell.decimal, cell.cached_scalar()) {
             (Some(decimal), Some(CachedScalar::Unsupported(_))) => ValueSource::Decimal(decimal),
+            // An exactly representable binary value can have a shorter
+            // display spelling denoting a different decimal at a tie.
+            (Some(decimal), Some(CachedScalar::Number(value)))
+                if decimal.coefficient() >= 1_000_000_000_000_000
+                    && !crate::matches_decimal_encoding(decimal, value.get()) =>
+            {
+                ValueSource::Decimal(decimal)
+            },
             (_, scalar) => decode_bnc_number(scalar)?,
         },
         StoredValue::Text(identifier) => ValueSource::Text(identifier),

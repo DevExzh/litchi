@@ -552,3 +552,26 @@ fn volatile_state_count(source: &[u8]) -> TestResult<u64> {
     }
     Err(io::Error::other("no engine").into())
 }
+
+#[test]
+fn non_binary_decimal_refuses_a_rounded_highlight_result() -> TestResult {
+    use litchi_numbers::cell::conditional_highlight::{Error, Refusal};
+    use litchi_numbers::table::cells::Input;
+
+    let source = Package::new()
+        .edit_table_cells(0usize, 0usize)?
+        .set_a1("A1", Input::decimal("1e-400")?)?
+        .commit()?
+        .into_package();
+    let before = exact_bytes(&source)?;
+    let result = source
+        .edit_table_cell_conditional_highlights(0usize, 0usize)?
+        .set(At::new(0, 0), [fill_rule(Condition::NumberIsPositive)?])?
+        .commit();
+    assert!(matches!(
+        result,
+        Err(Error::Refused(Refusal::UnsupportedSource))
+    ));
+    assert_eq!(exact_bytes(&source)?, before);
+    Ok(())
+}

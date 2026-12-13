@@ -691,6 +691,11 @@ fn cell_value<P: TableLeaf>(
                 ConditionalCellValue::Checkbox(value)
             },
             Some(CachedScalar::Boolean(value)) => ConditionalCellValue::Boolean(value),
+            // An exact decimal outside the scalar domain is still a
+            // number. Treating it as Other would cache a false rule result.
+            Some(CachedScalar::Unsupported(_)) if cell.stored_value() == StoredValue::Number => {
+                return Err(Error::Refused(Refusal::UnsupportedSource));
+            },
             _ => ConditionalCellValue::Other,
         },
     })

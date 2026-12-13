@@ -33,7 +33,8 @@ impl Expression {
     ///
     /// # Errors
     ///
-    /// [`Error::Syntax`] for text outside the accepted language (including
+    /// [`Error::InexactLiteral`] for numeric literals that the formula engine
+    /// cannot represent exactly, [`Error::Syntax`] for text outside the accepted language (including
     /// cross-table references), [`Error::UnsupportedFunction`] or
     /// [`Error::InvalidArity`] for a function outside the authorable subset,
     /// and the construction errors of the individual expression builders.
@@ -256,10 +257,13 @@ impl Parser<'_> {
         }
         let literal = std::str::from_utf8(&self.source[start..self.offset])
             .map_err(|_| Error::Syntax { offset: start })?;
-        let value: f64 = literal
-            .parse()
-            .map_err(|_| Error::Syntax { offset: start })?;
-        Expression::number(value)
+        let decimal = literal
+            .parse::<crate::cell::Decimal>()
+            .map_err(|err| match err {
+                crate::cell::DecimalError::Syntax => Error::Syntax { offset: start },
+                crate::cell::DecimalError::Range => Error::InexactLiteral,
+            })?;
+        Expression::number(decimal.exact_f64().ok_or(Error::InexactLiteral)?)
     }
 
     fn text(&mut self) -> Result<Expression, Error> {

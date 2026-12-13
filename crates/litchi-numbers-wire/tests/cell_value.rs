@@ -925,7 +925,10 @@ fn projection_is_copy_drop_free_and_survives_source_storage() {
         );
         decode_cell_value(&source, &TEST_LIMITS).expect("cell source should decode")
     };
-    assert_value(decoded.value, ValueSource::Number(finite(12.345)));
+    assert_eq!(
+        decoded.value,
+        ValueSource::Decimal("12.345".parse().unwrap())
+    );
     assert_eq!(decoded.comment_identifier, Some(9));
 }
 

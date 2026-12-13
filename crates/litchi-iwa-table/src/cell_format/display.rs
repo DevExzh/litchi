@@ -428,7 +428,7 @@ fn rewrite_display_cell_metadata(
         .map_err(|_| Error::InvalidSource { path })?;
     let source_value = cell.stored_value();
     let source_cache = cell
-        .cached_scalar()
+        .scalar_snapshot()
         .map_err(|_| Error::InvalidSource { path })?;
     let source_numeric_type = cell.numeric_cell_type();
     cell.set_number_or_percentage_format_identifier_preserving_value(desired_identifier)
@@ -459,7 +459,7 @@ fn charge_owned_bnc_parse(
 
 fn verify_display_cell_metadata(
     source_value: litchi_numbers_wire::StoredValue,
-    source_cache: Option<litchi_numbers_wire::CachedScalar>,
+    source_cache: litchi_numbers_wire::ScalarSnapshot,
     source_numeric_type: Option<NumericCellType>,
     candidate_cell: &BncCell,
     desired_identifier: Option<u32>,
@@ -467,7 +467,7 @@ fn verify_display_cell_metadata(
     let expected_explicit =
         desired_identifier.map_or(0, |_| litchi_numbers_wire::EXPLICIT_DECIMAL_FORMAT);
     if source_value != candidate_cell.stored_value()
-        || candidate_cell.cached_scalar().ok() != Some(source_cache)
+        || candidate_cell.scalar_snapshot().ok() != Some(source_cache)
     {
         return Err(Error::Verification);
     }
@@ -515,7 +515,7 @@ fn rewrite_date_time_cell_metadata(
         .map_err(|_| Error::InvalidSource { path })?;
     let source_value = cell.stored_value();
     let source_cache = cell
-        .cached_scalar()
+        .scalar_snapshot()
         .map_err(|_| Error::InvalidSource { path })?;
     let source_numeric_type = cell.numeric_cell_type();
     if !cell.is_date_time_format_compatible() {
@@ -541,7 +541,7 @@ fn rewrite_date_time_cell_metadata(
 
 fn verify_date_time_cell_metadata(
     source_value: litchi_numbers_wire::StoredValue,
-    source_cache: Option<litchi_numbers_wire::CachedScalar>,
+    source_cache: litchi_numbers_wire::ScalarSnapshot,
     source_numeric_type: Option<NumericCellType>,
     candidate_cell: &BncCell,
     desired_identifier: Option<u32>,
@@ -549,7 +549,7 @@ fn verify_date_time_cell_metadata(
     let expected_explicit =
         desired_identifier.map_or(0, |_| litchi_numbers_wire::EXPLICIT_DATE_TIME_FORMAT);
     if source_value != candidate_cell.stored_value()
-        || candidate_cell.cached_scalar().ok() != Some(source_cache)
+        || candidate_cell.scalar_snapshot().ok() != Some(source_cache)
         || candidate_cell.numeric_cell_type() != source_numeric_type
         || !candidate_cell.is_date_time_format_compatible()
         || !candidate_cell.has_only_date_time_format_metadata()
@@ -601,7 +601,7 @@ fn rewrite_duration_cell_metadata(
         .map_err(|_| Error::InvalidSource { path })?;
     let source_value = cell.stored_value();
     let source_cache = cell
-        .cached_scalar()
+        .scalar_snapshot()
         .map_err(|_| Error::InvalidSource { path })?;
     let source_secondary = cell.secondary_format_identifier();
     if !cell.is_duration_format_compatible() || !cell.has_only_duration_format_metadata() {
@@ -627,7 +627,7 @@ fn rewrite_duration_cell_metadata(
 
 fn verify_duration_cell_metadata(
     source_value: litchi_numbers_wire::StoredValue,
-    source_cache: Option<litchi_numbers_wire::CachedScalar>,
+    source_cache: litchi_numbers_wire::ScalarSnapshot,
     source_secondary: Option<u32>,
     candidate_cell: &BncCell,
     desired_identifier: Option<u32>,
@@ -637,7 +637,7 @@ fn verify_duration_cell_metadata(
         litchi_numbers_wire::explicit_duration_format_flags(expected_secondary.is_some())
     });
     if source_value != candidate_cell.stored_value()
-        || candidate_cell.cached_scalar().ok() != Some(source_cache)
+        || candidate_cell.scalar_snapshot().ok() != Some(source_cache)
         || !candidate_cell.is_duration_format_compatible()
         || !candidate_cell.has_only_duration_format_metadata()
     {
@@ -688,7 +688,7 @@ fn rewrite_currency_cell_metadata(
         .map_err(|_| Error::InvalidSource { path })?;
     let source_value = cell.stored_value();
     let source_cache = cell
-        .cached_scalar()
+        .scalar_snapshot()
         .map_err(|_| Error::InvalidSource { path })?;
     let source_secondary = cell.secondary_format_identifier();
     cell.set_currency_format_identifier_preserving_value(desired_identifier)
@@ -709,7 +709,7 @@ fn rewrite_currency_cell_metadata(
 
 fn verify_currency_cell_metadata(
     source_value: litchi_numbers_wire::StoredValue,
-    source_cache: Option<litchi_numbers_wire::CachedScalar>,
+    source_cache: litchi_numbers_wire::ScalarSnapshot,
     source_secondary: Option<u32>,
     candidate_cell: &BncCell,
     desired_identifier: Option<u32>,
@@ -719,7 +719,7 @@ fn verify_currency_cell_metadata(
         litchi_numbers_wire::explicit_currency_format_flags(expected_secondary.is_some())
     });
     if source_value != candidate_cell.stored_value()
-        || candidate_cell.cached_scalar().ok() != Some(source_cache)
+        || candidate_cell.scalar_snapshot().ok() != Some(source_cache)
     {
         return Err(Error::Verification);
     }
@@ -948,7 +948,7 @@ fn rewrite_text_cell_metadata(
         .map_err(|_| Error::InvalidSource { path })?;
     let source_value = cell.stored_value();
     let source_cache = cell
-        .cached_scalar()
+        .scalar_snapshot()
         .map_err(|_| Error::InvalidSource { path })?;
     let metadata = if cell.cell_format_kind() == Some(litchi_numbers_wire::TEXT_CELL_FORMAT_KIND) {
         Some(validate_text_cell_metadata(source, &cell, path)?)
@@ -1014,7 +1014,10 @@ fn rewrite_text_cell_metadata(
     let candidate = BncCell::parse(&output, &crate::cell_format::bnc_limits_for_source(&output))
         .map_err(|_| Error::Verification)?;
     if candidate.stored_value() != source_value
-        || candidate.cached_scalar().map_err(|_| Error::Verification)? != source_cache
+        || candidate
+            .scalar_snapshot()
+            .map_err(|_| Error::Verification)?
+            != source_cache
     {
         return Err(Error::Verification);
     }

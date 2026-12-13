@@ -410,7 +410,7 @@ impl Edit<'_> {
                 Value::Number(number) => match stored {
                     Some(Read::Number(value)) => value.get() == *number,
                     Some(Read::Decimal(value)) => {
-                        litchi_numbers_wire::decimal_matches_f64(*value, *number)
+                        litchi_numbers_wire::matches_decimal_encoding(*value, *number)
                     },
                     _ => false,
                 },

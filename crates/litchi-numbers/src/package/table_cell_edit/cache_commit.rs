@@ -1130,12 +1130,17 @@ pub(super) fn prepare_final_cache(
         for change in changes {
             let value = match change.input_ref() {
                 None => cache::FinalValue::clear(),
-                Some(Input::Decimal(value)) => litchi_numbers_wire::decimal_number(*value)
+                Some(Input::Decimal(value)) => litchi_numbers_wire::exact_decimal_number(*value)
                     .map_or_else(
                         cache::FinalValue::unrepresentable,
                         cache::FinalValue::number,
                     ),
-                Some(Input::Number(value)) => cache::FinalValue::number(to_native(*value)),
+                Some(Input::Number(value)) => {
+                    litchi_numbers_wire::stored_number_operand(value.get()).map_or_else(
+                        cache::FinalValue::unrepresentable,
+                        cache::FinalValue::number,
+                    )
+                },
                 Some(Input::Boolean(value)) => cache::FinalValue::boolean(*value),
                 Some(Input::Text(_)) => cache::FinalValue::aggregate_ignored(),
                 Some(Input::Date(value)) => cache::FinalValue::date(to_native(*value)),
@@ -1233,12 +1238,17 @@ pub(super) fn prepare_final_overlay(
             let value = match change.input_ref() {
                 Some(Input::Formula { .. }) => continue,
                 None => cache::FinalValue::clear(),
-                Some(Input::Decimal(value)) => litchi_numbers_wire::decimal_number(*value)
+                Some(Input::Decimal(value)) => litchi_numbers_wire::exact_decimal_number(*value)
                     .map_or_else(
                         cache::FinalValue::unrepresentable,
                         cache::FinalValue::number,
                     ),
-                Some(Input::Number(value)) => cache::FinalValue::number(to_native(*value)),
+                Some(Input::Number(value)) => {
+                    litchi_numbers_wire::stored_number_operand(value.get()).map_or_else(
+                        cache::FinalValue::unrepresentable,
+                        cache::FinalValue::number,
+                    )
+                },
                 Some(Input::Boolean(value)) => cache::FinalValue::boolean(*value),
                 Some(Input::Text(_)) => cache::FinalValue::aggregate_ignored(),
                 Some(Input::Date(value)) => cache::FinalValue::date(to_native(*value)),
@@ -1438,7 +1448,12 @@ impl SemanticBaseline {
             };
             match cell.value() {
                 Value::Empty => {},
-                Value::Decimal(_) => unsupported.push(coordinate),
+                Value::Decimal(decimal) => {
+                    match litchi_numbers_wire::exact_decimal_number(*decimal) {
+                        Some(value) => values.push((coordinate, cache::ScalarValue::Number(value))),
+                        None => unsupported.push(coordinate),
+                    }
+                },
                 Value::Number(value) => {
                     values.push((coordinate, cache::ScalarValue::Number(to_native(*value))))
                 },
@@ -1611,9 +1626,13 @@ impl cache::CacheBaseline for FinalBaseline<'_> {
             .view(crate::table::At::new(coordinate.row, coordinate.column))
         {
             crate::table::View::Missing | crate::table::View::Stored(Value::Empty) => Ok(None),
-            crate::table::View::Stored(Value::Decimal(_)) => Err(
-                cache::Error::UnsupportedDependency(cache::Unsupported::CacheType),
-            ),
+            crate::table::View::Stored(Value::Decimal(decimal)) => {
+                litchi_numbers_wire::exact_decimal_number(*decimal)
+                    .map(|value| Some(cache::ScalarValue::Number(value)))
+                    .ok_or(cache::Error::UnsupportedDependency(
+                        cache::Unsupported::CacheType,
+                    ))
+            },
             crate::table::View::Stored(Value::Number(value)) => {
                 Ok(Some(cache::ScalarValue::Number(to_native(*value))))
             },

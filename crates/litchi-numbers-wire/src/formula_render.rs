@@ -151,7 +151,7 @@ where
                 )?)
             },
             FormulaNode::Number { bits } => {
-                let value = fallible_formula_display(f64::from_bits(bits), &renderer, budget)?;
+                let value = fallible_number_literal(f64::from_bits(bits), &renderer, budget)?;
                 Some(renderer.owned_expr(value, budget)?)
             },
             FormulaNode::Boolean(value) | FormulaNode::Token(value) => {
@@ -412,7 +412,7 @@ where
                 Some(self.renderer.unary("(", operand, ")%", self.budget)?)
             },
             FormulaRenderEvent::Number { value } => Some(self.renderer.owned_expr(
-                fallible_formula_display(value, &self.renderer, self.budget)?,
+                fallible_number_literal(value, &self.renderer, self.budget)?,
                 self.budget,
             )?),
             FormulaRenderEvent::String(value) => Some(self.renderer.owned_expr(
@@ -1059,6 +1059,23 @@ where
         .map_err(|_| budget.allocation("Numbers formula owned text", value.len()))?;
     owned.push_str(value);
     Ok(owned)
+}
+
+fn fallible_number_literal<B: FormulaEventRenderBudget>(
+    value: f64,
+    renderer: &FormulaRenderer,
+    budget: &B,
+) -> RenderResult<String, B> {
+    if let Some((coefficient, exponent)) = numbers_formula_codec::exact_formula_decimal(value)
+        && let Ok(decimal) = litchi_iwa_common::table::cell::value::Decimal::new(
+            value.is_sign_negative(),
+            coefficient,
+            exponent,
+        )
+    {
+        return fallible_formula_display(decimal, renderer, budget);
+    }
+    fallible_formula_display(value, renderer, budget)
 }
 
 fn fallible_formula_display<B>(

@@ -69,6 +69,15 @@ pub use litchi_iwa_common::table::cell::value::{
     APPLE_EPOCH_UNIX_OFFSET_SECONDS, Decimal, DecimalError, FiniteF64, FiniteF64Error, Type,
     Update, Value,
 };
+/// Return the exact decimal128 value of a binary64 scalar, if it fits.
+/// This is the inverse of [`Decimal::exact_f64`], including signed zero.
+#[must_use]
+pub fn exact_decimal(value: f64) -> Option<Decimal> {
+    let (coefficient, exponent) =
+        litchi_iwa_protos::numbers_formula_codec::exact_formula_decimal(value)?;
+    Decimal::new(value.is_sign_negative(), coefficient, exponent).ok()
+}
+
 /// Native BNC adapters stay crate-private.  Their wire/common finite scalar
 /// is converted to the shared semantic [`FiniteF64`] at this boundary.
 pub(crate) mod wire {

@@ -226,20 +226,14 @@ impl Value {
         }
     }
 
-    /// Converts numeric-compatible values to binary64 without allocating.
-    ///
-    /// This is a lossy accessor. A decimal may round to a nearby value or
-    /// signed zero, and overflow returns `None`. Match [`Value::Decimal`]
-    /// directly to preserve its full precision and exponent.
+    /// Convert a scalar to binary64 only when no precision would be lost.
+    /// Match [`Value::Decimal`] to retain the full base-ten value.
     #[must_use]
-    pub fn as_number(&self) -> Option<f64> {
+    pub fn exact_f64(&self) -> Option<f64> {
         match self {
             Self::Number(value) | Self::Date(value) | Self::Duration(value) => Some(value.get()),
-            Self::Decimal(value) => value.as_f64(),
-            Self::Text(value) => value
-                .parse::<f64>()
-                .ok()
-                .filter(|parsed| parsed.is_finite()),
+            Self::Decimal(value) => value.exact_f64(),
+            Self::Text(value) => value.parse::<Decimal>().ok()?.exact_f64(),
             Self::Boolean(value) => Some(if *value { 1.0 } else { 0.0 }),
             Self::Empty | Self::Formula(_) | Self::Error(_) => None,
         }
@@ -366,19 +360,22 @@ mod tests {
             Some(APPLE_EPOCH_UNIX_OFFSET_SECONDS + 123.5)
         );
         assert_eq!(Value::Text("true".to_owned()).as_boolean(), Some(true));
-        assert_eq!(Value::Text("123.45".to_owned()).as_number(), Some(123.45));
+        assert_eq!(Value::Text("123.45".to_owned()).exact_f64(), None);
+        assert_eq!(Value::Text("123.5".to_owned()).exact_f64(), Some(123.5));
     }
 
     #[test]
-    fn numeric_projection_can_round_without_changing_the_exact_cell() {
+    fn rounding_requires_an_explicit_lossy_projection() {
         for (input, rounded) in [
             ("9007199254740993", Some(9007199254740992.0_f64)),
             ("-1e-400", Some(-0.0)),
             ("1e400", None),
         ] {
-            let value = Value::Decimal(input.parse().unwrap());
+            let decimal = input.parse::<Decimal>().unwrap();
+            let value = Value::Decimal(decimal);
+            assert_eq!(value.exact_f64(), None);
             assert_eq!(
-                value.as_number().map(f64::to_bits),
+                decimal.to_f64_lossy().map(f64::to_bits),
                 rounded.map(f64::to_bits)
             );
             assert_eq!(value.as_boolean(), Some(true));

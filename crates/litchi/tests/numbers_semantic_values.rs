@@ -33,7 +33,7 @@ fn semantic_numbers_namespace_exposes_typed_values_without_package_types() {
 
     let number = Value::number(42.0).expect("finite semantic values are accepted");
     assert_eq!(number.cell_type(), Type::Number);
-    assert_eq!(number.as_number(), Some(42.0));
+    assert_eq!(number.exact_f64(), Some(42.0));
     assert_eq!(At::from_a1("B2").unwrap().to_string(), "B2");
     assert_eq!(Area::from_a1("B2:C3").unwrap().area(), Some(4));
     assert_eq!(Dimensions::new(4, 5).area(), Some(20));
