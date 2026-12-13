@@ -312,6 +312,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- Strict ODT and RTF export to DOC and DOCX identifies application-dependent source defaults before saving. ODT findings name missing page dimensions, writing direction or pair kerning. RTF findings identify East Asian text without an explicit type size.
+- The public DOC header and footer mask constant `litchi_doc::sprm_operations::SPRM_S_GPRF_IHDT` changed from `0x300E` to `0x3014` to avoid changing the page number format. Update stored opcode values if you use the numeric constant directly.
 - PPT opens and text reads reuse parsed records. Presentations can borrow a contiguous document stream from sealed input when the retained buffer capacity is at most twice the document size. Retained in-memory PPT files share one deferred picture load across concurrent image queries. Native callers can opt in with `litchi_ppt::OpenOptions::defer_pictures`.
 - Separate source-backed DOCX paragraph appends share unchanged XML and paragraph indexes. Atomic edits group consecutive appends, removals and moves. Native DOC edits reuse paragraph positions across text changes and appends.
 - Format detection and opening skip the flat OpenDocument XML probe on inputs with ZIP, compound-file or RTF signatures.
