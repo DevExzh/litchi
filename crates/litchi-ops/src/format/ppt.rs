@@ -308,7 +308,17 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
     GapSpec {
         subject: Subject::OperationWire {
             verb: "add",
-            element: "table",
+            element: "tr",
+            context: "table-layout",
+        },
+        code: Code::UnsupportedCapability,
+        follow_up: "Insert one empty row or column at a position, start or end",
+        reason: "Table edits require a top-level rectangular grid with independent cell shapes, native row heights, no divider lines and no dependent records. A drawing must have room in its shape identifier cluster.",
+    },
+    GapSpec {
+        subject: Subject::OperationWire {
+            verb: "add",
+            element: "col",
             context: "table-layout",
         },
         code: Code::UnsupportedCapability,
@@ -318,7 +328,17 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
     GapSpec {
         subject: Subject::OperationWire {
             verb: "remove",
-            element: "table",
+            element: "tr",
+            context: "table-layout",
+        },
+        code: Code::UnsupportedCapability,
+        follow_up: "Select a single row or column of an unmerged rectangular table",
+        reason: "The grid must retain at least one row and one column. Divider lines and dependent records prevent removal.",
+    },
+    GapSpec {
+        subject: Subject::OperationWire {
+            verb: "remove",
+            element: "col",
             context: "table-layout",
         },
         code: Code::UnsupportedCapability,

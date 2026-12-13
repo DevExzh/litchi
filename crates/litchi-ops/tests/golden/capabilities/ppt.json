@@ -4061,7 +4061,16 @@
     {
       "subject": "operation",
       "verb": "add",
-      "element": "table",
+      "element": "tr",
+      "context": "table-layout",
+      "code": "unsupported_capability",
+      "followUp": "Insert one empty row or column at a position, start or end",
+      "reason": "Table edits require a top-level rectangular grid with independent cell shapes, native row heights, no divider lines and no dependent records. A drawing must have room in its shape identifier cluster."
+    },
+    {
+      "subject": "operation",
+      "verb": "add",
+      "element": "col",
       "context": "table-layout",
       "code": "unsupported_capability",
       "followUp": "Insert one empty row or column at a position, start or end",
@@ -4070,7 +4079,16 @@
     {
       "subject": "operation",
       "verb": "remove",
-      "element": "table",
+      "element": "tr",
+      "context": "table-layout",
+      "code": "unsupported_capability",
+      "followUp": "Select a single row or column of an unmerged rectangular table",
+      "reason": "The grid must retain at least one row and one column. Divider lines and dependent records prevent removal."
+    },
+    {
+      "subject": "operation",
+      "verb": "remove",
+      "element": "col",
       "context": "table-layout",
       "code": "unsupported_capability",
       "followUp": "Select a single row or column of an unmerged rectangular table",
