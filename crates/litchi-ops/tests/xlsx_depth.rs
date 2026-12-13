@@ -582,3 +582,119 @@ fn linked_data_bar_settings_are_bound_to_their_classic_rule() {
         }
     }
 }
+
+#[test]
+fn x14_list_source_edit_preserves_the_other_worksheet_and_core_validation() {
+    let bytes = include_bytes!(
+        "../../../test-data/libreoffice-core/sc/qa/unit/data/xlsx/invalid_ext_data_validation.xlsx"
+    );
+    let file = litchi_ops::open_bytes(bytes.to_vec()).unwrap();
+    let target = "/sheet[2]/dataValidation[2]";
+    let updated = file
+        .set(target, props! {Key::wire("formula1")=>"=$B$1:$B$5"})
+        .unwrap();
+    for mode in [SourceMode::Auto, SourceMode::Eager] {
+        let read = reopen(&updated, mode);
+        assert_eq!(
+            property(&read, target, "formula1").as_deref(),
+            Some("$B$1:$B$5")
+        );
+        for path in ["/sheet[1]/dataValidation[1]", "/sheet[2]/dataValidation[1]"] {
+            assert_eq!(
+                property(&read, path, "formula1"),
+                property(&file, path, "formula1")
+            );
+        }
+    }
+}
+
+#[cfg(feature = "conversion")]
+#[test]
+fn conversion_reports_unrepresentable_rule_styles_and_chart_edits() {
+    use litchi_convert::{Category, OnLoss, Options};
+    let strict = Options::new().on_loss(OnLoss::Fail);
+    for (from, to, bytes) in [
+        (
+            FileFormat::Xlsx,
+            FileFormat::Xlsb,
+            include_bytes!("../../../test-data/microsoft-office/excel/excel-chart-families.xlsx")
+                .as_slice(),
+        ),
+        (
+            FileFormat::Xlsb,
+            FileFormat::Xlsx,
+            include_bytes!("../../../test-data/microsoft-office/excel/excel-chart-families.xlsb")
+                .as_slice(),
+        ),
+    ] {
+        let chart = litchi_ops::open_bytes(bytes.to_vec())
+            .unwrap()
+            .set(LINE, line_style())
+            .unwrap();
+        let rules = cf_source(from)
+            .set(
+                "/Sheet1/cf[1]",
+                props! {Key::wire("dxfId")=>1, Key::wire("priority")=>2},
+            )
+            .unwrap();
+        for (source, category) in [
+            (chart, Category::Charts),
+            (rules, Category::ConditionalFormatting),
+        ] {
+            let converted = source.convert_to(to).unwrap();
+            assert!(
+                converted
+                    .report
+                    .findings()
+                    .iter()
+                    .any(|f| f.category == category),
+                "{:?}",
+                converted.report.findings()
+            );
+            let reopened = litchi_ops::open_bytes(converted.output).unwrap();
+            assert_eq!(reopened.format(), Some(to));
+            assert!(matches!(
+                litchi_convert::convert(&source.to_bytes().unwrap(), to, &strict),
+                Err(litchi_convert::Error::LossRefused { .. })
+            ));
+        }
+    }
+}
+
+#[test]
+fn refusing_a_duplicate_drawing_identifier_is_atomic() {
+    use litchi_opc::PackURI;
+    let mut source = litchi_ops::create(FileFormat::Xlsx).unwrap();
+    for label in ["North", "South"] {
+        source = source
+            .add(
+                "/Sheet1",
+                NewNode::wire("shape").prop(Key::wire("text"), label),
+            )
+            .unwrap()
+            .file;
+    }
+    let mut opc = litchi_xlsx::Package::from_bytes(&source.to_bytes().unwrap())
+        .unwrap()
+        .into_plain_opc();
+    let uri = PackURI::new("/xl/drawings/drawing1.xml").unwrap();
+    let part = opc.get_part_mut(&uri).unwrap();
+    let xml = std::str::from_utf8(part.blob()).unwrap();
+    let ids: Vec<_> = xml
+        .split("cNvPr id=\"")
+        .skip(1)
+        .map(|s| s.split('"').next().unwrap())
+        .collect();
+    assert_eq!(ids.len(), 2);
+    let xml = xml.replace(
+        &format!("cNvPr id=\"{}\"", ids[1]),
+        &format!("cNvPr id=\"{}\"", ids[0]),
+    );
+    part.set_blob(xml.into_bytes());
+    let mut bytes = Vec::new();
+    opc.write_to(&mut bytes).unwrap();
+    let source = litchi_ops::open_bytes(bytes).unwrap();
+    let before = source.to_bytes().unwrap();
+    assert!(source.set("/Sheet1/shape[1]", style()).is_err());
+    assert_eq!(source.to_bytes().unwrap(), before);
+}
