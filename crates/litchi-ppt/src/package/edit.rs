@@ -856,6 +856,16 @@ impl Edit {
         })
     }
 
+    /// Assign an opaque solid RGB background to one slide. A changed fill
+    /// overrides just the background part of its master inheritance.
+    ///
+    /// # Errors
+    ///
+    /// Refuses missing, patterned, translucent or ambiguous backgrounds.
+    pub fn set_slide_background(&mut self, position: Position, rgb: [u8; 3]) -> Result<()> {
+        self.stage(1, |inner| inner.set_slide_background(position, rgb))
+    }
+
     /// Insert or remove a row or column, or merge cells in a native table.
     ///
     /// # Errors

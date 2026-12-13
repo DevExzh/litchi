@@ -118,6 +118,7 @@ impl ShapeValues {
 
 #[derive(Debug, Clone, Default)]
 struct SlideValues {
+    background: Option<[u8; 3]>,
     layout: Option<litchi_ppt::writer::spec::SlideLayoutType>,
     master_id: Option<u32>,
     speed: Option<litchi_ppt::TransitionSpeed>,
@@ -139,6 +140,7 @@ struct ShapePlan {
 
 #[derive(Debug, Clone, Copy)]
 struct SlidePlan {
+    background: Option<[u8; 3]>,
     insert_timing: bool,
     layout: Option<litchi_ppt::writer::spec::SlideLayoutType>,
     master_id: Option<u32>,
@@ -1686,6 +1688,7 @@ fn build_plans(
                 insert_timing,
                 position,
                 layout: values.layout,
+                background: values.background,
                 master_id: values.master_id,
                 hidden: values.hidden,
                 advance,
@@ -1996,6 +1999,17 @@ fn admit_slide_props(props: &Props<'_>, limits: &SemanticLimits) -> Result<Slide
         seen_properties |= bit;
         entry
             .prepare(Operation::Set, value, |setter, value| match setter {
+                SlideSetter::Background => {
+                    let Some(Scalar::Text(name)) = value else {
+                        return Err(invalid_geometry(
+                            "expected an opaque slide background color",
+                        ));
+                    };
+                    values.background = Some(super::styles::paint(name)?.ok_or_else(|| {
+                        invalid_geometry("expected an opaque slide background color")
+                    })?);
+                    Ok(())
+                },
                 SlideSetter::DuplicateFrom => {
                     return Err(invalid_geometry("duplicateFrom requires slide insertion"));
                 },
@@ -2271,7 +2285,9 @@ fn stage_plans(
                     + usize::from(plan.flips != [None; 2])
             },
             Plan::Slide(plan) => {
-                usize::from(plan.hidden.is_some())
+                usize::from(plan.layout.is_some() || plan.master_id.is_some())
+                    + usize::from(plan.background.is_some())
+                    + usize::from(plan.hidden.is_some())
                     + usize::from(plan.advance.is_some())
                     + usize::from(plan.visual.is_some())
             },
@@ -2395,6 +2411,10 @@ fn stage_plans(
             Plan::Slide(plan) => {
                 if plan.layout.is_some() || plan.master_id.is_some() {
                     edit.set_slide_layout(plan.position, plan.layout, plan.master_id)
+                        .map_err(native_edit_error)?;
+                }
+                if let Some(rgb) = plan.background {
+                    edit.set_slide_background(plan.position, rgb)
                         .map_err(native_edit_error)?;
                 }
                 if plan.insert_timing {

@@ -208,3 +208,61 @@ fn attach_and_detach_a_notes_page_without_changing_existing_notes() {
         assert!(file.to_bytes().unwrap() == bytes);
     }
 }
+
+#[test]
+fn a_local_solid_background_preserves_other_master_inheritance() {
+    let source = litchi_ppt::Package::from_bytes(MASTERS).unwrap();
+    let reader = source.presentation().unwrap();
+    let mut layout = reader.slide_at(0).unwrap().unwrap().layout().unwrap();
+    layout.master_background = false;
+    for file in owners(MASTERS) {
+        let updated = change(&file, &["background=#123456"]);
+        assert_eq!(prop(&updated, "background"), "#123456");
+        let bytes = updated.to_bytes().unwrap();
+        let package = litchi_ppt::Package::from_bytes(&bytes).unwrap();
+        let after = package.presentation().unwrap();
+        assert_eq!(after.slide_at(0).unwrap().unwrap().layout(), Some(layout));
+        let sibling =
+            |p: &litchi_ppt::Presentation| p.slide_at(1).unwrap().unwrap().record().clone();
+        assert_eq!(sibling(&after), sibling(&reader));
+        assert_eq!(updated.text().unwrap(), file.text().unwrap());
+        assert!(file.to_bytes().unwrap() == MASTERS);
+        for set in [
+            "background=none",
+            "background=#FFFFFF00",
+            "background=#XYZ123",
+        ] {
+            assert!(
+                file.set(SLIDE, wire_entries(&["transition=wipe", set][..]))
+                    .is_err()
+            );
+            assert!(file.to_bytes().unwrap() == MASTERS);
+        }
+    }
+    let sample = include_bytes!("../../../test-data/ole/ppt/SampleShow.ppt");
+    let file = litchi_ops::open_bytes(sample.to_vec()).unwrap();
+    assert_eq!(
+        file.set(SLIDE, wire_entries(&["background=#123456"][..]))
+            .unwrap_err()
+            .code(),
+        Code::UnsupportedCapability
+    );
+    assert!(file.to_bytes().unwrap() == sample);
+}
+
+#[test]
+fn solid_background_and_timing_share_the_selected_slide() {
+    for file in owners(SHAPES) {
+        let edited = change(
+            &file,
+            &[
+                "background=#654321",
+                "layoutType=titleBody",
+                "transition=wipe",
+            ],
+        );
+        assert_eq!(prop(&edited, "background"), "#654321");
+        assert_eq!(prop(&edited, "layoutType"), "titleBody");
+        assert_eq!(prop(&edited, "transition"), "wipe");
+    }
+}

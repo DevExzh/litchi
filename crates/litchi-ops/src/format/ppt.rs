@@ -138,6 +138,16 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
     GapSpec {
         subject: Subject::OperationWire {
             verb: "set",
+            element: "slide",
+            context: "background-fill",
+        },
+        code: Code::UnsupportedCapability,
+        follow_up: "Use an opaque RGB color on a slide with a solid background",
+        reason: "The slide needs one local background shape with a solid, opaque fill. Changing the color overrides the master background on this slide.",
+    },
+    GapSpec {
+        subject: Subject::OperationWire {
+            verb: "set",
             element: "shape",
             context: "stacking-order",
         },

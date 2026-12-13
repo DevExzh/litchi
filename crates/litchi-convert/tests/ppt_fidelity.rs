@@ -816,3 +816,31 @@ fn moving_a_drawing_object_changes_the_pptx_shape_tree_order() {
     let slide = xml(package.opc().unwrap(), "/ppt/slides/slide1.xml");
     assert!(slide.find("Second box").unwrap() < slide.find("First box").unwrap());
 }
+
+#[test]
+fn a_local_background_survives_the_pptx_master_assignment() {
+    let source = litchi_ppt::Package::from_bytes(include_bytes!(
+        "../../../test-data/poi/test-data/slideshow/slide_master.ppt"
+    ))
+    .unwrap();
+    let mut edit = source.edit().unwrap();
+    edit.set_slide_background(
+        litchi_ppt::slide_order::Position::new(0),
+        [0x12, 0x34, 0x56],
+    )
+    .unwrap();
+    let bytes = edit.commit().unwrap().into_package().to_bytes().unwrap();
+    let converted = convert(&bytes, FileFormat::Pptx, &Options::new()).unwrap();
+    let package = litchi_pptx::Package::from_bytes(&converted.output).unwrap();
+    let slide = xml(package.opc().unwrap(), "/ppt/slides/slide1.xml");
+    let bg = slide
+        .split_once("<p:bg>")
+        .unwrap()
+        .1
+        .split_once("</p:bg>")
+        .unwrap()
+        .0;
+    assert!(bg.contains("<a:srgbClr val=\"123456\""), "{bg}");
+    let other = xml(package.opc().unwrap(), "/ppt/slides/slide2.xml");
+    assert!(!other.contains("123456"));
+}

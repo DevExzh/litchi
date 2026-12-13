@@ -1432,6 +1432,7 @@ pub(super) enum ShapeSetter {
 /// Setter key for the fixed-width slide visibility owner.
 #[derive(Clone, Copy)]
 pub(super) enum SlideSetter {
+    Background,
     DuplicateFrom,
     Layout,
     MasterId,
@@ -1734,6 +1735,8 @@ const fn slide_write_entries() -> [crate::registry::Entry<SlideSetter>; SLIDE_WR
         entries[index] = Entry::read(SLIDE_PROPS[index]);
         if same_name(SLIDE_PROPS[index].name, "hidden") {
             entries[index].access = WriteAccess::Set(SlideSetter::Hidden);
+        } else if same_name(SLIDE_PROPS[index].name, "background") {
+            entries[index].access = WriteAccess::Set(SlideSetter::Background);
         } else if same_name(SLIDE_PROPS[index].name, "layout") {
             entries[index].access = WriteAccess::SetAndAdd(SlideSetter::Layout);
         } else if same_name(SLIDE_PROPS[index].name, "layoutType") {

@@ -53,6 +53,71 @@ fn unsupported(reason: &'static str) -> Error {
 }
 
 impl Transaction {
+    pub(crate) fn set_slide_background(&mut self, position: Position, rgb: [u8; 3]) -> Result<()> {
+        use super::blank::{find_nested, replace_nested};
+        use crate::RecordType;
+        // The background SpContainer is a direct child of the DgContainer.
+        // Ordinary shapes are children of its SpgrContainer.
+        const PATH: &[u16] = &[RecordType::PPDrawing as u16, 0xf002, 0xf004];
+        const ATOM: &[u16] = &[RecordType::SlideAtom as u16];
+        let missing = || unsupported("the slide needs a unique background shape and slide atom");
+        let limits = crate::odraw::limits_for_source(self.source.limits());
+        self.stage_records(Some(position), false, |view| {
+            let source = view.slide.ok_or_else(missing)?.bytes;
+            let atom = find_nested(source, ATOM)?.ok_or_else(missing)?;
+            if atom.len() != 32 || atom[..2] != [2, 0] {
+                return Err(missing());
+            }
+            let shape = find_nested(source, PATH)?.ok_or_else(missing)?;
+            let sp = find_nested(shape, &[RecordKind::Sp.raw()])?.ok_or_else(missing)?;
+            if super::read_payload_u32(sp, 12)? & 0x400 == 0 {
+                return Err(missing());
+            }
+            for child in wire::children(shape)? {
+                let child = child?;
+                let kind = wire::record_type(child)?;
+                if kind == RecordKind::Opt.raw() {
+                    let (record, _) =
+                        Record::parse(child, 0, limits).map_err(PackageError::from)?;
+                    let props = Props::parse(&record, limits).map_err(PackageError::from)?;
+                    if props.get_int(Id::FillOpacity).is_some_and(|v| v != 65536) {
+                        return Err(unsupported("the background must be opaque"));
+                    }
+                } else if kind == RecordKind::SecondaryOpt.raw()
+                    || kind == RecordKind::TertiaryOpt.raw()
+                {
+                    let (record, _) =
+                        Record::parse(child, 0, limits).map_err(PackageError::from)?;
+                    let props = Props::parse(&record, limits).map_err(PackageError::from)?;
+                    if props.iter().any(|p| (384..=447).contains(&p.raw_id())) {
+                        return Err(unsupported("the slide has additional fill properties"));
+                    }
+                }
+            }
+            // A local RGB override must stay independent of the color scheme.
+            let result = rewrite(
+                shape,
+                &[DrawingChange::Fill(Some(rgb))],
+                limits,
+                &super::effective::Defaults::default(),
+                false,
+            )?;
+            let slide = if result == shape {
+                None
+            } else {
+                let updated = replace_nested(source, PATH, wire::payload(&result)?)?;
+                let mut layout = wire::payload(atom)?.to_vec();
+                layout[20] &= !4; // fMasterBackground in SlideAtom
+                Some(replace_nested(&updated, ATOM, &layout)?)
+            };
+            Ok(Replacement {
+                slide,
+                document: None,
+            })
+        })
+        .map(drop)
+    }
+
     pub(crate) fn set_drawing(
         &mut self,
         target: Target,

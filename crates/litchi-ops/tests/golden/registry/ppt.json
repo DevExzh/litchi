@@ -374,7 +374,7 @@
         "background": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "transition": {
@@ -4250,6 +4250,15 @@
       "code": "unsupported_path",
       "followUp": "none: out of scope",
       "reason": "OfficeCLI's diagram renders Mermaid text into shapes or a picture; rendering is outside the unified API, and SmartArt is the smartart element"
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
+      "element": "slide",
+      "context": "background-fill",
+      "code": "unsupported_capability",
+      "followUp": "Use an opaque RGB color on a slide with a solid background",
+      "reason": "The slide needs one local background shape with a solid, opaque fill. Changing the color overrides the master background on this slide."
     },
     {
       "subject": "operation",
