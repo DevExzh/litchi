@@ -568,8 +568,10 @@ impl Pptx {
         &self,
         target: &TargetArg<'_>,
         props: &Props<'_>,
-        limits: &SemanticLimits,
+        total: &SemanticLimits,
+        request: &super::write::request::Request,
     ) -> Result<Option<Commit>> {
+        let limits = &request.limits(super::write::request::Owner::Hyperlink, total);
         if target.path().is_none() || !props.iter().any(|(key, _)| is_click_key(key.as_str())) {
             return Ok(None);
         }
@@ -597,7 +599,7 @@ impl Pptx {
         let first = if rest.is_empty() {
             None
         } else {
-            Some(self.set_with_limits(target.clone(), rest, limits)?)
+            Some(self.set_admitted(target.clone(), rest, total, request)?)
         };
         let (file, second_limits) = first.as_ref().map_or((self, *limits), |commit| {
             (

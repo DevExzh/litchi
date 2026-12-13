@@ -231,6 +231,7 @@ impl Pptx {
         target: &TargetArg<'_>,
         props: &Props<'_>,
         limits: &SemanticLimits,
+        payload_limit: usize,
     ) -> Result<Option<Commit>> {
         let Some(path) = target.path() else {
             return Ok(None);
@@ -347,7 +348,7 @@ impl Pptx {
                 table.handle.position(),
                 &grid,
                 dividers,
-                limits,
+                &limits.with_staged_budget(payload_limit),
             )?;
         }
         if let Some(widths) = &widths {

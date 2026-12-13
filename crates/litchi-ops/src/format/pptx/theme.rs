@@ -176,8 +176,10 @@ impl Pptx {
         &self,
         target: &TargetArg<'_>,
         props: &Props<'_>,
-        limits: &SemanticLimits,
+        total: &SemanticLimits,
+        request: &super::write::request::Request,
     ) -> Result<Option<Commit>> {
+        let limits = &request.limits(super::write::request::Owner::Theme, total);
         if !crate::format::metadata::is_root(target) {
             return Ok(None);
         }
@@ -202,7 +204,7 @@ impl Pptx {
         let first = if rest.is_empty() {
             None
         } else {
-            Some(self.set_with_limits(target.clone(), rest, limits)?)
+            Some(self.set_admitted(target.clone(), rest, total, request)?)
         };
         let file = first.as_ref().map_or(self, |c| &c.after);
         let remaining = limits.with_snapshot_budget(

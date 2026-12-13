@@ -5,6 +5,8 @@ pub(crate) mod merge;
 mod notes;
 mod paint;
 mod reapply;
+pub(super) mod request;
+use request::{Owner, Request};
 pub(crate) mod refresh;
 mod slides;
 pub(super) mod text;
@@ -171,6 +173,10 @@ pub(super) struct ShapeValues {
     pub(super) click: bool,
 }
 
+const fn shape_charge(geometry: bool) -> usize {
+    2 * size_of::<usize>() + if geometry { 4 * size_of::<i64>() } else { 0 }
+}
+
 impl ShapeValues {
     pub(super) fn has_geometry(&self) -> bool {
         self.geometry.iter().any(Option::is_some)
@@ -180,12 +186,7 @@ impl ShapeValues {
         self.text
             .as_ref()
             .map_or(0, String::len)
-            .saturating_add(if self.has_geometry() {
-                4 * size_of::<i64>()
-            } else {
-                0
-            })
-            .saturating_add(2 * size_of::<usize>())
+            .saturating_add(shape_charge(self.has_geometry()))
             .saturating_add(if self.format.is_empty() {
                 0
             } else {
@@ -348,10 +349,22 @@ impl Pptx {
         props: Props<'_>,
         limits: &SemanticLimits,
     ) -> Result<Commit> {
-        if let Some(commit) = self.keep_reported(&target, &props, limits)? {
-            return Ok(commit);
-        }
-        if let Some(commit) = self.try_set_root_theme(&target, &props, limits)? {
+        let kind = request::target_kind(&target).unwrap_or(Kind::Shape);
+        let mut request = Request::admit(kind, &props, limits)?;
+        self.apply_request(target, props, limits, &mut request)
+    }
+
+    /// Run assignments already admitted against the complete request.
+    /// Chained owners must neither filter fields again nor reset a budget.
+    pub(super) fn set_admitted(
+        &self,
+        target: TargetArg<'_>,
+        props: Props<'_>,
+        total: &SemanticLimits,
+        request: &Request,
+    ) -> Result<Commit> {
+        let limits = &request.limits(Owner::Body, total);
+        if let Some(commit) = self.try_set_root_theme(&target, &props, total, request)? {
             return Ok(commit);
         }
         if let Some(commit) = self.try_set_metadata(&target, &props, limits)? {
@@ -377,10 +390,12 @@ impl Pptx {
         if let Some(commit) = self.try_set_modern_comment(&target, &props, limits)? {
             return Ok(commit);
         }
-        if let Some(commit) = self.try_set_theme(&target, &props, limits)? {
+        if let Some(commit) =
+            self.try_set_theme(&target, &props, &request.limits(Owner::Theme, total))?
+        {
             return Ok(commit);
         }
-        if let Some(commit) = self.try_set_frame(&target, &props, limits)? {
+        if let Some(commit) = self.try_set_frame(&target, &props, total, request)? {
             return Ok(commit);
         }
         if let Some(commit) = self.try_set_master(&target, &props, limits)? {
@@ -393,16 +408,28 @@ impl Pptx {
             return Ok(commit);
         }
         // Table-level sets.
-        if let Some(commit) = self.try_set_table(&target, &props, limits)? {
+        if let Some(commit) = self.try_set_table(
+            &target,
+            &props,
+            limits,
+            request.limits(Owner::Payload, total).max_staged_bytes(),
+        )? {
             return Ok(commit);
         }
-        if let Some(commit) = self.try_set_hyperlink(&target, &props, limits)? {
+        if let Some(commit) =
+            self.try_set_hyperlink(&target, &props, &request.limits(Owner::Hyperlink, total))?
+        {
             return Ok(commit);
         }
-        if let Some(commit) = self.try_set_click(&target, &props, limits)? {
+        if let Some(commit) = self.try_set_click(&target, &props, total, request)? {
             return Ok(commit);
         }
-        if let Some(commit) = self.try_set_picture(&target, &props, limits)? {
+        if let Some(commit) = self.try_set_picture(
+            &target,
+            &props,
+            limits,
+            request.limits(Owner::Payload, total).max_staged_bytes(),
+        )? {
             return Ok(commit);
         }
         if let Some(commit) = self.try_set_chart(&target, &props, limits)? {
@@ -428,14 +455,7 @@ impl Pptx {
         let text = values.text.as_deref();
         let geometry = values.geometry;
         let has_geometry = values.has_geometry();
-        let per_target = text
-            .map_or(0, str::len)
-            .saturating_add(if has_geometry {
-                4 * size_of::<i64>()
-            } else {
-                0
-            })
-            .saturating_add(2 * size_of::<usize>());
+        let per_target = values.charge();
         let mut targets = Vec::new();
         let mut seen = HashSet::new();
         let mut requires_opened_text = false;

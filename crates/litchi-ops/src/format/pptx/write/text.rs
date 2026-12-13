@@ -99,6 +99,14 @@ pub(in crate::format::pptx) struct TextValues {
     geometry: Option<Preset>,
 }
 
+pub(super) const FORMAT_BYTES: usize = 64;
+pub(super) const fn border_charge(count: usize) -> usize {
+    count.saturating_mul(size_of::<(
+        litchi_pptx::table::CellEdge,
+        Option<litchi_pptx::table::CellBorder>,
+    )>())
+}
+
 impl TextValues {
     pub(in crate::format::pptx) fn take_geometry(&mut self) -> Option<Preset> {
         self.geometry.take()
@@ -260,11 +268,6 @@ impl TextValues {
         self.text.as_deref()
     }
 
-    pub(super) fn validate_dependencies(&self) -> Result<()> {
-        self.frame.validate().map_err(super::native_error)?;
-        self.drawing.validate().map_err(super::native_error)
-    }
-
     pub(super) fn charge(&self) -> usize {
         let text = |value: &Option<Option<String>>| {
             value
@@ -280,14 +283,8 @@ impl TextValues {
             .saturating_add(text(&self.east_asian))
             .saturating_add(text(&self.complex_script))
             .saturating_add(text(&self.language))
-            .saturating_add(
-                self.borders.len()
-                    * size_of::<(
-                        litchi_pptx::table::CellEdge,
-                        Option<litchi_pptx::table::CellBorder>,
-                    )>(),
-            )
-            .saturating_add(64)
+            .saturating_add(border_charge(self.borders.len()))
+            .saturating_add(FORMAT_BYTES)
     }
 
     pub(in crate::format::pptx) fn properties(&self) -> TextProperties<'_> {

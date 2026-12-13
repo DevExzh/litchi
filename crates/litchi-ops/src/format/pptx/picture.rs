@@ -63,10 +63,13 @@ pub(super) fn read_source(src: &str, maximum: usize) -> Result<Vec<u8>> {
             .with_property_wire("src"));
         }
         // Base64 expands by 4/3; refuse before decoding.
-        bound(LimitKind::StagedBytes, payload.len() / 4 * 3, maximum)?;
+        let payload = payload.trim();
+        let padding = payload.len() - payload.trim_end_matches('=').len();
+        let decoded = (payload.len() / 4 * 3).saturating_sub(padding.min(2));
+        bound(LimitKind::StagedBytes, decoded, maximum)?;
         use base64::Engine as _;
         return base64::engine::general_purpose::STANDARD
-            .decode(payload.trim())
+            .decode(payload)
             .map_err(|_| {
                 error(Code::InvalidValue, "the data URI payload is not base64")
                     .with_property_wire("src")
@@ -251,6 +254,7 @@ impl Pptx {
         target: &crate::target::TargetArg<'_>,
         props: &crate::Props<'_>,
         limits: &SemanticLimits,
+        payload_limit: usize,
     ) -> Result<Option<Commit>> {
         let Some(path) = target.path() else {
             return Ok(None);
@@ -356,7 +360,7 @@ impl Pptx {
         };
         let resource = match &src {
             Some(src) => {
-                let data = read_source(src, limits.max_staged_bytes())?;
+                let data = read_source(src, payload_limit)?;
                 let (content_type, extension) = classify(&data).ok_or_else(|| {
                     error(
                         Code::UnsupportedCapability,

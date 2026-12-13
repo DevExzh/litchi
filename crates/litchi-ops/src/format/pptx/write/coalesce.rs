@@ -599,7 +599,7 @@ fn logical_noop(items: &[Item]) -> bool {
 /// Once that edit publishes, admission compares against its new value.
 fn unchanged_plan(
     node: &super::super::Node<'_>,
-    props: &Props<'_>,
+    staged_bytes: usize,
     limits: &SemanticLimits,
 ) -> Result<Option<Plan>> {
     use super::super::node::Item;
@@ -625,10 +625,6 @@ fn unchanged_plan(
     let Some(slide) = owner.container.slide() else {
         return Ok(None);
     };
-    super::reapply::validate_request(node.element(), props, limits)?;
-    let staged_bytes = props.iter().fold(0usize, |total, (_, value)| {
-        total.saturating_add(super::reapply::charge(value))
-    });
     bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
     bound(
         LimitKind::StagedBytes,
@@ -663,6 +659,13 @@ fn shape_plan(
         return Ok(None);
     };
     let direct = direct_path(path.path());
+    if direct.is_none() && story_path(path.path()).is_none() {
+        return Ok(None);
+    }
+    let Some(kind) = super::request::target_kind(target) else {
+        return Ok(None);
+    };
+    let request = super::Request::admit(kind, props, limits)?;
     if super::reapply::candidate(target, props) {
         // Reuse the same direct-shape cache that native admission uses.
         // A possible no-op must be resolved against the published owner
@@ -704,11 +707,10 @@ fn shape_plan(
             if matches > 0 {
                 // A mixed request needs the ordinary writer to retain just
                 // the changed fields against the newly published target.
-                if matches != props.len() || (direct.is_none() && story_path(path.path()).is_none())
-                {
+                if matches != props.len() {
                     return Ok(None);
                 }
-                return unchanged_plan(&node, props, limits);
+                return unchanged_plan(&node, request.bytes(), limits);
             }
         }
     }
@@ -941,7 +943,11 @@ fn format_plan(
     scene_cache: &mut Option<(usize, CachedScene)>,
 ) -> Result<Option<Plan>> {
     bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
-    let staged_bytes = values.charge();
+    let staged_bytes = values.charge().saturating_add(if scope == Scope::Shape {
+        super::shape_charge(false)
+    } else {
+        0
+    });
     bound(
         LimitKind::StagedBytes,
         staged_bytes,

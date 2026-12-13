@@ -107,30 +107,25 @@ const fn entry(kind: Kind, spec: PropSpec) -> Option<Entry<Field>> {
     })
 }
 
-/// Validate simultaneous connector outline assignments using the same
-/// registry and compound-stroke expansion as the frame writer.
-pub(super) fn validate_drawing_assignment(
-    name: &str,
-    value: &crate::PropValue<'_>,
-    drawing: &mut DrawingFormat,
-) -> Result<()> {
-    let Some((_, spec)) = Kind::Connector.spec().prop(name) else {
-        return Ok(());
-    };
-    if let Some(field) = entry(Kind::Connector, *spec)
-        && matches!(
-            field.access,
-            Access::Set(Field::Drawing(_)) | Access::SetAndAdd(Field::Drawing(_))
-        )
-    {
-        field.prepare(Operation::Set, value, |setter, scalar| {
-            if let Field::Drawing(key) = setter {
-                key.stage(drawing, scalar)?;
-            }
-            Ok(())
-        })?;
-    }
-    Ok(())
+pub(super) const TARGET_BYTES: usize = size_of::<(usize, Position, Option<(i64, i64, i64, i64)>)>();
+pub(super) fn owns(kind: Kind, name: &str) -> bool {
+    matches!(
+        kind,
+        Kind::Shape
+            | Kind::Placeholder
+            | Kind::Group
+            | Kind::Connector
+            | Kind::Table
+            | Kind::SmartArt
+            | Kind::Ole
+            | Kind::Chart
+            | Kind::Video
+            | Kind::Audio
+            | Kind::Media
+    ) && kind
+        .spec()
+        .prop(name)
+        .is_some_and(|(_, p)| entry(kind, *p).is_some())
 }
 
 pub(super) const fn properties<const N: usize>(kind: Kind, props: &[PropSpec]) -> [PropSpec; N] {
@@ -151,8 +146,10 @@ impl Pptx {
         &self,
         target: &TargetArg<'_>,
         props: &Props<'_>,
-        limits: &SemanticLimits,
+        total: &SemanticLimits,
+        request: &super::write::request::Request,
     ) -> Result<Option<Commit>> {
+        let limits = &request.limits(super::write::request::Owner::Frame, total);
         let canonical = |name: &str| Kind::VOCABULARY.canonical(name).and_then(Kind::from_name);
         let kind = if let Some(path) = target.path() {
             path.path()
@@ -313,7 +310,7 @@ impl Pptx {
                     count,
                     limits.max_expanded_targets(),
                 )?;
-                let charge = size_of::<(usize, Position, Option<(i64, i64, i64, i64)>)>()
+                let charge = TARGET_BYTES
                     + name.as_ref().map_or(0, String::len)
                     + alt.as_ref().and_then(Option::as_ref).map_or(0, String::len);
                 bound(
@@ -349,7 +346,7 @@ impl Pptx {
         let first = if rest.is_empty() {
             None
         } else {
-            Some(self.set_with_limits(target.clone(), rest, limits)?)
+            Some(self.set_admitted(target.clone(), rest, total, request)?)
         };
         let file = first.as_ref().map_or(self, |c| &c.after);
         let source = file.editable_owner_for_write()?;
