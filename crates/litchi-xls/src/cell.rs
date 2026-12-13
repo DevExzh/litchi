@@ -434,7 +434,7 @@ mod tests {
         assert_eq!(cell.value(), &CellValue::Float(42.0));
         assert!(cell.formula.as_ref().unwrap().text.get().is_none());
         let clone = cell.clone();
-        assert_eq!(cell.formula(), Some("=(C5+Data!$A$1)"));
+        assert_eq!(cell.formula(), Some("=(C5+'Data'!$A$1)"));
         assert_eq!(clone.formula(), cell.formula());
         assert!(Arc::ptr_eq(
             &cell.formula_arc().unwrap(),
