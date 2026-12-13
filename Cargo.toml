@@ -145,6 +145,7 @@ litchi-rtf          = { version = "0.1.0", path = "crates/litchi-rtf" }
 litchi-sheet        = { version = "0.1.0", path = "crates/litchi-sheet" }
 litchi-sheet-text   = { version = "0.1.0", path = "crates/litchi-sheet-text" }
 litchi-sign         = { version = "0.1.0", path = "crates/litchi-sign" }
+litchi-simd         = { version = "0.1.0", path = "crates/litchi-simd" }
 litchi-slide        = { version = "0.1.0", path = "crates/litchi-slide" }
 litchi-spreadsheet-drawing = { version = "0.1.0", path = "crates/litchi-spreadsheet-drawing" }
 litchi-vba          = { version = "0.1.0", path = "crates/litchi-vba" }
