@@ -364,6 +364,9 @@ const SLIDE_PROPS: &[PropSpec] = &[
     PropSpec::new("advanceClick", ValueType::Bool),
     PropSpec::new("transitionSpeed", ValueType::Token(&SPEED)),
     PropSpec::new("notes", ValueType::Text),
+    PropSpec::new("layout", ValueType::Text),
+    PropSpec::new("layoutType", ValueType::Text),
+    PropSpec::new("masterId", ValueType::Int),
 ];
 
 const SHAPE_PROPS: &[PropSpec] = &[
@@ -1401,6 +1404,8 @@ pub(super) enum ShapeSetter {
 /// Setter key for the fixed-width slide visibility owner.
 #[derive(Clone, Copy)]
 pub(super) enum SlideSetter {
+    Layout,
+    MasterId,
     Speed,
     Notes,
     Hidden,
@@ -1693,6 +1698,16 @@ const fn slide_write_entries() -> [crate::registry::Entry<SlideSetter>; SLIDE_WR
         entries[index] = Entry::read(SLIDE_PROPS[index]);
         if same_name(SLIDE_PROPS[index].name, "hidden") {
             entries[index].access = WriteAccess::Set(SlideSetter::Hidden);
+        } else if same_name(SLIDE_PROPS[index].name, "layout") {
+            entries[index].access = WriteAccess::SetAndAdd(SlideSetter::Layout);
+        } else if same_name(SLIDE_PROPS[index].name, "layoutType") {
+            entries[index].access = WriteAccess::Set(SlideSetter::Layout);
+        } else if same_name(SLIDE_PROPS[index].name, "masterId") {
+            entries[index].access = WriteAccess::Set(SlideSetter::MasterId);
+            entries[index].constraint = crate::registry::Constraint::Int {
+                min: 0x8000_0000,
+                max: u32::MAX as i64,
+            };
         } else if same_name(SLIDE_PROPS[index].name, "advanceClick") {
             entries[index].access = WriteAccess::Set(SlideSetter::AdvanceClick);
         } else if same_name(SLIDE_PROPS[index].name, "advanceTime") {

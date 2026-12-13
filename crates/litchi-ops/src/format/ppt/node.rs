@@ -590,6 +590,7 @@ enum PropKind<'a> {
         number: usize,
         slide_id: u32,
         persist_id: u32,
+        layout: Option<litchi_ppt::slide_order::SlideLayout>,
         timing: Option<litchi_ppt::ParsedSlideTiming>,
         background: Option<String>,
         transition: Option<&'static str>,
@@ -631,6 +632,7 @@ impl<'a> Props<'a> {
                     number: selected.slide_number(),
                     slide_id: selected.slide_id(),
                     persist_id: selected.persist_id(),
+                    layout: selected.layout(),
                     timing: selected.timing(),
                     background: visual::background(&selected, node.file.reader()?)?,
                     transition: effect.as_ref().map(|t| transition(t.transition_type)),
@@ -733,32 +735,42 @@ impl<'a> Props<'a> {
                 number,
                 slide_id,
                 persist_id,
+                layout,
                 timing,
                 background,
                 transition,
                 speed,
                 notes,
-            } => match Kind::Slide.spec().props.get(index)?.name {
-                "background" => background
-                    .as_deref()
-                    .map(|s| Value::Text(Cow::Owned(s.to_owned()))),
-                "transitionSpeed" => speed.map(Value::Token),
-                "notes" => notes
-                    .as_ref()
-                    .map(|s| Value::Text(Cow::Owned(s.to_string()))),
-                "transition" => transition.map(|s| Value::Text(Cow::Borrowed(s))),
-                "slideNumber" => Some(Value::Int(i64::try_from(*number).unwrap_or(i64::MAX))),
-                "slideId" => Some(Value::Int(i64::from(*slide_id))),
-                "persistId" => Some(Value::Int(i64::from(*persist_id))),
-                "hidden" => timing.as_ref().map(|value| Value::Bool(value.hidden)),
-                "advanceClick" => timing
-                    .as_ref()
-                    .map(|value| Value::Bool(value.advance_on_click)),
-                "advanceTime" => timing
-                    .as_ref()
-                    .filter(|value| value.auto_advance)
-                    .map(|value| Value::Int(i64::from(value.advance_time_ms))),
-                _ => None,
+            } => {
+                match Kind::Slide.spec().props.get(index)?.name {
+                    "background" => background
+                        .as_deref()
+                        .map(|s| Value::Text(Cow::Owned(s.to_owned()))),
+                    "transitionSpeed" => speed.map(Value::Token),
+                    "notes" => notes
+                        .as_ref()
+                        .map(|s| Value::Text(Cow::Owned(s.to_string()))),
+                    "transition" => transition.map(|s| Value::Text(Cow::Borrowed(s))),
+                    "slideNumber" => Some(Value::Int(i64::try_from(*number).unwrap_or(i64::MAX))),
+                    "slideId" => Some(Value::Int(i64::from(*slide_id))),
+                    "persistId" => Some(Value::Int(i64::from(*persist_id))),
+                    "layout" => layout
+                        .map(|l| Value::Text(Cow::Borrowed(super::layout::names(l.geometry).0))),
+                    "layoutType" => layout
+                        .map(|l| Value::Text(Cow::Borrowed(super::layout::names(l.geometry).1))),
+                    "masterId" => layout
+                        .filter(|l| l.master_id != 0)
+                        .map(|l| Value::Int(i64::from(l.master_id))),
+                    "hidden" => timing.as_ref().map(|value| Value::Bool(value.hidden)),
+                    "advanceClick" => timing
+                        .as_ref()
+                        .map(|value| Value::Bool(value.advance_on_click)),
+                    "advanceTime" => timing
+                        .as_ref()
+                        .filter(|value| value.auto_advance)
+                        .map(|value| Value::Int(i64::from(value.advance_time_ms))),
+                    _ => None,
+                }
             },
             PropKind::Shape {
                 kind,

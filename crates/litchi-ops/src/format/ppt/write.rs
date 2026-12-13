@@ -116,6 +116,8 @@ impl ShapeValues {
 
 #[derive(Debug, Clone, Default)]
 struct SlideValues {
+    layout: Option<litchi_ppt::writer::spec::SlideLayoutType>,
+    master_id: Option<u32>,
     speed: Option<litchi_ppt::TransitionSpeed>,
     notes: Option<String>,
     hidden: Option<bool>,
@@ -135,6 +137,9 @@ struct ShapePlan {
 
 #[derive(Debug, Clone, Copy)]
 struct SlidePlan {
+    insert_timing: bool,
+    layout: Option<litchi_ppt::writer::spec::SlideLayoutType>,
+    master_id: Option<u32>,
     position: Position,
     hidden: Option<bool>,
     advance: Option<SlideAdvance>,
@@ -1504,6 +1509,7 @@ fn build_plans(
             );
             let mut advance = None;
             let mut visual = None;
+            let mut insert_timing = false;
             if values.advance_click.is_some()
                 || values.advance_time.is_some()
                 || values.effect.is_some()
@@ -1514,9 +1520,22 @@ fn build_plans(
                     .reader()?
                     .slide_at(position.get())?
                     .ok_or_else(|| unsupported_target("slide not found"))?;
-                let t = slide
-                    .timing()
-                    .ok_or_else(|| unsupported_target("the slide has no editable timing record"))?;
+                let timing = slide.timing();
+                insert_timing = timing.is_none();
+                if insert_timing
+                    && slide
+                        .record()
+                        .find_child(litchi_ppt::RecordType::SSSlideInfoAtom)
+                        .is_some()
+                {
+                    return Err(unsupported_target("the slide timing record is incomplete"));
+                }
+                let t = timing.unwrap_or(litchi_ppt::ParsedSlideTiming {
+                    advance_on_click: true,
+                    auto_advance: false,
+                    advance_time_ms: 0,
+                    hidden: false,
+                });
                 if values.advance_click.is_some() || values.advance_time.is_some() {
                     let click = values.advance_click.unwrap_or(t.advance_on_click);
                     let auto = values.advance_time.map_or(t.auto_advance, |v| v.is_some());
@@ -1527,9 +1546,7 @@ fn build_plans(
                     );
                 }
                 if values.effect.is_some() || values.speed.is_some() {
-                    let current = slide.transition()?.ok_or_else(|| {
-                        unsupported_target("the slide has no editable transition record")
-                    })?;
+                    let current = slide.transition()?.unwrap_or_default();
                     let (kind, default_dir) = values
                         .effect
                         .unwrap_or((current.transition_type, current.direction));
@@ -1562,7 +1579,10 @@ fn build_plans(
                 }));
             }
             plans.push(Plan::Slide(SlidePlan {
+                insert_timing,
                 position,
+                layout: values.layout,
+                master_id: values.master_id,
                 hidden: values.hidden,
                 advance,
                 visual,
@@ -1861,6 +1881,31 @@ fn admit_slide_props(props: &Props<'_>, limits: &SemanticLimits) -> Result<Slide
         seen_properties |= bit;
         entry
             .prepare(Operation::Set, value, |setter, value| match setter {
+                SlideSetter::Layout => {
+                    let Some(Scalar::Text(name)) = value else {
+                        return Err(invalid_geometry("expected a slide layout name"));
+                    };
+                    let layout = super::layout::parse(name)
+                        .ok_or_else(|| invalid_geometry("unknown binary slide layout"))?;
+                    if values
+                        .layout
+                        .replace(layout)
+                        .is_some_and(|old| old != layout)
+                    {
+                        return Err(invalid_geometry("layout and layoutType must agree"));
+                    }
+                    Ok(())
+                },
+                SlideSetter::MasterId => {
+                    let Some(Scalar::Int(id)) = value else {
+                        return Err(invalid_geometry("expected a slide master identifier"));
+                    };
+                    values.master_id = Some(
+                        u32::try_from(id)
+                            .map_err(|_| invalid_geometry("invalid master identifier"))?,
+                    );
+                    Ok(())
+                },
                 SlideSetter::AdvanceClick => {
                     let Some(Scalar::Bool(v)) = value else {
                         unreachable!("click type")
@@ -2230,6 +2275,24 @@ fn stage_plans(
             Plan::Preferences(prefs) => edit.set_preferences(prefs).map_err(native_edit_error)?,
             Plan::Dimensions(size) => edit.set_slide_dimensions(size).map_err(native_edit_error)?,
             Plan::Slide(plan) => {
+                if plan.layout.is_some() || plan.master_id.is_some() {
+                    edit.set_slide_layout(plan.position, plan.layout, plan.master_id)
+                        .map_err(native_edit_error)?;
+                }
+                if plan.insert_timing {
+                    let advance = plan.advance.unwrap_or_else(SlideAdvance::on_click);
+                    let hidden = plan.hidden.unwrap_or(false);
+                    if hidden
+                        || advance != SlideAdvance::on_click()
+                        || plan.visual.is_some_and(|v| {
+                            v.transition_type() != litchi_ppt::TransitionType::None
+                        })
+                    {
+                        edit.insert_slide_timing(plan.position, advance, plan.visual, hidden)
+                            .map_err(native_edit_error)?;
+                    }
+                    continue;
+                }
                 if let Some(v) = plan.hidden {
                     edit.set_slide_hidden(plan.position, v)
                         .map_err(native_edit_error)?;

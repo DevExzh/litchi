@@ -812,6 +812,24 @@ impl Edit {
         self.stage(1, |inner| inner.set_slide_hidden(position, hidden))
     }
 
+    /// Create the timing record of a slide that does not yet have one.
+    /// An omitted visual selects no transition at medium speed.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a second timing record, a malformed slide or a signed presentation.
+    pub fn insert_slide_timing(
+        &mut self,
+        position: Position,
+        advance: SlideAdvance,
+        visual: Option<SlideTransitionVisual>,
+        hidden: bool,
+    ) -> Result<()> {
+        self.stage(1, |inner| {
+            inner.insert_slide_timing(position, advance, visual, hidden)
+        })
+    }
+
     /// Set one slide's manual/automatic advance state.
     pub fn set_slide_advance(&mut self, position: Position, advance: SlideAdvance) -> Result<()> {
         self.stage(1, |inner| inner.set_slide_advance(position, advance))

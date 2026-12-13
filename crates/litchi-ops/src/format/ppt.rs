@@ -35,6 +35,7 @@ use crate::{OpenOptions, Result};
 
 mod children;
 mod elements;
+mod layout;
 mod metadata;
 mod nav;
 mod node;
@@ -117,6 +118,26 @@ pub(crate) fn capability_props(name: &str) -> Option<&'static [PropSpec]> {
 
 /// Operation gaps of the PPT write surface, listed in `capabilities()`.
 pub(crate) const WRITE_GAPS: &[GapSpec] = &[
+    GapSpec {
+        subject: Subject::OperationWire {
+            verb: "set",
+            element: "slide",
+            context: "layout-inheritance",
+        },
+        code: Code::UnsupportedCapability,
+        follow_up: "Use a compatible layout and a masterId from this presentation",
+        reason: "Layout changes keep existing shapes in place. Positioned placeholders must fit the new layout and inherited shapes need matching master placeholders. Slides with a PowerPoint 2007 layout binding require editing in PowerPoint.",
+    },
+    GapSpec {
+        subject: Subject::OperationWire {
+            verb: "add",
+            element: "slide",
+            context: "blank-layout",
+        },
+        code: Code::UnsupportedCapability,
+        follow_up: "Add a blank slide, then set layout or layoutType",
+        reason: "Slide insertion accepts only the blank layout.",
+    },
     GapSpec {
         subject: Subject::OperationWire {
             verb: "set",
@@ -324,8 +345,8 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             context: "native-visibility-record",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "PPT timing record insertion",
-        reason: "Slide visibility, automatic advance and transition effects require one editable SlideShowSlideInfoAtom.",
+        follow_up: "Use one valid timing record per slide",
+        reason: "Missing slide timing is created when needed. Duplicate or malformed timing records cannot be edited. A speed requires a transition effect.",
     },
     GapSpec {
         subject: Subject::OperationWire {

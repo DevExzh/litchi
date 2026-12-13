@@ -1,0 +1,138 @@
+//! Layout and timing assignments through the binary PowerPoint facade.
+#![cfg(feature = "ppt")]
+
+use litchi_ops::{Code, File, OpenOptions, SourceMode, props::wire_entries};
+
+const MASTERS: &[u8] =
+    include_bytes!("../../../test-data/poi/test-data/slideshow/slide_master.ppt");
+const SHAPES: &[u8] = include_bytes!("../../../test-data/ole/ppt/text_shapes.ppt");
+const SLIDE: &str = "/slide[1]";
+
+fn owners(bytes: &[u8]) -> [File; 2] {
+    [SourceMode::Auto, SourceMode::Eager].map(|mode| {
+        litchi_ops::open_bytes_with(bytes.to_vec(), &OpenOptions::new().source_mode(mode)).unwrap()
+    })
+}
+
+fn prop(file: &File, key: &str) -> String {
+    file.get(SLIDE)
+        .unwrap()
+        .view()
+        .format()
+        .unwrap()
+        .find(|p| p.key() == key)
+        .unwrap()
+        .value()
+        .to_string()
+}
+
+fn change(file: &File, fields: &[&str]) -> File {
+    let bytes = file
+        .set(SLIDE, wire_entries(fields))
+        .unwrap()
+        .to_bytes()
+        .unwrap();
+    let reopened = litchi_ops::open_bytes(bytes.clone()).unwrap();
+    assert!(
+        reopened
+            .set(SLIDE, wire_entries(fields))
+            .unwrap()
+            .to_bytes()
+            .unwrap()
+            == bytes
+    );
+    reopened
+}
+
+#[test]
+fn layout_values_identify_the_compatible_native_geometry() {
+    for source in owners(SHAPES) {
+        assert_eq!(prop(&source, "layout"), "Title Only");
+        let file = change(
+            &source,
+            &["layout=Title and Content", "layoutType=titleBody"],
+        );
+        assert_eq!(prop(&file, "layoutType"), "titleBody");
+        let file = change(&file, &["layoutType=twoColumns"]);
+        assert_eq!(prop(&file, "layout"), "Two Content");
+        assert_eq!(source.text().unwrap(), file.text().unwrap());
+        for fields in [
+            &["layout=blank", "hidden=true"][..],
+            &["layoutType=titleOnly", "layout=Two Content"],
+            &["masterId=2147483659"],
+            &["layoutType=unknown"],
+        ] {
+            assert!(source.set(SLIDE, wire_entries(fields)).is_err());
+            assert!(source.to_bytes().unwrap() == SHAPES);
+        }
+    }
+}
+
+#[test]
+fn changes_master_by_native_id_and_preserves_the_other_slides() {
+    for source in owners(MASTERS) {
+        assert_eq!(prop(&source, "masterId"), "2147483649");
+        let file = change(&source, &["masterId=2147483650"]);
+        assert_eq!(prop(&file, "masterId"), "2147483650");
+        assert_eq!(file.text().unwrap(), source.text().unwrap());
+        assert_eq!(
+            source
+                .set(SLIDE, wire_entries(&["masterId=2147483651"][..]))
+                .unwrap_err()
+                .code(),
+            Code::UnsupportedCapability
+        );
+    }
+}
+
+#[test]
+fn missing_timing_is_inserted_once_with_effect_speed_and_automatic_advance() {
+    for source in owners(SHAPES) {
+        let file = change(
+            &source,
+            &[
+                "transition=wipe",
+                "transitionSpeed=fast",
+                "advanceTime=5000",
+                "advanceClick=false",
+            ],
+        );
+        for (key, expected) in [
+            ("transition", "wipe"),
+            ("transitionSpeed", "fast"),
+            ("advanceTime", "5000"),
+            ("advanceClick", "false"),
+        ] {
+            assert_eq!(prop(&file, key), expected);
+        }
+        let package = litchi_ppt::Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+        let reader = package.presentation().unwrap();
+        let slide = reader.slide_at(0).unwrap().unwrap();
+        assert_eq!(
+            slide.record().children[1].record_type,
+            litchi_ppt::RecordType::SSSlideInfoAtom
+        );
+        let mut edit = package.edit().unwrap();
+        assert!(
+            edit.insert_slide_timing(
+                litchi_core::Position::new(0),
+                litchi_ppt::slide_order::SlideAdvance::on_click(),
+                None,
+                false
+            )
+            .is_err()
+        );
+        assert!(edit.commit().unwrap().patch().is_noop());
+        assert_eq!(
+            source
+                .set(
+                    SLIDE,
+                    wire_entries(&["transitionSpeed=fast", "layout=titleBody"][..])
+                )
+                .unwrap_err()
+                .code(),
+            Code::UnsupportedCapability
+        );
+        assert!(source.to_bytes().unwrap() == SHAPES);
+    }
+}
