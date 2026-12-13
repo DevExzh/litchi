@@ -99,6 +99,10 @@ pub struct Format {
     pub shrink_to_fit: Option<bool>,
     /// Reading order: 0 context, 1 left-to-right, 2 right-to-left.
     pub reading_order: Option<u8>,
+    /// Lock this cell when its worksheet is protected.
+    pub locked: Option<bool>,
+    /// Hide the formula when its worksheet is protected.
+    pub formula_hidden: Option<bool>,
 }
 
 impl Format {
@@ -195,6 +199,7 @@ const APPLY_FONT: u8 = 0x02;
 const APPLY_ALIGNMENT: u8 = 0x04;
 const APPLY_BORDER: u8 = 0x08;
 const APPLY_FILL: u8 = 0x10;
+const APPLY_PROTECTION: u8 = 0x20;
 
 /// `BrtFont` field offsets (MS-XLSB 2.4.661).
 const FONT_NAME: usize = 21;
@@ -469,6 +474,16 @@ pub(super) fn restyle(
         patch_alignment(&mut xf, format)?;
         if xf[XF_ROTATION..=XF_PROPERTIES] != before[..] {
             applied |= APPLY_ALIGNMENT;
+        }
+    }
+    // Protection shares the properties byte with alignment. Change only
+    // the two requested bits and leave the remaining flags untouched.
+    for (flag, value) in [(0x10, format.locked), (0x20, format.formula_hidden)] {
+        if let Some(value) = value
+            && (xf[XF_PROPERTIES] & flag != 0) != value
+        {
+            xf[XF_PROPERTIES] ^= flag;
+            applied |= APPLY_PROTECTION;
         }
     }
     xf[XF_APPLIED] |= applied;

@@ -130,6 +130,8 @@ fn format(workbook: &Workbook, xf: &Xf) -> (Format, bool) {
         || fill.gradient
         || border.diagonal.style != LineStyle::None;
     let mut format = Format::default();
+    format.locked = Some(xf.locked);
+    format.formula_hidden = Some(xf.hidden);
     format.bold = Some(font.bold);
     format.italic = Some(font.italic);
     format.strike = Some(font.strike);
@@ -164,6 +166,20 @@ fn format(workbook: &Workbook, xf: &Xf) -> (Format, bool) {
     (format, lossy)
 }
 
+// Large sheets can exceed the post-write formatting limit. Register
+// protection up front for those sheets, and otherwise keep the normal
+// format edit path so its number, font and alignment mappings survive.
+fn stream_cells(sheet: &crate::sheet::model::Sheet, source: FileFormat) -> bool {
+    source == FileFormat::Ods
+        || (sheet.cells.len() > MAX_FORMATTED_CELLS
+            && sheet
+                .cells
+                .iter()
+                .filter(|cell| cell.xf != 0)
+                .nth(MAX_FORMATTED_CELLS)
+                .is_some())
+}
+
 fn register_styles(
     workbook: &Workbook,
     source: FileFormat,
@@ -187,7 +203,7 @@ fn register_styles(
     for (sheet, value) in workbook.sheets.iter().enumerate() {
         // ODF repeats can cover entire columns. Emit their shared formats
         // alongside the values in the initial stream.
-        if source == FileFormat::Ods || explicit {
+        if (source == FileFormat::Ods || explicit) && stream_cells(value, source) {
             for cell in &value.cells {
                 if cell.xf != 0
                     && (source == FileFormat::Ods
@@ -283,7 +299,7 @@ fn register_styles(
             border_id,
             num_fmt_id: if xf.number_format < 164 {
                 u32::from(xf.number_format)
-            } else if source == FileFormat::Ods || explicit {
+            } else if source == FileFormat::Ods || matches!(location, Location::Cell { .. }) {
                 let id = workbook
                     .styles
                     .number_format_code(xf.number_format)
@@ -467,6 +483,7 @@ pub(crate) fn write(
             )?;
         }
         let mut target = Worksheet::new(sheet.name.clone());
+        let stream = stream_cells(sheet, source);
         let mut cells_styled = Vec::new();
         let current = u32::try_from(sheet_index).unwrap_or(0);
         for cell in &sheet.cells {
@@ -477,7 +494,11 @@ pub(crate) fn write(
             };
             // Protected cells must retain their XF even above the optional
             // post-write style edit limit.
-            let index = direct.get(cell.xf as usize).copied().unwrap_or(0);
+            let index = if stream {
+                direct.get(cell.xf as usize).copied().unwrap_or(0)
+            } else {
+                0
+            };
             let plain = cell_value(workbook, &cell.value);
             if let Some(formula) = &cell.formula {
                 let text = xlsb_text(&formula.expr);
