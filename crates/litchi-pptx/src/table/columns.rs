@@ -522,16 +522,16 @@ pub(crate) fn cell_index(xml: &[u8], frame: Range<usize>) -> Result<CellIndex> {
 }
 
 fn read_grid(xml: &[u8], frame: Range<usize>) -> Result<Grid> {
-    read_grid_with_fragment_fallback(xml, frame, false)
+    read_grid_with_fragment_fallback(xml, frame, false, NsReader::strict(xml))
 }
 
 fn read_grid_with_fragment_fallback(
     xml: &[u8],
     frame: Range<usize>,
     allow_fragment_fallback: bool,
+    mut reader: NsReader<&[u8]>,
 ) -> Result<Grid> {
     let origin = ReaderOrigin::of(xml);
-    let mut reader = NsReader::strict(xml);
     reader.config_mut().check_end_names = true;
     let mut stack: Vec<(GridNode, usize)> = Vec::new();
     let mut grid = Grid::default();
@@ -1228,7 +1228,12 @@ pub(crate) fn widths(
     table: Range<usize>,
     allow_fragment_fallback: bool,
 ) -> Result<Vec<i64>> {
-    let grid = read_grid_with_fragment_fallback(xml, table, allow_fragment_fallback)?;
+    let grid = read_grid_with_fragment_fallback(
+        xml,
+        table,
+        allow_fragment_fallback,
+        NsReader::from_reader(xml),
+    )?;
     grid.columns
         .iter()
         .map(|(_, width)| parse_width(width))

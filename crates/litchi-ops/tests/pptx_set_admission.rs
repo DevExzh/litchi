@@ -97,7 +97,27 @@ fn unused_bad_namespace_bindings_leave_ordinary_reads_available() {
             });
             assert_ne!(bytes.len(), modified.len());
             for (plain, changed) in owners(&bytes).zip(owners(&modified)) {
-                assert_eq!(changed.text().unwrap(), plain.text().unwrap(), "{part}");
+                if part == "ppt/slides/slide1.xml" {
+                    // The text exporter validates every slide attribute.
+                    // Shape and grid projections use namespace identity only.
+                    assert_eq!(
+                        reported(&changed, SHAPE, "name"),
+                        reported(&plain, SHAPE, "name")
+                    );
+                    assert_eq!(
+                        reported(&changed, "/slide[1]/table[1]", "colWidths"),
+                        reported(&plain, "/slide[1]/table[1]", "colWidths")
+                    );
+                    assert_eq!(changed.text().unwrap_err().code(), Code::CorruptFile);
+                    continue;
+                }
+                assert_eq!(
+                    changed
+                        .text()
+                        .unwrap_or_else(|e| panic!("{name}: {part}: {e}")),
+                    plain.text().unwrap(),
+                    "{part}"
+                );
                 #[cfg(feature = "markdown")]
                 {
                     use litchi_ops::markdown::ToMarkdown;
