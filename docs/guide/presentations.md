@@ -112,8 +112,11 @@ Edit theme colors and typefaces on `/theme` or use root properties such as
 to a built-in name such as `medium2` or `medium2-accent1`.
 
 On a table, `colWidths=1in,2in` sets one width per grid column and
-`rowHeight=0.6in` gives every row the same height. Both update the frame
-extent. A row can expand to fit its cell contents. Use `alt` for the table's alternative text. A table cell accepts
+`rowHeight=0.6in` gives every row the same height. Changing a dimension
+updates the frame extent. Reapplying the exact reported value leaves the
+file unchanged, even if the frame and grid already differ. A row can
+expand to fit its cell contents. Use `alt` for the table's alternative
+text. A table cell accepts
 `textDirection=vertical270` and `baseline=30%` for its text. A cell border
 such as `border.left=2pt dash FF0000` specifies width, dash and RGB color.
 `border.all` sets the four outside edges of the cell. On a table,
