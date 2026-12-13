@@ -692,8 +692,9 @@ fn read_dimensions(
     worksheet: &litchi_xlsx::Worksheet,
     sheet: &mut Sheet,
     style_handles: &HashMap<litchi_xlsx::Style, u32>,
-    resolve_defaults: bool,
+    reader: &StyleReader,
 ) -> std::result::Result<(), ReadError> {
+    let resolve_defaults = reader.resolve_defaults;
     let defaults = worksheet.defaults()?;
     let keep_visible = resolve_defaults && defaults.is_some_and(|d| d.hidden());
     if let Some(defaults) = defaults {
@@ -712,9 +713,15 @@ fn read_dimensions(
                 litchi_xlsx::LocalStyle::Shared(style) => style_handles.get(&style).copied(),
                 _ => None,
             });
+        // BrtRowHdr distinguishes automatic height from a fixed point
+        // value. Other outputs retain the producer's descent-based layout.
+        let keep_height = if reader.binary {
+            row.explicit_custom_height()
+        } else {
+            row.custom_height()
+        };
         let info = RowInfo {
-            height: row
-                .explicit_custom_height()
+            height: keep_height
                 .then(|| {
                     row.height()
                         .map(|height| (height.get() * 20.0).round() as u16)
@@ -789,7 +796,7 @@ fn read_sheet(
     recorder: &mut Recorder<'_>,
 ) -> std::result::Result<(), ReadError> {
     let style_handles = xf_index;
-    read_dimensions(worksheet, sheet, style_handles, reader.resolve_defaults)?;
+    read_dimensions(worksheet, sheet, style_handles, reader)?;
     if let Some(extent) = worksheet.stored_extent()? {
         for (at, cell) in worksheet.cells(extent)? {
             let row = at.row().get();
