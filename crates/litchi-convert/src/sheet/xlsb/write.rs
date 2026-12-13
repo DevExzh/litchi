@@ -799,6 +799,7 @@ pub(crate) fn write(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use litchi_core::sheet::{Cell as _, Worksheet as _};
 
     #[test]
     fn binary_numbers_and_formula_caches_use_unsigned_zero() {

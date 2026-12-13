@@ -38,7 +38,7 @@ impl<'a> Formats<'a> {
     /// Excel's implicit columns can be narrower than Calc's. Size only
     /// columns which actually display a scientific number and which have
     /// no explicit width. Split repeated bands without widening their peers.
-    pub(super) fn fit_exponents(&self, sheet: &mut Sheet, styles: &crate::sheet::model::Styles) {
+    pub(super) fn fit_exponents(&self, sheet: &mut Sheet, styles: &Styles) {
         if self.scientific.is_empty() {
             return;
         }
