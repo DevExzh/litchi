@@ -171,6 +171,8 @@ const SPECS: &[Spec] = &[
             // rich strings.
             "microsoft-office/excel/excel-pivot-controls.xlsb",
             "microsoft-office/excel/excel-values-formulas-chart.xlsb",
+            // A line plot for series marker and stroke edits.
+            "microsoft-office/excel/excel-chart-families.xlsb",
             "microsoft-office/excel/excel-metadata.xlsb",
         ],
     },
