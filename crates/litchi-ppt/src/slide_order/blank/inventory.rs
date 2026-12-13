@@ -149,7 +149,7 @@ impl Inventory {
             })?;
         let spid_base = self
             .group
-            .next_cluster()
+            .first_unused_cluster()
             .checked_mul(CLUSTER_SIZE)
             .filter(|base| base.saturating_add(CLUSTER_SIZE) <= MAX_SPID)
             .ok_or_else(|| {

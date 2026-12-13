@@ -104,6 +104,12 @@ impl DrawingGroup {
         Ok(payload)
     }
 
+    /// A producer can keep the high-water mark of retired drawings beyond
+    /// the last listed cluster. Do not reuse that part of the ID space.
+    fn first_unused_cluster(&self) -> u32 {
+        self.next_cluster().max(self.spid_max / CLUSTER_SIZE + 1)
+    }
+
     /// The 1-based number the next appended cluster receives.
     fn next_cluster(&self) -> u32 {
         u32::try_from(self.clusters.len())
@@ -219,7 +225,7 @@ pub(super) fn register_inserted_drawings(
         return Ok(document.to_vec());
     }
     let mut group = drawing_group(document)?;
-    let first_new = group.next_cluster();
+    let first_new = group.first_unused_cluster();
     let mut new = BTreeMap::<u32, (u32, u32, u32)>::new();
     for record in inserted.values() {
         let Some(drawing) = inserted_drawing(record)? else {
@@ -263,6 +269,11 @@ pub(super) fn register_inserted_drawings(
     if new.is_empty() {
         return Ok(document.to_vec());
     }
+    if first_new > MAX_SPID / CLUSTER_SIZE {
+        return Err(inventory::conflict());
+    }
+    // Reserve gaps like the PPT drawing writer does for unused IDCL slots.
+    group.clusters.resize((first_new - 1) as usize, (0, 4));
     for (expected, (cluster, (drawing_id, used, shapes))) in (first_new..).zip(new) {
         if cluster != expected {
             return Err(corrupted(
@@ -536,12 +547,16 @@ mod tests {
 
     #[test]
     fn allocation_follows_registered_and_inserted_drawings() {
-        // A high-water mark in the proposed new cluster is a conflict.
-        let stale = fdgg(3074, &[(1, 3), (2, 3)]);
-        assert!(matches!(
-            inventory::allocate_fixture(&stale, &BTreeMap::new()),
-            Err(Error::Refused(_))
-        ));
+        let retired = fdgg(3074, &[(1, 3), (2, 3)]);
+        let reservation = inventory::allocate_fixture(&retired, &BTreeMap::new()).unwrap();
+        assert_eq!(reservation.spid_base, 4 * 1024);
+        let bytes = slide_record(0x8000_0000, None, reservation).unwrap();
+        let registered =
+            register_inserted_drawings(&retired, &BTreeMap::from([(9, bytes)])).unwrap();
+        assert_eq!(
+            drawing_group(&registered).unwrap().clusters,
+            [(1, 3), (2, 3), (0, 4), (3, 2)]
+        );
         let document = fdgg(2051, &[(1, 3), (2, 3)]);
         let mut inserted = BTreeMap::new();
         let first = inventory::allocate_fixture(&document, &inserted).unwrap();
