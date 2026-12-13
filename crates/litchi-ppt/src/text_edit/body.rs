@@ -86,6 +86,7 @@ impl Splice {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct TextChange {
     edits: Vec<Splice>,
+    resized: bool,
     old_len: usize,
     new_units: Vec<u16>,
 }
@@ -95,6 +96,7 @@ impl TextChange {
         Self {
             edits: vec![Splice::minimal(old, new, 0, 0)],
             old_len: old.len(),
+            resized: old.len() != new.len(),
             new_units: new.to_vec(),
         }
     }
@@ -103,6 +105,7 @@ impl TextChange {
         Self {
             edits: vec![Splice::with_edges(old, new, 0, 0, prefix, suffix)],
             old_len: old.len(),
+            resized: old.len() != new.len(),
             new_units: new.to_vec(),
         }
     }
@@ -139,6 +142,9 @@ impl TextChange {
             return Err(invalid());
         }
         Ok(Self {
+            // Opposite length changes can cancel in the final text. Check
+            // once here and reuse the result for all links and bookmarks.
+            resized: edits.iter().any(Splice::resized),
             edits,
             old_len: old.len(),
             new_units: new,
@@ -146,7 +152,7 @@ impl TextChange {
     }
 
     pub(super) fn resized(&self) -> bool {
-        self.edits.iter().any(Splice::resized)
+        self.resized
     }
 
     fn at(&self, pos: usize) -> Option<&Splice> {
@@ -269,7 +275,7 @@ impl TextChange {
         Ok(true)
     }
 
-    /// Whether the one surviving metacharacter changes position within the edit.
+    /// Whether a surviving metacharacter changes position within its splice.
     pub(super) fn moves_marker(&self) -> bool {
         self.edits.iter().any(|e| {
             e.marker

@@ -4868,6 +4868,7 @@ fn rewrite_changed_records<'a>(
     let mut count = 0usize;
     let mut data = Vec::with_capacity(after.len().saturating_add(64));
     let resized = change.resized();
+    let moved_field = !resized && change.moves_marker();
     let mut annotations = body::Annotations::default();
     let mut records = records.peekable();
     while let Some(child_result) = records.next() {
@@ -4898,8 +4899,7 @@ fn rewrite_changed_records<'a>(
         {
             records.next();
         } else if count > 0
-            && (resized
-                || (change.moves_marker() && body::field_record_name(record_type).is_some()))
+            && (resized || (moved_field && body::field_record_name(record_type).is_some()))
         {
             data.extend_from_slice(&annotations.resize(child, change)?);
         } else {
@@ -7348,6 +7348,29 @@ mod tests {
             }
         }
         raw_record(0, 0, crate::RecordType::StyleTextPropAtom as u16, &payload)
+    }
+
+    #[test]
+    fn equal_total_length_still_moves_the_middle_paragraph_and_its_field() {
+        let before: Vec<_> = "ABC\r*\rD".encode_utf16().collect();
+        let after: Vec<_> = "QR\r*\rQR".encode_utf16().collect();
+        assert_eq!(before.len(), after.len());
+        let change = super::body::TextChange::paragraphs(&before, after, &[0, 2], 2).unwrap();
+        assert!(change.resized());
+        let mut annotations = super::body::Annotations::default();
+        assert_eq!(
+            annotations
+                .resize(&master_record(&[(4, 1), (2, 2), (2, 3)]), &change)
+                .unwrap(),
+            master_record(&[(3, 1), (2, 2), (3, 3)])
+        );
+        let field = crate::RecordType::DateTimeMCAtom;
+        assert_eq!(
+            annotations
+                .resize(&field_record(field, 4), &change)
+                .unwrap(),
+            field_record(field, 3)
+        );
     }
 
     #[test]

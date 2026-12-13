@@ -259,6 +259,7 @@ fn structural_rewrite_faults_keep_verdicts_equal() {
         *record = super::rewrite_slide_grouped(
             record,
             &[ShapeTextRewrite {
+                mapping: None,
                 shape_id: sibling,
                 kind: atom.kind,
                 before: &atom.payload,
@@ -281,6 +282,7 @@ fn structural_rewrite_faults_keep_verdicts_equal() {
         *record = super::rewrite_slide_grouped(
             record,
             &[ShapeTextRewrite {
+                mapping: None,
                 shape_id: first,
                 kind: atom.kind,
                 before: &atom.payload,
@@ -302,6 +304,7 @@ fn structural_rewrite_faults_keep_verdicts_equal() {
         *record = super::rewrite_slide_grouped(
             record,
             &[ShapeTextRewrite {
+                mapping: None,
                 shape_id: first,
                 kind: atom.kind,
                 before: &atom.payload,
@@ -720,6 +723,7 @@ fn single_buffer_rewrites_match_the_per_record_rebuild() {
                     assert_eq!(format!("{single:?}"), format!("{reference:?}"));
                     assert_eq!(left, right);
                     let rewrites = [ShapeTextRewrite {
+                        mapping: None,
                         shape_id,
                         kind: atom.kind,
                         before: &atom.payload,
