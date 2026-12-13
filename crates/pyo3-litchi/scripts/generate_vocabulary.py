@@ -101,7 +101,7 @@ class Registry:
     keys: Set[str] = field(default_factory=set[str])
     addable: Dict[str, Dict[str, PropertyType]] = field(default_factory=dict[str, Dict[str, PropertyType]])
     add_kinds: Set[str] = field(default_factory=set[str])
-    pptx_run: Dict[str, PropertyType] = field(default_factory=dict)
+    pptx_run: Dict[str, PropertyType] = field(default_factory=dict[str, PropertyType])
 
 
 def collect(schemas: Iterable[Schema]) -> Registry:
