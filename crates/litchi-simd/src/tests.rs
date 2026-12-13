@@ -107,6 +107,17 @@ fn check_binary(a: &[u8], b: &[u8], offset: usize) {
         assert_eq!(actual.strip_prefix("prefix"), Some(expected.as_str()));
         #[cfg(all(target_arch = "x86_64", not(miri)))]
         fmt::x86::check_encoders(a, lower, &expected);
+        if !lower {
+            let delimiter = ["", ":", "·", " ⇢ "][offset % 4];
+            let mut joined = String::new();
+            for (i, byte) in a.iter().enumerate() {
+                if i != 0 {
+                    joined.push_str(delimiter);
+                }
+                write!(joined, "{byte:02X}").unwrap();
+            }
+            assert_eq!(fmt::format_hex_with_separator(a, delimiter), joined);
+        }
         let pairs = expected.as_bytes().as_chunks::<2>().0;
         assert_eq!(fmt::decode_pairs(pairs).unwrap(), a);
     }

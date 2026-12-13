@@ -135,13 +135,30 @@ pub fn format_hex_with_separator(bytes: &[u8], separator: &str) -> String {
     let Some((&first, rest)) = bytes.split_first() else {
         return String::new();
     };
-    let mut result = String::with_capacity(bytes.len() * 2 + rest.len() * separator.len());
-    encode_portable(&[first], &mut result, false);
-    for &byte in rest {
-        result.push_str(separator);
-        encode_portable(&[byte], &mut result, false);
+    if separator.is_empty() {
+        return hex_encode(bytes);
     }
-    result
+    let pair = |b: u8| {
+        [
+            HEX_CHARS[usize::from(b >> 4)],
+            HEX_CHARS[usize::from(b & 15)],
+        ]
+    };
+    let mut result = Vec::with_capacity(bytes.len() * 2 + rest.len() * separator.len());
+    result.extend_from_slice(&pair(first));
+    if let &[delimiter] = separator.as_bytes() {
+        result.resize(2 + rest.len() * 3, 0);
+        for (chunk, &byte) in result[2..].as_chunks_mut::<3>().0.iter_mut().zip(rest) {
+            let [hi, lo] = pair(byte);
+            *chunk = [delimiter, hi, lo];
+        }
+    } else {
+        for &byte in rest {
+            result.extend_from_slice(separator.as_bytes());
+            result.extend_from_slice(&pair(byte));
+        }
+    }
+    String::from_utf8(result).expect("ASCII hexadecimal digits and a UTF-8 separator")
 }
 
 /// Index of the first invalid ASCII byte in a sequence of hexadecimal pairs.

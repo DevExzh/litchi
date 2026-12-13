@@ -48,6 +48,18 @@ fuzz_target!(|input: &[u8]| {
         [table[(byte >> 4) as usize], table[(byte & 15) as usize]]
     })));
     assert_eq!(lower, upper.to_ascii_lowercase());
+    let separator = ["", ":", "•", "\r\n"][a.len() % 4];
+    let joined = fmt::format_hex_with_separator(input, separator);
+    if separator.is_empty() || input.is_empty() {
+        assert_eq!(joined, upper);
+    } else {
+        assert!(
+            joined
+                .split(separator)
+                .map(str::as_bytes)
+                .eq(upper.as_bytes().chunks(2))
+        );
+    }
     assert_eq!(
         fmt::decode_pairs(lower.as_bytes().as_chunks::<2>().0).unwrap(),
         input

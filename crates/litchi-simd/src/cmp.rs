@@ -120,6 +120,39 @@ mod vector {
         }
     }
 
+    pub(super) fn all_zero(bytes: &[u8]) -> bool {
+        if std::is_x86_feature_detected!("avx2") {
+            // SAFETY: the CPU supports AVX2.
+            unsafe { zero_avx2(bytes) }
+        } else {
+            super::zero_portable(bytes)
+        }
+    }
+
+    #[target_feature(enable = "avx2")]
+    fn zero_avx2(bytes: &[u8]) -> bool {
+        use core::arch::x86_64::*;
+        let (blocks, tail) = bytes.as_chunks::<128>();
+        for block in blocks {
+            let lanes = block.as_chunks::<32>().0;
+            // SAFETY: all four 32-byte loads are contained in the current
+            // block and do not require alignment.
+            let [a, b, c, d] = unsafe {
+                [
+                    _mm256_loadu_si256(lanes[0].as_ptr().cast()),
+                    _mm256_loadu_si256(lanes[1].as_ptr().cast()),
+                    _mm256_loadu_si256(lanes[2].as_ptr().cast()),
+                    _mm256_loadu_si256(lanes[3].as_ptr().cast()),
+                ]
+            };
+            let any = _mm256_or_si256(_mm256_or_si256(a, b), _mm256_or_si256(c, d));
+            if _mm256_testz_si256(any, any) == 0 {
+                return false;
+            }
+        }
+        super::zero_portable(tail)
+    }
+
     #[target_feature(enable = "avx2")]
     fn avx2<const INVERT: bool>(a: &[u8], b: &[u8], result: &mut [u8]) {
         super::compare_bytes::<INVERT>(a, b, result);
@@ -130,8 +163,17 @@ mod vector {
 #[inline]
 #[must_use]
 pub fn is_all_zero(bytes: &[u8]) -> bool {
-    let (blocks, tail) = bytes.as_chunks::<64>();
-    blocks.iter().all(|block| *block == [0; 64]) && tail.iter().all(|&b| b == 0)
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
+    if bytes.len() >= 128 {
+        return vector::all_zero(bytes);
+    }
+    zero_portable(bytes)
+}
+
+#[inline]
+fn zero_portable(bytes: &[u8]) -> bool {
+    let (blocks, tail) = bytes.as_chunks::<16>();
+    blocks.iter().all(|block| *block == [0; 16]) && tail.iter().all(|&b| b == 0)
 }
 
 #[cfg(test)]
@@ -516,3 +558,21 @@ mod tests {
 #[cfg(all(test, not(miri), any(target_arch = "x86_64", target_arch = "aarch64")))]
 #[allow(unsafe_code)]
 mod register_tests;
+
+#[cfg(test)]
+#[test]
+fn portable_comparisons_cover_long_blocks_and_every_nonzero_lane() {
+    let mut input = [0; 257];
+    let zeros = [0; 257];
+    let mut out = [0; 257];
+    for i in 0..input.len() {
+        input[i] = 0x80;
+        assert!(!zero_portable(&input));
+        assert!(!is_all_zero(&input));
+        compare_bytes::<false>(&input, &zeros, &mut out);
+        assert_eq!(out[i], 0);
+        compare_bytes::<true>(&input, &zeros, &mut out);
+        assert_eq!(out[i], 255);
+        input[i] = 0;
+    }
+}
