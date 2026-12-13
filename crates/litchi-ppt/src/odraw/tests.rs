@@ -432,7 +432,7 @@ fn drawing_sibling_and_pending_counts_use_ppt_event_limits() {
         RecordKind::ClientTextbox.raw(),
         &record(0, 0, 4008, b"x"),
     );
-    for width in 1..=32 {
+    for width in (1..=32).chain([63, 64, 65, 129]) {
         let siblings = textbox.repeat(width);
         let group = record(15, 0, RecordKind::SpgrContainer.raw(), &siblings);
         for (children, visits) in [
@@ -493,4 +493,36 @@ fn sibling_frames_take_precedence_over_nested_content_errors() {
             Err(Error::OfficeArt(litchi_odraw::Error::TruncatedHeader {offset,..})) if offset == nested.len()
         ));
     }
+}
+
+#[test]
+fn wide_nested_groups_keep_pending_siblings_in_wire_order() {
+    let textbox = |s: &str| {
+        record(
+            0,
+            0,
+            RecordKind::ClientTextbox.raw(),
+            &record(0, 0, 4008, s.as_bytes()),
+        )
+    };
+    let mut boxes = Vec::new();
+    let mut expected = String::from("before\n");
+    for i in 0..80 {
+        let label = format!("box {i}");
+        boxes.extend(textbox(&label));
+        expected.push_str(&label);
+        expected.push('\n');
+    }
+    expected.push_str("after\n");
+    let group = record(15, 0, RecordKind::SpgrContainer.raw(), &boxes);
+    let root = record(
+        15,
+        0,
+        RecordKind::DgContainer.raw(),
+        &[textbox("before"), group, textbox("after")].concat(),
+    );
+    assert_eq!(
+        text_from_drawing(&root, crate::SourceLimits::default()).unwrap(),
+        expected
+    );
 }

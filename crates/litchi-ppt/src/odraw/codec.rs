@@ -660,8 +660,8 @@ fn text_from_container(
     let max_records = usize::try_from(limits.max_records).unwrap_or(usize::MAX);
     let max_depth = usize::from(limits.max_depth);
 
-    let mut pending = Vec::new();
-    frame_children(container.children(), 0, &mut pending, max_records)?;
+    let mut pending = DrawingChildren::default();
+    pending.frame(container.children(), 0, max_records)?;
     let mut visited = 0usize;
     while let Some(child) = pending.pop() {
         visited = visited.checked_add(1).ok_or(Error::Limit {
@@ -723,10 +723,9 @@ fn text_from_container(
                     maximum: max_depth,
                 });
             }
-            frame_children(
+            pending.frame(
                 litchi_odraw::Children::new(child.payload, limits),
                 child.depth + 1,
-                &mut pending,
                 max_records,
             )?;
         }
@@ -734,7 +733,7 @@ fn text_from_container(
     Ok(())
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum DrawingChildKind {
     Text,
     Container,
@@ -743,46 +742,91 @@ enum DrawingChildKind {
 
 // Siblings share their drawing's limits. Retain just their borrowed payloads
 // and traversal state, including non-text atoms which consume an event.
+#[derive(Clone, Copy)]
 struct DrawingChild<'a> {
     payload: &'a [u8],
     depth: u16,
     kind: DrawingChildKind,
 }
 
-fn frame_children<'a>(
-    children: litchi_odraw::Children<'a>,
-    depth: u16,
-    pending: &mut Vec<DrawingChild<'a>>,
-    max_records: usize,
-) -> Result<()> {
-    // Check all direct child frames before entering a nested container.
-    // Pending siblings, including those of ancestors, count toward the PPT
-    // event ceiling before the OfficeArt iterator's result is inspected.
-    let start = pending.len();
-    for child in children {
-        if pending.len() >= max_records {
-            return Err(Error::Limit {
-                kind: SourceLimitKind::Events,
-                observed: pending.len().saturating_add(1),
-                maximum: max_records,
-            });
+// Keep small drawings off the allocator. Once a sibling sequence outgrows
+// the local buffer, move all pending entries together so their order and
+// event budget still apply across the entire stack.
+struct DrawingChildren<'a> {
+    local: [Option<DrawingChild<'a>>; 64],
+    used: usize,
+    spill: Vec<DrawingChild<'a>>,
+}
+
+impl Default for DrawingChildren<'_> {
+    fn default() -> Self {
+        Self {
+            local: [None; 64],
+            used: 0,
+            spill: Vec::new(),
         }
-        let record = child?;
-        let kind = if record.kind() == RecordKind::ClientTextbox {
-            DrawingChildKind::Text
-        } else if record.is_container() {
-            DrawingChildKind::Container
-        } else {
-            DrawingChildKind::Other
-        };
-        pending.push(DrawingChild {
-            payload: record.data(),
-            depth,
-            kind,
-        });
     }
-    pending[start..].reverse();
-    Ok(())
+}
+
+impl<'a> DrawingChildren<'a> {
+    fn pop(&mut self) -> Option<DrawingChild<'a>> {
+        if !self.spill.is_empty() {
+            return self.spill.pop();
+        }
+        self.used = self.used.checked_sub(1)?;
+        self.local[self.used].take()
+    }
+
+    fn frame(
+        &mut self,
+        children: litchi_odraw::Children<'a>,
+        depth: u16,
+        max_records: usize,
+    ) -> Result<()> {
+        // Check all direct child frames before entering a nested container.
+        // Pending siblings, including those of ancestors, count toward the PPT
+        // event ceiling before the OfficeArt iterator's result is inspected.
+        let start = self.used + self.spill.len();
+        for child in children {
+            let count = self.used + self.spill.len();
+            if count >= max_records {
+                return Err(Error::Limit {
+                    kind: SourceLimitKind::Events,
+                    observed: count.saturating_add(1),
+                    maximum: max_records,
+                });
+            }
+            let record = child?;
+            let kind = if record.kind() == RecordKind::ClientTextbox {
+                DrawingChildKind::Text
+            } else if record.is_container() {
+                DrawingChildKind::Container
+            } else {
+                DrawingChildKind::Other
+            };
+            let entry = DrawingChild {
+                payload: record.data(),
+                depth,
+                kind,
+            };
+            if self.spill.is_empty() {
+                if let Some(slot) = self.local.get_mut(self.used) {
+                    *slot = Some(entry);
+                    self.used += 1;
+                    continue;
+                }
+                self.spill.extend(self.local.iter().flatten().copied());
+                self.used = 0;
+            }
+            self.spill.push(entry);
+        }
+        if self.spill.is_empty() {
+            self.local[start..self.used].reverse();
+        } else {
+            self.spill[start..].reverse();
+        }
+        Ok(())
+    }
 }
 
 /// Appends the text of a slide-list body that a text box references, joined
