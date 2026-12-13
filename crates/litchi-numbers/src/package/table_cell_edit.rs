@@ -5824,6 +5824,7 @@ fn map_formula_metadata_error(
                     crate::package::table_cells::LimitKind::RetainedBytes
                 },
                 formula_metadata::LimitKind::SourceBytes
+                | formula_metadata::LimitKind::Depth
                 | formula_metadata::LimitKind::Work
                 | formula_metadata::LimitKind::Messages
                 | formula_metadata::LimitKind::Hosts

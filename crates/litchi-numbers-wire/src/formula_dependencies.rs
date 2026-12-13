@@ -211,6 +211,8 @@ pub struct Report {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ExecutionRequirements {
+    /// Maximum nesting of the source and candidate dependency messages.
+    pub max_depth: u32,
     pub output_bytes: usize,
     pub fields: usize,
     pub work_bytes: usize,
@@ -320,6 +322,8 @@ pub enum LimitKind {
     ScratchBytes,
     /// [`Limits::max_allocations`].
     Allocations,
+    /// [`Limits::recursion_limit`].
+    Depth,
 }
 
 impl fmt::Display for Error {
@@ -393,7 +397,12 @@ pub fn prepare_graph<'source>(
         formula_count: engine_formula_count,
         mirrored_ranges: source.mirrored_ranges,
     };
-    let preflight = Preflight::new(complete, remaining, source.execution_references)?;
+    let preflight = Preflight::new(
+        complete,
+        remaining,
+        source.execution_references,
+        source_report.max_depth,
+    )?;
     let retained_bytes = prepared_graph_retained(
         &final_hosts,
         &logical_hosts,
@@ -528,6 +537,11 @@ impl<'source> PreparedGraph<'source> {
 
 impl ExecutionRequirements {
     fn ensure(self, limits: Limits) -> Result<(), Error> {
+        ensure_limit(
+            LimitKind::Depth,
+            self.max_depth as usize,
+            limits.recursion_limit as usize,
+        )?;
         ensure_limit(
             LimitKind::OutputBytes,
             self.output_bytes,
@@ -3237,13 +3251,28 @@ fn final_owner_references(owner: &SourceOwner<'_, '_>) -> Result<Vec<u64>, Error
         owner.message.object_references.len(),
         new_count,
     )?)?;
-    references.extend_from_slice(owner.message.object_references);
-    for tile in owner.cell_tiles.iter().filter(|tile| !tile.source_present) {
-        if references.contains(&tile.message.object_id) {
-            return Err(Error::InvalidGraph);
+    // The owner lists cell tiles before range tiles. Merge new links at
+    // their semantic position, preserving unrelated ArchiveInfo references
+    // and the relative order of every existing link.
+    let mut remaining = owner.message.object_references;
+    for tile in owner.cell_tiles {
+        let id = tile.message.object_id;
+        if tile.source_present {
+            let index = remaining
+                .iter()
+                .position(|reference| *reference == id)
+                .ok_or(Error::InvalidGraph)?;
+            let (prefix, rest) = remaining.split_at(index + 1);
+            references.extend_from_slice(prefix);
+            remaining = rest;
+        } else {
+            if owner.message.object_references.contains(&id) {
+                return Err(Error::InvalidGraph);
+            }
+            references.push(id);
         }
-        references.push(tile.message.object_id);
     }
+    references.extend_from_slice(remaining);
     Ok(references)
 }
 
@@ -3545,6 +3574,7 @@ fn remaining_decode_options(
 
 #[derive(Debug)]
 struct Preflight {
+    max_depth: u32,
     object_ids: Vec<u64>,
     source_bytes: usize,
     output_upper: usize,
@@ -3566,6 +3596,7 @@ struct Preflight {
 impl Preflight {
     fn requirements(&self) -> Result<ExecutionRequirements, Error> {
         Ok(ExecutionRequirements {
+            max_depth: self.max_depth,
             output_bytes: self.output_upper,
             fields: self.field_upper,
             work_bytes: checked_add(self.strict_work_upper, self.graph_work_bytes)?,
@@ -3631,6 +3662,7 @@ impl Preflight {
         graph: CompleteGraph<'_, '_>,
         limits: Limits,
         reference_upper: usize,
+        source_depth: u32,
     ) -> Result<Self, Error> {
         ensure_limit(LimitKind::Hosts, graph.hosts.len(), limits.max_hosts)?;
         ensure_limit(LimitKind::Messages, 1, limits.max_messages)?;
@@ -3742,6 +3774,23 @@ impl Preflight {
         }
         ensure_limit(LimitKind::Precedents, precedents, limits.max_precedents)?;
         ensure_limit(LimitKind::Ranges, ranges, limits.max_ranges)?;
+
+        // The engine, tracker and reference already occupy three levels.
+        // Inline cells nest their edge arrays at four. Range records add
+        // an internal range reference and its coordinates at level five.
+        let candidate_depth = if ranges != 0 {
+            5
+        } else if precedents != 0 {
+            4
+        } else {
+            3
+        };
+        let max_depth = source_depth.max(candidate_depth);
+        ensure_limit(
+            LimitKind::Depth,
+            max_depth as usize,
+            limits.recursion_limit as usize,
+        )?;
 
         // The engine count and the three owner envelopes can grow even
         // for a graph of constants. Cell records and range facts may be
@@ -3871,6 +3920,7 @@ impl Preflight {
             limits.max_retained_bytes,
         )?;
         Ok(Self {
+            max_depth,
             object_ids,
             source_bytes,
             output_upper,
@@ -3976,6 +4026,7 @@ fn ensure_limit(kind: LimitKind, observed: usize, maximum: usize) -> Result<(), 
 
 #[cfg(test)]
 mod tests {
+    mod mixed_tiles;
     mod preflight;
 
     use litchi_iwa_protos::numbers_formula_codec::{

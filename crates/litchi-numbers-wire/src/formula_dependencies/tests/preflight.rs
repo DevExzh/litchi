@@ -138,6 +138,7 @@ fn check_graph(owner_count: usize, tile_count: usize, precedents: usize, ranges:
         let prepared = prepare_graph(graph, limits).unwrap();
         let bound = prepared.execution_requirements();
         let exact = Limits {
+            recursion_limit: bound.max_depth,
             max_output_bytes: bound.output_bytes,
             max_fields: bound.fields,
             max_work_bytes: bound.work_bytes,
@@ -151,6 +152,28 @@ fn check_graph(owner_count: usize, tile_count: usize, precedents: usize, ranges:
             max_allocations: bound.allocations,
             ..limits
         };
+        if round == 0 && tile_count == 0 {
+            let expected = if ranges > 0 {
+                5
+            } else if precedents > 0 {
+                4
+            } else {
+                3
+            };
+            assert_eq!(bound.max_depth, expected);
+            let low = Limits {
+                recursion_limit: expected - 1,
+                ..limits
+            };
+            assert!(prepare_graph(graph, low).is_err());
+            assert!(matches!(
+                prepare_graph(graph, limits).unwrap().execute(low),
+                Err(Error::Limit {
+                    kind: LimitKind::Depth,
+                    ..
+                })
+            ));
+        }
         if bound.references > 0 {
             let low = Limits {
                 max_references: bound.references - 1,
@@ -170,6 +193,7 @@ fn check_graph(owner_count: usize, tile_count: usize, precedents: usize, ranges:
             )
         });
         let actual = result.report;
+        assert!(actual.max_depth <= bound.max_depth);
         assert_eq!(actual.references, bound.references);
         assert_eq!(actual.retained_elements, bound.retained_elements);
         assert!(actual.output_bytes <= bound.output_bytes);
