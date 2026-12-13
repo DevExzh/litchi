@@ -421,3 +421,76 @@ fn grouped_text_resumes_each_parent_after_a_deeply_nested_shape() {
         })
     ));
 }
+
+#[test]
+fn drawing_sibling_and_pending_counts_use_ppt_event_limits() {
+    // The original eager reader checks the number of pending siblings
+    // before admitting each record, then charges visits in drawing order.
+    let textbox = record(
+        0,
+        0,
+        RecordKind::ClientTextbox.raw(),
+        &record(0, 0, 4008, b"x"),
+    );
+    for width in 1..=32 {
+        let siblings = textbox.repeat(width);
+        let group = record(15, 0, RecordKind::SpgrContainer.raw(), &siblings);
+        for (children, visits) in [
+            (siblings.clone(), width),
+            ([group, siblings.clone()].concat(), 2 * width + 1),
+        ] {
+            let root = record(15, 0, RecordKind::DgContainer.raw(), &children);
+            for maximum in [1, width, visits - 1, visits, visits + 1] {
+                if maximum == 0 {
+                    continue;
+                }
+                let limits = crate::SourceLimits::builder()
+                    .max_events(maximum)
+                    .unwrap()
+                    .build()
+                    .unwrap();
+                let result = text_from_drawing(&root, limits);
+                if visits > maximum {
+                    assert!(
+                        matches!(result, Err(crate::package::Error::Limit {
+                        kind: crate::SourceLimitKind::Events, observed, maximum: bound
+                    }) if observed == maximum + 1 && bound == maximum),
+                        "{result:?}"
+                    );
+                } else {
+                    assert_eq!(
+                        result.unwrap(),
+                        "x\n".repeat(if visits == width { width } else { 2 * width })
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn sibling_frames_take_precedence_over_nested_content_errors() {
+    use crate::package::Error;
+    let group = |data: &[u8]| record(15, 0, RecordKind::SpgrContainer.raw(), data);
+    let root = |data: &[u8]| record(15, 0, RecordKind::DgContainer.raw(), data);
+    let mut oversized = group(&[]);
+    oversized[4..].copy_from_slice(&u32::MAX.to_le_bytes());
+    for nested in [
+        group(&[0]),
+        group(&group(&[0])),
+        record(0, 0, RecordKind::ClientTextbox.raw(), &[0]),
+    ] {
+        let bytes = root(&[nested.clone(), oversized.clone()].concat());
+        assert!(matches!(
+            text_from_drawing(&bytes, crate::SourceLimits::default()),
+            Err(Error::OfficeArt(litchi_odraw::Error::LimitExceeded {
+                limit: litchi_odraw::LimitKind::RecordBytes, observed, ..
+            })) if observed == u64::from(u32::MAX)
+        ));
+        let bytes = root(&[nested.clone(), vec![0]].concat());
+        assert!(matches!(
+            text_from_drawing(&bytes, crate::SourceLimits::default()),
+            Err(Error::OfficeArt(litchi_odraw::Error::TruncatedHeader {offset,..})) if offset == nested.len()
+        ));
+    }
+}

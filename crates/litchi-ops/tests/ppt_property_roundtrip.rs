@@ -1027,3 +1027,311 @@ fn equal_fields_do_not_remove_conflicts_from_a_compound_edit() {
     assert!(result.is_err());
     assert_eq!(pic.to_bytes().unwrap(), before);
 }
+
+#[test]
+fn paragraph_ordinals_include_leading_blanks_and_preserve_native_neighbors() {
+    let original = set(&open(SHAPES), RECT, &["text=\rFirst\rSecond"]);
+    let first = format!("{RECT}/paragraph[2]");
+    let second = format!("{RECT}/paragraph[3]");
+    assert_eq!(text(&original, &format!("{RECT}/paragraph[1]")), "");
+    assert_eq!(text(&original, &first), "First");
+    assert_eq!(text(&original, &second), "Second");
+    let request = ["bold=true", "size=36pt", "align=right"];
+    let changed = set(&original, &first, &request);
+    let run = format!("{first}/run[1]");
+    assert_eq!(text(&changed, &run), text(&changed, &first));
+    assert_eq!(props(&changed, &run)["bold"], "true");
+    assert_eq!(props(&changed, &run)["size"], "1.27cm");
+    assert_eq!(props(&changed, &first)["align"], "right");
+    assert_eq!(props(&changed, &second), props(&original, &second));
+    same(&changed, &first, &request);
+    let edited = set(&original, &first, &["text=Edit"]);
+    assert_eq!(text(&edited, &first), "Edit");
+    assert_eq!(text(&edited, &second), "Second");
+    assert_eq!(text(&edited, &format!("{RECT}/paragraph[1]")), "");
+}
+
+#[test]
+fn attached_connector_refuses_layout_changes_but_keeps_line_formatting() {
+    // Keep the slide extent fixed. Trade the background shape's optional
+    // property table for a solver binding the first line to the other two.
+    let mut bytes = open(CONNECTORS).to_bytes().unwrap();
+    let bg = [
+        15, 0, 4, 240, 72, 0, 0, 0, 18, 0, 10, 240, 8, 0, 0, 0, 1, 8, 0, 0,
+    ];
+    let i = bytes.windows(bg.len()).position(|w| w == bg).unwrap();
+    bytes[i + 4] = 16;
+    let solver: [u32; 14] = [
+        0xf005002f, 48, 0xf0120001, 24, 1, 2051, 2052, 2050, 0, 1, 0xf0140000, 8, 2, 2051,
+    ];
+    for (word, field) in solver.iter().zip(bytes[i + 24..i + 80].chunks_exact_mut(4)) {
+        field.copy_from_slice(&word.to_le_bytes());
+    }
+    let f = litchi_ops::open_bytes(bytes.clone()).unwrap();
+    let p = "/slide[1]/connector[1]";
+    let before = props(&f, p);
+    for request in [
+        &[
+            "x=22pt",
+            "y=66pt",
+            "width=120pt",
+            "height=40pt",
+            "rotation=0",
+        ][..],
+        &["rotation=30"],
+        &["flipV=true"],
+        &["flipH=true"],
+        &["color=#DE1012", "x=100pt"],
+    ] {
+        let err = f.set(p, wire_entries(request)).unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedCapability, "{request:?} {err}");
+        assert_eq!(f.to_bytes().unwrap(), bytes);
+    }
+    same(&f, p, &[&format!("x={}", before["x"])]);
+    let changed = set(&f, p, &["color=#DE1012", "lineWidth=5pt"]);
+    assert_eq!(props(&changed, p)["color"], "#DE1012");
+    assert_eq!(props(&changed, p)["x"], before["x"]);
+    let free = set(&open(CONNECTORS), p, &["x=22pt"]);
+    assert_eq!(props(&free, p)["x"], "22pt");
+}
+
+#[test]
+fn complete_assignments_charge_every_target_and_each_action_before_elision() {
+    use litchi_core::selector::{Path, Scope};
+    use litchi_ops::{EditOptions, query::Query, transaction::SemanticLimits};
+    let original = open(SHAPES);
+    let bytes = original.to_bytes().unwrap();
+    let attempt = |f: &File, query: &str, fields: &[&str], limit| {
+        let limits = SemanticLimits::builder()
+            .max_staged_bytes(limit)
+            .unwrap()
+            .build()
+            .unwrap();
+        f.edit_with_options(EditOptions::new().semantic_limits(limits), |ed| {
+            ed.set(
+                Query::parse(query)
+                    .unwrap()
+                    .with_scope(Scope::Path(Box::new(Path::parse("/slide[1]").unwrap()))),
+                wire_entries(fields),
+            )
+        })
+        .map(|t| t.into_file())
+    };
+    let boundary = |query: &str, fields: &[&str]| {
+        let (mut low, mut high) = (0, 8192);
+        while high - low > 1 {
+            let mid = (high + low) / 2;
+            match attempt(&original, query, fields, mid) {
+                Ok(_) => high = mid,
+                Err(e) => {
+                    assert_eq!(e.code(), Code::LimitExceeded, "{query} {fields:?} {e}");
+                    low = mid;
+                },
+            }
+        }
+        assert_eq!(original.to_bytes().unwrap(), bytes);
+        let changed = attempt(&original, query, fields, high).unwrap();
+        assert_eq!(
+            attempt(&changed, query, fields, low).unwrap_err().code(),
+            Code::LimitExceeded
+        );
+        assert_eq!(
+            attempt(&changed, query, fields, high)
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            changed.to_bytes().unwrap()
+        );
+        high
+    };
+    let links = ["link=https://example.org/four", "tooltip=Review"];
+    assert_eq!(
+        attempt(&original, "shape", &links, 30).unwrap_err().code(),
+        Code::LimitExceeded
+    );
+    let one = boundary("shape[3]", &links);
+    assert!(one >= 30);
+    assert_eq!(boundary("shape", &links), 4 * one);
+    let style = ["bold=true"];
+    let drawing = ["name=RectangleName", "alt=Description", "fill=#123456"];
+    let ruler = ["marginLeft=15pt", "indent=10pt"];
+    let charge = |fields: &[&str]| boundary("shape[3]", fields);
+    let combined = [style.as_slice(), &drawing, &ruler].concat();
+    assert_eq!(
+        charge(&combined),
+        charge(&style) + charge(&drawing) + charge(&ruler)
+    );
+}
+
+fn check_paragraph_neighbors(
+    source: &File,
+    raw: &[u8],
+    name: &std::path::Path,
+    only: Option<&str>,
+) -> (usize, usize) {
+    let package = litchi_ppt::Package::from_bytes(raw).unwrap();
+    let presentation = package.presentation().unwrap();
+    let mut groups = BTreeMap::<String, Vec<String>>::new();
+    for node in source.query("paragraph").unwrap() {
+        let path = node.unwrap().path().to_string();
+        let (parent, _) = path.rsplit_once('/').unwrap();
+        groups.entry(parent.to_owned()).or_default().push(path);
+    }
+    let (mut checked, mut edited) = (0, 0);
+    for (shape, paths) in groups {
+        if only.is_some_and(|filter| filter != shape) {
+            continue;
+        }
+        let node = source.get(&shape).unwrap();
+        let node = node.as_ppt().unwrap();
+        let slide = presentation
+            .slide_at(node.slide().unwrap().get())
+            .unwrap()
+            .unwrap();
+        let Some(body) = slide.shape_text_runs(node.shape().unwrap().id()).unwrap() else {
+            continue;
+        };
+        let parts = body.text().split('\r').collect::<Vec<_>>();
+        let raw_text = body.text();
+        let count = if raw_text[..raw_text.len() - raw_text.trim_start().len()].contains('\r') {
+            parts.len()
+        } else {
+            node.shape().unwrap().text().unwrap().split('\r').count()
+        };
+        assert_eq!(paths.len(), count, "{name:?} {shape}");
+        for (i, path) in paths.iter().enumerate() {
+            let part = parts[i];
+            assert_eq!(text(source, path), part, "{name:?} {path}");
+            let mut runs = String::new();
+            for n in 1.. {
+                let Ok(run) = source.get(format!("{path}/run[{n}]").as_str()) else {
+                    break;
+                };
+                runs.push_str(&run.view().text().unwrap().unwrap());
+            }
+            assert_eq!(runs, part.replace('\u{b}', ""), "{name:?} {path}");
+            checked += 1;
+            let old = props(source, path);
+            let align = if old.get("align").is_some_and(|v| v == "right") {
+                "left"
+            } else {
+                "right"
+            };
+            let request = format!("align={align}");
+            let result = source.set(path.as_str(), wire_entries(&[request.as_str()][..]));
+            let changed = match result {
+                Ok(f) => litchi_ops::open_bytes(f.to_bytes().unwrap()).unwrap(),
+                Err(e) => {
+                    assert!(
+                        matches!(
+                            e.code(),
+                            Code::UnsupportedCapability
+                                | Code::UnsupportedType
+                                | Code::UnsupportedProperty
+                        ),
+                        "{name:?} {path} {e}"
+                    );
+                    assert!(source.to_bytes().unwrap() == raw);
+                    continue;
+                },
+            };
+            edited += 1;
+            assert_eq!(props(&changed, path)["align"], align, "{name:?} {path}");
+            assert_eq!(text(&changed, path), part, "{name:?} {path}");
+            for neighbor in [i.checked_sub(1), i.checked_add(1)]
+                .into_iter()
+                .flatten()
+                .filter_map(|j| paths.get(j))
+            {
+                assert_eq!(
+                    text(&changed, neighbor),
+                    text(source, neighbor),
+                    "{name:?} {path} {neighbor}"
+                );
+                assert_eq!(
+                    props(&changed, neighbor),
+                    props(source, neighbor),
+                    "{name:?} {path} {neighbor}"
+                );
+            }
+        }
+    }
+    (checked, edited)
+}
+
+#[test]
+fn every_fixture_paragraph_and_its_neighbors_agree_with_the_native_body() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut pending = vec![root.join("test-data")];
+    for name in ["litchi", "litchi-cfb", "litchi-ppt"] {
+        pending.push(root.join("crates").join(name).join("fuzz/corpus"));
+    }
+    let (mut files, mut checked, mut edited) = (0, 0, 0);
+    while let Some(path) = pending.pop() {
+        if path.is_dir() {
+            for entry in std::fs::read_dir(path).unwrap() {
+                let entry = entry.unwrap();
+                if !entry.file_type().unwrap().is_symlink() {
+                    pending.push(entry.path());
+                }
+            }
+        } else if path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("ppt"))
+        {
+            files += 1;
+            let raw = std::fs::read(&path).unwrap();
+            let Ok(source) = litchi_ops::open_bytes(raw.clone()) else {
+                continue;
+            };
+            let (total, success) = check_paragraph_neighbors(&source, &raw, &path, None);
+            checked += total;
+            edited += success;
+        }
+    }
+    assert!(files >= 64 && edited > 0 && edited <= checked);
+    eprintln!("{files} presentations, {checked} paragraphs, {edited} edits");
+}
+
+#[test]
+fn paragraph_replacements_keep_unselected_marks_and_utf16_positions() {
+    let file = open(SHAPES);
+    for value in [
+        "\rFirst\rSecond",
+        "\r   \rFirst\rSecond",
+        "First\rSecond",
+        "   \rFirst\rSecond",
+        "First\rSecond\r",
+        "   Leading space\rLast",
+        "📊\r\r字\r\r",
+        "\r\rA\u{b}B\rC\r",
+    ] {
+        let original = set(&file, RECT, &[&format!("text={value}")]);
+        let bytes = original.to_bytes().unwrap();
+        let (total, edits) =
+            check_paragraph_neighbors(&original, &bytes, std::path::Path::new(SHAPES), Some(RECT));
+        assert_eq!(edits, total);
+        let id = original
+            .get(RECT)
+            .unwrap()
+            .as_ppt()
+            .unwrap()
+            .shape()
+            .unwrap()
+            .id();
+        for i in 0..total {
+            let path = format!("{RECT}/paragraph[{}]", i + 1);
+            let edited = set(&original, &path, &["text=Edit"]);
+            let mut expected = value.split('\r').collect::<Vec<_>>();
+            expected[i] = "Edit";
+            let pkg = litchi_ppt::Package::from_bytes(&edited.to_bytes().unwrap()).unwrap();
+            let presentation = pkg.presentation().unwrap();
+            let slide = presentation.slide_at(0).unwrap().unwrap();
+            assert_eq!(
+                slide.shape_text_runs(id).unwrap().unwrap().text(),
+                expected.join("\r")
+            );
+            same(&edited, &path, &["text=Edit"]);
+        }
+    }
+}
