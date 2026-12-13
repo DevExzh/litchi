@@ -21,7 +21,6 @@ use crate::pkgreader::{
 };
 use crate::rel::{Relationship, Relationships, TargetMode};
 use crate::xml_attributes::BytesStartExt as _;
-use crate::xml_namespace::NsReader;
 use crate::xml_splice::SourceXmlPart;
 #[cfg(any(unix, windows))]
 use litchi_core::FileSource;
@@ -32,6 +31,7 @@ use litchi_core::{
 use quick_xml::XmlVersion;
 use quick_xml::events::Event;
 use quick_xml::name::{Namespace, ResolveResult};
+use quick_xml::reader::NsReader;
 use sha2::{Digest as _, Sha256};
 use soapberry_zip::ReaderAt as ZipReaderAt;
 use soapberry_zip::ZipOperationAccounting as LowLevelZipOperationAccounting;
@@ -1784,7 +1784,7 @@ where
         limits,
         check_progress,
     )?;
-    let mut reader = NsReader::strict(bytes);
+    let mut reader = crate::xml_namespace::NsReader::strict(bytes);
     reader.config_mut().trim_text(false);
     reader.config_mut().check_end_names = true;
     let mut depth = 0usize;
@@ -15611,7 +15611,7 @@ fn parse_strict_raw_content_types_xml(
     limits: SourceLimits,
 ) -> Result<ContentTypeMap> {
     let map = ContentTypeMap::from_xml(bytes, limits)?;
-    let mut reader = NsReader::strict(bytes);
+    let mut reader = crate::xml_namespace::NsReader::strict(bytes);
     reader.config_mut().trim_text(false);
     reader.config_mut().check_end_names = true;
     reader.config_mut().check_comments = true;

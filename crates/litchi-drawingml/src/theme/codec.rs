@@ -1085,18 +1085,23 @@ fn open(
         && current_slot.is_some()
         && is_color_slot_parent(stack)
     {
+        let color_attr = |key: &[u8]| -> Result<Option<String>> {
+            let value = attr(element, key, decoder, limits)?;
+            // Only the native edit model accepts token whitespace. The
+            // public document model keeps the original validation rules.
+            Ok(if parsed.editing {
+                value.map(|v| crate::lexical::scalar(&v).to_owned())
+            } else {
+                value
+            })
+        };
         let color = match local {
-            b"srgbClr" => Color::rgb(
-                &attr(element, b"val", decoder, limits)?
-                    .ok_or_else(|| invalid("srgbClr lacks val"))?,
-            )?,
+            b"srgbClr" => {
+                Color::rgb(&color_attr(b"val")?.ok_or_else(|| invalid("srgbClr lacks val"))?)?
+            },
             b"sysClr" => {
-                let value = attr(element, b"val", decoder, limits)?
-                    .ok_or_else(|| invalid("sysClr lacks val"))?;
-                Color::system_token(
-                    &value,
-                    attr(element, b"lastClr", decoder, limits)?.as_deref(),
-                )?
+                let value = color_attr(b"val")?.ok_or_else(|| invalid("sysClr lacks val"))?;
+                Color::system_token(&value, color_attr(b"lastClr")?.as_deref())?
             },
             _ => return Ok(()),
         };

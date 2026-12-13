@@ -2963,8 +2963,13 @@ fn parse_slide_id(
             .ok_or_else(|| invalid("opened-presentation slide ID lacks id"))?;
     let id = litchi_drawingml::lexical::integer::<u32>(&value)
         .map_err(|_err| invalid("opened-presentation slide ID is invalid"))?;
-    let relationship_id = crate::parts::relationship_attribute(element, reader)?
-        .ok_or_else(|| invalid("opened-presentation slide ID lacks r:id"))?;
+    let relationship_id = crate::namespace::relationship_attribute_value(
+        element,
+        b"id",
+        reader.decoder(),
+        reader.resolver(),
+    )?
+    .ok_or_else(|| invalid("opened-presentation slide ID lacks r:id"))?;
     let mut relationship_attribute_name = None;
     let mut relationship_namespace = None;
     for attribute in element.checked_attributes() {
@@ -3297,7 +3302,7 @@ pub(super) fn is_presentation_namespace(namespace: &ResolveResult<'_>) -> bool {
     )
 }
 
-pub(super) fn position(reader: &NsReader<&[u8]>, origin: ReaderOrigin) -> Result<usize> {
+pub(super) fn position(reader: &Reader<&[u8]>, origin: ReaderOrigin) -> Result<usize> {
     origin
         .offset(reader.buffer_position())
         .ok_or_else(|| invalid("opened-presentation XML position exceeds usize"))
