@@ -162,11 +162,7 @@ fn escape_xml(output: &mut String, value: &str, attribute: bool) {
 }
 
 fn local(name: &[u8]) -> String {
-    let name = String::from_utf8_lossy(name);
-    match name.split_once(':') {
-        Some((_, local)) => local.to_owned(),
-        None => name.into_owned(),
-    }
+    String::from_utf8_lossy(quick_xml::name::QName(name).local_name().as_ref()).into_owned()
 }
 
 fn start(element: &BytesStart<'_>) -> Node {
@@ -175,9 +171,8 @@ fn start(element: &BytesStart<'_>) -> Node {
         ..Node::default()
     };
     for attribute in litchi_ooxml_common::xml::attributes::first_wins(element).flatten() {
-        let raw = String::from_utf8_lossy(attribute.key.as_ref()).into_owned();
-        let key = if raw.starts_with("r:") {
-            raw
+        let key = if attribute.key.as_ref().starts_with(b"r:") {
+            String::from_utf8_lossy(attribute.key.as_ref()).into_owned()
         } else {
             local(attribute.key.as_ref())
         };
@@ -196,9 +191,8 @@ pub(super) fn parse(bytes: &[u8]) -> Option<Node> {
     let mut reader = Reader::from_reader(bytes);
     let mut stack: Vec<Node> = vec![Node::default()];
     let mut nodes = 0usize;
-    let mut buffer = Vec::new();
     loop {
-        match reader.read_event_into(&mut buffer).ok()? {
+        match reader.read_event().ok()? {
             Event::Start(element) => {
                 nodes += 1;
                 if stack.len() > MAX_DEPTH || nodes > MAX_NODES {
@@ -247,7 +241,6 @@ pub(super) fn parse(bytes: &[u8]) -> Option<Node> {
             Event::Eof => break,
             _ => {},
         }
-        buffer.clear();
     }
     let root = stack.pop()?;
     if !stack.is_empty() {
