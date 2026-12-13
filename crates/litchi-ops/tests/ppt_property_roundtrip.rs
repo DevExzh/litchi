@@ -1424,6 +1424,31 @@ fn invalid_character_size_keeps_paragraph_addresses_but_blocks_writes() {
             assert_eq!(file.to_bytes().unwrap(), bytes);
         }
     }
+    for (change, key, expected) in [
+        ("fill=#FF0000", "fill", "#FF0000"),
+        ("line=#00FF00", "line", "#00FF00"),
+        ("name=Foo", "name", "Foo"),
+        ("rotation=10", "rotation", "10"),
+        ("x=22pt", "x", "22pt"),
+    ] {
+        let changed = set(&file, RECT, &[change]);
+        assert_eq!(text(&changed, &para), "Rectangle");
+        let actual = props(&changed, RECT);
+        assert_eq!(actual[key], expected, "{change}");
+        assert!(!actual.contains_key("size"));
+        same(&changed, RECT, &[change]);
+        assert_eq!(
+            changed
+                .set(para.as_str(), wire_entries(&["text=Changed"][..]))
+                .unwrap_err()
+                .code(),
+            Code::UnsupportedCapability
+        );
+    }
+    let mixed = file
+        .set(RECT, wire_entries(&["fill=#FF0000", "text=Changed"][..]))
+        .unwrap_err();
+    assert_eq!(mixed.code(), Code::UnsupportedCapability);
     let err = file
         .edit(|edit| {
             edit.set("/slide[1]/shape[2]", wire_entries(&["text=Earlier"][..]))?;
@@ -1452,22 +1477,32 @@ fn disjoint_paragraph_changes_keep_the_middle_paragraph_style() {
         let query = Query::parse("paragraph[text!=Keep]")
             .unwrap()
             .with_scope(Scope::Path(Box::new(Path::parse(RECT).unwrap())));
-        let result = source.set(query, wire_entries(&[format!("text={value}").as_str()][..]));
+        let assignment = format!("text={value}");
+        let changed = source
+            .set(query.clone(), wire_entries(&[assignment.as_str()][..]))
+            .unwrap();
         assert_eq!(source.to_bytes().unwrap(), before);
-        match result {
-            Ok(g) => {
-                let reopened = litchi_ops::open_bytes(g.to_bytes().unwrap()).unwrap();
-                assert_eq!(text(&reopened, &middle), "Keep");
-                assert_eq!(text(&reopened, &run), "Keep");
-                assert_eq!(props(&reopened, &run), props(&source, &run));
-                assert_eq!(props(&reopened, &middle), props(&source, &middle));
-                assert_eq!(text(&reopened, &format!("{RECT}/paragraph[1]")), value);
-            },
-            Err(e) => {
-                assert!(seed.starts_with('\r'), "{seed:?}: {e}");
-                assert_eq!(e.code(), Code::UnsupportedCapability);
-            },
+        let bytes = changed.to_bytes().unwrap();
+        let reopened = litchi_ops::open_bytes(bytes.clone()).unwrap();
+        assert_eq!(text(&reopened, &middle), "Keep");
+        assert_eq!(text(&reopened, &run), "Keep");
+        assert_eq!(props(&reopened, &run), props(&source, &run));
+        assert_eq!(props(&reopened, &middle), props(&source, &middle));
+        for (index, old) in seed.split('\r').enumerate() {
+            let path = format!("{RECT}/paragraph[{}]", index + 1);
+            assert_eq!(
+                text(&reopened, &path),
+                if old == "Keep" { old } else { value }
+            );
         }
+        assert_eq!(
+            reopened
+                .set(query, wire_entries(&[assignment.as_str()][..]))
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
     }
 }
 
@@ -1545,4 +1580,110 @@ fn paragraph_queries_share_the_shape_text_and_decoded_runs() {
         }
         assert_eq!(texts, ["", "One", "Two", "Three"]);
     }
+}
+
+fn replace_paragraphs(file: &File, scope: &str, value: &str) -> litchi_ops::Result<Vec<u8>> {
+    use litchi_core::selector::{Path, Scope};
+    use litchi_ops::query::Query;
+    let query = Query::parse("paragraph")
+        .unwrap()
+        .with_scope(Scope::Path(Box::new(Path::parse(scope).unwrap())));
+    file.edit(|edit| {
+        edit.set(
+            query,
+            litchi_ops::props! {litchi_ops::Key::wire("text")=>value},
+        )
+    })
+    .and_then(|edit| edit.into_file().to_bytes())
+}
+
+#[test]
+fn replace_blank_and_mixed_run_paragraphs_together() {
+    use litchi_ppt::package::edit::{Position, Target};
+    let mut builder = litchi_ppt::writer::Builder::new();
+    let slide = builder.add_slide().unwrap();
+    builder
+        .add_textbox(slide, 10, 10, 500, 300, "AB📊CD\r\rEnd")
+        .unwrap();
+    let pkg = builder.build().unwrap();
+    let mut edit = pkg.edit().unwrap();
+    edit.set_run_format(
+        Target::new(Position::new(0), Position::new(0)),
+        2,
+        2,
+        &litchi_ppt::text_edit::RunFormat {
+            bold: Some(true),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let original = edit.commit().unwrap().into_package().to_bytes().unwrap();
+    let source = litchi_ops::open_bytes(original.clone()).unwrap();
+    let scope = "/slide[1]/shape[1]";
+    assert_eq!(text(&source, &format!("{scope}/paragraph[1]/run[2]")), "📊");
+    for value in ["X", "書📊"] {
+        let bytes = replace_paragraphs(&source, scope, value).unwrap();
+        let changed = litchi_ops::open_bytes(bytes.clone()).unwrap();
+        assert_eq!(text(&changed, scope), [value; 3].join("\r"));
+        for i in 1..=3 {
+            let run = format!("{scope}/paragraph[{i}]/run[1]");
+            assert_eq!(text(&changed, &run), value);
+            assert_ne!(
+                props(&changed, &run).get("bold").map(String::as_str),
+                Some("true")
+            );
+        }
+        assert_eq!(replace_paragraphs(&changed, scope, value).unwrap(), bytes);
+        assert_eq!(source.to_bytes().unwrap(), original);
+    }
+}
+
+#[test]
+#[ignore = "requires the sorted GovDocs1 PPT sample in LITCHI_PPT_CORPUS"]
+fn govdocs_multi_paragraph_selections() {
+    use std::path::PathBuf;
+    let folder = PathBuf::from(std::env::var_os("LITCHI_PPT_CORPUS").unwrap());
+    let mut paths: Vec<_> = std::fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "ppt"))
+        .collect();
+    paths.sort();
+    let (mut applied, mut grouped) = (0, 0);
+    for path in &paths[100..160] {
+        let bytes = std::fs::read(path).unwrap();
+        let file = litchi_ops::open_bytes(bytes.clone()).unwrap();
+        let mut shapes = Vec::<(String, usize)>::new();
+        for node in file.query("paragraph").unwrap() {
+            let path = node.unwrap().path().to_string();
+            let (shape, _) = path.rsplit_once("/paragraph[").unwrap();
+            match shapes.last_mut() {
+                Some((previous, count)) if previous == shape => *count += 1,
+                _ => shapes.push((shape.to_owned(), 1)),
+            }
+        }
+        for (shape, count) in shapes.into_iter().filter(|(_, n)| *n >= 2).take(5) {
+            let result = replace_paragraphs(&file, &shape, "X");
+            assert!(file.to_bytes().unwrap() == bytes);
+            if shape.contains("/group[") {
+                let error = result.unwrap_err();
+                assert_eq!(error.code(), Code::UnsupportedCapability);
+                assert!(error.to_string().contains("ungroup"));
+                grouped += 1;
+                continue;
+            }
+            let output = result.unwrap_or_else(|e| panic!("{path:?} {shape} {e}"));
+            let reopened = litchi_ops::open_bytes(output.clone()).unwrap();
+            for i in 1..=count {
+                assert_eq!(
+                    text(&reopened, &format!("{shape}/paragraph[{i}]")),
+                    "X",
+                    "{path:?} {shape}"
+                );
+            }
+            assert!(replace_paragraphs(&reopened, &shape, "X").unwrap() == output);
+            applied += 1;
+        }
+    }
+    assert_eq!((applied, grouped), (275, 14));
 }
