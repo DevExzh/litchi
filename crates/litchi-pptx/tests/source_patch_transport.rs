@@ -687,10 +687,9 @@ fn local_transition_and_structural_change_must_be_replayable_before_commit() {
         if !remove_first {
             edit.remove_shape(0, 0usize).unwrap();
         }
-        let error = edit
-            .commit()
-            .err()
-            .expect("the topology proof excludes the local transition");
+        let Err(error) = edit.commit() else {
+            panic!("the topology proof excludes the local transition");
+        };
         assert_eq!(
             error.refusal().unwrap().kind(),
             RefusalKind::UnsupportedOperation
