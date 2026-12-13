@@ -127,7 +127,8 @@ pub fn write_to_with_parts<W: Write>(
     for (index, sheet) in workbook.sheets.iter().enumerate() {
         let number = index + 1;
         let mut sheet_rels = Vec::new();
-        let extra = objects.sheets.remove(&index).unwrap_or_default();
+        let mut extra = objects.sheets.remove(&index).unwrap_or_default();
+        extra.resolved_styles = objects.open_document;
         if !extra.row_runs.is_empty() && !sheet.rows.is_empty() {
             return Err(std::io::Error::other(
                 "worksheet has both row runs and explicit row properties",
@@ -314,7 +315,9 @@ pub fn write_to_with_parts<W: Write>(
     parts.push(PartSpec {
         name: "/docProps/core.xml".to_owned(),
         content_type: opc::CT_CORE,
-        data: opc::core_xml(&workbook.properties).into_bytes().into(),
+        data: opc::core_xml(&workbook.properties, objects.open_document)
+            .into_bytes()
+            .into(),
         rels: Vec::new(),
     });
     parts.push(PartSpec {
@@ -986,27 +989,13 @@ fn sheet_xml<'a>(
     }
     if extra.row_runs.is_empty() {
         let rows = sheet.rows.iter().map(|(&row, &info)| (row, info));
-        sheet_data_xml(
-            &mut xml,
-            workbook,
-            sheet,
-            strings,
-            extra.rows_hidden_by_default,
-            rows,
-        );
+        sheet_data_xml(&mut xml, workbook, sheet, strings, extra, rows);
     } else {
         let rows = extra
             .row_runs
             .iter()
             .flat_map(|(range, info)| range.clone().map(|row| (row, *info)));
-        sheet_data_xml(
-            &mut xml,
-            workbook,
-            sheet,
-            strings,
-            extra.rows_hidden_by_default,
-            rows,
-        );
+        sheet_data_xml(&mut xml, workbook, sheet, strings, extra, rows);
     }
     let protection = &sheet.protection;
     if protection.protected {
@@ -1195,24 +1184,27 @@ fn sheet_data_xml<'a>(
     workbook: &'a Workbook,
     sheet: &Sheet,
     strings: &mut SharedStrings<'a>,
-    rows_hidden_by_default: bool,
+    extra: &super::objects::SheetObjects,
     rows: impl Iterator<Item = (u32, RowInfo)>,
 ) {
+    let rows_hidden_by_default = extra.rows_hidden_by_default;
     xml.push_str("<sheetData>");
     let mut rows = rows.peekable();
     let mut cells = sheet.cells.iter().peekable();
     let mut row_digits = String::with_capacity(10);
-    // The model stores effective cell formats. Omitting s on a zero XF
-    // lets the importing application reapply a nonzero row or column XF.
+    // Calc has already resolved row and column defaults. In a native
+    // workbook zero instead lets the importer inherit the band format.
     let mut styled_columns = Vec::new();
-    for column in &sheet.columns {
-        if column.xf.unwrap_or_default() != 0 && column.first <= column.last {
-            let end = column.last.min(litchi_sheet::formula::MAX_COLUMN) as usize + 1;
-            if end > styled_columns.len() {
-                styled_columns.resize(end, false);
-            }
-            if let Some(span) = styled_columns.get_mut(column.first as usize..end) {
-                span.fill(true);
+    if extra.resolved_styles {
+        for column in &sheet.columns {
+            if column.xf.unwrap_or_default() != 0 && column.first <= column.last {
+                let end = column.last.min(litchi_sheet::formula::MAX_COLUMN) as usize + 1;
+                if end > styled_columns.len() {
+                    styled_columns.resize(end, false);
+                }
+                if let Some(span) = styled_columns.get_mut(column.first as usize..end) {
+                    span.fill(true);
+                }
             }
         }
     }
@@ -1261,7 +1253,7 @@ fn sheet_data_xml<'a>(
             xml.push_str(r#" hidden="1""#);
         }
         xml.push('>');
-        let styled_row = info.is_some_and(|row| row.xf.is_some());
+        let styled_row = extra.resolved_styles && info.is_some_and(|row| row.xf.is_some());
         let mut next_column = None;
         while let Some(cell) = cells.next_if(|cell| cell.row == row) {
             let write_style = cell.xf != 0
@@ -1634,8 +1626,59 @@ fn validations_xml(xml: &mut String, sheet: &Sheet) {
 }
 
 #[cfg(test)]
-mod shared_string_tests {
+mod tests {
     use super::*;
+
+    #[test]
+    fn explicit_zero_resets_only_resolved_cell_styles() {
+        let mut sheet = Sheet::new("Data");
+        sheet.cells.push(Cell {
+            row: 0,
+            column: 0,
+            xf: 0,
+            value: Value::Blank,
+            formula: None,
+        });
+        let row = RowInfo {
+            xf: Some(1),
+            ..Default::default()
+        };
+        let book = Workbook::default();
+        for (resolved_styles, expected) in
+            [(false, r#"<c r="A1"/>"#), (true, r#"<c r="A1" s="0"/>"#)]
+        {
+            let extra = crate::authoring::objects::SheetObjects {
+                resolved_styles,
+                ..Default::default()
+            };
+            let mut xml = String::new();
+            sheet_data_xml(
+                &mut xml,
+                &book,
+                &sheet,
+                &mut SharedStrings::default(),
+                &extra,
+                std::iter::once((0, row)),
+            );
+            assert!(xml.contains(expected), "{xml}");
+        }
+    }
+
+    #[test]
+    fn imported_document_properties_keep_their_language_and_keyword_boundaries() {
+        let properties = litchi_core::Metadata {
+            language: Some("fr".into()),
+            keywords: vec!["A".into(), "B".into()],
+            ..Default::default()
+        };
+        let native = opc::core_xml(&properties, false);
+        assert!(native.contains("<cp:keywords>A B</cp:keywords>"));
+        assert!(!native.contains("dc:language"));
+        let imported = opc::core_xml(&properties, true);
+        assert!(imported.contains("<dc:language>fr</dc:language>"));
+        assert!(imported.contains("<cp:keywords>A, B</cp:keywords>"));
+    }
+
     #[test]
     fn shared_strings_borrow_unique_source_values_in_first_use_order() {
         let value = RichText::plain("table heading");

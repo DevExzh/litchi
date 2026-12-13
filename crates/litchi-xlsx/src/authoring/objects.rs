@@ -28,6 +28,7 @@ pub(super) struct VisualFormat {
 
 #[derive(Default)]
 pub(super) struct SheetObjects {
+    pub(super) resolved_styles: bool,
     pub(super) rows_hidden_by_default: bool,
     pub(super) row_runs: Vec<(std::ops::Range<u32>, RowInfo)>,
     pub(super) drawings: Vec<Drawing>,
@@ -58,6 +59,7 @@ impl SheetObjects {
 #[derive(Default)]
 #[non_exhaustive]
 pub struct ObjectParts {
+    pub(super) open_document: bool,
     pub(super) sheets: BTreeMap<usize, SheetObjects>,
     pub(super) macro_enabled: bool,
     pub(super) workbook_code_name: Option<String>,
@@ -65,6 +67,17 @@ pub struct ObjectParts {
 }
 
 impl ObjectParts {
+    /// Create parts for an imported OpenDocument workbook. Its cell
+    /// formats are already resolved, including explicit resets to XF zero.
+    /// Preserve document language, separate keywords and subsecond dates.
+    #[must_use]
+    pub fn for_open_document() -> Self {
+        Self {
+            open_document: true,
+            ..Self::default()
+        }
+    }
+
     /// Select the macro-enabled SpreadsheetML main part even for an empty project.
     pub fn set_macro_enabled(&mut self, enabled: bool) {
         self.macro_enabled = enabled;

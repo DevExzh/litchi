@@ -223,6 +223,7 @@ impl Host {
 /// State shared while reading one presentation.
 struct Reader<'p, 'r, 'o> {
     presentation: &'p Presentation,
+    target: FileFormat,
     recorder: &'r mut Recorder<'o>,
     fonts: Vec<String>,
     /// BLIP store index (1-based) to model image.
@@ -242,6 +243,14 @@ struct Reader<'p, 'r, 'o> {
 /// Reads `package` into a [`Deck`].
 pub(crate) fn read(
     package: &litchi_ppt::Package,
+    recorder: &mut Recorder<'_>,
+) -> Result<super::model::SourceDeck> {
+    read_for_target(package, FileFormat::Pptx, recorder)
+}
+
+pub(super) fn read_for_target(
+    package: &litchi_ppt::Package,
+    target: FileFormat,
     recorder: &mut Recorder<'_>,
 ) -> Result<super::model::SourceDeck> {
     let presentation = package.presentation().map_err(read_error)?;
@@ -275,6 +284,7 @@ pub(crate) fn read(
     let (metadata, document_summary, thumbnail) = super::metadata::read(package, recorder)?;
     let mut reader = Reader {
         presentation: &presentation,
+        target,
         recorder,
         fonts,
         images: HashMap::new(),
@@ -1930,9 +1940,12 @@ impl Reader<'_, '_, '_> {
         }
         // StyleTextPropAtom can give the empty paragraph after a stored CR
         // its own formatting run covering the implied final character.
-        let final_paragraph = paragraph_runs
-            .last()
-            .is_some_and(|r| r.start_index == characters.len() && r.length == 0);
+        // Impress needs this run as a separate paragraph. PowerPoint
+        // treats the terminal mark as part of the preceding paragraph.
+        let final_paragraph = self.target == FileFormat::Odp
+            && paragraph_runs
+                .last()
+                .is_some_and(|r| r.start_index == characters.len() && r.length == 0);
         if text.ends_with('\r') && body.paragraphs.len() > 1 && !final_paragraph {
             body.paragraphs.pop();
         }

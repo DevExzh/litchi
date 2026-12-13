@@ -93,7 +93,7 @@ fn read(
     match source {
         #[cfg(feature = "ods")]
         FileFormat::Ods => {
-            let mut objects = Default::default();
+            let mut objects = litchi_xlsx::authoring::ObjectParts::for_open_document();
             let workbook = super::ods::read::read_for_target(
                 input,
                 target,

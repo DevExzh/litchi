@@ -66,7 +66,7 @@ fn read(
         FileFormat::Ppt => {
             let open = ppt_open_options(recorder.options())?;
             match litchi_ppt::Package::from_bytes_with_options(input, open) {
-                Ok(package) => ppt_read::read(&package, recorder),
+                Ok(package) => ppt_read::read_for_target(&package, target, recorder),
                 // A release older than PowerPoint 97 has its own reader, as
                 // on the native PPT route.
                 Err(error @ litchi_ppt::Error::UnsupportedVersion { .. }) => {
