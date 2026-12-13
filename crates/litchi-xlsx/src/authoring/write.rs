@@ -1305,10 +1305,17 @@ fn cell_xml<'a>(
     xml.push_str(r#"<c r=""#);
     push_column(xml, cell.column);
     xml.push_str(row_digits);
-    xml.push('"');
     if write_style {
-        let _ = write!(xml, " s=\"{}\"", cell.xf);
+        // Repeated formatted blanks can emit this attribute hundreds of
+        // thousands of times. Append the decimal XF directly.
+        xml.push_str("\" s=\"");
+        xml.push_str(itoa::Buffer::new().format(cell.xf));
     }
+    if cell.formula.is_none() && cell.value == Value::Blank {
+        xml.push_str("\"/>");
+        return;
+    }
+    xml.push('"');
     let text_of = |index: u32| workbook.strings.get(index as usize);
     match (&cell.formula, &cell.value) {
         (Some(_), Value::Text(_)) => xml.push_str(" t=\"str\""),
@@ -1316,10 +1323,6 @@ fn cell_xml<'a>(
         (_, Value::Bool(_)) => xml.push_str(" t=\"b\""),
         (_, Value::Error(_)) => xml.push_str(" t=\"e\""),
         _ => {},
-    }
-    if cell.formula.is_none() && cell.value == Value::Blank {
-        xml.push_str("/>");
-        return;
     }
     xml.push('>');
     if let Some(formula) = &cell.formula {
