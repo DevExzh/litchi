@@ -6,19 +6,18 @@ use std::fmt::Write as _;
 use crate::shared::odf::{
     names::{AutoStyles, Names},
     units::twips_to_pt,
-    xml::{escaped, push_text},
+    xml::escaped,
 };
 use crate::sheet::{model::*, numfmt};
 use crate::{Category, Location, Reason, Result, report::Recorder};
 
-use super::numfmt::{DisplayStyle, Kind, export_style};
+use super::numfmt::{Kind, export_style};
 
 pub(super) struct Styles {
     pub xml: String,
     pub data: String,
     cells: HashMap<u32, (String, Kind)>,
     fonts: HashMap<u32, String>,
-    displayed: HashMap<(u32, u64), String>,
 }
 
 impl Styles {
@@ -53,14 +52,12 @@ impl Styles {
         let mut names = Names::new();
         let mut cell_styles = AutoStyles::new("ce");
         let mut text_styles = AutoStyles::new("T");
-        let mut formats: HashMap<String, (String, DisplayStyle)> = HashMap::new();
-        let mut split = HashMap::new();
+        let mut formats: HashMap<String, (String, Kind)> = HashMap::new();
         let mut result = Self {
             xml: String::new(),
             data: String::new(),
             fonts: HashMap::new(),
             cells: HashMap::new(),
-            displayed: HashMap::new(),
         };
         for id in used {
             let Some(xf) = book.styles.cell_xfs.get(id as usize) else {
@@ -80,13 +77,13 @@ impl Styles {
                             std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
                             std::collections::hash_map::Entry::Vacant(e) => {
                                 let name = names.automatic("N");
-                                let style = export_style(
+                                let (kind, approximate) = export_style(
                                     e.key(),
                                     &name,
                                     &mut result.data,
                                     super::super::extended_export(rec),
                                 );
-                                if style.approximate {
+                                if approximate {
                                     rec.degraded(
                                         Category::NumberFormats,
                                         Location::Document,
@@ -95,14 +92,11 @@ impl Styles {
                                 } else {
                                     rec.converted(Category::NumberFormats, 1);
                                 }
-                                e.insert((name, style))
+                                e.insert((name, kind))
                             },
                         };
                         data = format!(r#" style:data-style-name="{}""#, entry.0);
-                        kind = entry.1.kind;
-                        if entry.1.split_percent {
-                            split.insert(id, xf.number_format);
-                        }
+                        kind = entry.1;
                     }
                 } else {
                     rec.dropped(
@@ -123,9 +117,6 @@ impl Styles {
             let key = (data, properties);
             let name = cell_styles.name(&key, &mut names).to_owned();
             result.cells.insert(id, (name, kind));
-        }
-        if !split.is_empty() {
-            result.split_percent_labels(book, &split, &mut names, &mut cell_styles);
         }
         for ((data, properties), name) in cell_styles.iter() {
             let _ = write!(
@@ -173,81 +164,6 @@ impl Styles {
             result.xml.push_str(r#"<style:style style:name="hidden" style:family="table"><style:table-properties table:display="false"/></style:style>"#);
         }
         Ok(result)
-    }
-
-    // An embedded percent between digit groups is a scaling operator in
-    // Excel, but literal text in Calc. Retain the numeric value and formula.
-    // Guard the display label by equality so editing the cell or recalculating
-    // a different result cannot leave a stale label on the new value.
-    fn split_percent_labels(
-        &mut self,
-        book: &Workbook,
-        split: &HashMap<u32, u16>,
-        names: &mut Names,
-        styles: &mut AutoStyles<(String, String)>,
-    ) {
-        use litchi_core::sheet::CellValue;
-        let mut remaining = super::MAX_CONTENT_BYTES;
-        for cell in book.sheets.iter().flat_map(|sheet| &sheet.cells) {
-            let Value::Number(value) = cell.value else {
-                continue;
-            };
-            let Some(&fmt) = split.get(&cell.xf) else {
-                continue;
-            };
-            let key = (cell.xf, value.to_bits());
-            if !value.is_finite() || self.displayed.contains_key(&key) {
-                continue;
-            }
-            let Some(code) = book.styles.number_format_code(fmt) else {
-                continue;
-            };
-            let text = litchi_sheet::number_format::display(
-                &CellValue::Float(value),
-                &code,
-                book.date1904,
-            )
-            .to_string();
-            let (props, _) = cell_properties(book, &book.styles.cell_xfs[cell.xf as usize]);
-            // Bound the optional cache even on a sheet of distinct numbers.
-            // The base display and its approximation finding already exist.
-            let cost = text
-                .len()
-                .saturating_mul(6)
-                .saturating_add(props.len())
-                .saturating_add(512);
-            let Some(left) = remaining.checked_sub(cost) else {
-                break;
-            };
-            remaining = left;
-            let label = names.automatic("N");
-            let data = names.automatic("N");
-            let _ = write!(
-                self.data,
-                r#"<number:number-style style:name="{label}"><number:text>"#
-            );
-            push_text(&mut self.data, &text);
-            let _ = write!(
-                self.data,
-                r#"</number:text></number:number-style><number:number-style style:name="{data}"><number:number number:min-integer-digits="1"/><style:map style:condition="value()={}" style:apply-style-name="{label}"/></number:number-style>"#,
-                litchi_sheet::formula::text::number(value)
-            );
-            let name = styles.name(
-                &(format!(r#" style:data-style-name="{data}""#), props),
-                names,
-            );
-            self.displayed.insert(key, name.to_owned());
-        }
-    }
-
-    pub(super) fn for_cell(&self, cell: &Cell) -> (&str, Kind) {
-        if !self.displayed.is_empty()
-            && let Value::Number(n) = cell.value
-            && let Some(name) = self.displayed.get(&(cell.xf, n.to_bits()))
-        {
-            return (name, Kind::Number);
-        }
-        self.cell(cell.xf)
     }
 
     pub(super) fn cell(&self, id: u32) -> (&str, Kind) {

@@ -252,7 +252,6 @@ def inactive_parents(folder, controls):
 def identifier_workbook(base, folder):
     """Exercise the display masks from the strict export controls in a single column."""
     from pathlib import Path
-    from xml.sax.saxutils import quoteattr
 
     root = Path(__file__).resolve().parents[1]
     table = root / "crates/litchi-convert/tests/goldens/strict_export_hashes.tsv"
@@ -262,6 +261,13 @@ def identifier_workbook(base, folder):
         if kind in ("identifier", "simple", "default_height"):
             masks.append((value, "" if kind == "default_height" else code))
     assert len(masks) == 77
+    return formatted_workbook(base, folder / "identifiers.xlsx", masks), masks
+
+
+def formatted_workbook(base, path, masks):
+    """One row per (numeric value, display mask), with a single wide column."""
+    from xml.sax.saxutils import quoteattr
+
     ids = {code: i + 164 for i, code in enumerate(dict.fromkeys(c for _, c in masks if c))}
     fields = "".join(f'<numFmt numFmtId="{index}" formatCode={quoteattr(code)}/>'
                      for code, index in ids.items())
@@ -283,9 +289,8 @@ def identifier_workbook(base, folder):
     sheet = (f'<worksheet xmlns="{namespace}"><cols>'
              '<col min="1" max="1" width="36" customWidth="1"/></cols>'
              f'<sheetData>{rows}</sheetData></worksheet>')
-    path = folder / "identifiers.xlsx"
     with ZipFile(base) as old, ZipFile(path, "w", ZIP_DEFLATED) as out:
         changes = {"xl/styles.xml": styles, "xl/worksheets/sheet1.xml": sheet}
         for part in old.namelist():
             out.writestr(part, changes[part] if part in changes else old.read(part))
-    return path, masks
+    return path

@@ -1080,17 +1080,64 @@ fn error_cache_uses_standard_string_attributes_and_an_error_formula() {
 }
 
 #[test]
-fn adjacent_number_style_literals_coalesce_and_conflicting_fields_fall_back() {
-    let mut xml = String::new();
-    let (_, loss) = numfmt::data_style("dddd, mmmm dd, yyyy", "N", &mut xml);
-    assert!(!loss);
-    assert!(xml.contains("<number:text>,&#32;</number:text>"));
-    assert!(!xml.contains("</number:text><number:text>"));
-    for code in ["0.0\" kg\"#", "0@", "yyyy0", "$0.00E+00", "0.0E+00%"] {
-        xml.clear();
-        let (kind, loss) = numfmt::data_style(code, "N", &mut xml);
-        assert!(loss && kind == numfmt::Kind::Number);
-        assert_eq!(xml.matches("<number:number ").count(), 1);
+fn complete_number_masks_consume_the_entire_format_or_use_the_established_translation() {
+    for code in [
+        r#"00"-"00.00"-"00;yyyy0"#,
+        "0@",
+        "yyyy0",
+        "0.0E+00%",
+        "0?0",
+        "000-###",
+        r#"00"-"00,"#,
+        r#"0% "x" 0%"#,
+        r#"0.00" : "0.00"#,
+        r#"00"unterminated"#,
+        r#"00-000[Red]"#,
+        r#"0.00"kg"\;"#,
+        r#"0\"#,
+    ] {
+        let mut original = String::new();
+        let mut actual = String::new();
+        let (kind, loss) = numfmt::data_style(code, "N", &mut original);
+        let (fallback, reported) = numfmt::export_style(code, "N", &mut actual, true);
+        assert!(kind == fallback && loss == reported, "{code}");
+        assert_eq!(actual, original, "{code}");
+    }
+}
+
+#[test]
+fn elapsed_seconds_and_currency_tokens_resolve_the_display_kind() {
+    for (code, kind, fragment) in [
+        (
+            "[ss].00",
+            numfmt::Kind::Time,
+            r#"<number:seconds number:style="long" number:decimal-places="2"/>"#,
+        ),
+        (
+            "$0.00E+00",
+            numfmt::Kind::Number,
+            "<number:text>$</number:text><number:scientific-number",
+        ),
+        (
+            "€0.0%",
+            numfmt::Kind::Percentage,
+            "<number:text>€</number:text>",
+        ),
+        (
+            "[$$-409]0.0%",
+            numfmt::Kind::Number,
+            "<number:text>%</number:text>",
+        ),
+    ] {
+        let mut xml = String::new();
+        let (actual, loss) = numfmt::export_style(code, "N", &mut xml, true);
+        assert!(
+            !loss && actual == kind && xml.contains(fragment),
+            "{code}: {xml}"
+        );
+        if kind == numfmt::Kind::Time {
+            assert!(xml.contains(r#"number:truncate-on-overflow="false""#));
+        }
     }
 }
 
@@ -1140,6 +1187,9 @@ fn repeating_column_formats_survive_style_cache_collisions() {
 #[test]
 fn identifiers_have_one_numeric_field_with_positioned_separators() {
     for (code, digits, places, positions) in [
+        (r#"000"-"00.00"#, 5, 2, &[2][..]),
+        (r#"00"-"00.00"-"00"#, 4, 4, &[-3, 2][..]),
+        ("#00-00-0000", 8, 0, &[4, 6][..]),
         ("000-00-0000", 9, 0, &[4, 6][..]),
         (r#"00000"-"0000"#, 9, 0, &[4][..]),
         (r#"0000\-0000"#, 8, 0, &[4][..]),
@@ -1148,7 +1198,7 @@ fn identifiers_have_one_numeric_field_with_positioned_separators() {
         (r#"0.00 "per "0"#, 1, 3, &[-3][..]),
     ] {
         let mut xml = String::new();
-        let (kind, loss) = numfmt::data_style(code, "N", &mut xml);
+        let (kind, loss) = numfmt::export_style(code, "N", &mut xml, true);
         assert!(!loss && kind == numfmt::Kind::Number, "{code}: {xml}");
         assert_eq!(xml.matches("<number:number ").count(), 1);
         assert!(xml.contains(&format!(
@@ -1166,9 +1216,11 @@ fn identifiers_have_one_numeric_field_with_positioned_separators() {
         }
     }
     let mut xml = String::new();
-    let (_, loss) = numfmt::data_style(r#""USD"0.00"USD";[Red]00"&"00"#, "N", &mut xml);
+    let (_, loss) = numfmt::export_style(r#""USD"0.00"USD""#, "N", &mut xml, true);
     assert!(!loss);
     assert_eq!(xml.matches(">USD</number:text>").count(), 2);
+    xml.clear();
+    numfmt::export_style(r#"00"&"00"#, "N", &mut xml, true);
     assert!(xml.contains(">&amp;</number:embedded-text>"));
 }
 
@@ -1183,7 +1235,7 @@ fn strict_number_styles_keep_separate_literal_and_field_tokens() {
 }
 
 #[test]
-fn a_percent_between_digits_keeps_a_value_guarded_label() {
+fn an_interior_percent_keeps_the_original_mask_instead_of_freezing_a_label() {
     let mut sheet = Sheet::new("Values");
     for (i, v) in [0.125, 0.125, 0.46].into_iter().enumerate() {
         sheet.cells.push(cell(i as u32, 0, 1, Value::Number(v)));
@@ -1203,14 +1255,8 @@ fn a_percent_between_digits_keeps_a_value_guarded_label() {
     let mut rec = Recorder::new(&opts);
     let output = write(&book, &Default::default(), &mut rec).unwrap();
     let styles = part(&output, "styles.xml");
-    assert_eq!(styles.matches(">1% of 3</number:text>").count(), 1);
-    assert!(styles.contains(">4% of 6</number:text>"));
-    assert!(styles.contains(r#"style:condition="value()=0.125""#));
+    assert!(!styles.contains("style:condition="));
+    assert!(styles.contains("<number:percentage-style"));
+    assert_eq!(styles.matches("<number:number ").count(), 2);
     assert!(part(&output, "content.xml").contains(r#"o:value="0.125""#));
-    assert!(
-        rec.finish(())
-            .report
-            .findings_in(Category::NumberFormats)
-            .any(|f| f.reason == Reason::Approximated)
-    );
 }
