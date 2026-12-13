@@ -1370,6 +1370,19 @@ impl Xls {
         let picture = feature.kind == Kind::Picture;
         let admitted: Vec<(&'static str, &'static str, Arg)> = if picture {
             let args = admit(&features::PICTURE_TABLE, Operation::Set, props)?;
+            if let Some((_, name, arg)) = args.iter().find(|(key, _, _)| *key == PictureKey::Src) {
+                if args.len() != 1 {
+                    return Err(invalid(
+                        name,
+                        "replace the embedded picture in a separate request",
+                    ));
+                }
+                let data = read_source(&arg.text().unwrap_or_default())?;
+                let (commit, ()) = publish!(self, limits, |edit| edit
+                    .set_picture_source(sheet, drawing.shape_id, drawing.object_id, &data)
+                    .map_err(native)?);
+                return Ok(commit);
+            }
             if let Some((_, name, arg)) = args
                 .iter()
                 .find(|(key, _, _)| *key == PictureKey::AnchorMode)

@@ -1935,7 +1935,7 @@
         "src": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "anchor": {

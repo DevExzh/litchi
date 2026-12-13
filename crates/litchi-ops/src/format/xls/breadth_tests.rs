@@ -831,3 +831,54 @@ fn inline_choices_use_biff_separators_without_changing_validation_prompts() {
     );
     assert_eq!(src.to_bytes().unwrap(), bytes);
 }
+
+#[test]
+fn replace_one_picture_without_changing_other_shapes_or_shared_data() {
+    let source = fixture("ole/xls/SimpleWithImages.xls");
+    let png = fixture("iwork/keynote/media-replacement-assets/poster.png");
+    let src = png.to_str().unwrap();
+    let path = "/sheet[1]/picture[2]";
+    for file in [
+        crate::open(&source).unwrap(),
+        open_bytes(std::fs::read(&source).unwrap()).unwrap(),
+    ] {
+        let before = file.to_bytes().unwrap();
+        let set = |f: &File| f.set(path, props! {Key::wire("src")=>src}).unwrap();
+        let after = set(&file).to_bytes().unwrap();
+        let reopened = open_bytes(after.clone()).unwrap();
+        assert_eq!(set(&reopened).to_bytes().unwrap(), after);
+        assert_ne!(
+            property(&file, path, "fileSize"),
+            property(&reopened, path, "fileSize")
+        );
+        assert_eq!(
+            property(&reopened, path, "contentType").as_deref(),
+            Some("image/png")
+        );
+        for key in ["anchorMode", "name", "width", "height", "x", "y"] {
+            assert_eq!(property(&file, path, key), property(&reopened, path, key));
+        }
+        for id in [1, 3, 4] {
+            let other = format!("/sheet[1]/picture[{id}]");
+            assert_eq!(
+                property(&file, &other, "fileSize"),
+                property(&reopened, &other, "fileSize")
+            );
+        }
+        assert!(
+            file.set(
+                path,
+                props! {Key::wire("src")=>"data:image/png;base64,iVBORw0KGgo="}
+            )
+            .is_err()
+        );
+        assert!(
+            file.set(
+                path,
+                props! {Key::wire("src")=>src,Key::wire("name")=>"renamed"}
+            )
+            .is_err()
+        );
+        assert_eq!(file.to_bytes().unwrap(), before);
+    }
+}

@@ -664,6 +664,45 @@ impl Block {
         anchor
     }
 
+    /// Locate the unique simple property in the main FOPT. A second
+    /// occurrence in a secondary or tertiary table is ambiguous.
+    pub(super) fn property_offset(&self, object_id: u16, opid: u16) -> Option<usize> {
+        let mut objects = self
+            .objects
+            .iter()
+            .filter(|o| o.obj.is_some_and(|(_, id)| id == object_id));
+        let object = objects.next()?;
+        if objects.next().is_some() || object.group || !self.canonical {
+            return None;
+        }
+        let mut offset = None;
+        let mut at = object.span.0 + 8;
+        while at < object.span.1 {
+            let atom = header(&self.ds, at).ok()?;
+            let end = (at + 8).checked_add(atom.length)?;
+            if end > object.span.1 || end > self.ds.len() {
+                return None;
+            }
+            if matches!(atom.kind, FOPT | 0xf121 | TERTIARY_FOPT) {
+                if usize::from(atom.instance) * 6 > atom.length {
+                    return None;
+                }
+                for index in 0..usize::from(atom.instance) {
+                    let field = at + 8 + index * 6;
+                    let id = u16_at(&self.ds, field);
+                    if id & 0x3fff == opid & 0x3fff {
+                        if offset.is_some() || atom.kind != FOPT || id != opid {
+                            return None;
+                        }
+                        offset = Some(field + 2);
+                    }
+                }
+            }
+            at = end;
+        }
+        offset
+    }
+
     /// The drawing-stream offset of the patriarch group's header.
     pub(super) const fn children_start_of_spgr(&self) -> usize {
         self.spgr_start

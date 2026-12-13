@@ -1519,3 +1519,51 @@ fn edited_inline_lists_reach_xml_and_binary_validations() {
         assert!(sheet.contains("Todos,青,A1"), "{sheet}");
     }
 }
+
+#[test]
+fn replacing_a_shared_xls_picture_retargets_only_the_addressed_shape() {
+    use litchi_xls::Package;
+    let input = std::fs::read(fixture("ole/xls/SimpleWithImages.xls")).unwrap();
+    let png = std::fs::read(fixture("iwork/keynote/media-replacement-assets/poster.png")).unwrap();
+    let source = Package::from_bytes(&input).unwrap();
+    let reader = source.sheet_feature_reader().unwrap();
+    let drawings = reader.worksheet(0).unwrap().drawing_content().drawings;
+    let pictures = reader.pictures().unwrap().unwrap();
+    let original = pictures
+        .get(drawings[1].picture_id.unwrap())
+        .unwrap()
+        .unwrap();
+    let old = original.data().unwrap();
+    let a = &drawings[0].drawing;
+    let b = &drawings[1].drawing;
+    let mut edit = source.edit_sheet_features().unwrap();
+    assert!(
+        edit.set_picture_source(0, a.shape_id, b.object_id, &png)
+            .is_err()
+    );
+    let mut corrupt = png.clone();
+    corrupt[40] ^= 1;
+    assert!(
+        edit.set_picture_source(0, b.shape_id, b.object_id, &corrupt)
+            .is_err()
+    );
+    edit.set_picture_source(0, a.shape_id, a.object_id, old)
+        .unwrap();
+    edit.set_picture_source(0, b.shape_id, b.object_id, &png)
+        .unwrap();
+    let commit = edit.commit().unwrap();
+    assert_eq!(commit.diagnostics().operation_count(), 2);
+    let bytes = commit.patch().after();
+    for format in [FileFormat::Xlsx, FileFormat::Xlsb] {
+        let result = convert(bytes, format, &Options::new()).unwrap();
+        let package = if format == FileFormat::Xlsx {
+            open(&result.output)
+        } else {
+            litchi_xlsb::Package::from_bytes(&result.output)
+                .unwrap()
+                .into_opc()
+        };
+        assert_eq!(part(&package, "/xl/media/image1.png"), old);
+        assert_eq!(part(&package, "/xl/media/image2.png"), png);
+    }
+}
