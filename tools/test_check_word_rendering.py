@@ -69,6 +69,34 @@ class RenderingTests(unittest.TestCase):
         colored.paste("blue", (15, 110, 22, 120))
         self.assertIn("color", gate.raster_difference(marked, colored, page, page))
 
+    def test_missing_glyphs_in_an_otherwise_unchanged_amount(self):
+        page = gate.Page(120, 40, [(0, 5, 100, 10)])
+        value = "-7400.00"
+
+        def painted(hidden=None):
+            bitmap = Image.new("RGB", (120, 40), "white")
+            chars = []
+            for i, char in enumerate(value):
+                x = i * 10
+                color = "#ffffff" if i == hidden else "#000000"
+                size = (2, 2) if char == "." else (6, 2 if char == "-" else 10)
+                w, h = size
+                bitmap.paste(color, (x, 5, x + w, 5 + h))
+                chars.append(f'<char c="{char}" color="{color}" '
+                             f'quad="{x} 5 {x+w} 5 {x} {5+h} {x+w} {5+h}"/>')
+            return bitmap, gate.numeric_glyphs("<line>" + "".join(chars) + "</line>")
+
+        image, glyphs = painted()
+        self.assertEqual(len(glyphs), len(value))
+        self.assertIsNone(gate.numeric_difference(image, image, page, page, glyphs, glyphs))
+        for index in (0, 5, 2):
+            with self.subTest(glyph=value[index]):
+                changed, recolored = painted(index)
+                self.assertIn("color", gate.numeric_difference(
+                    image, changed, page, page, glyphs, recolored))
+                self.assertIn("visibility", gate.numeric_difference(
+                    image, changed, page, page, glyphs, glyphs))
+
     def test_image_extent_uses_placed_transform(self):
         data = b'<document><page><fill_image transform="72 0 0 144 30 40"/></page></document>'
         original = gate.image_extents(data)

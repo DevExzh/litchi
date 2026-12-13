@@ -191,6 +191,49 @@ def raster_difference(left, right, old=None, new=None):
     return None
 
 
+def numeric_glyphs(data):
+    """Read individual amounts even when a font change splits a PDF word."""
+    result = []
+    pending = []
+
+    def flush():
+        if any(ch.isdecimal() for ch, *_ in pending):
+            result.extend(pending)
+        pending.clear()
+
+    for line in ElementTree.fromstring(data).iter("line"):
+        for node in line.iter("char"):
+            value = node.attrib["c"]
+            if not value.isdecimal() and value not in "+-−.,:/%‰$£€¥()":
+                flush()
+                continue
+            quad = list(map(float, node.attrib["quad"].split()))
+            if len(quad) != 8:
+                raise ValueError("invalid glyph quadrilateral")
+            xs, ys = quad[::2], quad[1::2]
+            rect = (min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys))
+            pending.append((value, node.attrib["color"], node.get("alpha", "#ff"), rect))
+        flush()
+    return result
+
+
+def numeric_difference(left, right, old, new, original, exported):
+    if len(original) != len(exported):
+        return "numeric glyph count"
+    for i, (a, b) in enumerate(zip(original, exported)):
+        if a[0] != b[0]:
+            return f"numeric glyph {i} text"
+        # A dot or sign can occupy fewer pixels than the antialiasing
+        # noise in the surrounding word. Compare the PDF paint as well.
+        if a[1:3] != b[1:3]:
+            return f"numeric glyph {i} color"
+        x, _ = word_ink(left, old, a[3])
+        y, _ = word_ink(right, new, b[3])
+        if max(x, y) >= 1 and min(x, y) < 0.25 * max(x, y):
+            return f"numeric glyph {i} visibility"
+    return None
+
+
 def compare(before, after):
     src, text, boxes, images = before
     dst, new_text, new_boxes, new_images = after
@@ -210,8 +253,15 @@ def compare(before, after):
         if a[0] != b[0] or any(abs(x - y) > 0.5 for x, y in zip(a[1:], b[1:])):
             return f"image extent {a} -> {b}"
     for page in range(1, len(text) + 1):
-        difference = raster_difference(raster(src, page), raster(dst, page),
-                                       boxes[page - 1], new_boxes[page - 1])
+        left, right = raster(src, page), raster(dst, page)
+        old, new = boxes[page - 1], new_boxes[page - 1]
+        difference = raster_difference(left, right, old, new)
+        if not difference and any(ch.isdecimal() for ch in text[page - 1]):
+            a, b = [numeric_glyphs(run("mutool", "draw", "-q", "-F", "stext",
+                                       "-o", "-", path, str(page))) for path in (src, dst)]
+            if not a or not b:
+                raise ValueError(f"page {page} has numbers but no numeric glyphs")
+            difference = numeric_difference(left, right, old, new, a, b)
         if difference:
             return f"page {page} {difference}"
     return None
