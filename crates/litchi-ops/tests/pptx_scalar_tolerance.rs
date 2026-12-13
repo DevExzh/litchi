@@ -129,7 +129,7 @@ fn malformed_optional_scalars_leave_unrelated_facts_and_edits_available() {
 }
 
 #[test]
-fn optional_text_scalars_do_not_mask_siblings() {
+fn public_text_errors_and_optional_display_fields_are_independent() {
     for (path, old, new, key) in [
         (RUN, r#"lang="en-US""#, r#"lang="en-US" sz="bad""#, "size"),
         (RUN, r#"lang="en-US""#, r#"lang="en-US" b="maybe""#, "bold"),
@@ -158,24 +158,41 @@ fn optional_text_scalars_do_not_mask_siblings() {
             "spaceBefore",
         ),
     ] {
+        let bytes = rewritten(path, old, new);
         for mode in [SourceMode::Auto, SourceMode::Eager] {
-            let file = open_bytes_with(
-                rewritten(path, old, new),
-                &OpenOptions::new().source_mode(mode),
-            )
-            .unwrap();
-            let node = file.get(path).unwrap();
-            assert!(
-                !node.view().format().unwrap().any(|p| p.key() == key),
+            let file =
+                open_bytes_with(bytes.clone(), &OpenOptions::new().source_mode(mode)).unwrap();
+            let public = file
+                .get(path)
+                .and_then(|node| node.view().format().map(|_| ()));
+            assert_eq!(
+                public.err().map(|e| e.code()),
+                Some(Code::InvalidValue),
                 "{new}"
             );
-            assert!(
-                node.view()
-                    .format()
-                    .unwrap()
-                    .any(|p| p.key() == "lang" && p.to_string() == "en-US")
-            );
         }
+        // The independent display API still exposes usable siblings.
+        let source = litchi_pptx::SourceBackedPresentation::from_read_at(std::sync::Arc::new(
+            litchi_core::OwnedSource::new(bytes),
+        ))
+        .unwrap();
+        let slide = source.slides().next().unwrap();
+        let scene = slide.scene().unwrap();
+        let shape = scene.views().next().unwrap();
+        let paragraphs = shape.common().display_paragraphs().unwrap().unwrap();
+        let first = &paragraphs[0];
+        let run = &first.runs[0].properties;
+        assert_eq!(run.language.as_deref(), Some("en-US"));
+        let omitted = match key {
+            "size" => run.size.is_none(),
+            "bold" => run.bold.is_none(),
+            "baseline" => run.baseline.is_none(),
+            "cap" => run.caps.is_none(),
+            "level" => first.properties.level.is_none(),
+            "spaceBefore" => first.properties.space_before.is_none(),
+            _ => unreachable!(),
+        };
+        assert!(omitted, "{new}");
     }
 }
 
