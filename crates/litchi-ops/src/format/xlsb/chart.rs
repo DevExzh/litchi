@@ -35,6 +35,10 @@ enum ChartKey {
     Legend,
     Categories,
     CatTitle,
+    AxisTitle,
+    AxisMin,
+    AxisMax,
+    MajorUnit,
     SeriesCount,
     X,
     Y,
@@ -42,7 +46,7 @@ enum ChartKey {
     Height,
 }
 
-const CHART_KEYS: [ChartKey; 10] = [
+const CHART_KEYS: [ChartKey; 14] = [
     ChartKey::ChartType,
     ChartKey::Title,
     ChartKey::Legend,
@@ -53,6 +57,10 @@ const CHART_KEYS: [ChartKey; 10] = [
     ChartKey::Y,
     ChartKey::Width,
     ChartKey::Height,
+    ChartKey::AxisTitle,
+    ChartKey::AxisMin,
+    ChartKey::AxisMax,
+    ChartKey::MajorUnit,
 ];
 
 /// A worksheet chart (`/Sheet1/chart[N]`), read from its chart part.
@@ -68,12 +76,20 @@ pub(crate) const CHART_PROPS: &[PropSpec] = &[
     writable("title", ValueType::Text),
     writable("legend", ValueType::Text),
     PropSpec::new("categories", ValueType::Text),
-    PropSpec::new("catTitle", ValueType::Text),
+    writable("catTitle", ValueType::Text),
     PropSpec::new("seriesCount", ValueType::Int),
     PropSpec::new("x", ValueType::Int),
     PropSpec::new("y", ValueType::Int),
     PropSpec::new("width", ValueType::Int),
     PropSpec::new("height", ValueType::Int),
+    writable("axisTitle", ValueType::Text),
+    writable("axisMin", ValueType::Number),
+    writable("axisMax", ValueType::Number),
+    {
+        let mut v = writable("majorUnit", ValueType::Number);
+        v.admission.clear = false;
+        v
+    },
 ];
 
 const _: () = assert!(CHART_KEYS.len() == CHART_PROPS.len());
@@ -144,7 +160,7 @@ impl ChartItem {
     pub(super) fn value(&self, kind: Kind, index: usize) -> Option<Value<'_>> {
         let summary = self.summary().ok()?;
         match kind {
-            Kind::Chart => chart_value(summary, self.cells, *CHART_KEYS.get(index)?),
+            Kind::Chart => chart_value(summary, self.cells, *CHART_KEYS.get(index)?, &self.part),
             Kind::Series => {
                 let series = summary.series.get(self.child as usize)?;
                 match index {
@@ -188,7 +204,12 @@ pub(super) fn props(kind: Kind) -> &'static [PropSpec] {
     }
 }
 
-fn chart_value(summary: &Summary, cells: Option<[u32; 4]>, key: ChartKey) -> Option<Value<'_>> {
+fn chart_value<'a>(
+    summary: &'a Summary,
+    cells: Option<[u32; 4]>,
+    key: ChartKey,
+    part: &'a plot::Part,
+) -> Option<Value<'a>> {
     match key {
         ChartKey::ChartType => summary
             .chart_type()
@@ -207,6 +228,14 @@ fn chart_value(summary: &Summary, cells: Option<[u32; 4]>, key: ChartKey) -> Opt
             .axis(Role::Category)
             .and_then(|axis| axis.title.as_deref())
             .map(|title| Value::Text(Cow::Borrowed(title))),
+        ChartKey::AxisTitle => summary
+            .axis(Role::Value)?
+            .title
+            .as_deref()
+            .map(|s| Value::Text(Cow::Borrowed(s))),
+        ChartKey::AxisMin => summary.axis(Role::Value)?.min.and_then(Value::number),
+        ChartKey::AxisMax => summary.axis(Role::Value)?.max.and_then(Value::number),
+        ChartKey::MajorUnit => part.axis(summary.axis(Role::Value)?.id, 7),
         ChartKey::SeriesCount => Some(Value::Int(
             i64::try_from(summary.series.len()).unwrap_or(i64::MAX),
         )),

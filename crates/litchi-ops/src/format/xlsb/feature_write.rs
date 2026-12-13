@@ -426,6 +426,168 @@ impl Xlsb {
         ))
     }
 
+    fn set_chart_axes(
+        &self,
+        sheet: usize,
+        item: &super::chart::ChartItem,
+        props: &Props<'_>,
+        limits: &SemanticLimits,
+    ) -> Result<Commit> {
+        use crate::format::chart::Role;
+        use litchi_drawingml::chart::TitleText;
+        let summary = item.summary()?;
+        let axis = |role| {
+            let mut matches = summary.axes.iter().filter(|axis| axis.role == role);
+            let first = matches.next();
+            first
+                .filter(|a| {
+                    matches.next().is_none()
+                        && summary.axes.iter().filter(|b| b.id == a.id).count() == 1
+                })
+                .ok_or_else(|| {
+                    error(
+                        Code::UnsupportedCapability,
+                        "the chart needs one unambiguous axis of the selected role",
+                    )
+                })
+        };
+        let mut titles = Vec::new();
+        let mut min = None;
+        let mut max = None;
+        let mut interval = None;
+        let mut seen = [false; 5];
+        let mut charge = 0usize;
+        for (key, value) in props.iter() {
+            let name = key.as_str();
+            let Some(slot) = ["catTitle", "axisTitle", "axisMin", "axisMax", "majorUnit"]
+                .iter()
+                .position(|&v| v == name)
+            else {
+                return Err(error(
+                    Code::InvalidArgument,
+                    "set chart axis properties separately from other chart options",
+                ));
+            };
+            if std::mem::replace(&mut seen[slot], true) {
+                return Err(error(
+                    Code::InvalidArgument,
+                    "duplicate chart axis property",
+                ));
+            }
+            charge = charge.saturating_add(value.as_text().map_or(8, str::len));
+            if charge > limits.max_staged_bytes() {
+                return Err(Error::from(crate::transaction::Error::Limit {
+                    kind: crate::transaction::LimitKind::StagedBytes,
+                    observed: charge,
+                    maximum: limits.max_staged_bytes(),
+                })
+                .with_format(FileFormat::Xlsb));
+            }
+            if slot < 2 {
+                let current = axis(if slot == 0 {
+                    Role::Category
+                } else {
+                    Role::Value
+                })?;
+                let next = if value.is_null() {
+                    None
+                } else {
+                    Some(
+                        value
+                            .as_text()
+                            .filter(|s| !s.is_empty() && !s.chars().any(char::is_control))
+                            .ok_or_else(|| invalid("axisTitle", "expected non-empty label text"))?,
+                    )
+                };
+                if current.title.as_deref() != next {
+                    titles.push((
+                        current.id,
+                        next.map(|t| TitleText::from_string(t.to_owned())),
+                    ));
+                }
+            } else {
+                let current = axis(Role::Value)?;
+                if !current.numeric {
+                    return Err(error(
+                        Code::UnsupportedCapability,
+                        "the chart requires a numeric axis",
+                    ));
+                }
+                if slot == 4 {
+                    if props.len() != 1 {
+                        return Err(error(Code::InvalidArgument, "set majorUnit on its own"));
+                    }
+                    let at = summary
+                        .axes
+                        .iter()
+                        .position(|a| a.id == current.id)
+                        .ok_or_else(|| invalid("majorUnit", "missing axis"))?;
+                    interval = item.part.change(
+                        true,
+                        u32::try_from(at)
+                            .map_err(|_overflow| invalid("majorUnit", "too many axes"))?,
+                        props,
+                        limits,
+                    )?;
+                    continue;
+                }
+                let next = if value.is_null() {
+                    None
+                } else {
+                    Some(
+                        value
+                            .to_string()
+                            .parse::<f64>()
+                            .ok()
+                            .filter(|v| v.is_finite())
+                            .ok_or_else(|| invalid("axisMin", "expected a finite axis bound"))?,
+                    )
+                };
+                if slot == 2 {
+                    min = Some(next);
+                } else {
+                    max = Some(next);
+                }
+            }
+        }
+        let mut bounds = None;
+        if min.is_some() || max.is_some() {
+            let current = axis(Role::Value)?;
+            let lo = min.unwrap_or(current.min);
+            let hi = max.unwrap_or(current.max);
+            if lo.zip(hi).is_some_and(|(l, h)| l >= h) {
+                return Err(invalid(
+                    "axisMin",
+                    "the axis minimum must be below the maximum",
+                ));
+            }
+            if lo != current.min || hi != current.max {
+                bounds = Some((current.id, lo, hi));
+            }
+        }
+        let base = self.editor_for_write()?;
+        let mut edit = base.edit_drawings_with_options(feature_edit_options!(
+            drawing,
+            limits.max_snapshot_bytes()
+        ))?;
+        if let Some(change) = interval {
+            edit.set_plot(sheet, item.part.digest, &change)
+                .map_err(native)?;
+        } else if !titles.is_empty() || bounds.is_some() {
+            edit.update_matching_chart(sheet, item.part.digest, |editor| {
+                for (id, title) in titles {
+                    editor.set_axis_title(id, title)?;
+                }
+                if let Some((id, lo, hi)) = bounds {
+                    editor.set_axis_range(id, lo, hi)?;
+                }
+                Ok(())
+            })
+            .map_err(authored)?;
+        }
+        self.publish(edit.commit()?, 1, limits.max_snapshot_bytes())
+    }
+
     pub(super) fn try_set_chart(
         &self,
         target: &TargetArg<'_>,
@@ -451,6 +613,18 @@ impl Xlsb {
             Item::Series(c) => (c, Kind::Series),
             _ => return Ok(None),
         };
+        if kind == Kind::Chart
+            && props.iter().any(|(key, _)| {
+                matches!(
+                    key.as_str(),
+                    "axisTitle" | "catTitle" | "axisMin" | "axisMax" | "majorUnit"
+                )
+            })
+        {
+            return self
+                .set_chart_axes(node.sheet_position(), item, props, limits)
+                .map(Some);
+        }
         if kind != Kind::Chart
             && let Some(change) = item
                 .part

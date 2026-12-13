@@ -698,3 +698,60 @@ fn refusing_a_duplicate_drawing_identifier_is_atomic() {
     assert!(source.set("/Sheet1/shape[1]", style()).is_err());
     assert_eq!(source.to_bytes().unwrap(), before);
 }
+
+#[test]
+fn binary_chart_axis_shortcuts_use_the_selected_chart_and_unique_roles() {
+    let book = litchi_ops::open_bytes(
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-chart-families.xlsb")
+            .to_vec(),
+    )
+    .unwrap();
+    let chart = "/Line_013/chart[1]";
+    let set = |file: &File| {
+        file.set(
+            chart,
+            props! {
+                Key::wire("catTitle")=>"Group",
+                Key::wire("axisTitle")=>"Scores",
+                Key::wire("axisMin")=>0,
+                Key::wire("axisMax")=>100
+            },
+        )
+        .unwrap()
+    };
+    let labeled = set(&book);
+    let edited = labeled
+        .set(chart, props! {Key::wire("majorUnit")=>20})
+        .unwrap();
+    for mode in [SourceMode::Eager, SourceMode::Auto] {
+        let file = reopen(&edited, mode);
+        for (k, v) in [
+            ("axisTitle", "Scores"),
+            ("catTitle", "Group"),
+            ("axisMin", "0"),
+            ("axisMax", "100"),
+            ("majorUnit", "20"),
+        ] {
+            assert_eq!(property(&file, chart, k).as_deref(), Some(v));
+        }
+        assert_eq!(
+            property(&file, VALUE_AXIS, "title").as_deref(),
+            Some("Scores")
+        );
+        assert_eq!(file.to_bytes().unwrap(), set(&file).to_bytes().unwrap());
+        assert!(
+            file.set(
+                chart,
+                props! {Key::wire("axisTitle")=>"Other",Key::wire("axisMax")=>-1}
+            )
+            .is_err()
+        );
+        assert!(
+            file.set(
+                "/Pie_013/chart[1]",
+                props! {Key::wire("catTitle")=>"No axis"}
+            )
+            .is_err()
+        );
+    }
+}

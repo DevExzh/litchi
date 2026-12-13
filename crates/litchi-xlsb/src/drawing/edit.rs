@@ -101,9 +101,13 @@ fn drawing_layout(xml: &[u8], limits: &Limits) -> Result<litchi_sheet::drawing::
     let mut reader = quick_xml::Reader::from_reader(xml);
     let mut layout = litchi_sheet::drawing::Layout::default();
     loop {
-        let start = usize::try_from(reader.buffer_position()).map_err(|_error| unsupported_drawing())?;
-        let event = reader.read_event().map_err(|_error| unsupported_drawing())?;
-        let end = usize::try_from(reader.buffer_position()).map_err(|_error| unsupported_drawing())?;
+        let start =
+            usize::try_from(reader.buffer_position()).map_err(|_error| unsupported_drawing())?;
+        let event = reader
+            .read_event()
+            .map_err(|_error| unsupported_drawing())?;
+        let end =
+            usize::try_from(reader.buffer_position()).map_err(|_error| unsupported_drawing())?;
         let empty = matches!(event, Event::Empty(_));
         match event {
             Event::Start(tag) | Event::Empty(tag) => {
@@ -129,7 +133,12 @@ fn drawing_layout(xml: &[u8], limits: &Limits) -> Result<litchi_sheet::drawing::
                 .map_err(|_error| unsupported_drawing())?,
             Event::DocType(_) => return Err(unsupported_drawing()),
             Event::Eof => break,
-            Event::Text(_) | Event::CData(_) | Event::Comment(_) | Event::Decl(_) | Event::PI(_) | Event::GeneralRef(_) => {},
+            Event::Text(_)
+            | Event::CData(_)
+            | Event::Comment(_)
+            | Event::Decl(_)
+            | Event::PI(_)
+            | Event::GeneralRef(_) => {},
         }
     }
     Ok(layout)
@@ -437,15 +446,7 @@ impl Edit {
         self.staged.replace_blob(&drawing, updated)
     }
 
-    /// Apply a partial edit to a unique chart in the selected worksheet.
-    /// The digest is the SHA-256 of the original chart-space XML. Matching
-    /// several frames, a shared chart or a stale source is refused.
-    pub fn set_plot(
-        &mut self,
-        sheet: usize,
-        digest: [u8; 32],
-        change: &litchi_sheet::drawing::plot::Change,
-    ) -> Result<bool> {
+    fn matching_chart(&self, sheet: usize, digest: [u8; 32]) -> Result<PackURI> {
         use sha2::{Digest, Sha256};
         let drawing = self.existing_drawing(sheet)?;
         ensure_unshared(self.staged.opc(), &drawing)?;
@@ -461,6 +462,32 @@ impl Edit {
         }
         let chart = matched.ok_or_else(unsupported_drawing)?;
         ensure_unshared(self.staged.opc(), &chart)?;
+        Ok(chart)
+    }
+
+    /// Apply one DrawingML transaction to the single chart whose original
+    /// chart-space XML has the supplied SHA-256 digest.
+    pub fn update_matching_chart(
+        &mut self,
+        sheet: usize,
+        digest: [u8; 32],
+        change: impl FnOnce(&mut litchi_drawingml::chart::edit::Edit) -> litchi_drawingml::Result<()>,
+    ) -> Result<bool> {
+        let target = self.matching_chart(sheet, digest)?;
+        self.update_chart_part(target, change)
+    }
+
+    /// Apply a partial edit to a unique chart in the selected worksheet.
+    /// The digest is the SHA-256 of the original chart-space XML. Matching
+    /// several frames, a shared chart or a stale source is refused.
+    pub fn set_plot(
+        &mut self,
+        sheet: usize,
+        digest: [u8; 32],
+        change: &litchi_sheet::drawing::plot::Change,
+    ) -> Result<bool> {
+        let chart = self.matching_chart(sheet, digest)?;
+        let limits = Limits::from_source_limits(self.staged.opc().read_limits());
         let xml = self.staged.blob(&chart)?;
         let Some(updated) = drawing_layout(xml, &limits)?
             .edit_plot(xml, change, limits.max_drawing_bytes)
@@ -549,6 +576,14 @@ impl Edit {
             .nth(index)
             .ok_or_else(|| invalid("chart index outside the worksheet drawing"))?
             .target;
+        self.update_chart_part(target, change)
+    }
+
+    fn update_chart_part(
+        &mut self,
+        target: PackURI,
+        change: impl FnOnce(&mut litchi_drawingml::chart::edit::Edit) -> litchi_drawingml::Result<()>,
+    ) -> Result<bool> {
         let chart =
             litchi_drawingml::chart::edit::Package::from_xml(self.staged.blob(&target)?.to_vec())?;
         let mut edit = chart.edit();
