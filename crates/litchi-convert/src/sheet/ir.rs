@@ -18,6 +18,9 @@ use crate::error::{Error, Result};
 use crate::options::Options;
 use crate::report::{Converted, Recorder};
 
+#[cfg(feature = "ods")]
+mod equivalence;
+
 struct Model {
     objects: litchi_xlsx::authoring::ObjectParts,
     workbook: Workbook,
@@ -75,7 +78,20 @@ pub(crate) fn convert(
         recorder.track_dropped_categories();
     }
     let workbook = read(source, target, input, &mut recorder)?;
-    write(workbook, source, target, recorder)
+    let result = write(workbook, source, target, recorder)?;
+    #[cfg(feature = "ods")]
+    if options.on_loss == crate::OnLoss::Fail
+        && source == FileFormat::Ods
+        && matches!(
+            target,
+            FileFormat::Xlsx | FileFormat::Xls | FileFormat::Xlsb
+        )
+    {
+        crate::shared::odf::equivalence::verify(options, |rec| {
+            equivalence::check(input, &result.output, target, rec)
+        })?;
+    }
+    Ok(result)
 }
 
 /// Reads `input` as `source` into the workbook model, recording what the

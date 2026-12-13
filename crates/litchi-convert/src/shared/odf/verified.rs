@@ -406,8 +406,14 @@ impl Rendering {
         // spacing still moves the printed baseline on PowerPoint import, even
         // when a low-resolution raster rounds to the same pixels.
         #[cfg(feature = "odp")]
-        if self.frames.visible_text {
-            self.uncertain.insert(Category::ParagraphFormatting);
+        if self.source == FileFormat::Odp
+            && self.target == FileFormat::Pptx
+            && let Err(category) = super::equivalence::slide_defaults(
+                self.masters == 1 && self.layouts == 1 && self.pages > 0,
+                self.frames.visible_text,
+            )
+        {
+            self.uncertain.insert(category);
         }
         if self.source == FileFormat::Odp
             && (self.masters != 1 || self.layouts != 1 || self.pages == 0)

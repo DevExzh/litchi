@@ -514,18 +514,14 @@ fn sheet(
                             .parse::<i64>()
                             .map_or(Number::Uncertain, Number::Exact)
                     };
-                    if biff
+                    let consistent = matches!(effective,Number::Exact(actual) if value.parse::<i64>()==Ok(actual));
+                    if formula.is_some() && !consistent {
+                        uncertain.insert(Category::Formulas);
+                    } else if biff
                         && number_slots(effective, fmt)
                             .is_none_or(|slots| !fits(available, cell.points, slots, false))
                     {
-                        // A stale or unprovable result is a formula loss.
-                        // For a correct result it is a cell-width problem.
-                        let consistent = matches!(effective,Number::Exact(actual) if value.parse::<i64>()==Ok(actual));
-                        uncertain.insert(if formula.is_some() && !consistent {
-                            Category::Formulas
-                        } else {
-                            Category::Dimensions
-                        });
+                        uncertain.insert(Category::Dimensions);
                     }
                     numbers.insert((rows, col), effective);
                 },

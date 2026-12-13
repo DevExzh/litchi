@@ -2059,7 +2059,12 @@ fn strict_hidden_grids_reset_declared_bands_between_sheets() {
     let strict = Options::new().on_loss(crate::OnLoss::Fail);
     for target in [FileFormat::Xls, FileFormat::Xlsx, FileFormat::Xlsb] {
         let second = grid.replace("One", "Two");
-        convert(&ods(&format!("{grid}{second}")), target, &strict).unwrap();
+        // Both grids meet the band policy. Neither specifies its print
+        // settings, so even an empty grid cannot pass strict publication.
+        assert!(
+            matches!(convert(&ods(&format!("{grid}{second}")),target,&strict),
+            Err(Error::LossRefused{finding}) if finding.reason==Reason::OutputNotEquivalent && finding.category==Category::PrintSettings)
+        );
         let visible = second.replacen("collapse", "visible", 1);
         assert!(matches!(
             convert(&ods(&format!("{grid}{visible}")), target, &strict),
@@ -2099,9 +2104,10 @@ fn calc_fixed_print_layout_preserves_physical_dimensions() {
 fn strict_fixed_grid_checks_styles_direct_references_and_covered_cells() {
     use crate::shared::odf::package::{StylesXml, sample_with_styles};
     let styles = StylesXml {
+        font_faces:String::new(),
         automatic_styles:r#"<style:page-layout style:name="Paper"><style:page-layout-properties fo:page-width="8.5in" fo:page-height="11in" fo:margin="2cm"/></style:page-layout>"#.into(),
         master_styles:r#"<style:master-page style:name="Default" style:page-layout-name="Paper"/>"#.into(),
-        ..Default::default()
+        styles:r##"<style:style style:name="Default" style:family="table-cell"><style:table-cell-properties style:vertical-align="bottom"/><style:paragraph-properties fo:text-align="start"/><style:text-properties fo:font-family="Arial" fo:font-size="10pt" fo:font-style="normal" fo:font-weight="normal" fo:color="#000000"/></style:style>"##.into(),
     };
     let auto = r##"<style:style style:name="T" style:family="table" style:master-page-name="Default"/>
         <style:style style:name="W" style:family="table-column"><style:table-column-properties style:column-width="3cm"/></style:style>
@@ -2115,6 +2121,12 @@ fn strict_fixed_grid_checks_styles_direct_references_and_covered_cells() {
         <table:table-cell table:style-name="X" office:value-type="float" office:value="50" table:formula="of:=[.C1]+[.C1]"/>
         </table:table-row></table:table>"#;
     let strict = Options::new().on_loss(crate::OnLoss::Fail);
+    let mut missing = styles.clone();
+    missing.styles.clear();
+    let application_default = sample_with_styles(Kind::Spreadsheet, auto, table, &missing);
+    assert!(
+        matches!(convert(&application_default,FileFormat::Xlsx,&strict.clone().verify_output(false)),Err(Error::LossRefused{finding}) if finding.reason==Reason::OutputNotEquivalent && finding.category==Category::CellStyles)
+    );
     let mut extra = styles.clone();
     extra.automatic_styles.push_str(r#"<number:number-style style:name="Spare"><number:text>unused</number:text></number:number-style><style:style style:name="Extra" style:family="table-cell" style:data-style-name="Spare"/>"#);
     let repeated = table
@@ -2126,7 +2138,10 @@ fn strict_fixed_grid_checks_styles_direct_references_and_covered_cells() {
             r#"table:style-name="X""#,
             r#"table:style-name="X" table:number-columns-repeated="1""#,
         );
-    let normalized = sample_with_styles(Kind::Spreadsheet, auto, &repeated, &extra);
+    let shadow = format!(
+        r##"{auto}<style:style style:name="Default" style:family="table-cell"><style:text-properties fo:font-size="23pt" fo:color="#aa3344"/></style:style>"##
+    );
+    let normalized = sample_with_styles(Kind::Spreadsheet, &shadow, &repeated, &extra);
     let original = sample_with_styles(Kind::Spreadsheet, auto, table, &styles);
     assert_eq!(
         convert(&normalized, FileFormat::Xlsx, &strict)
@@ -2138,6 +2153,7 @@ fn strict_fixed_grid_checks_styles_direct_references_and_covered_cells() {
     );
     for (a, b, ok) in [
         ("Budget", "Budget", true),
+        (r#"office:value="50""#, r#"office:value="51""#, false),
         ("[.C1]+[.C1]", "INDIRECT(&quot;C1&quot;)", false),
         ("[.C1]+[.C1]", "[.B1]+[.C1]", false),
         (

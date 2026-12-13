@@ -5,6 +5,8 @@
 pub(crate) mod consumption;
 #[cfg(any(feature = "ods", feature = "odp"))]
 mod consumption_values;
+#[cfg(any(feature = "ods", feature = "odp"))]
+pub(crate) mod equivalence;
 pub(crate) mod meta;
 pub(crate) mod names;
 #[cfg(any(feature = "ods", feature = "odp"))]

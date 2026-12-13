@@ -31,7 +31,27 @@ fn read(input: &[u8], rec: &mut Recorder<'_>) -> Result<Workbook> {
 pub(in crate::sheet) fn read_for_target(
     input: &[u8],
     target: FileFormat,
+    objects: Option<&mut litchi_xlsx::authoring::ObjectParts>,
+    rec: &mut Recorder<'_>,
+) -> Result<Workbook> {
+    read_model(input, target, objects, false, rec)
+}
+
+/// Capture physical dimensions before applying the destination writer's
+/// character-width units or BIFF print-origin adjustments.
+pub(in crate::sheet) fn comparison(
+    input: &[u8],
+    target: FileFormat,
+    rec: &mut Recorder<'_>,
+) -> Result<Workbook> {
+    read_model(input, target, None, true, rec)
+}
+
+fn read_model(
+    input: &[u8],
+    target: FileFormat,
     mut objects: Option<&mut litchi_xlsx::authoring::ObjectParts>,
+    physical: bool,
     rec: &mut Recorder<'_>,
 ) -> Result<Workbook> {
     let pkg = package(input, Kind::Spreadsheet, rec.options())?;
@@ -155,7 +175,8 @@ pub(in crate::sheet) fn read_for_target(
         let explicit_page = print::layout(table, &formats.styles);
         let physical_widths = explicit_page.is_some();
         if let Some(mut setup) = explicit_page {
-            if target == FileFormat::Xls
+            if !physical
+                && target == FileFormat::Xls
                 && let Some(margins) = setup.margins.as_mut()
             {
                 // Calc's BIFF print path adds one point at the grid origin.
@@ -210,7 +231,9 @@ pub(in crate::sheet) fn read_for_target(
                     .and_then(|length| {
                         // Calc quantizes physical widths to twips. Excel
                         // expresses these in digits of the Normal font.
-                        if physical_widths {
+                        if physical {
+                            length.twips().map(|v| v.value as f64)
+                        } else if physical_widths {
                             // BIFF8 truncates the character count to 1/256
                             // before conversion back to integral twips.
                             let bias = f64::from(target == FileFormat::Xls);
@@ -533,7 +556,8 @@ pub(in crate::sheet) fn read_for_target(
         d.finish("styles.xml", FORMAT, Some(&formats.styles), rec)?;
     }
     let mut rendering = crate::shared::odf::verified::Rendering::new(FORMAT, target);
-    if !rendering.fixed_sheets(&doc, common.as_ref(), &formats.styles) {
+    let fixed = rendering.fixed_sheets(&doc, common.as_ref(), &formats.styles);
+    if !fixed {
         rendering.grid(
             book.sheets.iter().any(|s| !s.cells.is_empty()),
             has_formulas,
@@ -549,6 +573,12 @@ pub(in crate::sheet) fn read_for_target(
     })?;
     links::resolve(&mut book, cell_destinations, target, rec)?;
     rendering.finish(rec)?;
+    if matches!(
+        target,
+        FileFormat::Xlsx | FileFormat::Xls | FileFormat::Xlsb
+    ) {
+        crate::shared::odf::equivalence::sheet_defaults(&formats.styles, fixed, rec)?;
+    }
     Ok(book)
 }
 

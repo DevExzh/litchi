@@ -209,6 +209,7 @@ impl<'a> Styles<'a> {
                                 && tag.name() == "style"
                             {
                                 automatic.push(((part, family, name), n));
+                                continue;
                             }
                             if !matches!(
                                 family,
@@ -260,6 +261,7 @@ impl<'a> Styles<'a> {
                                         tag.name()
                                     };
                                     automatic.push(((part, family, name), n));
+                                    continue;
                                 }
                                 named.insert(
                                     (tag.name(), name),
@@ -338,7 +340,17 @@ impl<'a> Styles<'a> {
         for (key, node) in automatic {
             if unreferenced.contains(&key) {
                 node.unused_automatic();
+                continue;
             }
+            // Install only reachable overrides. An inactive automatic
+            // definition must not mask a common style (including Default).
+            let family = if key.1 == "data-style" {
+                node.tag_name().name()
+            } else {
+                key.1
+            };
+            let id = (family, key.2);
+            named.insert(id, Definition::new(id, node));
         }
         Self {
             named,
