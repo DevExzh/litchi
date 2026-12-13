@@ -524,6 +524,33 @@ impl crate::Document {
         Ok(RunValues::from(run.properties()))
     }
 
+    /// Resolve a paragraph and optional character style for conversion.
+    /// The flag indicates that a physical span may need to override the
+    /// inline reader's handling of inherited sizes or underline patterns.
+    ///
+    /// # Errors
+    ///
+    /// Returns the format error if a selected style cannot be decoded.
+    pub fn conversion_style(
+        &self,
+        paragraph: Option<u16>,
+        character: Option<u16>,
+    ) -> Result<(CharacterProperties, bool)> {
+        let select = character.map(|id| {
+            let [lo, hi] = SPRM_C_ISTD.to_le_bytes();
+            let [a, b] = id.to_le_bytes();
+            [lo, hi, a, b]
+        });
+        let span = resolve(
+            self.stylesheet(),
+            paragraph,
+            select.as_ref().map_or(&[][..], |group| &group[..]),
+            false,
+        )?;
+        let special = span.unresolved_size || span.properties.underline != UnderlineStyle::None;
+        Ok((span.properties, special))
+    }
+
     /// Subdivide a source run for conversion when its inline presentation
     /// conflates native underline patterns or uses relative sizes. The flag
     /// on each span identifies sizes requiring a conversion loss.
@@ -535,15 +562,18 @@ impl crate::Document {
         &self,
         run: &crate::Run,
         style: Option<u16>,
+        inherited_adjustment: bool,
     ) -> Result<Vec<(crate::Run, bool)>> {
         let Some(full) = run.cp_range() else {
             return Ok(Vec::new());
         };
         let groups = || self.character_groups(run);
-        if !groups().any(|(_, g)| {
-            g.iter()
-                .any(|b| matches!(*b, 0x3e | 0x44 | 0x4d | 0x32 | 0x33 | 0x80 | 0x81 | 0x83))
-        }) {
+        if !inherited_adjustment
+            && !groups().any(|(_, g)| {
+                g.iter()
+                    .any(|b| matches!(*b, 0x3e | 0x44 | 0x4d | 0x32 | 0x33 | 0x80 | 0x81 | 0x83))
+            })
+        {
             return Ok(Vec::new());
         }
         let mut parts = Vec::new();

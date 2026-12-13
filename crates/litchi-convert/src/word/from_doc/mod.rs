@@ -12,7 +12,6 @@ use std::io::Cursor;
 
 use litchi_core::{FileFormat, Position};
 use litchi_doc::body_text::Story as DocStory;
-use litchi_doc::parts::chp::CharacterProperties;
 use litchi_doc::parts::pap::ParagraphProperties;
 
 use crate::error::{Error, Result};
@@ -243,6 +242,8 @@ struct Reader<'d, 'r, 'o> {
     styles: HashMap<u16, usize>,
     /// Resolved run formatting of a (paragraph style, character style) pair.
     run_bases: HashMap<(u16, Option<u16>), RunProps>,
+    // Styles with formatting whose transfer differs from the inline view.
+    adjusted_styles: std::collections::HashSet<u16>,
     /// Resolved paragraph formatting of a paragraph style.
     para_bases: HashMap<u16, (ParaProps, ParagraphProperties)>,
     /// One-based `ilfo` to list instance index.
@@ -286,6 +287,7 @@ impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
             fonts: HashMap::new(),
             styles: HashMap::new(),
             run_bases: HashMap::new(),
+            adjusted_styles: std::collections::HashSet::new(),
             para_bases: HashMap::new(),
             lists: HashMap::new(),
             footnote_refs: HashMap::new(),
@@ -322,18 +324,13 @@ impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
         if let Some(base) = self.run_bases.get(&(paragraph, character)) {
             return base.clone();
         }
-        let mut sprms = Vec::new();
-        if let Some(stylesheet) = self.document.stylesheet() {
-            if let Ok((_, _, chpx)) = stylesheet.resolve_paragraph_style_sprms(paragraph) {
-                sprms.extend_from_slice(&chpx);
-            }
-            if let Some(character) = character
-                && let Ok((_, chpx)) = stylesheet.resolve_character_style_sprms(character)
-            {
-                sprms.extend_from_slice(&chpx);
-            }
+        let (chp, adjusted) = self
+            .document
+            .conversion_style(Some(paragraph), character)
+            .unwrap_or_default();
+        if adjusted && character.is_none() {
+            self.adjusted_styles.insert(paragraph);
         }
-        let chp = CharacterProperties::from_sprm(&sprms).unwrap_or_default();
         let base = props::run_props(&chp, &*self);
         self.run_bases.insert((paragraph, character), base.clone());
         base

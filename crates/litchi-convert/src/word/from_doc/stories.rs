@@ -327,9 +327,15 @@ impl Reader<'_, '_, '_> {
         let runs = paragraph.iter_runs();
         let run_count = runs.len();
         for (index, run) in runs.enumerate() {
+            let inherited = !self.adjusted_styles.is_empty()
+                && (self.adjusted_styles.contains(&style_index)
+                    || run
+                        .properties()
+                        .style_index
+                        .is_some_and(|id| self.adjusted_styles.contains(&id)));
             let converted = self
                 .document
-                .conversion_spans(run, pap.style_index)
+                .conversion_spans(run, pap.style_index, inherited)
                 .map_err(read_error)?;
             let original = converted.is_empty().then_some((run, false));
             for (run, unresolved_size) in original

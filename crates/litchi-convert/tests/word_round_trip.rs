@@ -1507,3 +1507,40 @@ fn unresolved_legacy_sizes_preserve_the_last_absolute_size_and_report_loss() {
         }
     }
 }
+
+#[test]
+fn a_style_size_adjustment_survives_until_an_absolute_override() {
+    use litchi_convert::{Location, Reason, Story};
+
+    let mut bytes = include_bytes!("../../../test-data/ole/doc/HeaderFooterUnicode.doc").to_vec();
+    // Normal sets 16 pt followed by a legacy size multiplier. Only the
+    // first paragraph has a later absolute override, at 19 pt.
+    assert_eq!(bytes[11422..11424], [24, 0]);
+    bytes[11424..11448].copy_from_slice(&[
+        0x33, 0x2a, 0, 0x35, 8, 0x81, 0x43, 0x4a, 32, 0, 0x4d, 0x4a, 100, 0, 0x6d, 0x48, 9, 4,
+        0x36, 8, 0, 0x36, 8, 0,
+    ]);
+    let page = &mut bytes[3584..4096];
+    assert_eq!(page[511], 33);
+    let position = usize::from(page[136]) * 2;
+    let mut group = page[position + 1..position + 7].to_vec();
+    group.extend([0x35, 8, 1, 0x43, 0x4a, 38, 0]);
+    page[136] = 85;
+    page[170] = group.len() as u8;
+    page[171..][..group.len()].copy_from_slice(&group);
+    let output = convert(&bytes, FileFormat::Docx, &Options::new()).unwrap();
+    let docx = litchi_docx::Package::from_bytes(&output.output).unwrap();
+    let styles = docx.part_xml("/word/styles.xml").unwrap().unwrap();
+    let xml = String::from_utf8_lossy(&styles);
+    assert!(xml.contains(r#"<w:sz w:val="32""#));
+    assert!(!xml.contains(r#"<w:sz w:val="64""#));
+    let refusal = convert(
+        &bytes,
+        FileFormat::Docx,
+        &Options::new().on_loss(OnLoss::Fail),
+    );
+    assert!(
+        matches!(refusal,Err(Error::LossRefused{finding}) if finding.category==Category::CharacterFormatting
+        && finding.reason==Reason::NotRepresentable && finding.location==Location::Paragraph{story:Story::Main,index:1})
+    );
+}
