@@ -1364,3 +1364,22 @@ fn paragraph_replacements_keep_unselected_marks_and_utf16_positions() {
         }
     }
 }
+
+#[test]
+fn empty_first_paragraph_can_create_a_missing_textbox() {
+    for name in [
+        "poi/test-data/slideshow/42520.ppt",
+        "libreoffice-core/sd/qa/unit/data/ppt/tdf143315-WordartWithoutBullet.ppt",
+    ] {
+        let shape = "/slide[1]/shape[1]";
+        let first = format!("{shape}/paragraph[1]");
+        let source = open(name);
+        assert_eq!(text(&source, &first), "");
+        let change = ["text=New Review"];
+        let file = set(&source, &first, &change);
+        assert_eq!(text(&file, shape), "New Review");
+        assert_eq!(text(&file, &first), "New Review");
+        assert_eq!(text(&file, &format!("{first}/run[1]")), "New Review");
+        same(&file, &first, &change);
+    }
+}

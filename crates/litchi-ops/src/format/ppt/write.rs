@@ -1630,10 +1630,10 @@ fn build_paragraph_plans(
         let entry = match by_shape.entry(key) {
             std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::btree_map::Entry::Vacant(entry) => {
-                let body = super::elements::shape_runs(node)?.ok_or_else(|| {
+                let body = node.paragraph_source()?;
+                let current = body.replacement_source().ok_or_else(|| {
                     unsupported_target("the paragraph has no unique native text body")
                 })?;
-                let current = body.text();
                 staged = staged
                     .saturating_add(current.len())
                     .saturating_add(text.len());

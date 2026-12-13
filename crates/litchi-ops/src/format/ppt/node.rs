@@ -804,6 +804,17 @@ impl ParagraphSource {
         self.body.as_ref().map_or(&self.display, |body| body.text())
     }
 
+    pub(crate) fn replacement_source(&self) -> Option<&str> {
+        // With no existing text, the native writer can create the first
+        // textbox after checking ownership. Never rebuild nonempty content
+        // from a potentially trimmed aggregate.
+        match &self.body {
+            Some(body) => Some(body.text()),
+            None if self.display.is_empty() => Some(""),
+            None => None,
+        }
+    }
+
     fn addressed(&self) -> impl Iterator<Item = &str> {
         let text = self.original();
         let prefix = &text[..text.len() - text.trim_start().len()];
