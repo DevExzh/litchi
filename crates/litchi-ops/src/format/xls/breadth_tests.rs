@@ -508,10 +508,53 @@ fn a_note_with_only_an_author_caption_cannot_be_reanchored() {
     assert_eq!(empty.to_bytes().unwrap(), before);
 }
 
+fn exercise_set<'a>(original: &File, path: &str, input: impl crate::IntoProps<'a>) {
+    let props = crate::Props::from_props(input).unwrap();
+    use crate::{BatchItem, BatchMode};
+    let before = original.to_bytes().unwrap();
+    let expected = original
+        .set(path, props.clone())
+        .unwrap()
+        .to_bytes()
+        .unwrap();
+    assert_ne!(expected, before);
+    let commit = original
+        .edit(|transaction| {
+            transaction.set(path, props.clone())?;
+            Ok::<_, crate::Error>(())
+        })
+        .unwrap();
+    assert_eq!(commit.diagnostics().operations(), 1);
+    assert_eq!(commit.file().to_bytes().unwrap(), expected);
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(commit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        before
+    );
+
+    let mut item = BatchItem::new("set");
+    item.path = Some(path.into());
+    item.props = Some(props);
+    let result = original.batch([item.clone()], BatchMode::Atomic).unwrap();
+    assert_eq!(
+        result.file().to_bytes().unwrap(),
+        commit.file().to_bytes().unwrap()
+    );
+
+    let mut bad = item.clone();
+    bad.props = Some(crate::Props::new().with(Key::wire("unknown"), "bad"));
+    let error = original.batch([item, bad], BatchMode::Atomic).unwrap_err();
+    assert_eq!(error.item(), Some(1));
+    assert_eq!(original.to_bytes().unwrap(), before);
+}
+
 #[test]
 fn feature_sets_are_reversible_and_fail_atomically_in_batches() {
-    use crate::{BatchItem, BatchMode};
-
     for (name, path, key, value) in [
         (
             "poi/test-data/spreadsheet/50939.xls",
@@ -533,41 +576,10 @@ fn feature_sets_are_reversible_and_fail_atomically_in_batches() {
         ),
     ] {
         let original = crate::open(fixture(name)).unwrap();
-        let before = original.to_bytes().unwrap();
         let props = crate::Props::new().with(Key::wire(key), value);
-        let commit = original
-            .edit(|transaction| {
-                transaction.set(path, props.clone())?;
-                Ok::<_, crate::Error>(())
-            })
-            .unwrap();
-        assert_eq!(commit.diagnostics().operations(), 1);
-        assert_eq!(property(commit.file(), path, key).as_deref(), Some(value));
-        assert_eq!(
-            commit
-                .patch()
-                .inverse()
-                .apply(commit.file())
-                .unwrap()
-                .to_bytes()
-                .unwrap(),
-            before
-        );
-
-        let mut item = BatchItem::new("set");
-        item.path = Some(path.into());
-        item.props = Some(props);
-        let result = original.batch([item.clone()], BatchMode::Atomic).unwrap();
-        assert_eq!(
-            result.file().to_bytes().unwrap(),
-            commit.file().to_bytes().unwrap()
-        );
-
-        let mut bad = item.clone();
-        bad.props = Some(crate::Props::new().with(Key::wire("unknown"), "bad"));
-        let error = original.batch([item, bad], BatchMode::Atomic).unwrap_err();
-        assert_eq!(error.item(), Some(1));
-        assert_eq!(original.to_bytes().unwrap(), before);
+        let expected = original.set(path, props.clone()).unwrap();
+        assert_eq!(property(&expected, path, key).as_deref(), Some(value));
+        exercise_set(&original, path, props);
     }
 }
 
@@ -590,6 +602,11 @@ fn cell_links_and_tooltips_preserve_values_and_refuse_ambiguous_edits() {
         .unwrap();
         let path = "/Sheet1/C4";
         let external = "https://example.org/path";
+        exercise_set(
+            &file,
+            path,
+            props! {Key::wire("link")=>external, Key::wire("tooltip")=>"More"},
+        );
         let added = file
             .set(
                 path,
@@ -686,6 +703,7 @@ fn numeric_chart_scale_preserves_other_objects_and_checks_all_limits_together() 
             let axis = format!("/sheet[{sheet}]/chart[1]/axis[@role=value]");
             let category = format!("/sheet[{sheet}]/chart[1]/axis[@role=category]");
             let props = props! {Key::wire("min") => -20,Key::wire("max") => 140,Key::wire("majorUnit") => 20,Key::wire("minorUnit")=>5};
+            exercise_set(&file, &axis, props.clone());
             assert!(file.set(&category, props.clone()).is_err());
             assert!(
                 file.set(&axis, props! {Key::wire("min")=>12,Key::wire("max")=>10})
@@ -750,6 +768,7 @@ fn changing_classic_cf_priority_moves_the_header_with_its_formula_and_fill() {
     }
     let before = file.to_bytes().unwrap();
     let path = "/Sheet1/cf[3]";
+    exercise_set(&file, path, props! {Key::wire("priority")=>1});
     let set = |p| file.set(path, props! {Key::wire("priority")=>p});
     assert_eq!(set(3).unwrap().to_bytes().unwrap(), before);
     for invalid in [0, 4, -1] {
@@ -799,6 +818,11 @@ fn inline_choices_use_biff_separators_without_changing_validation_prompts() {
         .unwrap()
         .file;
     let path = "/Sheet1/validation[1]";
+    exercise_set(
+        &src,
+        path,
+        props! {Key::wire("choices")=>vec!["X,Y","青","A1"]},
+    );
     let bytes = src.to_bytes().unwrap();
     let set = |items: Vec<&str>| src.set(path, props! {Key::wire("choices")=>items});
     assert_eq!(
@@ -843,6 +867,7 @@ fn replace_one_picture_without_changing_other_shapes_or_shared_data() {
         open_bytes(std::fs::read(&source).unwrap()).unwrap(),
     ] {
         let before = file.to_bytes().unwrap();
+        exercise_set(&file, path, props! {Key::wire("src")=>src});
         let set = |f: &File| f.set(path, props! {Key::wire("src")=>src}).unwrap();
         let after = set(&file).to_bytes().unwrap();
         let reopened = open_bytes(after.clone()).unwrap();
@@ -888,6 +913,7 @@ fn comment_visibility_changes_only_the_requested_note_and_can_be_reversed() {
     let source = std::fs::read(fixture("ole/xls/SimpleWithComments.xls")).unwrap();
     let file = open_bytes(source.clone()).unwrap();
     let path = "/sheet[1]/comment[2]";
+    exercise_set(&file, path, props! {Key::wire("visible")=>true});
     let show = |f: &File, visible: bool| {
         f.set(path, props! {Key::wire("visible")=>visible})
             .unwrap()

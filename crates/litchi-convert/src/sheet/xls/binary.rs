@@ -150,7 +150,7 @@ pub(in crate::sheet) fn attach(
     for (index, host) in hosts.sheets.iter().enumerate() {
         let target = targets.remove(&host.name)?;
         // The local authoring pass emits one worksheet per drawing host.
-        let uri = PackURI::new(&format!("/xl/worksheets/sheet{}.xml", index + 1)).ok()?;
+        let uri = PackURI::new(format!("/xl/worksheets/sheet{}.xml", index + 1)).ok()?;
         if !host.comments.is_empty() {
             let mut notes = graph
                 .get_part(&uri)
