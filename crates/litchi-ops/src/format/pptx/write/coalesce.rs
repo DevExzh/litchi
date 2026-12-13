@@ -670,10 +670,10 @@ fn shape_plan(
                 .as_ref()
                 .is_none_or(|(index, cached)| *index != slide || cached.scene.is_none())
             {
-                let Some(scene) = file.slide_scene(slide)? else {
+                let Some(scene) = coalescible_scene(file, slide)? else {
                     return Ok(None);
                 };
-                *scene_cache = Some((slide, cache_scene(scene)?));
+                *scene_cache = Some((slide, scene));
             }
             let Some((_, scene)) = scene_cache.as_ref() else {
                 return Ok(None);
