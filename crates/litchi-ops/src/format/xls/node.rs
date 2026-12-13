@@ -89,6 +89,9 @@ impl<'f> Sheet<'f> {
 #[derive(Clone)]
 pub(super) enum CellItem<'f> {
     Eager(&'f litchi_xls::Cell),
+    /// A packed blank borrowed from the immutable eager grid.
+    Packed(BlankCell),
+    /// A blank from the positional cursor still needs its source check.
     Blank(BlankCell),
     Grid((u16, u16), Grid),
     Direct((u16, u16), Option<Box<CellData>>),
@@ -108,7 +111,7 @@ impl CellItem<'_> {
         match self {
             // The sheet trait on a reference uses one-based coordinates.
             Self::Eager(c) => (litchi_xls::Cell::row(c), litchi_xls::Cell::column(c)),
-            Self::Blank(blank) => (blank.row.into(), blank.column.into()),
+            Self::Packed(blank) | Self::Blank(blank) => (blank.row.into(), blank.column.into()),
             Self::Grid((row, col), _) | Self::Direct((row, col), _) => {
                 (u32::from(*row), u32::from(*col))
             },
@@ -200,7 +203,7 @@ impl<'f> Node<'f> {
                 row,
                 column,
                 xf_index,
-            } => CellItem::Blank(BlankCell {
+            } => CellItem::Packed(BlankCell {
                 row,
                 column,
                 xf: xf_index,
@@ -380,7 +383,7 @@ impl<'f> Node<'f> {
                 formula_text: c.formula(),
                 xf: c.xf_index(),
             })),
-            CellItem::Blank(blank) => Ok(CellState::Stored(CellFields {
+            CellItem::Packed(blank) | CellItem::Blank(blank) => Ok(CellState::Stored(CellFields {
                 value: CellValue::EMPTY,
                 formula: false,
                 formula_text: None,
@@ -396,12 +399,29 @@ impl<'f> Node<'f> {
         }
     }
 
+    fn checked_text(&self) -> Result<Option<Cow<'_, str>>> {
+        self.file.finish(|| {
+            Ok(match &self.item {
+                Item::Cell(_) => self.cell_text()?,
+                Item::Row(row) => Some(Cow::Owned(joined_text(&row.grid, row_rect(row.index)?)?)),
+                Item::Column(column) => Some(Cow::Owned(joined_text(
+                    &column.grid,
+                    column_rect(column.index)?,
+                )?)),
+                Item::Sheet(_) => self.sheet_name()?.map(Cow::Owned),
+                Item::NamedRange(_) => self.named_range_text()?.map(Cow::Owned),
+                Item::Feature(feature) => feature.text(),
+                Item::Workbook | Item::Range(_) => None,
+            })
+        })
+    }
+
     pub(super) fn cell_text(&self) -> Result<Option<Cow<'_, str>>> {
         // A cached-value walk needs neither formula text nor a format lookup.
         if let Item::Cell(cell) = &self.item {
             match cell {
                 CellItem::Eager(c) => return Ok(Some(display_value(c.value()))),
-                CellItem::Blank(_) => return Ok(Some(Cow::Borrowed(""))),
+                CellItem::Packed(_) | CellItem::Blank(_) => return Ok(Some(Cow::Borrowed(""))),
                 _ => {},
             }
         }
@@ -880,28 +900,19 @@ impl<'f> Project<'f> for Node<'f> {
         }
     }
 
+    #[inline(always)]
     fn text(&self) -> Result<Option<Cow<'_, str>>> {
-        // An in-memory owner has no source version to fence.
-        if let Item::Cell(cell) = &self.item
-            && matches!(cell, CellItem::Eager(_) | CellItem::Blank(_))
-            && self.file.owner().source().is_none()
-        {
-            return self.cell_text();
+        if let Item::Cell(cell) = &self.item {
+            match cell {
+                // Only a memory-only worksheet lends its cell to a node.
+                CellItem::Eager(c) => return Ok(Some(display_value(c.value()))),
+                CellItem::Packed(_) => {
+                    return Ok(Some(Cow::Borrowed("")));
+                },
+                _ => {},
+            }
         }
-        self.file.finish(|| {
-            Ok(match &self.item {
-                Item::Cell(_) => self.cell_text()?,
-                Item::Row(row) => Some(Cow::Owned(joined_text(&row.grid, row_rect(row.index)?)?)),
-                Item::Column(column) => Some(Cow::Owned(joined_text(
-                    &column.grid,
-                    column_rect(column.index)?,
-                )?)),
-                Item::Sheet(_) => self.sheet_name()?.map(Cow::Owned),
-                Item::NamedRange(_) => self.named_range_text()?.map(Cow::Owned),
-                Item::Feature(feature) => feature.text(),
-                Item::Workbook | Item::Range(_) => None,
-            })
-        })
+        self.checked_text()
     }
 
     fn preview(&self) -> Result<Option<Preview<'_>>> {
