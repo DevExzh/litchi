@@ -9,6 +9,8 @@ mod bridge;
 mod cells;
 #[cfg(any(feature = "rtf", feature = "odt"))]
 mod direction;
+#[cfg(any(feature = "rtf", feature = "odt"))]
+mod equivalence;
 mod from_doc;
 #[cfg(feature = "odt")]
 mod odt;
@@ -862,7 +864,7 @@ fn prepare_images(document: &mut model::Document, recorder: &mut Recorder<'_>) -
 }
 
 #[cfg(any(feature = "odt", feature = "rtf"))]
-pub(crate) fn read_ir(
+fn read_ir(
     source: FileFormat,
     target: FileFormat,
     input: &[u8],
@@ -904,7 +906,28 @@ pub(crate) fn read_ir(
 }
 
 #[cfg(any(feature = "odt", feature = "rtf"))]
-pub(crate) fn write_ir(
+pub(crate) fn convert_ir(
+    source: FileFormat,
+    target: FileFormat,
+    input: &[u8],
+    recorder: &mut Recorder<'_>,
+) -> Result<Vec<u8>> {
+    let model = read_ir(source, target, input, recorder)?;
+    let output = write_ir(model, source, target, recorder)?;
+    if recorder.options().on_loss == crate::OnLoss::Fail
+        && matches!(source, FileFormat::Rtf | FileFormat::Odt)
+        && matches!(target, FileFormat::Docx | FileFormat::Doc)
+    {
+        // The writer consumes the composition and can synthesize defaults.
+        // Reopen the actual bounded bytes before any publication, even
+        // when the optional output checks have been disabled.
+        equivalence::verify(source, target, input, &output, recorder)?;
+    }
+    Ok(output)
+}
+
+#[cfg(any(feature = "odt", feature = "rtf"))]
+fn write_ir(
     document: model::Composition,
     source: FileFormat,
     target: FileFormat,

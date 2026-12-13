@@ -509,6 +509,8 @@ pub enum Reason {
     Approximated,
     /// The source context has no verified rendering contract for the target.
     UnverifiedRendering,
+    /// Strict readback found unequal or unresolved effective properties.
+    OutputNotEquivalent,
     /// Some readers apply an RTF control that the Unicode fallback count skips.
     AmbiguousUnicodeFallback,
     /// A colour was replaced by the nearest entry of a fixed palette.

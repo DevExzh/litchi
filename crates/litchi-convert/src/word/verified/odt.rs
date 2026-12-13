@@ -148,6 +148,10 @@ pub(super) fn allowed(n: Node<'_, '_>, a: Option<Attribute<'_, '_>>, binary: boo
                 "margin-top" | "margin-bottom" | "margin-left" | "margin-right" | "text-indent",
             )) => absolute(value),
             Some((FONS, "break-before")) => value == "page",
+            Some((FONS, "widows" | "orphans")) => {
+                matches!(value, "1" | "2")
+                    && n.attribute((FONS, "widows")) == n.attribute((FONS, "orphans"))
+            },
             _ => false,
         },
         (DRAWNS, "frame") => {

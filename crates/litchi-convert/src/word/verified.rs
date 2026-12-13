@@ -2,7 +2,7 @@
 //! source context exercised in tools/gate/check_word_rendering.py by
 //! rendering_contracts and word_contexts.py. Each reader checks the source
 //! scope before this shared pass checks the effective Word layout.
-mod effective;
+pub(super) mod effective;
 #[cfg(feature = "rtf")]
 mod rtf;
 use super::model::{Block, BreakKind, Document, Inline, Paragraph};
@@ -16,6 +16,8 @@ use std::collections::BTreeSet;
 #[derive(Default)]
 pub(in crate::word) struct Rendering {
     enabled: bool,
+    #[cfg(feature = "rtf")]
+    pub(super) capture_source: bool,
     binary: bool,
     #[cfg(feature = "rtf")]
     rtf: rtf::Rtf,
@@ -92,7 +94,7 @@ impl Rendering {
     }
 
     pub(in crate::word) fn finish(
-        mut self,
+        &mut self,
         doc: &mut Document,
         rec: &mut Recorder<'_>,
     ) -> Result<()> {
@@ -105,7 +107,7 @@ impl Rendering {
             doc.defaults.run.kerning.get_or_insert(1);
         }
         self.layout(doc);
-        for category in self.uncertain {
+        for category in std::mem::take(&mut self.uncertain) {
             rec.degraded(category, Location::Document, Reason::UnverifiedRendering)?;
         }
         Ok(())

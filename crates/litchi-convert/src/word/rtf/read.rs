@@ -18,10 +18,23 @@ pub(in crate::word) fn read(
     target: FileFormat,
     rec: &mut Recorder<'_>,
 ) -> Result<Composition> {
+    read_model(bytes, target, rec, false)
+}
+
+pub(in crate::word) fn read_model(
+    bytes: &[u8],
+    target: FileFormat,
+    rec: &mut Recorder<'_>,
+    resolve_source: bool,
+) -> Result<Composition> {
     let mut rendering = crate::word::verified::Rendering::new(target);
+    rendering.capture_source = resolve_source;
     let source = super::coverage::open(bytes, &mut rendering, rec)?;
     let mut doc = lower(&source, rec, target)?;
     rendering.finish(&mut doc.0, rec)?;
+    if resolve_source {
+        rendering.resolve_source(&mut doc.0, source.raw(), rec)?;
+    }
     bridge::count(&doc.0, rec);
     Ok(doc)
 }

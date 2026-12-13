@@ -1347,7 +1347,9 @@ fn rendered_word_contracts_distinguish_decoding_from_layout() {
     );
     let wide = odt("", &format!("<t:p>{}</t:p>", "Apple ".repeat(800)));
     for target in [F::Docx, F::Doc] {
-        for accepted in [br"{\rtf1\ansi Apple}".as_slice(), simple.as_bytes()] {
+        require_readback_refusal(simple.as_bytes(), target);
+        let explicit = with_matching_widows("Apple");
+        for accepted in [br"{\rtf1\ansi Apple}".as_slice(), explicit.as_bytes()] {
             let clean = convert(accepted, target, &Options::new().on_loss(OnLoss::Fail)).unwrap();
             assert_eq!(
                 clean.output,
@@ -1643,7 +1645,7 @@ fn unicode_fallback_controls_have_a_distinct_permissive_warning() {
 }
 
 #[test]
-fn explicit_rtf_text_contexts_publish_in_strict_mode() {
+fn strict_rtf_text_requires_matching_readback() {
     for input in [
         r"{\rtf1\ansi Dear Taylor,\par This is a longer paragraph with punctuation. Word, April and May.\par Regular text.}",
         r"{\rtf1\ansi\b1 Bold\b0  and \i1 italic\i0 .\par\pard\qc Center}",
@@ -1654,6 +1656,12 @@ fn explicit_rtf_text_contexts_publish_in_strict_mode() {
         r"{\rtf1\ansi \trowd\cellx2400\cellx4800\pard\intbl One\cell Two\cell\row}",
     ] {
         for target in [F::Docx, F::Doc] {
+            if input.contains(r"\fonttbl")
+                || (target == F::Doc && (input.contains(r"\tab") || input.contains(r"\trowd")))
+            {
+                require_readback_refusal(input.as_bytes(), target);
+                continue;
+            }
             let result = convert(
                 input.as_bytes(),
                 target,
@@ -1786,4 +1794,73 @@ fn implicit_color_is_independent_of_concrete_entry_zero() {
             "{data}"
         );
     }
+}
+
+fn with_matching_widows(text: &str) -> String {
+    let props = r#"<o:automatic-styles xmlns:f="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><s:style s:name="Body" s:family="paragraph"><s:paragraph-properties f:widows="2" f:orphans="2"/></s:style></o:automatic-styles>"#;
+    let src = odt(props, &format!(r#"<t:p t:style-name="Body">{text}</t:p>"#));
+    format!(
+        "<?xml version=\"1.0\"?>{}",
+        String::from_utf8(src)
+            .unwrap()
+            .replace("o:", "office:")
+            .replace("xmlns:o=", "xmlns:office=")
+    )
+}
+
+fn require_readback_refusal(input: &[u8], target: F) {
+    let normal = convert(input, target, &Options::new()).unwrap();
+    assert!(
+        normal.report.findings().is_empty(),
+        "{:?}",
+        normal.report.findings()
+    );
+    for verify in [false, true] {
+        let options = Options::new().verify_output(verify).on_loss(OnLoss::Fail);
+        let err = convert(input, target, &options).unwrap_err();
+        assert!(
+            matches!(&err,Error::LossRefused{finding} if finding.reason==litchi_convert::Reason::OutputNotEquivalent),
+            "{err}"
+        );
+    }
+}
+
+#[test]
+fn strict_readback_resolves_tabs_gutters_and_item_spaces() {
+    for target in [F::Doc, F::Docx] {
+        require_readback_refusal(br"{\rtf1\ansi \gutter720\sectd Invoice}", target);
+        require_readback_refusal(
+            br"{\rtf1\ansi \trowd\cellx2400\cellx4800\pard\intbl 0          1\cell Next\cell\row}",
+            target,
+        );
+        require_readback_refusal(with_matching_widows("Left<t:tab/>Right").as_bytes(), target);
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("in.rtf");
+        let output = dir.path().join(if target == F::Docx {
+            "out.docx"
+        } else {
+            "out.doc"
+        });
+        std::fs::write(&input, br"{\rtf1\ansi \gutter720\sectd Invoice}").unwrap();
+        std::fs::write(&output, b"untouched").unwrap();
+        let options = Options::new()
+            .on_loss(OnLoss::Fail)
+            .verify_output(false)
+            .limits(litchi_convert::Limits::new().max_findings(0));
+        assert!(matches!(
+            litchi_convert::convert_file(&input, &output, &options),
+            Err(Error::LossRefused { .. })
+        ));
+        assert_eq!(std::fs::read(&output).unwrap(), b"untouched");
+    }
+}
+
+#[test]
+fn an_additional_automatic_palette_slot_is_ambiguous_for_consumers() {
+    let input =
+        br"{\rtf1\ansi {\colortbl;\red255\green255\blue255;;\red0\green0\blue0;}{\cf1 {Rate 479}}}";
+    for target in [F::Doc, F::Docx] {
+        loss(input, target, Category::CharacterFormatting);
+    }
+    assert!(xml(input, "/word/document.xml").contains("FFFFFF"));
 }

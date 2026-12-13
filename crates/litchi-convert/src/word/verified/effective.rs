@@ -31,7 +31,7 @@ pub(super) enum Geometry {
 // Automatic ODT styles have already been resolved on the paragraph,
 // mark and run. RTF properties are deltas from the source defaults.
 // Unresolved named styles cannot be interpreted as direct formatting.
-fn run_layer(r: &RunProps) -> bool {
+pub(in crate::word) fn run_layer(r: &RunProps) -> bool {
     if r.fonts.ascii.as_ref().is_some_and(|f| f.len() > 64)
         || r.fonts.high_ansi.as_ref().is_some_and(|f| f.len() > 64)
         || r.revision.as_ref().is_some_and(|v| v.author.len() > 128)
@@ -65,7 +65,7 @@ fn run_layer(r: &RunProps) -> bool {
     }
 }
 
-fn paragraph_layer(p: &ParaProps) -> bool {
+pub(in crate::word) fn paragraph_layer(p: &ParaProps) -> bool {
     p.tabs.len() <= 1
         && *p
             == ParaProps {

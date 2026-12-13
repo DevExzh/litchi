@@ -105,8 +105,7 @@ mod word {
         #[cfg(any(feature = "odt", feature = "rtf"))]
         {
             let mut recorder = crate::report::Recorder::new(options);
-            let document = crate::word::read_ir(source, target, input, &mut recorder)?;
-            let output = crate::word::write_ir(document, source, target, &mut recorder)?;
+            let output = crate::word::convert_ir(source, target, input, &mut recorder)?;
             Ok(recorder.finish(output))
         }
         #[cfg(not(any(feature = "odt", feature = "rtf")))]

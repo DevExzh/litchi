@@ -62,6 +62,8 @@ pub(in crate::word) struct Rtf {
     selected: bool,
     pending_fallback: bool,
     last_text: Mark,
+    marks: Vec<Mark>,
+    source_gutter: u32,
     body: bool,
 }
 
@@ -108,7 +110,18 @@ impl Rendering {
         if name == "fonttbl" {
             self.rtf.fonts = true;
         }
+        let v = arg.and_then(|s| s.parse::<i32>().ok());
         let root = depth == 1;
+        if self.capture_source && root {
+            match name {
+                "sectd" => self.rtf.source_gutter = 0,
+                "gutter" => {
+                    self.rtf.source_gutter =
+                        v.and_then(|n| u32::try_from(n).ok()).unwrap_or_default()
+                },
+                _ => {},
+            }
+        }
         if (scope.inserted || scope.deleted)
             && !matches!(
                 name,
@@ -124,7 +137,6 @@ impl Rendering {
             self.rtf.page = true;
             self.rtf.after_page = true;
         }
-        let v = arg.and_then(|s| s.parse::<i32>().ok());
         if scope.story == Story::Body && scope.dest == D::Text {
             if name == "par" {
                 self.rtf_mark(scope);
@@ -318,6 +330,13 @@ impl Rendering {
         // A failed lookup must not look like an ordinary default face or
         // an automatic color after lowering the source run.
         let raw = source.raw();
+        // Keep empty entries in the native palette. Readers disagree on
+        // indexing additional automatic entries, so a resolved RGB value
+        // alone cannot establish the meaning of a later reference.
+        let colors = raw.color_table();
+        if (1..colors.colors().len()).any(|i| colors.is_automatic(i as u16)) {
+            self.uncertain.insert(Category::CharacterFormatting);
+        }
         for block in raw.blocks() {
             let f = &block.formatting;
             if self.rtf.selected && raw.font_table().get(f.font_ref).is_none() {
@@ -339,6 +358,10 @@ impl Rendering {
     pub(in crate::word) fn rtf_mark(&mut self, scope: &Frame) {
         if !self.enabled {
             return;
+        }
+        // The pre-write limit bounds an eligible document to 1024 blocks.
+        if self.capture_source && self.rtf.marks.len() <= 1024 {
+            self.rtf.marks.push(scope.mark);
         }
         if !scope.mark.ordinary()
             || (scope.mark != Mark::default()
@@ -367,5 +390,68 @@ impl Rendering {
         if self.rtf.fonts && scope.mark.font.is_none() {
             self.uncertain.insert(Category::Fonts);
         }
+    }
+}
+
+impl Rendering {
+    /// Recover the source mark before the target writer's paragraph
+    /// conventions can alter it. A section reset clears the active gutter.
+    pub(in crate::word) fn resolve_source(
+        &self,
+        doc: &mut super::Document,
+        raw: &litchi_rtf::raw::Tree<'_>,
+        rec: &mut crate::report::Recorder<'_>,
+    ) -> crate::Result<()> {
+        use crate::report::{Location, Reason};
+        use crate::word::model::{Block, Underline};
+        if let [section] = doc.sections.as_mut_slice() {
+            section.props.gutter = self.rtf.source_gutter;
+        }
+        let mut marks = self.rtf.marks.iter();
+        for block in &mut doc.body {
+            let Block::Paragraph(p) = block else { continue };
+            let Some(mark) = marks.next() else {
+                return rec.degraded(
+                    Category::ParagraphFormatting,
+                    Location::Document,
+                    Reason::UnverifiedRendering,
+                );
+            };
+            let r = &mut p.mark;
+            r.size = Some(mark.size.unwrap_or(24) as u16);
+            r.bold = Some(mark.bold);
+            r.italic = Some(mark.italic);
+            r.underline = Some(if mark.underline {
+                Underline::Single
+            } else {
+                Underline::None
+            });
+            r.hidden = Some(mark.hidden);
+            if let Some(font) = mark.font.and_then(|id| raw.font_table().get(id)) {
+                r.fonts.ascii = Some(font.name.to_string());
+                r.fonts.high_ansi = r.fonts.ascii.clone();
+            }
+            if let Some(lang) = mark.language {
+                r.language.latin = Some(super::super::rtf::format::language(
+                    lang as u16,
+                    doc.defaults.run.language.latin,
+                ));
+            }
+            let table = raw.color_table();
+            r.color = Some(mark.color.and_then(|idx| {
+                let idx = idx as u16;
+                let c = table.get(idx)?;
+                (!table.is_automatic(idx))
+                    .then(|| litchi_core::RGBColor::new(c.red, c.green, c.blue))
+            }));
+        }
+        if marks.next().is_some() {
+            rec.degraded(
+                Category::ParagraphFormatting,
+                Location::Document,
+                Reason::UnverifiedRendering,
+            )?;
+        }
+        Ok(())
     }
 }

@@ -13,7 +13,7 @@ pub(super) struct Styles {
 
 // A neutral language control such as lang9 inherits the matching
 // document locale. Keep an unrelated or fully qualified LCID intact.
-pub(super) fn language(id: u16, default: Option<u16>) -> u16 {
+pub(in crate::word) fn language(id: u16, default: Option<u16>) -> u16 {
     default
         .filter(|primary| id != 0 && id == primary & 0x03ff)
         .unwrap_or(id)
