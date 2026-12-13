@@ -2,7 +2,6 @@
 
 use std::{borrow::Cow, ops::Range, str};
 
-use crate::namespace::NsReader;
 use litchi_core::xml::ReaderOrigin;
 use litchi_ooxml_common::mce::{Capabilities, process_markup_compatibility};
 use litchi_ooxml_common::relationships::{
@@ -12,6 +11,7 @@ use litchi_ooxml_common::xml::{
     DRAWINGML_CHART_NAMESPACE, DRAWINGML_NAMESPACE, STRICT_DRAWINGML_CHART_NAMESPACE,
     STRICT_DRAWINGML_NAMESPACE, decode_xml_reference,
 };
+use quick_xml::reader::NsReader;
 use quick_xml::{
     XmlVersion,
     events::{BytesStart, Event},

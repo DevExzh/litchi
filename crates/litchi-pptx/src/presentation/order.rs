@@ -9,7 +9,6 @@
 use std::io::Write;
 use std::sync::Arc;
 
-use crate::namespace::NsReader;
 use litchi_core::{ExecutionContext, ExecutionError, Reservation, Resource};
 #[cfg(test)]
 use litchi_core::{Position, SourceVersion};
@@ -19,6 +18,7 @@ use litchi_opc::constants::relationship_type as rt;
 use litchi_opc::{PartData, Relationships, SourceLineage, TargetMode};
 use quick_xml::events::Event;
 use quick_xml::name::{Namespace, ResolveResult};
+use quick_xml::reader::NsReader;
 
 use super::source::SourceBackedPresentationEditor;
 use crate::{Error, Result, SlideOrderRefusal};

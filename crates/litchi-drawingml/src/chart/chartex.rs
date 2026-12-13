@@ -34,10 +34,10 @@
 use std::fmt::{self, Write as _};
 
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
-use litchi_ooxml_common::xml::namespace::NsReader;
 use quick_xml::XmlVersion;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::ResolveResult;
+use quick_xml::reader::NsReader;
 
 use crate::chart::Limits;
 use crate::chart::authoring::{

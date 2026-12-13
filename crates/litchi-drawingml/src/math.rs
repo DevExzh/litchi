@@ -19,10 +19,10 @@ use std::fmt;
 
 use litchi_equation::{Justification, Limits, OmmlHost, PngOptions};
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
-use litchi_ooxml_common::xml::namespace::NsReader;
 use quick_xml::Reader;
 use quick_xml::events::Event;
 use quick_xml::name::{Namespace, ResolveResult};
+use quick_xml::reader::NsReader;
 
 /// The markup-compatibility namespace (ECMA-376 Part 3).
 pub const MCE: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";

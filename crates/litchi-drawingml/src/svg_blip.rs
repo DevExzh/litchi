@@ -10,8 +10,8 @@
 use std::{fmt, io::Write, sync::Arc};
 
 use litchi_core::xml::ReaderOrigin;
-use litchi_ooxml_common::xml::namespace::NsReader;
 use litchi_ooxml_common::{relationships, xml::is_ncname};
+use quick_xml::reader::NsReader;
 use quick_xml::{
     XmlVersion,
     events::{BytesStart, Event},

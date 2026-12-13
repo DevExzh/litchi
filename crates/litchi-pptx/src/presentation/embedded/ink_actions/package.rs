@@ -3,7 +3,6 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use crate::namespace::NsReader;
 use litchi_drawingml::ink::actions::{self, Profile};
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 use litchi_opc::{
@@ -11,6 +10,7 @@ use litchi_opc::{
     TargetMode,
 };
 use quick_xml::events::Event;
+use quick_xml::reader::NsReader;
 
 use super::codec::{self, REQUIRED_CONTENT_TYPE};
 use super::graph::RelationshipIndex;

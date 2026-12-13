@@ -6,9 +6,9 @@ use crate::leniency::{CDATA_NODE, ContentTypeDefect, TEXT_NODE, ToleranceReport,
 use crate::limits::{SourceLimitKind, SourceLimits};
 use crate::packuri::{CONTENT_TYPES_URI, PackURI};
 use crate::xml_attributes::BytesStartExt as _;
-use crate::xml_namespace::NsReader;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
+use quick_xml::reader::NsReader;
 use quick_xml::{Decoder, XmlVersion};
 use std::collections::{HashMap, TryReserveError};
 use std::fmt;

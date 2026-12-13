@@ -10,9 +10,9 @@ use crate::diagram::Limits;
 use crate::{Error, LimitKind, Result};
 use litchi_core::xml::escape_xml;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
-use litchi_ooxml_common::xml::namespace::NsReader;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
+use quick_xml::reader::NsReader;
 use std::collections::HashMap;
 
 const DGM_NAMESPACE_BYTES: &[u8] = b"http://schemas.openxmlformats.org/drawingml/2006/diagram";

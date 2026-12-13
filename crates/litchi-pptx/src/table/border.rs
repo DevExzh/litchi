@@ -155,8 +155,8 @@ pub(crate) fn read_line(
     xml: &[u8],
     scope: Option<&quick_xml::name::NamespaceResolver>,
 ) -> crate::Result<Option<CellBorder>> {
-    use crate::namespace::NsReader;
     use quick_xml::events::Event;
+    use quick_xml::reader::NsReader;
     let mut reader = NsReader::from_reader(xml);
     if let Some(scope) = scope {
         *reader.resolver_mut() = scope.clone();

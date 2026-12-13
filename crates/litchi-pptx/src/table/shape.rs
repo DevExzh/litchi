@@ -4,15 +4,15 @@
 //! compact byte spans are allocated while indexing, so reading a large table
 //! does not duplicate its XML subtrees.
 
-use crate::namespace::NsReader;
 use litchi_core::xml::ReaderOrigin;
-use litchi_ooxml_common::mce::Limits as MceLimits;
+use litchi_ooxml_common::mce::{InScopeNamespaces, Limits as MceLimits};
 use litchi_ooxml_common::xml::{
     DRAWINGML_NAMESPACE, STRICT_DRAWINGML_NAMESPACE, decode_xml_reference,
 };
 use quick_xml::XmlVersion;
 use quick_xml::events::Event;
 use quick_xml::name::{Namespace, NamespaceResolver, PrefixDeclaration, QName, ResolveResult};
+use quick_xml::reader::NsReader;
 
 use super::{CellBorder, CellEdge, GridNode};
 use crate::{Error, Result};
@@ -53,12 +53,28 @@ struct NamespaceContext<'a> {
 }
 
 pub(crate) fn inherited_scope(owner: &[u8], offset: usize) -> Result<NamespaceResolver> {
-    NamespaceContext { owner, offset }.resolver()
+    // This entry point seeds native edit splices. Public cell getters
+    // retain the lexical bindings stored on the owner.
+    let bindings = InScopeNamespaces::at_offset(owner, offset, &MceLimits::default())?;
+    let decoder = quick_xml::Reader::from_reader(owner).decoder();
+    let mut scope = NamespaceResolver::default();
+    for (prefix, raw) in bindings.iter() {
+        let prefix = if prefix.is_empty() {
+            PrefixDeclaration::Default
+        } else {
+            PrefixDeclaration::Named(prefix)
+        };
+        let uri = litchi_opc::xml_namespace::decoded_uri(raw, decoder)?;
+        scope
+            .add(prefix, Namespace(uri.as_bytes()))
+            .map_err(|_| invalid("invalid table editing namespace"))?;
+    }
+    Ok(scope)
 }
 
 impl NamespaceContext<'_> {
     fn resolver(self) -> Result<NamespaceResolver> {
-        let scope = crate::namespace::inherited(self.owner, self.offset, &MceLimits::default())?;
+        let scope = InScopeNamespaces::at_offset(self.owner, self.offset, &MceLimits::default())?;
         let mut resolver = NamespaceResolver::default();
         for (prefix, namespace) in scope.iter() {
             let declaration = if prefix.is_empty() {
@@ -777,7 +793,7 @@ fn scan_text_fragment(
         let Ok(Event::Start(root)) = reader.read_event() else {
             return Ok(None);
         };
-        if crate::namespace::push_bindings(&mut scope, &root, root.decoder()).is_err() {
+        if scope.push(&root).is_err() {
             return Ok(None);
         }
         let mut prefixes: Vec<(Vec<u8>, Namespaced)> = Vec::new();

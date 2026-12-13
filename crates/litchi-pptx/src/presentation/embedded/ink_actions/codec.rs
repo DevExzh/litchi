@@ -4,10 +4,10 @@
 
 use std::ops::Range;
 
-use crate::namespace::NsReader;
 use litchi_core::xml::ReaderOrigin;
 use quick_xml::events::{BytesDecl, BytesRef, BytesStart, Event};
 use quick_xml::name::{Namespace, QName, ResolveResult};
+use quick_xml::reader::NsReader;
 
 use super::model::{AnchorFingerprint, Branch, Candidate, Dialect};
 use crate::presentation::embedded::{MAX_XML_DEPTH, increment_nodes, invalid, limit};

@@ -29,30 +29,6 @@ pub fn decoded_uri(value: &[u8], decoder: Decoder) -> Result<Cow<'_, str>> {
     .decoded_and_normalized_value(XmlVersion::Implicit1_0, decoder)
 }
 
-/// Resolve a namespace for display. A malformed reference retains its
-/// original bytes, so a producer's unknown binding stays opaque.
-pub fn read_uri(value: &[u8], decoder: Decoder) -> Cow<'_, [u8]> {
-    match decoded_uri(value, decoder) {
-        Ok(Cow::Owned(s)) => Cow::Owned(s.into_bytes()),
-        Ok(Cow::Borrowed(s)) => Cow::Borrowed(s.as_bytes()),
-        Err(_) => Cow::Borrowed(value),
-    }
-}
-
-/// Enter a document read scope. Invalid URI references use lexical
-/// matching. Attribute errors, reserved prefixes and limits still apply.
-///
-/// # Errors
-/// Rejects invalid bindings, excessive depth or namespace limits.
-#[inline]
-pub fn push_read_bindings(
-    resolver: &mut NamespaceResolver,
-    element: &BytesStart<'_>,
-    decoder: Decoder,
-) -> Result<()> {
-    enter(resolver, element, decoder, false)
-}
-
 /// Enter one element scope, resolving any XML references in the namespace declarations.
 ///
 /// # Errors
@@ -62,16 +38,6 @@ pub fn push_bindings(
     resolver: &mut NamespaceResolver,
     element: &BytesStart<'_>,
     decoder: Decoder,
-) -> Result<()> {
-    enter(resolver, element, decoder, true)
-}
-
-#[inline]
-fn enter(
-    resolver: &mut NamespaceResolver,
-    element: &BytesStart<'_>,
-    decoder: Decoder,
-    strict: bool,
 ) -> Result<()> {
     let depth = resolver.level().checked_add(1).ok_or_else(|| {
         std::io::Error::new(
@@ -91,7 +57,7 @@ fn enter(
         return Ok(resolver.push(element)?);
     }
     resolver.set_level(depth);
-    declarations(resolver, element, decoder, strict)
+    declarations(resolver, element, decoder)
 }
 
 fn needs_decoding(bytes: &[u8]) -> bool {
@@ -104,7 +70,6 @@ fn declarations(
     resolver: &mut NamespaceResolver,
     element: &BytesStart<'_>,
     decoder: Decoder,
-    strict: bool,
 ) -> Result<()> {
     let maximum = resolver.max_declarations_per_element();
     let mut count = 0;
@@ -114,13 +79,8 @@ fn declarations(
             if count >= maximum {
                 return Err(NamespaceError::TooManyDeclarations(maximum).into());
             }
-            if strict {
-                let uri = decoded_uri(&attribute.value, decoder)?;
-                resolver.add(prefix, Namespace(uri.as_bytes()))?;
-            } else {
-                let uri = read_uri(&attribute.value, decoder);
-                resolver.add(prefix, Namespace(&uri))?;
-            }
+            let uri = decoded_uri(&attribute.value, decoder)?;
+            resolver.add(prefix, Namespace(uri.as_bytes()))?;
             count += 1;
         }
     }
@@ -184,12 +144,11 @@ impl<R> NsReader<R> {
         }
         self.pending_pop = matches!(event, Event::End(_) | Event::Empty(_));
         if let Event::Start(element) | Event::Empty(element) = event {
-            enter(
-                &mut self.resolver,
-                element,
-                self.reader.decoder(),
-                self.strict,
-            )?;
+            if self.strict {
+                push_bindings(&mut self.resolver, element, self.reader.decoder())?;
+            } else {
+                self.resolver.push(element)?;
+            }
         }
         Ok(())
     }
@@ -275,8 +234,8 @@ mod tests {
     #[test]
     fn decoded_scope_tracks_shadowing_empty_and_end_events_in_both_readers() {
         let xml = br#"<r xmlns="urn:&#x61;" xmlns:q="urn:&#98;"><q:a q:name="v"/><n xmlns="urn:&#99;"><q:b xmlns:q="urn:&amp;#100;"/></n><z/></r>"#;
-        let mut slice = NsReader::from_reader(xml.as_slice());
-        let mut buffered = NsReader::from_reader(std::io::Cursor::new(xml));
+        let mut slice = NsReader::strict(xml.as_slice());
+        let mut buffered = NsReader::strict(std::io::Cursor::new(xml));
         let mut buf = Vec::new();
         for expected in [
             "urn:a",
@@ -310,8 +269,8 @@ mod tests {
 
     #[test]
     fn undeclaration_and_skipping_restore_the_outer_scope() {
-        let mut reader = NsReader::from_str(
-            r#"<r xmlns="urn:&#97;"><child xmlns=""><z/></child><s xmlns="urn:&#98;"><nested/></s><rest/></r>"#,
+        let mut reader = NsReader::strict(
+            br#"<r xmlns="urn:&#97;"><child xmlns=""><z/></child><s xmlns="urn:&#98;"><nested/></s><rest/></r>"#.as_slice(),
         );
         reader.read_event().unwrap();
         assert!(matches!(
@@ -331,13 +290,13 @@ mod tests {
     }
 
     #[test]
-    fn lexical_fallback_is_per_declaration_and_still_counts_toward_the_limit() {
+    fn document_reads_keep_lexical_bindings_and_declaration_limits() {
         for value in ["urn:&missing;", "urn:&#0;", "urn:&#x110000;", "urn:&open"] {
             let xml = format!(r#"<q:x xmlns:q="urn:&#97;" xmlns="{value}"><y/></q:x>"#);
             let mut read = NsReader::from_str(&xml);
             assert_eq!(
                 read.read_resolved_event().unwrap().0,
-                ResolveResult::Bound(Namespace(b"urn:a"))
+                ResolveResult::Bound(Namespace(b"urn:&#97;"))
             );
             assert_eq!(
                 read.read_resolved_event().unwrap().0,

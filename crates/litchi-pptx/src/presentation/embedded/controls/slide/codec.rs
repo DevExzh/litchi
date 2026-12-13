@@ -9,12 +9,12 @@
 
 use std::ops::Range;
 
-use crate::namespace::NsReader;
 use litchi_core::xml::ReaderOrigin;
 use quick_xml::XmlVersion;
 use quick_xml::encoding::Decoder;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
+use quick_xml::reader::NsReader;
 
 use crate::presentation::embedded::{
     MAX_XML_DEPTH, REL, increment_nodes, invalid, is_presentationml_name, limit,

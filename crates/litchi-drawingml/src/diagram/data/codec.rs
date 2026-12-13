@@ -2,9 +2,9 @@
 
 use crate::{Error, LimitKind, Result};
 use litchi_ooxml_common::mce::process_str;
-use litchi_ooxml_common::xml::namespace::NsReader;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
+use quick_xml::reader::NsReader;
 use std::fmt;
 
 use super::validation::{invalid, limit, xml_error};

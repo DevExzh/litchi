@@ -6,12 +6,12 @@ use super::super::model::{
 };
 use super::super::{invalid, limit};
 use crate::animations::Limits;
-use crate::namespace::NsReader;
 use crate::{Error, Result};
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::encoding::Decoder;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{QName, ResolveResult};
+use quick_xml::reader::NsReader;
 use std::collections::HashSet;
 
 pub(crate) const MAX_TIMING_XML_BYTES: usize = 64 * 1024 * 1024;

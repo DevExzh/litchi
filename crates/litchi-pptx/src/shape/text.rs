@@ -73,12 +73,14 @@ pub fn extract(xml_bytes: &[u8], paragraph_separator: Option<char>) -> Result<St
             .map_err(|error| Error::Xml(error.to_string()))?;
         let namespace = match &event {
             Event::Start(element) => {
-                crate::namespace::push_bindings(&mut tracker, element, element.decoder())
+                tracker
+                    .push(element)
                     .map_err(|error| Error::Xml(error.to_string()))?;
                 tracker.resolve_element(element.name()).0
             },
             Event::Empty(element) => {
-                crate::namespace::push_bindings(&mut tracker, element, element.decoder())
+                tracker
+                    .push(element)
                     .map_err(|error| Error::Xml(error.to_string()))?;
                 pending_pop = true;
                 tracker.resolve_element(element.name()).0
@@ -259,12 +261,14 @@ pub fn scan_ranges(
                 .map_err(|error| Error::Xml(error.to_string()))?;
             let namespace = match &event {
                 Event::Start(element) => {
-                    crate::namespace::push_bindings(&mut tracker, element, element.decoder())
+                    tracker
+                        .push(element)
                         .map_err(|error| Error::Xml(error.to_string()))?;
                     tracker.resolve_element(element.name()).0
                 },
                 Event::Empty(element) => {
-                    crate::namespace::push_bindings(&mut tracker, element, element.decoder())
+                    tracker
+                        .push(element)
                         .map_err(|error| Error::Xml(error.to_string()))?;
                     pending_pop = true;
                     tracker.resolve_element(element.name()).0
@@ -409,8 +413,8 @@ fn emit_drawingml_range(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::namespace::NsReader;
     use litchi_ooxml_common::xml::extract_omml_equations;
+    use quick_xml::reader::NsReader;
 
     fn extract_nsreader_oracle(
         xml_bytes: &[u8],

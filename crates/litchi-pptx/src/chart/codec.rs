@@ -6,7 +6,6 @@ use super::model::{Chart, Info, Series, Type};
 use super::package::Part;
 use crate::builder::shape::escape_xml;
 use crate::leniency::{ChartDefect, ToleranceReport};
-use crate::namespace::NsReader;
 use crate::{Error, Result};
 use litchi_ooxml_common::xml::{
     decode_xml_reference, is_drawingml_chart_name, is_drawingml_name, unqualified_attribute_value,
@@ -15,6 +14,7 @@ use quick_xml::XmlVersion;
 use quick_xml::encoding::Decoder;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::ResolveResult;
+use quick_xml::reader::NsReader;
 
 impl Part<'_> {
     fn plot_type(name: &[u8]) -> Option<Type> {

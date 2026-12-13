@@ -9,7 +9,6 @@
 
 use std::{error::Error as StdError, fmt, sync::Arc};
 
-use crate::namespace::NsReader;
 use litchi_core::{
     CheckCapabilityId, CheckStatus, CompatibilityImpact, EvidenceDigest, EvidenceValue,
     IssueEvidence, IssueLocation, IssueSeverity, ReadAt, RepairAvailability, SourceVersion,
@@ -22,6 +21,7 @@ use quick_xml::XmlVersion;
 use quick_xml::escape::resolve_xml_entity;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
+use quick_xml::reader::NsReader;
 
 use crate::namespace;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;

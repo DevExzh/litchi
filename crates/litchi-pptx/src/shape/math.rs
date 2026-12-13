@@ -10,10 +10,10 @@
 //! verbs `opened::Edit::{add_equation, add_equation_to_shape, set_equation,
 //! remove_equation}` of the same feature write them.
 
-use crate::namespace::NsReader;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::events::Event;
 use quick_xml::name::{Namespace, ResolveResult};
+use quick_xml::reader::NsReader;
 
 use crate::{Error, Result};
 

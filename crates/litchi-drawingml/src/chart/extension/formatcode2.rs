@@ -12,8 +12,8 @@ use std::{collections::HashSet, ops::Range, sync::Arc};
 
 use litchi_core::xml::ReaderOrigin;
 use litchi_core::xml::escape_xml;
-use litchi_ooxml_common::xml::namespace::NsReader;
 use litchi_ooxml_common::xml_name::{is_ncname, is_qualified_name};
+use quick_xml::reader::NsReader;
 use quick_xml::{
     XmlVersion,
     escape::{resolve_xml_entity, unescape, unescape_with},

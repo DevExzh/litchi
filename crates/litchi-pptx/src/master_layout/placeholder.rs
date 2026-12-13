@@ -17,7 +17,6 @@ use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::Arc;
 
-use crate::namespace::NsReader;
 use litchi_core::xml::ReaderOrigin;
 use litchi_ooxml_common::xml::unqualified_attribute_value;
 use litchi_opc::constants::content_type as ct;
@@ -25,6 +24,7 @@ use litchi_opc::{OpcPackage, PackURI, Part};
 use quick_xml::encoding::Decoder;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, QName, ResolveResult};
+use quick_xml::reader::NsReader;
 
 use super::codec::{
     MAX_NAME_CHARS, SPTREE_DEPTH, insert_bytes, invalid, next_shape_id, placeholder_shape_xml,
