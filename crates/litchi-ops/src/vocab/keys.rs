@@ -54,7 +54,7 @@ pub const ANCHOR_MODE: PropKey<Text> = PropKey::new("anchorMode");
 /// `anchorType` (string): frame in odi.
 pub const ANCHOR_TYPE: PropKey<Text> = PropKey::new("anchorType");
 
-/// `anchoredTo` (string, read only): comment in doc, docx, ods, xls, xlsb, xlsx.
+/// `anchoredTo` (string): comment in doc, docx, ods, xls, xlsb, xlsx.
 pub const ANCHORED_TO: PropKey<Text> = PropKey::new("anchoredTo");
 
 /// `application` (string, read only): metadata in odm, odt, oth.
@@ -2586,7 +2586,7 @@ pub mod columns {
 pub mod comment {
     use super::*;
 
-    /// `anchoredTo` (string, read only), scoped to the `comment` element.
+    /// `anchoredTo` (string), scoped to the `comment` element.
     /// Declared by doc, docx, ods, xls, xlsb, xlsx.
     pub const ANCHORED_TO: PropKey<Text> = PropKey::new("anchoredTo");
 
