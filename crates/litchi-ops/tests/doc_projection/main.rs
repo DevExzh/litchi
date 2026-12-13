@@ -35,7 +35,19 @@ fn projection(bytes: Vec<u8>) -> String {
         }
         for item in file.query("r")? {
             let node = item?;
-            record(&mut hash, &node.positional_path().to_string());
+            let path = node.positional_path().to_string();
+            record(&mut hash, &path);
+            if path.contains("/tc[") {
+                // Include the properties common to the original DOC view.
+                // Named proofing languages and spacing are separate extensions.
+                for property in node.view().format()? {
+                    let key = property.key();
+                    if !key.starts_with("lang.") && key != "charSpacing" {
+                        record(&mut hash, key);
+                        record(&mut hash, &property.to_string());
+                    }
+                }
+            }
             record(&mut hash, &node.view().text()?.unwrap_or_default());
         }
         Ok(())
@@ -102,3 +114,4 @@ fn run_addresses_text_and_markdown() {
 }
 
 mod edits;
+mod scope;
