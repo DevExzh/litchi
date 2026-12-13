@@ -2230,7 +2230,7 @@
         "priority": {
           "type": "int",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "stopIfTrue": {
@@ -2242,7 +2242,7 @@
         "dxfId": {
           "type": "int",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "operator": {
@@ -2441,25 +2441,25 @@
           "type": "color",
           "add": false,
           "set": false,
-          "get": false
+          "get": true
         },
         "axisColor": {
           "type": "color",
           "add": false,
           "set": false,
-          "get": false
+          "get": true
         },
         "axisPosition": {
           "type": "string",
           "add": false,
           "set": false,
-          "get": false
+          "get": true
         },
         "direction": {
           "type": "string",
           "add": false,
           "set": false,
-          "get": false
+          "get": true
         }
       },
       "predicates": {

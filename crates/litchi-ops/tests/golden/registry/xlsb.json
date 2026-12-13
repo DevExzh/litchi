@@ -2412,7 +2412,7 @@
         "priority": {
           "type": "int",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "stopIfTrue": {
@@ -2424,7 +2424,7 @@
         "dxfId": {
           "type": "int",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "operator": {
@@ -2631,7 +2631,7 @@
           "colorContext": "spreadsheet",
           "add": false,
           "set": false,
-          "get": false,
+          "get": true,
           "writeGap": {
             "code": "unsupported_property",
             "followUp": "XLSB Office 2010 conditional-format extensions",
@@ -2643,7 +2643,7 @@
           "colorContext": "spreadsheet",
           "add": false,
           "set": false,
-          "get": false,
+          "get": true,
           "writeGap": {
             "code": "unsupported_property",
             "followUp": "XLSB Office 2010 conditional-format extensions",
@@ -2654,7 +2654,7 @@
           "type": "string",
           "add": false,
           "set": false,
-          "get": false,
+          "get": true,
           "writeGap": {
             "code": "unsupported_property",
             "followUp": "XLSB Office 2010 conditional-format extensions",
@@ -2665,7 +2665,7 @@
           "type": "string",
           "add": false,
           "set": false,
-          "get": false,
+          "get": true,
           "writeGap": {
             "code": "unsupported_property",
             "followUp": "XLSB Office 2010 conditional-format extensions",

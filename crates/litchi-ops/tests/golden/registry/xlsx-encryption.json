@@ -3967,7 +3967,7 @@
         "priority": {
           "type": "int",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "stopIfTrue": {
@@ -3979,7 +3979,7 @@
         "dxfId": {
           "type": "int",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "operator": {
@@ -4185,46 +4185,31 @@
           "type": "color",
           "colorContext": "spreadsheet",
           "add": false,
-          "set": false,
-          "get": false,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "Office 2010 conditional-format extensions",
-            "reason": "the core conditional-format writer refuses x14 extension rules, so data-bar negative and axis styling cannot be authored yet"
-          }
+          "set": true,
+          "get": true
         },
         "axisColor": {
           "type": "color",
           "colorContext": "spreadsheet",
           "add": false,
-          "set": false,
-          "get": false,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "Office 2010 conditional-format extensions",
-            "reason": "the core conditional-format writer refuses x14 extension rules, so data-bar negative and axis styling cannot be authored yet"
-          }
+          "set": true,
+          "get": true
         },
         "axisPosition": {
           "type": "string",
           "add": false,
-          "set": false,
-          "get": false,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "Office 2010 conditional-format extensions",
-            "reason": "the core conditional-format writer refuses x14 extension rules, so data-bar negative and axis styling cannot be authored yet"
-          }
+          "set": true,
+          "get": true
         },
         "direction": {
           "type": "string",
           "add": false,
           "set": false,
-          "get": false,
+          "get": true,
           "writeGap": {
             "code": "unsupported_property",
             "followUp": "Office 2010 conditional-format extensions",
-            "reason": "the core conditional-format writer refuses x14 extension rules, so data-bar negative and axis styling cannot be authored yet"
+            "reason": "changing the display direction of a data-bar extension is not supported"
           }
         }
       },

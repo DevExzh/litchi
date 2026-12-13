@@ -54,7 +54,7 @@ pub const ANCHOR_MODE: PropKey<Text> = PropKey::new("anchorMode");
 /// `anchorType` (string): frame in odi.
 pub const ANCHOR_TYPE: PropKey<Text> = PropKey::new("anchorType");
 
-/// `anchoredTo` (string, read only): comment in doc, docx, ods, xls, xlsb, xlsx.
+/// `anchoredTo` (string): comment in doc, docx, ods, xls, xlsb, xlsx.
 pub const ANCHORED_TO: PropKey<Text> = PropKey::new("anchoredTo");
 
 /// `application` (string, read only): metadata in odm, odt, oth.
@@ -405,7 +405,7 @@ pub const DUE_DATE: PropKey<Text> = PropKey::new("dueDate");
 /// `duration` (int, read only): animation in pptx.
 pub const DURATION: PropKey<i64> = PropKey::new("duration");
 
-/// `dxfId` (int, read only): conditionalFormatting in ods, xls, xlsb, xlsx.
+/// `dxfId` (int): conditionalFormatting in ods, xls, xlsb, xlsx.
 pub const DXF_ID: PropKey<i64> = PropKey::new("dxfId");
 
 /// `effect` (string, read only): animation in pptx.
@@ -519,7 +519,7 @@ pub const FONT: PropKey<Text> = PropKey::new("font");
 /// `footer` (string): sheet in xlsb, xlsx.
 pub const FOOTER: PropKey<Text> = PropKey::new("footer");
 
-/// `format` (string): abstractNum, field, level, num, picture in doc, docx, odm, odt, oth.
+/// `format` (string): abstractNum, axis, field, level, num, picture in doc, docx, odm, odt, oth, xlsb, xlsx.
 pub const FORMAT: PropKey<Text> = PropKey::new("format");
 
 /// `formula` (string): cell, conditionalFormatting, range in numbers, ods, xls, xlsb, xlsx.
@@ -753,7 +753,10 @@ pub const LVL_RESTART: PropKey<i64> = PropKey::new("lvlRestart");
 /// `lvlText` (string): level in doc, docx, odm, odt, oth, rtf.
 pub const LVL_TEXT: PropKey<Text> = PropKey::new("lvlText");
 
-/// `majorUnit` (number): chart in docx, pptx, xlsx.
+/// `majorGridlines` (bool): axis in xlsb, xlsx.
+pub const MAJOR_GRIDLINES: PropKey<bool> = PropKey::new("majorGridlines");
+
+/// `majorUnit` (number): axis, chart in docx, pptx, xlsb, xlsx.
 pub const MAJOR_UNIT: PropKey<f64> = PropKey::new("majorUnit");
 
 /// `manual` (bool): colbreak, rowbreak in ods, xls, xlsb, xlsx.
@@ -786,10 +789,13 @@ pub const MARGIN_TOP: PropKey<Length> = PropKey::new("marginTop");
 /// `mark` (string): endnote, footnote in pages.
 pub const MARK: PropKey<Text> = PropKey::new("mark");
 
-/// `marker` (string): chart in docx, pptx, xlsx.
+/// `marker` (string): chart, series in docx, pptx, xlsb, xlsx.
 pub const MARKER: PropKey<Text> = PropKey::new("marker");
 
-/// `markerSize` (int): chart in docx, pptx, xlsx.
+/// `markerColor` (string): series in xlsb, xlsx.
+pub const MARKER_COLOR: PropKey<Text> = PropKey::new("markerColor");
+
+/// `markerSize` (int): chart, series in docx, pptx, xlsb, xlsx.
 pub const MARKER_SIZE: PropKey<i64> = PropKey::new("markerSize");
 
 /// `master` (string, read only): page, slide in odg, odp.
@@ -837,8 +843,11 @@ pub const MIN_COLOR: PropKey<Color> = PropKey::new("minColor");
 /// `minLength` (int): conditionalFormatting in ods, xls, xlsb, xlsx.
 pub const MIN_LENGTH: PropKey<i64> = PropKey::new("minLength");
 
-/// `minorGridlines` (string): chart in docx, pptx, xlsx.
+/// `minorGridlines` (bool | string): axis, chart in docx, pptx, xlsb, xlsx.
 pub const MINOR_GRIDLINES: PropKey<Text> = PropKey::new("minorGridlines");
+
+/// `minorUnit` (number): axis in xlsb, xlsx.
+pub const MINOR_UNIT: PropKey<f64> = PropKey::new("minorUnit");
 
 /// `miterLimit` (number): connector, shape in ppt.
 pub const MITER_LIMIT: PropKey<f64> = PropKey::new("miterLimit");
@@ -999,7 +1008,7 @@ pub const PRESET_ID: PropKey<i64> = PropKey::new("presetId");
 /// `printArea` (string): sheet in xlsb, xlsx.
 pub const PRINT_AREA: PropKey<Text> = PropKey::new("printArea");
 
-/// `priority` (int, read only): conditionalFormatting in ods, xls, xlsb, xlsx.
+/// `priority` (int): conditionalFormatting in ods, xls, xlsb, xlsx.
 pub const PRIORITY: PropKey<i64> = PropKey::new("priority");
 
 /// `progId` (string): equation, ole, picture in doc, docx, ppt, pptx, xls, xlsx.
@@ -1260,7 +1269,7 @@ pub const SMALL_CAPS: PropKey<bool> = PropKey::new("smallCaps");
 /// `smallcaps` (bool): paragraph, run in doc, docx, odm, odt, oth, rtf.
 pub const SMALLCAPS: PropKey<bool> = PropKey::new("smallcaps");
 
-/// `smooth` (bool): chart in docx, pptx, xlsx.
+/// `smooth` (bool): chart, series in docx, pptx, xlsb, xlsx.
 pub const SMOOTH: PropKey<bool> = PropKey::new("smooth");
 
 /// `softEdge` (string, read only): picture, shape in ods, xls, xlsb, xlsx.
@@ -1424,6 +1433,9 @@ pub const VARY_COLORS: PropKey<bool> = PropKey::new("varyColors");
 
 /// `view3d` (string): chart in docx, pptx, xlsx.
 pub const VIEW3D: PropKey<Text> = PropKey::new("view3d");
+
+/// `visible` (bool): axis in xlsb, xlsx.
+pub const VISIBLE: PropKey<bool> = PropKey::new("visible");
 
 /// `volatile` (bool, read only): namedrange in xls, xlsx.
 pub const VOLATILE: PropKey<bool> = PropKey::new("volatile");
@@ -1700,6 +1712,18 @@ pub mod axis {
     /// Declared by odc, odp.
     pub const DIMENSION: PropKey<Text> = PropKey::new("dimension");
 
+    /// `format` (string), scoped to the `axis` element.
+    /// Declared by xlsb, xlsx.
+    pub const FORMAT: PropKey<Text> = PropKey::new("format");
+
+    /// `majorGridlines` (bool), scoped to the `axis` element.
+    /// Declared by xlsb, xlsx.
+    pub const MAJOR_GRIDLINES: PropKey<bool> = PropKey::new("majorGridlines");
+
+    /// `majorUnit` (number), scoped to the `axis` element.
+    /// Declared by xlsb, xlsx.
+    pub const MAJOR_UNIT: PropKey<f64> = PropKey::new("majorUnit");
+
     /// `max` (number), scoped to the `axis` element.
     /// Declared by docx, pptx, xls, xlsb, xlsx.
     pub const MAX: PropKey<f64> = PropKey::new("max");
@@ -1707,6 +1731,14 @@ pub mod axis {
     /// `min` (number), scoped to the `axis` element.
     /// Declared by docx, pptx, xls, xlsb, xlsx.
     pub const MIN: PropKey<f64> = PropKey::new("min");
+
+    /// `minorGridlines` (bool), scoped to the `axis` element.
+    /// Declared by xlsb, xlsx.
+    pub const MINOR_GRIDLINES: PropKey<bool> = PropKey::new("minorGridlines");
+
+    /// `minorUnit` (number), scoped to the `axis` element.
+    /// Declared by xlsb, xlsx.
+    pub const MINOR_UNIT: PropKey<f64> = PropKey::new("minorUnit");
 
     /// `name` (string), scoped to the `axis` element.
     /// Declared by odc, odp.
@@ -1723,6 +1755,10 @@ pub mod axis {
     /// `title` (string), scoped to the `axis` element.
     /// Declared by docx, odc, odp, pptx, xlsb, xlsx.
     pub const TITLE: PropKey<Text> = PropKey::new("title");
+
+    /// `visible` (bool), scoped to the `axis` element.
+    /// Declared by xlsb, xlsx.
+    pub const VISIBLE: PropKey<bool> = PropKey::new("visible");
 }
 
 /// The `basedOn.*` properties.
@@ -2589,7 +2625,7 @@ pub mod columns {
 pub mod comment {
     use super::*;
 
-    /// `anchoredTo` (string, read only), scoped to the `comment` element.
+    /// `anchoredTo` (string), scoped to the `comment` element.
     /// Declared by doc, docx, ods, xls, xlsb, xlsx.
     pub const ANCHORED_TO: PropKey<Text> = PropKey::new("anchoredTo");
 
@@ -2706,7 +2742,7 @@ pub mod conditional_formatting {
     /// Declared by ods, xls, xlsb, xlsx.
     pub const DIRECTION: PropKey<Text> = PropKey::new("direction");
 
-    /// `dxfId` (int, read only), scoped to the `conditionalFormatting` element.
+    /// `dxfId` (int), scoped to the `conditionalFormatting` element.
     /// Declared by ods, xls, xlsb, xlsx.
     pub const DXF_ID: PropKey<i64> = PropKey::new("dxfId");
 
@@ -2774,7 +2810,7 @@ pub mod conditional_formatting {
     /// Declared by ods, xls, xlsb, xlsx.
     pub const PERIOD: PropKey<Text> = PropKey::new("period");
 
-    /// `priority` (int, read only), scoped to the `conditionalFormatting` element.
+    /// `priority` (int), scoped to the `conditionalFormatting` element.
     /// Declared by ods, xls, xlsb, xlsx.
     pub const PRIORITY: PropKey<i64> = PropKey::new("priority");
 
@@ -6644,6 +6680,26 @@ pub mod series {
     /// Declared by odc.
     pub const LABEL: PropKey<Text> = PropKey::new("label");
 
+    /// `lineDash` (string), scoped to the `series` element.
+    /// Declared by xlsb, xlsx.
+    pub const LINE_DASH: PropKey<Text> = PropKey::new("lineDash");
+
+    /// `lineWidth` (number), scoped to the `series` element.
+    /// Declared by xlsb, xlsx.
+    pub const LINE_WIDTH: PropKey<f64> = PropKey::new("lineWidth");
+
+    /// `marker` (string), scoped to the `series` element.
+    /// Declared by xlsb, xlsx.
+    pub const MARKER: PropKey<Text> = PropKey::new("marker");
+
+    /// `markerColor` (string), scoped to the `series` element.
+    /// Declared by xlsb, xlsx.
+    pub const MARKER_COLOR: PropKey<Text> = PropKey::new("markerColor");
+
+    /// `markerSize` (int), scoped to the `series` element.
+    /// Declared by xlsb, xlsx.
+    pub const MARKER_SIZE: PropKey<i64> = PropKey::new("markerSize");
+
     /// `name` (string), scoped to the `series` element.
     /// Declared by docx, pptx, xls, xlsb, xlsx.
     pub const NAME: PropKey<Text> = PropKey::new("name");
@@ -6655,6 +6711,10 @@ pub mod series {
     /// `pointCount` (int, read only), scoped to the `series` element.
     /// Declared by odc, odp.
     pub const POINT_COUNT: PropKey<i64> = PropKey::new("pointCount");
+
+    /// `smooth` (bool), scoped to the `series` element.
+    /// Declared by xlsb, xlsx.
+    pub const SMOOTH: PropKey<bool> = PropKey::new("smooth");
 
     /// `values` (string), scoped to the `series` element.
     /// Declared by docx, odc, odp, pptx, xls, xlsb, xlsx.

@@ -3294,7 +3294,7 @@
         "priority": {
           "type": "int",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "stopIfTrue": {
@@ -3306,7 +3306,7 @@
         "dxfId": {
           "type": "int",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "operator": {
@@ -3504,26 +3504,26 @@
         "negativeColor": {
           "type": "color",
           "add": false,
-          "set": false,
-          "get": false
+          "set": true,
+          "get": true
         },
         "axisColor": {
           "type": "color",
           "add": false,
-          "set": false,
-          "get": false
+          "set": true,
+          "get": true
         },
         "axisPosition": {
           "type": "string",
           "add": false,
-          "set": false,
-          "get": false
+          "set": true,
+          "get": true
         },
         "direction": {
           "type": "string",
           "add": false,
           "set": false,
-          "get": false
+          "get": true
         }
       },
       "predicates": {
