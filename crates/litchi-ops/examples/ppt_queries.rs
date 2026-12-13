@@ -2,11 +2,17 @@
 //! (paragraph-list, paragraph-text, run-list, run-per-shape or run-text) and pass count.
 //! Each pass visits the deck in native shape order on the same open handle.
 
-use litchi_core::selector::{Path, Query, Scope};
-use std::hint::black_box;
-use std::time::Instant;
+#[cfg(not(feature = "ppt"))]
+fn main() {
+    eprintln!("ppt_queries needs the ppt feature");
+}
 
+#[cfg(feature = "ppt")]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    use litchi_core::selector::{Path, Query, Scope};
+    use std::hint::black_box;
+    use std::time::Instant;
+
     let mut args = std::env::args().skip(1);
     let path = args.next().ok_or("missing PPT path")?;
     let workload = args.next().ok_or("missing workload")?;
