@@ -19,21 +19,6 @@ fn element(out: &mut String, name: &str, value: &str) {
 /// of `metadata` that ODF stores in `office:meta`. The document statistics
 /// are left out: they describe the source layout, not the converted one.
 pub(crate) fn meta_xml(metadata: &Metadata) -> String {
-    write_metadata(metadata, metadata.language.as_deref())
-}
-
-/// Ordinary spreadsheet and presentation exports omit an empty language.
-#[cfg(any(feature = "ods", feature = "odp", test))]
-pub(crate) fn normalized_meta_xml(metadata: &Metadata) -> String {
-    let language = metadata
-        .language
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    write_metadata(metadata, language)
-}
-
-fn write_metadata(metadata: &Metadata, language: Option<&str>) -> String {
     let mut out = String::from(concat!(
         r#"<?xml version="1.0" encoding="UTF-8"?>"#,
         r#"<office:document-meta xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0""#,
@@ -52,7 +37,7 @@ fn write_metadata(metadata: &Metadata, language: Option<&str>) -> String {
         ("dc:description", metadata.description.as_deref()),
         ("meta:initial-creator", metadata.author.as_deref()),
         ("dc:creator", metadata.last_modified_by.as_deref()),
-        ("dc:language", language),
+        ("dc:language", metadata.language.as_deref()),
     ];
     for (name, value) in fields {
         if let Some(value) = value {
@@ -92,22 +77,6 @@ mod tests {
         assert!(xml.contains("<meta:generator>"));
         assert!(!xml.contains("dc:title"));
         assert!(xml.ends_with("</office:meta></office:document-meta>"));
-    }
-
-    #[test]
-    fn empty_language_is_omitted() {
-        let meta = Metadata {
-            language: Some("   ".into()),
-            ..Default::default()
-        };
-        assert!(!normalized_meta_xml(&meta).contains("dc:language"));
-        assert!(meta_xml(&meta).contains("<dc:language>&#32;&#32;&#32;</dc:language>"));
-        let meta = Metadata {
-            language: Some(" en ".into()),
-            ..Default::default()
-        };
-        assert!(meta_xml(&meta).contains("<dc:language> en </dc:language>"));
-        assert!(normalized_meta_xml(&meta).contains("<dc:language>en</dc:language>"));
     }
 
     #[test]

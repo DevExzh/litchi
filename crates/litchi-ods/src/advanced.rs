@@ -2030,9 +2030,7 @@ pub(crate) fn copy_sheet(
             "ODS copied sheet name exceeds the {MAX_SHEET_COPY_NAME_BYTES} byte limit"
         ));
     }
-    // Copies encode attribute whitespace and use a bounded operation
-    // target independent of the destination name.
-    validate_transfer_sheet_name(destination_name)?;
+    let _validated_name = Sheet::new(destination_name)?;
 
     let package = Archive::from_bytes(source.to_vec())?;
     let xml = package.content_xml().to_string();

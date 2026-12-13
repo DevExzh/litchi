@@ -1941,7 +1941,7 @@ fn append_encoded_paragraph(
     maximum: usize,
 ) -> std::result::Result<(), Error> {
     let mut characters = paragraph.chars().peekable();
-    let mut follows_text = false;
+    let mut encoded_any = false;
     while let Some(character) = characters.next() {
         match character {
             ' ' => {
@@ -1951,7 +1951,7 @@ fn append_encoded_paragraph(
                         .checked_add(1)
                         .ok_or_else(|| invalid("ODP generated space count overflow"))?;
                 }
-                if count == 1 && follows_text && !matches!(characters.peek(), None | Some('\t')) {
+                if count == 1 && encoded_any && characters.peek().is_some() {
                     append_limited(output, b" ", maximum)?;
                 } else if count == 1 {
                     append_limited(output, b"<text:s/>", maximum)?;
@@ -1966,11 +1966,11 @@ fn append_encoded_paragraph(
                         remaining -= chunk_count;
                     }
                 }
-                follows_text = false;
+                encoded_any = true;
             },
             '\t' => {
                 append_limited(output, b"<text:tab/>", maximum)?;
-                follows_text = false;
+                encoded_any = true;
             },
             '\r' => {
                 return Err(invalid(
@@ -1979,7 +1979,7 @@ fn append_encoded_paragraph(
             },
             character => {
                 append_escaped_char(output, character, maximum)?;
-                follows_text = true;
+                encoded_any = true;
             },
         }
     }

@@ -16,7 +16,6 @@ use crate::{Category, Location, Reason, Result, report::Recorder};
 
 pub(super) struct Cells<'a> {
     pub book: &'a Workbook,
-    pub default_hidden: bool,
     pub iso_dates: &'a std::collections::HashSet<u32>,
     pub styles: &'a Styles,
     pub sheet: usize,
@@ -139,34 +138,18 @@ impl Cells<'_> {
                 );
             },
             Value::Error(e) => {
-                // ODF has no separate error cache type. The formula supplies
-                // the error semantics and the string supplies the displayed result.
+                // ODF stores a cached error as a string. The Calc extension
+                // distinguishes it from a string that happens to look like an error.
                 let text = e.text();
-                if super::super::extended_export(rec)
-                    && stored_formula
-                    && !cell.formula.as_ref().is_some_and(
-                        |f| matches!(&f.expr, litchi_sheet::formula::Expr::Error(v) if v == e),
-                    )
-                {
-                    rec.degraded(Category::Cells, loc, Reason::NotRepresentable)?;
-                }
                 match error_literal(*e) {
                     Ok(literal) if !stored_formula => formula_attr(out, &format!("of:={literal}")),
                     Err(_) => rec.degraded(Category::Cells, loc, Reason::NotRepresentable)?,
                     Ok(_) => {},
                 }
-                if super::super::extended_export(rec) {
-                    let _ = write!(
-                        out,
-                        r#" o:value-type="string" o:string-value="{text}"><text:p>{text}</text:p></{tag}>"#
-                    );
-                } else {
-                    // Established strict exports use the Calc extension for cached errors.
-                    let _ = write!(
-                        out,
-                        r#" o:value-type="string" calcext:value-type="error"><text:p>{text}</text:p></{tag}>"#
-                    );
-                }
+                let _ = write!(
+                    out,
+                    r#" o:value-type="string" calcext:value-type="error"><text:p>{text}</text:p></{tag}>"#
+                );
             },
             Value::Text(id) if self.iso_dates.contains(id) => {
                 let value = &self.book.strings[*id as usize].text;

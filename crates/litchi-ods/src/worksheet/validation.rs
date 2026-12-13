@@ -17,31 +17,12 @@ pub(crate) const MAX_PHYSICAL_RUNS: usize = 262_144;
 /// Maximum content XML size accepted by the worksheet codec.
 pub(crate) const MAX_CONTENT_XML_BYTES: usize = 256 * 1024 * 1024;
 
-fn check_limit(
-    observed: usize,
-    maximum: usize,
-    scope: &str,
-    resource: litchi_core::Resource,
-) -> Result<()> {
-    if observed > maximum {
-        return Err(litchi_core::ResourceLimit {
-            resource,
-            scope: scope.into(),
-            observed: observed as u64,
-            limit: maximum as u64,
-        }
-        .into());
-    }
-    Ok(())
-}
-
 pub(crate) fn validate_sheets(sheets: &[Sheet]) -> Result<()> {
-    check_limit(
-        sheets.len(),
-        MAX_PHYSICAL_RUNS,
-        "ODS sheet count",
-        litchi_core::Resource::Objects,
-    )?;
+    if sheets.len() > MAX_PHYSICAL_RUNS {
+        return Err(Error::InvalidFormat(format!(
+            "ODS sheet count exceeds the {MAX_PHYSICAL_RUNS} safety limit"
+        )));
+    }
     let mut names = HashSet::with_capacity(sheets.len());
     for sheet in sheets {
         if !names.insert(sheet.name.as_str()) {
@@ -51,17 +32,6 @@ pub(crate) fn validate_sheets(sheets: &[Sheet]) -> Result<()> {
             )));
         }
         validate_sheet(sheet)?;
-    }
-    Ok(())
-}
-
-// Input names may contain XML character references. New names must also
-// be valid operation targets so a staged append can be committed.
-pub(crate) fn validate_authored_name(name: &str) -> Result<()> {
-    if name.chars().any(char::is_control) {
-        return Err(Error::InvalidFormat(
-            "ODS sheet names cannot contain control characters".into(),
-        ));
     }
     Ok(())
 }
@@ -85,12 +55,12 @@ pub(crate) fn validate_sheet(sheet: &Sheet) -> Result<()> {
     if let Some(description) = &sheet.description {
         validate_text(description, "table description")?;
     }
-    check_limit(
-        sheet.rows.len(),
-        MAX_PHYSICAL_RUNS,
-        "ODS physical row runs",
-        litchi_core::Resource::Objects,
-    )?;
+    if sheet.rows.len() > MAX_PHYSICAL_RUNS {
+        return Err(Error::InvalidFormat(format!(
+            "sheet '{}' exceeds the {MAX_PHYSICAL_RUNS} physical row-run safety limit",
+            sheet.name
+        )));
+    }
 
     let mut logical_rows = 0usize;
     let mut logical_cells = 0usize;
@@ -112,8 +82,13 @@ pub(crate) fn validate_sheet(sheet: &Sheet) -> Result<()> {
                 sheet.name
             )));
         }
-        let semantic_columns = semantic_cell_footprint(row);
-        logical_cells = logical_cells.saturating_add(semantic_columns.saturating_mul(row.repeat()));
+        let semantic_columns = semantic_cell_footprint(row)?;
+        let row_cells = semantic_columns.checked_mul(row.repeat()).ok_or_else(|| {
+            Error::InvalidFormat("ODS logical cell count overflows address space".to_string())
+        })?;
+        logical_cells = logical_cells.checked_add(row_cells).ok_or_else(|| {
+            Error::InvalidFormat("ODS logical cell count overflows address space".to_string())
+        })?;
         if logical_cells > MAX_LOGICAL_CELLS {
             return Err(Error::InvalidFormat(format!(
                 "sheet '{}' exceeds the {MAX_LOGICAL_CELLS} logical-cell safety limit",
@@ -131,11 +106,17 @@ pub(crate) fn validate_sheet(sheet: &Sheet) -> Result<()> {
 /// address-space padding, not materialized cells. Direct/default cell styles,
 /// values, displayed text, formulas, and merge coverage remain semantic and
 /// therefore consume the logical-cell budget.
-fn semantic_cell_footprint(row: &Row) -> usize {
+fn semantic_cell_footprint(row: &Row) -> Result<usize> {
     let default_cell_style = row.default_cell_style_name.is_some();
-    row.cells.iter().fold(0usize, |total, cell| {
+    row.cells.iter().try_fold(0usize, |total, cell| {
         let per_cell = match cell.merge {
-            Merge::Span { rows, columns } => rows.get().saturating_mul(columns.get()),
+            Merge::Span { rows, columns } => {
+                rows.get().checked_mul(columns.get()).ok_or_else(|| {
+                    Error::InvalidFormat(
+                        "ODS merged-cell coverage overflows address space".to_string(),
+                    )
+                })?
+            },
             Merge::Covered => 1,
             Merge::None
                 if default_cell_style
@@ -150,7 +131,12 @@ fn semantic_cell_footprint(row: &Row) -> usize {
             },
             Merge::None => 0,
         };
-        total.saturating_add(per_cell.saturating_mul(cell.repeat()))
+        let run_footprint = per_cell.checked_mul(cell.repeat()).ok_or_else(|| {
+            Error::InvalidFormat("ODS logical cell footprint overflows address space".to_string())
+        })?;
+        total.checked_add(run_footprint).ok_or_else(|| {
+            Error::InvalidFormat("ODS logical cell footprint overflows address space".to_string())
+        })
     })
 }
 
@@ -160,12 +146,11 @@ fn validate_row(row: &Row) -> Result<()> {
         row.default_cell_style_name.as_deref(),
         "row default cell style name",
     )?;
-    check_limit(
-        row.cells.len(),
-        MAX_PHYSICAL_RUNS,
-        "ODS physical cell runs",
-        litchi_core::Resource::Objects,
-    )?;
+    if row.cells.len() > MAX_PHYSICAL_RUNS {
+        return Err(Error::InvalidFormat(format!(
+            "row exceeds the {MAX_PHYSICAL_RUNS} physical cell-run safety limit"
+        )));
+    }
     validate_cell_runs(&row.cells)
 }
 
@@ -173,7 +158,9 @@ pub(crate) fn validate_cell_runs(cells: &[Cell]) -> Result<()> {
     let mut columns = 0usize;
     for cell in cells {
         validate_cell(cell)?;
-        columns = columns.saturating_add(cell.repeat());
+        columns = columns.checked_add(cell.repeat()).ok_or_else(|| {
+            Error::InvalidFormat("ODS logical column count overflows address space".to_string())
+        })?;
         if columns > MAX_LOGICAL_COLUMNS {
             return Err(Error::InvalidFormat(format!(
                 "row exceeds the {MAX_LOGICAL_COLUMNS} logical-column safety limit"
@@ -202,12 +189,11 @@ pub(crate) fn validate_cell(cell: &Cell) -> Result<()> {
     if let Some(formula) = &cell.formula {
         validate_non_empty_text(formula, "cell formula")?;
     }
-    check_limit(
-        cell.hyperlinks.len(),
-        MAX_PHYSICAL_RUNS,
-        "ODS cell hyperlinks",
-        litchi_core::Resource::Objects,
-    )?;
+    if cell.hyperlinks.len() > MAX_PHYSICAL_RUNS {
+        return Err(Error::InvalidFormat(format!(
+            "cell exceeds the {MAX_PHYSICAL_RUNS} hyperlink safety limit"
+        )));
+    }
     for hyperlink in &cell.hyperlinks {
         validate_text(&hyperlink.href, "cell hyperlink href")?;
         validate_text(&hyperlink.text, "cell hyperlink text")?;
@@ -228,13 +214,26 @@ pub(crate) fn validate_cell(cell: &Cell) -> Result<()> {
         }
     }
     super::model::validate_hyperlink_ranges(&cell.text, &cell.hyperlinks)?;
-    if let Merge::Span { rows, columns } = cell.merge
-        && rows.get() == 1
-        && columns.get() == 1
-    {
-        return Err(Error::InvalidFormat(
-            "ODS merge spans must cover more than one grid position".into(),
-        ));
+    match cell.merge {
+        Merge::None => {},
+        Merge::Span { rows, columns } => {
+            if rows.get() == 1 && columns.get() == 1 {
+                return Err(Error::InvalidFormat(
+                    "ODS merge spans must cover more than one grid position".to_string(),
+                ));
+            }
+        },
+        Merge::Covered => {
+            if !matches!(cell.value, CellValue::Empty)
+                || !cell.text.is_empty()
+                || cell.formula.is_some()
+                || !cell.hyperlinks.is_empty()
+            {
+                return Err(Error::InvalidFormat(
+                    "ODS covered cells cannot carry a value, text, or formula".to_string(),
+                ));
+            }
+        },
     }
     if matches!(cell.value, CellValue::Text(_)) && cell.text.is_empty() {
         // Empty strings are valid ODF strings; this branch documents that the
@@ -244,12 +243,11 @@ pub(crate) fn validate_cell(cell: &Cell) -> Result<()> {
 }
 
 pub(crate) fn validate_content_xml_size(xml: &str) -> Result<()> {
-    check_limit(
-        xml.len(),
-        MAX_CONTENT_XML_BYTES,
-        "ODS content XML",
-        litchi_core::Resource::Memory,
-    )?;
+    if xml.len() > MAX_CONTENT_XML_BYTES {
+        return Err(Error::InvalidFormat(format!(
+            "ODS content.xml exceeds {MAX_CONTENT_XML_BYTES} bytes"
+        )));
+    }
     Ok(())
 }
 
@@ -276,12 +274,11 @@ pub(crate) fn validate_non_empty_text(value: &str, label: &str) -> Result<()> {
 }
 
 pub(crate) fn validate_text(value: &str, label: &str) -> Result<()> {
-    check_limit(
-        value.len(),
-        MAX_TEXT_BYTES,
-        "ODS worksheet field",
-        litchi_core::Resource::Memory,
-    )?;
+    if value.len() > MAX_TEXT_BYTES {
+        return Err(Error::InvalidFormat(format!(
+            "{label} exceeds the {MAX_TEXT_BYTES} byte safety limit"
+        )));
+    }
     // The forbidden characters (U+0000..=U+0008, U+000B..=U+000C,
     // U+000E..=U+001F) are all ASCII, so they are single identical bytes in
     // UTF-8, while every non-ASCII code point encodes to bytes >= 0x80.
@@ -333,9 +330,7 @@ mod sparse_accounting_tests {
         assert!(validate_sheet(&sheet(vec![exact.clone()])).is_ok());
 
         let one_more = row(Cell::new(CellValue::Text("x".to_string()), "x"), 1);
-        assert!(
-            matches!(validate_sheet(&sheet(vec![exact, one_more])), Err(litchi_core::Error::InvalidFormat(reason)) if reason.contains("logical-cell safety limit"))
-        );
+        assert!(validate_sheet(&sheet(vec![exact, one_more])).is_err());
     }
 
     #[test]

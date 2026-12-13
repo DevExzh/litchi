@@ -493,19 +493,6 @@ pub enum ChartFeature {
 #[non_exhaustive]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Reason {
-    /// Source markup without a mapping in the selected ODF conversion.
-    UnmappedOdf {
-        /// The containing package part.
-        part: &'static str,
-        /// Expanded XML name of the element.
-        element: String,
-        /// Expanded XML name when the unmapped item is an attribute.
-        attribute: Option<String>,
-        /// Configuration item key, when the field belongs to a named setting.
-        setting: Option<String>,
-        /// Number of occurrences of this field in the part.
-        occurrences: u64,
-    },
     /// The target format has no equivalent construct.
     NotRepresentable,
     /// Select the `.xlsm` extension or [`Options::xlsm`](crate::Options::xlsm) to preserve this VBA project.
@@ -972,27 +959,6 @@ impl<'options> Recorder<'options> {
         reason: Reason,
     ) -> Result<()> {
         self.loss(Finding::dropped(category, location, reason))
-    }
-
-    /// Count dropped fields past the retention limit without formatting XML names.
-    #[cfg(any(feature = "ods", feature = "odp"))]
-    pub(crate) fn dropped_with(
-        &mut self,
-        category: Category,
-        location: Location,
-        reason: impl FnOnce() -> Reason,
-    ) -> Result<()> {
-        let retain = self.options.on_loss == OnLoss::Fail
-            || self.report.findings.len() < self.options.limits.max_findings;
-        self.dropped(
-            category,
-            location,
-            if retain {
-                reason()
-            } else {
-                Reason::NotYetSupported
-            },
-        )
     }
 
     /// Ends the conversion with its output.

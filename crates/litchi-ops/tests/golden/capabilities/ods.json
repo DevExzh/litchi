@@ -60,7 +60,10 @@
       "supported": true
     },
     "export": {
-      "supported": true
+      "supported": false,
+      "code": "unsupported_capability",
+      "followUp": "enable the conversion feature and use a supported family",
+      "reason": "conversion is available only for the Word, spreadsheet and presentation families"
     },
     "create": {
       "supported": true

@@ -602,7 +602,7 @@ impl Sheet {
     /// Create an empty named worksheet.
     ///
     /// # Errors
-    /// Rejects empty names, control characters and names beyond the text limit.
+    /// Returns an error when the operation cannot be completed.
     pub fn new(name: impl Into<String>) -> Result<Self> {
         let sheet = Self {
             name: name.into(),
@@ -613,7 +613,6 @@ impl Sheet {
             title: None,
             description: None,
         };
-        super::validation::validate_authored_name(&sheet.name)?;
         sheet.validate()?;
         Ok(sheet)
     }

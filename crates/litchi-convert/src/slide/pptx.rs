@@ -42,8 +42,6 @@ pub(super) fn write(
 ) -> Result<litchi_pptx::Package> {
     let authoring::SourceDeck {
         mut deck,
-        #[cfg(feature = "odp")]
-        slide_names,
         document_summary,
         thumbnail,
     } = source;
@@ -103,37 +101,8 @@ pub(super) fn write(
     if let Some(thumbnail) = thumbnail {
         thumbnail.add_to(&mut opc)?;
     }
-    #[cfg(feature = "odp")]
-    for (index, name) in slide_names {
-        name_slide(&mut opc, index, &name)?;
-    }
     litchi_pptx::Package::from_opc_package(opc)
         .map_err(|error| Error::write(FileFormat::Pptx, error))
-}
-
-/// The authoring writer numbers its slide parts in deck order and always
-/// emits an empty cSld start tag. Add the name to this generated markup
-/// before opening the package, avoiding a second parse of every slide.
-#[cfg(feature = "odp")]
-fn name_slide(opc: &mut litchi_opc::OpcPackage, index: usize, name: &str) -> Result<()> {
-    fn invalid(e: impl std::fmt::Display) -> Error {
-        Error::write(FileFormat::Pptx, litchi_pptx::Error::Invalid(e.to_string()))
-    }
-    let uri =
-        litchi_opc::PackURI::new(format!("/ppt/slides/slide{}.xml", index + 1)).map_err(invalid)?;
-    let part = opc.get_part_mut(&uri).map_err(invalid)?;
-    let (prefix, rest) = std::str::from_utf8(part.blob())
-        .map_err(invalid)?
-        .split_once("<p:cSld>")
-        .ok_or_else(|| invalid("generated slide has no common slide data"))?;
-    let mut xml = String::with_capacity(part.blob().len() + name.len() + 8);
-    xml.push_str(prefix);
-    xml.push_str(r#"<p:cSld name=""#);
-    crate::shared::odf::xml::push_attribute(&mut xml, name);
-    xml.push_str(r#"">"#);
-    xml.push_str(rest);
-    part.set_blob(xml.into_bytes());
-    Ok(())
 }
 
 /// A connector has no text body in PresentationML.
@@ -204,7 +173,7 @@ fn record(issue: &Issue, recorder: &mut Recorder<'_>) -> Result<()> {
 }
 
 /// Counts what a read deck holds.
-pub(super) fn count(deck: &Deck, recorder: &mut Recorder<'_>) {
+fn count(deck: &Deck, recorder: &mut Recorder<'_>) {
     fn shapes(list: &[Shape], recorder: &mut Recorder<'_>) {
         for shape in list {
             match &shape.kind {

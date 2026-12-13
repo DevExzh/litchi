@@ -128,7 +128,9 @@ fn format(workbook: &Workbook, xf: &Xf) -> (Format, bool) {
         || !matches!(font.underline, Underline::None | Underline::Single)
         || !matches!(fill.pattern, Pattern::None | Pattern::Solid)
         || fill.gradient
-        || border.diagonal.style != LineStyle::None;
+        || border.diagonal.style != LineStyle::None
+        || !xf.locked
+        || xf.hidden;
     let mut format = Format::default();
     format.bold = Some(font.bold);
     format.italic = Some(font.italic);
@@ -166,34 +168,11 @@ fn format(workbook: &Workbook, xf: &Xf) -> (Format, bool) {
 
 fn register_styles(
     workbook: &Workbook,
-    source: FileFormat,
     builder: &mut Builder,
     recorder: &mut Recorder<'_>,
 ) -> Result<Vec<u32>> {
-    if source == FileFormat::Ods
-        && let Some(xf) = workbook.styles.cell_xfs.first()
-    {
-        builder.styles_mut().set_normal_protection(true, false);
-        builder
-            .styles_mut()
-            .set_cell_xf_protection(0, xf.locked, xf.hidden)
-            .map_err(write_error)?;
-    }
     let mut references = BTreeMap::new();
     for (sheet, value) in workbook.sheets.iter().enumerate() {
-        // ODF repeats can cover entire columns. Emit their shared formats
-        // alongside the values in the initial stream.
-        if source == FileFormat::Ods {
-            for cell in &value.cells {
-                if cell.xf != 0 {
-                    references.entry(cell.xf).or_insert(Location::Cell {
-                        sheet,
-                        row: cell.row,
-                        column: cell.column,
-                    });
-                }
-            }
-        }
         for column in &value.columns {
             if let Some(xf) = column.xf {
                 references.entry(xf).or_insert(Location::Column {
@@ -272,22 +251,6 @@ fn register_styles(
             border_id,
             num_fmt_id: if xf.number_format < 164 {
                 u32::from(xf.number_format)
-            } else if source == FileFormat::Ods {
-                let id = workbook
-                    .styles
-                    .number_format_code(xf.number_format)
-                    .and_then(|code| builder.styles_mut().intern_number_format(&code).ok());
-                match id {
-                    Some(id) => u32::from(id),
-                    None => {
-                        recorder.degraded(
-                            Category::NumberFormats,
-                            location,
-                            Reason::NotRepresentable,
-                        )?;
-                        0
-                    },
-                }
             } else {
                 recorder.degraded(Category::NumberFormats, location, Reason::NotYetSupported)?;
                 0
@@ -303,72 +266,18 @@ fn register_styles(
             }),
         };
         let (_, lossy) = format(workbook, xf);
-        if lossy || xf.quote_prefix || (source != FileFormat::Ods && (!xf.locked || xf.hidden)) {
+        if lossy || !xf.locked || xf.hidden || xf.quote_prefix {
             recorder.degraded(Category::CellStyles, location, Reason::Approximated)?;
         }
-        let id = builder.styles_mut().add_cell_xf(cell);
-        if source == FileFormat::Ods {
-            builder
-                .styles_mut()
-                .set_cell_xf_protection(id, xf.locked, xf.hidden)
-                .map_err(write_error)?;
-        }
-        indexes[xf_index as usize] = id as u32;
-    }
-    if source == FileFormat::Ods && workbook.styles.cell_styles.len() > 1 {
-        // A named numeric parent can be preserved directly when its
-        // effective child has exactly the same properties.
-        let mut parents = BTreeMap::new();
-        for (xf, &id) in workbook.styles.cell_xfs.iter().zip(&indexes) {
-            if let Some(parent) = xf.parent
-                && parent != 0
-                && id != 0
-            {
-                let mut detached = xf.clone();
-                detached.parent = None;
-                if workbook.styles.style_xfs.get(parent as usize) == Some(&detached) {
-                    parents.insert(parent, id);
-                } else {
-                    recorder.degraded(
-                        Category::CellStyles,
-                        Location::Document,
-                        Reason::NotRepresentable,
-                    )?;
-                }
-            }
-        }
-        for style in workbook
-            .styles
-            .cell_styles
-            .iter()
-            .filter(|s| s.builtin.is_none())
-        {
-            if !parents.get(&style.xf).is_some_and(|&id| {
-                builder
-                    .styles_mut()
-                    .name_cell_xf(id as usize, &style.name)
-                    .is_ok()
-            }) {
-                recorder.dropped(
-                    Category::CellStyles,
-                    Location::Document,
-                    Reason::NotRepresentable,
-                )?;
-            }
-        }
+        indexes[xf_index as usize] = builder.styles_mut().add_cell_xf(cell) as u32;
     }
     Ok(indexes)
 }
 
-fn cell_value(workbook: &Workbook, value: &Value, normalize_zero: bool) -> CellValue {
+fn cell_value(workbook: &Workbook, value: &Value) -> CellValue {
     match value {
         Value::Blank => CellValue::Empty,
-        // BIFF12 rejects a negative-zero Xnum, including in formula caches.
-        Value::Number(number) => CellValue::Float(if normalize_zero && *number == 0.0 {
-            0.0
-        } else {
-            *number
-        }),
+        Value::Number(number) => CellValue::Float(*number),
         Value::Text(index) => CellValue::String(
             workbook
                 .strings
@@ -412,13 +321,9 @@ pub(super) fn compile_names(
 /// Writes `workbook` as an XLSB package.
 pub(crate) fn write(
     workbook: &Workbook,
-    source: FileFormat,
     indexed_operands: &[(usize, String)],
     recorder: &mut Recorder<'_>,
 ) -> Result<Package> {
-    // Keep native strict writes subject to the leaf writer's Xnum check.
-    let normalize_zero =
-        source == FileFormat::Ods || recorder.options().on_loss != crate::OnLoss::Fail;
     let names: Vec<String> = workbook
         .sheets
         .iter()
@@ -426,7 +331,7 @@ pub(crate) fn write(
         .collect();
     let mut context = BuilderContext::new(names);
     let mut builder = Builder::new();
-    let style_indexes = register_styles(workbook, source, &mut builder, recorder)?;
+    let style_indexes = register_styles(workbook, &mut builder, recorder)?;
     builder.set_date_system(workbook.date1904);
     // Names first: the builder's name table order is the compile context.
     for (index, name) in workbook.names.iter().enumerate() {
@@ -517,7 +422,6 @@ pub(crate) fn write(
             )?;
         }
         let mut target = Worksheet::new(sheet.name.clone());
-
         let mut cells_styled = Vec::new();
         let mut arrays = Vec::new();
         let current = u32::try_from(sheet_index).unwrap_or(0);
@@ -527,13 +431,7 @@ pub(crate) fn write(
                 row: cell.row,
                 column: cell.column,
             };
-            // Calc can expand repeated styles beyond the post-write edit ceiling.
-            let index = if source == FileFormat::Ods {
-                style_indexes.get(cell.xf as usize).copied().unwrap_or(0)
-            } else {
-                0
-            };
-            let plain = cell_value(workbook, &cell.value, normalize_zero);
+            let plain = cell_value(workbook, &cell.value);
             if let Some(formula) = &cell.formula {
                 let text = xlsb_text(&formula.expr);
                 let compiled = compile_names(&context, &text, current, None)
@@ -547,20 +445,20 @@ pub(crate) fn write(
                                 plain,
                                 parsed,
                                 matches!(cell.value, Value::Blank),
-                                index,
+                                0,
                             );
                             recorder.converted(Category::Formulas, 1);
                         },
                         FormulaKind::Array(range) => {
                             // Install groups after their members have been written so every
                             // original cache is available when the builder makes the group.
-                            target.set_cell_with_style(cell.row, cell.column, plain, index);
+                            target.set_cell(cell.row, cell.column, plain);
                             arrays.push((*range, parsed, location));
                         },
                     }
                 } else {
                     crate::sheet::names::lost_formula(recorder, location, &cell.value)?;
-                    target.set_cell_with_style(cell.row, cell.column, plain, index);
+                    target.set_cell(cell.row, cell.column, plain);
                 }
             } else if !matches!(cell.value, Value::Blank) {
                 if let Value::Text(index) = cell.value
@@ -575,11 +473,11 @@ pub(crate) fn write(
                         Reason::NotYetSupported,
                     )?;
                 }
-                target.set_cell_with_style(cell.row, cell.column, plain, index);
+                target.set_cell(cell.row, cell.column, plain);
             } else if cell.xf != 0 {
-                target.set_cell_with_style(cell.row, cell.column, CellValue::Empty, index);
+                target.set_cell(cell.row, cell.column, CellValue::Empty);
             }
-            if cell.xf != 0 && index == 0 {
+            if cell.xf != 0 {
                 cells_styled.push((cell.row, cell.column, cell.xf));
             }
         }
@@ -624,18 +522,7 @@ pub(crate) fn write(
             ));
         }
         for column in &sheet.columns {
-            if column.first <= 16_383
-                && (column.width.is_some()
-                    || column.hidden
-                    || source == FileFormat::Ods
-                        && column.xf.is_some_and(|id| {
-                            workbook
-                                .styles
-                                .cell_xfs
-                                .get(id as usize)
-                                .is_some_and(|xf| !xf.locked || xf.hidden)
-                        }))
-            {
+            if column.first <= 16_383 && (column.width.is_some() || column.hidden) {
                 target.set_column_span_with(
                     column.first,
                     column.last.min(16_383),
@@ -653,25 +540,12 @@ pub(crate) fn write(
                 );
             }
         }
-        // The Excel importers supply cached row metrics. Preserve their
-        // original behavior: only rows with serialized cells carry them.
-        // Calc also has explicit runs of empty, hidden or sized rows.
-        let mut written = sheet
-            .cells
-            .iter()
-            .filter(|cell| cell.formula.is_some() || cell.xf != 0 || cell.value != Value::Blank)
-            .peekable();
         for (row, info) in &sheet.rows {
-            if source != FileFormat::Ods && (info.height.is_some() || info.hidden) {
-                while written.next_if(|cell| cell.row < *row).is_some() {}
+            if let Some(height) = info.height {
+                target.set_row_height(*row, f64::from(height) / 20.0);
             }
-            if source == FileFormat::Ods || written.peek().is_some_and(|cell| cell.row == *row) {
-                if let Some(height) = info.height {
-                    target.set_row_height(*row, f64::from(height) / 20.0);
-                }
-                if info.hidden {
-                    target.set_row_hidden(*row, true);
-                }
+            if info.hidden {
+                target.set_row_hidden(*row, true);
             }
             if info.outline > 0 || info.xf.is_some() {
                 recorder.degraded(
@@ -816,8 +690,8 @@ pub(crate) fn write(
     }
     builder.set_active_tab(workbook.active_sheet);
     let mut package = builder.build().map_err(write_error)?;
-    // Array anchors and formats supplied by native readers use package edits. Bound
-    // these individually materialised changes after the direct writes.
+    // Cell formats. The package edit applies one cell at a time; past a
+    // ceiling the formats are reported instead of applied.
     for (sheet_index, cells) in styled.iter().enumerate() {
         if cells.is_empty() {
             continue;
@@ -845,13 +719,11 @@ pub(crate) fn write(
         let mut cache: HashMap<u32, (Format, bool)> = HashMap::new();
         for (row, column, xf) in cells {
             let (cell_format, lossy) = cache.entry(*xf).or_insert_with(|| {
-                workbook.styles.cell_xfs.get(*xf as usize).map_or(
-                    (Format::default(), false),
-                    |model| {
-                        let (format, lossy) = format(workbook, model);
-                        (format, lossy || !model.locked || model.hidden)
-                    },
-                )
+                workbook
+                    .styles
+                    .cell_xfs
+                    .get(*xf as usize)
+                    .map_or((Format::default(), false), |model| format(workbook, model))
             });
             if *lossy && !lossy_reported {
                 lossy_reported = true;
@@ -901,104 +773,4 @@ pub(crate) fn write(
         )?;
     }
     Ok(package)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use litchi_core::sheet::{Cell as _, Worksheet as _};
-
-    #[test]
-    fn binary_numbers_and_formula_caches_keep_native_strict_zero_sign() {
-        let book = Workbook::default();
-        for number in [-0.0, 0.0, -1.5] {
-            let CellValue::Float(actual) = cell_value(&book, &Value::Number(number), true) else {
-                panic!("expected a floating point value")
-            };
-            let CellValue::Float(strict) = cell_value(&book, &Value::Number(number), false) else {
-                panic!("expected a floating point value")
-            };
-            assert_eq!(strict.to_bits(), number.to_bits());
-            assert_eq!(
-                actual.to_bits(),
-                if number == 0.0 { 0 } else { number.to_bits() }
-            );
-        }
-    }
-
-    #[test]
-    fn calc_cell_protection_is_written_for_each_format() {
-        use crate::sheet::model::{Cell, Sheet};
-        let opts = crate::Options::new();
-        {
-            let source = FileFormat::Ods;
-            let mut model = Workbook::default();
-            let mut sheet = Sheet::new("Grid");
-            sheet.protection.protected = true;
-            for (i, (locked, hidden)) in
-                [(true, false), (false, false), (true, true), (false, true)]
-                    .into_iter()
-                    .enumerate()
-            {
-                model.styles.cell_xfs.push(Xf {
-                    locked,
-                    hidden,
-                    ..Xf::default()
-                });
-                let xf = u32::try_from(model.styles.cell_xfs.len() - 1).unwrap();
-                sheet.cells.push(Cell {
-                    row: 0,
-                    column: u32::try_from(i).unwrap(),
-                    xf,
-                    value: Value::Number(1.),
-                    formula: None,
-                });
-            }
-            model.sheets.push(sheet);
-            let binary = write(&model, source, &[], &mut Recorder::new(&opts)).unwrap();
-            let book = binary.workbook().unwrap();
-            let grid = book.grid(0).unwrap().unwrap();
-            let flags = grid
-                .worksheet()
-                .cells()
-                .map(|cell| {
-                    let xf = book
-                        .style_details()
-                        .format(cell.unwrap().style_id() as usize)
-                        .unwrap();
-                    (xf.locked, xf.hidden)
-                })
-                .collect::<Vec<_>>();
-            assert_eq!(
-                flags,
-                [(true, false), (false, false), (true, true), (false, true)]
-            );
-        }
-    }
-
-    #[test]
-    fn xlsx_input_cells_stay_editable_on_the_protected_print_sheet() {
-        let input = include_bytes!(
-            "../../../../../test-data/microsoft-office/excel/excel-interaction-print.xlsx"
-        );
-        let data = crate::convert(input, FileFormat::Xlsb, &crate::Options::new())
-            .unwrap()
-            .output;
-        let binary = Package::from_bytes(&data).unwrap();
-        let book = binary.workbook().unwrap();
-        let grid = book.grid(0).unwrap().unwrap();
-        let b2 = grid
-            .worksheet()
-            .cells()
-            .map(|cell| cell.unwrap())
-            .find(|cell| cell.row() == 2 && cell.column() == 2)
-            .unwrap();
-        assert!(
-            !book
-                .style_details()
-                .format(b2.style_id() as usize)
-                .unwrap()
-                .locked
-        );
-    }
 }

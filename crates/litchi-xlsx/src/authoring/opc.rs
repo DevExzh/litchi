@@ -108,26 +108,13 @@ pub(super) fn build_to(
         .map_err(std::io::Error::other)
 }
 
-/// Escape ordinary XML without interpreting formula text as an Xstring.
+/// Escapes text for an XML element or attribute, dropping characters XML
+/// 1.0 cannot hold and writing the rest as `_xHHHH_` escapes where
+/// SpreadsheetML expects them.
 pub(super) fn escape(text: &str) -> String {
-    encode::<false>(text)
-}
-
-/// ST_Xstring fields have a second escape layer. A literal escape sequence
-/// must encode its first underscore, including when sequences overlap.
-pub(super) fn xstring(text: &str) -> String {
-    encode::<true>(text)
-}
-
-fn encode<const XSTRING: bool>(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    for (index, c) in text.char_indices() {
+    for c in text.chars() {
         match c {
-            '_' if XSTRING
-                && crate::raw::strings::spreadsheet_escape_at(text.as_bytes(), index).is_some() =>
-            {
-                out.push_str("_x005F_")
-            },
             '&' => out.push_str("&amp;"),
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
@@ -145,18 +132,17 @@ fn encode<const XSTRING: bool>(text: &str) -> String {
 }
 
 /// A number as SpreadsheetML writes a cell value.
-pub(super) fn push_number(out: &mut String, value: f64) {
-    use std::fmt::Write as _;
+pub(super) fn number(value: f64) -> String {
     let magnitude = value.abs();
     if magnitude != 0.0 && !(1e-6..1e16).contains(&magnitude) {
-        let _ = write!(out, "{value:E}");
+        format!("{value:E}")
     } else {
-        let _ = write!(out, "{value}");
+        format!("{value}")
     }
 }
 
 /// Core properties XML of `metadata`.
-pub(super) fn core_xml(metadata: &litchi_core::Metadata, open_document: bool) -> String {
+pub(super) fn core_xml(metadata: &litchi_core::Metadata) -> String {
     let mut xml = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<cp:coreProperties \
          xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" \
@@ -172,22 +158,13 @@ pub(super) fn core_xml(metadata: &litchi_core::Metadata, open_document: bool) ->
     element("dc:title", metadata.title.as_deref());
     element("dc:subject", metadata.subject.as_deref());
     element("dc:creator", metadata.author.as_deref());
-    if open_document {
-        element("dc:language", metadata.language.as_deref());
-    }
-    let keywords = metadata
-        .keywords
-        .join(if open_document { ", " } else { " " });
+    let keywords = metadata.keywords.join(" ");
     element("cp:keywords", Some(&keywords));
     element("dc:description", metadata.description.as_deref());
     element("cp:lastModifiedBy", metadata.last_modified_by.as_deref());
     element("cp:category", metadata.category.as_deref());
     let stamp = |time: &litchi_core::metadata::Timestamp| {
-        if open_document {
-            time.to_string()
-        } else {
-            time.naive().format("%Y-%m-%dT%H:%M:%SZ").to_string()
-        }
+        time.naive().format("%Y-%m-%dT%H:%M:%SZ").to_string()
     };
     if let Some(created) = &metadata.created {
         xml.push_str(&format!(

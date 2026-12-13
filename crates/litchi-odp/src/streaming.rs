@@ -1225,11 +1225,13 @@ fn emit_text_paragraphs(
     Ok(())
 }
 
-// Match the builder. Only a single space between two text characters
-// is safe as literal character data. Adjacent controls are XML elements.
+// This deliberately follows authoring/builder/xml.rs rather than the more
+// permissive reader text projection. In particular, one interior space remains
+// literal only after prior output exists and when another scalar follows;
+// leading/trailing spaces and runs use text:s.
 fn emit_text_content(output: &mut SlideWriter<'_>, value: &str) -> litchi_core::Result<()> {
     let mut chars = value.char_indices().peekable();
-    let mut follows_text = false;
+    let mut emitted = false;
     while let Some((start, character)) = chars.next() {
         match character {
             ' ' => {
@@ -1243,10 +1245,7 @@ fn emit_text_content(output: &mut SlideWriter<'_>, value: &str) -> litchi_core::
                     end = next + 1;
                     output.check()?;
                 }
-                if count == 1
-                    && follows_text
-                    && !matches!(chars.peek(), None | Some((_, '\t' | '\r')))
-                {
+                if count == 1 && emitted && chars.peek().is_some() {
                     output.write_bytes(b" ")?;
                 } else if count == 1 {
                     output.write_bytes(b"<text:s/>")?;
@@ -1256,42 +1255,42 @@ fn emit_text_content(output: &mut SlideWriter<'_>, value: &str) -> litchi_core::
                     output.write_bytes(write_usize(&mut lexical, count))?;
                     output.write_bytes(b"\"/>")?;
                 }
-                follows_text = false;
+                emitted = true;
                 let _ = end;
             },
             '\t' => {
                 output.write_bytes(b"<text:tab/>")?;
-                follows_text = false;
+                emitted = true;
             },
             '\r' => {
                 output.write_bytes(b"<text:line-break/>")?;
-                follows_text = false;
+                emitted = true;
             },
             '&' => {
                 output.write_bytes(b"&amp;")?;
-                follows_text = true;
+                emitted = true;
             },
             '<' => {
                 output.write_bytes(b"&lt;")?;
-                follows_text = true;
+                emitted = true;
             },
             '>' => {
                 output.write_bytes(b"&gt;")?;
-                follows_text = true;
+                emitted = true;
             },
             '"' => {
                 output.write_bytes(b"&quot;")?;
-                follows_text = true;
+                emitted = true;
             },
             '\'' => {
                 output.write_bytes(b"&apos;")?;
-                follows_text = true;
+                emitted = true;
             },
             character => {
                 if !is_plain_text_character(character) {
                     let mut encoded = [0_u8; 4];
                     output.write_bytes(character.encode_utf8(&mut encoded).as_bytes())?;
-                    follows_text = true;
+                    emitted = true;
                     continue;
                 }
                 let mut end = start + character.len_utf8();
@@ -1312,7 +1311,7 @@ fn emit_text_content(output: &mut SlideWriter<'_>, value: &str) -> litchi_core::
                     }
                 }
                 write_plain_span_or_scalars(output, &value[start..end])?;
-                follows_text = true;
+                emitted = true;
             },
         }
     }

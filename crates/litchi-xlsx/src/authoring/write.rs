@@ -7,8 +7,7 @@ use std::io::Write;
 use super::formula::{Expr, text};
 use super::model::{
     Border, Cell, Color, Fill, Font, FormulaKind, Line, LineStyle, NameScope, Pane, Pattern,
-    RichText, RowInfo, Script, Sheet, SheetKind, Styles, Underline, VAlign, Value, Visibility,
-    Workbook, Xf,
+    RichText, Script, Sheet, SheetKind, Styles, Underline, VAlign, Value, Visibility, Workbook, Xf,
 };
 use super::opc::{self, PartSpec, Rel, escape};
 
@@ -120,23 +119,14 @@ pub fn write_to_with_parts<W: Write>(
             })
         })?;
     let mut parts = Vec::new();
-    let mut strings = SharedStrings {
-        open_document: objects.open_document,
-        ..Default::default()
-    };
+    let mut strings = SharedStrings::default();
     let mut workbook_rels = Vec::new();
     let mut dxfs = workbook.styles.dxfs.clone();
     let mut drawings = super::drawing::Parts::default();
     for (index, sheet) in workbook.sheets.iter().enumerate() {
         let number = index + 1;
         let mut sheet_rels = Vec::new();
-        let mut extra = objects.sheets.remove(&index).unwrap_or_default();
-        extra.resolved_styles = objects.open_document;
-        if !extra.row_runs.is_empty() && !sheet.rows.is_empty() {
-            return Err(std::io::Error::other(
-                "worksheet has both row runs and explicit row properties",
-            ));
-        }
+        let extra = objects.sheets.remove(&index).unwrap_or_default();
         if extra
             .visuals
             .last_key_value()
@@ -173,7 +163,7 @@ pub fn write_to_with_parts<W: Write>(
             )
         };
         if !sheet.comments.is_empty() {
-            let (comments, vml) = comments_xml(sheet, objects.open_document);
+            let (comments, vml) = comments_xml(sheet);
             parts.push(PartSpec {
                 name: format!("/xl/comments{number}.xml"),
                 content_type: CT_COMMENTS,
@@ -322,9 +312,7 @@ pub fn write_to_with_parts<W: Write>(
     parts.push(PartSpec {
         name: "/docProps/core.xml".to_owned(),
         content_type: opc::CT_CORE,
-        data: opc::core_xml(&workbook.properties, objects.open_document)
-            .into_bytes()
-            .into(),
+        data: opc::core_xml(&workbook.properties).into_bytes().into(),
         rels: Vec::new(),
     });
     parts.push(PartSpec {
@@ -358,22 +346,21 @@ pub fn write_to_with_parts<W: Write>(
 
 /// The shared string table, deduplicated.
 #[derive(Default)]
-struct SharedStrings<'a> {
-    open_document: bool,
-    list: Vec<&'a RichText>,
-    index: HashMap<&'a RichText, usize>,
+struct SharedStrings {
+    list: Vec<RichText>,
+    index: HashMap<RichText, usize>,
     count: usize,
 }
 
-impl<'a> SharedStrings<'a> {
-    fn add(&mut self, text: &'a RichText) -> usize {
+impl SharedStrings {
+    fn add(&mut self, text: &RichText) -> usize {
         self.count += 1;
         if let Some(index) = self.index.get(text) {
             return *index;
         }
         let index = self.list.len();
-        self.list.push(text);
-        self.index.insert(text, index);
+        self.list.push(text.clone());
+        self.index.insert(text.clone(), index);
         index
     }
 
@@ -385,7 +372,7 @@ impl<'a> SharedStrings<'a> {
         );
         for text in &self.list {
             xml.push_str("<si>");
-            rich_text_xml(&mut xml, text, styles, self.open_document);
+            rich_text_xml(&mut xml, text, styles);
             xml.push_str("</si>");
         }
         xml.push_str("</sst>");
@@ -394,9 +381,9 @@ impl<'a> SharedStrings<'a> {
 }
 
 /// The `<t>` or `<r>` runs (and phonetic runs) of a string item.
-fn rich_text_xml(xml: &mut String, text: &RichText, styles: &Styles, open_document: bool) {
+fn rich_text_xml(xml: &mut String, text: &RichText, styles: &Styles) {
     if text.runs.is_empty() {
-        push_t(xml, &text.text, open_document);
+        push_t(xml, &text.text);
     } else {
         let units: Vec<u16> = text.text.encode_utf16().collect();
         let mut runs = text.runs.clone();
@@ -407,7 +394,6 @@ fn rich_text_xml(xml: &mut String, text: &RichText, styles: &Styles, open_docume
             push_t(
                 xml,
                 &String::from_utf16_lossy(&units[..first.min(units.len())]),
-                open_document,
             );
             xml.push_str("</r>");
         }
@@ -425,11 +411,7 @@ fn rich_text_xml(xml: &mut String, text: &RichText, styles: &Styles, open_docume
                 font_body(xml, font, true);
                 xml.push_str("</rPr>");
             }
-            push_t(
-                xml,
-                &String::from_utf16_lossy(&units[start..end]),
-                open_document,
-            );
+            push_t(xml, &String::from_utf16_lossy(&units[start..end]));
             xml.push_str("</r>");
         }
     }
@@ -441,30 +423,20 @@ fn rich_text_xml(xml: &mut String, text: &RichText, styles: &Styles, open_docume
                 .map(String::from_utf16_lossy)
                 .unwrap_or_default();
             let _ = write!(xml, "<rPh sb=\"{base_start}\" eb=\"{base_end}\">");
-            push_t(xml, &piece, open_document);
+            push_t(xml, &piece);
             xml.push_str("</rPh>");
         }
         let _ = write!(xml, "<phoneticPr fontId=\"{}\"/>", phonetic.font);
     }
 }
 
-// ODF has no SpreadsheetML escape layer. Only the OpenDocument
-// importer supplies literal strings requiring this extra protection.
-fn escaped_text(text: &str, open_document: bool) -> String {
-    if open_document {
-        opc::xstring(text)
-    } else {
-        escape(text)
-    }
-}
-
-fn push_t(xml: &mut String, text: &str, open_document: bool) {
+fn push_t(xml: &mut String, text: &str) {
     if text.starts_with(char::is_whitespace) || text.ends_with(char::is_whitespace) {
         xml.push_str("<t xml:space=\"preserve\">");
     } else {
         xml.push_str("<t>");
     }
-    xml.push_str(&escaped_text(text, open_document));
+    xml.push_str(&escape(text));
     xml.push_str("</t>");
 }
 
@@ -909,12 +881,12 @@ fn cell_ref(row: u32, column: u32) -> String {
     format!("{}{}", text::column_letters(column), row + 1)
 }
 
-fn sheet_xml<'a>(
-    workbook: &'a Workbook,
+fn sheet_xml(
+    workbook: &Workbook,
     index: usize,
     sheet: &Sheet,
     extra: &super::objects::SheetObjects,
-    strings: &mut SharedStrings<'a>,
+    strings: &mut SharedStrings,
     rels: &mut Vec<Rel>,
     dxfs: &mut Vec<super::model::Dxf>,
 ) -> String {
@@ -954,16 +926,12 @@ fn sheet_xml<'a>(
     sheet_view_xml(&mut xml, sheet, index == workbook.active_sheet);
     let row_height = f64::from(sheet.default_row_height.unwrap_or(300)) / 20.0;
     let _ = write!(xml, "<sheetFormatPr defaultRowHeight=\"{row_height}\"");
-    if extra.rows_hidden_by_default {
-        xml.push_str(r#" zeroHeight="1""#);
-    }
     if let Some(width) = sheet.default_column_width {
         let _ = write!(xml, " baseColWidth=\"{width}\"");
     }
     let max_row_outline = sheet
         .rows
         .values()
-        .chain(extra.row_runs.iter().map(|(_, info)| info))
         .map(|row| row.outline)
         .max()
         .unwrap_or(0);
@@ -1008,16 +976,7 @@ fn sheet_xml<'a>(
         }
         xml.push_str("</cols>");
     }
-    if extra.row_runs.is_empty() {
-        let rows = sheet.rows.iter().map(|(&row, &info)| (row, info));
-        sheet_data_xml(&mut xml, workbook, sheet, strings, extra, rows);
-    } else {
-        let rows = extra
-            .row_runs
-            .iter()
-            .flat_map(|(range, info)| range.clone().map(|row| (row, *info)));
-        sheet_data_xml(&mut xml, workbook, sheet, strings, extra, rows);
-    }
+    sheet_data_xml(&mut xml, workbook, sheet, strings);
     let protection = &sheet.protection;
     if protection.protected {
         xml.push_str("<sheetProtection");
@@ -1201,38 +1160,18 @@ fn sheet_view_xml(xml: &mut String, sheet: &Sheet, active: bool) {
     xml.push_str("</sheetView></sheetViews>");
 }
 
-fn sheet_data_xml<'a>(
+fn sheet_data_xml(
     xml: &mut String,
-    workbook: &'a Workbook,
+    workbook: &Workbook,
     sheet: &Sheet,
-    strings: &mut SharedStrings<'a>,
-    extra: &super::objects::SheetObjects,
-    rows: impl Iterator<Item = (u32, RowInfo)>,
+    strings: &mut SharedStrings,
 ) {
-    let rows_hidden_by_default = extra.rows_hidden_by_default;
     xml.push_str("<sheetData>");
-    let mut rows = rows.peekable();
+    let mut rows = sheet.rows.iter().peekable();
     let mut cells = sheet.cells.iter().peekable();
-    let mut row_digits = String::with_capacity(10);
-    // Calc has already resolved row and column defaults. In a native
-    // workbook zero instead lets the importer inherit the band format.
-    let mut styled_columns = Vec::new();
-    if extra.resolved_styles {
-        for column in &sheet.columns {
-            if column.xf.unwrap_or_default() != 0 && column.first <= column.last {
-                let end = column.last.min(litchi_sheet::formula::MAX_COLUMN) as usize + 1;
-                if end > styled_columns.len() {
-                    styled_columns.resize(end, false);
-                }
-                if let Some(span) = styled_columns.get_mut(column.first as usize..end) {
-                    span.fill(true);
-                }
-            }
-        }
-    }
     loop {
         let next_cell_row = cells.peek().map(|cell| cell.row);
-        let next_info_row = rows.peek().map(|(row, _)| *row);
+        let next_info_row = rows.peek().map(|(row, _)| **row);
         let row = match (next_cell_row, next_info_row) {
             (None, None) => break,
             (Some(a), Some(b)) => a.min(b),
@@ -1240,15 +1179,11 @@ fn sheet_data_xml<'a>(
             (None, Some(b)) => b,
         };
         let info = if next_info_row == Some(row) {
-            rows.next().map(|(_, info)| info)
+            rows.next().map(|(_, info)| *info)
         } else {
             None
         };
-        row_digits.clear();
-        let _ = write!(row_digits, "{}", u64::from(row) + 1);
-        xml.push_str(r#"<row r=""#);
-        xml.push_str(&row_digits);
-        xml.push('"');
+        let _ = write!(xml, "<row r=\"{}\"", row + 1);
         if let Some(info) = info {
             if let Some(height) = info.height {
                 let _ = write!(
@@ -1258,9 +1193,7 @@ fn sheet_data_xml<'a>(
                 );
             }
             if info.hidden {
-                xml.push_str(r#" hidden="1""#);
-            } else if rows_hidden_by_default {
-                xml.push_str(r#" hidden="0""#);
+                xml.push_str(" hidden=\"1\"");
             }
             if info.outline > 0 {
                 let _ = write!(xml, " outlineLevel=\"{}\"", info.outline);
@@ -1271,65 +1204,21 @@ fn sheet_data_xml<'a>(
             if let Some(xf) = info.xf {
                 let _ = write!(xml, " s=\"{xf}\" customFormat=\"1\"");
             }
-        } else if rows_hidden_by_default {
-            xml.push_str(r#" hidden="1""#);
         }
         xml.push('>');
-        let styled_row = extra.resolved_styles && info.is_some_and(|row| row.xf.is_some());
-        let mut next_column = None;
         while let Some(cell) = cells.next_if(|cell| cell.row == row) {
-            let write_style = cell.xf != 0
-                || styled_row
-                || styled_columns.get(cell.column as usize) == Some(&true);
-            // SpreadsheetML infers the next column when r is absent. Keep
-            // blank format resets to one attribute even in very large runs.
-            if next_column == Some(cell.column)
-                && write_style
-                && cell.xf == 0
-                && cell.formula.is_none()
-                && cell.value == Value::Blank
-            {
-                xml.push_str(r#"<c s="0"/>"#);
-            } else {
-                cell_xml(xml, workbook, cell, strings, &row_digits, write_style);
-            }
-            next_column = cell.column.checked_add(1);
+            cell_xml(xml, workbook, cell, strings);
         }
         xml.push_str("</row>");
     }
     xml.push_str("</sheetData>");
 }
 
-/// Write the bijective base-26 column label directly into its cell reference.
-fn push_column(xml: &mut String, column: u32) {
-    if column >= 26 {
-        push_column(xml, column / 26 - 1);
+fn cell_xml(xml: &mut String, workbook: &Workbook, cell: &Cell, strings: &mut SharedStrings) {
+    let _ = write!(xml, "<c r=\"{}\"", cell_ref(cell.row, cell.column));
+    if cell.xf != 0 {
+        let _ = write!(xml, " s=\"{}\"", cell.xf);
     }
-    xml.push(char::from(b'A' + (column % 26) as u8));
-}
-
-fn cell_xml<'a>(
-    xml: &mut String,
-    workbook: &'a Workbook,
-    cell: &Cell,
-    strings: &mut SharedStrings<'a>,
-    row_digits: &str,
-    write_style: bool,
-) {
-    xml.push_str(r#"<c r=""#);
-    push_column(xml, cell.column);
-    xml.push_str(row_digits);
-    if write_style {
-        // Repeated formatted blanks can emit this attribute hundreds of
-        // thousands of times. Append the decimal XF directly.
-        xml.push_str("\" s=\"");
-        xml.push_str(itoa::Buffer::new().format(cell.xf));
-    }
-    if cell.formula.is_none() && cell.value == Value::Blank {
-        xml.push_str("\"/>");
-        return;
-    }
-    xml.push('"');
     let text_of = |index: u32| workbook.strings.get(index as usize);
     match (&cell.formula, &cell.value) {
         (Some(_), Value::Text(_)) => xml.push_str(" t=\"str\""),
@@ -1337,6 +1226,10 @@ fn cell_xml<'a>(
         (_, Value::Bool(_)) => xml.push_str(" t=\"b\""),
         (_, Value::Error(_)) => xml.push_str(" t=\"e\""),
         _ => {},
+    }
+    if cell.formula.is_none() && cell.value == Value::Blank {
+        xml.push_str("/>");
+        return;
     }
     xml.push('>');
     if let Some(formula) = &cell.formula {
@@ -1352,23 +1245,13 @@ fn cell_xml<'a>(
     match &cell.value {
         Value::Blank => {},
         Value::Number(number) => {
-            xml.push_str("<v>");
-            opc::push_number(xml, *number);
-            xml.push_str("</v>");
+            let _ = write!(xml, "<v>{}</v>", opc::number(*number));
         },
         Value::Text(index) => {
-            static EMPTY: RichText = RichText {
-                text: String::new(),
-                runs: Vec::new(),
-                phonetic: None,
-            };
-            let text = text_of(*index).unwrap_or(&EMPTY);
+            let empty = RichText::default();
+            let text = text_of(*index).unwrap_or(&empty);
             if cell.formula.is_some() {
-                let _ = write!(
-                    xml,
-                    "<v>{}</v>",
-                    escaped_text(&text.text, strings.open_document)
-                );
+                let _ = write!(xml, "<v>{}</v>", escape(&text.text));
             } else {
                 let _ = write!(xml, "<v>{}</v>", strings.add(text));
             }
@@ -1469,7 +1352,7 @@ fn page_setup_xml(xml: &mut String, sheet: &Sheet) {
     }
 }
 
-fn comments_xml(sheet: &Sheet, open_document: bool) -> (String, String) {
+fn comments_xml(sheet: &Sheet) -> (String, String) {
     let mut authors: Vec<&str> = Vec::new();
     for comment in &sheet.comments {
         if !authors.contains(&comment.author.as_str()) {
@@ -1497,7 +1380,7 @@ fn comments_xml(sheet: &Sheet, open_document: bool) -> (String, String) {
             "<comment ref=\"{}\" authorId=\"{author}\"><text>",
             cell_ref(comment.row, comment.column)
         );
-        push_t(&mut xml, &comment.text, open_document);
+        push_t(&mut xml, &comment.text);
         xml.push_str("</text></comment>");
         let _ = write!(
             vml,
@@ -1650,70 +1533,4 @@ fn validations_xml(xml: &mut String, sheet: &Sheet) {
         xml.push_str("</dataValidation>");
     }
     xml.push_str("</dataValidations>");
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn explicit_zero_resets_only_resolved_cell_styles() {
-        let mut sheet = Sheet::new("Data");
-        sheet.cells.push(Cell {
-            row: 0,
-            column: 0,
-            xf: 0,
-            value: Value::Blank,
-            formula: None,
-        });
-        let row = RowInfo {
-            xf: Some(1),
-            ..Default::default()
-        };
-        let book = Workbook::default();
-        for (resolved_styles, expected) in
-            [(false, r#"<c r="A1"/>"#), (true, r#"<c r="A1" s="0"/>"#)]
-        {
-            let extra = crate::authoring::objects::SheetObjects {
-                resolved_styles,
-                ..Default::default()
-            };
-            let mut xml = String::new();
-            sheet_data_xml(
-                &mut xml,
-                &book,
-                &sheet,
-                &mut SharedStrings::default(),
-                &extra,
-                std::iter::once((0, row)),
-            );
-            assert!(xml.contains(expected), "{xml}");
-        }
-    }
-
-    #[test]
-    fn imported_document_properties_keep_their_language_and_keyword_boundaries() {
-        let properties = litchi_core::Metadata {
-            language: Some("fr".into()),
-            keywords: vec!["A".into(), "B".into()],
-            ..Default::default()
-        };
-        let native = opc::core_xml(&properties, false);
-        assert!(native.contains("<cp:keywords>A B</cp:keywords>"));
-        assert!(!native.contains("dc:language"));
-        let imported = opc::core_xml(&properties, true);
-        assert!(imported.contains("<dc:language>fr</dc:language>"));
-        assert!(imported.contains("<cp:keywords>A, B</cp:keywords>"));
-    }
-
-    #[test]
-    fn shared_strings_borrow_unique_source_values_in_first_use_order() {
-        let value = RichText::plain("table heading");
-        let equal = value.clone();
-        let mut strings = SharedStrings::default();
-        assert_eq!(strings.add(&value), 0);
-        assert_eq!(strings.add(&equal), 0);
-        let retained: &RichText = std::borrow::Borrow::borrow(&strings.list[0]);
-        assert!(std::ptr::eq(retained, &value));
-    }
 }

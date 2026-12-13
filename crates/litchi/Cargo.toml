@@ -48,8 +48,6 @@ rustdoc-args = ["--cfg", "docsrs"]
 [features]
 default = []
 conversion = [
-    "ods",
-    "odp",
     "doc",
     "docx",
     "ppt",

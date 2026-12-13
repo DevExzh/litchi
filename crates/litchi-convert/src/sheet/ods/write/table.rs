@@ -78,7 +78,7 @@ pub(super) fn rows<'a>(
     starts.sort_unstable();
     // Calc applies column defaults only where a row contains cell elements.
     // An unstyled empty row and cell can repeat to both grid boundaries.
-    let mut bounds = BTreeSet::from([if column_end == 0 && !model.default_hidden {
+    let mut bounds = BTreeSet::from([if column_end == 0 {
         1
     } else {
         litchi_sheet::ROWS
@@ -197,10 +197,7 @@ pub(super) fn rows<'a>(
         out.clear();
         out.push_str("<table-row");
         repeat_attr(out, "rows", next - row);
-        let info = sheet.rows.get(&row).copied().unwrap_or(RowInfo {
-            hidden: model.default_hidden,
-            ..Default::default()
-        });
+        let info = sheet.rows.get(&row).copied().unwrap_or_default();
         let height = info.height.or(sheet.default_row_height);
         if let Some(height) = height.filter(|h| *h != 0) {
             let _ = write!(out, r#" table:style-name="ro{height}""#);

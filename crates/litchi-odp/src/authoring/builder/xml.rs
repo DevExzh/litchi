@@ -16,17 +16,12 @@ fn encode_text_content(text: &str) -> String {
     while let Some(character) = characters.next() {
         match character {
             ' ' => {
-                // Between elements a bare space can be treated as indentation.
-                let follows_text = !plain.is_empty();
                 flush_plain(&mut output, &mut plain);
                 let mut count = 1usize;
                 while characters.next_if_eq(&' ').is_some() {
                     count += 1;
                 }
-                if count == 1
-                    && follows_text
-                    && !matches!(characters.peek(), None | Some('\t' | '\r'))
-                {
+                if count == 1 && !output.is_empty() && characters.peek().is_some() {
                     output.push(' ');
                 } else if count == 1 {
                     output.push_str("<text:s/>");

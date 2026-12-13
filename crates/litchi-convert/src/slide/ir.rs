@@ -17,13 +17,11 @@ use crate::report::{Converted, Recorder};
 /// Whether this build reads `format` into the deck model.
 pub(crate) const fn reads(format: FileFormat) -> bool {
     matches!(format, FileFormat::Ppt | FileFormat::Pptx)
-        || (cfg!(feature = "odp") && matches!(format, FileFormat::Odp))
 }
 
 /// Whether this build writes `format` out of the deck model.
 pub(crate) const fn writes(format: FileFormat) -> bool {
     matches!(format, FileFormat::Ppt | FileFormat::Pptx)
-        || (cfg!(feature = "odp") && matches!(format, FileFormat::Odp))
 }
 
 /// Converts `input` from `source` into `target` through the deck model.
@@ -44,10 +42,6 @@ pub(crate) fn convert(
         return Err(Error::not_implemented(source, target));
     }
     let mut recorder = Recorder::new(options);
-    #[cfg(feature = "odp")]
-    if source == FileFormat::Odp || target == FileFormat::Odp {
-        crate::shared::odf::require_permissive(source, target, &mut recorder)?;
-    }
     let deck = read(source, target, input, &mut recorder)?;
     write(deck, source, target, recorder)
 }
@@ -61,12 +55,10 @@ fn read(
     recorder: &mut Recorder<'_>,
 ) -> Result<SourceDeck> {
     match source {
-        #[cfg(feature = "odp")]
-        FileFormat::Odp => super::odp::read(input, target, recorder),
         FileFormat::Ppt => {
             let open = ppt_open_options(recorder.options())?;
             match litchi_ppt::Package::from_bytes_with_options(input, open) {
-                Ok(package) => ppt_read::read_for_target(&package, target, recorder),
+                Ok(package) => ppt_read::read(&package, recorder),
                 // A release older than PowerPoint 97 has its own reader, as
                 // on the native PPT route.
                 Err(error @ litchi_ppt::Error::UnsupportedVersion { .. }) => {
@@ -103,40 +95,29 @@ fn write(
     mut recorder: Recorder<'_>,
 ) -> Result<Converted<Vec<u8>>> {
     let options = recorder.options();
-    #[cfg(feature = "odp")]
-    let expected = (options.verify_output
-        && (source == FileFormat::Odp || target == FileFormat::Odp))
-        .then(|| super::odp::SlideText::capture(&deck.deck));
-    let output = match target {
-        #[cfg(feature = "odp")]
-        FileFormat::Odp => super::odp::write(deck, &mut recorder)?,
+    match target {
         FileFormat::Pptx => {
-            let pkg = pptx::write(deck, &mut recorder)?;
-            write_limited(
-                options,
-                |sink| pkg.write_to(sink),
-                |e| Error::write(target, e),
-            )?
+            let package = pptx::write(deck, &mut recorder)?;
+            recorder.finish(package).try_map(|output| {
+                write_limited(
+                    options,
+                    |sink| output.write_to(sink),
+                    |error| Error::write(target, error),
+                )
+            })
         },
         FileFormat::Ppt => {
-            let pkg = ppt_write::write(&deck.deck, &mut recorder)?;
-            write_limited(
-                options,
-                |sink| pkg.write_to(sink),
-                |e| Error::write(target, e),
-            )?
+            let package = ppt_write::write(&deck.deck, &mut recorder)?;
+            recorder.finish(package).try_map(|output| {
+                write_limited(
+                    options,
+                    |sink| output.write_to(sink),
+                    |error| Error::write(target, error),
+                )
+            })
         },
-        _ => return Err(Error::not_implemented(source, target)),
-    };
-    #[cfg(feature = "odp")]
-    if let Some(expected) = expected {
-        let mut opts = options.clone().on_loss(crate::OnLoss::Degrade);
-        // This full re-open checks the written text. Its scratch report is never published.
-        opts.limits.max_findings = 0;
-        let reopened = read(target, source, &output, &mut Recorder::new(&opts))?;
-        super::odp::SlideText::compare(&expected, &reopened.deck, &mut recorder)?;
+        _ => Err(Error::not_implemented(source, target)),
     }
-    Ok(recorder.finish(output))
 }
 
 #[cfg(test)]
@@ -184,7 +165,6 @@ mod tests {
         }
     }
 
-    #[cfg(not(feature = "odp"))]
     #[test]
     fn a_format_without_an_adapter_is_refused_before_reading() {
         for (source, target) in [

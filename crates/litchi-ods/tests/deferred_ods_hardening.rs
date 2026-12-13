@@ -60,6 +60,12 @@ fn malformed_flat_ods_inputs_return_typed_errors() {
         "undefined entity",
     );
     typed_error(
+        table(
+            "<table:table-row table:number-rows-repeated=\"999999999999\"><table:table-cell/></table:table-row>",
+        ),
+        "row repetition overflow",
+    );
+    typed_error(
         table(&format!(
             "<calcext:conditional-formats><calcext:conditional-format calcext:target-range-address=\"S.A1\"><calcext:condition calcext:value=\"{}\"/></calcext:conditional-format></calcext:conditional-formats>",
             "x".repeat(70 * 1024)
@@ -85,33 +91,6 @@ fn malformed_flat_ods_inputs_return_typed_errors() {
         ),
         "duplicate scenarios",
     );
-}
-
-#[test]
-fn excessive_row_count_is_an_invalid_sheet() {
-    let error = exercise(table(
-        r#"<table:table-row table:number-rows-repeated="1048577"><table:table-cell/></table:table-row>"#,
-    ))
-    .expect("excess rows must be refused");
-    assert!(
-        matches!(error, litchi_core::Error::InvalidFormat(reason) if reason.contains("logical-row safety limit"))
-    );
-}
-
-#[test]
-fn excessive_columns_and_populated_grid_are_invalid_sheets() {
-    for (rows, columns, limit) in [
-        (1, 1_048_577, "logical-column"),
-        (513, 8192, "logical-cell"),
-    ] {
-        let xml = format!(
-            r#"<table:table-row table:number-rows-repeated="{rows}"><table:table-cell table:number-columns-repeated="{columns}" office:value-type="float" office:value="1"/></table:table-row>"#
-        );
-        let error = exercise(table(&xml)).expect("invalid grid must be refused");
-        assert!(
-            matches!(error, litchi_core::Error::InvalidFormat(reason) if reason.contains(limit))
-        );
-    }
 }
 
 #[test]

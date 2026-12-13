@@ -45,8 +45,6 @@ rustdoc-args = ["--cfg", "docsrs"]
 [features]
 default = []
 conversion = [
-    "ods",
-    "odp",
     "doc",
     "docx",
     "ppt",
@@ -58,8 +56,6 @@ conversion = [
     "litchi-convert/word",
     "litchi-convert/sheet",
     "litchi-convert/slide",
-    "litchi-convert/odp",
-    "litchi-convert/ods",
 ]
 
 # Format features mirror the `litchi` facade's per-format features. Each one

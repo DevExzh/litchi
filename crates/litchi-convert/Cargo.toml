@@ -35,13 +35,11 @@ slide = [
 odt = ["word", "dep:litchi-odt", "dep:litchi-odf-common"]
 rtf = ["word", "dep:litchi-rtf"]
 # OpenDocument Spreadsheet within the sheet family.
-ods = ["sheet", "dep:chrono", "dep:roxmltree", "dep:litchi-ods", "dep:litchi-odf-common"]
+ods = ["sheet", "dep:litchi-ods", "dep:litchi-odf-common"]
 # OpenDocument Presentation within the slide family.
-odp = ["slide", "dep:roxmltree", "dep:litchi-odp", "dep:litchi-odf-common"]
+odp = ["slide", "dep:litchi-odp", "dep:litchi-odf-common"]
 
 [dependencies]
-chrono          = { workspace = true, optional = true }
-roxmltree       = { workspace = true, optional = true }
 image           = { workspace = true }
 litchi-cfb      = { workspace = true }
 litchi-core     = { workspace = true }

@@ -71,8 +71,6 @@ fn capability_goldens_follow_enabled_formats() {
                     | FileFormat::Xlsb
                     | FileFormat::Ppt
                     | FileFormat::Pptx
-                    | FileFormat::Ods
-                    | FileFormat::Odp
             )
         {
             let expected_export = serde_json::json!({
@@ -109,8 +107,6 @@ fn conversion_enabled_formats_advertise_export() {
         FileFormat::Xlsb,
         FileFormat::Ppt,
         FileFormat::Pptx,
-        FileFormat::Ods,
-        FileFormat::Odp,
     ] {
         assert!(
             Capabilities::of(format).verb(Verb::Export).is_supported(),

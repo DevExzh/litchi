@@ -4,8 +4,6 @@ use std::fmt::Write as _;
 
 use crate::shared::odf::xml::push_text;
 
-mod masks;
-
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum Kind {
     #[default]
@@ -182,23 +180,6 @@ fn section() -> Section {
         approximate: false,
         color: None,
     }
-}
-
-/// A replacement is atomic at the level of the entire display code.
-/// Unrecognized inputs and all strict exports use the established writer.
-pub(super) fn export_style(
-    code: &str,
-    name: &str,
-    out: &mut String,
-    extended: bool,
-) -> (Kind, bool) {
-    if extended && let Some(parsed) = masks::parse(code) {
-        let kind = parsed.kind;
-        let approximate = parsed.approximate;
-        parsed.xml(name, "", out);
-        return (kind, approximate);
-    }
-    data_style(code, name, out)
 }
 
 /// Returns the cell's value kind and whether a display detail needed approximation.

@@ -767,11 +767,6 @@ class ConversionLocation:
 
 @final
 class ConversionReason:
-    part: Optional[str]
-    element: Optional[str]
-    attribute: Optional[str]
-    setting: Optional[str]
-    occurrences: Optional[int]
     kind: ReasonKind
     extension: Optional[str]
     chart_feature: Optional[ChartFeature]

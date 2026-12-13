@@ -400,34 +400,28 @@ fn control_bytes_are_single_decoded_and_xml_controls_are_rejected() {
 }
 
 #[test]
-fn adjacent_control_spacing_matches_builder_and_reopens() {
-    let specs = [
-        (None, " \t  \r \t\r\n Ω café 中  "),
-        (Some("\t \t"), "\t \t"),
-    ];
-    let control = control_bytes(&specs);
-    let (budget, output, result) = run(&specs, generous_limits());
-    let report = result.expect("whitespace between controls is explicit");
-    assert_report_matches(&report, &specs);
-    assert_same_members(&output, &control);
-    assert!(content_xml(&output).contains("<text:tab/><text:s/><text:tab/>"));
-    let presentation = Package::from_bytes(&output)
-        .unwrap()
-        .presentation()
-        .unwrap();
-    let slides = presentation.slides().unwrap();
-    assert_eq!(slides.len(), specs.len());
-    assert_eq!(slides[0].text().unwrap(), specs[0].1.replace('\r', "\n"));
-    assert_eq!(slides[1].title().unwrap(), specs[1].0);
-    // Whitespace-only body frames are exposed as object shapes.
-    let objects: Vec<_> = slides[1]
-        .shapes()
-        .unwrap()
-        .iter()
-        .filter(|shape| shape.presentation_class() == Some("object"))
-        .collect();
-    assert_eq!(objects.len(), 1);
-    assert_eq!(objects[0].text().unwrap(), specs[1].1);
+fn adjacent_control_spacing_keeps_existing_authored_xml_refusal() {
+    let body = " \t  \r \t\r\n Ω café 中  ";
+    let mut builder = Builder::new();
+    builder.add_slide(body).expect("plain source model");
+    let control = builder
+        .build()
+        .expect_err("Builder audit rejects ambiguous spacing");
+    assert!(matches!(
+        control,
+        litchi_odp::Error::Core(Error::InvalidFormat(_))
+    ));
+    assert!(control.to_string().contains("AmbiguousWhitespace"));
+    let (budget, output, result) = run(&[(None, body)], generous_limits());
+    let error = result.expect_err("streaming keeps the authored XML refusal");
+    match &error {
+        StreamingError::Publication(publication) => {
+            assert_eq!(publication.written(), output.len() as u64);
+        },
+        other => panic!("expected authored XML publication refusal, got {other:?}"),
+    }
+    assert!(error.to_string().contains("AmbiguousWhitespace"));
+    assert_unfinished(&output);
     assert_eq!(budget.used(Resource::Memory), 0);
 }
 

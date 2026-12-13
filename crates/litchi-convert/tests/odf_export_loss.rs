@@ -82,6 +82,13 @@ fn new_routes_refuse_without_independent_source_verification() {
         let path = root.join(name);
         let bytes = std::fs::read(&path).unwrap();
         let out = dir.path().join(format!("saved.{ext}"));
+        assert!(matches!(
+            convert(&bytes, target, &Options::new()),
+            Err(Error::Unsupported {
+                reason: litchi_convert::Unsupported::NotImplemented,
+                ..
+            })
+        ));
         for verify in [true, false] {
             let options = Options::new().on_loss(OnLoss::Fail).verify_output(verify);
             let check = |error| {

@@ -10,7 +10,7 @@ mod styles;
 mod table;
 
 use crate::shared::odf::{
-    meta::{meta_xml, normalized_meta_xml},
+    meta::meta_xml,
     package::{self, Kind, NAMESPACES, StylesXml},
 };
 use crate::sheet::model::*;
@@ -23,7 +23,7 @@ const MAX_CONTENT_BYTES: usize = 16 * 1024 * 1024;
 
 pub(in crate::sheet) fn write(
     book: &Workbook,
-    details: &super::SourceDetails,
+    iso_dates: &std::collections::HashSet<u32>,
     rec: &mut Recorder<'_>,
 ) -> Result<Vec<u8>> {
     let options = rec.options();
@@ -46,7 +46,7 @@ pub(in crate::sheet) fn write(
     )
     .map_err(|e| err(litchi_core::Error::InvalidFormat(e.to_string())))?;
     let output = package::write(Kind::Spreadsheet, options, |pkg| {
-        let report = content(pkg, book, details, &styles, xml_limits, rec)?;
+        let report = content(pkg, book, iso_dates, &styles, xml_limits, rec)?;
         check_entry_size(report.bytes(), MAX_CONTENT_BYTES)?;
         pkg.add_xml(
             "styles.xml",
@@ -58,12 +58,7 @@ pub(in crate::sheet) fn write(
             .as_bytes(),
         )?;
         pkg.add_xml("settings.xml", settings::settings(book).as_bytes())?;
-        let meta = if super::extended_export(rec) {
-            normalized_meta_xml(&book.properties)
-        } else {
-            meta_xml(&book.properties)
-        };
-        pkg.add_xml("meta.xml", meta.as_bytes())
+        pkg.add_xml("meta.xml", meta_xml(&book.properties).as_bytes())
     })?;
     let limits = options.reopen_limits;
     let source_limits = litchi_odf_common::SourceLimits::builder()
@@ -98,27 +93,22 @@ pub(in crate::sheet) fn write(
     };
     let pkg = litchi_ods::Package::from_bytes_with_options(&output, open).map_err(reopen_error)?;
     let reopened = pkg.workbook().map_err(reopen_error)?;
-    audit::check(book, reopened.sheets(), &styles, &details.iso_dates)?;
+    audit::check(book, reopened.sheets(), &styles, iso_dates)?;
     Ok(output)
 }
 
 fn content(
     pkg: &mut package::Package<'_>,
     book: &Workbook,
-    details: &super::SourceDetails,
+    iso_dates: &std::collections::HashSet<u32>,
     styles: &styles::Styles,
     limits: GeneratedXmlLimits,
     rec: &mut Recorder<'_>,
 ) -> Result<GeneratedXmlReport> {
     // Row and cell elements inherit the table namespace. Repeating a prefix at
     // every position can put otherwise admissible sheets over the member limit.
-    let protection = if book.protection.structure {
-        r#" table:structure-protected="true""#
-    } else {
-        ""
-    };
     let mut prefix = format!(
-        r#"<office:document-content{NAMESPACES} xmlns:t="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:calcext="urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0"><office:automatic-styles>{}</office:automatic-styles><office:body><office:spreadsheet xmlns="urn:oasis:names:tc:opendocument:xmlns:table:1.0"{protection}>"#,
+        r#"<office:document-content{NAMESPACES} xmlns:t="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:calcext="urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0"><office:automatic-styles>{}</office:automatic-styles><office:body><office:spreadsheet xmlns="urn:oasis:names:tc:opendocument:xmlns:table:1.0">"#,
         styles.xml
     );
     let suffix = "</office:spreadsheet></office:body></office:document-content>";
@@ -132,8 +122,7 @@ fn content(
     );
     let model = |sheet| cells::Cells {
         book,
-        iso_dates: &details.iso_dates,
-        default_hidden: details.hidden_rows.contains(&sheet),
+        iso_dates,
         styles,
         sheet,
     };
@@ -230,9 +219,7 @@ fn losses(book: &Workbook, rec: &mut Recorder<'_>) -> Result<()> {
             Category::Metadata,
         ),
         (
-            book.protection.windows
-                || book.protection.password_hash.is_some()
-                || (book.protection.structure && !super::extended_export(rec)),
+            book.protection != WorkbookProtection::default(),
             Category::Protection,
         ),
         (book.first_visible_sheet != 0, Category::SheetViews),

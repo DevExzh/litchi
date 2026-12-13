@@ -13,18 +13,6 @@ from _support import fixture
 
 
 class ConversionExportTests(unittest.TestCase):
-    def test_odp_and_ods_conversion_targets(self) -> None:
-        for path, target, source_format in [
-            ("odf/corpus/impress-basic.odp", L.FileFormat.Pptx, L.FileFormat.Odp),
-            ("odf/corpus/calc-two-sheets.ods", L.FileFormat.Xlsx, L.FileFormat.Ods),
-        ]:
-            with self.subTest(path=path):
-                converted = L.open(fixture(path)).convert_to(target)
-                self.assertEqual(converted.target, target)
-                restored = L.open_bytes(converted.output).convert_to(source_format)
-                self.assertEqual(restored.target, source_format)
-                self.assertTrue(L.open_bytes(restored.output).text())
-
     def test_spreadsheet_finding_vocabulary(self) -> None:
         def findings(path: str, target: L.FileFormat) -> list[L.ConversionFinding]:
             return L.open(fixture(path)).convert_to(target).report.findings
@@ -81,17 +69,6 @@ class ConversionExportTests(unittest.TestCase):
             self.assertEqual(exported.path, path)
             self.assertEqual(exported.target, L.FileFormat.Doc)
             self.assertEqual(L.open(path).text().rstrip("\r\n"), source.text().rstrip("\r\n"))
-
-    def test_unverified_source_refusal_is_independent_of_output_checks(self) -> None:
-        for name, target in [
-            ("odf/corpus/impress-basic.odp", L.FileFormat.Pptx),
-            ("odf/corpus/calc-two-sheets.ods", L.FileFormat.Xlsx),
-        ]:
-            for verify in (True, False):
-                with self.assertRaisesRegex(L.LitchiError, "independent source verification"):
-                    L.open(fixture(name)).convert_to(
-                        target, on_loss=L.OnLoss.Fail, verify_output=verify
-                    )
 
     def test_loss_fail_is_typed(self) -> None:
         source = L.create(L.FileFormat.Docx)

@@ -311,9 +311,9 @@ fn applies_schema_whitespace_unsigned_and_double_lexicals() {
 }
 
 #[test]
-fn unsigned_int_lexicals_are_bounded_and_canonically_written() {
+fn unsigned_int_lexicals_are_digits_only_bounded_and_canonically_written() {
     let accepted = parse_xml(
-        r#"<calcPr calcId=" +0000000000 " iterateCount="&#x9;+4294967295&#xA;" concurrentManualCount="+0001"/>"#,
+        r#"<calcPr calcId=" 0000000000 " iterateCount="&#x9;4294967295&#xA;" concurrentManualCount="0001"/>"#,
     )
     .unwrap()
     .unwrap();
@@ -322,7 +322,7 @@ fn unsigned_int_lexicals_are_bounded_and_canonically_written() {
     assert_eq!(accepted.concurrent_manual_count(), Some(1));
 
     for name in ["calcId", "iterateCount", "concurrentManualCount"] {
-        for lexical in ["+", "++1", "-0", "1 0", "4294967296", "+4294967296"] {
+        for lexical in ["+0", "+1", "-0", "1 0", "4294967296"] {
             assert!(
                 parse_xml(&format!(r#"<calcPr {name}=" {lexical} "/>"#)).is_err(),
                 "expected {name}={lexical:?} rejection",

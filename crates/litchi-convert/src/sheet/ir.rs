@@ -25,7 +25,7 @@ pub(super) struct Model {
     pub(super) workbook: Workbook,
     // SpreadsheetML ISO dates occupy string slots in the authoring model.
     #[cfg(feature = "ods")]
-    ods_details: super::ods::SourceDetails,
+    iso_dates: std::collections::HashSet<u32>,
 }
 
 impl From<Workbook> for Model {
@@ -36,7 +36,7 @@ impl From<Workbook> for Model {
             objects: Default::default(),
             workbook,
             #[cfg(feature = "ods")]
-            ods_details: Default::default(),
+            iso_dates: Default::default(),
         }
     }
 }
@@ -46,7 +46,7 @@ pub(crate) const fn reads(format: FileFormat) -> bool {
     matches!(
         format,
         FileFormat::Xls | FileFormat::Xlsx | FileFormat::Xlsb
-    ) || (cfg!(feature = "ods") && matches!(format, FileFormat::Ods))
+    )
 }
 
 /// Whether this build writes `format` out of the workbook model.
@@ -76,15 +76,55 @@ pub(crate) fn convert(
     }
     let mut recorder = Recorder::new(options);
     #[cfg(feature = "ods")]
-    if source == FileFormat::Ods {
-        crate::shared::odf::require_permissive(source, target, &mut recorder)?;
-    }
-    #[cfg(feature = "ods")]
     if target == FileFormat::Ods {
         recorder.track_dropped_categories();
     }
     let workbook = read(source, target, input, &mut recorder)?;
     write(workbook, source, target, recorder)
+}
+
+/// Strict ODS exports use the ordinary serializer, restricted to plain
+/// numeric cells. A cached result cannot verify a formula after Calc
+/// recalculates it, and an Excel format is not a portable display string.
+#[cfg(feature = "ods")]
+fn check_display(book: &Workbook, source: FileFormat) -> Result<()> {
+    use super::model::Value;
+    use crate::Category;
+    use litchi_sheet::formula::{Expr, Target};
+    let refuse = |category| crate::route::unverified(source, FileFormat::Ods, category);
+    let styles = &book.styles;
+    if !styles.number_formats.is_empty()
+        || styles
+            .cell_xfs
+            .iter()
+            .chain(&styles.style_xfs)
+            .any(|xf| xf.number_format != 0)
+        || book
+            .sheets
+            .iter()
+            .any(|sheet| !sheet.conditional_formats.is_empty())
+    {
+        return Err(refuse(Category::NumberFormats));
+    }
+    for sheet in &book.sheets {
+        for cell in &sheet.cells {
+            if cell.formula.is_some() {
+                return Err(refuse(Category::Formulas));
+            }
+            if !matches!(cell.value, Value::Number(_) | Value::Blank) {
+                return Err(refuse(Category::Cells));
+            }
+        }
+    }
+    // A direct reference is emitted as a named range. Do not feed an
+    // expression containing bracketed cell addresses to the name scanner.
+    if book.names.iter().any(|name| {
+        !matches!(name.formula.as_ref(), Some(Expr::Reference(reference))
+            if matches!(reference.target, Target::Cell(_) | Target::Area(..)))
+    }) {
+        return Err(refuse(Category::DefinedNames));
+    }
+    Ok(())
 }
 
 /// Reads `input` as `source` into the workbook model, recording what the
@@ -96,20 +136,6 @@ fn read(
     recorder: &mut Recorder<'_>,
 ) -> Result<Model> {
     match source {
-        #[cfg(feature = "ods")]
-        FileFormat::Ods => {
-            let mut objects = litchi_xlsx::authoring::ObjectParts::for_open_document();
-            let workbook = super::ods::read::read_for_target(
-                input,
-                target,
-                (target == FileFormat::Xlsx).then_some(&mut objects),
-                recorder,
-            )?;
-            Ok(Model {
-                objects,
-                ..Model::from(workbook)
-            })
-        },
         FileFormat::Xls => {
             let package = read_xls(input, recorder.options())?;
             #[cfg(feature = "ods")]
@@ -131,21 +157,9 @@ fn read(
             .map_err(|error| Error::read(source, error))?;
             #[cfg(feature = "ods")]
             if target == FileFormat::Ods {
-                let mut ods_details = super::ods::SourceDetails::default();
-                if super::ods::extended_export(recorder) {
-                    for sheet in package.workbook().sheets() {
-                        if sheet.kind() == litchi_xlsx::WorksheetKind::Worksheet
-                            && sheet
-                                .defaults()
-                                .map_err(|e| Error::read(source, e))?
-                                .is_some_and(|d| d.hidden())
-                        {
-                            ods_details.hidden_rows.insert(sheet.position());
-                        }
-                    }
-                }
+                let mut iso_dates = std::collections::HashSet::new();
                 let workbook = xlsx::read::read_for_ods(&package, recorder, |id| {
-                    ods_details.iso_dates.insert(id);
+                    iso_dates.insert(id);
                 })?;
                 super::ods::source::opc(&package.into_plain_opc(), source, &workbook, recorder)?;
                 return Ok(Model {
@@ -153,7 +167,7 @@ fn read(
                     indexed_operands: Vec::new(),
                     objects: Default::default(),
                     workbook,
-                    ods_details,
+                    iso_dates,
                 });
             }
             xlsx::read::read(&package, target, recorder)
@@ -167,22 +181,6 @@ fn read(
             let model = xlsb::read::read(&package, target, recorder)?;
             #[cfg(feature = "ods")]
             if target == FileFormat::Ods {
-                if super::ods::extended_export(recorder) {
-                    let policy = package
-                        .workbook()
-                        .map_err(|e| Error::read(source, e))?
-                        .calc();
-                    if policy.mode() != litchi_xlsb::calc::Mode::Auto
-                        || policy.has(litchi_xlsb::calc::Opts::ITERATE)
-                        || !policy.has(litchi_xlsb::calc::Opts::FULL_PRECISION)
-                    {
-                        recorder.degraded(
-                            crate::Category::Calculation,
-                            crate::Location::Document,
-                            crate::Reason::NotRepresentable,
-                        )?;
-                    }
-                }
                 super::ods::source::opc(package.opc_package(), source, &model.workbook, recorder)?;
             }
             Ok(model)
@@ -220,7 +218,10 @@ fn write(
                     &mut recorder,
                 )?;
             }
-            let bytes = super::ods::write(&workbook, &model.ods_details, &mut recorder)?;
+            if options.on_loss == crate::OnLoss::Fail {
+                check_display(&workbook, source)?;
+            }
+            let bytes = super::ods::write(&workbook, &model.iso_dates, &mut recorder)?;
             Ok(recorder.finish(bytes))
         },
         FileFormat::Xlsx => {
@@ -247,8 +248,7 @@ fn write(
             )
         }),
         FileFormat::Xlsb => {
-            let package =
-                xlsb::write::write(&workbook, source, &model.indexed_operands, &mut recorder)?;
+            let package = xlsb::write::write(&workbook, &model.indexed_operands, &mut recorder)?;
             recorder.finish(package).try_map(|output| {
                 write_limited(
                     options,
@@ -314,7 +314,6 @@ mod tests {
         }
     }
 
-    #[cfg(not(feature = "ods"))]
     #[test]
     fn a_format_without_an_adapter_is_refused_before_reading() {
         for (source, target) in [

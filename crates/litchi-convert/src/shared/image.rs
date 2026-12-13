@@ -68,11 +68,7 @@ fn looks_like_svg(bytes: &[u8]) -> bool {
 /// Whether `target` can hold a picture encoded as `kind`.
 pub(crate) const fn target_holds(target: FileFormat, kind: ImageKind) -> bool {
     match target {
-        FileFormat::Docx
-        | FileFormat::Xlsx
-        | FileFormat::Xlsb
-        | FileFormat::Pptx
-        | FileFormat::Odp => matches!(
+        FileFormat::Docx | FileFormat::Xlsx | FileFormat::Xlsb | FileFormat::Pptx => matches!(
             kind,
             ImageKind::Png
                 | ImageKind::Jpeg

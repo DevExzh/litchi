@@ -11,7 +11,7 @@ use crate::shared::odf::{
 use crate::sheet::{model::*, numfmt};
 use crate::{Category, Location, Reason, Result, report::Recorder};
 
-use super::numfmt::{Kind, export_style};
+use super::numfmt::{Kind, data_style};
 
 pub(super) struct Styles {
     pub xml: String,
@@ -25,18 +25,8 @@ impl Styles {
         let mut used = BTreeSet::from([0]);
         let mut heights = BTreeSet::new();
         let mut widths = BTreeSet::new();
-        // A sheet may store millions of blanks cycling through the same
-        // few column formats. Insert each recently seen XF only once. Zero
-        // is already in the ordered set, and collisions just evict a hint.
-        let mut recent = [0u32; 64];
         for sheet in &book.sheets {
-            for cell in &sheet.cells {
-                let slot = cell.xf as usize % recent.len();
-                if recent[slot] != cell.xf {
-                    used.insert(cell.xf);
-                    recent[slot] = cell.xf;
-                }
-            }
+            used.extend(sheet.cells.iter().map(|cell| cell.xf));
             used.extend(sheet.columns.iter().filter_map(|col| col.xf));
             used.extend(sheet.rows.values().filter_map(|row| row.xf));
             heights.extend(sheet.default_row_height);
@@ -77,12 +67,8 @@ impl Styles {
                             std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
                             std::collections::hash_map::Entry::Vacant(e) => {
                                 let name = names.automatic("N");
-                                let (kind, approximate) = export_style(
-                                    e.key(),
-                                    &name,
-                                    &mut result.data,
-                                    super::super::extended_export(rec),
-                                );
+                                let (kind, approximate) =
+                                    data_style(e.key(), &name, &mut result.data);
                                 if approximate {
                                     rec.degraded(
                                         Category::NumberFormats,

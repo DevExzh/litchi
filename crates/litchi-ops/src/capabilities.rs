@@ -1134,8 +1134,6 @@ impl Capabilities {
                         | FileFormat::Xlsb
                         | FileFormat::Ppt
                         | FileFormat::Pptx
-                        | FileFormat::Ods
-                        | FileFormat::Odp
                 )
             ) {
                 return Support::Supported;

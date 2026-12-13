@@ -71,6 +71,15 @@ fn through_ir(
     input: &[u8],
     options: &Options,
 ) -> Result<Converted<Vec<u8>>> {
+    // No independent source check is available for Calc imports or either
+    // direction of Impress conversion. Refuse before parsing values, even
+    // when the caller has disabled output verification.
+    #[cfg(any(feature = "ods", feature = "odp"))]
+    if options.on_loss == crate::OnLoss::Fail
+        && (matches!(source, FileFormat::Ods | FileFormat::Odp) || target == FileFormat::Odp)
+    {
+        return Err(unverified(source, target, crate::Category::Other));
+    }
     match family {
         #[cfg(feature = "word")]
         Family::Word => word::convert(source, target, input, options),
@@ -84,6 +93,24 @@ fn through_ir(
             to: target,
             reason: Unsupported::FeatureDisabled,
         }),
+    }
+}
+
+#[cfg(any(feature = "ods", feature = "odp"))]
+pub(crate) fn unverified(
+    source: FileFormat,
+    target: FileFormat,
+    category: crate::Category,
+) -> crate::Error {
+    crate::Error::LossRefused {
+        finding: Box::new(crate::Finding::degraded(
+            category,
+            crate::Location::Document,
+            crate::Reason::IndependentSourceVerificationUnavailable {
+                source: format!("{source:?}"),
+                target: format!("{target:?}"),
+            },
+        )),
     }
 }
 
@@ -138,6 +165,8 @@ mod tests {
         let cases = [
             (FileFormat::Odt, FileFormat::Docx, cfg!(feature = "odt")),
             (FileFormat::Doc, FileFormat::Rtf, cfg!(feature = "rtf")),
+            (FileFormat::Ods, FileFormat::Xls, cfg!(feature = "ods")),
+            (FileFormat::Odp, FileFormat::Pptx, cfg!(feature = "odp")),
         ];
         for (source, target, enabled) in cases {
             if !enabled {

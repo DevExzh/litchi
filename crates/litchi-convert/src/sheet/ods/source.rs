@@ -7,26 +7,11 @@ pub(in crate::sheet) fn xls(package: &litchi_xls::Package, rec: &mut Recorder<'_
     let reader = package
         .reader_ref()
         .map_err(|e| Error::read(FileFormat::Xls, e))?;
-    if super::extended_export(rec) && !reader.calculation().full_precision() {
-        rec.degraded(
-            Category::Calculation,
-            Location::Document,
-            Reason::NotRepresentable,
-        )?;
-    }
     for (sheet, tab) in reader.sheets().iter().enumerate() {
         let Some(index) = tab.parsed_worksheet_index() else {
             continue;
         };
         let loc = Location::Sheet { sheet };
-        if super::extended_export(rec)
-            && reader.xls_worksheet(index).is_ok_and(|ws| {
-                ws.calculation().iteration_enabled()
-                    || ws.calculation().mode() != litchi_xls::CalculationMode::Automatic
-            })
-        {
-            rec.degraded(Category::Calculation, loc, Reason::NotRepresentable)?;
-        }
         if reader
             .xls_worksheet(index)
             .is_ok_and(|ws| !ws.pivot_tables().is_empty())

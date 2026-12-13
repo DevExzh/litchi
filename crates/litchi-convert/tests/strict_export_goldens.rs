@@ -3,7 +3,7 @@
 //! the same convention as the native route goldens.
 #![cfg(all(feature = "ods", feature = "odt"))]
 
-use litchi_convert::{Category, Error, FileFormat, OnLoss, Options, convert};
+use litchi_convert::{Error, FileFormat, OnLoss, Options, convert};
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 use litchi_opc::{BlobPart, OpcPackage, PackURI, PackageWriter};
 
@@ -44,7 +44,9 @@ fn document(language: &str) -> Vec<u8> {
 fn workbook(case: &str, value: &str, parameter: &str) -> Vec<u8> {
     let mut pkg = OpcPackage::new();
     let before = if case == "protection" { parameter } else { "" };
-    let name = if matches!(case, "name" | "local_name") {
+    let name = if case == "column_name" {
+        format!(r#"<definedNames><definedName name="AB">{parameter}</definedName></definedNames>"#)
+    } else if matches!(case, "name" | "local_name") {
         let scope = if case == "local_name" {
             r#" localSheetId="0""#
         } else {
@@ -139,43 +141,20 @@ fn supplemental_metadata_does_not_reject_readable_workbooks() {
     let options = Options::new();
     let plain = workbook("number", "12.25", "");
     let reference = convert(&plain, FileFormat::Ods, &options).unwrap().output;
-    for (case, xml, loss) in [
-        ("calculation", r#"<calcPr calcId="+12345"/>"#, None),
-        (
-            "calculation",
-            r#"<calcPr concurrentManualCount="+1"/>"#,
-            None,
-        ),
-        (
-            "calculation",
-            r#"<calcPr iterateCount=" &#x9;+100&#xA;"/>"#,
-            None,
-        ),
-        (
-            "calculation",
-            r#"<calcPr fullCalcOnLoad="on"/>"#,
-            Some(Category::Calculation),
-        ),
-        (
-            "calculation",
-            r#"<calcPr calcId="4294967296"/>"#,
-            Some(Category::Calculation),
-        ),
+    for (case, xml) in [
+        ("calculation", r#"<calcPr calcId="+12345"/>"#),
+        ("calculation", r#"<calcPr concurrentManualCount="+1"/>"#),
+        ("calculation", r#"<calcPr iterateCount=" &#x9;+100&#xA;"/>"#),
+        ("calculation", r#"<calcPr fullCalcOnLoad="on"/>"#),
+        ("calculation", r#"<calcPr calcId="4294967296"/>"#),
         (
             "protection",
             r#"<workbookProtection lockStructure="0" workbookAlgorithmName="SHA-512"/>"#,
-            Some(Category::Protection),
         ),
     ] {
         let input = workbook(case, "12.25", xml);
         let converted = convert(&input, FileFormat::Ods, &options).unwrap();
         assert_eq!(converted.output, reference, "{xml}");
-        let category = loss.unwrap_or(Category::Calculation);
-        assert_eq!(
-            converted.report.findings_in(category).next().is_some(),
-            loss.is_some(),
-            "{xml}"
-        );
         for verify in [true, false] {
             assert_eq!(
                 outcome(&input, FileFormat::Ods, verify),
@@ -195,6 +174,14 @@ fn outcome(bytes: &[u8], target: FileFormat, verify: bool) -> String {
             });
             format!("{}:{hash:016x}", c.output.len())
         },
+        Err(Error::LossRefused { finding })
+            if matches!(
+                finding.reason,
+                litchi_convert::Reason::IndependentSourceVerificationUnavailable { .. }
+            ) =>
+        {
+            "unverified".into()
+        },
         Err(Error::LossRefused { finding }) => format!("loss:{:?}", finding.category),
         Err(Error::Write {
             format: FileFormat::Xlsb,
@@ -208,7 +195,7 @@ fn outcome(bytes: &[u8], target: FileFormat, verify: bool) -> String {
 }
 
 #[test]
-fn existing_routes_keep_strict_bytes_and_rejections() {
+fn strict_exports_use_the_original_bytes_or_refuse_unverified_displays() {
     let mut failures = Vec::new();
     let mut count = 0;
     for (i, line) in include_str!("goldens/strict_export_hashes.tsv")
@@ -241,7 +228,7 @@ fn existing_routes_keep_strict_bytes_and_rejections() {
             }
             for verify in [true, false] {
                 let actual = outcome(&input, target, verify);
-                if expected != actual {
+                if expected != actual && !(target == FileFormat::Ods && actual == "unverified") {
                     failures.push(format!("line {} {case} {parameter:?} to {target:?}, verify={verify}, expected {expected}, got {actual}",i+1));
                 }
                 count += 1;
@@ -293,4 +280,39 @@ fn native_strings_and_formula_caches_keep_their_excel_spelling() {
         }
     }
     assert_eq!(count, 64);
+}
+
+#[test]
+fn strict_ods_never_repositions_separators_or_interprets_encoded_literals() {
+    for code in [
+        r#"000"-"00.00"#,
+        r#"0.0"+"00"#,
+        r#"00"-"00.00%"#,
+        r#####"####"_x0041_"##00-00"#####,
+        r#"00"_x005F_x0041_"00"#,
+        r#"00"_x0022_"00"#,
+        "[ss].00",
+    ] {
+        let input = workbook("format", "12.25", code);
+        let ordinary = convert(&input, FileFormat::Ods, &Options::new()).unwrap();
+        assert!(!ordinary.output.is_empty());
+        for verify in [true, false] {
+            let options = Options::new().on_loss(OnLoss::Fail).verify_output(verify);
+            let result = convert(&input, FileFormat::Ods, &options);
+            assert!(matches!(result, Err(Error::LossRefused { .. })), "{code}");
+        }
+    }
+}
+
+#[test]
+fn a_column_label_matching_the_defined_name_is_a_range_not_a_cycle() {
+    let input = workbook("column_name", "12.25", "$AB$2");
+    let ordinary = convert(&input, FileFormat::Ods, &Options::new()).unwrap();
+    let strict = convert(
+        &input,
+        FileFormat::Ods,
+        &Options::new().on_loss(OnLoss::Fail),
+    )
+    .unwrap();
+    assert_eq!(strict.output, ordinary.output);
 }

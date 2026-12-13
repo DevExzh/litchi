@@ -141,44 +141,6 @@ pub(in crate::sheet) fn read_for_ods(
     recorder: &mut Recorder<'_>,
     record_date: impl FnMut(u32),
 ) -> Result<Workbook> {
-    if crate::sheet::ods::extended_export(recorder) {
-        let source = package.workbook();
-        // These optional, stricter metadata inspections describe what ODS
-        // cannot preserve. Only the workbook reader determines whether the
-        // source itself is readable.
-        let protection_loss = match source.workbook_protection_metadata() {
-            Ok(Some(p)) => {
-                p.workbook_verifier().is_some()
-                    || p.revisions_verifier().is_some()
-                    || p.revision_locked()
-            },
-            Ok(None) => false,
-            Err(_) => true,
-        };
-        if protection_loss {
-            recorder.degraded(
-                Category::Protection,
-                Location::Document,
-                Reason::NotRepresentable,
-            )?;
-        }
-
-        let calculation_loss = match source.calculation_metadata() {
-            Ok(policy) => policy.properties().is_some_and(|p| {
-                p.iterative_calculation()
-                    || !p.full_precision()
-                    || p.calculation_mode() != litchi_xlsx::calculation_properties::Mode::Automatic
-            }),
-            Err(_) => true,
-        };
-        if calculation_loss {
-            recorder.degraded(
-                Category::Calculation,
-                Location::Document,
-                Reason::NotRepresentable,
-            )?;
-        }
-    }
     read_workbook(package, FileFormat::Ods, recorder, record_date).map(|m| m.workbook)
 }
 
@@ -757,11 +719,8 @@ fn read_dimensions(
     sheet: &mut Sheet,
     style_handles: &HashMap<litchi_xlsx::Style, u32>,
     resolve_defaults: bool,
-    retain_visible_rows: bool,
 ) -> std::result::Result<(), ReadError> {
-    let defaults = worksheet.defaults()?;
-    let keep_visible = retain_visible_rows && defaults.is_some_and(|d| d.hidden());
-    if let Some(defaults) = defaults {
+    if let Some(defaults) = worksheet.defaults()? {
         sheet.default_row_height = Some((defaults.height().get() * 20.0).round() as u16);
         sheet.default_column_width = Some(f64::from(defaults.base_width()));
     }
@@ -794,7 +753,7 @@ fn read_dimensions(
                 style
             },
         };
-        if keep_visible || info != RowInfo::default() {
+        if info != RowInfo::default() {
             sheet.rows.insert(row.index().get(), info);
         }
     }
@@ -855,13 +814,7 @@ fn read_sheet(
     recorder: &mut Recorder<'_>,
 ) -> std::result::Result<(), ReadError> {
     let style_handles = xf_index;
-    read_dimensions(
-        worksheet,
-        sheet,
-        style_handles,
-        reader.resolve_defaults,
-        reader.resolve_defaults && recorder.options().on_loss != crate::OnLoss::Fail,
-    )?;
+    read_dimensions(worksheet, sheet, style_handles, reader.resolve_defaults)?;
     if let Some(extent) = worksheet.stored_extent()? {
         for (at, cell) in worksheet.cells(extent)? {
             let row = at.row().get();

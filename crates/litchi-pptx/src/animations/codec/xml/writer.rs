@@ -122,12 +122,7 @@ pub(super) fn write_animation_xml(
         r#"<p:tgtEl><p:spTgt spid="{}"/></p:tgtEl>"#,
         anim.shape_id
     ));
-    // An exit effect leaves its shape hidden.
-    xml.push_str(if anim.effect.preset_class() == "exit" {
-        r#"<p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="hidden"/></p:to></p:set>"#
-    } else {
-        r#"<p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="visible"/></p:to></p:set>"#
-    });
+    xml.push_str(r#"<p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="visible"/></p:to></p:set>"#);
     xml.push_str("</p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par>");
 }
 

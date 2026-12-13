@@ -12,8 +12,6 @@ pub(crate) mod ir;
 mod metadata;
 mod model;
 mod objects;
-#[cfg(feature = "odp")]
-mod odp;
 mod powerpoint95;
 mod ppt_read;
 mod ppt_write;

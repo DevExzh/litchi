@@ -1892,18 +1892,6 @@ mod bounded_depth_tests {
     const PREFIX: &str = r#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:x="urn:litchi:test"><office:body><office:spreadsheet>"#;
     const SUFFIX: &str = "</office:spreadsheet></office:body></office:document-content>";
 
-    #[test]
-    fn covered_cells_retain_stored_content_on_ingress() {
-        let xml = format!(
-            r#"{PREFIX}<table:table table:name="S"><table:table-row><table:table-cell table:number-columns-spanned="2"/><table:covered-table-cell office:value-type="float" office:value="42"/></table:table-row></table:table>{SUFFIX}"#
-        );
-        let sheets = parse(&xml).unwrap();
-        assert_eq!(
-            sheets[0].rows[0].cells[1].value,
-            super::CellValue::Number(42.)
-        );
-    }
-
     fn nested_unknown(total_depth: usize) -> String {
         let nested = total_depth - 3;
         let mut xml = String::with_capacity(PREFIX.len() + SUFFIX.len() + nested * 7);
@@ -2843,11 +2831,13 @@ fn write_cell_bounded(
         bounded_push(output, &escape_xml(value), max_bytes)?;
         bounded_push(output, "\"", max_bytes)?;
     }
-    write_value_attributes_bounded(output, &cell.value, max_bytes)?;
-    if calcext && let Some(token) = calcext_token(&cell.value) {
-        bounded_push(output, " calcext:value-type=\"", max_bytes)?;
-        bounded_push(output, token, max_bytes)?;
-        bounded_push(output, "\"", max_bytes)?;
+    if !covered {
+        write_value_attributes_bounded(output, &cell.value, max_bytes)?;
+        if calcext && let Some(token) = calcext_token(&cell.value) {
+            bounded_push(output, " calcext:value-type=\"", max_bytes)?;
+            bounded_push(output, token, max_bytes)?;
+            bounded_push(output, "\"", max_bytes)?;
+        }
     }
     if cell.text.is_empty()
         && cell.hyperlinks.is_empty()
@@ -3063,7 +3053,9 @@ fn write_cell_inner(
         output.push_str(&escape_xml(style_name));
         output.push('"');
     }
-    write_value_attributes(output, &cell.value);
+    if !covered {
+        write_value_attributes(output, &cell.value);
+    }
     if body.is_none()
         && cell.text.is_empty()
         && cell.hyperlinks.is_empty()

@@ -1866,7 +1866,6 @@ impl Edit {
     ///
     /// Returns an error for an invalid sheet, package bound, or provenance splice failure.
     pub fn append_sheet(&mut self, sheet: &crate::Sheet) -> FamilyResult<()> {
-        crate::worksheet::validation::validate_authored_name(&sheet.name)?;
         let bytes = crate::advanced::append_sheet(
             &self.candidate,
             sheet,
