@@ -207,17 +207,16 @@ impl Element {
 
     /// An attribute parsed as an integer.
     pub(crate) fn attr_i64(&self, name: &str) -> Option<i64> {
-        litchi_drawingml::lexical::numeric_attribute(
-            self.name.as_bytes(),
-            name.as_bytes(),
-            self.attr(name)?,
-        )
-        .ok()
+        self.attr(name)?.trim().parse().ok()
     }
 
     /// An attribute parsed as an XML Schema boolean.
     pub(crate) fn attr_bool(&self, name: &str) -> Option<bool> {
-        litchi_drawingml::lexical::on_off(self.attr(name)?)
+        match self.attr(name)?.trim() {
+            "1" | "true" | "on" => Some(true),
+            "0" | "false" | "off" => Some(false),
+            _ => None,
+        }
     }
 }
 

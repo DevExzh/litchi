@@ -11,6 +11,7 @@
 
 use std::ops::Range;
 
+use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
 use quick_xml::reader::NsReader;
@@ -132,16 +133,23 @@ fn space(namespace: &ResolveResult<'_>) -> Space {
 }
 
 fn text_attribute(element: &BytesStart<'_>, name: &[u8]) -> Option<String> {
-    litchi_drawingml::lexical::attribute(element, name, element.decoder()).ok()?
+    element
+        .checked_attributes()
+        .flatten()
+        .find(|attribute| attribute.key.as_ref() == name)
+        .and_then(|attribute| String::from_utf8(attribute.value.into_owned()).ok())
 }
 
 fn integer_attribute(element: &BytesStart<'_>, name: &[u8]) -> Option<i64> {
-    litchi_drawingml::lexical::numeric_attribute(
-        element.local_name().as_ref(),
-        name,
-        &text_attribute(element, name)?,
-    )
-    .ok()
+    element
+        .checked_attributes()
+        .flatten()
+        .find(|attribute| attribute.key.as_ref() == name)
+        .and_then(|attribute| {
+            std::str::from_utf8(&attribute.value)
+                .ok()
+                .and_then(|value| value.trim().parse().ok())
+        })
 }
 
 /// Every equation of a slide's XML, in the order of

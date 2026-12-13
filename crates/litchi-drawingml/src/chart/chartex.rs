@@ -1135,11 +1135,10 @@ fn fill_color(node: &Node) -> Option<Argb> {
         .drawing_child("solidFill")?
         .drawing_child("srgbClr")?;
     let rgb = Rgb::parse(color.attribute("val")?).ok()?;
-    match color.drawing_child("alpha").and_then(|alpha| {
-        crate::lexical::percentage_in(alpha.attribute("val")?, 0, 100_000)
-            .ok()
-            .map(|v| v as u32)
-    }) {
+    match color
+        .drawing_child("alpha")
+        .and_then(|alpha| alpha.attribute("val")?.parse::<u32>().ok())
+    {
         Some(alpha) => Some(Argb::with_alpha(
             rgb,
             u8::try_from(alpha.saturating_mul(255).saturating_add(50_000) / 100_000)
@@ -1150,7 +1149,9 @@ fn fill_color(node: &Node) -> Option<Argb> {
 }
 
 fn number(node: &Node, name: &str) -> Option<f64> {
-    crate::lexical::number(node.attribute(name)?)
+    node.attribute(name)?
+        .trim()
+        .parse::<f64>()
         .ok()
         .filter(|value| value.is_finite())
 }
@@ -1164,12 +1165,9 @@ struct Data {
 }
 
 fn level_points(level: &Node) -> impl Iterator<Item = (usize, String)> + '_ {
-    level.all("pt").filter_map(|pt| {
-        Some((
-            crate::lexical::integer(pt.attribute("idx")?).ok()?,
-            pt.text.clone(),
-        ))
-    })
+    level
+        .all("pt")
+        .filter_map(|pt| Some((pt.attribute("idx")?.parse().ok()?, pt.text.clone())))
 }
 
 fn read_data(node: &Node, limits: Limits, total_points: &mut usize) -> Result<Data> {
@@ -1182,7 +1180,7 @@ fn read_data(node: &Node, limits: Limits, total_points: &mut usize) -> Result<Da
         if let Some(level) = dimension.child("lvl") {
             let count = level
                 .attribute("ptCount")
-                .and_then(|count| crate::lexical::integer::<usize>(count).ok())
+                .and_then(|count| count.parse::<usize>().ok())
                 .unwrap_or(0);
             if count > limits.max_categories {
                 return Err(Error::limit(
@@ -1207,7 +1205,7 @@ fn read_data(node: &Node, limits: Limits, total_points: &mut usize) -> Result<Da
         if let Some(level) = dimension.child("lvl") {
             let count = level
                 .attribute("ptCount")
-                .and_then(|count| crate::lexical::integer::<usize>(count).ok())
+                .and_then(|count| count.parse::<usize>().ok())
                 .unwrap_or(0);
             if count > limits.max_points {
                 return Err(Error::limit(
@@ -1404,8 +1402,7 @@ pub fn read(xml: &[u8], limits: &Limits) -> Result<Parsed> {
                 let flag = |name: &str| {
                     visibility
                         .and_then(|visibility| visibility.attribute(name))
-                        .and_then(crate::lexical::boolean)
-                        .unwrap_or(false)
+                        .is_some_and(|value| value == "1" || value == "true")
                 };
                 appearance.labels = Some(Labels {
                     value: flag("value"),
@@ -1435,12 +1432,7 @@ pub fn read(xml: &[u8], limits: &Limits) -> Result<Parsed> {
         }
         let mut points: Vec<(usize, Argb)> = node
             .all("dataPt")
-            .filter_map(|point| {
-                Some((
-                    crate::lexical::integer(point.attribute("idx")?).ok()?,
-                    fill_color(point)?,
-                ))
-            })
+            .filter_map(|point| Some((point.attribute("idx")?.parse().ok()?, fill_color(point)?)))
             .collect();
         points.sort_by_key(|(index, _)| *index);
         read_point_colors(&points, &series[0].values, kind, &mut appearance);
@@ -1498,11 +1490,7 @@ pub fn read(xml: &[u8], limits: &Limits) -> Result<Parsed> {
             _ => LegendPosition::Bottom,
         };
         spec = spec.with_legend(Some(position));
-        if legend
-            .attribute("overlay")
-            .and_then(crate::lexical::boolean)
-            == Some(true)
-        {
+        if matches!(legend.attribute("overlay"), Some("1" | "true")) {
             appearance.legend_overlay = Some(true);
         }
     }
@@ -1530,9 +1518,7 @@ fn read_layout(
             let mut subtotals = Vec::new();
             if let Some(totals) = layout.child("subtotals") {
                 for idx in totals.all("idx") {
-                    let Some(value) = idx
-                        .attribute("val")
-                        .and_then(|value| crate::lexical::integer(value).ok())
+                    let Some(value) = idx.attribute("val").and_then(|value| value.parse().ok())
                     else {
                         continue;
                     };
@@ -1567,7 +1553,7 @@ fn read_layout(
                 let bins = Bins {
                     count: binning
                         .child("binCount")
-                        .and_then(|node| crate::lexical::integer(node.attribute("val")?).ok()),
+                        .and_then(|node| node.attribute("val")?.parse().ok()),
                     size: binning
                         .child("binSize")
                         .and_then(|node| number(node, "val")),

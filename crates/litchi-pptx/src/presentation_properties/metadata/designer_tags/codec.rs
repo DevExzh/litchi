@@ -133,7 +133,8 @@ pub(crate) fn locate(xml: &[u8], slide_id: u32, limits: Limits) -> Result<Locate
             .id
             .as_deref()
             .ok_or_else(|| invalid("p:sldId is missing its unqualified id attribute"))?;
-        let id = litchi_drawingml::lexical::integer::<u32>(raw_id)
+        let id = raw_id
+            .parse::<u32>()
             .map_err(|_err| invalid("p:sldId has an invalid numeric id"))?;
         if !(256..2_147_483_648).contains(&id) {
             return Err(invalid("p:sldId id is outside ST_SlideId"));

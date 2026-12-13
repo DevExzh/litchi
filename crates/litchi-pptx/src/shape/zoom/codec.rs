@@ -703,13 +703,15 @@ fn parse_slide(
         .first()
         .ok_or_else(|| Error::Invalid("sldZm is missing sldZmObj".into()))?;
     expect(object, SLIDE_NS, "sldZmObj")?;
-    let slide_id = litchi_drawingml::lexical::integer::<u32>(required(object, "", "sldId")?)
+    let slide_id = required(object, "", "sldId")?
+        .parse::<u32>()
         .map_err(|_err| Error::Invalid("slide zoom has an invalid sldId".into()))?;
     validate_slide_id(slide_id)?;
     let creation_id = object
         .unqualified("cId")
         .map(|value| {
-            litchi_drawingml::lexical::integer::<u32>(value)
+            value
+                .parse::<u32>()
                 .map_err(|_err| Error::Invalid("slide zoom has an invalid cId".into()))
         })
         .transpose()?;
@@ -1167,19 +1169,24 @@ fn required<'a>(node: &'a Node, namespace: &str, local: &str) -> Result<&'a str>
 }
 
 fn parse_bool(value: Option<&str>, default: bool, field: &str) -> Result<bool> {
-    let Some(value) = value else {
-        return Ok(default);
-    };
-    litchi_drawingml::lexical::boolean(value)
-        .ok_or_else(|| Error::Invalid(format!("invalid zoom {field} value '{value}'")))
+    match value.unwrap_or(if default { "true" } else { "false" }) {
+        "true" | "1" => Ok(true),
+        "false" | "0" => Ok(false),
+        value => Err(Error::Invalid(format!(
+            "invalid zoom {field} value '{value}'"
+        ))),
+    }
 }
 
 fn parse_percentage(value: Option<&str>, default: i32, field: &str) -> Result<Percentage> {
-    let Some(value) = value else {
-        return Ok(Percentage::new(default));
-    };
-    let value = litchi_drawingml::lexical::percentage(value)
-        .map_err(|_| Error::Invalid(format!("invalid zoom {field} percentage")))?;
+    let value = value.unwrap_or({
+        // This branch returns a string only for the two schema defaults and
+        // avoids allocating a temporary during ordinary parsing.
+        if default == 0 { "0" } else { "100000" }
+    });
+    let value = value
+        .parse::<i32>()
+        .map_err(|_err| Error::Invalid(format!("invalid zoom {field} value '{value}'")))?;
     Ok(Percentage::new(value))
 }
 

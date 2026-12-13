@@ -4,12 +4,11 @@ use std::{borrow::Cow, io::Write};
 
 use litchi_core::xml::ReaderOrigin;
 use litchi_ooxml_common::{relationships, xml::unqualified_attribute_value};
-use quick_xml::reader::NsReader;
 use quick_xml::{
     XmlVersion,
     events::{BytesStart, Event},
     name::{Prefix, QName, ResolveResult},
-    reader::Reader,
+    reader::{NsReader, Reader},
 };
 
 use crate::{Error, LimitKind, Result};

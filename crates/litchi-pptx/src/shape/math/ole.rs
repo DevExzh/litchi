@@ -237,7 +237,7 @@ fn relationship_value(
 }
 
 fn integer(reader: &NsReader<&[u8]>, element: &BytesStart<'_>, name: &[u8]) -> Option<i64> {
-    litchi_drawingml::lexical::integer(&value(reader, element, name)?).ok()
+    value(reader, element, name)?.trim().parse().ok()
 }
 
 /// Every OLE equation frame of a slide's XML, in document order. A frame

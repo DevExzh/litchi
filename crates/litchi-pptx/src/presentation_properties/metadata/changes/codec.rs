@@ -986,13 +986,15 @@ fn parse_changes_data(element: &BytesStart<'_>, decoder: Decoder, limits: Limits
     }
     let version = get("v")
         .map(|value| {
-            litchi_drawingml::lexical::integer(&value)
+            value
+                .parse()
                 .map_err(|_err| invalid("invalid change version"))
         })
         .transpose()?;
     let action_id = get("actId")
         .map(|value| {
-            litchi_drawingml::lexical::integer(&value)
+            value
+                .parse()
                 .map_err(|_err| invalid("invalid change action ID"))
         })
         .transpose()?;

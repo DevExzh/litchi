@@ -57,10 +57,11 @@ impl crate::authoring::HeaderFooter {
                                 b"sldNum" => &mut flags.number,
                                 _ => continue,
                             };
-                            let value = litchi_drawingml::lexical::decode(b"hf", &a, e.decoder())
-                                .map_err(|e| Error::Xml(e.to_string()))?;
-                            *dest = litchi_drawingml::lexical::boolean(&value)
-                                .ok_or_else(|| invalid("invalid header/footer visibility flag"))?;
+                            *dest = match a.value.as_ref() {
+                                b"true" | b"1" => true,
+                                b"false" | b"0" => false,
+                                _ => return Err(invalid("invalid header/footer visibility flag")),
+                            };
                         }
                         return Ok(Some(flags));
                     }
@@ -876,10 +877,7 @@ mod tests {
 }
 
 #[test]
-fn header_footer_flags_accept_referenced_and_padded_booleans() {
+fn header_footer_reads_retain_the_literal_boolean_domain() {
     let xml = br#"<p:sldMaster xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:hf dt=" &#x30; " hdr=" t&#114;ue " ftr="false" sldNum=" 1 "/></p:sldMaster>"#;
-    let flags = crate::authoring::HeaderFooter::from_master_xml(xml)
-        .unwrap()
-        .unwrap();
-    assert!(!flags.date && flags.header && !flags.footer && flags.number);
+    assert!(crate::authoring::HeaderFooter::from_master_xml(xml).is_err());
 }

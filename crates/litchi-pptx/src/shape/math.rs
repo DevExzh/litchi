@@ -188,13 +188,9 @@ pub fn equations(xml: &[u8]) -> Result<Vec<Equation>> {
                 {
                     for attribute in element.checked_attributes().flatten() {
                         if attribute.key.as_ref() == b"id" {
-                            *id = litchi_drawingml::lexical::decode(
-                                b"cNvPr",
-                                &attribute,
-                                element.decoder(),
-                            )
-                            .ok()
-                            .and_then(|s| litchi_drawingml::lexical::integer(&s).ok());
+                            *id = std::str::from_utf8(&attribute.value)
+                                .ok()
+                                .and_then(|value| value.parse().ok());
                         }
                     }
                 }

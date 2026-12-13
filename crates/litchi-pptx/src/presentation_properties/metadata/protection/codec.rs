@@ -277,7 +277,8 @@ fn parse_verifier(
             b"hashValue" | b"hashData" => set_once(&mut hash, value, "hash")?,
             b"saltValue" | b"saltData" => set_once(&mut salt, value, "salt")?,
             b"spinCount" | b"spinValue" => {
-                let value = litchi_drawingml::lexical::integer::<u32>(&value)
+                let value = value
+                    .parse::<u32>()
                     .map_err(|_err| Error::Invalid("protection spin count is not a u32".into()))?;
                 if !(1..=10_000_000).contains(&value) {
                     return Err(Error::Invalid(
@@ -290,7 +291,7 @@ fn parse_verifier(
                 set_once(&mut algorithm, Algorithm::from_uri(&value)?, "algorithm")?;
             },
             b"cryptAlgorithmSid" => {
-                let sid = litchi_drawingml::lexical::integer::<u32>(&value).map_err(|_err| {
+                let sid = value.parse::<u32>().map_err(|_err| {
                     Error::Invalid("protection algorithm SID is not a u32".into())
                 })?;
                 set_once(&mut algorithm, Algorithm::from_sid(sid)?, "algorithm")?;

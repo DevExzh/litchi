@@ -97,23 +97,13 @@ impl List {
                     for attr in first_wins(&e).flatten() {
                         match attr.key.as_ref() {
                             b"name" => {
-                                name = litchi_drawingml::lexical::decode(
-                                    b"custShow",
-                                    &attr,
-                                    e.decoder(),
-                                )
-                                .unwrap_or_default()
-                                .into_owned();
+                                name = std::str::from_utf8(&attr.value).unwrap_or("").to_string();
                             },
                             b"id" => {
-                                id = litchi_drawingml::lexical::decode(
-                                    b"custShow",
-                                    &attr,
-                                    e.decoder(),
-                                )
-                                .ok()
-                                .and_then(|s| litchi_drawingml::lexical::integer(&s).ok())
-                                .unwrap_or(0);
+                                id = std::str::from_utf8(&attr.value)
+                                    .ok()
+                                    .and_then(|s| s.parse().ok())
+                                    .unwrap_or(0);
                             },
                             _ => {},
                         }
@@ -174,13 +164,10 @@ impl List {
                         for attr in first_wins(&e).flatten() {
                             if attr.key.as_ref() == b"r:id" || attr.key.as_ref() == b"id" {
                                 // Extract slide relationship ID or actual ID
-                                if let Ok(id_str) =
-                                    litchi_drawingml::lexical::decode(b"sld", &attr, e.decoder())
-                                {
+                                if let Ok(id_str) = std::str::from_utf8(&attr.value) {
                                     // Try to parse as number, or extract from rId format
-                                    if let Ok(id) = litchi_drawingml::lexical::integer::<u32>(
-                                        id_str.strip_prefix("rId").unwrap_or(&id_str),
-                                    ) {
+                                    if let Ok(id) = id_str.trim_start_matches("rId").parse::<u32>()
+                                    {
                                         show.add_slide(id);
                                     }
                                 }

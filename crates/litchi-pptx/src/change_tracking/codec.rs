@@ -611,7 +611,8 @@ fn parse_id(element: &BytesStart<'_>, decoder: quick_xml::encoding::Decoder) -> 
         );
     }
     let text = value.ok_or_else(|| invalid("change-tracking identifier is missing val"))?;
-    let parsed_value = litchi_drawingml::lexical::integer::<u32>(&text)
+    let parsed_value = text
+        .parse::<u32>()
         .map_err(|_err| invalid("change-tracking identifier is not an unsigned integer"))?;
     Ok(Id::new(parsed_value))
 }

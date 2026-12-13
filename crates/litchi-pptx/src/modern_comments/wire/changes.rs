@@ -213,14 +213,14 @@ fn parse_metadata(fragment: &Fragment) -> Result<Metadata> {
             "dt" => value.date_time = Some(text.clone()),
             "v" => {
                 value.version = Some(
-                    litchi_drawingml::lexical::integer(text)
+                    text.parse()
                         .map_err(|_err| invalid("invalid change version"))?,
                 );
             },
             "id" => value.change_id = Some(text.clone()),
             "actId" => {
                 value.action_id = Some(
-                    litchi_drawingml::lexical::integer(text)
+                    text.parse()
                         .map_err(|_err| invalid("invalid change action ID"))?,
                 );
             },

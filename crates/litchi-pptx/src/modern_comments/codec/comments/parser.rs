@@ -395,9 +395,11 @@ fn child_frame(
                 }
                 *stage = CommentStage::Position;
                 let attributes = known_attributes(element, decoder, &["x", "y"])?;
-                let x = litchi_drawingml::lexical::integer::<i64>(required(&attributes, "x")?)
+                let x = required(&attributes, "x")?
+                    .parse::<i64>()
                     .map_err(|_err| invalid("invalid modern comment x coordinate"))?;
-                let y = litchi_drawingml::lexical::integer::<i64>(required(&attributes, "y")?)
+                let y = required(&attributes, "y")?
+                    .parse::<i64>()
                     .map_err(|_err| invalid("invalid modern comment y coordinate"))?;
                 comments[*index].position = Some(Position { x, y });
                 Ok(FrameKind::Position)

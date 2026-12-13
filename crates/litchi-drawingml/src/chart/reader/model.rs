@@ -14,8 +14,7 @@ use quick_xml::XmlVersion;
 use quick_xml::encoding::Decoder;
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::name::{Namespace, ResolveResult};
-use quick_xml::reader::Config;
-use quick_xml::reader::NsReader;
+use quick_xml::reader::{Config, NsReader};
 use quick_xml::writer::Writer;
 use std::io::BufRead;
 

@@ -567,12 +567,10 @@ fn inspect_start(
             return invalid_relationship("graphic frame has multiple direct shape IDs");
         }
         current.shape_id = Some(
-            litchi_drawingml::lexical::integer::<u32>(
-                &unqualified_attribute(reader, element, b"id")?.ok_or_else(|| {
-                    animation_relationship_error("graphic frame shape ID is missing")
-                })?,
-            )
-            .map_err(|_err| animation_relationship_error("invalid graphic frame shape ID"))?,
+            unqualified_attribute(reader, element, b"id")?
+                .ok_or_else(|| animation_relationship_error("graphic frame shape ID is missing"))?
+                .parse::<u32>()
+                .map_err(|_err| animation_relationship_error("invalid graphic frame shape ID"))?,
         );
     } else if depth == current.depth + 1
         && is_name(namespace, element.name(), &[A_NS, A_STRICT_NS], b"graphic")

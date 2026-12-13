@@ -775,8 +775,11 @@ fn clone_bounded(source: &[u8], maximum: usize) -> Result<Vec<u8>> {
 }
 
 fn parse_bool(value: &str) -> Result<bool> {
-    litchi_drawingml::lexical::boolean(value)
-        .ok_or_else(|| invalid("readonlyRecommended/@val is not an xsd:boolean"))
+    match value {
+        "true" | "1" => Ok(true),
+        "false" | "0" => Ok(false),
+        _ => Err(invalid("readonlyRecommended/@val is not an xsd:boolean")),
+    }
 }
 
 fn position(reader: &NsReader<&[u8]>, origin: ReaderOrigin) -> Result<usize> {

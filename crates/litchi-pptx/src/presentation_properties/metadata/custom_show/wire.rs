@@ -877,11 +877,10 @@ fn attach_frame(
         FrameKind::Other => {
             parent.children.push(child);
             if parent.kind == FrameKind::SlideIdList && value.local == "sldId" {
-                let id = litchi_drawingml::lexical::integer::<u32>(
-                    find_attribute(&value.attributes, "id")
-                        .ok_or_else(|| invalid("presentation slide is missing its ID"))?,
-                )
-                .map_err(|_err| invalid("presentation slide ID is not a u32"))?;
+                let id = find_attribute(&value.attributes, "id")
+                    .ok_or_else(|| invalid("presentation slide is missing its ID"))?
+                    .parse::<u32>()
+                    .map_err(|_err| invalid("presentation slide ID is not a u32"))?;
                 let relationship_id = find_qualified_relationship_attribute(&value.attributes)
                     .ok_or_else(|| invalid("presentation slide is missing its relationship ID"))?
                     .to_owned();
@@ -902,11 +901,10 @@ fn parse_show_layout(source: &[u8], span: Span, value: &Frame) -> Result<ShowLay
         span.end
     };
     let raw = &source[span.start..raw_end];
-    let id = litchi_drawingml::lexical::integer::<u32>(
-        find_attribute(&value.attributes, "id")
-            .ok_or_else(|| invalid("custom show is missing its ID"))?,
-    )
-    .map_err(|_err| invalid("custom show ID is not a u32"))?;
+    let id = find_attribute(&value.attributes, "id")
+        .ok_or_else(|| invalid("custom show is missing its ID"))?
+        .parse::<u32>()
+        .map_err(|_err| invalid("custom show ID is not a u32"))?;
     let name = find_attribute(&value.attributes, "name")
         .ok_or_else(|| invalid("custom show is missing its name"))?
         .to_owned();

@@ -160,7 +160,8 @@ pub(super) fn parse_recursive_timing_tree(xml: &str, limits: Limits) -> Result<T
                             .ok_or_else(|| invalid("common time node has no container"))?;
                         frame.node.common.id = attribute(element, b"id", reader.decoder())?
                             .map(|value| {
-                                litchi_drawingml::lexical::integer::<u32>(&value)
+                                value
+                                    .parse::<u32>()
                                     .map_err(|_err| invalid("invalid common time-node ID"))
                             })
                             .transpose()?;
@@ -182,13 +183,17 @@ pub(super) fn parse_recursive_timing_tree(xml: &str, limits: Limits) -> Result<T
                             reader.resolver(),
                         )?
                         .map(|value| {
-                            litchi_drawingml::lexical::percentage_in(&value, 0, 100_000)
-                                .map_err(|_| invalid("invalid preset animation bounce percentage"))
-                                .and_then(|n| MotionFraction::new(n as u32))
+                            value
+                                .parse::<u32>()
+                                .map_err(|_err| {
+                                    invalid("invalid preset animation bounce percentage")
+                                })
+                                .and_then(MotionFraction::new)
                         })
                         .transpose()?;
                         if let Some(value) = attribute(element, b"presetID", reader.decoder())? {
-                            let preset_id = litchi_drawingml::lexical::integer::<u32>(&value)
+                            let preset_id = value
+                                .parse::<u32>()
                                 .map_err(|_err| invalid("invalid animation preset ID"))?;
                             let class = PresetClass::parse(
                                 attribute(element, b"presetClass", reader.decoder())?
@@ -197,7 +202,7 @@ pub(super) fn parse_recursive_timing_tree(xml: &str, limits: Limits) -> Result<T
                             )?;
                             let subtype = attribute(element, b"presetSubtype", reader.decoder())?
                                 .map(|v| {
-                                    litchi_drawingml::lexical::integer::<u32>(&v)
+                                    v.parse::<u32>()
                                         .map_err(|_err| invalid("invalid animation preset subtype"))
                                 })
                                 .transpose()?;
@@ -265,12 +270,12 @@ pub(super) fn parse_recursive_timing_tree(xml: &str, limits: Limits) -> Result<T
                         } else if is_presentationml_name(&namespace, element.name(), b"sldTgt") {
                             current.target = Some(ConditionTarget::Slide);
                         } else if is_presentationml_name(&namespace, element.name(), b"tn") {
-                            let id = litchi_drawingml::lexical::integer::<u32>(
-                                &attribute(element, b"val", reader.decoder())?.ok_or_else(
-                                    || invalid("condition time-node target is missing its ID"),
-                                )?,
-                            )
-                            .map_err(|_err| invalid("invalid condition time-node ID"))?;
+                            let id = attribute(element, b"val", reader.decoder())?
+                                .ok_or_else(|| {
+                                    invalid("condition time-node target is missing its ID")
+                                })?
+                                .parse::<u32>()
+                                .map_err(|_err| invalid("invalid condition time-node ID"))?;
                             current.target = Some(ConditionTarget::TimeNode(id));
                         } else if is_presentationml_name(&namespace, element.name(), b"rtn") {
                             current.target = Some(ConditionTarget::Runtime(RuntimeTrigger::parse(

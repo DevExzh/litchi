@@ -227,7 +227,8 @@ pub(super) fn parse_color_position(node: &MiniNode, allow_extreme: bool) -> Resu
         },
         "percent" => {
             let value = parse_position_value(child, "percent color position")?;
-            let number = litchi_drawingml::lexical::number(&value)
+            let number = value
+                .parse::<f64>()
                 .map_err(|_err| invalid_error("invalid  percent color position"))?;
             if !number.is_finite() || !(0.0..=100.0).contains(&number) {
                 return invalid("invalid  percent color position");

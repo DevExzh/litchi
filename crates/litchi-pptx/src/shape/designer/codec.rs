@@ -617,8 +617,11 @@ fn validate_design_attributes(
 }
 
 fn parse_bool(value: &str) -> Result<bool> {
-    litchi_drawingml::lexical::boolean(value)
-        .ok_or_else(|| invalid(format!("unsupported designElem boolean '{value}'")))
+    match value.trim() {
+        "true" | "1" => Ok(true),
+        "false" | "0" => Ok(false),
+        _ => Err(invalid(format!("unsupported designElem boolean '{value}'"))),
+    }
 }
 
 fn is_shape_root(local: &[u8]) -> bool {

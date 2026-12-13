@@ -66,7 +66,7 @@ impl DateTime {
                     "slide synchronization {label} is not numeric"
                 )));
             }
-            litchi_drawingml::lexical::integer::<u32>(text)
+            text.parse::<u32>()
                 .map_err(|_err| invalid(format!("slide synchronization {label} is out of range")))
         };
         let (date, rest) = value.split_once('T').ok_or_else(|| {

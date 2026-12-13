@@ -59,7 +59,8 @@ pub(super) enum TimingValue {
 }
 
 pub(super) fn parse_group_id(value: &str) -> Result<GroupId> {
-    litchi_drawingml::lexical::integer::<u32>(value)
+    value
+        .parse::<u32>()
         .map(GroupId::new)
         .map_err(|_err| invalid("invalid unsigned animation group ID"))
 }
@@ -68,7 +69,8 @@ pub(super) fn parse_build_auto_advance(value: &str) -> Result<Duration> {
     if value == "indefinite" {
         return Ok(Duration::Indefinite);
     }
-    litchi_drawingml::lexical::integer::<u32>(value)
+    value
+        .parse::<u32>()
         .map(Duration::Finite)
         .map_err(|_err| invalid("invalid paragraph build auto-advance time"))
 }
@@ -311,7 +313,8 @@ pub(super) fn parse_timing_value(value: &str) -> Result<TimingValue> {
     if value == "indefinite" {
         return Ok(TimingValue::Indefinite);
     }
-    let value = litchi_drawingml::lexical::integer::<u32>(value)
+    let value = value
+        .parse::<u32>()
         .map_err(|_err| invalid("invalid animation timing value"))?;
     if value > MAX_TIMING_MILLISECONDS {
         return Err(invalid(
@@ -322,19 +325,23 @@ pub(super) fn parse_timing_value(value: &str) -> Result<TimingValue> {
 }
 
 pub(super) fn parse_xml_bool(value: &str) -> Result<bool> {
-    litchi_drawingml::lexical::boolean(value)
-        .ok_or_else(|| invalid("invalid animation boolean value"))
+    match value {
+        "1" | "true" => Ok(true),
+        "0" | "false" => Ok(false),
+        _ => Err(invalid("invalid animation boolean value")),
+    }
 }
 
 pub(super) fn parse_progress(value: &str, name: &str) -> Result<MotionFraction> {
-    let value = litchi_drawingml::lexical::percentage_in(value, 0, 100_000)
-        .map_err(|_| invalid(format!("invalid animation {name} percentage")))?
-        as u32;
+    let value = value
+        .parse::<u32>()
+        .map_err(|_err| invalid(format!("invalid animation {name} percentage")))?;
     MotionFraction::new(value)
 }
 
 pub(super) fn parse_shape_id(value: &str) -> Result<u32> {
-    let id = litchi_drawingml::lexical::integer::<u32>(value)
+    let id = value
+        .parse::<u32>()
         .map_err(|_err| invalid("invalid animation shape target ID"))?;
     if id == 0 {
         return Err(invalid("animation shape target ID must be nonzero"));

@@ -6,12 +6,12 @@
 
 use crate::{Error, Result};
 use litchi_core::xml::ReaderOrigin;
+use litchi_ooxml_common::private::BindingTracker;
 use litchi_ooxml_common::xml::{
     DRAWINGML_NAMESPACE, STRICT_DRAWINGML_NAMESPACE, decode_xml_reference,
 };
 use quick_xml::XmlVersion;
 use quick_xml::events::Event;
-use quick_xml::name::NamespaceResolver;
 use quick_xml::name::{Namespace, QName, ResolveResult};
 use quick_xml::reader::Reader;
 
@@ -52,7 +52,7 @@ fn is_drawingml_name(
 /// Returns an error if the input cannot be read or is malformed.
 pub fn extract(xml_bytes: &[u8], paragraph_separator: Option<char>) -> Result<String> {
     let mut reader = Reader::from_reader(xml_bytes);
-    let mut tracker = NamespaceResolver::default();
+    let mut tracker = BindingTracker::new();
     let mut pending_pop = false;
     let mut result = String::with_capacity(xml_bytes.len() / 8);
     let mut fragment_prefix: Option<Option<Vec<u8>>> = None;
@@ -241,7 +241,7 @@ pub fn scan_ranges(
 
     let mut reader = Reader::from_reader(xml_bytes);
     let origin = ReaderOrigin::of(xml_bytes);
-    let mut tracker = NamespaceResolver::default();
+    let mut tracker = BindingTracker::new();
     let mut pending_pop = false;
     let mut fragment_prefix: Option<Option<Vec<u8>>> = None;
     let mut capture: Option<(usize, usize)> = None;

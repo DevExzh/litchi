@@ -237,10 +237,8 @@ impl SemanticType {
             "comment" => Self::Comment,
             "container" => Self::Container,
             "connector" => Self::Connector,
-            _ => Self::Custom(crate::lexical::integer(value).map_err(|_| {
-                ValueError::SemanticType {
-                    value: value.to_owned(),
-                }
+            _ => Self::Custom(value.parse().map_err(|_| ValueError::SemanticType {
+                value: value.to_owned(),
             })?),
         })
     }
@@ -694,23 +692,45 @@ const fn is_xsd_whitespace(character: char) -> bool {
 }
 
 fn is_xsd_decimal(value: &str) -> bool {
-    crate::lexical::is_decimal(value)
+    let collapsed = collapse_xsd_whitespace(value);
+    let value = collapsed.as_ref();
+    let value = value.strip_prefix(['+', '-']).unwrap_or(value);
+    if value.is_empty() {
+        return false;
+    }
+    let mut parts = value.split('.');
+    let integer = parts.next().unwrap_or_default();
+    let fraction = parts.next();
+    if parts.next().is_some() {
+        return false;
+    }
+    integer.chars().all(|character| character.is_ascii_digit())
+        && fraction.is_none_or(|part| part.chars().all(|character| character.is_ascii_digit()))
+        && (fraction.is_some() || !integer.is_empty())
+        && (fraction.is_none_or(|part| !part.is_empty()) || !integer.is_empty())
 }
 
 fn is_xsd_boolean(value: &str) -> bool {
-    crate::lexical::boolean(value).is_some()
+    let collapsed = collapse_xsd_whitespace(value);
+    matches!(collapsed.as_ref(), "true" | "false" | "1" | "0")
 }
 
 fn canonical_boolean(value: &str) -> &'static str {
-    if crate::lexical::boolean(value) == Some(true) {
-        "true"
-    } else {
-        "false"
+    match value {
+        "true" | "1" => "true",
+        _ => "false",
     }
 }
 
 fn is_bounded_integer(value: &str, minimum: i32, maximum: i32) -> bool {
-    crate::lexical::integer::<i32>(value).is_ok_and(|value| (minimum..=maximum).contains(&value))
+    let collapsed = collapse_xsd_whitespace(value);
+    let value = collapsed.as_ref();
+    let digits = value.strip_prefix(['+', '-']).unwrap_or(value);
+    !digits.is_empty()
+        && digits.chars().all(|character| character.is_ascii_digit())
+        && value
+            .parse::<i32>()
+            .is_ok_and(|value| (minimum..=maximum).contains(&value))
 }
 
 fn is_rgb_hex(value: &str) -> bool {

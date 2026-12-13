@@ -1759,17 +1759,17 @@ fn only_attrs(n: &Node, allowed: &[(&str, &str)]) -> Result<()> {
     Ok(())
 }
 fn bool_opt(n: &Node, l: &str) -> Result<Option<bool>> {
-    attr_opt(n, "", l)?
-        .map(|s| {
-            litchi_drawingml::lexical::boolean(&s)
-                .ok_or_else(|| invalid(format!("invalid boolean '{l}'")))
-        })
-        .transpose()
+    match attr_opt(n, "", l)?.as_deref() {
+        None => Ok(None),
+        Some("1" | "true") => Ok(Some(true)),
+        Some("0" | "false") => Ok(Some(false)),
+        _ => Err(invalid(format!("invalid boolean '{l}'"))),
+    }
 }
 fn u32_opt(n: &Node, l: &str) -> Result<Option<u32>> {
     attr_opt(n, "", l)?
         .map(|v| {
-            litchi_drawingml::lexical::integer(&v)
+            v.parse()
                 .map_err(|_err| invalid(format!("invalid integer '{l}'")))
         })
         .transpose()

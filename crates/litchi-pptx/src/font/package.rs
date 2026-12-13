@@ -605,9 +605,13 @@ pub(super) fn embedding_enabled(xml: &[u8]) -> Result<bool> {
                         let value = attribute
                             .decoded_and_normalized_value(XmlVersion::Implicit1_0, reader.decoder())
                             .map_err(xml_error)?;
-                        return litchi_drawingml::lexical::boolean(value.as_ref()).ok_or_else(
-                            || invalid(format!("invalid embedTrueTypeFonts boolean '{value}'")),
-                        );
+                        return match value.as_ref() {
+                            "1" | "true" => Ok(true),
+                            "0" | "false" => Ok(false),
+                            _ => Err(invalid(format!(
+                                "invalid embedTrueTypeFonts boolean '{value}'"
+                            ))),
+                        };
                     }
                 }
                 return Ok(false);

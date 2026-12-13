@@ -615,9 +615,7 @@ fn valid_cue_setting(kind: CueSettingKind, value: &str) -> Result<()> {
         CueSettingKind::Region => identifier(value),
         CueSettingKind::Line => {
             let (position, align) = comma(value);
-            (position == "auto"
-                || litchi_drawingml::lexical::integer::<i64>(position).is_ok()
-                || percentage(position))
+            (position == "auto" || position.parse::<i64>().is_ok() || percentage(position))
                 && align.is_none_or(|value| matches!(value, "start" | "center" | "end"))
         },
         CueSettingKind::Position => {
@@ -639,9 +637,7 @@ fn valid_region_setting(kind: RegionSettingKind, value: &str) -> Result<()> {
     let valid = match kind {
         RegionSettingKind::Id => identifier(value),
         RegionSettingKind::Width => percentage(value),
-        RegionSettingKind::Lines => {
-            litchi_drawingml::lexical::integer::<u64>(value).is_ok_and(|value| value > 0)
-        },
+        RegionSettingKind::Lines => value.parse::<u64>().is_ok_and(|value| value > 0),
         RegionSettingKind::RegionAnchor | RegionSettingKind::ViewportAnchor => value
             .split_once(',')
             .is_some_and(|(x, y)| percentage(x) && percentage(y)),
@@ -905,7 +901,12 @@ fn write_time(out: &mut Vec<u8>, value: u64) {
     );
 }
 fn percentage(value: &str) -> bool {
-    value.ends_with('%') && litchi_drawingml::lexical::percentage_in(value, 0, 100_000).is_ok()
+    value.strip_suffix('%').is_some_and(|v| {
+        !v.is_empty()
+            && !v.contains(['e', 'E'])
+            && v.parse::<f64>()
+                .is_ok_and(|n| n.is_finite() && (0.0..=100.0).contains(&n))
+    })
 }
 fn identifier(value: &str) -> bool {
     !value.is_empty() && !value.contains("-->") && !value.chars().any(char::is_whitespace)

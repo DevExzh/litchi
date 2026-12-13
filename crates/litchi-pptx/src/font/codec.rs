@@ -363,7 +363,8 @@ pub(super) fn parse_descriptor(
     font.pitch_family = attrs
         .get("pitchFamily")
         .map(|value| {
-            litchi_drawingml::lexical::integer::<u8>(value)
+            value
+                .parse::<u8>()
                 .map_err(|_err| invalid(format!("invalid pitchFamily value '{value}'")))
                 .and_then(PitchFamily::from_wire)
         })
@@ -371,7 +372,8 @@ pub(super) fn parse_descriptor(
     font.charset = attrs
         .get("charset")
         .map(|value| {
-            litchi_drawingml::lexical::integer::<i8>(value)
+            value
+                .parse::<i8>()
                 .map_err(|_err| invalid(format!("invalid charset byte value '{value}'")))
                 .map(Charset::from_wire)
         })

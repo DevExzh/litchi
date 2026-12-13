@@ -11,9 +11,9 @@ use crate::chart::types::DisplayBlanks;
 use crate::{Error, Result};
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use litchi_ooxml_common::xml::is_drawingml_chart_name;
-use litchi_ooxml_common::xml::namespace::NsReader;
 use quick_xml::events::Event;
 use quick_xml::name::ResolveResult;
+use quick_xml::reader::NsReader;
 
 /// Where the chart fragment check is relative to the fragment's one chart element. Nesting inside the root is not
 /// part of it: the depth counter holds that.
@@ -41,7 +41,7 @@ enum RootPhase {
 }
 
 fn validate_chart_xml_fragment(xml: &[u8], expected_root: &[u8], description: &str) -> Result<()> {
-    let mut reader = NsReader::strict(xml);
+    let mut reader = NsReader::from_reader(xml);
     let mut buffer = Vec::new();
     let mut depth = 0usize;
     let mut phase = RootPhase::Prolog;

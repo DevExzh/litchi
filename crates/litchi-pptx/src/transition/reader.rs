@@ -765,9 +765,8 @@ fn tolerate<T>(parsed: Result<T>, repairs: &mut ToleranceReport) -> Result<Optio
 /// [`TransitionDefect::AttributeToken`].
 fn tolerate_ms(value: &str, field: &str, repairs: &mut ToleranceReport) -> Result<Option<Ms>> {
     let token = xsd_token_atom(value).unwrap_or("");
-    let magnitude = token.strip_prefix('+').unwrap_or(token);
-    if !magnitude.is_empty() && magnitude.bytes().all(|byte| byte.is_ascii_digit()) {
-        let parsed = litchi_drawingml::lexical::integer::<u64>(token).unwrap_or(u64::MAX);
+    if !token.is_empty() && token.bytes().all(|byte| byte.is_ascii_digit()) {
+        let parsed = token.parse::<u64>().unwrap_or(u64::MAX);
         if parsed > u64::from(super::MAX_MS) {
             repairs.record(
                 TransitionDefect::TimeClamped,
@@ -786,7 +785,8 @@ fn parse_offset(value: &str, field: &str) -> Result<Offset> {
 
 fn parse_bounded_ms(value: &str, field: &str) -> Result<Ms> {
     let value = xsd_token_atom(value).unwrap_or("");
-    let parsed = litchi_drawingml::lexical::integer::<u64>(value)
+    let parsed = value
+        .parse::<u64>()
         .map_err(|_err| Error::Invalid(format!("invalid {field} '{value}'")))?;
     let parsed = u32::try_from(parsed)
         .map_err(|_err| Error::Invalid(format!("{field} '{value}' is outside its domain")))?;
@@ -794,8 +794,9 @@ fn parse_bounded_ms(value: &str, field: &str) -> Result<Ms> {
 }
 
 fn parse_bool(value: &str, attribute: &str) -> Result<bool> {
-    match litchi_drawingml::lexical::boolean(value) {
-        Some(value) => Ok(value),
+    match xsd_token_atom(value) {
+        Some("1" | "true") => Ok(true),
+        Some("0" | "false") => Ok(false),
         _ => Err(Error::Invalid(format!(
             "invalid boolean value '{value}' for transition attribute '{attribute}'"
         ))),
@@ -999,12 +1000,12 @@ fn parse_morph(value: &str) -> Result<Morph> {
 fn parse_spokes(element: &BytesStart<'_>, decoder: Decoder) -> Result<Spokes> {
     let value = unqualified_attribute_value(element, b"spokes", decoder)?
         .unwrap_or_else(|| "4".to_string());
-    match litchi_drawingml::lexical::integer::<u32>(&value) {
-        Ok(1) => Ok(Spokes::One),
-        Ok(2) => Ok(Spokes::Two),
-        Ok(3) => Ok(Spokes::Three),
-        Ok(4) => Ok(Spokes::Four),
-        Ok(8) => Ok(Spokes::Eight),
+    match xsd_token_atom(&value) {
+        Some("1") => Ok(Spokes::One),
+        Some("2") => Ok(Spokes::Two),
+        Some("3") => Ok(Spokes::Three),
+        Some("4") => Ok(Spokes::Four),
+        Some("8") => Ok(Spokes::Eight),
         _ => Err(Error::Invalid(format!(
             "wheel transition spoke count '{value}' is not supported by PowerPoint"
         ))),
@@ -1026,8 +1027,7 @@ fn unsupported_spokes(
     let Some(value) = unqualified_attribute_value(element, b"spokes", decoder)? else {
         return Ok(None);
     };
-    let count = xsd_token_atom(&value)
-        .and_then(|token| litchi_drawingml::lexical::integer::<u32>(token).ok());
+    let count = xsd_token_atom(&value).and_then(|token| token.parse::<u32>().ok());
     Ok(count.filter(|count| !matches!(count, 1..=4 | 8)))
 }
 

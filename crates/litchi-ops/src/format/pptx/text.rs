@@ -98,15 +98,6 @@ pub(crate) fn cell_body(item: &TableItem) -> Result<Option<Body>> {
     }
 }
 
-/// The same projection used by the cell format and its run addresses.
-pub(super) fn display_cell_body(item: &TableItem) -> Result<Option<Body>> {
-    let table = table(&item.table.handle)?;
-    match table.cell(item.row as usize, item.column as usize)? {
-        Some(cell) => Ok(cell.display_text_body()?.map(|view| view.body)),
-        None => Ok(None),
-    }
-}
-
 /// The value of a table cell property.
 pub(crate) fn cell_value(
     properties: &litchi_pptx::table::CellProperties,

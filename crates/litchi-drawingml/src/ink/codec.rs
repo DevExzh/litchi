@@ -4,11 +4,11 @@ use std::{fmt, io::Write, sync::Arc};
 
 use litchi_core::xml::ReaderOrigin;
 use litchi_ooxml_common::xml_name::is_qualified_name;
-use quick_xml::reader::NsReader;
 use quick_xml::{
     XmlVersion,
     events::{BytesDecl, BytesRef, BytesStart, Event},
     name::{Namespace, QName, ResolveResult},
+    reader::NsReader,
 };
 
 use crate::{Error, Result};
@@ -1259,7 +1259,8 @@ fn validate_link<R: std::io::BufRead>(
         if reference.starts_with('{') {
             let _ = Guid::new(reference).map_err(value_error)?;
         } else {
-            crate::lexical::integer::<u32>(&reference)
+            reference
+                .parse::<u32>()
                 .map_err(|_| invalid("InkML link ref is invalid"))?;
         }
     }
@@ -1290,7 +1291,8 @@ fn ensure_typed_limit(kind: crate::LimitKind, observed: usize, maximum: usize) -
 fn parse_int(value: Option<String>, name: &'static str) -> Result<Option<i32>> {
     value
         .map(|value| {
-            crate::lexical::integer::<i32>(&value)
+            value
+                .parse::<i32>()
                 .map_err(|_| value_error(ValueError::Integer { name }))
         })
         .transpose()
@@ -1305,10 +1307,7 @@ fn validate_points(value: &str) -> std::result::Result<(), ()> {
         let mut pieces = point.split(',');
         let x = pieces.next().ok_or(())?;
         let y = pieces.next().ok_or(())?;
-        if pieces.next().is_some()
-            || crate::lexical::integer::<i64>(x).is_err()
-            || crate::lexical::integer::<i64>(y).is_err()
-        {
+        if pieces.next().is_some() || x.parse::<i64>().is_err() || y.parse::<i64>().is_err() {
             return Err(());
         }
         count += 1;

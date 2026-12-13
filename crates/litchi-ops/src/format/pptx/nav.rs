@@ -375,7 +375,7 @@ impl<'f> Nav<'f> {
         cell: &TableItem,
         select: Select<'_>,
     ) -> Result<Lookup<Node<'f>, GapSpec>> {
-        let Some(body) = text::display_cell_body(cell)? else {
+        let Some(body) = text::cell_body(cell)? else {
             return Ok(Lookup::Missing);
         };
         let Some(packed) = CellRef::new(cell.row, cell.column) else {
@@ -563,7 +563,7 @@ impl<'f> Nav<'f> {
                 if !identity.key.eq_ignore_ascii_case("id") {
                     return Ok(Lookup::NotApplicable);
                 }
-                let Ok(id) = litchi_drawingml::lexical::integer::<u32>(value) else {
+                let Ok(id) = value.trim().parse::<u32>() else {
                     return Ok(Lookup::Missing);
                 };
                 found = summary.series.iter().position(|series| series.index == id);

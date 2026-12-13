@@ -97,7 +97,7 @@ impl FromStr for AdjustValue {
         if token.is_empty() {
             return Err(invalid("custom geometry value is empty"));
         }
-        if let Ok(value) = crate::lexical::integer::<i64>(&token) {
+        if let Ok(value) = token.parse::<i64>() {
             return Ok(Self::Value(value));
         }
         Ok(Self::Guide(token))

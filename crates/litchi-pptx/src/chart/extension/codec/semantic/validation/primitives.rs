@@ -62,7 +62,8 @@ pub(super) fn parse_nonnegative_or_auto(value: &str, label: &str) -> Result<Doub
     if value == "auto" {
         return Ok(DoubleOrAutomatic::Automatic);
     }
-    let number = litchi_drawingml::lexical::number(value)
+    let number = value
+        .parse::<f64>()
         .map_err(|_err| invalid_error(format!("invalid  {label}")))?;
     if number.is_nan() || number < 0.0 {
         return invalid(format!("invalid  {label}"));
@@ -74,7 +75,8 @@ pub(super) fn parse_positive_or_auto(value: &str, label: &str) -> Result<DoubleO
     if value == "auto" {
         return Ok(DoubleOrAutomatic::Automatic);
     }
-    let number = litchi_drawingml::lexical::number(value)
+    let number = value
+        .parse::<f64>()
         .map_err(|_err| invalid_error(format!("invalid  {label}")))?;
     if number.is_nan() || number <= 0.0 {
         return invalid(format!("invalid  {label}"));

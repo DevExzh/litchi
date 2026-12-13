@@ -71,7 +71,7 @@ impl FromStr for Id {
 
     fn from_str(value: &str) -> std::result::Result<Self, Self::Err> {
         let value = value.trim_matches([' ', '\t', '\r', '\n']);
-        if let Ok(number) = crate::lexical::integer::<i32>(value) {
+        if let Ok(number) = value.parse::<i32>() {
             return Ok(Self::Number(number));
         }
         parse_guid(value).map(Self::Guid)

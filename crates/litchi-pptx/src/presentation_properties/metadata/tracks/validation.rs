@@ -98,8 +98,11 @@ pub(crate) fn validate_relationship_id(value: &str, label: &str, limits: Limits)
 }
 
 pub(crate) fn parse_boolean(value: &str, label: &str) -> Result<bool> {
-    litchi_drawingml::lexical::boolean(value)
-        .ok_or_else(|| invalid(format!("{label} is not an XML boolean")))
+    match value {
+        "true" | "1" => Ok(true),
+        "false" | "0" => Ok(false),
+        _ => Err(invalid(format!("{label} is not an XML boolean"))),
+    }
 }
 
 fn bounded(value: &str, _label: &str, limits: Limits) -> Result<()> {

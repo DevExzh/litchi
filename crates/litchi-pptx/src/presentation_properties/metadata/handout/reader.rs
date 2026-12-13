@@ -73,8 +73,11 @@ fn attribute(element: &BytesStart<'_>, key: &[u8], decoder: Decoder) -> Result<O
 }
 
 fn boolean(value: &str) -> Result<bool> {
-    litchi_drawingml::lexical::boolean(value)
-        .ok_or_else(|| invalid("invalid handout header/footer Boolean"))
+    match value {
+        "1" | "true" => Ok(true),
+        "0" | "false" => Ok(false),
+        _ => Err(invalid("invalid handout header/footer Boolean")),
+    }
 }
 
 impl Parser {
