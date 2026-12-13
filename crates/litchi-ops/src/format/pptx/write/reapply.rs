@@ -267,11 +267,16 @@ impl Pptx {
             count,
             limits.max_expanded_targets(),
         )?;
-        bound(LimitKind::StagedBytes, bytes, limits.max_staged_bytes())?;
+        let reserved = count.saturating_mul(bytes);
+        bound(LimitKind::StagedBytes, reserved, limits.max_staged_bytes())?;
         if remaining.is_empty() {
             canonical_noop(self, count, native_snapshot_budget(limits)).map(Some)
         } else {
-            self.set_inner(target.clone(), remaining, limits).map(Some)
+            // Fields omitted from the native assignments still belong to
+            // this mutation. Give its writer only the unspent allowance.
+            let remaining_limits = limits.with_staged_budget(limits.max_staged_bytes() - reserved);
+            self.set_inner(target.clone(), remaining, &remaining_limits)
+                .map(Some)
         }
     }
 }
