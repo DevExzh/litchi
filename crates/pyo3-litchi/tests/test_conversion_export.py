@@ -38,6 +38,13 @@ class ConversionExportTests(unittest.TestCase):
             with self.assertRaises(L.LitchiError):
                 source.convert_to(target, on_loss=L.OnLoss.Fail, verify_output=False)
 
+    def test_strict_word_readback_checks_section_defaults(self) -> None:
+        source = L.open_bytes(br"{\rtf1\ansi \gutter720\sectd Invoice}")
+        for target in (L.FileFormat.Doc, L.FileFormat.Docx):
+            self.assertFalse(source.convert_to(target).report.findings)
+            with self.assertRaisesRegex(L.LitchiError, "OutputNotEquivalent"):
+                source.convert_to(target, on_loss=L.OnLoss.Fail, verify_output=False)
+
     def test_rtf_unicode_fallback_visibility(self) -> None:
         source = L.open_bytes(br"{\rtf1\ansi {\uc1 A\u233\v HiddenText}Visible}")
         for target in (L.FileFormat.Doc, L.FileFormat.Docx):

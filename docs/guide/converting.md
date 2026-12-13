@@ -51,6 +51,13 @@ table cells, unverified inline image sizes and visible local hyperlink
 results in binary DOC require findings. Strict mode also checks nonvisual
 content such as comments and document properties.
 
+After writing the DOC or DOCX in memory, strict mode reopens it and compares
+the effective properties against the source. An unknown or different value
+refuses publication with `OutputNotEquivalent`. For example, omitted widow
+control in ODT can change where Word breaks a page. This comparison still
+runs when `verify_output` is disabled. The default policy skips the comparison,
+so an empty report alone cannot predict strict publication.
+
 The default policy returns an `UnverifiedRendering` finding for combinations
 outside the verified contexts. Check for `AmbiguousUnicodeFallback` before
 sharing an RTF conversion. Litchi counts a control in the Unicode fallback
