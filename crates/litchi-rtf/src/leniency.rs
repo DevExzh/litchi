@@ -671,7 +671,12 @@ impl ToleranceReport {
         let mut pending = targets.iter().copied().peekable();
         let mut scalars = 0u64;
         for (index, _) in view.char_indices() {
-            while let Some(target) = pending.next_if(|target| *target <= index as u64) {
+            while let Some(target) = pending
+                .peek()
+                .is_some_and(|&target| target <= index as u64)
+                .then(|| pending.next())
+                .flatten()
+            {
                 mapped.push((target, scalars));
             }
             if pending.peek().is_none() {
