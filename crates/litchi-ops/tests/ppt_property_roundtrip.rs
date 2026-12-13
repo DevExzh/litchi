@@ -1093,6 +1093,26 @@ fn attached_connector_refuses_layout_changes_but_keeps_line_formatting() {
     assert_eq!(props(&changed, p)["x"], before["x"]);
     let free = set(&open(CONNECTORS), p, &["x=22pt"]);
     assert_eq!(props(&free, p)["x"], "22pt");
+
+    // A solver entry can outlive one or both connections. Shape ID zero
+    // leaves the corresponding endpoint free, regardless of its site ID.
+    for (start, end) in [(0u32, 2052u32), (2051, 0), (0, 0)] {
+        bytes[i + 44..i + 48].copy_from_slice(&start.to_le_bytes());
+        bytes[i + 48..i + 52].copy_from_slice(&end.to_le_bytes());
+        let file = litchi_ops::open_bytes(bytes.clone()).unwrap();
+        if start == 0 && end == 0 {
+            let changed = set(
+                &file,
+                p,
+                &["x=22pt", "y=66pt", "width=120pt", "height=40pt"],
+            );
+            assert_eq!(props(&changed, p)["x"], "22pt");
+        } else {
+            let err = file.set(p, wire_entries(&["x=22pt"][..])).unwrap_err();
+            assert_eq!(err.code(), Code::UnsupportedCapability);
+            assert_eq!(file.to_bytes().unwrap(), bytes);
+        }
+    }
 }
 
 #[test]

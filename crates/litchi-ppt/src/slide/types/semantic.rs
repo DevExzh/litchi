@@ -581,11 +581,13 @@ impl Slide<'_> {
                     if record.kind() != RecordKind::ConnectorRule {
                         continue;
                     }
+                    // Producers keep a solver record after disconnection.
+                    // Site numbers alone do not identify an attached shape.
                     if let rule::Rule::Connector(c) = rule::from_record(record, limits)?
                         && c.connector_shape_id() == id
                         && [c.start_shape_id(), c.end_shape_id()]
                             .iter()
-                            .any(|&endpoint| endpoint != u32::MAX)
+                            .any(|&endpoint| !matches!(endpoint, 0 | u32::MAX))
                     {
                         return Ok(true);
                     }
