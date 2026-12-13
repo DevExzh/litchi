@@ -47,17 +47,21 @@ pub fn load<'a>(package: &'a OpcPackage, part_name: &str) -> Result<Part<'a>> {
     Part::from_part(package.get_part(&uri)?)
 }
 
-/// Resolve all ordinary charts directly related to a slide or other source part.
+/// Resolve ordinary charts in producer relationship ID order, matching
+/// source-backed slide enumeration.
 ///
 /// # Errors
 ///
 /// Returns an error if the operation fails.
 pub fn related<'a>(package: &'a OpcPackage, source: &dyn OpcPart) -> Result<Vec<Part<'a>>> {
-    let mut charts = Vec::new();
-    for relationship in source.rels().iter() {
-        if !is_relationship_type(relationship.reltype(), rt::CHART, "chart") {
-            continue;
-        }
+    let mut relationships: Vec<_> = source
+        .rels()
+        .iter()
+        .filter(|r| is_relationship_type(r.reltype(), rt::CHART, "chart"))
+        .collect();
+    relationships.sort_unstable_by(|a, b| a.r_id().cmp(b.r_id()));
+    let mut charts = Vec::with_capacity(relationships.len());
+    for relationship in relationships {
         if relationship.is_external() {
             return Err(Error::Relationship(
                 "chart relationships cannot be external".to_owned(),
@@ -118,4 +122,37 @@ fn next_uri(package: &OpcPackage) -> Result<PackURI> {
 fn uri(value: &str, label: &str) -> Result<PackURI> {
     let _ = label;
     PackURI::new(value).map_err(Error::Uri)
+}
+
+#[cfg(test)]
+#[test]
+fn chart_relationships_follow_the_same_order_as_source_slides() {
+    let mut package = OpcPackage::new();
+    let mut owner = BlobPart::new(
+        PackURI::new("/ppt/slides/slide1.xml").unwrap(),
+        "text/xml".into(),
+        Vec::new(),
+    );
+    for n in (1..=12).rev() {
+        let name = format!("chart{n:02}.xml");
+        package.add_part(Box::new(BlobPart::new(
+            PackURI::new(format!("/ppt/charts/{name}")).unwrap(),
+            CONTENT_TYPE.to_owned(),
+            Vec::new(),
+        )));
+        owner.rels_mut().add_relationship(
+            rt::CHART.to_owned(),
+            format!("../charts/{name}"),
+            format!("rId{n:02}"),
+            false,
+        );
+    }
+    let charts = related(&package, &owner).unwrap();
+    assert_eq!(charts.len(), 12);
+    for (i, part) in charts.iter().enumerate() {
+        assert_eq!(
+            part.part().partname().as_str(),
+            format!("/ppt/charts/chart{:02}.xml", i + 1)
+        );
+    }
 }
