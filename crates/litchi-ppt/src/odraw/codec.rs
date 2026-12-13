@@ -660,27 +660,10 @@ fn text_from_container(
     let max_records = usize::try_from(limits.max_records).unwrap_or(usize::MAX);
     let max_depth = usize::from(limits.max_depth);
 
-    // Keep the drawing and its root group's cursors on the stack. Only
-    // nested groups need more space, bounded by the caller's depth limit.
-    let mut parents = [None, None];
-    let mut groups = Vec::new();
-    let mut depth = 0usize;
-    let mut cursor = container.children();
+    let mut pending = Vec::new();
+    frame_children(container.children(), 0, &mut pending, max_records)?;
     let mut visited = 0usize;
-    loop {
-        let Some(record) = cursor.next() else {
-            let Some(parent) = groups
-                .pop()
-                .or_else(|| parents.iter_mut().rev().find_map(Option::take))
-            else {
-                break;
-            };
-            depth -= 1;
-            cursor = parent;
-            continue;
-        };
-        let record = record?;
-
+    while let Some(child) = pending.pop() {
         visited = visited.checked_add(1).ok_or(Error::Limit {
             kind: SourceLimitKind::Events,
             observed: usize::MAX,
@@ -694,17 +677,17 @@ fn text_from_container(
             });
         }
 
-        if record.kind() == RecordKind::ClientTextbox {
+        if child.kind == DrawingChildKind::Text {
             let before = text.len();
             match outline {
                 None => text_from_ppt_records(
-                    record.data(),
+                    child.payload,
                     text,
                     limits.max_records,
                     usize::from(limits.max_depth),
                 )?,
                 Some(bodies) => {
-                    match textbox_text_records(record.data(), bodies, limits.max_records)? {
+                    match textbox_text_records(child.payload, bodies, limits.max_records)? {
                         TextRecords::Inline(payload) => text_from_ppt_records(
                             payload,
                             text,
@@ -731,7 +714,8 @@ fn text_from_container(
             continue;
         }
 
-        if record.is_container() {
+        if child.kind == DrawingChildKind::Container {
+            let depth = usize::from(child.depth);
             if depth >= max_depth {
                 return Err(Error::Limit {
                     kind: SourceLimitKind::Depth,
@@ -739,16 +723,65 @@ fn text_from_container(
                     maximum: max_depth,
                 });
             }
-            let nested = Container::try_new(record)?;
-            if let Some(slot) = parents.get_mut(depth) {
-                *slot = Some(cursor);
-            } else {
-                groups.push(cursor);
-            }
-            depth += 1;
-            cursor = nested.children();
+            frame_children(
+                litchi_odraw::Children::new(child.payload, limits),
+                child.depth + 1,
+                &mut pending,
+                max_records,
+            )?;
         }
     }
+    Ok(())
+}
+
+#[derive(PartialEq, Eq)]
+enum DrawingChildKind {
+    Text,
+    Container,
+    Other,
+}
+
+// Siblings share their drawing's limits. Retain just their borrowed payloads
+// and traversal state, including non-text atoms which consume an event.
+struct DrawingChild<'a> {
+    payload: &'a [u8],
+    depth: u16,
+    kind: DrawingChildKind,
+}
+
+fn frame_children<'a>(
+    children: litchi_odraw::Children<'a>,
+    depth: u16,
+    pending: &mut Vec<DrawingChild<'a>>,
+    max_records: usize,
+) -> Result<()> {
+    // Check all direct child frames before entering a nested container.
+    // Pending siblings, including those of ancestors, count toward the PPT
+    // event ceiling before the OfficeArt iterator's result is inspected.
+    let start = pending.len();
+    for child in children {
+        if pending.len() >= max_records {
+            return Err(Error::Limit {
+                kind: SourceLimitKind::Events,
+                observed: pending.len().saturating_add(1),
+                maximum: max_records,
+            });
+        }
+        let record = child?;
+        let kind = if record.kind() == RecordKind::ClientTextbox {
+            DrawingChildKind::Text
+        } else if record.is_container() {
+            DrawingChildKind::Container
+        } else {
+            DrawingChildKind::Other
+        };
+        pending.push(DrawingChild {
+            payload: record.data(),
+            depth,
+            kind,
+        });
+    }
+    pending[start..].reverse();
     Ok(())
 }
 
