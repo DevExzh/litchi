@@ -222,3 +222,213 @@ fn an_unproven_local_change_keeps_existing_rewrite_guards() {
     assert_refused(&patch, "set_text_properties");
     assert!(after.to_bytes().unwrap() != source.to_bytes().unwrap());
 }
+
+fn paragraph_deck() -> Package {
+    use litchi_pptx::builder::Builder;
+    let mut builder = Builder::new().unwrap();
+    for _ in 0..2 {
+        let slide = builder.presentation().unwrap().add_slide().unwrap();
+        for x in [200, 300, 500] {
+            slide.add_text_box("Original", x, 0, 100, 200);
+        }
+    }
+    let bytes = builder.build().unwrap().to_bytes().unwrap();
+    rewrite_slides(&bytes, |xml| {
+        let body = concat!(
+            "<p:txBody><a:bodyPr/><a:lstStyle/>",
+            "<a:p><a:r><a:t>Original</a:t></a:r></a:p>",
+            "<a:p><a:r><a:t>more</a:t></a:r></a:p></p:txBody>",
+        );
+        let mut output = String::new();
+        for section in xml.split_inclusive("</p:txBody>") {
+            if let Some((prefix, _)) = section.split_once("<p:txBody>") {
+                output.push_str(prefix);
+                output.push_str(body);
+            } else {
+                output.push_str(section);
+            }
+        }
+        assert_eq!(output.matches(body).count(), 3);
+        output
+    })
+}
+
+fn rewrite_slides(input: &[u8], rewrite: impl Fn(&str) -> String) -> Package {
+    use soapberry_zip::office::{
+        ArchiveLimits, ArchiveReader, StreamingArchiveLimits, StreamingArchiveWriter,
+    };
+    let archive = ArchiveReader::new(input, ArchiveLimits::default()).unwrap();
+    let mut writer = StreamingArchiveWriter::new(StreamingArchiveLimits::default());
+    for name in archive.file_names() {
+        let mut bytes = archive.read(name).unwrap();
+        if name.starts_with("ppt/slides/slide") && name.ends_with(".xml") {
+            bytes = rewrite(std::str::from_utf8(&bytes).unwrap()).into_bytes();
+        }
+        writer.write_stored(name, &bytes).unwrap();
+    }
+    let bytes = writer.finish().unwrap().into_inner();
+    Package::from_read_at(Arc::new(OwnedSource::new(bytes))).unwrap()
+}
+
+fn edit_step(edit: &mut Edit, operation: &str) -> litchi_pptx::Result<()> {
+    use litchi_pptx::opened::{ShapePropertiesReplacement, ShapeTextReplacement};
+
+    let one = Position::new(1);
+    let text = [ShapeTextReplacement::at(1, "fresh")];
+    let bounds = [ShapePropertiesReplacement::new(one).with_bounds((5, 10, 500, 600))];
+    match operation {
+        "bold second" => {
+            let bold = TextProperties::default().with_bold(Some(true));
+            edit.set_text_properties(
+                0,
+                &[TextAssignment::new(TextTarget::Shape { shape: one }, bold)],
+            )?;
+        },
+        "first" => {
+            edit.set_shape_text(0, 0usize, "fresh")?;
+        },
+        "second" => {
+            edit.set_shape_text(0, 1usize, "fresh")?;
+        },
+        "multiline" => {
+            edit.set_shape_text(0, 1usize, "Alpha\nBeta")?;
+        },
+        "text batch" => {
+            edit.set_shape_texts(0, &text)?;
+        },
+        "text chunks" => {
+            edit.set_shape_text_chunks(0, &[&text])?;
+        },
+        "bounds" => {
+            edit.set_shape_properties(0, &bounds)?;
+        },
+        "bounds chunks" => {
+            edit.set_shape_property_chunks(0, &[&bounds])?;
+        },
+        "remove" => {
+            edit.remove_shape(0, 2usize)?;
+        },
+        "other slide" => {
+            edit.set_shape_text(1, 0usize, "fresh")?;
+        },
+        _ => return stage(edit, operation),
+    }
+    Ok(())
+}
+
+fn check_sequence(source: &Package, steps: &[&str]) -> Vec<u8> {
+    let input = source.to_bytes().unwrap();
+    let mut edit = source.edit().unwrap();
+    for &step in steps {
+        edit_step(&mut edit, step).unwrap_or_else(|e| panic!("{steps:?} failed at {step}: {e}"));
+    }
+    let (after, patch) = edit.commit().unwrap().into_parts();
+    let output = after.to_bytes().unwrap();
+    assert!(
+        source
+            .apply(&patch)
+            .unwrap()
+            .into_package()
+            .to_bytes()
+            .unwrap()
+            == output
+    );
+    assert!(
+        after
+            .apply(&patch.inverse())
+            .unwrap()
+            .into_package()
+            .to_bytes()
+            .unwrap()
+            == input
+    );
+    if let Ok(bytes) = patch.to_bytes() {
+        let forward = Patch::from_bytes(&bytes).unwrap();
+        let inverse = Patch::from_bytes(&patch.inverse().to_bytes().unwrap()).unwrap();
+        let applied = source.apply(&forward).unwrap().into_package();
+        assert!(applied.to_bytes().unwrap() == output);
+        assert!(
+            applied
+                .apply(&inverse)
+                .unwrap()
+                .into_package()
+                .to_bytes()
+                .unwrap()
+                == input
+        );
+    } else {
+        let local = steps
+            .iter()
+            .find(|op| LOCAL.contains(op) || **op == "bold second")
+            .unwrap();
+        let operation = if *local == "bold second" {
+            "set_text_properties"
+        } else {
+            local
+        };
+        assert_refused(&patch, operation);
+    }
+    assert!(source.to_bytes().unwrap() == input);
+    output
+}
+
+#[test]
+fn transition_and_plain_text_compose_in_either_order() {
+    let chart = include_bytes!("../../../test-data/ooxml/pptx/line-chart.pptx");
+    let chart = Package::from_read_at(Arc::new(OwnedSource::new(chart.to_vec()))).unwrap();
+    for source in [chart, paragraph_deck()] {
+        let first = check_sequence(&source, &["first", "set_slide_transition"]);
+        let second = check_sequence(&source, &["set_slide_transition", "first"]);
+        assert!(first == second);
+    }
+}
+
+#[test]
+fn bold_and_text_on_the_same_two_paragraph_shape_compose_in_either_order() {
+    let source = paragraph_deck();
+    check_sequence(&source, &["bold second", "second"]);
+    check_sequence(&source, &["second", "bold second"]);
+}
+
+#[test]
+fn generated_local_edit_orders_preserve_save_undo_and_transport() {
+    let source = paragraph_deck();
+    for &local in LOCAL {
+        for next in [
+            "second",
+            "multiline",
+            "text batch",
+            "text chunks",
+            "bounds",
+            "bounds chunks",
+            "append",
+            "remove",
+            "hide",
+            "other slide",
+        ] {
+            check_sequence(&source, &[local, next]);
+            check_sequence(&source, &[next, local]);
+        }
+        check_sequence(&source, &[local, "append", "multiline"]);
+        check_sequence(&source, &["append", "multiline", local]);
+    }
+}
+
+#[test]
+fn an_earlier_transition_cannot_mask_an_invalid_slide_property_step() {
+    let source = rewrite_slides(&paragraph_deck().to_bytes().unwrap(), |xml| {
+        xml.replacen(
+            "<p:spTree>",
+            r#"<p:spTree xmlns:unused="urn:&unresolved;">"#,
+            1,
+        )
+    });
+    let mut edit = source.edit().unwrap();
+    stage(&mut edit, "set_slide_transition").unwrap();
+    assert!(matches!(
+        edit.set_slide_hidden(0, true),
+        Err(litchi_pptx::Error::Xml(_))
+    ));
+    let (_, patch) = edit.commit().unwrap().into_parts();
+    assert_refused(&patch, "set_slide_transition");
+}

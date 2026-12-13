@@ -2389,7 +2389,8 @@ impl Edit {
     fn validate_slide_change(
         &self,
         key: &StableSlideKey,
-        before: &SourceBackedSlideSnapshot,
+        original: &SourceBackedSlideSnapshot,
+        current: &SourceBackedSlideSnapshot,
         after: &SourceBackedSlideSnapshot,
         surface: &SlideEditSurface,
         shape_removals: bool,
@@ -2398,7 +2399,8 @@ impl Edit {
         // On a plain slide the indexed writer has already proved a canonical
         // suffix or an exact splice in a text slot. A structural change can
         // remove an enclosing owner, so neither index proves the composite.
-        if !shape_removals
+        if previous.is_none()
+            && !shape_removals
             && self.working.topology.is_none()
             && let Some(xml) = after.xml.unmanaged_bytes()
             && match surface {
@@ -2407,10 +2409,15 @@ impl Edit {
                 _ => false,
             }
         {
-            // The splice preserves the previous proof, including any
-            // outstanding local-only change on this slide.
-            return Ok(previous);
+            return Ok(None);
         }
+        // An earlier local edit is outside the transport grammar. Prove
+        // subsequent shape and slide changes against the working slide.
+        // A local verb can undo that edit, so check it against the original.
+        let before = match (previous, surface) {
+            (None, _) | (_, SlideEditSurface::Local(_)) => original,
+            _ => current,
+        };
         let semantic = crate::open_options::selected(before.semantic_limits.as_ref());
         let proof = durable::validate_pair_with_limits(
             before.xml.as_bytes(),
@@ -2421,19 +2428,13 @@ impl Edit {
             semantic.shape(),
             semantic.transition(),
         );
-        match (proof, surface, previous) {
-            (Ok(()), _, _) => Ok(None),
-            // Keep the first unproven local operation until a later edit
-            // restores a replayable pair or removes the slide.
-            (Err(_), SlideEditSurface::Local(operation), _) => {
+        match (proof, surface) {
+            (Ok(()), SlideEditSurface::Local(_)) => Ok(None),
+            (Ok(()), _) => Ok(previous),
+            (Err(_), SlideEditSurface::Local(operation)) => {
                 Ok(Some(previous.unwrap_or(*operation)))
             },
-            // An addition or removal may compose with an in-memory edit,
-            // but cannot make that edit transportable on its own.
-            (Err(_), SlideEditSurface::Append | SlideEditSurface::Expanded, Some(operation)) => {
-                Ok(Some(operation))
-            },
-            (Err(error), _, _) => Err(error),
+            (Err(error), _) => Err(error),
         }
     }
 
@@ -2503,8 +2504,14 @@ impl Edit {
                 output_limit,
             ));
         }
-        let local_only =
-            self.validate_slide_change(&target_key, &before, &after, &surface, shape_removals)?;
+        let local_only = self.validate_slide_change(
+            &target_key,
+            &before,
+            &snapshot,
+            &after,
+            &surface,
+            shape_removals,
+        )?;
         if local_only.is_some() && !self.local_only.contains_key(&target_key) {
             self.local_only.try_reserve(1).map_err(allocation)?;
         }
