@@ -345,10 +345,25 @@ pub(super) fn read_clicks(
             .ok()
             .filter(|&v| v > 0)?;
         let delay = u32::try_from(group.begin_conditions.first()?.atom.delay_ms).ok()?;
+        let mut direction = None;
+        let mut subtype = 0;
         let (target, filter) = match (id, leaf.behavior.as_ref()?) {
             (1, B::Set(b)) => (&b.behavior.target, None),
             (10, B::Effect(b)) => (&b.behavior.target, Some("fade")),
             (9, B::Effect(b)) => (&b.behavior.target, Some("dissolve")),
+            (22, B::Effect(b)) => {
+                use ppt::TimeEffectFilter as F;
+                let (dir, code, filter) = match b.filter.as_ref()? {
+                    F::WipeUp => (Direction::Up, 1, "wipe(up)"),
+                    F::WipeRight => (Direction::Right, 2, "wipe(right)"),
+                    F::WipeDown => (Direction::Down, 4, "wipe(down)"),
+                    F::WipeLeft => (Direction::Left, 8, "wipe(left)"),
+                    _ => return None,
+                };
+                direction = Some(dir);
+                subtype = code;
+                (&b.behavior.target, Some(filter))
+            },
             _ => return None,
         };
         let ppt::TimeVisualElement::Shape {
@@ -359,8 +374,9 @@ pub(super) fn read_clicks(
             return None;
         };
         let class = if entrance { "entr" } else { "exit" };
-        let animation = EffectInstance::new(target, Effect::Custom(format!("{class}:{id}")))
+        let mut animation = EffectInstance::new(target, Effect::Custom(format!("{class}:{id}")))
             .with_duration_ms(duration);
+        animation.direction = direction;
         let mut wrapper = node(N::Parallel, R::ClickParallel);
         wrapper
             .begin_conditions
@@ -378,10 +394,13 @@ pub(super) fn read_clicks(
         // play a filter or hide the target on exit.
         let base = 3 + i * 5;
         let (group_id, effect_id, set_id, filter_id) = (base + 1, base + 2, base + 3, base + 4);
-        write!(xml,r#"<p:par><p:cTn id="{base}" fill="hold"><p:stCondLst><p:cond delay="indefinite"/></p:stCondLst><p:childTnLst><p:par><p:cTn id="{group_id}" fill="hold"><p:stCondLst><p:cond delay="{delay}"/></p:stCondLst><p:childTnLst><p:par><p:cTn id="{effect_id}" presetID="{id}" presetClass="{class}" presetSubtype="0" fill="hold" nodeType="clickEffect" dur="{duration}"><p:childTnLst>"#).ok()?;
+        write!(xml,r#"<p:par><p:cTn id="{base}" fill="hold"><p:stCondLst><p:cond delay="indefinite"/></p:stCondLst><p:childTnLst><p:par><p:cTn id="{group_id}" fill="hold"><p:stCondLst><p:cond delay="{delay}"/></p:stCondLst><p:childTnLst><p:par><p:cTn id="{effect_id}" presetID="{id}" presetClass="{class}" presetSubtype="{subtype}" fill="hold" nodeType="clickEffect" dur="{duration}"><p:childTnLst>"#).ok()?;
         if entrance || filter.is_none() {
             let state = if entrance { "visible" } else { "hidden" };
-            write!(xml,r#"<p:set><p:cBhvr><p:cTn id="{set_id}" dur="1" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn><p:tgtEl><p:spTgt spid="{target}"/></p:tgtEl><p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="{state}"/></p:to></p:set>"#).ok()?;
+            // A filter starts with a one-millisecond visibility setter.
+            // For appear and disappear this is the entire effect.
+            let set_ms = if filter.is_none() { duration } else { 1 };
+            write!(xml,r#"<p:set><p:cBhvr><p:cTn id="{set_id}" dur="{set_ms}" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn><p:tgtEl><p:spTgt spid="{target}"/></p:tgtEl><p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="{state}"/></p:to></p:set>"#).ok()?;
         }
         if let Some(filter) = filter {
             let transition = if entrance { "in" } else { "out" };

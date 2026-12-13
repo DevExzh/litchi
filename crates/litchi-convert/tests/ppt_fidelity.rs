@@ -555,72 +555,92 @@ fn a_title_slide_without_a_title_master_keeps_both_placeholder_roles() {
 fn click_entrance_and_exit_keep_their_target_timing_and_behavior() {
     use litchi_pptx::animations::{Duration, Effect, EffectInstance, Sequence};
     use litchi_pptx::authoring::{self, Deck, Shape, ShapeKind, Slide, TextBody, Xfrm};
-    let mut shape = Shape::new(7, ShapeKind::Shape { text_box: true });
-    shape.text = Some(TextBody::plain("Click twice"));
-    shape.xfrm = Some(Xfrm {
-        cx: 2_500_000,
-        cy: 1_000_000,
-        ..Default::default()
-    });
-    let mut slide = Slide::new(vec![shape]);
-    let mut timing = Sequence::new();
-    for (effect, ms, delay) in [
-        (Effect::Fade, 700, 75),
-        (Effect::Custom("exit:10".into()), 850, 125),
+    for (entrance, id, filter) in [
+        (Effect::Appear, 1, None),
+        (Effect::Custom("entr:9".into()), 9, Some("dissolve")),
+        (Effect::Fade, 10, Some("fade")),
+        (Effect::Wipe, 22, Some("wipe(right)")),
     ] {
-        timing.add(
-            EffectInstance::new(7, effect)
-                .with_duration_ms(ms)
-                .with_delay(delay),
+        let mut shape = Shape::new(7, ShapeKind::Shape { text_box: true });
+        shape.text = Some(TextBody::plain("Click twice"));
+        shape.xfrm = Some(Xfrm {
+            cx: 2_500_000,
+            cy: 1_000_000,
+            ..Default::default()
+        });
+        let mut slide = Slide::new(vec![shape]);
+        let mut timing = Sequence::new();
+        for (effect, ms, delay) in [
+            (entrance, 700, 75),
+            (Effect::Custom(format!("exit:{id}")), 850, 125),
+        ] {
+            timing.add(
+                EffectInstance::new(7, effect)
+                    .with_duration_ms(ms)
+                    .with_delay(delay),
+            );
+        }
+        slide.timing = Some(timing);
+        let deck = Deck {
+            width: 9_144_000,
+            height: 6_858_000,
+            slides: vec![slide],
+            ..Default::default()
+        };
+        let source = authoring::write(&deck).unwrap();
+        let binary = litchi_convert::slide::pptx_to_ppt(&source, &Options::new())
+            .unwrap()
+            .output;
+        let result = litchi_convert::slide::ppt_to_pptx(&binary, &Options::new()).unwrap();
+        let reopened =
+            litchi_pptx::Package::from_bytes(&result.output.to_bytes().unwrap()).unwrap();
+        let model = authoring::read(&reopened).unwrap();
+        let slide = &model.slides[0];
+        let effects = &slide.timing.as_ref().unwrap().animations;
+        assert_eq!(effects.len(), 2);
+        for (i, (class, ms, delay)) in [("entr", 700, 75), ("exit", 850, 125)]
+            .into_iter()
+            .enumerate()
+        {
+            assert_eq!(effects[i].shape_id, slide.shapes[0].id);
+            assert_eq!(effects[i].effect.preset_class(), class);
+            assert_eq!(effects[i].effect.preset_id(), id);
+            assert_eq!(effects[i].duration, Duration::Finite(ms));
+            assert_eq!(effects[i].delay, delay);
+        }
+        let data = xml(reopened.opc().unwrap(), "/ppt/slides/slide1.xml");
+        if let Some(filter) = filter {
+            for transition in ["in", "out"] {
+                assert!(data.contains(&format!(
+                    "<p:animEffect transition=\"{transition}\" filter=\"{filter}\""
+                )));
+            }
+        } else {
+            for ms in [700, 850] {
+                assert!(data.split("<p:set>").skip(1).any(|part| {
+                    part.split("</p:set>")
+                        .next()
+                        .unwrap()
+                        .contains(&format!("dur=\"{ms}\""))
+                }));
+            }
+            assert!(data.contains("val=\"hidden\""));
+        }
+        assert!(
+            result
+                .report
+                .findings_in(Category::Animations)
+                .next()
+                .is_some()
+        );
+        assert!(
+            litchi_convert::slide::ppt_to_pptx(
+                &binary,
+                &Options::new().on_loss(litchi_convert::OnLoss::Fail)
+            )
+            .is_err()
         );
     }
-    slide.timing = Some(timing);
-    let deck = Deck {
-        width: 9_144_000,
-        height: 6_858_000,
-        slides: vec![slide],
-        ..Default::default()
-    };
-    let source = authoring::write(&deck).unwrap();
-    let binary = litchi_convert::slide::pptx_to_ppt(&source, &Options::new())
-        .unwrap()
-        .output;
-    let result = litchi_convert::slide::ppt_to_pptx(&binary, &Options::new()).unwrap();
-    let reopened = litchi_pptx::Package::from_bytes(&result.output.to_bytes().unwrap()).unwrap();
-    let model = authoring::read(&reopened).unwrap();
-    let slide = &model.slides[0];
-    let effects = &slide.timing.as_ref().unwrap().animations;
-    assert_eq!(effects.len(), 2);
-    for (i, (class, ms, delay)) in [("entr", 700, 75), ("exit", 850, 125)]
-        .into_iter()
-        .enumerate()
-    {
-        assert_eq!(effects[i].shape_id, slide.shapes[0].id);
-        assert_eq!(effects[i].effect.preset_class(), class);
-        assert_eq!(effects[i].effect.preset_id(), 10);
-        assert_eq!(effects[i].duration, Duration::Finite(ms));
-        assert_eq!(effects[i].delay, delay);
-    }
-    let data = xml(reopened.opc().unwrap(), "/ppt/slides/slide1.xml");
-    for transition in ["in", "out"] {
-        assert!(data.contains(&format!(
-            "<p:animEffect transition=\"{transition}\" filter=\"fade\""
-        )));
-    }
-    assert!(
-        result
-            .report
-            .findings_in(Category::Animations)
-            .next()
-            .is_some()
-    );
-    assert!(
-        litchi_convert::slide::ppt_to_pptx(
-            &binary,
-            &Options::new().on_loss(litchi_convert::OnLoss::Fail)
-        )
-        .is_err()
-    );
 }
 
 #[test]
