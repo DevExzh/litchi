@@ -409,6 +409,7 @@ impl Xls {
         self.owner().is_encrypted()
     }
 
+    #[inline]
     pub(crate) fn check_source(&self) -> Result<()> {
         if let Some(source) = self.owner().source() {
             let expected = source.captured_source_version();

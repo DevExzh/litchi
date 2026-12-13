@@ -175,7 +175,7 @@ impl<'f> Nav<'f> {
                 if self.coordinates_only {
                     CellSource::Stub
                 } else {
-                    CellSource::Direct(sheet.handle.cell(at)?)
+                    sheet.handle.cell(at)?
                 },
             )));
         }

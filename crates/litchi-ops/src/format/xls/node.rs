@@ -38,9 +38,9 @@ pub struct Node<'f> {
 #[derive(Clone)]
 pub(super) enum Item<'f> {
     Workbook,
-    Sheet(Sheet<'f>),
+    Sheet(Box<Sheet<'f>>),
     Cell(CellItem<'f>),
-    Range(RangeItem),
+    Range(Box<RangeItem>),
     Row(RowItem),
     Column(ColumnItem),
     /// The defined name at this index of the workbook's non-macro names.
@@ -88,12 +88,14 @@ impl<'f> Sheet<'f> {
 pub(super) struct CellItem<'f> {
     pub(super) at: (u32, u32),
     pub(super) source: CellSource<'f>,
-    label: OnceLock<Label>,
+    // Only the preview needs to borrow a persistent A1 string.
+    label: OnceLock<Box<Label>>,
 }
 
 impl CellItem<'_> {
     pub(super) fn label(&self) -> &Label {
-        self.label.get_or_init(|| Label::cell(self.at.1, self.at.0))
+        self.label
+            .get_or_init(|| Box::new(Label::cell(self.at.1, self.at.0)))
     }
 }
 
@@ -102,8 +104,20 @@ pub(super) enum CellSource<'f> {
     Eager(&'f litchi_xls::Cell),
     Blank(u16),
     Grid(Grid),
-    Direct(Option<CellData>),
+    Direct(Option<Box<CellData>>),
     Stub,
+}
+
+impl CellSource<'_> {
+    /// The positional cursor owns its result. Keep ordinary blank cells
+    /// inline, just as for a packed eager range.
+    pub(super) fn owned(data: CellData) -> Self {
+        if !data.formula && data.formula_text.is_none() && matches!(data.value, CellValue::Empty) {
+            Self::Blank(data.xf)
+        } else {
+            Self::Direct(Some(Box::new(data)))
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -143,7 +157,7 @@ impl<'f> Node<'f> {
         let position = sheet.position;
         Self {
             file,
-            item: Item::Sheet(sheet),
+            item: Item::Sheet(Box::new(sheet)),
             sheet: position,
         }
     }
@@ -199,11 +213,11 @@ impl<'f> Node<'f> {
         Self::in_sheet(
             file,
             sheet,
-            Item::Range(RangeItem {
+            Item::Range(Box::new(RangeItem {
                 grid,
                 rect,
                 label: Label::range((first_column, first_row), (last_column, last_row)),
-            }),
+            })),
         )
     }
 
@@ -334,7 +348,7 @@ impl<'f> Node<'f> {
 
     pub(super) fn cell_ref(&self) -> Option<CellRef> {
         match &self.item {
-            Item::Cell(cell) => CellRef::parse(cell.label().as_str()),
+            Item::Cell(cell) => CellRef::parse(Label::cell(cell.at.1, cell.at.0).as_str()),
             _ => None,
         }
     }
@@ -362,7 +376,7 @@ impl<'f> Node<'f> {
             })),
             CellSource::Stub => Ok(CellState::Stub),
             CellSource::Direct(cell) => Ok(cell
-                .as_ref()
+                .as_deref()
                 .map_or(CellState::Missing, CellState::from_data)),
             CellSource::Grid(grid) => Ok(grid
                 .record(cell.at)
@@ -788,6 +802,13 @@ impl<'f> Project<'f> for Node<'f> {
     }
 
     fn text(&self) -> Result<Option<Cow<'_, str>>> {
+        // An in-memory owner has no source version to fence.
+        if let Item::Cell(cell) = &self.item
+            && matches!(cell.source, CellSource::Eager(_) | CellSource::Blank(_))
+            && self.file.owner().source().is_none()
+        {
+            return self.cell_text();
+        }
         self.file.finish(|| {
             Ok(match &self.item {
                 Item::Cell(_) => self.cell_text()?,

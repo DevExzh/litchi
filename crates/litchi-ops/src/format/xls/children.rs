@@ -106,7 +106,7 @@ impl Stream<'_> {
                 file,
                 self.sheet,
                 at,
-                CellSource::Direct(Some(data)),
+                CellSource::owned(data),
             )));
         }
     }
@@ -518,7 +518,7 @@ impl<'f> Children<'f> {
 impl<'f> Iterator for Children<'f> {
     type Item = Result<Node<'f>>;
 
-    #[inline]
+    #[inline(always)]
     fn next(&mut self) -> Option<Self::Item> {
         // Hand a borrowed cell straight to the walker inside its existing
         // source fence. View children still fence each individual advance.
@@ -529,6 +529,12 @@ impl<'f> Iterator for Children<'f> {
                 .next()
                 .map(|cell| Ok(Node::eager_cell(self.file, *sheet, cell)));
         }
+        self.advance()
+    }
+}
+
+impl<'f> Children<'f> {
+    fn advance(&mut self) -> Option<Result<Node<'f>>> {
         if matches!(self.state, State::Done) {
             return None;
         }

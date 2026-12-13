@@ -12,6 +12,7 @@ use litchi_core::sheet::{Cell, CellValue};
 use litchi_xls::{Package, SheetKind, SheetMetadata, SheetVisibility};
 
 use super::Xls;
+use super::node::CellSource;
 use crate::error::{Code, Error, Result};
 use crate::path::vocabulary::Case;
 
@@ -98,7 +99,7 @@ impl<'f> SheetHandle<'f> {
     /// The source-backed owner still validates the worksheet stream while
     /// answering this lookup, but it returns only the selected cell. Eager
     /// readers use their indexed worksheet map directly.
-    pub(super) fn cell(&self, at: (u32, u32)) -> Result<Option<CellData>> {
+    pub(super) fn cell(&self, at: (u32, u32)) -> Result<CellSource<'f>> {
         let worksheet_index = self.metadata().parsed_worksheet_index().ok_or_else(|| {
             Error::new(
                 Code::UnsupportedCapability,
@@ -110,13 +111,16 @@ impl<'f> SheetHandle<'f> {
             return source
                 .cell_by_index(worksheet_index, at.0, at.1)?
                 .map(|cell| CellData::from_source(self.package, worksheet_index, &cell))
-                .transpose();
+                .transpose()
+                .map(|data| data.map_or(CellSource::Direct(None), CellSource::owned));
         }
         let reader = self.package.reader_ref()?;
         let worksheet = reader
             .xls_worksheet(worksheet_index)
             .map_err(|error| worksheet_error(error.to_string()))?;
-        Ok(worksheet.get_cell(at.0, at.1).map(CellData::from_eager))
+        Ok(worksheet
+            .get_cell(at.0, at.1)
+            .map_or(CellSource::Direct(None), CellSource::Eager))
     }
 
     /// The row's `Row` record layout, through the eager reader.
@@ -317,8 +321,13 @@ impl CellData {
 /// `(row, column)`.  A duplicate coordinate keeps its last physical record,
 /// as the worksheet projection does.
 #[derive(Debug, Clone)]
-pub(super) struct Grid {
-    cells: Arc<[((u32, u32), CellData)]>,
+pub(super) struct Grid(Arc<GridData>);
+
+// Keep both the bounds and the cell buffer behind one shared handle.
+// Freezing the vector in place also avoids moving every cell into an Arc slice.
+#[derive(Debug)]
+struct GridData {
+    cells: Box<[((u32, u32), CellData)]>,
     extent: Option<(u32, u32, u32, u32)>,
 }
 
@@ -327,10 +336,10 @@ impl Grid {
     /// are read. Only the write resolvers that use only a node's coordinates
     /// make such nodes, and they do not escape them.
     pub(super) fn coordinates_only() -> Self {
-        Self {
-            cells: Arc::from(Vec::new()),
+        Self(Arc::new(GridData {
+            cells: Box::default(),
             extent: None,
-        }
+        }))
     }
 
     fn from_package(package: &Package, position: usize) -> Result<Self> {
@@ -403,17 +412,18 @@ impl Grid {
                     ),
                 })
             });
-        Ok(Self {
-            cells: Arc::from(cells),
+        Ok(Self(Arc::new(GridData {
+            cells: cells.into_boxed_slice(),
             extent,
-        })
+        })))
     }
 
     pub(super) fn record(&self, at: (u32, u32)) -> Option<&CellData> {
-        self.cells
+        self.0
+            .cells
             .binary_search_by_key(&at, |(key, _)| *key)
             .ok()
-            .map(|index| &self.cells[index].1)
+            .map(|index| &self.0.cells[index].1)
     }
 
     pub(super) fn cells_in(
@@ -421,23 +431,25 @@ impl Grid {
         rect: (u32, u32, u32, u32),
     ) -> impl Iterator<Item = ((u32, u32), &CellData)> {
         let (first_row, first_column, last_row, last_column) = rect;
-        let start = self.cells.partition_point(|(at, _)| *at < (first_row, 0));
+        let start = self.0.cells.partition_point(|(at, _)| *at < (first_row, 0));
         let end = self
+            .0
             .cells
             .partition_point(|(at, _)| at.0 <= last_row)
             .max(start);
-        self.cells[start..end]
+        self.0.cells[start..end]
             .iter()
             .filter(move |((_, column), _)| *column >= first_column && *column <= last_column)
             .map(|(at, cell)| (*at, cell))
     }
 
     pub(super) fn extents(&self) -> Option<(u32, u32, u32, u32)> {
-        self.extent
+        self.0.extent
     }
 
     pub(super) fn row_indices(&self) -> Vec<u32> {
         let mut rows = self
+            .0
             .cells
             .iter()
             .map(|((row, _), _)| *row)
@@ -448,6 +460,7 @@ impl Grid {
 
     pub(super) fn column_ranges(&self) -> Vec<(u32, u32)> {
         let mut columns = self
+            .0
             .cells
             .iter()
             .map(|((_, column), _)| *column)
