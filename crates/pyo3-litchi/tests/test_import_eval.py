@@ -74,7 +74,7 @@ class ImportTests(unittest.TestCase):
         blank = L.create(FileFormat.Numbers)
         for a, b, relation in [
             ("9007199254740993", "9007199254740992", ">"),
-            ("123456789012345.12", "123456789012345.13", "<"),
+            ("123456789012345.121", "123456789012345.13", "<"),
             ("1e-400", "0", ">"),
             ("1000000000000000100", "1000000000000000000", ">"),
             ("1e23", "99999999999999900000000", ">"),
@@ -85,7 +85,12 @@ class ImportTests(unittest.TestCase):
                 for address, amount in [("A1", a), ("B1", b)]:
                     cell = source.get(f"{table}/{address}", depth=0)
                     self.assertEqual(Decimal(cell["text"]), Decimal(amount))
-                    self.assertEqual(Decimal(cell["format"]["value"]), Decimal(amount))
+                    actual = cell["format"]["value"]
+                    if amount in {"9007199254740993", "123456789012345.121", "1e-400"}:
+                        self.assertNotIsInstance(actual, float)
+                        self.assertEqual(Decimal(actual), Decimal(amount))
+                    else:
+                        self.assertEqual(actual, float(amount))
                 for key in ["value", "text"]:
                     for condition in [f"={a}", f"{relation}{b}"]:
                         selector = f"{table}/cell[{key}{condition}]"
@@ -94,6 +99,38 @@ class ImportTests(unittest.TestCase):
                         self.assertEqual(cell_text(changed, f"{table}/A1"), "changed")
                         self.assertEqual(cell_text(changed, f"{table}/B1"), cell_text(source, f"{table}/B1"))
                 self.assertEqual(before, source.to_bytes())
+
+    def test_numbers_ordinary_values_stay_numeric_when_copied(self) -> None:
+        blank = L.create(FileFormat.Numbers)
+        table = "/sheet[1]/table[1]"
+        for number in (0.1, 1.23, 1.5, 123456789012345.125, 1000000000000000.25, 1e23):
+            with self.subTest(number=number):
+                book = L.open_bytes(blank.set(f"{table}/A1", {"value": number}).to_bytes())
+                value = book.get(f"{table}/A1", 0)["format"]["value"]
+                self.assertEqual(value + 1, number + 1)
+                self.assertEqual(next(iter(book.query("cell")))["format"]["value"], number)
+                copy = L.open_bytes(book.set(f"{table}/B1", {"value": value}).to_bytes())
+                self.assertEqual(copy.get(f"{table}/B1", 0)["format"]["type"], "number")
+
+    def test_numbers_numeric_selector_spellings_limit_mutations(self) -> None:
+        blank = L.create(FileFormat.Numbers)
+        table = "/sheet[1]/table[1]"
+        for row, condition, target in [
+            ("9007199254740993,9007199254740992", "=9,007,199,254,740,993", "A1"),
+            ("9007199254740993,9007199254740992", "=9007199254740993%", "A1"),
+            ("0.1,0.10000000000000001", "=0.1+", "A1"),
+            ("0.1,0.10000000000000001", "=0.10000000000000001px", "B1"),
+            ("1,99999999999999999999999999999999999", ">=99999999999999999999999999999999999", "B1"),
+        ]:
+            source = L.open_bytes(blank.import_csv(table, row).file.to_bytes())
+            for key in ("value", "text"):
+                selector = f"{table}/cell[{key}{condition}]"
+                with self.subTest(selector=selector):
+                    self.assertEqual([n["path"] for n in source.query(selector)], [f"{table}/{target}"])
+                    other = f"{table}/{'A1' if target == 'B1' else 'B1'}"
+                    edited = L.open_bytes(source.set(selector, {"value": "hit"}).to_bytes())
+                    self.assertEqual(cell_text(edited, f"{table}/{target}"), "hit")
+                    self.assertEqual(edited.get(other, 0), source.get(other, 0))
 
     def test_numbers_ordinary_decimals_accept_operands_and_literals(self) -> None:
         table = "/sheet[1]/table[1]"
@@ -115,7 +152,7 @@ class ImportTests(unittest.TestCase):
         before = blank.to_bytes()
         for csv in [
             "9007199254740993,9007199254740992,=A1-B1",
-            "123456789012345.12,123456789012345,=A1-B1",
+            "123456789012345.121,123456789012345,=A1-B1",
             "1234567890123456789012345678901234,=A1",
             "1e400,=A1",
             "1e-400,=A1",

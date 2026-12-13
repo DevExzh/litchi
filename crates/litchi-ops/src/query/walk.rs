@@ -1487,7 +1487,7 @@ where
         #[cfg(feature = "numbers")]
         if let Some(test) = cond.decimal
             && let Some(cell) = nav.numbers_cell(candidate.node)
-            && let Some(result) = test.eval(cell)?
+            && let Some(result) = test.eval(cell, &cond.literal)
         {
             return Ok(result);
         }

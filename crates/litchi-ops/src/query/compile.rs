@@ -903,7 +903,7 @@ impl<'q, 'f, N: Inspect<'f>> Compiler<'q, 'f, N> {
         }
         if op.is_some() {
             #[cfg(feature = "numbers")]
-            let numeric_cell = decimal.is_some();
+            let numeric_cell = decimal.is_some_and(compare::NumbersDecimal::is_numeric);
             #[cfg(not(feature = "numbers"))]
             let numeric_cell = false;
             if !numeric_cell && test(None).warning().is_some() {

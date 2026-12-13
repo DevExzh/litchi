@@ -156,6 +156,12 @@ every read and write.
 
 These verbs return a `Commit` whose `value` is a typed summary.
 
+For Numbers, `import_csv` stores numeric fields that fit in decimal128
+exactly. A stored amount equal to a binary64 number or one of its shortest
+spellings behaves like a native float on read. Its displayed last digit may
+differ at a tie. For amounts outside that domain, the node's `text` retains
+the exact decimal and the numeric selector compares it without rounding.
+
 ```python
 import datetime
 

@@ -82,9 +82,16 @@ power of ten from −6176 through 6111. For example, `1e6144` fits by using
 a 34-digit coefficient. Values that would require rounding or fall outside
 this range stay as text. Use `--no-infer` to keep all fields as text.
 
-Numbers compares cell values and numeric selector literals as exact decimals.
-The formula engine uses binary64 arithmetic. Decimal operands and numeric
-literals must round-trip through the nearest binary64 value and its shortest
+Numbers stores the exact imported amount, including the sign of zero.
+On read, a decimal that equals a binary64 value or either shortest spelling
+of that value behaves like a native float. For example, `123456789012345.12`
+can display and export as `123456789012345.13`. Reimporting the original
+field preserves its stored amount. Other decimal cells retain their exact
+digits in text and compare exactly in numeric selectors, including grouped
+numbers and unit suffixes.
+
+The formula engine uses binary64 arithmetic. It accepts native float cells
+and numeric literals whose nearest binary64 value has the same shortest
 display spelling. For example, `=A1*0.1` is supported. A formula that reads
 `9007199254740993` or uses `1e-400` as a literal returns
 `unsupported_capability`. Numbers also refuses to create a formula in a table

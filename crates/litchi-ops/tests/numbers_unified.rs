@@ -2132,7 +2132,7 @@ fn exact_decimals_refuse_lossy_formula_operands_and_refreshes() {
         "1e400,=SUM(A1:A2)",
         "9007199254740993,=SUM(A1:A2)",
         "1e-400,=SUM(A1:A2)",
-        "123456789012345.12,=A1",
+        "123456789012345.121,=A1",
     ] {
         unsupported_dependency(
             file.import(table, data.as_bytes(), &options).unwrap_err(),
@@ -2171,7 +2171,7 @@ fn exact_decimals_refuse_lossy_formula_operands_and_refreshes() {
 }
 
 #[test]
-fn decimal_display_reimports_without_changing_the_amount() {
+fn decimal_reimport_uses_the_stored_amount_even_when_float_display_differs() {
     let file = create(FileFormat::Numbers).unwrap();
     let path = "/sheet[1]/table[1]/A1";
     for data in [
@@ -2205,16 +2205,11 @@ fn decimal_display_reimports_without_changing_the_amount() {
             .unwrap()
             .get(litchi_numbers::At::new(0, 0))
             .unwrap();
-        assert_eq!(
-            text.parse::<litchi_numbers::cell::Decimal>(),
-            data.parse(),
-            "{data} -> {text}"
-        );
-        // The unified view prints large floats in scientific notation.
-        assert_eq!(
-            value.to_string().parse::<litchi_numbers::cell::Decimal>(),
-            data.parse()
-        );
+        use litchi_numbers::cell::{Decimal, stored_f64};
+        let amount = data.parse::<Decimal>().unwrap();
+        let display = stored_f64(amount).map_or_else(|| amount.to_string(), |n| n.to_string());
+        assert_eq!(text.parse::<Decimal>(), display.parse(), "{data} -> {text}");
+        assert_eq!(value.as_text(), display);
         assert_eq!(prop(&imported, path, "value"), Some(text.clone()));
         assert!(
             imported
@@ -2224,7 +2219,7 @@ fn decimal_display_reimports_without_changing_the_amount() {
                 .any(|s| s == value.to_string())
         );
         let echo = imported
-            .import(path, text.as_bytes(), &litchi_ops::import::Options::csv())
+            .import(path, data.as_bytes(), &litchi_ops::import::Options::csv())
             .unwrap();
         assert!(echo.patch().is_noop());
         assert_eq!(
@@ -2420,8 +2415,16 @@ fn generated_decimal_grids_preserve_display_and_inverse_patches() {
             let value = table.get(pos).unwrap();
             match field.parse::<Decimal>() {
                 Ok(amount) => {
-                    assert!(matches!(value, Value::Number(_) | Value::Decimal(_)));
-                    assert_eq!(value.as_text().parse(), Ok(amount), "{field}");
+                    if let Some(n) = litchi_numbers::cell::stored_f64(amount) {
+                        assert!(
+                            matches!(value,Value::Number(v) if v.get().to_bits()==n.to_bits()),
+                            "{field}"
+                        );
+                        assert_eq!(value.as_text(), n.to_string(), "{field}");
+                    } else {
+                        assert_eq!(value, &Value::Decimal(amount));
+                        assert_eq!(value.as_text().parse(), Ok(amount), "{field}");
+                    }
                 },
                 Err(_) => assert_eq!(value, &Value::Text(field.clone())),
             }
@@ -2453,7 +2456,7 @@ fn decimal_selectors_compare_exactly_before_query_and_mutation() {
     for (a, b, op) in [
         ("9007199254740993", "9007199254740992", ">"),
         ("9007199254740995", "9007199254740996", "<"),
-        ("123456789012345.12", "123456789012345.13", "<"),
+        ("123456789012345.121", "123456789012345.13", "<"),
         ("1e-400", "0", ">"),
         ("0.1", "0.10000000000000001", "<"),
         ("0.3333333333333333", "0.33333333333333331", "<"),
@@ -2502,7 +2505,10 @@ fn decimal_selectors_compare_exactly_before_query_and_mutation() {
     }
     let f = csv_import(&blank, "1,2");
     let before = f.to_bytes().unwrap();
-    for literal in ["1e-6177", "1e6145", "12345678901234567890123456789012345"] {
+    for (literal, code) in [
+        ("1e-6177", Code::ZeroMatches),
+        ("1e6145", Code::InvalidSelector),
+    ] {
         let selector = format!("{t}/cell[value<{literal}]");
         let error = f
             .set(
@@ -2510,7 +2516,7 @@ fn decimal_selectors_compare_exactly_before_query_and_mutation() {
                 props! {litchi_ops::Key::wire("value")=>"chosen"},
             )
             .unwrap_err();
-        assert_eq!(error.code(), Code::UnsupportedCapability);
+        assert_eq!(error.code(), code);
     }
     assert_eq!(f.to_bytes().unwrap(), before);
 }
@@ -2525,7 +2531,7 @@ fn non_roundtripping_operands_refuse_in_every_cache_path() {
         ("9007199254740993", "9007199254740992"),
         ("1000000000000000101", "1000000000000000000"),
         ("1234567890123456789012345678901234", "0"),
-        ("123456789012345.12", "123456789012345"),
+        ("123456789012345.121", "123456789012345"),
         ("1e-400", "0"),
         ("-1e-400", "0"),
         ("1e400", "1"),
@@ -2802,6 +2808,115 @@ fn randomized_csv_formula_replacements_preserve_every_dependent_cache() {
                 if random(3) == 0 {
                     *value = 1 + random(7);
                 }
+            }
+        }
+    }
+}
+
+#[test]
+fn numeric_selector_spellings_preserve_the_exact_target() {
+    let blank = create(FileFormat::Numbers).unwrap();
+    let table = "/sheet[1]/table[1]";
+    for (row, comparison, hits) in [
+        (
+            "9007199254740993,9007199254740992",
+            "=9,007,199,254,740,993",
+            "A",
+        ),
+        (
+            "9007199254740993,9007199254740992",
+            ">9,007,199,254,740,992pt",
+            "A",
+        ),
+        (
+            "9007199254740993,9007199254740992",
+            "=9007199254740993%",
+            "A",
+        ),
+        ("9007199254740993,9", "=9,007,199,254,740,992", ""),
+        (
+            "-9007199254740993,-9007199254740992",
+            "=9007199254740993-",
+            "A",
+        ),
+        (
+            "-9007199254740993,-9007199254740992",
+            "=(9,007,199,254,740,993)",
+            "A",
+        ),
+        (
+            "9007199254740993,9007199254740992",
+            "=¤9,007,199,254,740,993",
+            "A",
+        ),
+        (
+            "9007199254740993,9007199254740992",
+            "=9,007.199254740993e+12in",
+            "A",
+        ),
+        ("0.10000000000000001,0.1", "=0.1+", "B"),
+        ("0.10000000000000001,0.1", "=0.10000000000000001px", "A"),
+        ("0.10000000000000001,0.1", "=0.1%", "B"),
+        (
+            "123456789012345.12,123456789012345.13",
+            "=123,456,789,012,345.12",
+            "AB",
+        ),
+        (
+            "123456789012345.12,123456789012345.13",
+            "=123456789012345.13cm",
+            "AB",
+        ),
+        (
+            "123456789012345.12,123456789012345.13",
+            "=123456789012345.12500",
+            "AB",
+        ),
+        ("1e-400,0", "=1e-400%", "A"),
+        ("1e-400,0", "=0.0pt", "B"),
+        (
+            "1,99999999999999999999999999999999999",
+            ">=99999999999999999999999999999999999",
+            "B",
+        ),
+        (
+            "1234567890123456789012345678901234,1234567890123456789012345678901235",
+            "<1234567890123456789012345678901234.1",
+            "A",
+        ),
+    ] {
+        let source = csv_import(&blank, row);
+        for key in ["text", "value"] {
+            let selector = format!("{table}/cell[{key}{comparison}]");
+            let paths = source
+                .query(selector.as_str())
+                .unwrap()
+                .map(|n| n.unwrap().path().to_string())
+                .collect::<Vec<_>>();
+            assert_eq!(
+                paths,
+                hits.chars()
+                    .map(|c| format!("{table}/{c}1"))
+                    .collect::<Vec<_>>(),
+                "{row} {selector}"
+            );
+            let edit = source.set(
+                selector.as_str(),
+                props! {litchi_ops::Key::wire("value")=>"chosen"},
+            );
+            if hits.is_empty() {
+                assert_eq!(edit.unwrap_err().code(), Code::ZeroMatches);
+                continue;
+            }
+            let output = reopen(&edit.unwrap());
+            for column in ['A', 'B'] {
+                let path = format!("{table}/{column}1");
+                let expected = if hits.contains(column) {
+                    Some("chosen".to_string())
+                } else {
+                    prop(&source, &path, "value")
+                };
+                assert_eq!(prop(&output, &path, "value"), expected, "{selector}");
             }
         }
     }

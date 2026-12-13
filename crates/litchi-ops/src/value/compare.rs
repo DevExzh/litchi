@@ -130,12 +130,15 @@ fn extract_unit(text: &str) -> Unit {
 /// `ExtractNumber`: trim the end, strip the first recognized suffix, and read
 /// a finite `NumericText` number.
 fn extract_number(text: &str) -> Option<f64> {
+    parse_numeric_text(number_part(text)).filter(|value| value.is_finite())
+}
+
+fn number_part(text: &str) -> &str {
     let trimmed = text.trim_end();
-    let number = UNIT_SUFFIXES
+    UNIT_SUFFIXES
         .iter()
         .find_map(|(suffix, _)| strip_suffix_ci(trimmed, suffix))
-        .unwrap_or(trimmed);
-    parse_numeric_text(number).filter(|value| value.is_finite())
+        .unwrap_or(trimmed)
 }
 
 /// `ExtractNumber` and `ExtractUnit` of `text`, with a shortcut that gives
@@ -769,14 +772,116 @@ impl Compiled {
     }
 }
 
-/// An additional comparison for Numbers cells when either side exceeds
-/// the binary64 round-trip domain. Never interpret a text cell as a typed
-/// decimal, even if a property projects both amounts and strings as text.
+/// A decimal128 cell can have at most 34 significant digits. Retaining
+/// those leading digits and whether any following digit is nonzero suffices
+/// to compare even a much longer selector literal without rounding it.
+#[cfg(feature = "numbers")]
+#[derive(Clone, Copy, Debug)]
+struct DecimalKey {
+    digits: u128,
+    power: i64,
+    negative: bool,
+    tail: bool,
+}
+
+#[cfg(feature = "numbers")]
+impl DecimalKey {
+    fn from_cell(value: litchi_numbers::cell::Decimal) -> Self {
+        let coefficient = value.coefficient();
+        let pad = 33 - coefficient.checked_ilog10().unwrap_or(0);
+        Self {
+            digits: coefficient * 10u128.pow(pad),
+            power: i64::from(value.exponent()) - i64::from(pad),
+            negative: value.is_sign_negative(),
+            tail: false,
+        }
+    }
+
+    fn parse(literal: &str) -> Option<Self> {
+        let (negative, core) = super::number::numeric_parts(number_part(literal))?;
+        let (mantissa, exponent) = core.split_once(['e', 'E']).unwrap_or((core, "0"));
+        // The scanner validated the syntax. Saturate exponents beyond
+        // machine range since only their order relative to decimal128 matters.
+        let exponent = exponent.parse::<i64>().unwrap_or_else(|_| {
+            if exponent.starts_with('-') {
+                i64::MIN
+            } else {
+                i64::MAX
+            }
+        });
+        let mut digits = 0u128;
+        let mut shift = 0i64;
+        let mut fractional = false;
+        let mut tail = false;
+        for byte in mantissa.bytes() {
+            match byte {
+                b',' => continue,
+                b'.' => {
+                    fractional = true;
+                    continue;
+                },
+                _ => {},
+            }
+            shift -= i64::from(fractional);
+            if digits < 10u128.pow(33) {
+                digits = digits * 10 + u128::from(byte - b'0');
+            } else {
+                shift += 1;
+                tail |= byte != b'0';
+            }
+        }
+        let pad = 33 - digits.checked_ilog10().unwrap_or(0);
+        Some(Self {
+            digits: digits * 10u128.pow(pad),
+            power: exponent.saturating_add(shift - i64::from(pad)),
+            negative,
+            tail,
+        })
+    }
+
+    fn decimal(self) -> Option<litchi_numbers::cell::Decimal> {
+        if self.tail {
+            return None;
+        }
+        let power = if self.digits == 0 {
+            0
+        } else {
+            i32::try_from(self.power).ok()?
+        };
+        litchi_numbers::cell::Decimal::new(self.negative, self.digits, power).ok()
+    }
+
+    fn compare(self, rhs: Self) -> Ordering {
+        let sign = |n: Self| {
+            if n.digits == 0 {
+                0
+            } else if n.negative {
+                -1
+            } else {
+                1
+            }
+        };
+        let order = sign(self).cmp(&sign(rhs));
+        if !order.is_eq() || self.digits == 0 {
+            return order;
+        }
+        let magnitude =
+            (self.power, self.digits, self.tail).cmp(&(rhs.power, rhs.digits, rhs.tail));
+        if self.negative {
+            magnitude.reverse()
+        } else {
+            magnitude
+        }
+    }
+}
+
+/// Numeric cell predicates retain the ordinary target for other kinds of
+/// cells. Exact amounts never enter the generic floating-point comparator.
 #[cfg(feature = "numbers")]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct NumbersDecimal {
     op: CompareOp,
-    expected: Option<litchi_numbers::cell::Decimal>,
+    expected: Option<DecimalKey>,
     ordinary: bool,
 }
 
@@ -787,54 +892,51 @@ impl NumbersDecimal {
         if op == CompareOp::Contains {
             return None;
         }
-        let expected = match literal.trim().parse::<litchi_numbers::cell::Decimal>() {
-            Ok(decimal) => Some(decimal),
-            Err(litchi_numbers::cell::DecimalError::Syntax) => return None,
-            // Out-of-range text can still equal another text cell.
-            Err(litchi_numbers::cell::DecimalError::Range) => None,
-        };
+        let expected = DecimalKey::parse(literal);
+        let ordinary = expected
+            .and_then(DecimalKey::decimal)
+            .and_then(litchi_numbers::cell::stored_f64)
+            .is_some();
         Some(Self {
             op,
             expected,
-            ordinary: expected.is_some_and(|d| d.roundtrip_f64().is_some()),
+            ordinary,
         })
     }
 
-    /// None delegates to the original compiled property or text comparison.
-    pub(crate) fn eval(self, actual: &litchi_numbers::cell::Value) -> Result<Option<bool>> {
+    pub(crate) fn is_numeric(self) -> bool {
+        self.expected
+            .is_some_and(|n| n.digits == 0 || n.power <= 6144 - 33)
+    }
+
+    pub(crate) fn eval(self, actual: &litchi_numbers::cell::Value, literal: &str) -> Option<bool> {
         use litchi_numbers::cell::{Decimal, Value as CellValue};
-        let unsupported = || {
-            Error::new(
-                Code::UnsupportedCapability,
-                "Numbers cannot compare this value exactly",
-            )
-            .with_format(litchi_core::FileFormat::Numbers)
-        };
         let actual = match actual {
             CellValue::Decimal(decimal) => *decimal,
-            CellValue::Number(value) if !self.ordinary => {
-                Decimal::from_shortest_f64(value.get()).ok_or_else(unsupported)?
+            CellValue::Number(value) if !self.ordinary && self.is_numeric() => {
+                Decimal::from_shortest_f64(value.get())?
             },
-            _ => return Ok(None),
+            _ => return None,
         };
         let Some(expected) = self.expected else {
-            // No decimal128 cell can equal an out-of-range literal.
-            return match self.op {
-                CompareOp::Eq => Ok(Some(false)),
-                CompareOp::Ne => Ok(Some(true)),
-                _ => Err(unsupported()),
-            };
+            let mut text = StackStr::<64>::new();
+            let equal = write!(text, "{actual}").is_ok() && string_equals(text.as_str(), literal);
+            return Some(match self.op {
+                CompareOp::Eq => equal,
+                CompareOp::Ne => !equal,
+                _ => false,
+            });
         };
-        let order = actual.numeric_cmp(expected);
-        Ok(Some(match self.op {
+        let order = DecimalKey::from_cell(actual).compare(expected);
+        Some(match self.op {
             CompareOp::Eq => order.is_eq(),
             CompareOp::Ne => !order.is_eq(),
             CompareOp::Gt => order.is_gt(),
             CompareOp::Ge => order.is_ge(),
             CompareOp::Lt => order.is_lt(),
             CompareOp::Le => order.is_le(),
-            _ => return Ok(None),
-        }))
+            _ => false,
+        })
     }
 }
 

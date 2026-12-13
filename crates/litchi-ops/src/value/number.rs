@@ -157,6 +157,18 @@ fn scan(text: &str, styles: Styles) -> Option<Scan<'_>> {
     })
 }
 
+/// The same numeric token used by NumericText, before binary conversion.
+/// The core includes grouping characters and the exponent, but no sign
+/// outside the exponent, parentheses or currency symbol.
+#[cfg(feature = "numbers")]
+pub(super) fn numeric_parts(text: &str) -> Option<(bool, &str)> {
+    if !has_valid_thousands_grouping(text) {
+        return None;
+    }
+    let parts = scan(text, Styles::ANY)?;
+    Some((parts.negative, parts.core))
+}
+
 /// Parses a double in `styles`. Overflow yields an infinity, as in .NET; the
 /// callers decide whether a non-finite value is acceptable.
 pub(super) fn parse_f64(text: &str, styles: Styles) -> Option<f64> {
