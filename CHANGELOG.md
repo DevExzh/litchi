@@ -612,7 +612,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- Ordinary Excel to ODS exports preserve leading zeros and literal separators in fixed-width identifiers such as postal codes and phone numbers. A percent sign between digit groups uses a value-dependent display and produces a number-format approximation finding.
+- Ordinary Excel to ODS exports preserve leading zeros and literal separators in identifiers, including formats with decimal groups and optional leading digits. They also preserve fractional elapsed seconds and currency symbols in supported percentage and scientific formats. Other formats, including percent signs between digit groups, keep their existing translation.
+- XLS and XLSB exports to XLSX retain the original escaping of shared strings and cached formula results. ODS sheets exceeding the logical row limit again return `CorruptFile`.
 - Strict XLSB exports from native Excel formats reject negative zero in values and formula caches. Ordinary exports normalize it to positive zero. Strict ODS and ODT exports retain their existing serialization of cached errors, named ranges, number-format literals and language metadata.
 - Calc imports preserve inherited number formats, text colors and horizontal alignment from the named Default style. They also preserve literal percent and comma suffixes, widen implicit columns for signed exponents and keep visible columns in collapsed groups.
 - ODS conversion handles relative name bases, CEILING and FLOOR sign errors, repeated row properties, hidden rows and overlapping merge findings.
