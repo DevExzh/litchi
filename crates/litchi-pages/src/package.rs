@@ -2834,10 +2834,9 @@ fn section_text_ranges(
         })?;
     let mut reference_index = 0usize;
     let mut utf16_offset = 0usize;
-    let mut byte_offset = 0usize;
     let mut preceding_character = None;
 
-    for character in text.chars() {
+    for (byte_offset, character) in text.char_indices() {
         capture_section_boundary(
             references,
             &mut reference_index,
@@ -2846,6 +2845,11 @@ fn section_text_ranges(
             preceding_character,
             &mut points,
         )?;
+        // Only section starts need UTF-16 to UTF-8 translation. The last
+        // section extends to the end of the already validated body.
+        let Some(reference) = references.get(reference_index) else {
+            break;
+        };
         let next_utf16 = utf16_offset
             .checked_add(character.len_utf16())
             .ok_or_else(|| {
@@ -2853,30 +2857,21 @@ fn section_text_ranges(
                     "Pages body object {body_identifier} UTF-16 length overflows usize"
                 ))
             })?;
-        if references.get(reference_index).is_some_and(|reference| {
-            let target = reference.character_index as usize;
-            target > utf16_offset && target < next_utf16
-        }) {
+        let target = reference.character_index as usize;
+        if target > utf16_offset && target < next_utf16 {
             return Err(PackageError::InvalidFormat(format!(
                 "Pages section {} boundary {} splits a UTF-16 surrogate pair",
-                references[reference_index].identifier, references[reference_index].character_index
+                reference.identifier, reference.character_index
             )));
         }
         utf16_offset = next_utf16;
-        byte_offset = byte_offset
-            .checked_add(character.len_utf8())
-            .ok_or_else(|| {
-                PackageError::InvalidFormat(format!(
-                    "Pages body object {body_identifier} UTF-8 length overflows usize"
-                ))
-            })?;
         preceding_character = Some(character);
     }
     capture_section_boundary(
         references,
         &mut reference_index,
         utf16_offset,
-        byte_offset,
+        text.len(),
         preceding_character,
         &mut points,
     )?;
@@ -2907,7 +2902,7 @@ fn section_text_ranges(
                 )
             })?
         } else {
-            byte_offset
+            text.len()
         };
         if end < point.byte_offset {
             return Err(PackageError::InvalidFormat(format!(
@@ -4730,6 +4725,28 @@ mod tests {
         let package = Package::from_bytes(&package_bytes(Some("Fallback text"), false, false)?)?;
         assert_eq!(package.text()?, "Fallback text");
         assert_eq!(package.sections().len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn last_section_uses_the_complete_body_after_its_start() -> PackageResult<()> {
+        let id = NonZeroU64::MIN;
+        let boundary = |character_index| NativeSectionReference {
+            character_index,
+            identifier: id,
+        };
+        let tail = "你好 📗\n".repeat(4096);
+        let text = format!("A🚀\u{4}{tail}");
+        let ranges = section_text_ranges(&text, &[boundary(0), boundary(4)], id)?;
+        assert_eq!(&text[ranges[0].start..ranges[0].end], "A🚀");
+        assert_eq!(&text[ranges[1].start..ranges[1].end], tail);
+        let whole = section_text_ranges(&text, &[boundary(0)], id)?;
+        assert_eq!((whole[0].start, whole[0].end), (0, text.len()));
+        let empty = section_text_ranges("🚀\u{4}", &[boundary(0), boundary(3)], id)?;
+        assert_eq!((empty[1].start, empty[1].end), (5, 5));
+        assert!(section_text_ranges(&text, &[boundary(0), boundary(2)], id).is_err());
+        assert!(section_text_ranges(&text, &[boundary(0), boundary(3)], id).is_err());
+        assert!(section_text_ranges(&text, &[boundary(0), boundary(u32::MAX)], id).is_err());
         Ok(())
     }
 
