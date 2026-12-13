@@ -501,12 +501,12 @@ fn drawing_names_and_text_properties_commit_together() {
 }
 
 #[test]
-fn root_theme_reads_and_edits_with_empty_supplemental_typefaces() {
+fn root_theme_edit_preserves_an_unreadable_supplemental_typeface() {
     use std::io::{Cursor, Read};
     let bytes = include_bytes!("../../../test-data/ooxml/pptx/sample.pptx");
     for eager in [false, true] {
         let file = open(bytes, eager);
-        assert!(prop(&file, "/", "theme.color.accent1").is_some());
+        assert_eq!(file.get("/theme").err().unwrap().code(), Code::InvalidValue);
         let edited = file
             .set(
                 "/",
@@ -514,8 +514,8 @@ fn root_theme_reads_and_edits_with_empty_supplemental_typefaces() {
             )
             .unwrap();
         assert_eq!(
-            prop(&reopen(&edited, eager), "/", "theme.font.major.latin").as_deref(),
-            Some("Georgia")
+            reopen(&edited, eager).get("/theme").err().unwrap().code(),
+            Code::InvalidValue
         );
         let mut zip = zip::ZipArchive::new(Cursor::new(edited.to_bytes().unwrap())).unwrap();
         let mut theme = String::new();
@@ -523,6 +523,7 @@ fn root_theme_reads_and_edits_with_empty_supplemental_typefaces() {
             .unwrap()
             .read_to_string(&mut theme)
             .unwrap();
+        assert!(theme.contains(r#"<a:latin typeface="Georgia""#));
         assert!(theme.contains("script=\"Grek\" typeface=\"\""));
     }
 }

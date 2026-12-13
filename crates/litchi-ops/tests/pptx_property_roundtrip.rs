@@ -567,10 +567,23 @@ fn writable_formatting_keys_preserve_equivalent_source_spellings() {
                 check_readback(&authored, path, key);
                 let bytes = edit_part(&authored.to_bytes().unwrap(), &part, alternate_lexicals);
                 let file = litchi_ops::open_bytes_with(bytes.clone(), &options).unwrap();
-                check_readback(&file, path, key);
+                if part == "/ppt/theme/theme1.xml" {
+                    // Public theme validation rejects padded RGB tokens.
+                    // The edit model must still identify a matching value.
+                    assert_eq!(file.get("/theme").err().unwrap().code(), Code::InvalidValue);
+                } else {
+                    check_readback(&file, path, key);
+                }
                 let expected = expected_wire(key);
                 let after = file.set(path, props! {Key::wire(key) => expected}).unwrap();
-                check_readback(&after, path, key);
+                if part == "/ppt/theme/theme1.xml" {
+                    assert_eq!(
+                        after.get("/theme").err().unwrap().code(),
+                        Code::InvalidValue
+                    );
+                } else {
+                    check_readback(&after, path, key);
+                }
                 if after.to_bytes().unwrap() != bytes {
                     failures.push(format!("{path}.{key}={expected} replaced the source"));
                 }
@@ -1183,18 +1196,19 @@ fn unrecognized_supplemental_font_scripts_survive_unrelated_edits() {
                 .unwrap();
             let reopened = open_bytes(after.clone()).unwrap();
             assert_eq!(
-                value(&reopened, "/theme", "headingFont").as_deref(),
-                Some("Example")
-            );
-            assert_eq!(
-                value(&reopened, "/theme", "accent1").as_deref(),
-                Some("#112233")
+                reopened.get("/theme").err().unwrap().code(),
+                Code::InvalidValue
             );
             let pkg = litchi_opc::OpcPackage::from_bytes(&after, Default::default()).unwrap();
             let part = pkg
                 .get_part(&litchi_opc::PackURI::new(theme).unwrap())
                 .unwrap();
             let xml = std::str::from_utf8(part.blob()).unwrap();
+            let retained =
+                litchi_drawingml::theme::codec::read_for_edit(part.blob(), Default::default())
+                    .unwrap();
+            assert_eq!(retained.fonts.major().latin, "Example");
+            assert!(xml.contains(r#"val="112233""#));
             let expected = if script.starts_with('&') {
                 " Jpan "
             } else {

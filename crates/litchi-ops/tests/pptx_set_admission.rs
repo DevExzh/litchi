@@ -321,3 +321,388 @@ fn a_cell_with_luminance_modifiers_reports_the_original_scheme() {
         );
     }
 }
+
+fn declaration(input: &[u8], part: &str, binding: &str) -> Vec<u8> {
+    rewrite(input, |name, xml| {
+        if name != part {
+            return None;
+        }
+        let start = xml.find("?>").map_or(0, |p| p + 2);
+        let root = start + xml[start..].find('<').unwrap();
+        let at = root + xml[root..].find([' ', '>', '\n', '\r']).unwrap();
+        let mut out = xml.to_owned();
+        out.insert_str(at, &format!(" {binding}"));
+        Some(out)
+    })
+}
+
+#[test]
+fn standalone_xml_keeps_the_original_namespace_escaping() {
+    use litchi_core::OwnedSource;
+    use std::sync::Arc;
+    for escaped in ["&amp;", "&#x26;"] {
+        let binding = format!(r#"xmlns:u="urn:{escaped}identity;""#);
+        let bytes = declaration(
+            &fixture("ooxml/pptx/shapes.pptx"),
+            "ppt/slides/slide1.xml",
+            &binding,
+        );
+        let pres =
+            litchi_pptx::SourceBackedPresentation::from_read_at(Arc::new(OwnedSource::new(bytes)))
+                .unwrap();
+        let slide = pres.slides().next().unwrap();
+        let scene = slide.scene().unwrap();
+        let xml = scene.views().next().unwrap().self_contained_xml().unwrap();
+        assert!(std::str::from_utf8(&xml).unwrap().contains(&binding));
+        let mut reader = quick_xml::Reader::from_reader(xml.as_ref());
+        let quick_xml::events::Event::Start(root) = reader.read_event().unwrap() else {
+            panic!()
+        };
+        assert_eq!(
+            root.try_get_attribute("xmlns:u")
+                .unwrap()
+                .unwrap()
+                .decoded_and_normalized_value(quick_xml::XmlVersion::Implicit1_0, root.decoder())
+                .unwrap(),
+            "urn:&identity;"
+        );
+    }
+}
+
+#[test]
+fn namespace_spelling_does_not_change_document_attribute_validation() {
+    let bytes = fixture("ooxml/pptx/shapes.pptx");
+    let encoded = rewrite(&bytes, |name, xml| {
+        (name.starts_with("ppt/slides/slide") && name.ends_with(".xml"))
+            .then(|| xml.replace("drawingml/2006/main", "drawingml/2006/ma&#x69;n"))
+    });
+    for file in owners(&encoded) {
+        assert!(file.text().unwrap().trim().is_empty());
+    }
+    for part in ["ppt/presentation.xml", "[Content_Types].xml"] {
+        for binding in [
+            r#"xmlns:t="urn:1" xmlns:t="urn:2""#,
+            r#"xmlns:t="urn:1" xmlns:t="urn:&#50;""#,
+        ] {
+            for file in owners(&declaration(&bytes, part, binding)) {
+                assert_eq!(reported(&file, SHAPE, "name"), "TextBox 3");
+            }
+        }
+    }
+}
+
+#[test]
+fn ink_snapshot_retains_the_opc_overlay_error_on_an_unusable_declaration() {
+    let bytes = declaration(
+        &fixture("ooxml/pptx/shapes.pptx"),
+        "[Content_Types].xml",
+        r#"xmlns:unused="urn:&missing;""#,
+    );
+    let package = litchi_pptx::Package::from_bytes(&bytes).unwrap();
+    let presentation = package.presentation().unwrap();
+    for result in [package.ink_actions(), presentation.ink_actions()] {
+        assert!(
+            matches!(
+                result,
+                Err(litchi_pptx::Error::Opc(
+                    litchi_opc::OpcError::SourceBackedOverlayUnavailable { .. }
+                ))
+            ),
+            "{result:?}"
+        );
+    }
+}
+
+#[test]
+fn public_theme_errors_are_preserved_in_both_readers() {
+    for name in [
+        "ooxml/pptx/sample.pptx",
+        "poi/test-data/slideshow/45545_Comment.pptx",
+    ] {
+        let bytes = fixture(name);
+        let package = litchi_pptx::Package::from_bytes(&bytes).unwrap();
+        assert!(package.theme().is_err());
+        let src = litchi_pptx::SourceBackedPresentation::from_read_at(std::sync::Arc::new(
+            litchi_core::OwnedSource::new(bytes.clone()),
+        ))
+        .unwrap();
+        assert!(src.theme().is_err());
+        for f in owners(&bytes) {
+            assert_eq!(f.get("/theme").err().unwrap().code(), Code::InvalidValue);
+        }
+    }
+}
+
+#[test]
+fn public_colors_keep_their_original_projection_and_preserve_native_paint() {
+    let source = fixture("ooxml/pptx/shapes.pptx");
+    for transform in [
+        r#"<a:alpha val="100000"/>"#,
+        r#"<a:alphaMod val="50000"/>"#,
+        r#"<a:alphaOff val="-1000"/>"#,
+    ] {
+        let paint = format!(
+            r#"<a:solidFill><a:srgbClr val="FF0000">{transform}</a:srgbClr></a:solidFill>"#
+        );
+        let bytes = rewrite(&source, |part, xml| {
+            (part == "ppt/slides/slide1.xml").then(|| {
+                xml.replacen("<a:noFill/>", &format!("{paint}<a:ln>{paint}</a:ln>"), 1)
+                    .replacen(
+                        r#"<a:rPr lang="en-US" dirty="0" smtClean="0"/>"#,
+                        &format!("<a:rPr>{paint}</a:rPr>"),
+                        1,
+                    )
+            })
+        });
+        for file in owners(&bytes) {
+            for (path, key) in [
+                (SHAPE, "fill"),
+                (SHAPE, "line"),
+                (SHAPE, "color"),
+                (RUN, "color"),
+            ] {
+                let color = reported(&file, path, key);
+                assert_eq!(color, "#FF0000");
+                let edited = file.set(path, props! {Key::wire(key)=>color}).unwrap();
+                assert!(edited.to_bytes().unwrap() == bytes);
+            }
+        }
+    }
+}
+
+fn pair<'a>(fields: [(&'a str, &'a str); 2], reverse: bool) -> Props<'a> {
+    let mut entries = fields;
+    if reverse {
+        entries.reverse();
+    }
+    let mut props = Props::new();
+    for (key, value) in entries {
+        props = props.with(Key::wire(key), value);
+    }
+    props
+}
+
+#[test]
+fn link_changes_retain_an_explicitly_repeated_tooltip() {
+    for (name, path) in [
+        ("ooxml/pptx/shapes.pptx", SHAPE),
+        ("ooxml/pptx/shapes.pptx", RUN),
+        ("ooxml/pptx/shapes.pptx", PICTURE),
+        (
+            "poi/test-data/slideshow/45545_Comment.pptx",
+            "/slide[1]/placeholder[1]",
+        ),
+        (
+            "microsoft-office/powerpoint/powerpoint-visual-objects.pptx",
+            "/slide[5]/group[1]",
+        ),
+    ] {
+        for (mode, file) in [SourceMode::Auto, SourceMode::Eager]
+            .into_iter()
+            .zip(owners(&fixture(name)))
+        {
+            let seeded = file
+                .set(
+                    path,
+                    pair(
+                        [("link", "https://example.org/old"), ("tooltip", "Keep")],
+                        false,
+                    ),
+                )
+                .unwrap();
+            let source = seeded.to_bytes().unwrap();
+            let file = open_bytes_with(source, &OpenOptions::new().source_mode(mode)).unwrap();
+            for reverse in [false, true] {
+                let props = pair(
+                    [("link", "https://example.org/new"), ("tooltip", "Keep")],
+                    reverse,
+                );
+                let direct = file.set(path, props.clone()).unwrap();
+                let mut item = BatchItem::new("set");
+                item.path = Some(path.into());
+                item.props = Some(props);
+                let batch = file.batch([item], BatchMode::Atomic).unwrap();
+                for output in [&direct, batch.file()] {
+                    let saved = open_bytes_with(
+                        output.to_bytes().unwrap(),
+                        &OpenOptions::new().source_mode(mode),
+                    )
+                    .unwrap();
+                    assert_eq!(reported(&saved, path, "link"), "https://example.org/new");
+                    assert_eq!(reported(&saved, path, "tooltip"), "Keep");
+                }
+            }
+        }
+    }
+}
+
+fn check_conflict(file: &File, path: &str, fields: [(&str, &str); 2], code: Code) {
+    let original = file.to_bytes().unwrap();
+    for reverse in [false, true] {
+        let props = pair(fields, reverse);
+        assert_eq!(file.set(path, props.clone()).err().unwrap().code(), code);
+        let mut item = BatchItem::new("set");
+        item.path = Some(path.into());
+        item.props = Some(props);
+        assert_eq!(
+            file.batch([item], BatchMode::Atomic).err().unwrap().code(),
+            code
+        );
+        assert!(file.to_bytes().unwrap() == original);
+    }
+}
+
+#[test]
+fn notes_cannot_replace_a_slide_property_assignment() {
+    for file in owners(&fixture("poi/test-data/slideshow/45545_Comment.pptx")) {
+        let file = file
+            .set("/slide[1]", props! {Key::wire("name")=>"Review"})
+            .unwrap();
+        check_conflict(
+            &file,
+            "/slide[1]",
+            [("name", "Review"), ("notes", "Changed")],
+            Code::UnsupportedProperty,
+        );
+    }
+}
+
+#[cfg(feature = "equation")]
+#[test]
+fn equation_sources_remain_exclusive_on_reapplication() {
+    let path = "/slide[2]/equation[1]";
+    for f in owners(&fixture(
+        "microsoft-office/powerpoint/powerpoint-fonts-math-handout.pptx",
+    )) {
+        let omml = reported(&f, path, "omml");
+        check_conflict(
+            &f,
+            path,
+            [("omml", &omml), ("latex", "x+y")],
+            Code::InvalidArgument,
+        );
+        check_conflict(
+            &f,
+            path,
+            [("omml", &omml), ("mtef", "AAAA")],
+            Code::InvalidArgument,
+        );
+    }
+}
+
+#[test]
+fn hyperlinks_are_enumerated_in_relationship_id_order() {
+    let bytes = fixture("microsoft-office/powerpoint/powerpoint-navigation-review.pptx");
+    for _ in 0..8 {
+        let package = litchi_pptx::Package::from_bytes(&bytes).unwrap();
+        let links = package.presentation().unwrap().hyperlinks().unwrap();
+        let urls: Vec<_> = links
+            .iter()
+            .filter(|(slide, _)| *slide == 1)
+            .map(|(_, link)| link.target())
+            .collect();
+        assert!(urls[0].starts_with("https://example.com/"));
+        assert!(urls[1].starts_with("mailto:fixture@example.com"));
+    }
+}
+
+fn edit_at_limit(file: &File, path: &str, props: Props<'_>, n: usize) -> litchi_ops::Result<()> {
+    let limits = SemanticLimits::builder().max_staged_bytes(n)?.build()?;
+    file.edit_with_options(EditOptions::new().semantic_limits(limits), |tx| {
+        tx.set(path, props)?;
+        Ok(())
+    })
+    .map(|_| ())
+}
+
+fn exact_boundary(file: &File, path: &str, fields: [(&str, &str); 2], cost: usize) {
+    for reverse in [false, true] {
+        let below = edit_at_limit(file, path, pair(fields, reverse), cost - 1);
+        assert_eq!(
+            below.err().map(|e| e.code()),
+            Some(Code::LimitExceeded),
+            "{path} {} {} below {cost}",
+            fields[0].0,
+            fields[1].0
+        );
+        edit_at_limit(file, path, pair(fields, reverse), cost)
+            .unwrap_or_else(|e| panic!("{path} {} {} at {cost}: {e}", fields[0].0, fields[1].0));
+    }
+}
+
+#[test]
+fn all_writers_share_one_staging_budget_in_both_property_orders() {
+    let a = "A".repeat(128);
+    let b = "B".repeat(128);
+    let frame = size_of::<(usize, litchi_core::Position, Option<(i64, i64, i64, i64)>)>();
+    let shape = 2 * size_of::<usize>();
+    let table = "/slide[1]/table[1]";
+    let url = "https://example.org/new";
+    for file in owners(&fixture("ooxml/pptx/shapes.pptx")) {
+        for (p, key, second, cost) in [
+            (PICTURE, "name", "alt", 256),
+            (SHAPE, "name", "alt", frame + 256),
+            (SHAPE, "name", "text", frame + shape + 256),
+            (SHAPE, "font.ea", "text", shape + 64 + 256),
+            (SHAPE, "alt", "font.cs", frame + shape + 64 + 256),
+            (RUN, "font.ea", "font.cs", 64 + 256),
+            (CELL, "font", "text", 64 + 256),
+            ("/theme", "headingFont", "bodyFont", 256),
+        ] {
+            exact_boundary(&file, p, [(key, &a), (second, &b)], cost);
+            let same = file.set(p, props! {Key::wire(key)=>a.as_str()}).unwrap();
+            exact_boundary(&same, p, [(key, &a), (second, &b)], cost);
+        }
+        exact_boundary(
+            &file,
+            table,
+            [("name", &a), ("colWidths", "1in,1in,1in")],
+            128 + 3 * size_of::<i64>(),
+        );
+        exact_boundary(
+            &file,
+            table,
+            [("alt", &a), ("style", "medium2-accent1")],
+            frame + 128 + "medium2-accent1".len(),
+        );
+        exact_boundary(
+            &file,
+            SHAPE,
+            [("link", url), ("tooltip", &a)],
+            url.len() + 128,
+        );
+        exact_boundary(
+            &file,
+            SHAPE,
+            [("link", url), ("font.ea", &a)],
+            url.len() + 128 + 64 + shape,
+        );
+        // Calibrate the platform-sized metadata descriptor on a single
+        // property. A second owner must charge its full independent payload.
+        let mut low = 1;
+        let mut high = 1024;
+        while low < high {
+            let mid = (low + high) / 2;
+            if edit_at_limit(
+                &file,
+                "/",
+                Props::new().with(Key::wire("title"), a.as_str()),
+                mid,
+            )
+            .is_ok()
+            {
+                high = mid;
+            } else {
+                low = mid + 1;
+            }
+        }
+        assert!((128..1024).contains(&low));
+        exact_boundary(&file, "/", [("title", &a), ("subject", &b)], low + 128);
+        exact_boundary(
+            &file,
+            "/",
+            [("title", &a), ("theme.font.major.latin", &b)],
+            low + 128,
+        );
+    }
+}

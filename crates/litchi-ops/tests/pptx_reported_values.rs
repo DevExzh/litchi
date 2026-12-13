@@ -23,8 +23,8 @@ fn decks(dir: &Path, files: &mut Vec<PathBuf>) {
     }
 }
 
-// The scatter chart has a non-numeric point ("1st Qtr"). The comments
-// fixture has an incomplete theme. Verify those strict read errors and
+// The scatter chart has a non-numeric point ("1st Qtr"). Some themes
+// have empty palette names or incomplete face or color records. Verify those strict read errors and
 // continue testing all readable nodes in each package.
 fn check_unreadable(path: &Path, node: &str, error: &litchi_ops::Error) {
     match (
@@ -33,7 +33,11 @@ fn check_unreadable(path: &Path, node: &str, error: &litchi_ops::Error) {
         error.code(),
     ) {
         (Some("scatter-chart.pptx"), "/slide[1]/chart[1]", litchi_ops::Code::CorruptFile)
-        | (Some("modern-comments.pptx"), "/theme", litchi_ops::Code::InvalidValue) => {},
+        | (
+            Some("modern-comments.pptx" | "sample.pptx" | "45545_Comment.pptx"),
+            "/theme",
+            litchi_ops::Code::InvalidValue,
+        ) => {},
         _ => panic!("{} {node}: {error}", path.display()),
     }
 }
