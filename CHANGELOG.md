@@ -596,8 +596,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Ordinary Excel to ODS exports preserve leading zeros and literal separators in fixed-width identifiers such as postal codes and phone numbers. A percent sign between digit groups uses a value-dependent display and produces a number-format approximation finding.
+- Strict XLSB exports from native Excel formats reject negative zero in values and formula caches. Ordinary exports normalize it to positive zero. Strict ODS and ODT exports retain their existing serialization of cached errors, named ranges, number-format literals and language metadata.
 - Calc imports preserve inherited number formats, text colors and horizontal alignment from the named Default style. They also preserve literal percent and comma suffixes, widen implicit columns for signed exponents and keep visible columns in collapsed groups.
-- ODS conversion handles relative name bases, CEILING and FLOOR sign errors, repeated row properties, hidden rows and overlapping merge findings. XLSB output normalizes negative zero.
+- ODS conversion handles relative name bases, CEILING and FLOOR sign errors, repeated row properties, hidden rows and overlapping merge findings.
 - Impress imports preserve whitespace across spans, shape stacking and grouped table rows. PPTX exports map fade, wipe and split animations. ODP output uses unique animation targets.
 - Repeated spreadsheet formulas, annotations and links, presentation table columns and repeated table text are bounded before expansion.
 - Removing a locally formatted PPTX shape restores patch serialization when the remaining changes can be replayed. A refusal now names the text setter the caller used.
