@@ -360,11 +360,15 @@ fn register_styles(
     Ok(indexes)
 }
 
-fn cell_value(workbook: &Workbook, value: &Value) -> CellValue {
+fn cell_value(workbook: &Workbook, value: &Value, normalize_zero: bool) -> CellValue {
     match value {
         Value::Blank => CellValue::Empty,
         // BIFF12 rejects a negative-zero Xnum, including in formula caches.
-        Value::Number(number) => CellValue::Float(if *number == 0.0 { 0.0 } else { *number }),
+        Value::Number(number) => CellValue::Float(if normalize_zero && *number == 0.0 {
+            0.0
+        } else {
+            *number
+        }),
         Value::Text(index) => CellValue::String(
             workbook
                 .strings
@@ -383,6 +387,9 @@ pub(crate) fn write(
     source: FileFormat,
     recorder: &mut Recorder<'_>,
 ) -> Result<Package> {
+    // Keep native strict writes subject to the leaf writer's Xnum check.
+    let normalize_zero =
+        source == FileFormat::Ods || recorder.options().on_loss != crate::OnLoss::Fail;
     let names: Vec<String> = workbook
         .sheets
         .iter()
@@ -457,7 +464,7 @@ pub(crate) fn write(
             } else {
                 0
             };
-            let plain = cell_value(workbook, &cell.value);
+            let plain = cell_value(workbook, &cell.value, normalize_zero);
             if let Some(formula) = &cell.formula {
                 let text = xlsb_text(&formula.expr);
                 if context.compile(&text, current).is_err() {
@@ -839,12 +846,16 @@ mod tests {
     use litchi_core::sheet::{Cell as _, Worksheet as _};
 
     #[test]
-    fn binary_numbers_and_formula_caches_use_unsigned_zero() {
+    fn binary_numbers_and_formula_caches_keep_native_strict_zero_sign() {
         let book = Workbook::default();
         for number in [-0.0, 0.0, -1.5] {
-            let CellValue::Float(actual) = cell_value(&book, &Value::Number(number)) else {
+            let CellValue::Float(actual) = cell_value(&book, &Value::Number(number), true) else {
                 panic!("expected a floating point value")
             };
+            let CellValue::Float(strict) = cell_value(&book, &Value::Number(number), false) else {
+                panic!("expected a floating point value")
+            };
+            assert_eq!(strict.to_bits(), number.to_bits());
             assert_eq!(
                 actual.to_bits(),
                 if number == 0.0 { 0 } else { number.to_bits() }
