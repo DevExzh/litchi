@@ -73,6 +73,20 @@ fn repeating_headers_and_footers_survive_both_excel_packages() {
     assert_eq!(sheet.print_settings().unwrap(), text);
 }
 
+#[test]
+fn xlsb_alternate_print_sections_are_reported() {
+    let bytes = include_bytes!("../../../test-data/poi/test-data/spreadsheet/testVarious.xlsb");
+    let result = convert(bytes, FileFormat::Xlsx, &Options::new()).unwrap();
+    assert!(
+        result
+            .report
+            .findings()
+            .iter()
+            .any(|finding| finding.category == Category::HeadersFooters
+                && finding.reason == Reason::NotYetSupported)
+    );
+}
+
 fn xlsx_with_pane(pane: litchi_xlsx::authoring::Pane) -> Vec<u8> {
     use litchi_xlsx::authoring::{self, Sheet, Workbook, Xf};
     let mut sheet = Sheet::new("Data");

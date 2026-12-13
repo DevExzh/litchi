@@ -212,10 +212,16 @@ fn edited(bytes: &[u8], limits: Limits, change: &Settings) -> Result<Option<Vec<
     if edits.is_empty() {
         return Ok(None);
     }
-    if layout.units.iter().any(|u| u.kind == kind::AC_BEGIN) {
-        return Err(Error::UnsupportedFeature(
-            "alternate worksheet print settings",
-        ));
+    // Excel wraps unrelated identifiers in alternate-content blocks.
+    // Only a competing print record makes this location ambiguous.
+    for unit in layout.units_of(kind::AC_BEGIN) {
+        for record in Records::new(&bytes[unit.span.clone()], limits) {
+            if matches!(record?.kind(), kind::PAGE_SETUP | kind::BEGIN_HEADER_FOOTER) {
+                return Err(Error::UnsupportedFeature(
+                    "alternate worksheet print settings",
+                ));
+            }
+        }
     }
     if edits.windows(2).any(|pair| pair[0].0.end > pair[1].0.start) {
         return Err(Error::InvalidFormat(

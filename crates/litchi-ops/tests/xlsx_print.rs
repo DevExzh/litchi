@@ -135,3 +135,30 @@ fn print_changes_are_atomic_and_bounded() {
         assert_eq!(source.to_bytes().unwrap(), before);
     }
 }
+
+#[test]
+fn excel_print_records_survive_unrelated_alternate_content_and_custom_views() {
+    for input in [
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-interaction-print.xlsb")
+            .as_slice(),
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-date1904-breaks.xlsb")
+            .as_slice(),
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-interaction-print.xlsx")
+            .as_slice(),
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-date1904-breaks.xlsx")
+            .as_slice(),
+    ] {
+        let file = litchi_ops::open_bytes(input.to_vec()).unwrap();
+        let edited = file.set(SHEET, change()).unwrap();
+        for mode in [SourceMode::Auto, SourceMode::Eager] {
+            let read = reopen(&edited, mode);
+            assert_eq!(property(&read, "orientation").as_deref(), Some("landscape"));
+            assert_eq!(
+                property(&read, "footer").as_deref(),
+                Some("&CPage &P of &N")
+            );
+            assert_eq!(read.text().unwrap(), file.text().unwrap());
+            assert_eq!(property(&read, "printArea"), property(&file, "printArea"));
+        }
+    }
+}
