@@ -99,7 +99,10 @@ impl CellItem<'_> {
 #[derive(Clone)]
 pub(super) enum CellSource<'f> {
     Eager(&'f litchi_xls::Cell),
-    Blank(u16),
+    // Widen the XF index to keep every payload word sized. In a query,
+    // LLVM can then move the cursor result without reading across a pair
+    // of partial stores to the enum tag and the index.
+    Blank(usize),
     Grid(Grid),
     Direct(Option<Box<CellData>>),
     Stub,
@@ -110,7 +113,7 @@ impl CellSource<'_> {
     /// inline, just as for a packed eager range.
     pub(super) fn owned(data: CellData) -> Self {
         if !data.formula && data.formula_text.is_none() && matches!(data.value, CellValue::Empty) {
-            Self::Blank(data.xf)
+            Self::Blank(usize::from(data.xf))
         } else {
             Self::Direct(Some(Box::new(data)))
         }
@@ -180,7 +183,7 @@ impl<'f> Node<'f> {
                 file,
                 sheet,
                 (row.into(), column.into()),
-                CellSource::Blank(xf_index),
+                CellSource::Blank(usize::from(xf_index)),
             ),
         }
     }
@@ -343,7 +346,7 @@ impl<'f> Node<'f> {
                 value: CellValue::EMPTY,
                 formula: false,
                 formula_text: None,
-                xf: *xf,
+                xf: *xf as u16,
             })),
             CellSource::Stub => Ok(CellState::Stub),
             CellSource::Direct(cell) => Ok(cell

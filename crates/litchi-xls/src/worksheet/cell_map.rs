@@ -437,7 +437,7 @@ pub struct StoredCellViews<'a> {
 impl<'a> Iterator for StoredCellViews<'a> {
     type Item = StoredCellView<'a>;
 
-    #[inline]
+    #[inline(always)]
     fn next(&mut self) -> Option<Self::Item> {
         let Values::Packed {
             chunks, current, ..

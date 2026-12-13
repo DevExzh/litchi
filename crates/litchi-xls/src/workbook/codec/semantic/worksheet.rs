@@ -428,19 +428,7 @@ impl<R: Read + Seek> Reader<R> {
             // boundary none of these collectors accepts another cell or
             // changes state until a non-cell record. Row-block offsets,
             // formula companions and the grid still see every record.
-            let cell = matches!(
-                record.kind().get(),
-                0x0201
-                    | 0x0203
-                    | 0x0204
-                    | 0x00d6
-                    | 0x0205
-                    | 0x027e
-                    | 0x00fd
-                    | 0x0006
-                    | 0x00bd
-                    | 0x00be
-            );
+            let cell = crate::row_block_index::is_cell_record(record.kind().get());
             let repeated = previous_cell && cell;
             previous_cell = cell;
             if !repeated {
