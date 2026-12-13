@@ -2,8 +2,9 @@
 
 Run with a Python interpreter with PyUNO installed, --cli pointing to the
 litchi executable and --office pointing to a LibreOffice program directory.
-The oracle needs fontTools and Poppler (pdfinfo, pdftotext, pdftocairo and pdftoppm). It also runs paired
-digest controls, positive render cases and generated strict regression cases.
+The oracle needs fontTools, Pillow and Poppler (pdfinfo, pdftotext, pdftocairo
+and pdftoppm). It runs paired digest controls, positive rendering cases and
+generated regression cases.
 Tracked ODS and ODP inputs are always included. Additional files or directories
 can be supplied as positional arguments. Input directories are nonrecursive.
 """
@@ -311,6 +312,9 @@ def snapshots(office, profile, jobs):
                prop("UpdateDocMode", 0), prop("AsTemplate", False))
     for source, targets in jobs:
         grid = declared_grid(source) if source.suffix.lower() == ".ods" else None
+        if source.suffix.lower() == ".xlsx":
+            grid = [Grid()]
+            grid[0].rows.update((0, 1, 2, 21))
         for path in [source, *targets]:
             doc = desktop.loadComponentFromURL(path.as_uri(), "_blank", 0, tuple(options))
             if not doc:
@@ -363,12 +367,25 @@ def compare(cli, files, office, work, group, required=None):
         formats = ("xls", "xlsx", "xlsb") if source.suffix.lower() == ".ods" else ("ppt", "pptx")
         if required is not None:
             formats = required[source]
+        elif group == "layouts" and source.suffix == ".odp":
+            formats = ("pptx",)
         for fmt in formats:
             counts["requests"] += 1
             output = work / f"{index}.{fmt}"
             output.write_bytes(seed)
             call = subprocess.run([cli, "convert", "--fail-on-loss", source, output],
                                   capture_output=True, text=True, timeout=120)
+            if group == "layouts":
+                if source.stem in {"explicit0", "unused0", "repeat0-1", "commonMoneystart",
+                                   "commonDatestart", "negative-zero"}:
+                    assert call.returncode == 0, (source, fmt, call.stderr)
+                if call.returncode:
+                    reason = {
+                        ("multiply", "xls"): "Formulas", ("summary0", "xls"): "Dimensions",
+                        ("clip3", "xls"): "Dimensions", ("heading8", "pptx"): "ParagraphFormatting",
+                    }.get((source.stem, fmt))
+                    if reason:
+                        assert reason in call.stderr, (source, fmt, call.stderr)
             if call.returncode:
                 assert output.read_bytes() == seed, (source, fmt, call.stderr)
                 if call.returncode == 5 and "conversion refused a loss" in call.stderr:
@@ -398,25 +415,63 @@ def compare(cli, files, office, work, group, required=None):
         assert counts["loss"] == counts["requests"] > 0, counts
     elif required is not None:
         assert counts["matched"] == counts["requests"] > 0, counts
+    if group == "layouts":
+        assert counts["inputs"] == 416 and counts["requests"] == 916, counts
+        assert counts["loss"] + counts["matched"] == counts["requests"], counts
     if group == "regressions":
         # A malformed-input error must not count as a loss-policy refusal.
         assert counts["inputs"] == 104
         assert counts["loss"] + counts["matched"] == counts["requests"], counts
 
 
+def ordinary_print_controls(cli, office, work, layouts):
+    """Check the exported binary workbook even when other losses are reported."""
+    def export(source, target):
+        output = work / (source.name + "." + target)
+        subprocess.run([cli, "convert", source, output], check=True, capture_output=True, timeout=120)
+        return output
+
+    base = export(work / "layouts/explicit0.ods", "xlsx")
+    heights = list(layouts.height_inputs(base, work))
+    tracked = Path(__file__).resolve().parents[1] / "test-data"
+    validation = tracked / "poi/test-data/spreadsheet/dataValidationTableRange.xlsx"
+    protected = tracked / "microsoft-office/excel/excel-interaction-print.xlsx"
+    requests = [(src, [export(src, "xlsb")]) for src in [*heights, validation, protected]]
+    exponent = work / "num-exponent.ods"
+    requests.append((exponent, [export(exponent, fmt) for fmt in ("xls", "xlsx", "xlsb")]))
+    checked = 0
+    for src, dst, before, after in paired_digests(requests, office, work):
+        left, right = (doc["semantic"]["sheets"][0] for doc in (before, after))
+        if src == protected:
+            assert not left["cells"]["1,1"]["lock"][0]
+            assert right["protected"] == left["protected"]
+            for address, cell in left["cells"].items():
+                assert cell["lock"] == right["cells"][address]["lock"], address
+        elif src == exponent:
+            words = [w[0] for page in after["pages"] for w in page["words"]]
+            assert words == ["1.20E+001", "1.23E+004", "0.00E+000"], (dst, words)
+        else:
+            assert left["heights"] == right["heights"], (src, left["heights"], right["heights"])
+            if src != validation:
+                assert len(before["pages"]) == len(after["pages"]), src
+        checked += 1
+    print(json.dumps({"group": "ordinary", "checked": checked}))
+
+
 def controls(cli, office, work):
     if __package__:
-        from . import odf_render_samples as samples, odf_render_profiles as profiles
+        from . import odf_render_samples as samples, odf_render_profiles as profiles, odf_print_cases as layouts
     else:
-        import odf_render_samples as samples, odf_render_profiles as profiles
+        import odf_render_samples as samples, odf_render_profiles as profiles, odf_print_cases as layouts
 
     pairs = [(left, [right]) for left, right in samples.controls(work)]
     assert len(pairs) == 18
     changed = 0
     for left, right, before, after in paired_digests(pairs, office, work):
         assert next(differences(before["semantic"], after["semantic"]), None), (left, right)
-        changed += any(a[dpi] != b[dpi] for a, b in zip(before["pages"], after["pages"])
-                       for dpi in ("90", "200")) or len(before["pages"]) != len(after["pages"])
+        changed += len(before["pages"]) != len(after["pages"]) or any(
+            a[dpi] != b[dpi] for a, b in zip(before["pages"], after["pages"])
+            for dpi in ("90", "200"))
     print(json.dumps({"group": "controls", "distinguished": len(pairs), "raster_changes": changed}))
     # Guard against a policy that just refuses all inputs.
     required = dict(samples.accepted(work))
@@ -425,6 +480,8 @@ def controls(cli, office, work):
     outside = dict(profiles.refused(work))
     compare(cli, list(outside), office, work, "outside", outside)
     compare(cli, list(samples.regression_inputs(work)), office, work, "regressions")
+    compare(cli, layouts.generate(work / "layouts"), office, work, "layouts")
+    ordinary_print_controls(cli, office, work, layouts)
 
 
 def main():

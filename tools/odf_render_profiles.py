@@ -68,10 +68,10 @@ def accepted(folder):
 
     yield deck(folder, "graphic", visible_text=False), ("pptx",)
     yield deck(folder, "image", visible_text=False, picture=True), ("pptx",)
-    yield deck(folder, "speaker", visible_text=False, notes=note_frame()), ("pptx",)
 
 
 def refused(folder):
+    yield deck(folder, "speaker", visible_text=False, notes=note_frame()), ("pptx",)
     for name, options in [
         ("notes", dict(notes=note_frame())),
         ("title", dict(outline=False, shape=None)),
