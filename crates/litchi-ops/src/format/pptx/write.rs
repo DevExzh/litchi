@@ -25,6 +25,8 @@ use std::collections::HashSet;
 use std::sync::{Arc, OnceLock};
 
 pub(crate) enum Proof {
+    /// Both endpoints share the same eager owner. Retain only the charge.
+    Identity(usize),
     Source(litchi_pptx::source::Patch),
     Eager(litchi_pptx::opened::Patch),
     /// A document-metadata patch.
@@ -40,6 +42,7 @@ pub(crate) enum Proof {
 impl Proof {
     pub(crate) fn retained_bytes(&self) -> usize {
         match self {
+            Self::Identity(bytes) => *bytes,
             Self::Source(patch) => patch.retained_bytes(),
             Self::Eager(patch) => patch.retained_bytes(),
             Self::Metadata(patch) => patch.retained_bytes(),
@@ -51,6 +54,7 @@ impl Proof {
 
     pub(crate) fn is_noop(&self) -> bool {
         match self {
+            Self::Identity(_) => true,
             Self::Source(patch) => patch.is_noop(),
             Self::Eager(patch) => patch.is_noop(),
             Self::Metadata(patch) => patch.is_noop(),
@@ -712,7 +716,7 @@ fn canonical_noop(base: &Pptx, operations: usize, max_patch_bytes: usize) -> Res
             })
         },
         Editable::Eager(package) => {
-            let patch = litchi_pptx::opened::Patch::identity(
+            let bytes = litchi_pptx::opened::Patch::identity_retained_bytes(
                 package,
                 litchi_pptx::opened::Limits::default().with_max_patch_bytes(max_patch_bytes),
             )
@@ -721,7 +725,7 @@ fn canonical_noop(base: &Pptx, operations: usize, max_patch_bytes: usize) -> Res
                 base.clone(),
                 source.clone(),
                 source,
-                Proof::Eager(patch),
+                Proof::Identity(bytes),
                 operations,
             ))
         },

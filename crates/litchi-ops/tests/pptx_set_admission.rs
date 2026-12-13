@@ -201,6 +201,10 @@ fn unchanged_properties_do_not_validate_unrelated_notes_links() {
         _=>None,
     }
     });
+    let native = litchi_pptx::Package::from_bytes(&bytes).unwrap();
+    let limits = litchi_pptx::opened::Limits::default();
+    assert!(litchi_pptx::opened::Patch::identity(&native, limits).is_err());
+    assert!(litchi_pptx::opened::Patch::identity_retained_bytes(&native, limits).unwrap() > 0);
     for file in owners(&bytes) {
         for (p, k) in [("/", "author"), ("/slide[8]/shape[1]", "height")] {
             let v = reported(&file, p, k);

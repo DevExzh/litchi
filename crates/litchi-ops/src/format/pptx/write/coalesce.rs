@@ -546,12 +546,7 @@ impl Run {
 }
 
 fn proof_is_noop(proof: &Proof) -> bool {
-    match proof {
-        Proof::Source(patch) => patch.is_noop(),
-        Proof::Eager(patch) => patch.is_noop(),
-        Proof::Metadata(patch) => patch.is_noop(),
-        Proof::Combined(proofs) => proofs.iter().all(proof_is_noop),
-    }
+    proof.is_noop()
 }
 
 /// Compare each text plan's final assignment with the immutable base. Geometry
