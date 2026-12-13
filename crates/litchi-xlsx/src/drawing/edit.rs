@@ -99,9 +99,13 @@ fn drawing_layout(xml: &[u8], limits: &Limits) -> Result<litchi_sheet::drawing::
     let mut reader = quick_xml::Reader::from_reader(xml);
     let mut layout = litchi_sheet::drawing::Layout::default();
     loop {
-        let start = usize::try_from(reader.buffer_position()).map_err(|_error| unsupported_drawing())?;
-        let event = reader.read_event().map_err(|_error| unsupported_drawing())?;
-        let end = usize::try_from(reader.buffer_position()).map_err(|_error| unsupported_drawing())?;
+        let start =
+            usize::try_from(reader.buffer_position()).map_err(|_error| unsupported_drawing())?;
+        let event = reader
+            .read_event()
+            .map_err(|_error| unsupported_drawing())?;
+        let end =
+            usize::try_from(reader.buffer_position()).map_err(|_error| unsupported_drawing())?;
         let empty = matches!(event, Event::Empty(_));
         match event {
             Event::Start(tag) | Event::Empty(tag) => {
@@ -127,7 +131,12 @@ fn drawing_layout(xml: &[u8], limits: &Limits) -> Result<litchi_sheet::drawing::
                 .map_err(|_error| unsupported_drawing())?,
             Event::DocType(_) => return Err(unsupported_drawing()),
             Event::Eof => break,
-            Event::Text(_) | Event::CData(_) | Event::Comment(_) | Event::Decl(_) | Event::PI(_) | Event::GeneralRef(_) => {},
+            Event::Text(_)
+            | Event::CData(_)
+            | Event::Comment(_)
+            | Event::Decl(_)
+            | Event::PI(_)
+            | Event::GeneralRef(_) => {},
         }
     }
     Ok(layout)
