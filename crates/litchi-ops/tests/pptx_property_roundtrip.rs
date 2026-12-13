@@ -120,7 +120,7 @@ fn a_frame_extent_without_an_offset_can_be_resized() {
     }
 }
 #[test]
-fn modified_cell_colors_do_not_report_a_flat_fill() {
+fn modified_cell_colors_report_the_base_and_retain_their_modifiers() {
     for color in [
         r#"<a:srgbClr val="FF0000"><a:shade val="0%"/></a:srgbClr>"#,
         r#"<a:schemeClr val="accent1"><a:alpha val="0"/></a:schemeClr>"#,
@@ -132,7 +132,15 @@ fn modified_cell_colors_do_not_report_a_flat_fill() {
                 &format!("<a:tcPr><a:solidFill>{color}</a:solidFill></a:tcPr>"),
             )
         });
-        assert_eq!(value(&open_bytes(bytes).unwrap(), CELL, "fill"), None);
+        let expected = if color.contains("srgbClr") {
+            "#FF0000"
+        } else {
+            "accent1"
+        };
+        for file in owners(&bytes) {
+            assert_eq!(value(&file, CELL, "fill").as_deref(), Some(expected));
+        }
+        assert_exact_set_and_batch(&bytes, CELL, "fill");
     }
 }
 #[test]

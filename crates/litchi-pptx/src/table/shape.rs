@@ -1550,7 +1550,7 @@ impl<'a> Cell<'a> {
                     properties.fill = Some(crate::opened::CellFill::None);
                 },
                 (2, Some(b"tcPr"), b"solidFill") if !empty => {
-                    properties.fill = flat_cell_paint(&mut reader)?;
+                    properties.fill = base_cell_color(&mut reader)?;
                     continue;
                 },
                 _ => {},
@@ -1578,7 +1578,7 @@ impl<'a> Cell<'a> {
         }
     }
 
-    /// The cell's local solid RGB fill (`a:tcPr/a:solidFill/a:srgbClr`).
+    /// The cell's local base RGB color before transforms (`a:tcPr/a:solidFill/a:srgbClr`).
     ///
     /// Scheme, preset and system colours, gradient, picture and pattern
     /// fills, and fills inherited from a table style return `None`.
@@ -1617,7 +1617,7 @@ impl<'a> Cell<'a> {
             }
             let local = start.local_name().as_ref().to_vec();
             if path.len() == 2 && path[1] == b"tcPr" && local == b"solidFill" && !empty {
-                return Ok(match flat_cell_paint(&mut reader)? {
+                return Ok(match base_cell_color(&mut reader)? {
                     Some(crate::opened::CellFill::Rgb(rgb)) => Some(rgb.0),
                     _ => None,
                 });
@@ -1629,13 +1629,12 @@ impl<'a> Cell<'a> {
     }
 }
 
-/// Project a solid fill only when its color can be reapplied without removing a transform.
-fn flat_cell_paint(reader: &mut NsReader<&[u8]>) -> Result<Option<crate::opened::CellFill>> {
+/// The public cell getters expose the producer's base color. Modifiers
+/// belong to the original paint and must survive a matching assignment.
+fn base_cell_color(reader: &mut NsReader<&[u8]>) -> Result<Option<crate::opened::CellFill>> {
     use crate::opened::{CellFill, Rgb};
     let mut paint = None;
     let mut depth = 0;
-    let mut seen = false;
-    let mut modified = false;
     loop {
         let (ns, event) = reader.read_resolved_event()?;
         let empty = matches!(event, Event::Empty(_));
@@ -1643,8 +1642,6 @@ fn flat_cell_paint(reader: &mut NsReader<&[u8]>) -> Result<Option<crate::opened:
             Event::Start(tag) | Event::Empty(tag) => {
                 let local = tag.local_name();
                 if depth == 0 && is_drawingml(&ns, tag.name(), local.as_ref(), &None, false) {
-                    modified |= seen;
-                    seen = true;
                     let value = litchi_drawingml::lexical::attribute(&tag, b"val", tag.decoder())?;
                     paint = match local.as_ref() {
                         b"srgbClr" => {
@@ -1663,14 +1660,12 @@ fn flat_cell_paint(reader: &mut NsReader<&[u8]>) -> Result<Option<crate::opened:
                         reader.read_to_end(tag.name())?;
                     }
                     continue;
-                } else {
-                    modified = true;
                 }
                 if !empty {
                     depth += 1;
                 }
             },
-            Event::End(_) if depth == 0 => return Ok(if modified { None } else { paint }),
+            Event::End(_) if depth == 0 => return Ok(paint),
             Event::End(_) => depth -= 1,
             Event::Eof => return Err(invalid("unterminated table cell fill")),
             _ => {},
@@ -2546,6 +2541,30 @@ fn ragged_rows_have_no_uniform_interior_dividers() {
     let xml = br#"<a:tbl xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:tr/><a:tr><a:tc><a:tcPr><a:lnT w="100"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:lnT></a:tcPr></a:tc></a:tr></a:tbl>"#;
     let table = Table::from_xml(xml).unwrap();
     assert_eq!(table.inner_borders().unwrap(), [None, None]);
+}
+
+#[cfg(test)]
+#[test]
+fn cell_base_colors_survive_alpha_and_luminance_transforms() {
+    use crate::opened::{CellFill, Rgb};
+    let xml=br#"<a:tbl xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+        <a:tr>
+          <a:tc><a:tcPr><a:solidFill><a:srgbClr val="A50021"><a:alpha val="50000"/></a:srgbClr></a:solidFill></a:tcPr></a:tc>
+          <a:tc><a:tcPr><a:solidFill><a:schemeClr val="accent1"><a:lumMod val="35000"/><a:lumOff val="65000"/></a:schemeClr></a:solidFill></a:tcPr></a:tc>
+        </a:tr></a:tbl>"#;
+    let table = Table::from_xml(xml).unwrap();
+    let rgb = table.cell(0, 0).unwrap().unwrap();
+    let scheme = table.cell(0, 1).unwrap().unwrap();
+    assert_eq!(rgb.fill().unwrap(), Some([165, 0, 33]));
+    assert_eq!(
+        rgb.properties().unwrap().fill,
+        Some(CellFill::Rgb(Rgb([165, 0, 33])))
+    );
+    assert_eq!(scheme.fill().unwrap(), None);
+    assert_eq!(
+        scheme.properties().unwrap().fill,
+        Some(CellFill::Scheme(litchi_drawingml::color::Scheme::Accent1))
+    );
 }
 
 #[cfg(test)]

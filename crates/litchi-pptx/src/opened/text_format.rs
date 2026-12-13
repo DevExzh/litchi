@@ -1595,9 +1595,8 @@ fn same_cell_fill(
     let [color] = colors.as_slice() else {
         return Ok(false);
     };
-    if !children(xml, color)?.is_empty() {
-        return Ok(false);
-    }
+    // An assignment of the reported base color is an identity even
+    // if the source also specifies transparency or color transforms.
     let value = element_attribute(&xml[color.span.clone()], b"val")?;
     let Some(value) = value else { return Ok(false) };
     Ok(match (color.local(xml), requested) {
