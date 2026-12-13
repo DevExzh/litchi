@@ -286,6 +286,15 @@ pub(crate) fn set(
         let child = child?;
         let kind = wire::record_type(child)?;
         let instance = wire::record_instance(child)?;
+        // Comment10TextAtom precedes the optional author initials.
+        if !has_text
+            && (kind == COMMENT_ATOM || kind == CSTRING && instance == 2)
+            && let Some(text) = &change.text
+        {
+            children.push(wire::encode(CSTRING, 0, 1, &wire::utf16(text))?);
+            has_text = true;
+            changed = true;
+        }
         if kind == CSTRING && instance == 1 {
             has_text = true;
             if let Some(text) = &change.text {
@@ -297,11 +306,6 @@ pub(crate) fn set(
                 }
             }
         } else if kind == COMMENT_ATOM {
-            if let Some(text) = change.text.as_ref().filter(|_| !has_text) {
-                // A comment without a text atom gains one before its atom.
-                changed = true;
-                children.push(wire::encode(CSTRING, 0, 1, &wire::utf16(text))?);
-            }
             let mut payload = wire::payload(child)?.to_vec();
             if payload.len() != 28 {
                 return Err(Error::Corrupted("Comment10Atom has an invalid size".into()).into());
