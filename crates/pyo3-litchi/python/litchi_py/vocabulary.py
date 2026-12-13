@@ -639,6 +639,7 @@ PropertyKey: TypeAlias = Literal[
     "fontSize",
     "fontname",
     "fontsize",
+    "footer",
     "format",
     "formula",
     "formula1",
