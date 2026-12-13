@@ -810,6 +810,21 @@ fn addressed_siblings(tag: &str, uri: &str, last: bool) -> Vec<u8> {
             };
             result.insert_str(offset + opening.len(), &format!(" {declaration}"));
         }
+        // Exercise both a redeclared conventional prefix and a locally
+        // introduced alias. Descendants keep their own inherited bindings.
+        if uri == "ma&#105;n" {
+            let from = format!("{opening} {declaration}");
+            let start = result.find(&from).unwrap();
+            result.replace_range(
+                start..start + from.len(),
+                &from.replace("a:", "q:").replace("xmlns:a=", "xmlns:q="),
+            );
+            if tag != "gridCol" {
+                let end_tag = format!("</a:{tag}>");
+                let end = start + result[start..].find(&end_tag).unwrap();
+                result.replace_range(end..end + end_tag.len(), &format!("</q:{tag}>"));
+            }
+        }
         Some(result)
     })
 }
@@ -955,8 +970,14 @@ fn insertions_reserve_one_budget_for_all_fields_and_decoded_bytes() {
     let a = "A".repeat(128);
     let b = "B".repeat(128);
     let alt = "C".repeat(4096);
-    let mut image = vec![0; 11988];
-    image[..3].copy_from_slice(&[0xff, 0xd8, 0xff]);
+    let mut image = Vec::new();
+    zip::ZipArchive::new(Cursor::new(fixture("ooxml/pptx/shapes.pptx")))
+        .unwrap()
+        .by_name("ppt/media/image1.jpg")
+        .unwrap()
+        .read_to_end(&mut image)
+        .unwrap();
+    assert_eq!(image.len(), 11_988);
     let src = format!(
         "data:image/jpeg;base64,{}",
         base64::engine::general_purpose::STANDARD.encode(&image)
