@@ -141,7 +141,13 @@ fn outcome(bytes: &[u8], target: FileFormat, verify: bool) -> String {
             format!("{}:{hash:016x}", c.output.len())
         },
         Err(Error::LossRefused { finding }) => format!("loss:{:?}", finding.category),
-        Err(e) if format!("{e:?}").contains("UnsupportedContent") => "UnsupportedContent".into(),
+        Err(Error::Write {
+            format: FileFormat::Xlsb,
+            source:
+                litchi_convert::LeafError::Xlsb(litchi_xlsb::package::error::Error::Refused(refusal)),
+        }) if refusal.kind() == litchi_core::edit::RefusalKind::UnsupportedContent => {
+            "UnsupportedContent".into()
+        },
         Err(e) => panic!("unexpected strict failure: {e:?}"),
     }
 }
