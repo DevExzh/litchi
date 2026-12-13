@@ -382,6 +382,32 @@ impl Document {
             self.check_gap(after, previous, (first, next))?;
             self.check_selected(after, r)?;
             previous = (r.before.end(), r.after.end());
+            // Paragraph styles also own the terminating mark. Direct
+            // character properties stop at the end of the text.
+            if let Some(style) = r
+                .settings
+                .iter()
+                .find(|s| matches!(s, CharacterSetting::ParagraphStyle(_)))
+            {
+                match (
+                    self.formatting_mark(previous.0),
+                    after.formatting_mark(previous.1),
+                ) {
+                    (Some(before), Some(mark)) => {
+                        self.check_selected(
+                            after,
+                            &FormattingRange {
+                                before,
+                                after: mark,
+                                settings: vec![*style],
+                            },
+                        )?;
+                        previous = (before.end(), mark.end());
+                    },
+                    (None, None) => {},
+                    _ => return Err(unsupported("style")),
+                }
+            }
         }
         self.check_gap(after, previous, (u32::MAX, u32::MAX))
     }

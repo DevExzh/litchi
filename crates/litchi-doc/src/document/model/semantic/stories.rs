@@ -647,6 +647,12 @@ impl Document {
         Ok(None)
     }
 
+    /// A paragraph style applies to its mark as well as its text.
+    pub(crate) fn formatting_mark(&self, cp: u32) -> Option<CpRange> {
+        let end = cp.checked_add(1)?;
+        (self.0.text_extractor.text_at_range(cp, end) == "\r").then_some(CpRange { start: cp, end })
+    }
+
     /// Table defaults are conditional on the row and cell. Resolve
     /// them at the selected CP only when checking a formatting edit.
     pub(crate) fn formatting_table_at(

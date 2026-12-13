@@ -666,3 +666,40 @@ fn both_sides_of_a_joined_section_paragraph_receive_the_outline_level() {
         Some(4)
     );
 }
+
+#[test]
+fn paragraph_style_applies_to_the_mark_but_character_overrides_stop_before_it() {
+    use litchi_doc::body_text::CharacterProperty;
+    use litchi_doc::formatting::Assignment;
+    let source =
+        Package::from_bytes(include_bytes!("../../../test-data/ole/doc/Lists.doc")).unwrap();
+    let first = Position::new(0);
+    let assignments = [
+        Assignment::ParagraphStyle(first, 1),
+        Assignment::Toggle(
+            TextTarget::body_paragraph(first),
+            CharacterProperty::Bold,
+            false,
+        ),
+    ];
+    let out = source
+        .edit_with_formatting(Default::default(), &assignments)
+        .unwrap()
+        .commit()
+        .unwrap()
+        .into_package();
+    let document = out.document();
+    let paragraph = document.body_paragraph(first).unwrap().unwrap();
+    assert_eq!(paragraph.properties().style_index, Some(1));
+    assert!(
+        paragraph
+            .iter_runs()
+            .all(|run| run.properties().is_bold == Some(false))
+    );
+    let repeated = out
+        .edit_with_formatting(Default::default(), &assignments)
+        .unwrap()
+        .commit()
+        .unwrap();
+    assert!(repeated.patch().is_noop());
+}

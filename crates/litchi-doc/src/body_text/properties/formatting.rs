@@ -504,10 +504,16 @@ impl Edit {
                 Assignment::CharacterStyle(target, style) => {
                     (target, Setting::Value(CharacterValue::Style(style)))
                 },
-                Assignment::ParagraphStyle(pos, style) => (
-                    TextTarget::body_paragraph(pos),
-                    Setting::ParagraphStyle(style),
-                ),
+                Assignment::ParagraphStyle(pos, style) => {
+                    let (start, end, _) = self.untracked_paragraph(pos)?;
+                    if start < end {
+                        targets
+                            .entry(crate::CpRange { start, end })
+                            .or_insert_with(Vec::new)
+                            .push(Setting::ParagraphStyle(style));
+                    }
+                    continue;
+                },
                 Assignment::OutlineLevel(..) | Assignment::TableBorders(..) => continue,
             };
             let span = body_text::resolve_target(&self.editor, target)?;
