@@ -253,6 +253,11 @@ pub(crate) fn read(
         }
         if target == FileFormat::Xlsx {
             let location = Location::Sheet { sheet: index };
+            // Calc can retain portrait paper dimensions on a landscape
+            // binary sheet, then swap them when opening the XML counterpart.
+            if sheet.page_setup.landscape == Some(true) {
+                recorder.degraded(Category::PrintSettings, location, Reason::Approximated)?;
+            }
             match source.sheet_header_footer(index) {
                 Ok(Some(sections)) => {
                     let header = sections.odd_header();

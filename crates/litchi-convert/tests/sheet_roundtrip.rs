@@ -51,7 +51,7 @@ fn repeating_headers_and_footers_survive_both_excel_packages() {
     let mut text = litchi_sheet::print::Settings::default();
     text.header = Some("&LQuarterly && yearly&R&D".into());
     text.footer = Some("&CPage &P / &N".into());
-    text.landscape = Some(true);
+    text.landscape = Some(false);
     let source = litchi_xlsx::Package::new().unwrap();
     let mut edit = source.edit_worksheet_settings(Default::default()).unwrap();
     edit.set_print_settings(0, &text).unwrap();
@@ -71,6 +71,33 @@ fn repeating_headers_and_footers_survive_both_excel_packages() {
     let workbook = litchi_xlsx::Package::from_bytes(&back.output).unwrap();
     let sheet = workbook.workbook_ref().sheet(0usize).unwrap().unwrap();
     assert_eq!(sheet.print_settings().unwrap(), text);
+}
+
+#[test]
+fn landscape_keeps_the_orientation_flag_and_reports_the_print_layout_difference() {
+    let mut print = litchi_sheet::print::Settings::default();
+    print.landscape = Some(true);
+    let source = litchi_xlsx::Package::new().unwrap();
+    let mut edit = source.edit_worksheet_settings(Default::default()).unwrap();
+    edit.set_print_settings(0, &print).unwrap();
+    let mut bytes = edit.commit().unwrap().into_package().to_bytes().unwrap();
+    let strict = Options::new().on_loss(OnLoss::Fail);
+    for target in [FileFormat::Xlsb, FileFormat::Xlsx] {
+        let converted = convert(&bytes, target, &Options::new()).unwrap();
+        let expected = litchi_convert::Finding::degraded(
+            Category::PrintSettings,
+            litchi_convert::Location::Sheet { sheet: 0 },
+            Reason::Approximated,
+        );
+        assert!(converted.report.findings().contains(&expected));
+        assert!(
+            matches!(convert(&bytes, target, &strict), Err(Error::LossRefused { finding }) if *finding == expected)
+        );
+        bytes = converted.output;
+    }
+    let package = litchi_xlsx::Package::from_bytes(&bytes).unwrap();
+    let sheet = package.workbook_ref().sheet(0usize).unwrap().unwrap();
+    assert_eq!(sheet.print_settings().unwrap().landscape, Some(true));
 }
 
 #[test]

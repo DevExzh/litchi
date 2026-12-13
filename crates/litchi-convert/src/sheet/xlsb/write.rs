@@ -694,6 +694,12 @@ fn write_workbook(
                 fit_to_page: setup.fit_to_page,
             });
             recorder.converted(Category::PrintSettings, 1);
+            // Calc imports the XLSB landscape flag but can keep the portrait
+            // paper dimensions. Never set BrtPageSetup's reserved bit to
+            // force a size swap ([MS-XLSB] 2.4.722).
+            if from_xlsx && setup.landscape == Some(true) {
+                recorder.degraded(Category::PrintSettings, location, Reason::Approximated)?;
+            }
             let mut missing_text = setup.header.is_some() || setup.footer.is_some();
             if from_xlsx
                 && missing_text
