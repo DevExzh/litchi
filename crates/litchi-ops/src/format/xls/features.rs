@@ -7,8 +7,8 @@
 //! among the worksheet's features of its kind (`/Sheet1/comment[2]`,
 //! `/Sheet1/cf[1]`; the auto-filter is `/Sheet1/autofilter`). A node holds
 //! one [`Feature`] behind one `Arc`. Listing a kind reads the worksheet
-//! substream's records through `litchi_xls::sheet_features` and never
-//! decodes the worksheet's cells.
+//! substream's records through `litchi_xls::sheet_features` and consults the
+//! worksheet's validation tokens for literal dropdown choices.
 //!
 //! Positions follow the record order, except notes, which are numbered in
 //! row-major order of their cells, as XLSX numbers them. Conditional
@@ -79,7 +79,7 @@ pub(crate) enum Data {
     Hyperlink(Box<litchi_xls::hyperlinks::Hyperlink>),
     Drawing(Box<sf::Drawing>),
     Cf(Box<ConditionalFormat>),
-    Validation(Box<Validation>),
+    Validation(Box<Validation>, Option<Box<[String]>>),
     Autofilter(AutoFilter),
     Break(PageBreak),
     Equation(Box<sf::Equation>),
@@ -159,7 +159,7 @@ impl Feature {
                 DrawingKind::Picture => Cow::Borrowed(drawing.description.as_deref()?),
             },
             Data::Cf(cf) => Cow::Owned(ranges(&cf.ranges)),
-            Data::Validation(validation) => Cow::Owned(ranges(&validation.ranges)),
+            Data::Validation(validation, _) => Cow::Owned(ranges(&validation.ranges)),
             Data::Autofilter(filter) => Cow::Owned(area_label(filter.area?)),
             Data::Break(_) => return None,
             Data::Equation(equation) => Cow::Owned(equation_latex(equation)?),
@@ -176,7 +176,7 @@ impl Feature {
             Data::Hyperlink(link) => Cow::Owned(link_reference(link)),
             Data::Drawing(drawing) => Cow::Borrowed(drawing.name.as_deref()?),
             Data::Cf(cf) => Cow::Owned(format!("{} {}", rule_type(cf), ranges(&cf.ranges))),
-            Data::Validation(validation) => Cow::Owned(ranges(&validation.ranges)),
+            Data::Validation(validation, _) => Cow::Owned(ranges(&validation.ranges)),
             Data::Autofilter(filter) => Cow::Owned(area_label(filter.area?)),
             Data::Break(item) => Cow::Owned(item.index.to_string()),
             Data::Equation(equation) => Cow::Borrowed(equation.prog_id.as_str()),
@@ -217,8 +217,8 @@ impl Feature {
                 _ => shape_value(drawing, *SHAPE_KEYS.get(index)?),
             },
             Data::Cf(cf) => cf_value(cf, *CF_KEYS.get(index)?),
-            Data::Validation(validation) => {
-                validation_value(validation, *VALIDATION_KEYS.get(index)?)
+            Data::Validation(validation, items) => {
+                validation_value(validation, items.as_deref(), *VALIDATION_KEYS.get(index)?)
             },
             Data::Autofilter(filter) => match *AUTOFILTER_KEYS.get(index)? {
                 AutofilterKey::Range => filter.area.map(|area| owned(area_label(area))),
@@ -367,7 +367,33 @@ pub(super) fn list_handle(
     let features = file
         .owner()
         .sheet_features(handle.position(), selection(kind))?;
-    Ok(project(features, kind))
+    let mut entries = project(features, kind);
+    // The display formula uses commas for both separators and literal commas.
+    // Obtain item boundaries only from the original string token.
+    if kind == Kind::DataValidation
+        && !entries.is_empty()
+        && let Ok(worksheet) = handle.eager_worksheet()
+    {
+        for (entry, raw) in entries.iter_mut().zip(worksheet.data_validations()) {
+            if let Data::Validation(rule, items) = &mut entry.data
+                && raw
+                    .ranges()
+                    .iter()
+                    .map(|r| {
+                        sf::Area::new(
+                            r.first_row(),
+                            r.first_column().into(),
+                            r.last_row(),
+                            r.last_column().into(),
+                        )
+                    })
+                    .eq(rule.ranges.iter().copied())
+            {
+                *items = raw.list_choices().map(Vec::into_boxed_slice);
+            }
+        }
+    }
+    Ok(entries)
 }
 
 /// The features of `kind` among `features`.
@@ -403,7 +429,7 @@ pub(super) fn project(features: sf::Features, kind: Kind) -> Vec<Feature> {
         Kind::DataValidation => features
             .validations
             .into_iter()
-            .map(|validation| Data::Validation(Box::new(validation)))
+            .map(|validation| Data::Validation(Box::new(validation), None))
             .collect(),
         Kind::Autofilter => features
             .auto_filter
@@ -1293,6 +1319,7 @@ pub(crate) enum ValidationKey {
     Prompt,
     ErrorStyle,
     InCellDropdown,
+    Choices,
 }
 
 keyed!(ValidationKey, ValidationKey, VALIDATION_TABLE, VALIDATION_PROPS, VALIDATION_KEYS, [
@@ -1310,6 +1337,7 @@ keyed!(ValidationKey, ValidationKey, VALIDATION_TABLE, VALIDATION_PROPS, VALIDAT
     clearable(read("prompt", TEXT), Access::SetAndAdd(ValidationKey::Prompt)) => Prompt,
     entry(read("errorStyle", TEXT), Access::SetAndAdd(ValidationKey::ErrorStyle)) => ErrorStyle,
     entry(read("inCellDropdown", BOOL), Access::SetAndAdd(ValidationKey::InCellDropdown)) => InCellDropdown,
+    entry(read("choices", ValueType::List), Access::Set(ValidationKey::Choices)) => Choices,
 ], [alias("range", 0), alias("sqref", 0)]);
 
 /// The OfficeCLI names of the validation types, by wire value 0–7.
@@ -1339,11 +1367,16 @@ pub(super) const VALIDATION_OPERATORS: [&str; 8] = [
 /// The OfficeCLI names of the error styles, by wire value 0–2.
 pub(super) const ERROR_STYLES: [&str; 3] = ["stop", "warning", "information"];
 
-fn validation_value(validation: &Validation, key: ValidationKey) -> Option<Value<'_>> {
+fn validation_value<'a>(
+    validation: &'a Validation,
+    choices: Option<&'a [String]>,
+    key: ValidationKey,
+) -> Option<Value<'a>> {
     let kind = validation.kind;
     let typed = kind != 0;
     match key {
         ValidationKey::Ref => Some(owned(ranges(&validation.ranges))),
+        ValidationKey::Choices => choices.map(|items| Value::List(Cow::Borrowed(items))),
         ValidationKey::Type => VALIDATION_TYPES
             .get(usize::from(kind))
             .map(|name| Value::Token(name)),

@@ -1489,3 +1489,33 @@ fn binary_rule_styles_follow_priorities_when_ranges_coalesce() {
         );
     }
 }
+
+#[test]
+fn edited_inline_lists_reach_xml_and_binary_validations() {
+    use litchi_xls::sheet_features::FeatureSet;
+    let input = std::fs::read(fixture("biff8/comma-list-item.xls")).unwrap();
+    let source = litchi_xls::Package::from_bytes(&input).unwrap();
+    let rules = source.sheet_features(0, FeatureSet::VALIDATIONS).unwrap();
+    let ranges = &rules.validations[0].ranges;
+    let strict = Options::new().on_loss(litchi_convert::OnLoss::Fail);
+    let mut edit = source.edit_sheet_features().unwrap();
+    edit.set_validation_choices(0, ranges, &["Todos".into(), "青".into(), "A1".into()])
+        .unwrap();
+    let result = edit.commit().unwrap();
+    for format in [FileFormat::Xlsx, FileFormat::Xlsb] {
+        assert!(
+            matches!(convert(&input,format,&strict),Err(litchi_convert::Error::LossRefused{finding}) if finding.category==Category::DataValidation)
+        );
+        let converted = convert(result.patch().after(), format, &strict).unwrap();
+        let xml_bytes = if format == FileFormat::Xlsb {
+            convert(&converted.output, FileFormat::Xlsx, &strict)
+                .unwrap()
+                .output
+        } else {
+            converted.output
+        };
+        let package = open(&xml_bytes);
+        let sheet = xml(&package, "/xl/worksheets/sheet1.xml");
+        assert!(sheet.contains("Todos,青,A1"), "{sheet}");
+    }
+}

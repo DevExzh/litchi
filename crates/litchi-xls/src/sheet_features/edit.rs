@@ -34,6 +34,7 @@ pub use objects::{
     PictureSpec as Picture, ShapeGeometry, ShapeSpec as Shape,
 };
 
+mod choices;
 mod links;
 mod names;
 mod priority;

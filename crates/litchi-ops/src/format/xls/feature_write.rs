@@ -198,6 +198,7 @@ mod name_write;
 /// An admitted property value, detached from the request.
 #[derive(Debug, Clone)]
 enum Arg {
+    List(Vec<String>),
     Null,
     Text(String),
     Bool(bool),
@@ -218,7 +219,7 @@ impl Arg {
             Some(Scalar::Number(value)) => Self::Number(value),
             Some(Scalar::Length(value)) => Self::Length(value),
             Some(Scalar::Color(value)) => Self::Color(value),
-            Some(Scalar::List(items)) => Self::Text(items.join(", ")),
+            Some(Scalar::List(items)) => Self::List(items.to_vec()),
         }
     }
 
@@ -226,6 +227,7 @@ impl Arg {
     fn text(&self) -> Option<String> {
         match self {
             Self::Null => None,
+            Self::List(items) => Some(items.join(", ")),
             Self::Text(value) => Some(value.clone()),
             Self::Bool(value) => Some(value.to_string()),
             Self::Int(value) => Some(value.to_string()),
@@ -584,7 +586,7 @@ impl Xls {
                     .remove_format(sheet, index)
                     .map_err(native)?)
             },
-            Data::Validation(_) => {
+            Data::Validation(..) => {
                 publish!(self, limits, |edit| edit
                     .remove_validation(sheet, index)
                     .map_err(native)?)
@@ -2623,6 +2625,7 @@ fn validation_formula(
 /// The state of a validation as the adapter edits it.
 #[derive(Debug, Clone)]
 struct DvState {
+    choices: Option<Vec<String>>,
     ranges: Vec<sf::Area>,
     kind: u8,
     operator: u8,
@@ -2644,6 +2647,7 @@ impl DvState {
     fn of(validation: &sf::Validation) -> Self {
         Self {
             ranges: validation.ranges.clone(),
+            choices: None,
             kind: validation.kind,
             operator: validation.operator,
             error_style: validation.error_style,
@@ -2665,6 +2669,15 @@ impl DvState {
         for (key, name, arg) in admit(&features::VALIDATION_TABLE, operation, props)? {
             let text = || arg.text().unwrap_or_default();
             match key {
+                ValidationKey::Choices => {
+                    let Arg::List(items) = arg else {
+                        return Err(invalid(name, "supply a list of text items"));
+                    };
+                    if props.len() != 1 {
+                        return Err(invalid(name, "replace list choices in a separate request"));
+                    }
+                    self.choices = Some(items);
+                },
                 ValidationKey::Type => {
                     let value = text();
                     let value = match value.to_ascii_lowercase().as_str() {
@@ -2824,6 +2837,7 @@ impl Xls {
             (None, false) => return Err(missing("ref", "a data validation needs a ref")),
         };
         let mut state = DvState {
+            choices: None,
             ranges: parse_ranges("ref", &fallback)?,
             kind: 0,
             operator: 0,
@@ -2843,7 +2857,7 @@ impl Xls {
         state.apply(props, Operation::Add)?;
         let existing = self.features_of(parent.sheet, Kind::DataValidation)?;
         if existing.iter().any(|feature| match &feature.data {
-            Data::Validation(held) => overlaps(&held.ranges, &state.ranges),
+            Data::Validation(held, _) => overlaps(&held.ranges, &state.ranges),
             _ => false,
         }) {
             return Err(error(
@@ -2869,7 +2883,7 @@ impl Xls {
         props: &Props<'_>,
         limits: &SemanticLimits,
     ) -> Result<WriteCommit> {
-        let Data::Validation(current) = &feature.data else {
+        let Data::Validation(current, _) = &feature.data else {
             return Err(error(
                 Code::InternalError,
                 "a validation node holds no validation",
@@ -2877,12 +2891,18 @@ impl Xls {
         };
         let mut state = DvState::of(current);
         state.apply(props, Operation::Set)?;
+        if let Some(items) = state.choices {
+            let (commit, ()) = publish!(self, limits, |edit| edit
+                .set_validation_choices(sheet, &current.ranges, &items)
+                .map_err(native)?);
+            return Ok(commit);
+        }
         let index = feature.index as usize;
         let existing = self.features_of(sheet, Kind::DataValidation)?;
         if existing.iter().any(|other| {
             other.index as usize != index
                 && match &other.data {
-                    Data::Validation(held) => overlaps(&held.ranges, &state.ranges),
+                    Data::Validation(held, _) => overlaps(&held.ranges, &state.ranges),
                     _ => false,
                 }
         }) {

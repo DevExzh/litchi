@@ -1436,6 +1436,12 @@
           "add": true,
           "set": true,
           "get": true
+        },
+        "choices": {
+          "type": "list",
+          "add": false,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {

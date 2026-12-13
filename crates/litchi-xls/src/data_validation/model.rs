@@ -154,6 +154,30 @@ pub struct Rule {
 }
 
 impl Rule {
+    /// Items of an explicit list encoded by a single BIFF string token.
+    /// Commas inside items are distinct from the stored NUL separators.
+    #[must_use]
+    pub fn list_choices(&self) -> Option<Vec<String>> {
+        if self.kind != Kind::List || !self.explicit_list {
+            return None;
+        }
+        let [0x17, count, flags, data @ ..] = self.formula1()?.tokens() else {
+            return None;
+        };
+        let count = usize::from(*count);
+        let value: String = match *flags {
+            0 if data.len() == count => data.iter().copied().map(char::from).collect(),
+            1 if data.len() == 2 * count => char::decode_utf16(
+                data.chunks_exact(2)
+                    .map(|b| u16::from_le_bytes([b[0], b[1]])),
+            )
+            .collect::<Result<_, _>>()
+            .ok()?,
+            _ => return None,
+        };
+        Some(value.split('\0').map(str::to_owned).collect())
+    }
+
     #[must_use]
     pub fn kind(&self) -> Kind {
         self.kind

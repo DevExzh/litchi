@@ -783,3 +783,51 @@ fn changing_classic_cf_priority_moves_the_header_with_its_formula_and_fill() {
             .is_err()
     );
 }
+
+#[test]
+fn inline_choices_use_biff_separators_without_changing_validation_prompts() {
+    let src = crate::create(litchi_core::FileFormat::Xls)
+        .unwrap()
+        .add(
+            "/Sheet1",
+            NewNode::wire("validation")
+                .prop(Key::wire("type"), "list")
+                .prop(Key::wire("ref"), "A1:A3")
+                .prop(Key::wire("formula1"), "Draft,Review")
+                .prop(Key::wire("prompt"), "Choose one"),
+        )
+        .unwrap()
+        .file;
+    let path = "/Sheet1/validation[1]";
+    let bytes = src.to_bytes().unwrap();
+    let set = |items: Vec<&str>| src.set(path, props! {Key::wire("choices")=>items});
+    assert_eq!(
+        property(&src, path, "choices").as_deref(),
+        Some("Draft, Review")
+    );
+    assert_eq!(
+        set(vec!["Draft", "Review"]).unwrap().to_bytes().unwrap(),
+        bytes
+    );
+    let output = set(vec!["X,Y", "青", "A1"]).unwrap().to_bytes().unwrap();
+    let raw = Reader::new(std::io::Cursor::new(&output)).unwrap();
+    let dv = &raw.xls_worksheet(0).unwrap().data_validations()[0];
+    assert_eq!(dv.list_choices().unwrap(), ["X,Y", "青", "A1"]);
+    assert_eq!(dv.prompt(), Some("Choose one"));
+    let reopened = open_bytes(output).unwrap();
+    assert_eq!(
+        property(&reopened, path, "choices").as_deref(),
+        Some("X,Y, 青, A1")
+    );
+    for items in [vec![], vec!["A", ""], vec!["A\0B"], vec![&"😀".repeat(128)]] {
+        assert!(set(items).is_err());
+    }
+    assert!(
+        src.set(
+            path,
+            props! {Key::wire("choices")=>vec!["One"], Key::wire("prompt")=>"Changed"}
+        )
+        .is_err()
+    );
+    assert_eq!(src.to_bytes().unwrap(), bytes);
+}
