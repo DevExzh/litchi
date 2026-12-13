@@ -125,3 +125,6 @@ mod operands;
 mod verification;
 
 mod writer;
+
+mod boolean;
+mod boundaries;
