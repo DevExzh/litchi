@@ -78,6 +78,7 @@ pub(in crate::format::pptx) struct TextValues {
     color: Option<Option<Rgb>>,
     font: Option<Option<String>>,
     latin: Option<Option<String>>,
+    paragraph_latin: bool,
     east_asian: Option<Option<String>>,
     complex_script: Option<Option<String>>,
     language: Option<Option<String>>,
@@ -312,7 +313,11 @@ impl TextValues {
             properties = properties.with_font(value.as_deref());
         }
         if let Some(value) = &self.latin {
-            properties = properties.with_latin(value.as_deref());
+            properties = if self.paragraph_latin {
+                properties.with_paragraph_latin(value.as_deref())
+            } else {
+                properties.with_latin(value.as_deref())
+            };
         }
         if let Some(value) = self.align {
             properties = properties.with_align(value);
@@ -353,7 +358,7 @@ impl TextValues {
             TextSetter::Size => self.size.is_some(),
             TextSetter::Color => self.color.is_some(),
             TextSetter::Font => self.font.is_some(),
-            TextSetter::FontLatin => self.latin.is_some(),
+            TextSetter::FontLatin | TextSetter::ParagraphLatin => self.latin.is_some(),
             TextSetter::FontEa => self.east_asian.is_some(),
             TextSetter::FontCs => self.complex_script.is_some(),
             TextSetter::Lang => self.language.is_some(),
@@ -551,6 +556,7 @@ impl TextValues {
             },
             TextSetter::Font
             | TextSetter::FontLatin
+            | TextSetter::ParagraphLatin
             | TextSetter::FontEa
             | TextSetter::FontCs
             | TextSetter::Lang => {
@@ -561,7 +567,10 @@ impl TextValues {
                 };
                 match setter {
                     TextSetter::Font => self.font = Some(face),
-                    TextSetter::FontLatin => self.latin = Some(face),
+                    TextSetter::FontLatin | TextSetter::ParagraphLatin => {
+                        self.paragraph_latin = setter == TextSetter::ParagraphLatin;
+                        self.latin = Some(face);
+                    },
                     TextSetter::FontEa => self.east_asian = Some(face),
                     TextSetter::FontCs => self.complex_script = Some(face),
                     _ => self.language = Some(face),

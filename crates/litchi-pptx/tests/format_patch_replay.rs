@@ -38,6 +38,21 @@ fn assignment(family: usize) -> TextAssignment<'static> {
         6 => paragraph.space_before = Some(Some(1200)),
         7 => paragraph.indent = Some(Some(12700)),
         8 => frame.insets = Some(Some([12700; 4])),
+        9 | 10 => {
+            let properties = if family == 9 {
+                TextProperties::default().with_paragraph_latin(Some("Liberation Sans"))
+            } else {
+                character.east_asian = Some(Some("Noto Sans CJK JP"));
+                TextProperties::default().with_character_format(character)
+            };
+            return TextAssignment::new(
+                TextTarget::Paragraph {
+                    shape: Position::new(0),
+                    paragraph: Position::new(0),
+                },
+                properties,
+            );
+        },
         _ => unreachable!(),
     }
     TextAssignment::new(
@@ -55,7 +70,7 @@ fn assignment(family: usize) -> TextAssignment<'static> {
 #[test]
 fn formatting_serialization_never_publishes_an_unreadable_source_patch() {
     let input = source::Package::from_read_at(Arc::new(OwnedSource::new(DECK.to_vec()))).unwrap();
-    for family in 0..9 {
+    for family in 0..11 {
         let mut edit = input.edit().unwrap();
         edit.set_text_properties(0usize, &[assignment(family)])
             .unwrap();
@@ -87,7 +102,7 @@ fn formatting_serialization_never_publishes_an_unreadable_source_patch() {
 #[test]
 fn eager_format_patches_round_trip_and_undo() {
     let input = Package::from_bytes(DECK).unwrap();
-    for family in 0..9 {
+    for family in 0..11 {
         let mut edit = input.edit().unwrap();
         edit.set_text_properties(0usize, &[assignment(family)])
             .unwrap();

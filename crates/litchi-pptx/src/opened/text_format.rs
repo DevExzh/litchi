@@ -215,6 +215,7 @@ pub struct TextProperties<'a> {
     color: Option<Option<Rgb>>,
     font: Option<Option<&'a str>>,
     latin: Option<Option<&'a str>>,
+    latin_on_mark: bool,
     character: CharacterFormat<'a>,
     paragraph: ParagraphFormat,
     frame: TextFrameFormat,
@@ -276,6 +277,16 @@ impl<'a> TextProperties<'a> {
     #[must_use]
     pub const fn with_latin(mut self, value: Option<&'a str>) -> Self {
         self.latin = Some(value);
+        self.latin_on_mark = false;
+        self
+    }
+
+    /// Set the Latin typeface on a paragraph, including its paragraph
+    /// mark if it contains no runs.
+    #[must_use]
+    pub const fn with_paragraph_latin(mut self, value: Option<&'a str>) -> Self {
+        self.latin = Some(value);
+        self.latin_on_mark = true;
         self
     }
     /// Apply local character formatting, including script-specific typefaces.
@@ -2381,9 +2392,16 @@ fn rewrite_scoped_paragraph(
             .collect();
         // Legacy run assignments have no target in an empty paragraph.
         // Only the additional character properties can create a mark.
-        if runs.is_empty() && properties.character != CharacterFormat::default() {
+        if runs.is_empty()
+            && (properties.latin_on_mark || properties.character != CharacterFormat::default())
+        {
             let mark_properties = TextProperties {
                 strict: properties.strict,
+                latin: if properties.latin_on_mark {
+                    properties.latin
+                } else {
+                    None
+                },
                 character: properties.character,
                 ..TextProperties::default()
             };

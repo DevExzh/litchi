@@ -1031,7 +1031,7 @@ fn pptx_text_format_set(element: &str, property: &str) -> bool {
             true
         },
         "run" if character || property == "baseline" => true,
-        "paragraph" if paragraph || property == "lang" => true,
+        "paragraph" if paragraph || matches!(property, "lang" | "font.latin" | "font.ea") => true,
         "tc" if (property.starts_with("border.")
             && !matches!(property, "border.tr2bl" | "border.tl2br"))
             || matches!(

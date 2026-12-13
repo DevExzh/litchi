@@ -344,7 +344,7 @@ fn requested(key: &str) -> &'static str {
         "flipH" => "true",
         "flipV" => "true",
         "font.cs" => "Test Sans",
-        "font.ea" => "Test\tSans",
+        "font.ea" | "font.latin" => "Test\tSans",
         "fontScale" => "80%",
         "headEnd" => "oval",
         "height" => "2in",
@@ -511,7 +511,7 @@ fn formatting_cases() -> impl Iterator<Item = (&'static str, &'static str, &'sta
         (
             "ooxml/pptx/shapes.pptx",
             "/slide[1]/shape[1]/paragraph[1]",
-            "level indent marginLeft marginRight direction lineSpacing spaceBefore spaceAfter list lang",
+            "level indent marginLeft marginRight direction lineSpacing spaceBefore spaceAfter list lang font.latin font.ea",
         ),
         (
             "ooxml/pptx/shapes.pptx",
@@ -1885,5 +1885,71 @@ fn unchanged_table_property_after_a_shape_edit_keeps_the_published_revision() {
             })
             .unwrap();
         assert!(result.file().to_bytes().unwrap() == expected);
+    }
+}
+
+#[test]
+fn paragraph_script_fonts_cover_runs_fields_breaks_and_inserted_marks() {
+    const PARA: &str = "/slide[1]/shape[1]/paragraph[1]";
+    let original =
+        r#"<a:r><a:rPr lang="en-US" dirty="0" smtClean="0"/><a:t>Learning PPTX</a:t></a:r>"#;
+    let mixed = r#"<a:r><a:rPr><a:latin typeface="One"/><a:ea typeface="One"/></a:rPr><a:t>Learning PPTX</a:t></a:r><a:br/><a:fld id="{A8D683EA-9965-4711-B251-DBF2B0291397}" type="slidenum"><a:t>1</a:t></a:fld>"#;
+    let bytes = edit_part(&fixture(SHAPES), SLIDE, |s| replace(s, original, mixed));
+    for file in owners(&bytes) {
+        for key in ["font.latin", "font.ea"] {
+            assert_eq!(value(&file, PARA, key), None);
+            for fields in [
+                props! { Key::wire("font") => "Other", Key::wire(key) => "First" },
+                props! { Key::wire(key) => "First", Key::wire("font") => "Other" },
+            ] {
+                assert_eq!(
+                    file.set(PARA, fields).err().unwrap().code(),
+                    Code::InvalidValue
+                );
+            }
+        }
+        let assign = |doc: &File, path: &str| {
+            doc.set(path, props! { Key::wire("font.latin") => "Liberation Sans", Key::wire("font.ea") => "Noto Sans CJK JP" }).unwrap()
+        };
+        let result = assign(&file, PARA);
+        let xml = slide_xml(&result);
+        for face in ["Liberation Sans", "Noto Sans CJK JP"] {
+            assert_eq!(xml.matches(face).count(), 3);
+        }
+        for text in ["", "Content"] {
+            let added = result
+                .add(
+                    SHAPE,
+                    NewNode::wire("paragraph")
+                        .prop(Key::wire("text"), text)
+                        .prop(Key::wire("font.latin"), "Old Latin")
+                        .prop(Key::wire("font.ea"), "Old CJK"),
+                )
+                .unwrap();
+            let path = added.path.to_string();
+            let inserted = open_bytes(added.file.to_bytes().unwrap()).unwrap();
+            assert_eq!(
+                value(&inserted, &path, "font.latin").as_deref(),
+                Some("Old Latin")
+            );
+            assert_eq!(
+                value(&inserted, &path, "font.ea").as_deref(),
+                Some("Old CJK")
+            );
+            let updated = assign(&inserted, &path).to_bytes().unwrap();
+            let reopened = open_bytes(updated.clone()).unwrap();
+            for address in [path.as_str(), PARA] {
+                assert_eq!(
+                    value(&reopened, address, "font.latin").as_deref(),
+                    Some("Liberation Sans")
+                );
+                assert_eq!(
+                    value(&reopened, address, "font.ea").as_deref(),
+                    Some("Noto Sans CJK JP")
+                );
+                assert!(assign(&reopened, address).to_bytes().unwrap() == updated);
+            }
+        }
+        assert!(file.to_bytes().unwrap() == bytes);
     }
 }

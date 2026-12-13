@@ -292,6 +292,8 @@ impl<'a> Facts<'a> {
 pub(crate) fn paragraph_value(paragraph: &Paragraph, key: ParagraphKey) -> Option<Value<'_>> {
     match key {
         ParagraphKey::Lang => uniform_character([paragraph], RunKey::Lang),
+        ParagraphKey::FontLatin => uniform_character([paragraph], RunKey::FontLatin),
+        ParagraphKey::FontEa => uniform_character([paragraph], RunKey::FontEa),
         ParagraphKey::Size if !paragraph.runs.iter().any(Run::is_text) => {
             run_value(paragraph.end_properties.as_deref()?, RunKey::Size)
         },
@@ -361,7 +363,10 @@ pub(super) fn paragraph_properties_value(
         }),
         ParagraphKey::SpaceBefore => points_spacing(properties.space_before),
         ParagraphKey::SpaceAfter => points_spacing(properties.space_after),
-        ParagraphKey::Size | ParagraphKey::Lang => None,
+        ParagraphKey::Size
+        | ParagraphKey::Lang
+        | ParagraphKey::FontLatin
+        | ParagraphKey::FontEa => None,
     }
 }
 

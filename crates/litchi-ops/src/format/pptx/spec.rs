@@ -840,6 +840,8 @@ props! {
         Size = "size": FONT_SIZE,
         List = "list": ValueType::Text,
         Lang = "lang": ValueType::Text,
+        FontLatin = "font.latin": ValueType::Text,
+        FontEa = "font.ea": ValueType::Text,
     }
 }
 
@@ -1808,6 +1810,7 @@ pub(super) enum TextSetter {
     Color,
     Font,
     FontLatin,
+    ParagraphLatin,
     FontEa,
     FontCs,
     Lang,
@@ -1918,6 +1921,7 @@ const fn text_constraint(setter: TextSetter) -> crate::registry::Constraint {
     match setter {
         TextSetter::Font
         | TextSetter::FontLatin
+        | TextSetter::ParagraphLatin
         | TextSetter::FontEa
         | TextSetter::FontCs
         | TextSetter::Lang => Constraint::NotEmpty,
@@ -2095,6 +2099,10 @@ const fn paragraph_write_entries() -> [crate::registry::Entry<TextSetter>; PARAG
             text_add_entry(spec, TextSetter::Level)
         } else if index == ParagraphKey::Lang as usize {
             text_add_entry(spec, TextSetter::Lang)
+        } else if index == ParagraphKey::FontLatin as usize {
+            text_add_entry(spec, TextSetter::ParagraphLatin)
+        } else if index == ParagraphKey::FontEa as usize {
+            text_add_entry(spec, TextSetter::FontEa)
         } else if index == ParagraphKey::Size as usize {
             text_add_entry(spec, TextSetter::Size)
         } else {

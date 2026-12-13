@@ -103,7 +103,12 @@ horizontal crop. Opposing edges must leave some of the image visible.
 Use `spaceBefore=6pt` for paragraph spacing and `lineSpacing=1.25x` for a
 multiple of the line height. A negative `indent` sets a hanging indent.
 Setting a character property on a shape applies it to its text. Use a
-paragraph or run path to limit the edit. For a text frame, `margin` takes
+paragraph or run path to limit the edit. On a paragraph, `font.latin` and
+`font.ea` set the Latin and East Asian typefaces independently. Each is
+reported when all runs, fields and breaks share that typeface. An empty
+paragraph stores the typeface on its paragraph mark.
+
+For a text frame, `margin` takes
 one length or four comma-separated lengths in left, top, right, bottom order.
 `autoFit=normal` can be combined with `fontScale=80%`.
 
