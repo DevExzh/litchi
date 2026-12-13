@@ -59,17 +59,30 @@ runs when `verify_output` is disabled. The default policy skips the comparison,
 so an empty report alone cannot predict strict publication.
 
 Strict mode also checks which properties the source declares. For ODT,
-including flat XML, the selected page layout must specify both dimensions
-and the writing direction. Missing declarations can produce
-`ImplicitPageSize` or `ImplicitWritingDirection`. The supported paragraph
-styles must specify uniform pair kerning. `ImplicitKerning` identifies a
-missing setting that could change line breaks when opening a package.
+including flat XML, the first paragraph's style selects the master page
+through `style:master-page-name`. Otherwise the body uses `Standard`.
+An unrelated master cannot establish the page size. The selected layout
+must specify both dimensions, the margins and the writing direction.
+Missing values can produce `ImplicitPageSize`, `ImplicitPageMargins`
+or `ImplicitWritingDirection`.
+
+Declare paragraph direction and alignment separately because a reader's
+locale can override the page direction. An omitted alignment produces
+`ImplicitParagraphAlignment` in an otherwise supported paragraph.
+Supported ODT paragraph styles must also specify uniform pair kerning,
+a font family, a size, and a language with its country. Missing declarations
+can produce `ImplicitKerning`,
+`ImplicitFontFamily`, `ImplicitFontSize` or `ImplicitLanguage`.
+Remove trailing whitespace from centred or right-aligned text before
+exporting. A collapsed space can shift the visible line.
+
 For RTF, `ImplicitEastAsianSize` means an East Asian run lacks an explicit
 font size. Set the size again after a plain formatting reset.
 
 The RTF profile uses left-to-right text by default. Applications configured
-for a right-to-left locale may override that direction. Use an explicit
-paragraph direction when exchanging documents across locales.
+for a right-to-left locale may override the alignment of both ODT and RTF
+paragraphs. When exchanging documents across locales, check the result in
+the receiving application's locale.
 
 The default policy returns an `UnverifiedRendering` finding for combinations
 outside the verified contexts. Check for `AmbiguousUnicodeFallback` before
