@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- Convert presentations between PPT, PPTX and ODP, and workbooks between XLS, XLSX, XLSB and ODS, with typed fidelity findings.
+- The default conversion policy can import ODS into XLS, XLSX and XLSB, and convert between ODP and PPT or PPTX. These routes report fidelity findings. Strict conversion refuses them with `Reason::IndependentSourceVerificationUnavailable`, even when optional output verification is disabled. See the [conversion guide](docs/guide/converting.md).
 - XLSB worksheets expose `SourceBackedWorksheet::visit_cached_values` for sequential reads of stored cells and cached formula results. DOCX indexed blocks expose their owning container through `IndexedBlock::into_container`.
 - Generated-input fuzz targets exercise OPC packages, compound workbooks, OpenDocument spreadsheet grids, and RTF groups from open through publication.
 - Fuzz targets build ZIP packages and compound files whose headers, sector chains, directory links and stream sizes disagree, and generate package XML, OpenDocument XML, RTF groups, spreadsheet repeat counts and BIFF cell ranges at and just above their limits.
@@ -587,20 +587,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- Strict ODS exports to Excel and ODP exports to PPTX reopen the written file and compare effective properties before publication. Unresolved defaults or differences can return `Reason::OutputNotEquivalent`, even with optional output verification disabled. See the [conversion guide](docs/guide/converting.md).
-- Calc exports honor inherited number formats from the named Default style and use supported default font metrics for explicit column widths. Unused automatic styles no longer affect layout checks. Impress reports visible text whose printed position can shift.
-- XLSX to XLSB conversion distinguishes Normal protection from explicit cell formats, including formatted blanks. Populated rows keep measured heights when the base font would shrink, with a finding for approximate automatic sizing. XLSB exports retain formula visibility and normalize negative zero. Calc exports widen implicit columns for signed exponents.
-- Calc exports use page margins from supported blank masters to position printed cells. Converting repeated styled blanks to XLSB now checks binary grid storage before expanding the rows.
-- Calc keeps visible columns in collapsed groups and leaves `INDIRECT` string arguments intact when renaming worksheets. XLSB retains hidden blank rows. Impress collapses ordinary paragraph whitespace across spans and reports uncertain shape fills and outlines.
-- XLSX exports carry conditional number formats and inherited conditional ranges. Calc exports preserve literal percent and comma suffixes and keep text visible when a numeric format hides numbers.
-- ODS creation and append reject control characters in new worksheet names. Sheet copies retain XML whitespace. ODP preserves spaces next to tabs and line breaks and reports unresolved embedded chart addresses.
-- Impress links to named pages become internal slide links in PPTX. Unresolved page links produce a hyperlink finding.
-- Calc exports preserve print areas and titles in XLS and XLSX, inherited date formatting and scientific notation. XLSB keeps the default cell lock on protected sheets.
-- Impress exports retain speaker cues, compose drawing transforms in order and preserve rounded rectangles and dashed table borders in PPTX.
-- ODS conversions preserve relative name bases, workbook structure protection, cell rotation, hidden-row defaults and referenced CEILING/FLOOR results in XLS. Strict exports report incompatible calculation settings and number formats.
-- Impress conversion preserves shape stacking, radius geometry and grouped table rows. ODP exports use unique animation targets and report unsupported slide comments and negative insets. Repeated formulas and presentation table columns share the document expansion budget.
-- ODS conversion preserves OpenFormula rounding direction and sign errors, keeps repeated row properties compact in XLSX and reports overlapping merges. Repeated ODS comments and links and ODP table text now respect the document expansion limit.
-- ODP to PPTX conversion plays fade, wipe and split animations and reports effects it can only approximate.
+- Calc imports preserve inherited number formats, text colors and horizontal alignment from the named Default style. They also preserve literal percent and comma suffixes, widen implicit columns for signed exponents and keep visible columns in collapsed groups.
+- ODS conversion handles relative name bases, CEILING and FLOOR sign errors, repeated row properties, hidden rows and overlapping merge findings. XLSB output normalizes negative zero.
+- Impress imports preserve whitespace across spans, shape stacking and grouped table rows. PPTX exports map fade, wipe and split animations. ODP output uses unique animation targets.
+- Repeated spreadsheet formulas, annotations and links, presentation table columns and repeated table text are bounded before expansion.
 - Size and checksum mismatches found while reading a ZIP member through a positional reader keep their own error kind instead of surfacing as I/O errors, so callers report them as corrupt input.
 - XLSB `visit_cached_values` delivers cells only from completed rows. A limit reached mid-row now returns an error before any callback can see a provisional value.
 - Sequential XLSB reads validate tables and external links even on formula-free worksheets. A single worksheet can now hold a million cells under the default scan limits. Explicit binary-index limits still apply.
