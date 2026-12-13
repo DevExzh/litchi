@@ -574,6 +574,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- PPTX text and bounds edits can follow local formatting, run, paragraph and transition changes. Text rewrites outside the patch format can still be saved and undone locally.
 - PPTX edits validate combined changes against the original slide after removing embedded content. Serializing a source patch now identifies edits that cannot be replayed, while the edited presentation can still be saved.
 - PPTX edits check connector targets before removing shapes and preserve legacy control identifiers when adding text boxes or replaying patches.
 - PPTX shape additions reserve IDs and references hidden by XML character references. Historical patches can replay safe IDs chosen under the earlier namespace rules.
