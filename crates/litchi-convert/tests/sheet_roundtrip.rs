@@ -152,6 +152,96 @@ fn explicit_reserved_workbook_names_survive_excel_round_trips() {
     }
 }
 
+#[test]
+fn xls_user_name_with_a_builtin_spelling_keeps_its_formula_references() {
+    use litchi_xls::writer::book::{Book, Cell, DefinedName, Formula, NameScope, Sheet, Value};
+    let mut sheet = Sheet::new("Data");
+    sheet.cells.push(Cell {
+        row: 0,
+        column: 0,
+        xf: 0,
+        value: Value::Number(7.0),
+        formula: Some(Box::new(Formula::parse("_xlnm.Print_Area+1").unwrap())),
+    });
+    let declaration = |name: &str, builtin, body: &str| DefinedName {
+        name: name.to_owned(),
+        builtin,
+        scope: NameScope::Sheet(0),
+        hidden: false,
+        function: false,
+        formula: Some(Formula::parse(body).unwrap().expr),
+    };
+    let source = Book {
+        sheets: vec![sheet],
+        names: vec![
+            declaration("_xlnm.Print_Area", None, "6"),
+            declaration(
+                "Print_Area",
+                Some(litchi_xls::BuiltInName::PrintArea),
+                "Data!$A$1",
+            ),
+            declaration("_user_print_area", None, "8"),
+        ],
+        ..Book::default()
+    };
+    let input = litchi_xls::writer::book::write(&source)
+        .unwrap()
+        .package
+        .to_bytes()
+        .unwrap();
+    for target in [FileFormat::Xlsx, FileFormat::Xlsb] {
+        let converted = convert(&input, target, &Options::new()).unwrap();
+        let names = book(&converted.output, target);
+        assert_eq!(names.names.len(), 3, "{target:?} {:?}", names.names);
+        for (name, body) in [("_User_Print_Area_2", "6"), ("_user_print_area", "8")] {
+            assert!(
+                names
+                    .names
+                    .contains(&(name.to_owned(), Some(0), body.to_owned())),
+                "{target:?} {:?}",
+                names.names
+            );
+        }
+        assert!(
+            names
+                .names
+                .iter()
+                .any(|(name, scope, _)| name == "PrintArea" && *scope == Some(0))
+        );
+        let cell = &names.sheets[0].cells[&(0, 0)];
+        assert_eq!(cell.value, "7");
+        if target == FileFormat::Xlsx {
+            assert_eq!(cell.formula.as_deref(), Some("DATA!_USER_PRINT_AREA_2+1"));
+        } else {
+            assert_eq!(cell.formula, None);
+            assert!(
+                converted
+                    .report
+                    .findings()
+                    .contains(&litchi_convert::Finding::degraded(
+                        Category::Formulas,
+                        litchi_convert::Location::Cell {
+                            sheet: 0,
+                            row: 0,
+                            column: 0
+                        },
+                        Reason::CachedValueOnly,
+                    ))
+            );
+        }
+        let expected = litchi_convert::Finding::degraded(
+            Category::DefinedNames,
+            litchi_convert::Location::DefinedName { index: 0 },
+            Reason::Approximated,
+        );
+        assert!(converted.report.findings().contains(&expected));
+        assert!(matches!(
+            convert(&input, target, &Options::new().on_loss(OnLoss::Fail)),
+            Err(Error::LossRefused { finding }) if *finding == expected
+        ));
+    }
+}
+
 /// Native fixtures of `format` (one per stem).
 fn fixtures(format: FileFormat) -> Vec<common::Pair> {
     let twin = if format == FileFormat::Xlsx {
@@ -713,4 +803,241 @@ fn xls_external_link_limits_reach_the_source_read() {
     )
     .unwrap();
     assert!(!converted.output.is_empty());
+}
+
+#[test]
+fn xlsb_reports_a_cell_whose_local_name_binding_cannot_be_carried() {
+    use litchi_xls::writer::book::{Book, Cell, DefinedName, Formula, NameScope, Sheet, Value};
+    let mut sheet = Sheet::new("Data");
+    let other = Sheet::new("Other");
+    sheet.cells.push(Cell {
+        row: 0,
+        column: 0,
+        xf: 0,
+        value: Value::Number(7.0),
+        formula: Some(Box::new(Formula::parse("Rate+1").unwrap())),
+    });
+    let input = litchi_xls::writer::book::write(&Book {
+        sheets: vec![sheet, other],
+        names: vec![DefinedName {
+            name: "Rate".into(),
+            builtin: None,
+            scope: NameScope::Sheet(0),
+            hidden: false,
+            function: false,
+            formula: Some(Formula::parse("6").unwrap().expr),
+        }],
+        ..Book::default()
+    })
+    .unwrap()
+    .package
+    .to_bytes()
+    .unwrap();
+    let expected = litchi_convert::Finding::degraded(
+        Category::Formulas,
+        litchi_convert::Location::Cell {
+            sheet: 0,
+            row: 0,
+            column: 0,
+        },
+        Reason::CachedValueOnly,
+    );
+    let converted = convert(&input, FileFormat::Xlsb, &Options::new()).unwrap();
+    assert!(converted.report.findings().contains(&expected));
+    let output = book(&converted.output, FileFormat::Xlsb);
+    assert_eq!(output.sheets[0].cells[&(0, 0)].value, "7");
+    assert_eq!(output.sheets[0].cells[&(0, 0)].formula, None);
+    assert!(
+        matches!(convert(&input, FileFormat::Xlsb, &Options::new().on_loss(OnLoss::Fail)),
+        Err(Error::LossRefused { finding }) if *finding == expected)
+    );
+}
+
+#[test]
+fn xls_print_area_becomes_a_native_xlsb_builtin() {
+    use litchi_xls::writer::book::{Book, DefinedName, Formula, NameScope, Sheet};
+    let input = litchi_xls::writer::book::write(&Book {
+        sheets: vec![Sheet::new("Data")],
+        names: vec![DefinedName {
+            name: "Print_Area".into(),
+            builtin: Some(litchi_xls::BuiltInName::PrintArea),
+            scope: NameScope::Sheet(0),
+            hidden: false,
+            function: false,
+            formula: Some(Formula::parse("Data!$B$2:$D$9").unwrap().expr),
+        }],
+        ..Book::default()
+    })
+    .unwrap()
+    .package
+    .to_bytes()
+    .unwrap();
+    let converted = convert(
+        &input,
+        FileFormat::Xlsb,
+        &Options::new().on_loss(OnLoss::Fail),
+    )
+    .unwrap();
+    let output =
+        litchi_xlsb::workbook::Workbook::new(std::io::Cursor::new(converted.output)).unwrap();
+    let names = output.defined_name_entries().unwrap();
+    assert_eq!(names.len(), 1);
+    assert!(names[0].built_in);
+    assert_eq!(names[0].name, "Print_Area");
+    assert_eq!(names[0].scope, Some(0));
+    assert_eq!(names[0].formula.as_deref(), Some("Data!$B$2:$D$9"));
+}
+
+#[test]
+fn xls_conditional_and_validation_formulas_follow_renamed_names_by_index() {
+    use litchi_xls::writer::book::{
+        Book, CompareOp, ConditionalFormat, DefinedName, FormatRule, FormatStyle, Formula,
+        NameScope, Range, Sheet, Validation, ValidationKind,
+    };
+    let mut sheet = Sheet::new("Data");
+    let range = Range::new(1, 0, 9, 0);
+    let parse = |s: &str| Formula::parse(s).unwrap().expr;
+    sheet.validations.push(Validation {
+        ranges: vec![range],
+        kind: ValidationKind::Whole,
+        operator: CompareOp::Between,
+        formula1: Some(parse("_xlnm.Print_Area")),
+        formula2: Some(parse("_xlnm.Print_Area+10")),
+        show_error: true,
+        ..Validation::default()
+    });
+    sheet.conditional_formats.push(ConditionalFormat {
+        ranges: vec![range],
+        rule: FormatRule::Expression(parse("A2>_xlnm.Print_Area")),
+        style: FormatStyle {
+            bold: Some(true),
+            ..Default::default()
+        },
+        stop_if_true: false,
+    });
+    let input = litchi_xls::writer::book::write(&Book {
+        sheets: vec![sheet],
+        names: vec![DefinedName {
+            name: "_xlnm.Print_Area".into(),
+            builtin: None,
+            scope: NameScope::Sheet(0),
+            hidden: false,
+            function: false,
+            formula: Some(parse("6")),
+        }],
+        ..Book::default()
+    })
+    .unwrap()
+    .package
+    .to_bytes()
+    .unwrap();
+    let converted = convert(&input, FileFormat::Xlsx, &Options::new()).unwrap();
+    let output = litchi_xlsx::Package::from_bytes(&converted.output).unwrap();
+    let sheet = output.workbook_ref().sheet("Data").unwrap().unwrap();
+    let cf = sheet.conditional_formattings().unwrap();
+    assert_eq!(cf[0].rules[0].formulas[0], "A2>Data!_User_Print_Area");
+    let rules = sheet.data_validations().unwrap();
+    let dv = &rules[0].validations()[0];
+    assert!(
+        matches!(dv.formula1(), Some(litchi_xlsx::data_validation::ListSource::Formula(f)) if f.as_str()=="Data!_User_Print_Area")
+    );
+    assert_eq!(dv.formula2().unwrap().as_str(), "Data!_User_Print_Area+10");
+}
+
+#[test]
+fn xls_unresolved_validation_threshold_drops_the_rule_and_strictly_refuses() {
+    use litchi_xls::writer::book::{
+        Book, CompareOp, Formula, Range, Sheet, Validation, ValidationKind,
+    };
+    let mut sheet = Sheet::new("Data");
+    sheet.validations.push(Validation {
+        ranges: vec![Range::new(0, 0, 9, 0)],
+        kind: ValidationKind::Whole,
+        operator: CompareOp::Between,
+        formula1: Some(Formula::parse("1").unwrap().expr),
+        formula2: Some(Formula::parse("12345").unwrap().expr),
+        ..Validation::default()
+    });
+    let input = litchi_xls::writer::book::write(&Book {
+        sheets: vec![sheet],
+        ..Book::default()
+    })
+    .unwrap()
+    .package
+    .to_bytes()
+    .unwrap();
+    let mut ole =
+        litchi_cfb::OleFile::open(std::io::Cursor::new(input), Default::default()).unwrap();
+    let mut stream = ole.open_stream(&["Workbook"]).unwrap();
+    let mut pos = 0;
+    loop {
+        let kind = u16::from_le_bytes([stream[pos], stream[pos + 1]]);
+        let n = usize::from(u16::from_le_bytes([stream[pos + 2], stream[pos + 3]]));
+        pos += 4;
+        if kind == 0x1be {
+            // Keep the DvParsedFormula length but replace its second PtgInt with
+            // a truncated PtgName. No name index can be recovered from it.
+            let body = &mut stream[pos..pos + n];
+            let offset = body
+                .windows(3)
+                .position(|w| w == [0x1e, 0x39, 0x30])
+                .unwrap();
+            body[offset] = 0x23;
+            break;
+        }
+        pos += n;
+    }
+    let mut ole = litchi_cfb::writer::OleWriter::new();
+    ole.create_stream(&["Workbook"], &stream).unwrap();
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    ole.write_to(&mut bytes).unwrap();
+    let expected = litchi_convert::Finding::dropped(
+        Category::DataValidation,
+        litchi_convert::Location::SheetObject { sheet: 0, index: 0 },
+        Reason::FormulaNotTranslatable,
+    );
+    let converted = convert(bytes.get_ref(), FileFormat::Xlsx, &Options::new()).unwrap();
+    assert!(converted.report.findings().contains(&expected));
+    let output = litchi_xlsx::Package::from_bytes(&converted.output).unwrap();
+    assert!(
+        output
+            .workbook_ref()
+            .sheet("Data")
+            .unwrap()
+            .unwrap()
+            .data_validations()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        matches!(convert(bytes.get_ref(), FileFormat::Xlsx, &Options::new().on_loss(OnLoss::Fail)),
+        Err(Error::LossRefused {finding}) if *finding==expected)
+    );
+}
+
+#[test]
+fn xlsb_reports_cell_depending_on_sheet_local_name_through_alias() {
+    let input = include_bytes!("../../../test-data/biff8/local-name-alias.xls");
+    let expected = litchi_convert::Finding::degraded(
+        Category::Formulas,
+        litchi_convert::Location::Cell {
+            sheet: 0,
+            row: 0,
+            column: 0,
+        },
+        Reason::CachedValueOnly,
+    );
+    let converted = convert(input, FileFormat::Xlsb, &Options::new()).unwrap();
+    assert!(converted.report.findings().contains(&expected));
+    let output = book(&converted.output, FileFormat::Xlsb);
+    assert_eq!(output.sheets[0].cells[&(0, 0)].value, "7");
+    assert_eq!(output.sheets[0].cells[&(0, 0)].formula, None);
+    assert!(matches!(
+        convert(
+            input,
+            FileFormat::Xlsb,
+            &Options::new().on_loss(OnLoss::Fail)
+        ),
+        Err(Error::LossRefused { .. })
+    ));
 }

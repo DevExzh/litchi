@@ -19,6 +19,7 @@ pub(crate) fn decode(
     scope: impl Fn(u16, u16) -> Option<SheetScope>,
 ) -> Result<Expr, Untranslated> {
     let mut decoder = Decoder {
+        rule_offsets: false,
         data: tokens,
         position: 0,
         extra: &[],

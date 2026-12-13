@@ -144,10 +144,10 @@ fn custom_at(tokens: &[u8], row: u16, column: u16) -> Vec<u8> {
 }
 
 #[test]
-fn validation_reference_preview_uses_first_range_and_distinguishes_coordinates() {
+fn validation_preview_resolves_relative_axes_from_the_first_range() {
     for (tokens, expected) in [
         (vec![0x4c, 0xff, 0xff, 0xff, 0xc0], "=C5"),
-        (vec![0x44, 0, 0, 0, 0xc0], "=A1"),
+        (vec![0x44, 0, 0, 0, 0xc0], "=D6"),
         (vec![0x4c, 1, 0, 0xff, 0x40], "=C$2"),
         (
             vec![0x4d, 0xff, 0xff, 0, 0, 0xff, 0xc0, 0, 0xc0, 0x42, 1, 4, 0],
@@ -155,7 +155,7 @@ fn validation_reference_preview_uses_first_range_and_distinguishes_coordinates()
         ),
         (
             vec![0x45, 0, 0, 1, 0, 0, 0xc0, 1, 0xc0, 0x42, 1, 4, 0],
-            "=SUM(A1:B2)",
+            "=SUM(D6:E7)",
         ),
     ] {
         let rule = parse_dv(&custom_at(&tokens, 5, 3), None).unwrap();

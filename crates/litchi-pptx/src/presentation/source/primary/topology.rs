@@ -3373,14 +3373,26 @@ fn target_is_physical(
 }
 
 fn physical_state(package: &Package, retained: &mut Retention) -> Result<State> {
-    retained
-        .source_parts
-        .push(package.owner._presentation.source_data().clone());
-    let root = copy_state_bytes(
-        package,
-        package.owner._presentation.source_data().as_bytes(),
-        retained,
-    )?;
+    let source = &package.owner.package;
+    if source.execution_context().is_none()
+        && let Some(revision) = &package.topology
+    {
+        // Every structural revision retains the original physical state. Its
+        // metadata and digest describe the same checked source throughout a
+        // chain of insertions, removals and moves.
+        revision.check()?;
+        source.source_version()?;
+        return Ok(revision.data.before.clone());
+    }
+    let data = package.owner._presentation.source_data();
+    retained.source_parts.push(data.clone());
+    let root = if source.execution_context().is_none()
+        && let Ok(bytes) = data.into_arc()
+    {
+        bytes
+    } else {
+        copy_state_bytes(package, data.as_bytes(), retained)?
+    };
     let order: Arc<[StableSlideKey]> = super::source_order(&package.owner)?.into();
     let (presentation_relationships, content_types) = source_metadata(package, retained)?;
     Ok(State {

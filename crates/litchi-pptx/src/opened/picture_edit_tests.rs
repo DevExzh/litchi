@@ -141,7 +141,7 @@ fn an_edit_keeps_space_only_runs_of_other_shapes() -> Result<()> {
     };
     let xml = String::from_utf8(package.opc()?.get_part(&part)?.blob().to_vec()).unwrap();
     let spaced = xml.replacen(
-        r#"<a:r><a:t xml:space="preserve">ab</a:t></a:r>"#,
+        "<a:r><a:t>ab</a:t></a:r>",
         "<a:r><a:t>a</a:t></a:r><a:r><a:t> </a:t></a:r><a:r><a:t>b</a:t></a:r>",
         1,
     );

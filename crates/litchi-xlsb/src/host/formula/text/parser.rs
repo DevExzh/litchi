@@ -1061,41 +1061,14 @@ impl<'a> Compiler<'a> {
             "defined name requires workbook compilation context",
         ))?;
 
-        let mut local = context
+        let scope = litchi_sheet::names::NameScope::Sheet(context.current_sheet as usize);
+        let index = context
             .defined_names
-            .iter()
-            .enumerate()
-            .filter(|(_, candidate)| {
-                candidate.sheet_id == Some(context.current_sheet)
-                    && excel_name_eq(&candidate.name, name)
-            });
-        let index = if let Some((index, _)) = local.next() {
-            if local.next().is_some() {
-                return Err(Error::UnresolvedDependency(
-                    "defined name is ambiguous for worksheet",
-                ));
-            }
-            index
-        } else {
-            let mut global = context
-                .defined_names
-                .iter()
-                .enumerate()
-                .filter(|(_, candidate)| {
-                    candidate.sheet_id.is_none() && excel_name_eq(&candidate.name, name)
-                });
-            let Some((index, _)) = global.next() else {
-                return Err(Error::UnresolvedDependency(
-                    "defined name is not visible from worksheet",
-                ));
-            };
-            if global.next().is_some() {
-                return Err(Error::UnresolvedDependency(
-                    "defined name is ambiguous in workbook metadata",
-                ));
-            }
-            index
-        };
+            .lookup(name, scope, true)
+            .ok_or(Error::UnresolvedDependency(
+                "defined name has no unique visible binding",
+            ))?
+            .ordinal;
         u32::try_from(index)
             .ok()
             .and_then(|index| index.checked_add(1))

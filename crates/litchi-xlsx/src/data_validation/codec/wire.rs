@@ -7,6 +7,7 @@ use super::super::{
     XR,
 };
 use crate::error::{Error, Result};
+use crate::raw::namespace::is_grid_root;
 use litchi_ooxml_common::custom_xml::valid_guid;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use litchi_ooxml_common::xml::decode_xml_reference;
@@ -329,8 +330,7 @@ pub(super) fn capture_collections(xml: &[u8]) -> Result<Vec<Captured>> {
                 }
                 if depth == 0 {
                     if matches!(phase, RootPhase::Open | RootPhase::Closed)
-                        || !spreadsheet(&namespace)
-                        || element.local_name().as_ref() != b"worksheet"
+                        || !is_grid_root(&namespace, element.name())
                     {
                         return Err(invalid("data-validation parser requires a worksheet root"));
                     }
@@ -351,8 +351,7 @@ pub(super) fn capture_collections(xml: &[u8]) -> Result<Vec<Captured>> {
             },
             Event::Empty(element) if depth == 0 => {
                 if matches!(phase, RootPhase::Open | RootPhase::Closed)
-                    || !spreadsheet(&namespace)
-                    || element.local_name().as_ref() != b"worksheet"
+                    || !is_grid_root(&namespace, element.name())
                 {
                     return Err(invalid("data-validation parser requires a worksheet root"));
                 }
@@ -362,9 +361,7 @@ pub(super) fn capture_collections(xml: &[u8]) -> Result<Vec<Captured>> {
                 if depth == 0 {
                     return Err(invalid("invalid worksheet nesting"));
                 }
-                if depth == 1
-                    && (!spreadsheet(&namespace) || element.local_name().as_ref() != b"worksheet")
-                {
+                if depth == 1 && !is_grid_root(&namespace, element.name()) {
                     return Err(invalid("invalid worksheet closing element"));
                 }
                 if extension_depth == Some(depth) {

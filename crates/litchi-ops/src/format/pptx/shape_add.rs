@@ -136,21 +136,22 @@ impl Pptx {
             required(3, "height")?,
         );
         let slide = slide.position as usize;
-        let scene = self
-            .slide_scene(slide)?
-            .ok_or_else(|| error(Code::PathNotFound, "slide parent is missing"))?;
-        // Ordinary shape paths count direct p:sp siblings, not mixed drawing
-        // elements or group descendants. Reuse the read path's classification.
-        let ordinal = scene
-            .roots()
-            .filter(|shape| steps::tree_kind(shape) == Some(Kind::Shape))
-            .count();
-        // The native text target counts every shape in pre-order; the new
-        // box is appended after all of them.
-        let scene_index = Position::new(scene.len());
-        // The native editor validates its own before and after scenes. Release
-        // this detached path lookup and its reservations before staging them.
-        drop(scene);
+        let (ordinal, scene_len) = if let Some(revision) = &self.0.revision {
+            revision
+                .presentation()?
+                .slide(slide)?
+                .strict_shape_counts()?
+        } else {
+            let scene = self
+                .slide_scene(slide)?
+                .ok_or_else(|| error(Code::PathNotFound, "slide parent is missing"))?;
+            let ordinal = scene
+                .roots()
+                .filter(|shape| steps::tree_kind(shape) == Some(Kind::Shape))
+                .count();
+            (ordinal, scene.len())
+        };
+        let scene_index = Position::new(scene_len);
         let preset = format.take_geometry();
         let properties = format.properties();
         let body = [litchi_pptx::opened::TextAssignment::new(

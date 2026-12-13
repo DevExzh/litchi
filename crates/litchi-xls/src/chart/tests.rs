@@ -284,6 +284,27 @@ mod chart_tests {
     }
 
     #[test]
+    fn reading_chart_inventory_shares_the_package_stream_until_publication() {
+        let original = include_bytes!("../../../../test-data/ole/xls/WithThreeCharts.xls");
+        let package = crate::Package::from_bytes(original).unwrap();
+        let mut editor = package.edit_charts().unwrap();
+        assert_eq!(editor.charts().unwrap().len(), 3);
+        assert!(editor.package.is_none());
+        assert!(Arc::ptr_eq(
+            &editor.workbook,
+            &package.workbook_stream().unwrap()
+        ));
+        let expected: Vec<_> = (0..package.sheet_catalog().unwrap().len())
+            .flat_map(|sheet| package.sheet_charts(sheet).unwrap())
+            .collect();
+        assert_eq!(
+            editor.charts().unwrap().cloned().collect::<Vec<_>>(),
+            expected
+        );
+        assert_eq!(editor.commit().unwrap().patch().after(), original);
+    }
+
+    #[test]
     fn editor_and_package_share_the_workbook_stream_allocation() {
         let bytes = build_workbook_fixture(Chart::default(), Limits::default()).unwrap();
         let editor = Edit::open(bytes, Limits::default()).unwrap();

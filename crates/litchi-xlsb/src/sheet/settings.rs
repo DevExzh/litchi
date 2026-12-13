@@ -58,6 +58,16 @@ impl crate::Package {
 impl Edit {
     /// Change one worksheet's settings, maintaining the binary index and preserving unrelated records.
     pub fn set(&mut self, sheet: usize, change: &Change) -> Result<()> {
+        if change.print_area.is_some() {
+            let mut candidate = self.clone();
+            candidate.apply(sheet, change)?;
+            *self = candidate;
+            Ok(())
+        } else {
+            self.apply(sheet, change)
+        }
+    }
+    fn apply(&mut self, sheet: usize, change: &Change) -> Result<()> {
         let uri = self.staged.worksheet(sheet)?;
         let limits = self.staged.raw_limits();
         if change.zoom.is_some()

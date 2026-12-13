@@ -596,7 +596,7 @@ fn xl_unicode(out: &mut Vec<u8>, text: Option<&str>, limit: usize) -> Result<()>
 }
 
 /// A `Dv` record.
-pub(super) fn validation(spec: &ValidationSpec) -> Result<Vec<u8>> {
+pub(super) fn validation(spec: &ValidationSpec, source: Option<&[u8]>) -> Result<Vec<u8>> {
     if spec.ranges.is_empty() || spec.ranges.iter().any(|range| range.last_column > 255) {
         return Err(invalid("a validation range is outside the BIFF8 grid"));
     }
@@ -623,7 +623,20 @@ pub(super) fn validation(spec: &ValidationSpec) -> Result<Vec<u8>> {
     xl_unicode(&mut payload, spec.error_title.as_deref(), 32)?;
     xl_unicode(&mut payload, spec.prompt.as_deref(), 255)?;
     xl_unicode(&mut payload, spec.error.as_deref(), 225)?;
-    for formula in [&spec.formula1, &spec.formula2] {
+    let originals = source
+        .map(|data| {
+            crate::data_validation::operand_layout(data)
+                .map(|(fields, _)| fields.map(|field| &data[field.start - 4..field.end]))
+        })
+        .transpose()?;
+    for (index, formula) in [&spec.formula1, &spec.formula2].into_iter().enumerate() {
+        if let Some(original) = originals.map(|fields| fields[index])
+            && original[4..] == **formula
+        {
+            // The two unused bytes following cce may contain producer data.
+            payload.extend_from_slice(original);
+            continue;
+        }
         payload.extend_from_slice(
             &u16::try_from(formula.len())
                 .map_err(|_| invalid("a validation formula is too long"))?

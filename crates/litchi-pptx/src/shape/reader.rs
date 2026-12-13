@@ -224,6 +224,10 @@ impl<'a> Scene<'a> {
     ///
     /// Returns an error if the input cannot be read or is malformed.
     pub fn read(xml: &'a [u8], limits: Limits) -> Result<Self> {
+        Ok(Self::read_with_text_usage(xml, limits)?.0)
+    }
+
+    pub(crate) fn read_with_text_usage(xml: &'a [u8], limits: Limits) -> Result<(Self, usize)> {
         if xml.len() > limits.input_bytes {
             return Err(Error::Limit {
                 kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::InputBytes),
@@ -264,14 +268,20 @@ impl<'a> Scene<'a> {
             Cow::Owned(processed) if scene_prefix_unchanged(xml, &processed) => Cow::Borrowed(xml),
             other => other,
         };
-        let (records, strings, tolerance) = Scanner::new(output.as_ref(), limits).scan()?;
-        Ok(Self {
-            xml: output,
-            records,
-            strings,
-            limits,
-            tolerance,
-        })
+        let mut retained_text = 0;
+        let (records, strings, tolerance) =
+            Scanner::new(output.as_ref(), limits).scan(&mut retained_text)?;
+        let text_usage = strings.len().max(retained_text);
+        Ok((
+            Self {
+                xml: output,
+                records,
+                strings,
+                limits,
+                tolerance,
+            },
+            text_usage,
+        ))
     }
 
     /// The finite limits this scene was read under. A successful read proves
@@ -611,7 +621,7 @@ impl<'a> Scanner<'a> {
         }
     }
 
-    fn scan(mut self) -> Result<(Vec<Record>, String, ToleranceReport)> {
+    fn scan(mut self, text_usage: &mut usize) -> Result<(Vec<Record>, String, ToleranceReport)> {
         let mut reader = NsReader::from_reader(self.xml);
         // Spans are byte offsets into the owner XML, whose leading
         // byte-order mark precedes reader position zero.
@@ -762,6 +772,7 @@ impl<'a> Scanner<'a> {
                 "shape XML ended with unclosed elements".into(),
             ));
         }
+        *text_usage = self.retained_text;
         Ok((self.records, self.strings, self.tolerance))
     }
 

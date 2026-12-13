@@ -70,6 +70,9 @@ pub struct Context {
     pub(crate) external_sheets: Arc<[ExternalSheet]>,
     pub(crate) external_books: Arc<[ExternalBook]>,
     pub(crate) defined_names: Arc<[String]>,
+    /// Indexed BrtName declarations shared by cell, array and name formulas.
+    pub(crate) name_bindings: Arc<litchi_sheet::names::NameTable>,
+    pub(crate) name_projection: Option<Arc<litchi_sheet::names::NameProjection>>,
     pub(crate) tables: Arc<[Definition]>,
     pub(crate) pivot_views: Arc<[View]>,
     pub(crate) pivot_name_scopes: Arc<[Scope]>,

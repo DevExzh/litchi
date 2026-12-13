@@ -550,13 +550,13 @@
         "protection.locked": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "protection.hidden": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "numberformat": {
@@ -2587,8 +2587,8 @@
       "element": "cell",
       "context": "non-scalar-properties",
       "code": "unsupported_capability",
-      "followUp": "XLS font, number-format and protection setters",
-      "reason": "alignment, border line styles and palette fill colors are written through a reused or authored XF; font, border colors, number format, protection, rotation and reading order are read-only because a new XF must keep an existing font/number-format/protection prefix, and formatting is set in its own call rather than together with value, clear or formula"
+      "followUp": "XLS font and number-format setters",
+      "reason": "alignment, border line styles, palette fill colors and cell protection are writable in a formatting operation. Changing protection on an XF with a formatting extension requires copying that extension. Font, border colors, number format, rotation and reading order have no setter"
     },
     {
       "subject": "operation",

@@ -27,7 +27,8 @@ pub use summary::{Summary, summary};
 #[cfg(test)]
 pub(crate) use codec::{BoundedXml, write_picture};
 pub(crate) use codec::{
-    document_conformance, document_conformance_with_limits, validate_id, xml_error,
+    XmlUsage, document_conformance, document_conformance_with_limits, fragment_usage,
+    slide_conformance_usage, validate_id, xml_error,
 };
 #[cfg(test)]
 pub(crate) use package::resource_uri;

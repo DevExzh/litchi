@@ -810,3 +810,117 @@ fn fixture_features_read_and_keep_their_records() {
         .unwrap();
     assert_eq!(stream(&changed), before);
 }
+
+#[test]
+fn changing_a_validation_prompt_preserves_operand_tokens() {
+    let input = include_bytes!("../../../test-data/biff8/ordinary-validation-operands.xls");
+    let file = litchi_ops::open_bytes(input.to_vec()).unwrap();
+    let edited = file
+        .set(
+            "/Data/validation[1]",
+            props! { litchi_ops::Key::wire("prompt") => "Enter the amount" },
+        )
+        .unwrap();
+    let tokens = |bytes: &[u8]| {
+        let package = litchi_xls::Package::from_bytes(bytes).unwrap();
+        let rule = &package
+            .reader_ref()
+            .unwrap()
+            .xls_worksheet(0)
+            .unwrap()
+            .data_validations()[0];
+        (
+            rule.formula1().unwrap().tokens().to_vec(),
+            rule.formula2().unwrap().tokens().to_vec(),
+        )
+    };
+    let (lower, upper) = tokens(input);
+    assert_eq!(
+        tokens(&edited.to_bytes().unwrap()),
+        (lower.clone(), upper.clone())
+    );
+    let fields = [
+        [0xa5, 0x73].as_slice(),
+        lower.as_slice(),
+        &[9, 0, 0x12, 0x34],
+        upper.as_slice(),
+    ]
+    .concat();
+    assert!(
+        stream(&edited)
+            .windows(fields.len())
+            .any(|window| window == fields)
+    );
+    let edited = edited
+        .set(
+            "/Data/validation[1]",
+            props! { litchi_ops::Key::wire("formula1") => "C5+18" },
+        )
+        .unwrap();
+    assert_eq!(tokens(&edited.to_bytes().unwrap()).1, tokens(input).1);
+}
+
+#[test]
+fn data_bar_threshold_requires_absolute_reference_axes() {
+    let file = workbook();
+    for operand in ["C5", "$C5", "C$5"] {
+        let result = file.add(
+            "/Sheet1",
+            NewNode::wire("databar")
+                .prop(litchi_ops::Key::wire("ref"), "D6:E8")
+                .prop(litchi_ops::Key::wire("min"), format!("formula:{operand}")),
+        );
+        assert!(result.is_err(), "{operand}");
+    }
+    file.add(
+        "/Sheet1",
+        NewNode::wire("databar")
+            .prop(litchi_ops::Key::wire("ref"), "D6:E8")
+            .prop(litchi_ops::Key::wire("min"), "formula:$C$5"),
+    )
+    .unwrap();
+}
+
+#[test]
+fn moving_a_validation_compiles_each_supplied_operand_at_the_destination() {
+    let input = include_bytes!("../../../test-data/biff8/ordinary-validation-operands.xls");
+    let file = litchi_ops::open_bytes(input.to_vec()).unwrap();
+    let original = litchi_xls::Package::from_bytes(input).unwrap();
+    let sheet = original.reader_ref().unwrap().xls_worksheet(0).unwrap();
+    let original = &sheet.data_validations()[0];
+    for (key, text, first) in [
+        ("formula1", "(C5+12)", true),
+        ("formula2", "($B6+25)", false),
+    ] {
+        let edited = file
+            .set(
+                "/Data/validation[1]",
+                props! {
+                    litchi_ops::Key::wire("ref") => "H8:H9",
+                    litchi_ops::Key::wire(key) => text
+                },
+            )
+            .unwrap();
+        let package = litchi_xls::Package::from_bytes(&edited.to_bytes().unwrap()).unwrap();
+        let rule = &package
+            .reader_ref()
+            .unwrap()
+            .xls_worksheet(0)
+            .unwrap()
+            .data_validations()[0];
+        let (changed, untouched, before) = if first {
+            (rule.formula1(), rule.formula2(), original.formula2())
+        } else {
+            (rule.formula2(), rule.formula1(), original.formula1())
+        };
+        assert_eq!(untouched.unwrap().tokens(), before.unwrap().tokens());
+        assert_eq!(
+            changed
+                .unwrap()
+                .rendered()
+                .unwrap()
+                .replace(['(', ')', '='], ""),
+            text.replace(['(', ')'], "")
+        );
+    }
+}

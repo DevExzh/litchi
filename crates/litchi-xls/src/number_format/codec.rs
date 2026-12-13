@@ -277,14 +277,23 @@ impl Formatting {
             }
         }
 
-        Ok(Self {
+        let mut formatting = Self {
             date_system,
             number_formats,
             extended_formats,
             differential_formats,
             xf_extensions,
             format_by_id,
-        })
+            date_time_by_xf: Vec::new(),
+        };
+        // Numeric cells reuse the same small XF table. Resolve the number format
+        // once per slot, after repairing missing formats and invalid parents.
+        formatting.date_time_by_xf = formatting
+            .extended_formats
+            .iter()
+            .map(|xf| formatting.classify_date_time_xf(xf.index()))
+            .collect();
+        Ok(formatting)
     }
 }
 

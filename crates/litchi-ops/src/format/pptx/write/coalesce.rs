@@ -615,10 +615,10 @@ fn shape_plan(
         .as_ref()
         .is_none_or(|(cached_slide, cached)| *cached_slide != slide || cached.scene.is_none())
     {
-        let Some(scene) = file.slide_scene(slide)? else {
+        let Some(cached) = coalescible_scene(file, slide)? else {
             return Ok(None);
         };
-        *scene_cache = Some((slide, cache_scene(scene)?));
+        *scene_cache = Some((slide, cached));
     }
     let Some((_, cached)) = scene_cache.as_ref() else {
         return Err(error(
@@ -630,9 +630,11 @@ fn shape_plan(
         return Ok(None);
     };
     let common = handle.view().common();
-    // A body without a run slot (an empty placeholder) takes its text
-    // through the ordinary body edit, not the coalesced slot writer.
-    if values.text.is_some() && common.text().is_none_or(str::is_empty) {
+    if let Some(new) = values.text.as_deref()
+        && common
+            .text()
+            .is_none_or(|old| old.is_empty() || super::needs_body_edit(old, new))
+    {
         return Ok(None);
     }
     if values.has_geometry() && kind == DirectKind::Placeholder {
@@ -803,10 +805,10 @@ fn format_plan(
         .as_ref()
         .is_none_or(|(cached_slide, cached)| *cached_slide != slide || cached.scene.is_none())
     {
-        let Some(scene) = file.slide_scene(slide)? else {
+        let Some(cached) = coalescible_scene(file, slide)? else {
             return Ok(None);
         };
-        *scene_cache = Some((slide, cache_scene(scene)?));
+        *scene_cache = Some((slide, cached));
     }
     let Some((_, cached)) = scene_cache.as_ref() else {
         return Err(error(
@@ -1028,10 +1030,10 @@ fn story_plan(
                 notes: None,
             }
         } else {
-            let Some(scene) = file.slide_scene(story.slide)? else {
+            let Some(cached) = coalescible_scene(file, story.slide)? else {
                 return Ok(None);
             };
-            cache_scene(scene)?
+            cached
         };
         *scene_cache = Some((story.slide, cached));
     }
@@ -1284,7 +1286,15 @@ fn index_of(step: &litchi_core::selector::Step<'_>, names: &[&str]) -> Option<us
     }
 }
 
-fn cache_scene(scene: Scene) -> Result<CachedScene> {
+fn coalescible_scene(file: &Pptx, slide: usize) -> Result<Option<CachedScene>> {
+    let Some(scene) = file.slide_scene(slide)? else {
+        return Ok(None);
+    };
+    // The ordinary setter resolves rewritten positions against the original
+    // markup and checks whether each target belongs to an alternate branch.
+    if scene.is_rewritten() {
+        return Ok(None);
+    }
     let mut shapes = Vec::new();
     let mut placeholders = Vec::new();
     shapes.try_reserve(scene.len()).map_err(allocation)?;
@@ -1305,14 +1315,14 @@ fn cache_scene(scene: Scene) -> Result<CachedScene> {
             tables.push(handle.position().get());
         }
     }
-    Ok(CachedScene {
+    Ok(Some(CachedScene {
         scene: Some(scene),
         shapes: shapes.into_boxed_slice(),
         placeholders: placeholders.into_boxed_slice(),
         tables: tables.into_boxed_slice(),
         cells: HashMap::new(),
         notes: None,
-    })
+    }))
 }
 
 /// Read slide `slide`'s notes body placeholder.

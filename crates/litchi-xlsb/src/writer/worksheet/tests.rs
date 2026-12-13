@@ -773,3 +773,44 @@ fn writer_stages_all_sparkline_groups_at_the_canonical_sheet_tail() {
         crate::sparkline::worksheet::read(&buffer, crate::sparkline::Limits::DEFAULT).unwrap();
     assert_eq!(reparsed.groups(), Some(&groups));
 }
+
+#[test]
+fn classic_validation_preflight_encodes_once_across_repeated_publication() {
+    use crate::writer::data_validation::SERIALIZED_RULES;
+    let mut sheet = Worksheet::new("Data");
+    let limits = crate::raw::Limits::DEFAULT;
+    SERIALIZED_RULES.set(0);
+    for row in 1..=94 {
+        let mut validation = Validation::new(3, format!("I{row}"));
+        validation.formula1 = Some("\"Yes,No\"".into());
+        sheet.try_add_compiled_validation(validation).unwrap();
+    }
+    let write = |sheet: &Worksheet| {
+        let mut bytes = Vec::new();
+        sheet
+            .write(
+                &mut Encoder::new(&mut bytes, limits),
+                &mut crate::writer::SharedStringsWriter::new(),
+            )
+            .unwrap();
+        bytes
+    };
+    let first = write(&sheet);
+    let invalid = Validation::new(3, "Z9".to_owned());
+    assert!(sheet.try_add_compiled_validation(invalid).is_err());
+    assert_eq!(write(&sheet), first);
+    assert_eq!(
+        Records::new(&first, limits)
+            .map(Result::unwrap)
+            .filter(|r| r.kind() == kind::D_VAL)
+            .count(),
+        94
+    );
+    assert_eq!(SERIALIZED_RULES.get(), 94);
+    sheet.clear();
+    assert!(
+        !Records::new(&write(&sheet), limits)
+            .map(Result::unwrap)
+            .any(|r| r.kind() == kind::D_VAL)
+    );
+}

@@ -72,7 +72,12 @@ fn find(xml: &[u8], mut search: Search<'_>) -> Result<Option<Cell>> {
             Event::Start(e) | Event::Empty(e) => {
                 let is = |local: &[u8]| is_spreadsheetml_name(&ns, e.name(), local);
                 if depth == 0 {
-                    if root_seen || !is(b"worksheet") {
+                    let valid = if area.is_none() {
+                        crate::raw::namespace::is_grid_root(&ns, e.name())
+                    } else {
+                        is(b"worksheet")
+                    };
+                    if root_seen || !valid {
                         return Err(invalid("expected a single SpreadsheetML worksheet root"));
                     }
                     root_seen = true;

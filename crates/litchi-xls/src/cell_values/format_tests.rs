@@ -20,6 +20,8 @@ fn alignment_border_and_fill_changes_author_one_shared_xf() {
     let source = Snapshot::from_bytes(bytes.clone(), Limits::default()).unwrap();
     let xf_count = source.inner.xf_records.len();
     let change = FormatChange {
+        locked: Some(false),
+        formula_hidden: Some(true),
         horizontal: Some(HorizontalAlignment::Center),
         vertical: Some(VerticalAlignment::Top),
         wrap_text: Some(true),
@@ -58,6 +60,8 @@ fn alignment_border_and_fill_changes_author_one_shared_xf() {
         let format = worksheet.format_for_cell(row, column).unwrap();
         assert_eq!(format.alignment().horizontal(), HorizontalAlignment::Center);
         assert_eq!(format.alignment().vertical(), VerticalAlignment::Top);
+        assert!(!format.locked());
+        assert!(format.hidden());
         assert!(format.alignment().wraps_text());
         assert_eq!(format.alignment().indent(), 2);
         assert_eq!(format.borders().bottom().style(), BorderStyle::Thin);
@@ -155,4 +159,265 @@ fn ineffective_and_invalid_format_changes() {
         Err(Error::UnsupportedFeature(_))
     ));
     assert!(edit.structural_changes.is_empty() && edit.resource_changes.is_empty());
+}
+
+#[test]
+fn setting_one_protection_flag_preserves_the_other_inherited_flag() {
+    let mut cell = [0_u8; 20];
+    // Cell XF with parent 3 and local protection disabled.
+    cell[4] = 0x32;
+    let change = FormatChange {
+        locked: Some(true),
+        ..FormatChange::default()
+    };
+    let changed = format::apply(&cell, &change, &crate::Palette::default(), |index| {
+        assert_eq!(index, 3);
+        Some(2)
+    })
+    .unwrap();
+    assert_eq!(changed[4], 0x33);
+    assert_eq!(changed[9], 0x80);
+    let unchanged =
+        format::apply(&changed, &change, &crate::Palette::default(), |_| Some(0)).unwrap();
+    assert_eq!(unchanged, changed);
+    // An extension cannot be copied into a newly authored XF.
+    cell[17] = 2;
+    assert!(matches!(
+        format::apply(&cell, &change, &crate::Palette::default(), |_| Some(0)),
+        Err(Error::UnsupportedFeature(_))
+    ));
+}
+
+#[test]
+fn overlapping_format_edit_is_refused_before_comparing_with_original_style() {
+    let bytes = include_bytes!("../../../../test-data/ole/xls/Simple.xls");
+    let source = Snapshot::from_bytes(bytes.to_vec(), Limits::default()).unwrap();
+    let target = Reference::new(0, 0).unwrap();
+    let sheet = Selector::Position(Position::new(0));
+    let mut edit = source.edit();
+    edit.set_cell_format(
+        sheet,
+        target,
+        &FormatChange {
+            locked: Some(false),
+            ..FormatChange::default()
+        },
+    )
+    .unwrap();
+    let second = edit.set_cell_format(
+        sheet,
+        target,
+        &FormatChange {
+            locked: Some(true),
+            ..FormatChange::default()
+        },
+    );
+    assert!(matches!(second, Err(Error::Refused(_))));
+    let (committed, _) = edit.commit().unwrap().into_parts();
+    assert!(
+        !reader(&committed)
+            .xls_worksheet(0)
+            .unwrap()
+            .format_for_cell(0, 0)
+            .unwrap()
+            .locked()
+    );
+}
+
+#[test]
+fn absent_cell_keeps_column_xf_when_setting_protection() {
+    use crate::writer::book::{Book, ColumnInfo, RowInfo, Sheet, Styles, Xf, write};
+    let mut sheet = Sheet::new("Data");
+    let mut styles = Styles::default();
+    styles.cell_xfs[0].locked = false;
+    styles.cell_xfs.push(Xf {
+        locked: true,
+        number_format: 2,
+        ..Default::default()
+    });
+    styles.cell_xfs.push(Xf {
+        locked: false,
+        number_format: 3,
+        ..Default::default()
+    });
+    sheet.rows.insert(
+        5,
+        RowInfo {
+            xf: Some(2),
+            ..Default::default()
+        },
+    );
+    sheet.columns.push(ColumnInfo {
+        first: 1,
+        last: 1,
+        xf: Some(1),
+        width: Some(12.0),
+        hidden: false,
+        outline: 0,
+        collapsed: false,
+    });
+    let input = write(&Book {
+        sheets: vec![sheet],
+        styles,
+        ..Default::default()
+    })
+    .unwrap()
+    .package
+    .to_bytes()
+    .unwrap();
+    let book = crate::Package::from_bytes(&input).unwrap();
+    for (row, change, format_id, locked, hidden) in [
+        (
+            4,
+            FormatChange {
+                formula_hidden: Some(true),
+                ..Default::default()
+            },
+            2,
+            true,
+            true,
+        ),
+        (
+            4,
+            FormatChange {
+                locked: Some(false),
+                ..Default::default()
+            },
+            2,
+            false,
+            false,
+        ),
+        (
+            5,
+            FormatChange {
+                formula_hidden: Some(true),
+                ..Default::default()
+            },
+            3,
+            false,
+            true,
+        ),
+    ] {
+        let mut edit = book.edit().unwrap();
+        edit.set_cell_format("Data", Reference::new(row, 1).unwrap(), &change)
+            .unwrap();
+        let out = edit.commit().unwrap().into_package().to_bytes().unwrap();
+        let reopened = crate::Package::from_bytes(&out).unwrap();
+        let xf = reopened
+            .reader_ref()
+            .unwrap()
+            .xls_worksheet(0)
+            .unwrap()
+            .format_for_cell(row, 1)
+            .unwrap();
+        assert_eq!(
+            (xf.number_format_id(), xf.locked(), xf.hidden()),
+            (format_id, locked, hidden)
+        );
+    }
+}
+
+#[test]
+fn missing_style_parent_refuses_an_apparent_protection_noop() {
+    let mut xf = [0; 20];
+    xf[4..6].copy_from_slice(&(800_u16 << 4 | 2).to_le_bytes());
+    let change = FormatChange {
+        locked: Some(false),
+        ..FormatChange::default()
+    };
+    for apply_protection in [0, 0x80] {
+        xf[9] = apply_protection;
+        assert!(matches!(
+            format::apply(&xf, &change, &crate::Palette::default(), |_| None),
+            Err(Error::UnsupportedFeature(_))
+        ));
+    }
+}
+
+#[test]
+fn absent_cell_protection_resolves_normal_row_column_and_cell_xfs() {
+    use crate::writer::book::{Book, Cell, ColumnInfo, RowInfo, Sheet, Styles, Value, Xf, write};
+    for bits in 0u8..4 {
+        let mut styles = Styles::default();
+        let xf = |n: u8| Xf {
+            locked: n & 1 != 0,
+            hidden: n & 2 != 0,
+            ..Xf::default()
+        };
+        styles.style_xfs[0] = xf(bits);
+        styles.cell_xfs = vec![xf(bits ^ 3), xf(bits ^ 1), xf(bits ^ 2)];
+        let mut sheet = Sheet::new("Data");
+        sheet.rows.insert(
+            2,
+            RowInfo {
+                xf: Some(1),
+                ..RowInfo::default()
+            },
+        );
+        sheet.columns.push(ColumnInfo {
+            first: 1,
+            last: 1,
+            xf: Some(2),
+            width: None,
+            hidden: false,
+            outline: 0,
+            collapsed: false,
+        });
+        sheet.cells.push(Cell {
+            row: 2,
+            column: 3,
+            xf: 0,
+            value: Value::Number(3.0),
+            formula: None,
+        });
+        let book = write(&Book {
+            styles,
+            sheets: vec![sheet],
+            ..Book::default()
+        })
+        .unwrap()
+        .package;
+        for (row, col, effective) in [
+            (0, 2, bits),
+            (0, 1, bits ^ 2),
+            (2, 1, bits ^ 1),
+            (2, 3, bits ^ 3),
+        ] {
+            for (mask, unchanged) in [(1, true), (2, true), (1, false), (2, false)] {
+                let expected = if unchanged {
+                    effective
+                } else {
+                    effective ^ mask
+                };
+                let change = FormatChange {
+                    locked: (mask == 1).then_some(expected & 1 != 0),
+                    formula_hidden: (mask == 2).then_some(expected & 2 != 0),
+                    ..Default::default()
+                };
+                let mut edit = book.edit().unwrap();
+                edit.set_cell_format("Data", Reference::new(row, col).unwrap(), &change)
+                    .unwrap();
+                let committed = edit.commit().unwrap();
+                assert_eq!(
+                    committed.diagnostics().changed(),
+                    !unchanged,
+                    "Normal={bits}, {row}/{col}"
+                );
+                if !unchanged {
+                    let package = committed.into_package();
+                    let format = package
+                        .reader_ref()
+                        .unwrap()
+                        .xls_worksheet(0)
+                        .unwrap()
+                        .format_for_cell(row, col)
+                        .unwrap();
+                    assert_eq!(
+                        (format.locked(), format.hidden()),
+                        (expected & 1 != 0, expected & 2 != 0)
+                    );
+                }
+            }
+        }
+    }
 }

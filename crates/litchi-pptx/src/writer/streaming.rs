@@ -74,7 +74,7 @@ const SHAPE_AFTER_ID: &str =
 const SHAPE_AFTER_X: &str = "\" y=\"";
 const SHAPE_AFTER_Y: &str = "\"/><a:ext cx=\"";
 const SHAPE_AFTER_WIDTH: &str = "\" cy=\"";
-const SHAPE_AFTER_HEIGHT: &str = "\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang=\"en-US\"/><a:t xml:space=\"preserve\">";
+const SHAPE_AFTER_HEIGHT: &str = "\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang=\"en-US\"/><a:t>";
 const SHAPE_SUFFIX: &str = r#"</a:t></a:r></a:p></p:txBody></p:sp>"#;
 
 /// A checked set of finite limits for a streaming presentation.

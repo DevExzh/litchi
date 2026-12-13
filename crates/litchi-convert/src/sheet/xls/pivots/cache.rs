@@ -97,15 +97,15 @@ fn use_name(
     }
     let index = file.map(|file| local_sheet(workbook, file)).transpose()?;
     let scope = index.map_or(NameScope::Workbook, NameScope::Sheet);
-    let resolved = workbook
-        .names
-        .iter()
-        .find(|n| {
-            n.scope == scope
-                && n.builtin == builtin
-                && (builtin.is_some() || n.name.eq_ignore_ascii_case(spelling))
-                && n.formula.is_some()
-        })
+    let mut table = litchi_sheet::names::NameTable::default();
+    for (ordinal, entry) in workbook.names.iter().enumerate() {
+        table.push_binding(entry.binding(ordinal));
+    }
+    let identity = litchi_sheet::names::NameBinding::new(0, scope, builtin, spelling.into());
+    let resolved = table
+        .equivalent(&identity, scope)
+        .and_then(|binding| workbook.names.get(binding.ordinal))
+        .filter(|name| name.formula.is_some())
         .ok_or_else(|| {
             unsupported("cache source defined name is missing from the target workbook")
         })?;
