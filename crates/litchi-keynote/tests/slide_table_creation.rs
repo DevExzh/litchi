@@ -101,7 +101,7 @@ fn tables_are_created_read_back_reopened_and_inverted() -> TestResult {
     ));
     assert_eq!(
         table.get(At::new(2, 2)).unwrap().as_text(),
-        "123456789012345.12"
+        "123456789012345.13"
     );
     assert_eq!(table.get(At::new(3, 1)), Some(&Value::Boolean(true)));
     // The template table reads as before.

@@ -821,6 +821,18 @@ impl BncCell {
         ))
     }
 
+    /// Read the stored decimal amount, including sign and exponent.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a malformed decimal field.
+    pub fn stored_decimal(&self) -> Result<Option<Decimal>> {
+        self.fields
+            .get(&DECIMAL_FLAG)
+            .map(|bytes| decode_decimal(bytes))
+            .transpose()
+    }
+
     /// Capture the original numeric fields without projecting a decimal
     /// into the formula engine's scalar types.
     ///
@@ -846,11 +858,6 @@ impl BncCell {
         let formula = self.formula_identifier()?;
         let formula_error = self.fields.get(&FORMULA_ERROR_FLAG).cloned();
         self.set_number(value)?;
-        if let Some(bytes) = self.fields.get(&DECIMAL_FLAG)
-            && decode_decimal(bytes)?.exact_f64() != Some(value)
-        {
-            self.replace_value(self.prefix[1], NUMBER_FLAG, value.to_le_bytes().to_vec());
-        }
         self.fields
             .insert(FORMULA_FLAG, formula.to_le_bytes().to_vec());
         if let Some(formula_error) = formula_error {
@@ -2000,7 +2007,7 @@ impl<'a> BncCellView<'a> {
         }
         let mut replacements = [(FORMULA_FLAG, 4usize), (0, 0)];
         let count = if let Some(cache) = cache {
-            let encoded = self.encode_cache(cache)?;
+            let encoded = self.encode_scalar(cache)?;
             replacements[1] = (encoded.flag, encoded.length);
             2
         } else {
@@ -2028,7 +2035,7 @@ impl<'a> BncCellView<'a> {
                 ));
             },
         };
-        let encoded = self.encode_cache(scalar)?;
+        let encoded = self.encode_scalar(scalar)?;
         Ok(RewritePlan {
             output_len: Some(
                 self.selected_fields_length(
@@ -2599,7 +2606,7 @@ impl<'a> BncCellView<'a> {
                 ));
             },
         };
-        let encoded = self.encode_cache(scalar)?;
+        let encoded = self.encode_scalar(scalar)?;
         if !matches!(
             cached_scalar_from(
                 encoded.cell_type,
@@ -2639,7 +2646,7 @@ impl<'a> BncCellView<'a> {
                 "Numbers formula key/cache is invalid".to_owned(),
             ));
         }
-        let encoded = self.encode_cache(cache)?;
+        let encoded = self.encode_scalar(cache)?;
         if !encoded_cache_matches(cache, &encoded)? {
             return Err(Error::InvalidFormat(
                 "Numbers formula cache encoding changed the requested kind".to_owned(),
@@ -2782,22 +2789,6 @@ impl<'a> BncCellView<'a> {
             bytes,
             length: 16,
         }
-    }
-
-    // Keep exact decimal caches in the existing layout. If the engine's
-    // binary result would change when written as decimal, publish its bits
-    // in the native double field. Planning and writing share this choice.
-    fn encode_cache(&self, value: ScalarValue) -> Result<EncodedScalar> {
-        let mut encoded = self.encode_scalar(value)?;
-        if let ScalarValue::Number(number) = value
-            && encoded.flag == DECIMAL_FLAG
-            && decode_decimal(&encoded.bytes)?.exact_f64() != Some(number.get())
-        {
-            encoded.flag = NUMBER_FLAG;
-            encoded.length = 8;
-            encoded.bytes[..8].copy_from_slice(&number.get().to_le_bytes());
-        }
-        Ok(encoded)
     }
 
     fn encode_scalar(&self, value: ScalarValue) -> Result<EncodedScalar> {
@@ -3297,8 +3288,9 @@ pub fn formula_decimal_number(decimal: Decimal) -> Option<FiniteF64> {
 /// spelling. Use the same admission rule on the overlay as on reopen.
 #[must_use]
 pub fn stored_number_operand(number: f64) -> Option<FiniteF64> {
-    let stored = decode_decimal(&decimal128_le(number).ok()?).ok()?;
-    formula_decimal_number(stored)
+    // The setter publishes Decimal::from_shortest_f64, whose inverse
+    // recovers the very same bits. No intermediate encoding is needed.
+    FiniteF64::new(number).ok()
 }
 
 // Older formula writers serialized a binary64 result as its shortest
@@ -3318,16 +3310,20 @@ fn legacy_formula_number(decimal: Decimal) -> Option<FiniteF64> {
         .ok()?
         .parse::<f64>()
         .ok()?;
-    matches_decimal_encoding(decimal, candidate)
-        .then(|| FiniteF64::new(candidate).ok())
-        .flatten()
+    let number = FiniteF64::new(candidate).ok()?;
+    // Only legacy formula caches may carry Ryu's other spelling at a tie.
+    let legacy = ryu::Buffer::new()
+        .format_finite(candidate)
+        .parse::<Decimal>()
+        .ok()?;
+    (legacy == decimal).then_some(number)
 }
 
 /// Whether writing a binary64 cell would produce these decimal bytes,
 /// including the sign of zero. Use [`Decimal::exact_f64`] for arithmetic
 /// or numeric equality. A shortest encoding can differ from the actual value.
 pub fn matches_decimal_encoding(decimal: Decimal, number: f64) -> bool {
-    decimal128_le(number).is_ok_and(|bytes| bytes == encode_decimal(decimal))
+    Decimal::from_shortest_f64(number) == Some(decimal)
 }
 
 /// Encode the finite `f64`'s shortest round-tripping decimal spelling into
@@ -3344,11 +3340,9 @@ pub fn decimal128_le(value: f64) -> Result<[u8; 16]> {
             "Numbers cannot encode a non-finite decimal value".to_owned(),
         ));
     }
-    ryu::Buffer::new()
-        .format_finite(value)
-        .parse::<Decimal>()
+    Decimal::from_shortest_f64(value)
         .map(encode_decimal)
-        .map_err(|_| Error::ParseError("Invalid Numbers decimal128 spelling".to_owned()))
+        .ok_or_else(|| Error::ParseError("Invalid Numbers decimal128 spelling".to_owned()))
 }
 
 #[cfg(test)]
@@ -3429,7 +3423,12 @@ mod tests {
             f64::MAX,
         ] {
             let mut original = BncCell::minimal();
-            original.set_number(number).unwrap();
+            let legacy_amount: Decimal = ryu::Buffer::new().format_finite(number).parse().unwrap();
+            original.replace_value(
+                CELL_TYPE_NUMBER,
+                DECIMAL_FLAG,
+                encode_decimal(legacy_amount).to_vec(),
+            );
             original.set_formula_reference(1);
             let legacy = original.encode(&TEST_LIMITS).unwrap();
             let old = BncCellView::parse(&legacy, &TEST_LIMITS).unwrap();
@@ -3442,16 +3441,10 @@ mod tests {
                 old.plan_formula_cache_rewrite(expected).unwrap().output_len,
                 Some(updated.len())
             );
-            if decode_decimal(&decimal128_le(number).unwrap())
-                .unwrap()
-                .exact_f64()
-                .is_none()
-            {
-                assert_eq!(
-                    reopened.field(NUMBER_FLAG),
-                    Some(number.to_le_bytes().as_slice())
-                );
-            }
+            assert_eq!(
+                reopened.field(DECIMAL_FLAG),
+                Some(decimal128_le(number).unwrap().as_slice())
+            );
         }
     }
 

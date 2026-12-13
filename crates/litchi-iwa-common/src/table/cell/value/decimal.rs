@@ -109,13 +109,23 @@ impl Decimal {
     /// for Numbers formulas. Use [`Self::exact_f64`] for mathematical equality.
     #[must_use]
     pub fn roundtrip_f64(self) -> Option<f64> {
-        use std::io::Write as _;
-
         // Every decimal with up to fifteen significant digits in the normal
         // range survives a binary64 round trip. Avoid formatting common cells.
         let value = self.nearest_f64()?;
         if self.coefficient() < 1_000_000_000_000_000 && (-307..=292).contains(&self.exponent()) {
             return Some(value);
+        }
+        (Self::from_shortest_f64(value)? == self).then_some(value)
+    }
+
+    /// The decimal spelled by the shortest display of a finite binary64
+    /// number, including the sign of zero. Cell writers and comparisons
+    /// must use the same rounding of decimal ties as [`Self::roundtrip_f64`].
+    #[must_use]
+    pub fn from_shortest_f64(value: f64) -> Option<Self> {
+        use std::io::Write as _;
+        if !value.is_finite() {
+            return None;
         }
         // LowerExp and Display choose the same shortest digits. Scientific
         // notation bounds the buffer even at the binary64 exponent limits.
@@ -123,11 +133,7 @@ impl Decimal {
         let mut out = std::io::Cursor::new(&mut bytes[..]);
         write!(out, "{value:e}").ok()?;
         let count = out.position() as usize;
-        let shortest = std::str::from_utf8(&bytes[..count])
-            .ok()?
-            .parse::<Self>()
-            .ok()?;
-        (shortest == self).then_some(value)
+        std::str::from_utf8(&bytes[..count]).ok()?.parse().ok()
     }
 
     /// Compare mathematical values, treating both signs of zero as equal.

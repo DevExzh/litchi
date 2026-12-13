@@ -194,7 +194,7 @@ impl Input {
                 litchi_numbers_wire::matches_decimal_encoding(*stored, input.get())
             },
             (Self::Decimal(input), Value::Number(stored)) => input
-                .exact_f64()
+                .roundtrip_f64()
                 .is_some_and(|number| number.to_bits() == stored.get().to_bits()),
             (Self::Number(left), Value::Number(right)) => {
                 left.get().to_bits() == right.get().to_bits()

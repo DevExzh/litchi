@@ -175,14 +175,6 @@ fn decode_bnc(source: &[u8], limits: &Limits) -> Result<CellValueSource, DecodeE
         StoredValue::Empty => ValueSource::Empty,
         StoredValue::Number => match (cell.decimal, cell.cached_scalar()) {
             (Some(decimal), Some(CachedScalar::Unsupported(_))) => ValueSource::Decimal(decimal),
-            // Formula admission is less restrictive than semantic storage.
-            // Keep the original amount for selectors, integer projections
-            // and display whenever the float would change it.
-            (Some(decimal), Some(CachedScalar::Number(value)))
-                if decimal.exact_f64() != Some(value.get()) =>
-            {
-                ValueSource::Decimal(decimal)
-            },
             (_, scalar) => decode_bnc_number(scalar)?,
         },
         StoredValue::Text(identifier) => ValueSource::Text(identifier),

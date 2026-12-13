@@ -183,7 +183,7 @@ fn decimal_ties_survive_table_value_verification() -> TestResult {
     let read = reopened.body_table_cells(BodyTableSelector::index(0))?;
     assert_eq!(
         read.table().get(At::new(0, 0)).unwrap().as_text(),
-        "123456789012345.12"
+        "123456789012345.13"
     );
     Ok(())
 }
