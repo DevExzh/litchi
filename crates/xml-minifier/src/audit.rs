@@ -3496,25 +3496,13 @@ fn inspect_attributes(
     offset: usize,
     summary: AttributeSummary,
 ) -> Result<Space, Error> {
-    // `check_start` has completed the full lexical and (for the source
-    // policy) namespace pass.  A zero-attribute tag has no iterator work or
-    // aggregate charge, while one raw non-`xml:space` attribute has exactly
-    // one aggregate charge and cannot change the inherited space.  Keep the
-    // checked iterator for the cases where it still owns an observable
-    // contract: multiple attributes and every `xml:space` value.
-    match summary {
-        AttributeSummary::Zero => return Ok(inherited),
-        AttributeSummary::One { xml_space: false } => {
-            state.attributes = checked_add(
-                state.attributes,
-                1,
-                Resource::Attributes,
-                limits.attributes,
-                offset,
-            )?;
-            return Ok(inherited);
-        },
-        AttributeSummary::One { xml_space: true } | AttributeSummary::Many => {},
+    // The layout pass already checked separators, quoting, nonempty keys
+    // and the per-element limit. With distinct keys and no xml:space, only
+    // the aggregate charge remains. On overflow, keep the checked iterator
+    // so the first excess attribute still determines the reported count.
+    if !summary.needs_check && summary.count <= limits.attributes.saturating_sub(state.attributes) {
+        state.attributes += summary.count;
+        return Ok(inherited);
     }
     let mut space = inherited;
     // `check_start` has already refused a tag over the per-element limit;
@@ -3631,25 +3619,24 @@ fn check_end(raw: &[u8], offset: usize, compact: bool) -> Result<(), Error> {
     Ok(())
 }
 
-/// A bounded result of the complete first pass over one tag's attributes.
-///
-/// The raw key comparison deliberately matches `inspect_attributes`; the
-/// summary is not an XML namespace or decoded-value classification.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum AttributeSummary {
-    Zero,
-    One { xml_space: bool },
-    Many,
+/// A one-word proof of distinct raw keys. A repeated key always sets
+/// the same bit. Collisions between different keys only cost a second scan.
+/// Namespace declarations and expanded names are still checked separately.
+#[derive(Clone, Copy, Debug, Default)]
+struct AttributeSummary {
+    seen: u64,
+    count: usize,
+    needs_check: bool,
 }
 
 impl AttributeSummary {
     fn observe(&mut self, name: &[u8]) {
-        *self = match *self {
-            Self::Zero => Self::One {
-                xml_space: name == b"xml:space",
-            },
-            Self::One { .. } | Self::Many => Self::Many,
-        };
+        // The layout scan rejects empty names. The last byte distinguishes
+        // short spreadsheet keys and names sharing a namespace prefix.
+        let bit = 1_u64.wrapping_shl(u32::from(name[name.len() - 1]) ^ name.len() as u32);
+        self.needs_check |= (self.seen & bit != 0) | (name == b"xml:space");
+        self.seen |= bit;
+        self.count += 1;
     }
 }
 
@@ -3681,7 +3668,7 @@ fn check_start(
             .iter()
             .position(|byte| is_space(*byte))
             .unwrap_or(inner.len());
-        let mut summary = AttributeSummary::Zero;
+        let mut summary = AttributeSummary::default();
         check_attribute_layout(
             inner,
             name_end,
@@ -3706,7 +3693,7 @@ fn check_start(
     } = state;
     let namespaces = namespaces.get_or_insert_with(Namespaces::new);
     prefixed.clear();
-    let mut summary = AttributeSummary::Zero;
+    let mut summary = AttributeSummary::default();
     check_attribute_layout(
         inner,
         name_end,
