@@ -74,7 +74,22 @@ fn run_addresses_text_and_markdown() {
     let differences: Vec<_> = observed
         .lines()
         .zip(expected.lines())
-        .filter(|(actual, want)| actual != want)
+        .filter(|(actual, want)| {
+            // The optional third column is the equation-enabled baseline.
+            // Embedded MTEF can render as LaTeX only in that configuration.
+            let (path, hashes) = want.split_once('\t').unwrap();
+            let expected = match hashes.split_once('\t') {
+                Some((plain, math)) => {
+                    if cfg!(feature = "equation") {
+                        math
+                    } else {
+                        plain
+                    }
+                },
+                None => hashes,
+            };
+            actual.split_once('\t') != Some((path, expected))
+        })
         .map(|(line, _)| line.split_once('\t').unwrap().0)
         .collect();
     assert_eq!(observed.lines().count(), expected.lines().count());
