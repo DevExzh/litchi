@@ -1988,7 +1988,7 @@ pub(crate) mod coalesce {
             let state = node.cell_state()?;
             let (present, formula) = cell_state_facts(state);
             let current = match state {
-                super::CellState::Stored(cell) => native_value(&cell.value),
+                super::CellState::Stored(cell) => native_value(cell.value),
                 super::CellState::Missing | super::CellState::Stub => None,
             };
             (present, formula, current)

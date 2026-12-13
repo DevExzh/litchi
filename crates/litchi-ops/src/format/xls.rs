@@ -157,7 +157,7 @@ impl Node<'_> {
             let code = crate::view::sheet::display::xls(styles, cell.xf);
             let date_1904 = matches!(styles.date_system(), litchi_xls::DateSystem::Excel1904);
             Ok(Some(
-                litchi_sheet::number_format::display(&cell.value, code, date_1904).to_string(),
+                litchi_sheet::number_format::display(cell.value, code, date_1904).to_string(),
             ))
         })
     }

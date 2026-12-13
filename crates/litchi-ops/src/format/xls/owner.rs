@@ -211,7 +211,7 @@ impl<'f> SheetHandle<'f> {
     pub(super) fn eager_cells(
         &self,
         file: &'f Xls,
-    ) -> Result<Option<litchi_xls::worksheet::StoredCells<'f>>> {
+    ) -> Result<Option<litchi_xls::worksheet::StoredCellViews<'f>>> {
         if self.package.source_workbook().is_some() {
             return Ok(None);
         }
@@ -226,7 +226,7 @@ impl<'f> SheetHandle<'f> {
         let worksheet = reader
             .xls_worksheet(worksheet_index)
             .map_err(|error| worksheet_error(error.to_string()))?;
-        Ok(Some(worksheet.stored_cells()))
+        Ok(Some(worksheet.stored_cell_views()))
     }
 }
 

@@ -6,7 +6,8 @@ use std::sync::OnceLock;
 
 use litchi_core::Position;
 use litchi_core::selector::CellRef;
-use litchi_core::sheet::CellValue;
+use litchi_core::sheet::{Cell as _, CellValue};
+use litchi_xls::worksheet::StoredCellView;
 
 use super::Xls;
 use super::children::Children;
@@ -38,7 +39,7 @@ pub struct Node<'f> {
 pub(super) enum Item<'f> {
     Workbook,
     Sheet(Sheet<'f>),
-    Cell(CellItem),
+    Cell(CellItem<'f>),
     Range(RangeItem),
     Row(RowItem),
     Column(ColumnItem),
@@ -84,14 +85,22 @@ impl<'f> Sheet<'f> {
 }
 
 #[derive(Clone)]
-pub(super) struct CellItem {
+pub(super) struct CellItem<'f> {
     pub(super) at: (u32, u32),
-    pub(super) source: CellSource,
-    pub(super) label: Label,
+    pub(super) source: CellSource<'f>,
+    label: OnceLock<Label>,
+}
+
+impl CellItem<'_> {
+    pub(super) fn label(&self) -> &Label {
+        self.label.get_or_init(|| Label::cell(self.at.1, self.at.0))
+    }
 }
 
 #[derive(Clone)]
-pub(super) enum CellSource {
+pub(super) enum CellSource<'f> {
+    Eager(&'f litchi_xls::Cell),
+    Blank(u16),
     Grid(Grid),
     Direct(Option<CellData>),
     Stub,
@@ -148,20 +157,39 @@ impl<'f> Node<'f> {
         Self { file, item, sheet }
     }
 
+    #[inline]
+    pub(super) fn eager_cell(file: &'f Xls, sheet: usize, cell: StoredCellView<'f>) -> Self {
+        match cell {
+            StoredCellView::Cell(c) => {
+                Self::new_cell(file, sheet, (c.row(), c.column()), CellSource::Eager(c))
+            },
+            StoredCellView::Blank {
+                row,
+                column,
+                xf_index,
+            } => Self::new_cell(
+                file,
+                sheet,
+                (row.into(), column.into()),
+                CellSource::Blank(xf_index),
+            ),
+        }
+    }
+
+    #[inline]
     pub(super) fn new_cell(
         file: &'f Xls,
         sheet: usize,
         at: (u32, u32),
-        source: CellSource,
+        source: CellSource<'f>,
     ) -> Self {
-        let (row, column) = at;
         Self::in_sheet(
             file,
             sheet,
             Item::Cell(CellItem {
                 at,
                 source,
-                label: Label::cell(column, row),
+                label: OnceLock::new(),
             }),
         )
     }
@@ -306,7 +334,7 @@ impl<'f> Node<'f> {
 
     pub(super) fn cell_ref(&self) -> Option<CellRef> {
         match &self.item {
-            Item::Cell(cell) => CellRef::parse(cell.label.as_str()),
+            Item::Cell(cell) => CellRef::parse(cell.label().as_str()),
             _ => None,
         }
     }
@@ -320,19 +348,39 @@ impl<'f> Node<'f> {
             return Ok(CellState::Missing);
         };
         match &cell.source {
+            CellSource::Eager(c) => Ok(CellState::Stored(CellFields {
+                value: c.value(),
+                formula: c.is_formula(),
+                formula_text: c.formula(),
+                xf: c.xf_index(),
+            })),
+            CellSource::Blank(xf) => Ok(CellState::Stored(CellFields {
+                value: CellValue::EMPTY,
+                formula: false,
+                formula_text: None,
+                xf: *xf,
+            })),
             CellSource::Stub => Ok(CellState::Stub),
-            CellSource::Direct(cell) => {
-                Ok(cell.as_ref().map_or(CellState::Missing, CellState::Stored))
-            },
+            CellSource::Direct(cell) => Ok(cell
+                .as_ref()
+                .map_or(CellState::Missing, CellState::from_data)),
             CellSource::Grid(grid) => Ok(grid
                 .record(cell.at)
-                .map_or(CellState::Missing, CellState::Stored)),
+                .map_or(CellState::Missing, CellState::from_data)),
         }
     }
 
     pub(super) fn cell_text(&self) -> Result<Option<Cow<'_, str>>> {
+        // A cached-value walk needs neither formula text nor a format lookup.
+        if let Item::Cell(cell) = &self.item {
+            match cell.source {
+                CellSource::Eager(c) => return Ok(Some(display_value(c.value()))),
+                CellSource::Blank(_) => return Ok(Some(Cow::Borrowed(""))),
+                _ => {},
+            }
+        }
         Ok(match self.cell_state()? {
-            CellState::Stored(cell) => Some(display_value(&cell.value)),
+            CellState::Stored(cell) => Some(display_value(cell.value)),
             CellState::Missing | CellState::Stub => Some(Cow::Borrowed("")),
         })
     }
@@ -422,9 +470,29 @@ impl fmt::Debug for Node<'_> {
 
 #[derive(Clone, Copy)]
 pub(super) enum CellState<'a> {
-    Stored(&'a CellData),
+    Stored(CellFields<'a>),
     Missing,
     Stub,
+}
+
+/// The same read projection for borrowed workbook cells and owned grid cells.
+#[derive(Clone, Copy)]
+pub(super) struct CellFields<'a> {
+    pub(super) value: &'a CellValue,
+    pub(super) formula: bool,
+    formula_text: Option<&'a str>,
+    pub(super) xf: u16,
+}
+
+impl<'a> CellState<'a> {
+    fn from_data(cell: &'a CellData) -> Self {
+        Self::Stored(CellFields {
+            value: &cell.value,
+            formula: cell.formula,
+            formula_text: cell.formula_text.as_deref(),
+            xf: cell.xf,
+        })
+    }
 }
 
 pub(crate) enum Props<'a> {
@@ -591,11 +659,11 @@ impl<'a> CellProps<'a> {
             let styles = self.styles.as_ref()?.formatting();
             let code = crate::view::sheet::display::xls(styles, cell.xf);
             let date_1904 = matches!(styles.date_system(), litchi_xls::DateSystem::Excel1904);
-            let value = litchi_sheet::number_format::display(&cell.value, code, date_1904);
+            let value = litchi_sheet::number_format::display(cell.value, code, date_1904);
             return Some(Value::Text(Cow::Owned(value.to_string())));
         }
         let value = match self.state {
-            CellState::Stored(cell) => &cell.value,
+            CellState::Stored(cell) => cell.value,
             CellState::Stub => {
                 return matches!(key, CellKey::Empty).then_some(Value::Bool(true));
             },
@@ -604,7 +672,7 @@ impl<'a> CellProps<'a> {
         match key {
             CellKey::Type => Some(Value::Token(cell_type(value))),
             CellKey::Formula => match self.state {
-                CellState::Stored(cell) => cell.formula_text.as_deref().map(|formula| {
+                CellState::Stored(cell) => cell.formula_text.map(|formula| {
                     Value::Text(Cow::Borrowed(formula.strip_prefix('=').unwrap_or(formula)))
                 }),
                 _ => None,
@@ -741,7 +809,7 @@ impl<'f> Project<'f> for Node<'f> {
             Ok(match &self.item {
                 Item::Workbook => None,
                 Item::Sheet(sheet) => Some(Preview::Text(Cow::Borrowed(sheet.handle.name()))),
-                Item::Cell(cell) => Some(Preview::Text(Cow::Borrowed(cell.label.as_str()))),
+                Item::Cell(cell) => Some(Preview::Text(Cow::Borrowed(cell.label().as_str()))),
                 Item::Range(range) => Some(Preview::Text(Cow::Borrowed(range.label.as_str()))),
                 Item::Row(row) => Some(Preview::Text(Cow::Borrowed(row.label.as_str()))),
                 Item::Column(column) => Some(Preview::Text(Cow::Borrowed(column.label.as_str()))),

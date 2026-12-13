@@ -358,7 +358,7 @@ fn parent(node: &Node<'_>) -> Result<Parent> {
         }),
         Item::Cell(cell) => Ok(Parent {
             sheet,
-            reference: Some(cell.label.as_str().to_owned()),
+            reference: Some(cell.label().as_str().to_owned()),
         }),
         Item::Range(range) => Ok(Parent {
             sheet,
