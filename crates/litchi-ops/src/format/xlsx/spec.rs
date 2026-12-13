@@ -1491,7 +1491,7 @@ mod tests {
     }
 
     #[test]
-    fn sheet_write_properties_upgrade_shared_capabilities_only() {
+    fn visibility_can_be_set_on_an_existing_sheet_only() {
         let name = SHEET_CAPABILITY_PROPS
             .iter()
             .find(|property| property.name == "name")
@@ -1506,7 +1506,7 @@ mod tests {
             .expect("visibility capability");
         assert!(name.access.get && name.access.set && name.access.add);
         assert!(hidden.access.get && hidden.access.set && hidden.access.add);
-        assert!(visibility.access.get && !visibility.access.set && !visibility.access.add);
+        assert!(visibility.access.get && visibility.access.set && !visibility.access.add);
     }
 
     #[test]
