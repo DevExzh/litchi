@@ -214,6 +214,9 @@ def contexts(directory: Path):
         ("side-margins", style.replace('fo:margin="56.7pt"', (
             'fo:margin-top="1in" fo:margin-bottom="1in" fo:margin-left="2in" fo:margin-right="1in"'
         )), "required"),
+        ("signed-horizontal-margin", style.replace('fo:margin="56.7pt"', (
+            'fo:margin-top="1in" fo:margin-bottom="1in" fo:margin-left="-0in" fo:margin-right="1in"'
+        )), "required"),
         ("mixed-margins", style.replace('fo:margin="56.7pt"', (
             'fo:margin-left="2in" fo:margin="1in"'
         )), "ImplicitPageMargins"),
@@ -285,7 +288,7 @@ def value_cases(directory, text, style):
     for name, value, expected in [
         ("decimal", "1.5in", "required"), ("leading-dot", ".5in", "required"),
         ("trailing-dot", "1.in", "required"), ("zeros", "01.0000in", "required"),
-        ("negative-zero", "-0in", "required"), ("plus", "+1in", "refuse"),
+        ("negative-zero", "-0in", "refuse"), ("plus", "+1in", "refuse"),
         ("leading-space", " 1in", "refuse"), ("trailing-space", "1in ", "refuse"),
         ("internal-space", "1 in", "refuse"), ("exponent", "1e0in", "refuse"),
         ("upper", "1IN", "refuse"), ("missing-unit", "1", "refuse"),

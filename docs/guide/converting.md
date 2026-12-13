@@ -71,7 +71,8 @@ in different readers and produces `ImplicitPageMargins`.
 Use lower-case units such as `1in`, `2.54cm`, `25.4mm` or `72pt` for
 ODT page dimensions and margins. Strict export checks the original
 spelling. A leading plus sign, surrounding whitespace or exponent notation
-can cause another reader to ignore a length. Use whole points for font
+can cause another reader to ignore a length. For shorthand, top and bottom
+margins, write zero without a sign, such as `0in`. Use whole points for font
 sizes, six hexadecimal digits after `#` for colours and explicit language
 and country codes.
 

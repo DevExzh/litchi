@@ -31,7 +31,12 @@ fn layout_part(n: Node<'_, '_>) -> bool {
 // Check the original attribute against the ODF grammar before treating
 // its converted value as evidence. Limit the spelling before constructing
 // a parse error, and stay within the converter's decimal precision.
-fn absolute(value: &str) -> bool {
+fn absolute(attribute: &str, value: &str) -> bool {
+    // These three attributes use ODF nonNegativeLength, which excludes
+    // even a minus on zero. Horizontal margins use the signed length type.
+    if matches!(attribute, "margin" | "margin-top" | "margin-bottom") && value.starts_with('-') {
+        return false;
+    }
     const DIGITS: usize = 9;
     if value.len() > DIGITS + 4 || value.bytes().filter(u8::is_ascii_digit).count() > DIGITS {
         return false;
@@ -100,9 +105,9 @@ pub(super) fn allowed(n: Node<'_, '_>, a: Option<Attribute<'_, '_>>, binary: boo
                 None => true,
                 Some((
                     FONS,
-                    "page-width" | "page-height" | "margin" | "margin-top" | "margin-bottom"
-                    | "margin-left" | "margin-right",
-                )) => absolute(value),
+                    name @ ("page-width" | "page-height" | "margin" | "margin-top"
+                    | "margin-bottom" | "margin-left" | "margin-right"),
+                )) => absolute(name, value),
                 Some((STYLENS, "writing-mode")) => value == "lr-tb",
                 _ => false,
             }
@@ -186,6 +191,21 @@ pub(super) fn allowed(n: Node<'_, '_>, a: Option<Attribute<'_, '_>>, binary: boo
                 )
         },
         (STYLENS, "style") => {
+            // A style can have at most one set of each property kind.
+            // Combining duplicates could establish a value that the
+            // consumer never reads. Check once, on the element itself.
+            if key.is_none()
+                && ["text-properties", "paragraph-properties"]
+                    .into_iter()
+                    .any(|kind| {
+                        n.children()
+                            .filter(|c| c.has_tag_name((STYLENS, kind)))
+                            .nth(1)
+                            .is_some()
+                    })
+            {
+                return false;
+            }
             parent.has_tag_name((OFFICENS, "automatic-styles"))
                 && matches!(n.attribute((STYLENS, "family")), Some("paragraph" | "text"))
                 && (matches!(key, None | Some((STYLENS, "name" | "family")))
@@ -219,8 +239,9 @@ pub(super) fn allowed(n: Node<'_, '_>, a: Option<Attribute<'_, '_>>, binary: boo
             },
             Some((
                 FONS,
-                "margin-top" | "margin-bottom" | "margin-left" | "margin-right" | "text-indent",
-            )) => absolute(value),
+                name @ ("margin-top" | "margin-bottom" | "margin-left" | "margin-right"
+                | "text-indent"),
+            )) => absolute(name, value),
             Some((FONS, "break-before")) => value == "page",
             Some((FONS, "widows" | "orphans")) => {
                 matches!(value, "1" | "2")
@@ -232,7 +253,7 @@ pub(super) fn allowed(n: Node<'_, '_>, a: Option<Attribute<'_, '_>>, binary: boo
             text && n.attribute((TEXTNS, "anchor-type")) == Some("as-char")
                 && ["width", "height"]
                     .iter()
-                    .all(|&k| n.attribute((SVGNS, k)).is_some_and(absolute))
+                    .all(|&k| n.attribute((SVGNS, k)).is_some_and(|v| absolute(k, v)))
                 && matches!(
                     key,
                     None | Some((TEXTNS, "anchor-type") | (SVGNS, "width" | "height"))
@@ -268,7 +289,11 @@ mod tests {
             "2.54cm",
             "25.4mm",
         ] {
-            assert!(absolute(value), "{value}");
+            assert!(absolute("margin-left", value), "{value}");
+        }
+        for name in ["margin", "margin-top", "margin-bottom"] {
+            assert!(!absolute(name, "-0in"));
+            assert!(absolute(name, "0in"));
         }
         for value in [
             "+1in",
@@ -292,7 +317,7 @@ mod tests {
             "999999in",
             "1.0000000001in",
         ] {
-            assert!(!absolute(value), "{value}");
+            assert!(!absolute("margin-left", value), "{value}");
         }
         for value in [
             "+8pt", "+12pt", "12PT", "12pt ", "1e1pt", "12.pt", "12%", "0012pt",

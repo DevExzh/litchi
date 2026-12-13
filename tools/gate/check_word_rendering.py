@@ -442,6 +442,9 @@ def context_cases(directory):
 
 
 def application_expectation(name, target):
+    if name.startswith(("lengths/mg-short-negzero", "lengths/mg-sides-negzero",
+                        "lengths/st-two-pp-", "lengths/st-two-tp-")):
+        return "refuse"
     if (name.startswith("numeric-layout/") or
             (name.startswith(("lengths/", "signed-lengths/")) and "-plus" in name)):
         return "refuse"

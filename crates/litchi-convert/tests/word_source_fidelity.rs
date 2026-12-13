@@ -2088,7 +2088,7 @@ fn odt_uses_the_original_lexical_form_for_strict_layout_admission() {
             "1.in",
             ".5in",
             "01.0000in",
-            "-0in",
+            "0in",
             "72pt",
             "2.54cm",
             "25.4mm",
@@ -2117,6 +2117,39 @@ fn overlong_rtf_arguments_cannot_masquerade_as_verified_values() {
         let src = format!(r"{{\rtf1\ansi {arg}}}");
         for target in [F::Docx, F::Doc] {
             mapped(src.as_bytes(), target);
+        }
+    }
+}
+
+#[test]
+fn signed_zero_respects_the_margin_type_and_styles_cannot_combine_duplicate_properties() {
+    let src = odt_with_declared_defaults("Word");
+    let sides = src.replace(
+        r#"f:margin="56.7pt""#,
+        r#"f:margin-top="1in" f:margin-bottom="1in" f:margin-left="-0in" f:margin-right="1in""#,
+    );
+    for target in [F::Docx, F::Doc] {
+        convert(
+            sides.as_bytes(),
+            target,
+            &Options::new().on_loss(OnLoss::Fail),
+        )
+        .unwrap();
+        for invalid in [
+            src.replace("56.7pt", "-0in"),
+            sides.replace(r#"f:margin-top="1in""#, r#"f:margin-top="-0in""#),
+            src.replace(
+                r#" f:language="en" f:country="US""#,
+                r#"/><s:text-properties f:language="en" f:country="US""#,
+            ),
+            src.replacen(
+                r#" s:writing-mode="lr-tb"/>"#,
+                r#"/><s:paragraph-properties s:writing-mode="lr-tb"/>"#,
+                1,
+            ),
+        ] {
+            assert_ne!(invalid, src);
+            mapped(invalid.as_bytes(), target);
         }
     }
 }
