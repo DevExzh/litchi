@@ -86,8 +86,9 @@ fn revision_history_underline_and_relative_sizes_keep_the_original_edit_range() 
         {
             continue;
         }
-        let prefix_only =
-            name.starts_with("highlight-") || name.starts_with("mul") || name.starts_with("inc") && !name.starts_with("inc-merge");
+        let prefix_only = name.starts_with("highlight-")
+            || name.starts_with("mul")
+            || name.starts_with("inc") && !name.starts_with("inc-merge");
         let file = open_bytes(bytes).unwrap();
         let selected = file
             .get(RUN)
