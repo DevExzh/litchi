@@ -202,7 +202,6 @@ fn picture_transform_crop_and_image_adjustments_share_one_edit() {
             ("cropBottom", "20"),
             ("rotation", "-45"),
             ("flipH", "true"),
-            ("flipV", "false"),
             ("brightness", "15.5"),
             ("contrast", "-10"),
             ("opacity", "0.75"),
@@ -215,6 +214,7 @@ fn picture_transform_crop_and_image_adjustments_share_one_edit() {
                 "{key}"
             );
         }
+        assert_eq!(prop(&reopen(&changed, eager), PICTURE, "flipV"), None);
         assert_eq!(media(&before), media(&changed));
         for bad in [
             &["crop=2", "cropLeft=3"][..],

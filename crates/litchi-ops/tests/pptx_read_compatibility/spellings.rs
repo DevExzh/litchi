@@ -483,3 +483,35 @@ fn table_dimensions_and_query_filters_include_publicly_enumerated_descendants() 
         }
     }
 }
+
+#[test]
+fn explicit_transform_defaults_are_absent_from_get_and_query() {
+    const SHAPE: &str = "/slide[1]/shape[1]";
+    for (attrs, key, spelling) in [
+        (r#"rot="0""#, "rotation", "0"),
+        (r#"flipH="0" flipV="false""#, "flipH", "false"),
+        (r#"flipH="0" flipV="false""#, "flipV", "false"),
+    ] {
+        let bytes = variant(SHAPES, SLIDE, |s| {
+            s.replacen("<p:spPr><a:xfrm>", &format!("<p:spPr><a:xfrm {attrs}>"), 1)
+        });
+        for file in owners(&bytes) {
+            assert_eq!(display(&file, SHAPE, key), None);
+            let filter = format!("shape[{key}={spelling}]");
+            assert!(
+                !file.query(filter.as_str()).unwrap().any(|n| n
+                    .unwrap()
+                    .positional_path()
+                    .to_string()
+                    == SHAPE)
+            );
+            let after = file
+                .set(
+                    SHAPE,
+                    litchi_ops::props! {litchi_ops::Key::wire(key)=>spelling},
+                )
+                .unwrap();
+            assert!(after.to_bytes().unwrap() == bytes);
+        }
+    }
+}

@@ -2028,17 +2028,21 @@ impl<'a> TreeProps<'a> {
 
     fn rotation(&self) -> Option<Value<'a>> {
         let angle = self.transform()?.authored_rotation()?.value();
-        Some(Value::Number(f64::from(angle) / 60_000.0))
+        (angle != 0).then(|| Value::Number(f64::from(angle) / 60_000.0))
     }
 
     fn flip_h(&self) -> Option<Value<'a>> {
         self.transform()?
             .authored_flip_horizontal()
+            .filter(|flip| *flip)
             .map(Value::Bool)
     }
 
     fn flip_v(&self) -> Option<Value<'a>> {
-        self.transform()?.authored_flip_vertical().map(Value::Bool)
+        self.transform()?
+            .authored_flip_vertical()
+            .filter(|flip| *flip)
+            .map(Value::Bool)
     }
 
     /// The 1-based stacking position among the shape tree's direct content
