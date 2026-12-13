@@ -279,9 +279,17 @@ pub(super) fn hyperlinks(
 ) -> Result<Vec<(usize, crate::hyperlinks::Hyperlink)>> {
     let mut hyperlinks = Vec::new();
     for (slide_index, slide) in slides(presentation)?.into_iter().enumerate() {
-        for relationship in slide.part().part().rels().iter().filter(|relationship| {
-            matches!(relationship.reltype(), rt::HYPERLINK | rt::STRICT_HYPERLINK)
-        }) {
+        let mut relationships: Vec<_> = slide
+            .part()
+            .part()
+            .rels()
+            .iter()
+            .filter(|relationship| {
+                matches!(relationship.reltype(), rt::HYPERLINK | rt::STRICT_HYPERLINK)
+            })
+            .collect();
+        relationships.sort_unstable_by(|a, b| a.r_id().cmp(b.r_id()));
+        for relationship in relationships {
             let target = relationship.target_ref();
             if target.is_empty() {
                 return Err(Error::Invalid(format!(
