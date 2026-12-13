@@ -121,12 +121,20 @@ impl<'a> Lexer<'a> {
     pub(super) fn observe_group_token(&mut self, token: &Token<'a>) -> crate::Result<()> {
         match token {
             Token::OpenBrace => {
-                crate::codec::parser::check_group_depth(self.binary_destinations.len() + 1)?;
-                // The parser owns the format's 32-level structural-depth
-                // diagnostic as well as the destination-aware `binN` ceilings.
-                // Rejecting the next open brace here prevents malformed input
-                // from growing the destination stack and token stream far
-                // beyond the depth the recursive parser can safely consume.
+                // Check before growing the destination stack. Editing
+                // fragments keep the existing malformed-source diagnostic.
+                // Whole documents report the measured resource limit.
+                if let Err(limit) =
+                    crate::codec::parser::check_group_depth(self.binary_destinations.len() + 1)
+                {
+                    return Err(if self.document {
+                        limit
+                    } else {
+                        crate::Error::MalformedDocument(
+                            "RTF group nesting depth exceeds the safety limit".to_owned(),
+                        )
+                    });
+                }
                 self.binary_destinations.try_reserve(1).map_err(|_err| {
                     crate::Error::AllocationFailed {
                         resource: "lexer destination stack",

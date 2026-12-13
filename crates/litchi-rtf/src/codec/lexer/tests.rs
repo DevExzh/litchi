@@ -205,13 +205,12 @@ fn group_depth_is_rejected_before_destination_stack_growth() {
     assert!(lexer.tokenize().is_ok());
 
     input.insert(0, '{');
-    input.push('}');
     let arena = Bump::new();
     let mut lexer = Lexer::new(&input, &arena);
     assert!(matches!(
         lexer.tokenize(),
-        Err(crate::Error::LimitExceeded { resource: "group nesting depth", observed, limit })
-            if observed == limit + 1 && limit == crate::codec::parser::MAX_GROUP_NESTING_DEPTH
+        Err(crate::Error::MalformedDocument(message))
+            if message == "RTF group nesting depth exceeds the safety limit"
     ));
 }
 
