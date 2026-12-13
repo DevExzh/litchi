@@ -27,7 +27,7 @@ from litchi_py import (
     Recalculation,
     ValueOrigin,
 )
-from litchi_py.types import PathArg
+from litchi_py.types import PathArg, Props
 
 WORKBOOKS = (FileFormat.Xlsx, FileFormat.Xlsb, FileFormat.Xls, FileFormat.Ods)
 
@@ -64,7 +64,9 @@ class ImportTests(unittest.TestCase):
         ]:
             cell = blank.set(f"{table}/A1", {"value": number})
             source = L.open_bytes(cell.to_bytes())
-            self.assertEqual(Decimal(cell_text(source, f"{table}/A1")), Decimal(expected))
+            text = cell_text(source, f"{table}/A1")
+            assert text is not None
+            self.assertEqual(Decimal(text), Decimal(expected))
             edited = source.set(f"{table}/B1", {"formula": "=A1"})
             reopened = L.open_bytes(edited.to_bytes())
             self.assertEqual(cell_text(reopened, f"{table}/B1"), "=A1")
@@ -76,6 +78,7 @@ class ImportTests(unittest.TestCase):
             with self.subTest(number=number):
                 book = L.open_bytes(blank.set(f"{table}/A1", {"value": number}).to_bytes())
                 value = book.get(f"{table}/A1", 0)["format"]["value"]
+                assert isinstance(value, (int, float))
                 self.assertEqual(value + 1, number + 1)
                 self.assertEqual(next(iter(book.query("cell")))["format"]["value"], number)
                 copy = L.open_bytes(book.set(f"{table}/B1", {"value": value}).to_bytes())
@@ -99,7 +102,8 @@ class ImportTests(unittest.TestCase):
         for dependent in (False, True):
             source = blank.set(path, {"value": -0.0})
             if dependent:
-                source = source.set(f"{table}/B1", {"formula": "=A1"})
+                formula: Props = {"formula": "=A1"}
+                source = source.set(f"{table}/B1", formula)
             before = source.to_bytes()
             changed = L.open_bytes(before).set(path, {"value": 0})
             self.assertEqual(cell_text(changed, path), "-0")
@@ -124,7 +128,7 @@ class ImportTests(unittest.TestCase):
                 source = L.open_bytes(data)
                 cell = source.get(f"{table}/A1", 0)
                 self.assertEqual(cell["format"]["value"], expected)
-                self.assertEqual(next(iter(source.query("cell")))["text"], cell["text"])
+                self.assertEqual(next(iter(source.query("cell"))).get("text"), cell.get("text"))
                 self.assertEqual(list(source.query(f"{table}/cell[value={token}]")), [])
 
     def test_numbers_csv_refuses_rounding_and_supports_explicit_text(self) -> None:
@@ -147,7 +151,9 @@ class ImportTests(unittest.TestCase):
         for csv in ["=1000000000000000+1/4", "\n".join(f"={i}" for i in range(1, 10))]:
             commit = blank.import_csv(table, csv, formulas=True)
             reopened = L.open_bytes(commit.file.to_bytes())
-            self.assertTrue(reopened.import_csv(table, csv, formulas=True).patch.is_noop())
+            repeat = reopened.import_csv(table, csv, formulas=True).patch
+            assert repeat is not None and commit.patch is not None
+            self.assertTrue(repeat.is_noop())
             self.assertEqual(commit.patch.inverse().apply(reopened).to_bytes(), before)
 
     def test_numbers_table_and_origin_in_import_help(self) -> None:
