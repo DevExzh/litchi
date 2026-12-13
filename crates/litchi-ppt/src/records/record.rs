@@ -46,6 +46,7 @@ impl<'a> PayloadStore<'a> {
     }
 
     /// Materializes the payload for the already-bounds-checked span.
+    #[inline]
     fn payload(self, source: &[u8], start: usize, end: usize) -> Result<RecordPayload> {
         match self {
             Self::Owned(_) => {
@@ -787,15 +788,16 @@ impl Record {
         ) {
             return String::new();
         }
-        let mut text_parts = Vec::new();
-
-        // Extract text from text-related records
-        match self.record_type {
-            RecordType::TextCharsAtom => text_parts.push(text_chars_atom_text(&self.data)),
-            RecordType::TextBytesAtom => text_parts.push(text_bytes_atom_text(&self.data)),
-            RecordType::CString => text_parts.push(cstring_text(&self.data)),
-            _ => {},
+        let direct = match self.record_type {
+            RecordType::TextCharsAtom => Some(text_chars_atom_text(&self.data)),
+            RecordType::TextBytesAtom => Some(text_bytes_atom_text(&self.data)),
+            RecordType::CString => Some(cstring_text(&self.data)),
+            _ => None,
+        };
+        if self.children.is_empty() {
+            return direct.unwrap_or_default();
         }
+        let mut text_parts: Vec<String> = direct.into_iter().collect();
 
         // Recursively extract text from children
         for child in &self.children {

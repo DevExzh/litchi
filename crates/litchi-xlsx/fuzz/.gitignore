@@ -1,0 +1,7 @@
+/target/
+/artifacts/
+/coverage/
+/corpus/**
+!/corpus/**/
+!/corpus/parse_xlsx/SimpleNormal.xlsx
+!/corpus/parse_xlsx/column_style.xlsx

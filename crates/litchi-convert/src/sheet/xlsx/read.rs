@@ -110,7 +110,22 @@ fn audit_extensions(package: &Package, recorder: &mut Recorder<'_>) -> Result<()
 
 /// Reads `package` into a workbook.
 pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Workbook> {
-    read_workbook(package, recorder, StyleReader::default(), |_| {})
+    read_workbook(package, recorder, StyleReader::default(), None, |_| {})
+}
+
+/// BIFF shares plain string values. Intern them while the source grid is
+/// alive so repeated occurrences need only one owned neutral string.
+pub(in crate::sheet) fn read_for_xls(
+    package: &Package,
+    recorder: &mut Recorder<'_>,
+) -> Result<Workbook> {
+    read_workbook(
+        package,
+        recorder,
+        StyleReader::default(),
+        Some(HashMap::new()),
+        |_| {},
+    )
 }
 
 /// Resolve inherited protection before translating row and column defaults.
@@ -174,6 +189,7 @@ pub(in crate::sheet) fn read_for_ods(
             resolve_defaults: true,
             ..Default::default()
         },
+        None,
         record_date,
     )
 }
@@ -182,6 +198,7 @@ fn read_workbook(
     package: &Package,
     recorder: &mut Recorder<'_>,
     mut styles: StyleReader,
+    mut plain_indices: Option<HashMap<litchi_xlsx::cell::Text, u32>>,
     mut record_date: impl FnMut(u32),
 ) -> Result<Workbook> {
     let source = package.workbook();
@@ -253,6 +270,7 @@ fn read_workbook(
                 index,
                 &mut sheet,
                 &mut workbook.strings,
+                plain_indices.as_mut(),
                 &mut record_date,
                 &xf_index,
                 &mut styles,
@@ -667,13 +685,25 @@ impl StyleReader {
     }
 }
 
-fn value(value: &XValue, strings: &mut Vec<RichText>, record_date: &mut impl FnMut(u32)) -> Value {
+fn value(
+    value: &XValue,
+    strings: &mut Vec<RichText>,
+    plain_indices: Option<&mut HashMap<litchi_xlsx::cell::Text, u32>>,
+    record_date: &mut impl FnMut(u32),
+) -> Value {
     match value {
         XValue::Bool(flag) => Value::Bool(*flag),
         XValue::Number(number) => number.as_f64().map_or(Value::Blank, Value::Number),
         XValue::Text(text) => {
+            let id = u32::try_from(strings.len()).unwrap_or(0);
+            if let Some(indices) = plain_indices {
+                if let Some(existing) = indices.get(text) {
+                    return Value::Text(*existing);
+                }
+                indices.insert(text.clone(), id);
+            }
             strings.push(RichText::plain(text.as_str()));
-            Value::Text(u32::try_from(strings.len() - 1).unwrap_or(0))
+            Value::Text(id)
         },
         XValue::Date(date) => {
             let id = u32::try_from(strings.len()).unwrap_or(0);
@@ -804,6 +834,7 @@ fn read_sheet(
     index: usize,
     sheet: &mut Sheet,
     strings: &mut Vec<RichText>,
+    mut plain_indices: Option<&mut HashMap<litchi_xlsx::cell::Text, u32>>,
     record_date: &mut impl FnMut(u32),
     xf_index: &HashMap<litchi_xlsx::Style, u32>,
     reader: &mut StyleReader,
@@ -844,10 +875,18 @@ fn read_sheet(
                         None,
                     )
                 },
-                XCell::Value(source) => (value(source, strings, record_date), None),
+                XCell::Value(source) => (
+                    value(source, strings, plain_indices.as_deref_mut(), record_date),
+                    None,
+                ),
                 XCell::Formula(source) => {
                     let cached = source.cached().map_or(Value::Blank, |cache| {
-                        value(cache.value(), strings, record_date)
+                        value(
+                            cache.value(),
+                            strings,
+                            plain_indices.as_deref_mut(),
+                            record_date,
+                        )
                     });
                     let kind = match source.kind() {
                         litchi_xlsx::formula::Kind::Array { range } => Some(FormulaKind::Array(

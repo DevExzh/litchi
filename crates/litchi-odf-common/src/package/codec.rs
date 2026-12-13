@@ -13,7 +13,7 @@ use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
 use soapberry_zip::office::ArchiveReader;
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 const MANIFEST_NAMESPACE: &[u8] = b"urn:oasis:names:tc:opendocument:xmlns:manifest:1.0";
 const LOEXT_NAMESPACE: &[u8] =
@@ -311,14 +311,13 @@ pub(crate) fn parse_manifest_with_observer<O: ManifestScanObserver>(
 ) -> Result<(Manifest, Option<Error>)> {
     let mut reader = ResolvedReader::from_xml(xml, limits)
         .map_err(|error| map_resolved_reader_error(error, "Invalid manifest XML"))?;
-    let mut buffer = Vec::new();
     let mut entries = HashMap::new();
     let mut current_path: Option<String> = None;
     let mut observer_error = None;
 
     loop {
         let (namespace, event) = reader
-            .read_resolved_event_into(&mut buffer)
+            .read_resolved_event()
             .map_err(|error| map_resolved_reader_error(error, "Invalid manifest XML"))?;
         let scan_event = classify_manifest_event(&namespace, &event);
         let mut attributes = if observer_error.is_none() && observer.wants_attributes() {
@@ -416,7 +415,6 @@ pub(crate) fn parse_manifest_with_observer<O: ManifestScanObserver>(
         if matches!(&event, Event::Eof) {
             break;
         }
-        buffer.clear();
     }
 
     if current_path.is_some() {
@@ -622,11 +620,17 @@ fn namespace_is_manifest(namespace: &ResolveResult<'_>) -> bool {
     matches!(namespace, ResolveResult::Bound(Namespace(uri)) if *uri == MANIFEST_NAMESPACE)
 }
 
-fn manifest_attributes(
+fn parse_entry(
     reader: &ResolvedReader<'_>,
     element: &BytesStart<'_>,
-) -> Result<HashMap<Vec<u8>, String>> {
-    let mut values = HashMap::new();
+) -> Result<Option<(String, Entry)>> {
+    let mut path = None;
+    let mut media_type = None;
+    let mut size = None;
+    // File entries normally have only the three fields below. Keep names
+    // of extensions only when necessary to detect duplicate expanded names.
+    let mut other_names = HashSet::new();
+    let duplicate = || Error::InvalidFormat("Duplicate manifest attribute".to_string());
     for raw_attribute in element.attributes() {
         let attribute = raw_attribute.map_err(|error| {
             Error::InvalidFormat(format!("Invalid manifest attribute: {error}"))
@@ -640,38 +644,36 @@ fn manifest_attributes(
             .map_err(|error| {
                 Error::InvalidFormat(format!("Invalid manifest attribute value: {error}"))
             })?;
-        if values.contains_key(local.as_ref()) {
-            return Err(Error::InvalidFormat(
-                "Duplicate manifest attribute".to_string(),
-            ));
+        let slot = match local.as_ref() {
+            b"full-path" => &mut path,
+            b"media-type" => &mut media_type,
+            b"size" => &mut size,
+            name => {
+                if other_names.contains(name) {
+                    return Err(duplicate());
+                }
+                other_names
+                    .try_reserve(1)
+                    .map_err(|source| Error::Allocation {
+                        resource: "ODF manifest attributes",
+                        source,
+                    })?;
+                other_names.insert(try_copy_bytes(name, "ODF manifest attribute name")?);
+                continue;
+            },
+        };
+        if slot.is_some() {
+            return Err(duplicate());
         }
-        values.try_reserve(1).map_err(|source| Error::Allocation {
-            resource: "ODF manifest attributes",
-            source,
-        })?;
-        let key = try_copy_bytes(local.as_ref(), "ODF manifest attribute name")?;
-        let value = match value {
+        *slot = Some(match value {
             Cow::Owned(value) => value,
             Cow::Borrowed(value) => try_copy_string(value, "ODF manifest attribute value")?,
-        };
-        values.insert(key, value);
+        });
     }
-    Ok(values)
-}
-
-fn parse_entry(
-    reader: &ResolvedReader<'_>,
-    element: &BytesStart<'_>,
-) -> Result<Option<(String, Entry)>> {
-    let mut attributes = manifest_attributes(reader, element)?;
-    let Some(full_path) = attributes.remove(b"full-path".as_slice()) else {
+    let Some(full_path) = path.filter(|p| !p.is_empty()) else {
         return Ok(None);
     };
-    if full_path.is_empty() {
-        return Ok(None);
-    }
-    let size = attributes
-        .get(b"size".as_slice())
+    let size = size
         .map(|value| {
             value.parse::<u64>().map_err(|error| {
                 Error::InvalidFormat(format!("Invalid manifest size for '{full_path}': {error}"))
@@ -681,9 +683,7 @@ fn parse_entry(
     Ok(Some((
         full_path,
         Entry {
-            media_type: attributes
-                .remove(b"media-type".as_slice())
-                .unwrap_or_default(),
+            media_type: media_type.unwrap_or_default(),
             size,
         },
     )))

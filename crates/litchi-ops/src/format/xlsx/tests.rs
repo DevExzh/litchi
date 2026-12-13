@@ -157,6 +157,27 @@ fn every_route_matches_the_facade_on_real_fixtures() {
 }
 
 #[test]
+fn byte_open_defers_only_optional_extended_metadata() {
+    let bytes = fixture("xlsx/autofilter.xlsx");
+    let handle = open_bytes(bytes.clone(), &OpenOptions::new());
+    let extended = handle.0.extended_metadata.as_ref().unwrap();
+    assert!(extended.get().is_none());
+    let eager = open_eager(bytes, &OpenOptions::new());
+    let first = handle.metadata().unwrap().unwrap();
+    assert!(
+        first
+            .application
+            .as_deref()
+            .is_some_and(|name| name.starts_with("LibreOfficeDev/"))
+    );
+    assert_eq!(
+        format!("{first:?}"),
+        format!("{:?}", eager.metadata().unwrap().unwrap())
+    );
+    assert!(extended.get().is_some());
+}
+
+#[test]
 fn metadata_matches_the_leaf_core_properties_read() {
     let bytes = fixture("xlsx/DateFormatTests.xlsx");
     let package = SourceBackedPackage::from_vec(

@@ -95,13 +95,7 @@ impl<'a> Lexer<'a> {
 
         while self.pos < self.input.len() {
             let remaining = self.remaining()?;
-            let Some((offset, delimiter)) = remaining
-                .as_bytes()
-                .iter()
-                .copied()
-                .enumerate()
-                .find(|(_offset, byte)| matches!(*byte, b'\\' | b'{' | b'}' | b'\r' | b'\n'))
-            else {
+            let Some((offset, delimiter)) = text_delimiter(remaining.as_bytes()) else {
                 self.pos = self.input.len();
                 break;
             };
@@ -124,4 +118,32 @@ impl<'a> Lexer<'a> {
             self.source_range(start, self.pos)?,
         )))
     }
+}
+
+/// Locate the first structural byte or line ending. Scan long plain-text
+/// runs (including picture hex) a block at a time; only a matching block
+/// needs individual byte positions.
+fn text_delimiter(bytes: &[u8]) -> Option<(usize, u8)> {
+    fn delimiter(b: u8) -> bool {
+        (b == b'\\') | (b == b'{') | (b == b'}') | (b == b'\r') | (b == b'\n')
+    }
+    if let Some(&first) = bytes.first()
+        && delimiter(first)
+    {
+        return Some((0, first));
+    }
+    let (blocks, tail) = bytes.as_chunks::<32>();
+    let first = blocks
+        .iter()
+        .position(|block| block.iter().fold(false, |found, &b| found | delimiter(b)));
+    let (offset, chunk) = match first {
+        Some(i) => (i * 32, blocks.get(i)?.as_slice()),
+        None => (blocks.len() * 32, tail),
+    };
+    chunk
+        .iter()
+        .copied()
+        .enumerate()
+        .find(|&(_, b)| delimiter(b))
+        .map(|(i, b)| (offset + i, b))
 }

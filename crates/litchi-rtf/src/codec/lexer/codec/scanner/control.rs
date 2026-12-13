@@ -72,10 +72,14 @@ impl<'a> Lexer<'a> {
         // Parse control word
         let start = self.pos;
 
-        // Read alphabetic characters
-        while self.pos < self.input.len() && self.current_char()?.is_ascii_alphabetic() {
-            self.advance()?;
-        }
+        // A control word consists of ASCII letters. A non-ASCII byte ends the
+        // name at the start of its scalar, preserving the next token's span.
+        self.pos += self
+            .remaining()?
+            .as_bytes()
+            .iter()
+            .take_while(|byte| byte.is_ascii_alphabetic())
+            .count();
 
         if start == self.pos {
             return self.parse_unhandled_control_symbol(start);

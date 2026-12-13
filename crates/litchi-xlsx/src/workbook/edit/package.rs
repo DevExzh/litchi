@@ -330,6 +330,15 @@ pub(super) fn commit_removals(edit: Edit) -> Result<Commit> {
         .collect::<Vec<_>>();
     scan_removal_dependencies(&base, &parts, &removed, &detached_workbook_relationships)?;
 
+    let mut strings = super::strings::SharedStrings::new(&base);
+    for position in &removed {
+        let sheet = &base.inner.sheets[*position];
+        strings.worksheet(
+            Some(base.inner.package.get_part(&sheet.part_uri)?.blob()),
+            None,
+        )?;
+    }
+    let (shared_reference_count, string_guard) = strings.publish(&mut parts, &changes)?;
     let mut package = base.inner.package.clone();
     for part in &parts {
         package
@@ -341,6 +350,11 @@ pub(super) fn commit_removals(edit: Edit) -> Result<Commit> {
         change.apply(&mut package)?;
     }
     let workbook = Workbook::from_package_with_styles(package, Some(&base))?;
+    // Edits can remove the lowest unresolved reference. Recount that
+    // exceptional case on demand in the new immutable snapshot.
+    if let Some(count) = shared_reference_count.filter(|c| c.references.first_missing.is_none()) {
+        let _ = workbook.inner.string_references.set(count);
+    }
     Ok(Commit {
         package: crate::Package::from_workbook(workbook.clone()),
         patch: Patch {
@@ -353,6 +367,7 @@ pub(super) fn commit_removals(edit: Edit) -> Result<Commit> {
             graph: graph.into_boxed_slice(),
             web: None,
             style_guard: None,
+            string_guard,
             source: Some(base),
             target: Some(workbook),
             authority: None,

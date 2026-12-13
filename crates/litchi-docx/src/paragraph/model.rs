@@ -574,12 +574,17 @@ impl InlineHyperlink {
 #[derive(Clone)]
 pub struct OpaqueInline {
     source: XmlRef,
+    pub(super) namespaces: Option<NamespaceBindings>,
     kind: super::InlineKind,
 }
 
 impl OpaqueInline {
     pub(super) const fn from_xml_ref(source: XmlRef, kind: super::InlineKind) -> Self {
-        Self { source, kind }
+        Self {
+            source,
+            kind,
+            namespaces: None,
+        }
     }
 
     pub(crate) const fn is_word_hyperlink(&self) -> bool {

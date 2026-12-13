@@ -167,7 +167,7 @@ pub mod opened {
                 },
                 #[cfg(feature = "sheet")]
                 (Self::Xlsx(book), FileFormat::Xls) => {
-                    publish!(crate::sheet::xlsx_to_xls(book, options))
+                    crate::sheet::xlsx_to_xls_bytes(book, options)
                 },
                 #[cfg(feature = "sheet")]
                 (Self::Xlsb(book), FileFormat::Xlsx) => {

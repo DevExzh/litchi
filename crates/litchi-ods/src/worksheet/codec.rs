@@ -100,10 +100,10 @@ impl Attributes {
         reader: &NsReader<&[u8]>,
         covered: bool,
     ) -> Result<Self> {
-        Self::from_resolved(element, reader.resolver(), reader.decoder(), covered)
+        Self::from_resolved::<true>(element, reader.resolver(), reader.decoder(), covered)
     }
 
-    fn from_resolved(
+    fn from_resolved<const CHECK_DUPLICATES: bool>(
         element: &BytesStart<'_>,
         resolver: &NamespaceResolver,
         decoder: Decoder,
@@ -113,7 +113,10 @@ impl Attributes {
             covered,
             ..Self::default()
         };
-        for raw in element.attributes().with_checks(true) {
+        // OpenParse's ResolvedReader has checked the complete attribute list
+        // before delivering this event. The standalone NsReader path performs
+        // its duplicate check here. Both still decode and resolve every value.
+        for raw in element.attributes().with_checks(CHECK_DUPLICATES) {
             let raw = raw
                 .map_err(|error| Error::InvalidFormat(format!("invalid ODS attribute: {error}")))?;
             let (namespace, local) = resolver.resolve_attribute(raw.key);
@@ -1502,7 +1505,7 @@ impl WorksheetHandler {
                             ));
                         }
                         let attributes =
-                            Attributes::from_resolved(element, resolver, decoder, false)?;
+                            Attributes::from_resolved::<false>(element, resolver, decoder, false)?;
                         self.current_sheet = Some(Sheet {
                             name: attributes.name.unwrap_or_else(|| "Sheet1".to_string()),
                             rows: Vec::new(),
@@ -1520,7 +1523,7 @@ impl WorksheetHandler {
                             ));
                         }
                         let attributes =
-                            Attributes::from_resolved(element, resolver, decoder, false)?;
+                            Attributes::from_resolved::<false>(element, resolver, decoder, false)?;
                         self.current_row = Some(Row {
                             cells: Vec::new(),
                             style_name: attributes.style_name,
@@ -1541,7 +1544,7 @@ impl WorksheetHandler {
                             ));
                         }
                         self.current_cell = Some(OpenCell {
-                            attributes: Attributes::from_resolved(
+                            attributes: Attributes::from_resolved::<false>(
                                 element,
                                 resolver,
                                 decoder,
@@ -1607,7 +1610,7 @@ impl WorksheetHandler {
                             ));
                         }
                         let attributes =
-                            Attributes::from_resolved(element, resolver, decoder, false)?;
+                            Attributes::from_resolved::<false>(element, resolver, decoder, false)?;
                         let sheet = Sheet {
                             name: attributes.name.unwrap_or_else(|| "Sheet1".to_string()),
                             rows: Vec::new(),
@@ -1630,7 +1633,7 @@ impl WorksheetHandler {
                     },
                     Kind::Row => {
                         let attributes =
-                            Attributes::from_resolved(element, resolver, decoder, false)?;
+                            Attributes::from_resolved::<false>(element, resolver, decoder, false)?;
                         let sheet = self.current_sheet.as_mut().ok_or_else(|| {
                             Error::InvalidFormat(
                                 "empty table row is outside a worksheet".to_string(),
@@ -1665,7 +1668,7 @@ impl WorksheetHandler {
                                 "empty table cell is outside a worksheet row".to_string(),
                             ));
                         }
-                        let attributes = Attributes::from_resolved(
+                        let attributes = Attributes::from_resolved::<false>(
                             element,
                             resolver,
                             decoder,

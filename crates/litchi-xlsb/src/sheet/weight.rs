@@ -91,7 +91,11 @@ impl Worksheet {
         // bookkeeping words for each occupied entry.  This intentionally
         // overcounts a multi-entry node, while covering a one-cell sparse
         // node's eleven reserved slots.
-        let map_entry = size_of::<((u32, u32), Cell)>()
+        // Admission budgets a slot for the raw and parsed formula handles
+        // even on scalar cells. Compacting their in-memory representation
+        // must not admit extra large sheets during a sequential workbook read.
+        let slot = size_of::<((u32, u32), Cell, Option<ParsedFormula>, Option<Vec<u8>>)>();
+        let map_entry = slot
             .saturating_mul(BTREE_NODE_SLOT_CAPACITY)
             .saturating_add(size_of::<usize>().saturating_mul(BTREE_NODE_METADATA_WORDS));
         weight.mul_add(self.cells.len(), map_entry);

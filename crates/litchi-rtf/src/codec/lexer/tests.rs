@@ -78,6 +78,21 @@ fn test_tokenize_control_word_without_param() {
 }
 
 #[test]
+fn control_word_ends_before_a_non_ascii_text_scalar() {
+    let arena = Bump::new();
+    let mut lexer = Lexer::new(r"\b你好", &arena);
+    let (tokens, spans) = lexer.tokenize_with_spans().unwrap();
+    assert_eq!(
+        tokens,
+        [
+            Token::Control(ControlWord::Bold(true)),
+            Token::Text(Cow::Borrowed("你好"))
+        ]
+    );
+    assert_eq!(spans, [0..2, 2..8]);
+}
+
+#[test]
 fn test_tokenize_text() {
     let arena = Bump::new();
     let input = r"{Hello}";
@@ -85,6 +100,22 @@ fn test_tokenize_text() {
     let tokens = lexer.tokenize().unwrap();
     assert_eq!(tokens.len(), 3);
     assert!(matches!(tokens[1], Token::Text(_)));
+}
+
+#[test]
+fn plain_text_delimiters_keep_their_spans_at_block_boundaries() {
+    for len in 0..=65 {
+        let text = format!("é{}", "a".repeat(len));
+        for suffix in ["{x}", "\\par x", "\r\nx", "\nx"] {
+            let input = format!("{text}{suffix}");
+            let arena = Bump::new();
+            let mut lexer = Lexer::new(&input, &arena);
+            let (tokens, spans) = lexer.tokenize_with_spans().unwrap();
+            assert_eq!(tokens.first(), Some(&Token::Text(Cow::Borrowed(&text))));
+            let end = text.len() + usize::from(suffix.starts_with(['\r', '\n']));
+            assert_eq!(spans.first(), Some(&(0..end)));
+        }
+    }
 }
 
 #[test]

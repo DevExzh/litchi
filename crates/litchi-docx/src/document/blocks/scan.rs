@@ -6,9 +6,10 @@ use crate::namespace::{NamespaceBindings, NamespaceCapture, is_wordprocessing_na
 use crate::parts::memo::RawPositions;
 use litchi_core::xml::ReaderOrigin;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
+use quick_xml::encoding::Decoder;
 use quick_xml::events::{BytesStart, Event};
-use quick_xml::name::{Namespace, PrefixDeclaration, ResolveResult};
-use quick_xml::reader::NsReader;
+use quick_xml::name::{Namespace, NamespaceResolver, PrefixDeclaration, ResolveResult};
+use quick_xml::reader::Reader;
 
 /// Maximum number of block children one index retains, the bound the
 /// paragraph index already uses.
@@ -154,8 +155,9 @@ fn is_math(namespace: &ResolveResult<'_>) -> bool {
     )
 }
 
-struct Scan<'a> {
-    reader: NsReader<&'a [u8]>,
+struct Scan {
+    resolver: NamespaceResolver,
+    scope: Option<NamespaceBindings>,
     root: ContainerRoot,
     /// Depths of the open container and of every open flattened wrapper.
     parents: Vec<usize>,
@@ -165,9 +167,44 @@ struct Scan<'a> {
     builder: Builder,
 }
 
-impl Scan<'_> {
+impl Scan {
+    // The resolver only needs a frame when a tag may introduce bindings.
+    // Keep its level in document coordinates so an empty tag or a closing
+    // sibling removes exactly the declarations it introduced.
+    fn enter_scope(&mut self, element: &BytesStart<'_>, parent_depth: usize) -> Result<()> {
+        if element
+            .attributes_raw()
+            .windows(5)
+            .any(|name| name == b"xmlns")
+        {
+            self.scope = None;
+            self.resolver
+                .set_level(u16::try_from(parent_depth).map_err(|_| depth_error())?);
+            self.resolver
+                .push(element)
+                .map_err(|_| Error::Xml("malformed block XML".into()))?;
+        }
+        Ok(())
+    }
+
+    fn leave_scope(&mut self, depth: usize) {
+        if usize::from(self.resolver.level()) == depth {
+            self.resolver.pop();
+            self.scope = None;
+        }
+    }
+
+    fn namespaces(&mut self) -> Result<NamespaceBindings> {
+        if let Some(scope) = &self.scope {
+            return Ok(scope.clone());
+        }
+        let scope = self.capture.capture(&self.resolver)?;
+        self.scope = Some(scope.clone());
+        Ok(scope)
+    }
+
     fn classify(&self, element: &BytesStart<'_>, parent_depth: usize) -> Child {
-        let (namespace, local) = self.reader.resolver().resolve_element(element.name());
+        let (namespace, local) = self.resolver.resolve_element(element.name());
         if is_wordprocessing_namespace(&namespace) {
             let in_wrapper = self.parents.first() != Some(&parent_depth);
             return match local.as_ref() {
@@ -190,7 +227,7 @@ impl Scan<'_> {
 
     /// Validate the root element and open it when it is the container.
     fn root(&mut self, element: &BytesStart<'_>, has_children: bool) -> Result<()> {
-        let (namespace, local) = self.reader.resolver().resolve_element(element.name());
+        let (namespace, local) = self.resolver.resolve_element(element.name());
         let is_word = is_wordprocessing_namespace(&namespace);
         let local = local.as_ref();
         match self.root {
@@ -220,7 +257,7 @@ impl Scan<'_> {
         if depth != 2 {
             return Ok(false);
         }
-        let (namespace, local) = self.reader.resolver().resolve_element(element.name());
+        let (namespace, local) = self.resolver.resolve_element(element.name());
         if !is_wordprocessing_namespace(&namespace) || local.as_ref() != name {
             return Ok(false);
         }
@@ -247,7 +284,7 @@ impl Scan<'_> {
         if depth != pending.depth + 1 || pending.element != Element::Paragraph {
             return true;
         }
-        let (namespace, local) = self.reader.resolver().resolve_element(element.name());
+        let (namespace, local) = self.resolver.resolve_element(element.name());
         let properties = is_wordprocessing_namespace(&namespace) && local.as_ref() == b"pPr";
         let math_paragraph = is_math(&namespace) && local.as_ref() == b"oMathPara";
         if let Some(pending) = self.pending.as_mut()
@@ -299,7 +336,7 @@ impl Scan<'_> {
             Child::Wrapper => self.parents.push(depth),
             Child::Properties => {},
             Child::Block(kind) => {
-                let namespaces = self.capture.capture(self.reader.resolver())?;
+                let namespaces = self.namespaces()?;
                 self.pending = Some(Pending {
                     depth,
                     start,
@@ -337,7 +374,7 @@ impl Scan<'_> {
         match self.classify(element, parent) {
             Child::Wrapper | Child::Properties => Ok(()),
             Child::Block(kind) => {
-                let namespaces = self.capture.capture(self.reader.resolver())?;
+                let namespaces = self.namespaces()?;
                 let wrapped = self.parents.len() > 1;
                 self.builder
                     .push(kind.default_kind(), kind, wrapped, range, namespaces)
@@ -416,19 +453,20 @@ pub(crate) fn index(
     root: ContainerRoot,
     positions: RawPositions,
 ) -> Result<BlockIndex> {
-    let mut reader = NsReader::from_reader(fragment);
+    let mut reader = Reader::from_reader(fragment);
+    let mut resolver = NamespaceResolver::default();
     for (prefix, namespace) in inherited {
         let prefix = prefix
             .as_deref()
             .map_or(PrefixDeclaration::Default, PrefixDeclaration::Named);
-        reader
-            .resolver_mut()
+        resolver
             .add(prefix, Namespace(namespace))
             .map_err(|_| Error::Xml("malformed block XML".into()))?;
     }
     let reader_origin = ReaderOrigin::of(fragment);
     let mut scan = Scan {
-        reader,
+        resolver,
+        scope: None,
         root,
         parents: Vec::new(),
         container_seen: false,
@@ -448,13 +486,14 @@ pub(crate) fn index(
     let mut root_phase = RootPhase::Prolog;
 
     loop {
-        let start = offset(reader_origin, scan.reader.buffer_position())?;
-        let event = scan
-            .reader
-            .read_event()
+        let start = offset(reader_origin, reader.buffer_position())?;
+        let next = reader.read_event();
+        let event = next
+            .as_ref()
             .map_err(|_| Error::Xml("malformed block XML".into()))?;
-        let end = offset(reader_origin, scan.reader.buffer_position())?;
-        if matches!(event, Event::Start(_) | Event::Empty(_)) {
+        let end = offset(reader_origin, reader.buffer_position())?;
+        if let Event::Start(element) | Event::Empty(element) = event {
+            scan.enter_scope(element, depth)?;
             nodes = nodes.checked_add(1).ok_or_else(|| {
                 Error::InvalidFormat("block container element counter overflow".into())
             })?;
@@ -476,15 +515,15 @@ pub(crate) fn index(
         }
         match event {
             Event::Start(element) => {
-                validate_element(&scan.reader, &element)?;
+                validate_element(&scan.resolver, reader.decoder(), element)?;
                 depth = depth.checked_add(1).ok_or_else(depth_error)?;
                 if depth > MAX_DEPTH {
                     return Err(depth_error());
                 }
-                scan.start(&element, depth, start)?;
+                scan.start(element, depth, start)?;
             },
             Event::Empty(element) => {
-                validate_element(&scan.reader, &element)?;
+                validate_element(&scan.resolver, reader.decoder(), element)?;
                 let child_depth = depth.checked_add(1).ok_or_else(depth_error)?;
                 if child_depth > MAX_DEPTH {
                     return Err(depth_error());
@@ -492,10 +531,12 @@ pub(crate) fn index(
                 if depth == 0 {
                     root_phase = RootPhase::Closed;
                 }
-                scan.empty(&element, child_depth, (start, end))?;
+                scan.empty(element, child_depth, (start, end))?;
+                scan.leave_scope(child_depth);
             },
             Event::End(_) => {
                 scan.end(depth, end)?;
+                scan.leave_scope(depth);
                 depth = depth.checked_sub(1).ok_or_else(|| {
                     Error::InvalidFormat("invalid block container nesting".into())
                 })?;
@@ -556,7 +597,7 @@ pub(crate) fn index(
                     ));
                 }
                 validate_text(
-                    &litchi_ooxml_common::xml::decode_xml_reference(&reference)
+                    &litchi_ooxml_common::xml::decode_xml_reference(reference)
                         .map_err(|_| Error::Xml("invalid block XML reference".into()))?,
                 )?;
             },
@@ -575,12 +616,19 @@ pub(crate) fn index(
 }
 
 /// Validate attributes even on opaque blocks, without echoing authored XML.
-pub(super) fn validate_element(reader: &NsReader<&[u8]>, element: &BytesStart<'_>) -> Result<()> {
+pub(super) fn validate_element(
+    resolver: &NamespaceResolver,
+    decoder: Decoder,
+    element: &BytesStart<'_>,
+) -> Result<()> {
     if matches!(
-        reader.resolver().resolve_element(element.name()).0,
+        resolver.resolve_element(element.name()).0,
         ResolveResult::Unknown(_)
     ) {
         return Err(Error::Xml("undeclared block element prefix".into()));
+    }
+    if element.attributes_raw().is_empty() {
+        return Ok(());
     }
     for attribute in element.checked_attributes() {
         let attribute = attribute.map_err(|_| Error::Xml("malformed block attribute".into()))?;
@@ -592,14 +640,14 @@ pub(super) fn validate_element(reader: &NsReader<&[u8]>, element: &BytesStart<'_
             });
         }
         if matches!(
-            reader.resolver().resolve_attribute(attribute.key).0,
+            resolver.resolve_attribute(attribute.key).0,
             ResolveResult::Unknown(_)
         ) {
             return Err(Error::Xml("undeclared block attribute prefix".into()));
         }
         validate_text(
             &attribute
-                .decoded_and_normalized_value(quick_xml::XmlVersion::Explicit1_0, reader.decoder())
+                .decoded_and_normalized_value(quick_xml::XmlVersion::Explicit1_0, decoder)
                 .map_err(|_| Error::Xml("invalid block attribute value".into()))?,
         )?;
     }
@@ -607,7 +655,14 @@ pub(super) fn validate_element(reader: &NsReader<&[u8]>, element: &BytesStart<'_
 }
 
 pub(super) fn validate_text(text: &str) -> Result<()> {
-    if text.chars().any(|c| !matches!(c, '\u{9}' | '\u{A}' | '\u{D}' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}')) {
+    // A str already excludes surrogates and invalid UTF-8. Above ASCII,
+    // only U+FFFE and U+FFFF fall outside the XML 1.0 Char production.
+    let bytes = text.as_bytes();
+    let invalid_control = bytes.iter().copied().min().is_some_and(|byte| byte < b' ')
+        && bytes
+            .iter()
+            .any(|&byte| byte < b' ' && !matches!(byte, b'\t' | b'\n' | b'\r'));
+    if invalid_control || (bytes.contains(&0xef) && text.contains(['\u{fffe}', '\u{ffff}'])) {
         return Err(Error::Xml("invalid XML character in block text".into()));
     }
     Ok(())

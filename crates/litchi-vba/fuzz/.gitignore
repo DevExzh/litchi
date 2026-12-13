@@ -1,0 +1,8 @@
+/target/
+/artifacts/
+/coverage/
+/corpus/**
+!/corpus/**/
+!/corpus/parse_vba_project/compressed-source.seed
+!/corpus/parse_vba_project/empty-project.seed
+!/corpus/parse_vba_project/two-modules.seed

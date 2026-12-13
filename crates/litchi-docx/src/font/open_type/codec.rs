@@ -158,7 +158,7 @@ fn locate(xml: &[u8]) -> Result<(Layout, OpenType)> {
 
     let mut layout = Layout::default();
     let mut value = OpenType::default();
-    let mut stack = Vec::<Frame>::new();
+    let mut stack = smallvec::SmallVec::<[Frame; 4]>::new();
     let mut fragment_prefix: Option<Option<Vec<u8>>> = None;
     let mut root_phase = RootPhase::Prolog;
     let mut rpr_depth = None::<usize>;
@@ -169,11 +169,9 @@ fn locate(xml: &[u8]) -> Result<(Layout, OpenType)> {
         let event_start = offset(&reader, origin)?;
         let event = reader
             .read_event()
-            .map_err(|error| Error::Xml(error.to_string()))?
-            .into_owned();
+            .map_err(|error| Error::Xml(error.to_string()))?;
         let event_end = offset(&reader, origin)?;
-        let resolver = reader.resolver().clone();
-        let (namespace, event) = resolver.resolve_event(event);
+        let (namespace, event) = reader.resolver().resolve_event(event);
         if depth == 0
             && fragment_prefix.is_none()
             && let Event::Start(element) | Event::Empty(element) = &event
@@ -203,7 +201,6 @@ fn locate(xml: &[u8]) -> Result<(Layout, OpenType)> {
             | Event::Eof => false,
         };
         let is_w14 = is_word_2010(&namespace);
-        let event = event.into_owned();
 
         if matches!(event, Event::Start(_) | Event::Empty(_)) {
             nodes = nodes.checked_add(1).ok_or_else(|| {
@@ -277,7 +274,6 @@ fn locate(xml: &[u8]) -> Result<(Layout, OpenType)> {
                 stack.push(Frame {
                     depth: child_depth,
                     start: event_start,
-                    name: element.name().as_ref().to_vec(),
                     kind,
                 });
                 depth = child_depth;
@@ -350,13 +346,15 @@ fn locate(xml: &[u8]) -> Result<(Layout, OpenType)> {
                 let frame = stack.pop().ok_or_else(|| {
                     Error::InvalidFormat("invalid Word OpenType XML nesting".into())
                 })?;
-                if frame.depth != depth || frame.name != element.name().as_ref() {
+                // The reader checks the qualified end name against the opening tag.
+                let name = element.name();
+                if frame.depth != depth {
                     return Err(Error::InvalidFormat(
                         "mismatched Word OpenType XML end element".into(),
                     ));
                 }
                 if let Some(kind) = frame.kind {
-                    if let Some(prefix) = name_prefix(&frame.name) {
+                    if let Some(prefix) = name_prefix(name.as_ref()) {
                         layout.extension_prefix = Some(prefix.to_vec());
                     }
                     layout.known.push(KnownRange {
@@ -365,11 +363,14 @@ fn locate(xml: &[u8]) -> Result<(Layout, OpenType)> {
                             end: event_end,
                         },
                     });
-                    let parsed =
-                        parse_known(&xml[frame.start..event_end], kind, name_prefix(&frame.name))?;
+                    let parsed = parse_known(
+                        &xml[frame.start..event_end],
+                        kind,
+                        name_prefix(name.as_ref()),
+                    )?;
                     assign(&mut value, kind, parsed)?;
                 }
-                if rpr_depth == Some(frame.depth) && name_local(&frame.name) == b"rPr" {
+                if rpr_depth == Some(frame.depth) && name_local(name.as_ref()) == b"rPr" {
                     layout.rpr_close_start = Some(event_start);
                     rpr_depth = None;
                 }
@@ -423,7 +424,6 @@ fn locate(xml: &[u8]) -> Result<(Layout, OpenType)> {
 struct Frame {
     depth: usize,
     start: usize,
-    name: Vec<u8>,
     kind: Option<Kind>,
 }
 
@@ -494,8 +494,7 @@ fn parse_known(xml: &[u8], kind: Kind, prefix: Option<&[u8]>) -> Result<Parsed> 
     loop {
         let event = reader
             .read_event()
-            .map_err(|error| Error::Xml(error.to_string()))?
-            .into_owned();
+            .map_err(|error| Error::Xml(error.to_string()))?;
         match event {
             Event::Start(element) => {
                 depth += 1;

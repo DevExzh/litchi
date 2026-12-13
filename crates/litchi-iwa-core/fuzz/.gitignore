@@ -1,0 +1,9 @@
+/target/
+/artifacts/
+/coverage/
+/corpus/**
+!/corpus/**/
+!/corpus/**/*.seed
+!/corpus/parse_snappy_stream/numbers-document.seed
+!/corpus/parse_snappy_stream/numbers-tables.seed
+!/corpus/parse_snappy_stream/pages-document.seed
