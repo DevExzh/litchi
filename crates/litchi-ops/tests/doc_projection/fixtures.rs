@@ -17,6 +17,11 @@ pub(super) const MATRICES: &[(&str, &str)] = &[
     ("locale", include_str!("locale.cases")),
     ("join", include_str!("join.cases")),
     ("tab", include_str!("tab.cases")),
+    ("resets", include_str!("resets.cases")),
+    ("strike", include_str!("strike.cases")),
+    ("script", include_str!("script.cases")),
+    ("families", include_str!("families.cases")),
+    ("operands", include_str!("operands.cases")),
 ];
 
 pub(super) fn case(row: &str) -> (&str, Vec<u8>) {

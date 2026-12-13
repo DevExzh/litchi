@@ -13,7 +13,7 @@ fn record(hash: &mut Sha256, text: &str) {
     hash.update(text);
 }
 
-fn projection(bytes: Vec<u8>) -> String {
+fn projection(bytes: Vec<u8>, include_format: bool) -> String {
     let mut hash = Sha256::new();
     if let Ok(package) = litchi_doc::Package::from_bytes(&bytes)
         && let Ok(paragraphs) = package.document().paragraphs()
@@ -37,7 +37,7 @@ fn projection(bytes: Vec<u8>) -> String {
             let node = item?;
             let path = node.positional_path().to_string();
             record(&mut hash, &path);
-            if path.contains("/tc[") {
+            if include_format || path.contains("/tc[") {
                 // Include the properties common to the original DOC view.
                 // Named proofing languages and spacing are separate extensions.
                 for property in node.view().format()? {
@@ -68,12 +68,15 @@ fn golden() -> String {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     for path in include_str!("tracked.cases").lines() {
         let bytes = std::fs::read(root.join(path)).unwrap();
-        output.push_str(&format!("{path}\t{}\n", projection(bytes)));
+        output.push_str(&format!("{path}\t{}\n", projection(bytes, false)));
     }
     for (group, rows) in fixtures::MATRICES {
         for row in rows.lines() {
             let (name, bytes) = fixtures::case(row);
-            output.push_str(&format!("{group}/{name}\t{}\n", projection(bytes)));
+            output.push_str(&format!(
+                "{group}/{name}\t{}\n",
+                projection(bytes, *group == "resets")
+            ));
         }
     }
     output
@@ -118,3 +121,5 @@ mod scope;
 
 #[path = "../support/doc_operands.rs"]
 mod operands;
+
+mod verification;
