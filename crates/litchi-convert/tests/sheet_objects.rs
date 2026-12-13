@@ -1626,3 +1626,37 @@ fn shown_xls_note_keeps_its_visible_vml_host_in_both_targets() {
         );
     }
 }
+
+#[test]
+fn preview_images_do_not_hide_the_loss_of_embedded_xls_objects() {
+    let data = std::fs::read(fixture("ole/xls/WithEmbeddedObjects.xls")).unwrap();
+    for format in [FileFormat::Xlsx, FileFormat::Xlsb] {
+        let result = convert(&data, format, &Options::new()).unwrap();
+        assert_eq!(
+            result
+                .report
+                .findings()
+                .iter()
+                .filter(|f| f.category == Category::EmbeddedObjects)
+                .count(),
+            2
+        );
+        assert!(matches!(
+            convert(
+                &data,
+                format,
+                &Options::new().on_loss(litchi_convert::OnLoss::Fail)
+            ),
+            Err(litchi_convert::Error::LossRefused { .. })
+        ));
+        let package = if format == FileFormat::Xlsx {
+            open(&result.output)
+        } else {
+            litchi_xlsb::Package::from_bytes(&result.output)
+                .unwrap()
+                .into_opc()
+        };
+        let part = xml(&package, "/xl/drawings/drawing1.xml");
+        assert_eq!(part.matches("<xdr:pic>").count(), 2);
+    }
+}
