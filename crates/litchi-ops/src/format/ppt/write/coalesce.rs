@@ -401,7 +401,8 @@ pub(crate) fn shape_plan(
     if !values.drawing.is_empty() || values.flips != [None; 2] {
         return Ok(None);
     }
-    let staged_bytes = values.charge();
+    let staged_bytes =
+        super::authored_charge(props, 1, limits)?.saturating_add(size_of::<super::Plan>());
     super::bound(
         LimitKind::StagedBytes,
         staged_bytes,

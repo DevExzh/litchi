@@ -248,9 +248,11 @@ pub(crate) fn set_with_snapshot_budget<'p, 'v>(
     file.admit_edit_for_write()?;
     let props = Props::from_props(props)?;
     if crate::format::ole_metadata::is_target(&target) {
+        authored_charge(&props, 1, limits)?;
         return file.set_metadata(&props, limits);
     }
     let mut nodes = resolve_nodes(file, &target, limits)?;
+    let authored = authored_charge(&props, nodes.len(), limits)?;
     // Metadata and equation inputs are validated in full by their own
     // typed owners. Neither permits mixing with primary record changes.
     let root_metadata = matches!(nodes.as_slice(), [root] if root.element() == Kind::Presentation)
@@ -282,10 +284,42 @@ pub(crate) fn set_with_snapshot_budget<'p, 'v>(
         (1u128 << props.len()) - 1
     };
     let mut masks = vec![all; nodes.len()];
-    let complete = if props.len() > 1 {
-        Some(plan_set(file, &nodes, &props, &masks, limits)?)
-    } else {
+    let complete = if root_metadata || equations {
         None
+    } else {
+        match plan_set(file, &nodes, &props, &masks, limits) {
+            Ok(batch) => {
+                admit_plans(&batch.plans, &batch.spans, authored, limits)?;
+                Some(batch)
+            },
+            // A single projected value can have no writable encoding (for
+            // example an unknown transition or a grouped run). Charge the
+            // selection and require exact identity on every target. Never
+            // discard a compound conflict or a resource error this way.
+            Err(error)
+                if props.len() == 1
+                    && matches!(
+                        error.code(),
+                        Code::InvalidValue
+                            | Code::UnsupportedCapability
+                            | Code::UnsupportedType
+                            | Code::OutOfRange
+                    ) =>
+            {
+                bound(
+                    LimitKind::StagedBytes,
+                    authored.saturating_add(nodes.len().saturating_mul(size_of::<Plan>())),
+                    limits.max_staged_bytes(),
+                )?;
+                for node in &nodes {
+                    if remaining(node, &props, limits)? != 0 {
+                        return Err(error);
+                    }
+                }
+                return identity_commit(file, limits, snapshot_budget);
+            },
+            Err(error) => return Err(error),
+        }
     };
     for (mask, node) in masks.iter_mut().zip(&nodes) {
         *mask = remaining(node, &props, limits)? & all;
@@ -316,6 +350,67 @@ pub(crate) fn set_with_snapshot_budget<'p, 'v>(
     )?;
     file.check_source_for_write()?;
     finish_commit(file, native, limits)
+}
+
+/// Count every authored scalar at each target before copying it into plans.
+/// Typed, fixed-width values are covered by their native actions.
+fn authored_charge(props: &Props<'_>, count: usize, limits: &SemanticLimits) -> Result<usize> {
+    let bytes = props
+        .iter()
+        .fold(0usize, |sum, (_, value)| {
+            sum.saturating_add(value.as_text().map_or(0, str::len))
+        })
+        .saturating_mul(count);
+    bound(LimitKind::StagedBytes, bytes, limits.max_staged_bytes())?;
+    Ok(bytes)
+}
+
+/// The complete assignment and the actual native staging use one budget.
+/// Count owned payloads at least at their authored size, including any
+/// extra content retained to rebuild a paragraph or an existing hyperlink.
+fn admit_plans(
+    plans: &[Plan],
+    spans: &[elements::FormatSpan],
+    authored: usize,
+    limits: &SemanticLimits,
+) -> Result<()> {
+    use elements::Action;
+    use litchi_ppt::slide_order::DrawingChange;
+    let mut actions = size_of_val(plans).saturating_add(size_of_val(spans));
+    let mut payload = 0usize;
+    for plan in plans {
+        let drawing = match plan {
+            Plan::Shape(shape) => shape.drawing.as_slice(),
+            Plan::Element(Action::CellDrawing(_, _, _, drawing)) => drawing.as_slice(),
+            _ => &[],
+        };
+        actions = actions.saturating_add(size_of_val(drawing));
+        for value in drawing {
+            if let DrawingChange::Name(s) | DrawingChange::Description(s) = value {
+                payload = payload.saturating_add(s.len());
+            }
+        }
+        let text = match plan {
+            Plan::Shape(shape) => shape.text.as_ref(),
+            Plan::Notes(notes) => Some(&notes.text),
+            Plan::Element(Action::Comment(_, _, change)) => change.text.as_ref(),
+            Plan::Element(Action::Run(_, _, _, text)) => text.as_ref(),
+            Plan::Element(Action::CellText(_, _, _, text)) => Some(text),
+            Plan::Element(Action::Link(_, Some(click))) => {
+                if let litchi_ppt::hyperlink::Target::Url(url) = &click.target {
+                    payload = payload.saturating_add(url.len());
+                }
+                click.tooltip.as_ref()
+            },
+            _ => None,
+        };
+        payload = payload.saturating_add(text.map_or(0, String::len));
+    }
+    bound(
+        LimitKind::StagedBytes,
+        actions.saturating_add(authored.max(payload)),
+        limits.max_staged_bytes(),
+    )
 }
 
 struct Prepared {
@@ -351,34 +446,18 @@ fn plan_set(
     }
     let mut plans = Vec::new();
     let mut spans = Vec::new();
-    let mut staged = 0usize;
     for (mask, nodes) in groups {
         let requested = pending.subset(mask);
-        let requested = ruler_plans(&nodes, &requested, &mut plans, &mut staged, limits)?;
+        let requested = ruler_plans(&nodes, &requested, &mut plans, limits)?;
 
         let formatting = elements::body_formats(&nodes, &requested, limits)?;
         let ordinary = if let Some((rest, extra)) = formatting {
-            staged = staged.saturating_add(
-                extra
-                    .len()
-                    .saturating_mul(size_of::<elements::FormatSpan>()),
-            );
             spans.extend(extra);
             rest
         } else {
             requested
         };
-        let group = build_plans(nodes, &ordinary, limits)?;
-        for plan in &group {
-            let charge = match plan {
-                Plan::Shape(shape) => shape.text.as_ref().map_or(0, String::len),
-                Plan::Notes(notes) => notes.text.len(),
-                _ => 0,
-            };
-            staged = staged.saturating_add(charge);
-        }
-        bound(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
-        plans.extend(group);
+        plans.extend(build_plans(nodes, &ordinary, limits)?);
     }
     Ok(Prepared { plans, spans })
 }
@@ -1079,7 +1158,6 @@ fn ruler_plans<'a>(
     nodes: &[Node<'_>],
     requested: &'a Props<'_>,
     plans: &mut Vec<Plan>,
-    staged: &mut usize,
     limits: &SemanticLimits,
 ) -> Result<Props<'a>> {
     let mut other = Props::new();
@@ -1122,8 +1200,11 @@ fn ruler_plans<'a>(
         if other.iter().any(|(k, _)| k.eq_ignore_ascii_case("text")) {
             return Err(invalid_geometry("set text and ruler offsets separately"));
         }
-        *staged = staged.saturating_add(nodes.len().saturating_mul(size_of::<Plan>()));
-        bound(LimitKind::StagedBytes, *staged, limits.max_staged_bytes())?;
+        bound(
+            LimitKind::StagedBytes,
+            nodes.len().saturating_mul(size_of::<Plan>()),
+            limits.max_staged_bytes(),
+        )?;
         for node in nodes {
             let target = node
                 .native_shape_target()
@@ -1966,9 +2047,10 @@ fn stage_plans(
     file: &Ppt,
     plans: Vec<Plan>,
     spans: &[elements::FormatSpan],
-    _limits: &SemanticLimits,
+    limits: &SemanticLimits,
     snapshot_budget: usize,
 ) -> Result<litchi_ppt::Commit> {
+    admit_plans(&plans, spans, 0, limits)?;
     let operations = plans
         .iter()
         .map(|plan| match plan {
