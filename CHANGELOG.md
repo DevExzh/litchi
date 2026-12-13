@@ -322,9 +322,11 @@ The format is based on [Keep a Changelog], and this project adheres to
   Replace `Value::as_number()` with `Value::exact_f64()`, which returns
   `None` if conversion would change the mathematical value. The new
   `Decimal` accessors are `exact_f64()` for exact conversion,
-  `roundtrip_f64()` for formula compatibility and `to_f64_lossy()` for
-  explicit rounding. The new `Decimal::from_shortest_f64()` returns the
-  decimal spelling used for float writes.
+  `roundtrip_f64()` for matching the shortest display spelling and
+  `to_f64_lossy()` for explicit rounding. The new
+  `Decimal::from_shortest_f64()` returns the display amount.
+  Use `litchi_numbers::cell::stored_f64()` to recognize native cells,
+  including either shortest spelling at a decimal tie.
 - **Breaking** Replace `litchi_numbers_wire::read_decimal128_le()` with
   `litchi_numbers_wire::read_decimal128_le_lossy()` to request a rounded
   binary64 result. Use `formula_decimal_number` for formula operands.
@@ -918,13 +920,14 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Numbers imports preserve exact decimal128 values and signed zero. Numbers
   that would require rounding stay as text. Imports can replace formulas
   and update cells beside unchanged formulas while refreshing dependents.
-  Displayed amounts round-trip on reimport. Numeric cell selectors compare
-  exact decimals for both queries and edits. Formulas accept ordinary decimal
-  operands and literals such as `0.1` whenever the nearest binary64 value's
-  shortest display spelling preserves the decimal amount. Calculated caches
-  preserve the engine result even when decimal formatters disagree.
-  Float writes and conditional highlights use the same decimal spelling.
-  Text, date and duration cells keep their original selector behavior.
+  CSV fields and `Input::decimal` write the exact amount. On read, amounts
+  equal to a binary64 value or either shortest spelling of it use native
+  float semantics. The last displayed digit can differ at decimal ties.
+  `Input::number` keeps its native encoding and treats opposite signs of
+  zero as equal. Formulas and highlights accept reversible stored amounts.
+  Numeric selectors compare higher-precision cells exactly, including
+  grouped numbers, units and trailing signs. Text, date and duration cells
+  keep their original selector behavior.
   Tiled range dependencies no longer need the extra depth of inline mirrors.
   Imports refuse formulas that need a new storage tile. Dependency rewrites
   preserve cell and range link order and account for formula entries, tile
