@@ -494,14 +494,7 @@ impl<'f> Node<'f> {
                 ),
                 None => return Ok(Format::empty()),
             },
-            Item::Run { run, .. } => (
-                spec::RUN_PROPS,
-                NodeProps::Run {
-                    run,
-                    doc: self.doc,
-                    values: doc.reader()?.run_values(run)?,
-                },
-            ),
+            Item::Run { run, .. } => (spec::RUN_PROPS, NodeProps::Run { run, doc: self.doc }),
             Item::Table(table) => (
                 spec::TABLE_PROPS,
                 NodeProps::Table(table, table.common_borders()),
@@ -653,7 +646,6 @@ pub(crate) enum NodeProps<'a> {
     Run {
         run: &'a litchi_doc::Run,
         doc: &'a Doc,
-        values: litchi_doc::formatting::RunValues,
     },
     Table(&'a litchi_doc::Table, litchi_doc::writer::tap::TableBorders),
     Row(&'a litchi_doc::Row),
@@ -745,8 +737,8 @@ impl<'a> NodeProps<'a> {
                     _ => None,
                 }
             },
-            Self::Run { run, doc, values } => match index {
-                1 => values.font.and_then(|ftc| {
+            Self::Run { run, doc } => match index {
+                1 => run.font_index().and_then(|ftc| {
                     doc.reader()
                         .ok()?
                         .font_name(ftc)
@@ -754,37 +746,33 @@ impl<'a> NodeProps<'a> {
                         .flatten()
                         .map(|name| Value::Text(Cow::Borrowed(name)))
                 }),
-                2 => values
-                    .size
+                2 => run
+                    .font_size()
                     .map(|size| Value::Length(Length::from_half_points(i32::from(size)))),
-                3 => values.bold.map(Value::Bool),
-                4 => values.italic.map(Value::Bool),
-                5 => values
-                    .color
+                3 => run.bold().map(Value::Bool),
+                4 => run.italic().map(Value::Bool),
+                5 => run
+                    .color()
                     .map(|(red, green, blue)| Value::Color(Color::rgb(red, green, blue))),
-                6 => (values.underline != litchi_doc::parts::chp::UnderlineStyle::None)
-                    .then(|| Value::Token(spec::underline_name(values.underline))),
+                6 => run
+                    .underline()
+                    .map(|_| Value::Token(spec::underline_name(run.underline_style()))),
                 7 => run.strikethrough().map(Value::Bool),
                 8 => run.all_caps().map(Value::Bool),
                 9 => run.small_caps().map(Value::Bool),
                 10 => run.is_superscript().then_some(Value::Bool(true)),
                 11 => run.is_subscript().then_some(Value::Bool(true)),
                 12 => super::parts::run_style(doc, run),
-                13 => values
+                13 => run
+                    .properties()
                     .highlight
                     .map(|c| Value::Token(super::parts::highlight(c))),
-                14 | 15 => values.hidden.map(Value::Bool),
-                16 => values.double_strike.map(Value::Bool),
-                17 => values
-                    .spacing
-                    .map(|v| Value::Length(Length::from_twips(i32::from(v)))),
-                18..=20 => {
-                    let id = values.languages[index - 18]?;
-                    Some(Value::Text(
-                        litchi_doc::formatting::language_tag(id)
-                            .map_or_else(|| Cow::Owned(format!("0x{id:04X}")), Cow::Borrowed),
-                    ))
-                },
+                14 | 15 => run
+                    .properties()
+                    .is_vanish
+                    .or(run.properties().is_hidden)
+                    .map(Value::Bool),
+                16 => run.properties().is_double_strikethrough.map(Value::Bool),
                 _ => None,
             },
             Self::Table(table, borders) => match index {

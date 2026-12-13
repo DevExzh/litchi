@@ -751,24 +751,6 @@ impl<'a> ParagraphExtractor<'a> {
         })
     }
 
-    /// Character defaults for an edit at a specific cell position.
-    pub(crate) fn table_character_sprms(
-        &self,
-        cp: u32,
-        properties: &ParagraphProperties,
-    ) -> Result<Vec<u8>> {
-        if let Some(sheet) = self.stylesheet
-            && let Some(context) = self.table_text_context(cp, properties)
-        {
-            let (_, _, group) = sheet.resolve_table_text_style_sprms_for_conditions(
-                context.style_index,
-                &context.conditions,
-            )?;
-            return Ok(group);
-        }
-        Ok(Vec::new())
-    }
-
     fn style_chpx(&self, index: Option<u16>) -> Result<Arc<[u8]>> {
         let Some((sheet, index)) = self.stylesheet.zip(index) else {
             return Ok(Arc::default());

@@ -1,6 +1,6 @@
-//! Each input is a named, fixed-length mutation of a tracked DOC.
+//! Each input is a named mutation of a tracked DOC.
 //! Byte offsets are decimal, replacement bytes are hexadecimal. The
-//! templates retain their original CFB stream layout and directory.
+//! optional larger template includes a further CFB sector for the index.
 
 pub(super) const MATRICES: &[(&str, &str)] = &[
     ("styles", include_str!("styles.cases")),
@@ -28,6 +28,7 @@ pub(super) const MATRICES: &[(&str, &str)] = &[
     ("field_boundaries", include_str!("field_boundaries.cases")),
     ("decorations", include_str!("decorations.cases")),
     ("switches", include_str!("switches.cases")),
+    ("paragraph_marks", include_str!("paragraph_marks.cases")),
 ];
 
 pub(super) fn case(row: &str) -> (&str, Vec<u8>) {
@@ -35,7 +36,9 @@ pub(super) fn case(row: &str) -> (&str, Vec<u8>) {
     let name = columns.next().unwrap();
     let template = columns.next().unwrap();
     let source: &[u8] = match template {
-        "Writer" => include_bytes!("../../../../test-data/ole/doc/underline/blue.doc"),
+        "Writer" | "WriterLarge" => {
+            include_bytes!("../../../../test-data/ole/doc/underline/blue.doc")
+        },
         "HeaderFooterUnicode" => {
             include_bytes!("../../../../test-data/ole/doc/HeaderFooterUnicode.doc")
         },
@@ -51,6 +54,9 @@ pub(super) fn case(row: &str) -> (&str, Vec<u8>) {
         _ => panic!("unknown DOC template {template}"),
     };
     let mut bytes = source.to_vec();
+    if template == "WriterLarge" {
+        bytes.resize(9728, 0);
+    }
     for patch in columns
         .next()
         .unwrap()

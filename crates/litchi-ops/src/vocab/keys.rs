@@ -588,7 +588,7 @@ pub const HEADER_ROW: PropKey<bool> = PropKey::new("headerRow");
 /// `headingFont` (string): theme in ppt, pptx.
 pub const HEADING_FONT: PropKey<Text> = PropKey::new("headingFont");
 
-/// `hidden` (bool): column, namedrange, paragraph, picture, placeholder, row, run, section, shape, sheet, slide, style in doc, docx, keynote, odm, odt, oth, ppt, pptx, xls, xlsb, xlsx.
+/// `hidden` (bool): column, namedrange, picture, placeholder, row, run, section, shape, sheet, slide, style in doc, docx, keynote, odm, odt, oth, ppt, pptx, xls, xlsb, xlsx.
 pub const HIDDEN: PropKey<bool> = PropKey::new("hidden");
 
 /// `hideMark` (bool, read only): cell in docx.
@@ -3987,13 +3987,13 @@ pub mod italic {
 pub mod lang {
     use super::*;
 
-    /// `lang.cs` (string): paragraph, run, style in doc, docx.
+    /// `lang.cs` (string): paragraph, run, style in docx.
     pub const CS: PropKey<Text> = PropKey::new("lang.cs");
 
-    /// `lang.ea` (string): paragraph, run, style in doc, docx.
+    /// `lang.ea` (string): paragraph, run, style in docx.
     pub const EA: PropKey<Text> = PropKey::new("lang.ea");
 
-    /// `lang.latin` (string): paragraph, run, style in doc, docx.
+    /// `lang.latin` (string): paragraph, run, style in docx.
     pub const LATIN: PropKey<Text> = PropKey::new("lang.latin");
 }
 
@@ -4940,7 +4940,7 @@ pub mod paragraph {
     pub const CAPS: PropKey<bool> = PropKey::new("caps");
 
     /// `charSpacing` (length), scoped to the `paragraph` element.
-    /// Declared by doc, docx.
+    /// Declared by docx.
     pub const CHAR_SPACING: PropKey<Length> = PropKey::new("charSpacing");
 
     /// `color` (color), scoped to the `paragraph` element.
@@ -4956,7 +4956,7 @@ pub mod paragraph {
     pub const DIRECTION: PropKey<tokens::paragraph::Direction> = PropKey::new("direction");
 
     /// `dstrike` (bool), scoped to the `paragraph` element.
-    /// Declared by doc, docx.
+    /// Declared by docx.
     pub const DSTRIKE: PropKey<bool> = PropKey::new("dstrike");
 
     /// `emboss` (bool), scoped to the `paragraph` element.
@@ -4987,12 +4987,8 @@ pub mod paragraph {
     /// Declared by docx.
     pub const HANGING_INDENT: PropKey<Length> = PropKey::new("hangingIndent");
 
-    /// `hidden` (bool), scoped to the `paragraph` element.
-    /// Declared by doc.
-    pub const HIDDEN: PropKey<bool> = PropKey::new("hidden");
-
     /// `highlight` (color | enum), scoped to the `paragraph` element.
-    /// Declared by doc, docx, odm, odt, oth.
+    /// Declared by docx, odm, odt, oth.
     pub const HIGHLIGHT: PropKey<AnyValue> = PropKey::new("highlight");
 
     /// `imprint` (bool), scoped to the `paragraph` element.
@@ -5180,7 +5176,7 @@ pub mod paragraph {
     pub const UNDERLINE: PropKey<tokens::paragraph::Underline> = PropKey::new("underline");
 
     /// `vanish` (bool), scoped to the `paragraph` element.
-    /// Declared by doc, docx.
+    /// Declared by docx.
     pub const VANISH: PropKey<bool> = PropKey::new("vanish");
 
     /// `widowControl` (bool), scoped to the `paragraph` element.
@@ -6315,7 +6311,7 @@ pub mod run {
     pub const CAPS: PropKey<bool> = PropKey::new("caps");
 
     /// `charSpacing` (length), scoped to the `run` element.
-    /// Declared by doc, docx.
+    /// Declared by docx.
     pub const CHAR_SPACING: PropKey<Length> = PropKey::new("charSpacing");
 
     /// `color` (color), scoped to the `run` element.
@@ -6338,7 +6334,7 @@ pub mod run {
     /// Declared by doc, odm, odp, odt, oth, ppt, pptx, rtf, xlsb, xlsx.
     pub const FONT: PropKey<Text> = PropKey::new("font");
 
-    /// `hidden` (bool), scoped to the `run` element.
+    /// `hidden` (bool, read only), scoped to the `run` element.
     /// Declared by doc.
     pub const HIDDEN: PropKey<bool> = PropKey::new("hidden");
 
@@ -8683,9 +8679,6 @@ pub mod doc {
     }
     pub mod paragraph {
         use super::super::*;
-        /// `highlight` in `doc`'s `paragraph` element.
-        /// Declared by the format-qualified schema domain.
-        pub const HIGHLIGHT: PropKey<tokens::paragraph::Highlight> = PropKey::new("highlight");
         /// `lineRule` in `doc`'s `paragraph` element.
         /// Declared by the format-qualified schema domain.
         pub const LINE_RULE: PropKey<Text> = PropKey::new("lineRule");

@@ -8,12 +8,11 @@ use super::codec::{
     delete_piece_range, encode_revision, fib_pair, infer_moves, insert_piece, kind_order,
     merge_adjacent, metadata_from_sprms, parse_authors, parse_chpx, parse_clx, parse_cp_table,
     parse_papx, property_metadata, put_fib_pair, put_u32, read_units, replace_papx_revision_sprms,
-    replace_revision_sprms, restore_before_wall, revision_opcodes, serialize_authors,
+    replace_revision_sprms, restore_before_wall, retain_sprms, revision_opcodes, serialize_authors,
     serialize_clx, slice, split_transform_chpx, split_transform_papx, strict_sprms, u16_at, u32_at,
     undefined_table_char_cache, validate_metadata, validate_range,
 };
 use super::model::{CpTable, FcRun, PapxRun, RawPiece, Revision, RevisionKind, RevisionMetadata};
-use crate::body_text::Story;
 use crate::package::{Error as PackageError, Result};
 use crate::parts::dofr::{DofrArray, Patch as DofrPatch};
 use crate::parts::fib::FileInformationBlock;
@@ -44,9 +43,6 @@ use smallvec::SmallVec;
 use std::collections::HashSet;
 use std::io::Cursor;
 use std::sync::Arc;
-
-#[cfg(test)]
-mod ordered_tests;
 
 mod advisory;
 mod equation;
@@ -936,62 +932,13 @@ impl ParagraphCopy {
     }
 }
 
-/// The current edit domain starts after the active revision wall. Historical
-/// SPRMs are opaque bytes to an ordinary formatting assignment.
-fn character_edit_start(sprms: &[crate::sprm::Sprm], opcodes: &[u16]) -> Result<usize> {
-    use crate::sprm_operations::{SPRM_C_HPS, SPRM_C_ISTD, SPRM_C_RG_FTC0};
-    let mut wall = 0;
-    let mut modifiers = 0;
-    for sprm in sprms {
-        let end = sprm.offset + sprm.size;
-        if sprm.opcode == SPRM_C_WALL {
-            wall = match sprm.operand_byte() {
-                Some(1) => end,
-                Some(0) => 0,
-                _ => return Err(corrupted("invalid character revision wall")),
-            };
-        } else if (sprm.opcode >> 10) & 7 == 2 {
-            // Resets and style selection can change an earlier assignment.
-            // Relative sizes also consume the preceding size, so retain it.
-            let op = sprm.opcode & 0x1ff;
-            if matches!(op, 0x32 | 0x33 | 0x47 | 0x4c)
-                || (op == 0x30 && !opcodes.contains(&SPRM_C_ISTD))
-                || op == 0x31
-                || (opcodes.contains(&SPRM_C_HPS)
-                    && matches!(op, 0x3f | 0x44 | 0x46 | 0x49 | 0x4a | 0x4d))
-                || (opcodes.contains(&SPRM_C_RG_FTC0) && op == 0x3d)
-            {
-                modifiers = end;
-            }
-        }
-    }
-    Ok(wall.max(modifiers))
-}
-
-fn select_sprms(group: &[u8], opcodes: &[u16]) -> Result<Vec<u8>> {
-    let sprms = strict_sprms(group)?;
-    let start = character_edit_start(&sprms, opcodes)?;
+/// The SPRMs of `grpprl` whose opcode is one of `opcodes`, in stored order.
+fn select_sprms(grpprl: &[u8], opcodes: &[u16]) -> Result<Vec<u8>> {
     let mut output = Vec::new();
-    for sprm in sprms {
-        if sprm.offset >= start && opcodes.contains(&sprm.opcode) {
-            output.extend_from_slice(&group[sprm.offset..sprm.offset + sprm.size]);
+    for sprm in strict_sprms(grpprl)? {
+        if opcodes.contains(&sprm.opcode) {
+            output.extend_from_slice(&grpprl[sprm.offset..sprm.offset + sprm.size]);
         }
-    }
-    Ok(output)
-}
-
-fn replace_character_sprms(group: &[u8], opcodes: &[u16], fragment: &[u8]) -> Result<Vec<u8>> {
-    let sprms = strict_sprms(group)?;
-    let start = character_edit_start(&sprms, opcodes)?;
-    let mut output = Vec::with_capacity(group.len());
-    for sprm in sprms {
-        if sprm.offset < start || !opcodes.contains(&sprm.opcode) {
-            output.extend_from_slice(&group[sprm.offset..sprm.offset + sprm.size]);
-        }
-    }
-    output.extend_from_slice(fragment);
-    if output.len() > 255 {
-        return Err(corrupted("edited CHPX exceeds one-byte FKP limit"));
     }
     Ok(output)
 }
@@ -1429,17 +1376,18 @@ impl RevisionEditor {
     }
 
     /// Returns one of the seven FIB story ranges in global piece-table CPs.
-    fn story_range(&self, story: Story) -> Result<(u32, u32)> {
-        let slot = story.character_count_slot();
+    pub(crate) fn story_range(&self, story_index: usize) -> Result<(u32, u32)> {
+        if story_index >= 7 {
+            return Err(corrupted("story index is out of range"));
+        }
         let mut start = 0u32;
-        // The retired macro slot still contributes to subsequent CP origins.
-        for index in 0..slot {
+        for index in 0..story_index {
             start = start
-                .checked_add(self.character_count(index)?)
+                .checked_add(self.story_length(index)?)
                 .ok_or_else(|| corrupted("story CP range overflow"))?;
         }
         let end = start
-            .checked_add(self.character_count(slot)?)
+            .checked_add(self.story_length(story_index)?)
             .ok_or_else(|| corrupted("story CP range overflow"))?;
         if self.pieces.last().is_none_or(|piece| piece.end < end) {
             return Err(corrupted("piece table does not cover selected story"));
@@ -1448,15 +1396,14 @@ impl RevisionEditor {
     }
 
     /// Strict text for one FIB story, plus its global CP origin.
-    pub(crate) fn story_text(&self, story: Story) -> Result<(u32, String)> {
-        let (start, end) = self.story_range(story)?;
+    pub(crate) fn story_text(&self, story_index: usize) -> Result<(u32, String)> {
+        let (start, end) = self.story_range(story_index)?;
         self.decode_text_range(start, end).map(|text| (start, text))
     }
 
     pub(crate) fn decode_text_range(&self, range_start: u32, range_end: u32) -> Result<String> {
         let mut output = String::new();
         let mut covered = 0u32;
-        let mut pending_high = None;
         for piece in &self.pieces {
             if piece.start >= range_end {
                 break;
@@ -1487,32 +1434,17 @@ impl RevisionEditor {
                     .word
                     .get(offset..offset + byte_count)
                     .ok_or_else(|| corrupted("Unicode piece exceeds WordDocument"))?;
-                let units = bytes.as_chunks::<2>().0;
-                let (complete, trailing) = match units.split_last() {
-                    Some((last, rest))
-                        if (0xd800..=0xdbff).contains(&u16::from_le_bytes(*last)) =>
-                    {
-                        (rest, Some(u16::from_le_bytes(*last)))
-                    },
-                    _ => (units, None),
-                };
-                let input = pending_high
-                    .take()
-                    .into_iter()
-                    .chain(complete.iter().copied().map(u16::from_le_bytes));
-                for character in char::decode_utf16(input) {
-                    output.push(
-                        character
-                            .map_err(|_| corrupted("main-story text contains invalid UTF-16"))?,
-                    );
-                }
-                pending_high = trailing;
+                let units = bytes
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|value| u16::from_le_bytes([value[0], value[1]]))
+                    .collect::<Vec<_>>();
+                output.push_str(
+                    &String::from_utf16(&units)
+                        .map_err(|_| corrupted("main-story text contains invalid UTF-16"))?,
+                );
             } else {
-                if pending_high.is_some() {
-                    return Err(corrupted(
-                        "unpaired high surrogate before a compressed piece",
-                    ));
-                }
                 let fc = piece
                     .fc
                     .checked_add(relative)
@@ -1536,11 +1468,6 @@ impl RevisionEditor {
                 .checked_add(count)
                 .ok_or_else(|| corrupted("main-story CP count overflow"))?;
         }
-        if pending_high.is_some() {
-            return Err(corrupted(
-                "selected story range ends inside a surrogate pair",
-            ));
-        }
         let expected = range_end - range_start;
         if covered != expected || output.encode_utf16().count() != expected as usize {
             return Err(corrupted(
@@ -1550,11 +1477,11 @@ impl RevisionEditor {
         Ok(output)
     }
 
-    fn character_count(&self, slot: usize) -> Result<u32> {
-        if slot == Story::Main.character_count_slot() {
+    fn story_length(&self, story_index: usize) -> Result<u32> {
+        if story_index == 0 {
             Ok(self.main_ccp)
         } else {
-            u32_at(&self.word, FIB_CCP_TEXT + slot * 4)
+            u32_at(&self.word, FIB_CCP_TEXT + story_index * 4)
         }
     }
 
@@ -1610,59 +1537,6 @@ impl RevisionEditor {
                 .all(|piece| piece.unicode)
     }
 
-    /// A property revision without an active wall has no separate before
-    /// image. Rejection would retain a new ordinary edit instead of the
-    /// original properties.
-    pub(crate) fn has_unrecoverable_character_revision(
-        &self,
-        start: u32,
-        end: u32,
-    ) -> Result<bool> {
-        for group in self.character_groups(start, end)? {
-            let sprms = strict_sprms(group)?;
-            let saved = sprms
-                .iter()
-                .rfind(|s| s.opcode == SPRM_C_WALL)
-                .is_some_and(|s| s.operand_byte() == Some(1));
-            if !saved
-                && [SPRM_C_PROP_RMARK90, SPRM_C_PROP_RMARK_CURRENT]
-                    .iter()
-                    .any(|op| {
-                        sprms
-                            .iter()
-                            .rfind(|s| s.opcode == *op)
-                            .is_some_and(|s| s.operand_bytes().first() == Some(&1))
-                    })
-            {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
-    /// Removing an override cannot clear a value stored in the saved
-    /// revision prefix: the historical setting would become visible again.
-    pub(crate) fn saved_character_override(
-        &self,
-        start: u32,
-        end: u32,
-        opcodes: &[u16],
-    ) -> Result<bool> {
-        for group in self.character_groups(start, end)? {
-            let sprms = strict_sprms(group)?;
-            if let Some(wall) = sprms.iter().rfind(|s| s.opcode == SPRM_C_WALL)
-                && wall.operand_byte() == Some(1)
-                && sprms
-                    .iter()
-                    .take_while(|s| s.offset < wall.offset)
-                    .any(|s| opcodes.contains(&s.opcode))
-            {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
     /// Returns a uniform direct bold override, or `None` when the selected
     /// runs disagree or use a non-literal toggle value.
     pub(crate) fn uniform_bold_override(
@@ -1698,12 +1572,10 @@ impl RevisionEditor {
         let groups = self.character_groups(start, end)?;
         let mut uniform = None;
         for group in groups {
-            let sprms = strict_sprms(group)?;
-            let active = character_edit_start(&sprms, &[opcode])?;
-            let value = sprms
+            let value = strict_sprms(group)?
                 .iter()
                 .rev()
-                .find(|sprm| sprm.offset >= active && sprm.opcode == opcode)
+                .find(|sprm| sprm.opcode == opcode)
                 .and_then(super::super::sprm::Sprm::operand_byte);
             let value = match value {
                 Some(0) => Some(false),
@@ -1924,11 +1796,16 @@ impl RevisionEditor {
         // operation's atomicity when a transformed group would exceed the
         // one-byte FKP limit without cloning the complete DOC owner.
         let mut chpx = self.chpx.clone();
-        let [lo, hi] = opcode.to_le_bytes();
-        let encoded = [lo, hi, u8::from(value.unwrap_or(false))];
-        let fragment = if value.is_some() { &encoded[..] } else { &[] };
         split_transform_chpx(&mut chpx, &intervals, |group| {
-            replace_character_sprms(group, &[opcode], fragment)
+            let mut output = retain_sprms(group, &[opcode])?;
+            if let Some(enabled) = value {
+                output.extend_from_slice(&opcode.to_le_bytes());
+                output.push(u8::from(enabled));
+            }
+            if output.len() > 255 {
+                return Err(corrupted("edited CHPX exceeds one-byte FKP limit"));
+            }
+            Ok(output)
         })?;
         self.chpx = chpx;
         self.chpx_dirty = true;
@@ -1983,7 +1860,12 @@ impl RevisionEditor {
         let intervals = self.fc_intervals(start, end)?;
         let mut candidate = self.clone();
         split_transform_chpx(&mut candidate.chpx, &intervals, |group| {
-            replace_character_sprms(group, opcodes, fragment)
+            let mut output = retain_sprms(group, opcodes)?;
+            output.extend_from_slice(fragment);
+            if output.len() > 255 {
+                return Err(corrupted("edited CHPX exceeds one-byte FKP limit"));
+            }
+            Ok(output)
         })?;
         candidate.rewrite_chpx()?;
         candidate.commit()?;
@@ -2968,7 +2850,7 @@ impl RevisionEditor {
         reason = "picture collision checks are a checked legacy-codec boundary"
     )]
     pub(crate) fn has_empty_picture_graph(&self) -> Result<bool> {
-        for story in Story::ALL {
+        for story in 0..7 {
             let (_origin, text) = self.story_text(story)?;
             if text
                 .chars()

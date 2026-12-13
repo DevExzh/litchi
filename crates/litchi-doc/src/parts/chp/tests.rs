@@ -506,7 +506,7 @@ mod chpx_position_hresi_effect_tests {
 }
 
 #[test]
-fn advertised_underline_patterns_decode_their_own_native_encoding() {
+fn conversion_and_writer_agree_on_underline_codes() {
     use super::model::UnderlineStyle::*;
     for (style, expected) in [
         (None, 0),
@@ -521,14 +521,8 @@ fn advertised_underline_patterns_decode_their_own_native_encoding() {
         (Wavy, 11),
     ] {
         assert_eq!(style.wire_code(), expected);
-        let properties = crate::formatting::resolution::resolve(
-            Option::None,
-            Option::None,
-            &[0x3e, 0x2a, style.wire_code()],
-            true,
-        )
-        .unwrap()
-        .properties;
+        let (properties, _) =
+            super::CharacterProperties::for_conversion(&[0x3e, 0x2a, style.wire_code()]).unwrap();
         assert_eq!(properties.underline, style);
     }
 }

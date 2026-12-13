@@ -261,6 +261,18 @@ impl Story {
         }
     }
 
+    const fn index(self) -> usize {
+        match self {
+            Self::Main => 0,
+            Self::Footnote => 1,
+            Self::Header => 2,
+            Self::Comment => 3,
+            Self::Endnote => 4,
+            Self::Textbox => 5,
+            Self::HeaderTextbox => 6,
+        }
+    }
+
     const fn wire_name(self) -> &'static str {
         match self {
             Self::Main => "main",
@@ -569,8 +581,6 @@ pub enum Refusal {
     },
     /// The requested field is nested or lacks one balanced separator/result.
     ComplexField,
-    /// The field controls the appearance of its result or merge instruction.
-    FieldResultFormatting,
     /// The requested table cell has multiple paragraphs or structural content.
     ComplexTableCell,
     /// A semantic target is absent from the selected collection.
@@ -699,7 +709,6 @@ impl Refusal {
             | Self::FormattingDependency
             | Self::PositionDependency { .. }
             | Self::StoryLengthChange { .. }
-            | Self::FieldResultFormatting
             | Self::ComplexField
             | Self::ComplexTableCell
             | Self::TransferDependency { .. }
@@ -760,9 +769,6 @@ impl std::fmt::Display for Refusal {
             } => write!(
                 formatter,
                 "{story:?} story replacement changes UTF-16 length from {expected} to {actual}"
-            ),
-            Self::FieldResultFormatting => formatter.write_str(
-                "the DOC field controls formatting for this instruction or displayed result",
             ),
             Self::ComplexField => formatter.write_str(
                 "field result is nested, unbalanced, or otherwise outside the simple field model",
@@ -2672,7 +2678,7 @@ impl Edit {
         property: CharacterValueProperty,
         fragment: Vec<u8>,
     ) -> Result<()> {
-        let span = resolve_character_target(&self.editor, target)?;
+        let span = resolve_target(&self.editor, target)?;
         if span.start_cp == span.end_cp {
             return Err(Error::Refused(Refusal::EmptyParagraph));
         }
@@ -2684,14 +2690,6 @@ impl Edit {
         }
         if text_revision_intersects(&self.editor, span.start_cp, span.end_cp)? {
             return Err(Error::Refused(Refusal::TrackedText));
-        }
-        if fragment.is_empty()
-            && self
-                .editor
-                .saved_character_override(span.start_cp, span.end_cp, property.opcodes())
-                .map_err(Error::Invalid)?
-        {
-            return Err(Error::Refused(Refusal::FormattingDependency));
         }
         let before = self
             .editor
@@ -3565,7 +3563,7 @@ impl Edit {
         property: CharacterProperty,
         value: Option<bool>,
     ) -> Result<()> {
-        let span = resolve_character_target(&self.editor, target)?;
+        let span = resolve_target(&self.editor, target)?;
         if span.start_cp == span.end_cp {
             return Err(Error::Refused(Refusal::EmptyParagraph));
         }
@@ -5799,87 +5797,6 @@ fn target_story(target: TextTarget) -> Story {
     }
 }
 
-/// Test a story range for merge instructions and regenerable field results,
-/// including nested fields. An unmatched separator starts a result range.
-pub(crate) fn field_controls_character_format(text: &str, start: u32, end: u32) -> bool {
-    if start >= end || (!text.as_bytes().contains(&0x13) && !text.as_bytes().contains(&0x14)) {
-        return false;
-    }
-    // A hyperlink's label is ordinary formatted text. Other fields may
-    // regenerate the result using their control or instruction formatting.
-    let mut frames = Vec::new();
-    let mut regenerated = 0usize;
-    let mut cp = 0u64;
-    for (byte, ch) in text.char_indices() {
-        if cp >= u64::from(end) {
-            break;
-        }
-        cp += ch.len_utf16() as u64;
-        match ch {
-            '\x13' => {
-                let instruction = byte + 1;
-                // Word processors rebuild a MERGEFIELD instruction and its
-                // result using the field's formatting when importing a DOC.
-                let merge = text[instruction..]
-                    .trim_start()
-                    .split(|c: char| c.is_whitespace() || matches!(c, '\x13'..='\x15'))
-                    .next()
-                    .is_some_and(|name| name.eq_ignore_ascii_case("MERGEFIELD"));
-                frames.push((instruction, merge));
-                regenerated += usize::from(merge);
-            },
-            '\x14' => match frames.last_mut() {
-                Some((instruction, active)) if !*active => {
-                    let code = &text[*instruction..byte];
-                    let hyperlink = !code.contains(['\x13', '\x14', '\x15'])
-                        && !code.contains("\\*")
-                        && code
-                            .split_whitespace()
-                            .next()
-                            .is_some_and(|name| name.eq_ignore_ascii_case("HYPERLINK"));
-                    if !hyperlink {
-                        *active = true;
-                        regenerated += 1;
-                    }
-                },
-                None => {
-                    frames.push((byte, true));
-                    regenerated += 1;
-                },
-                _ => {},
-            },
-            '\x15' => {
-                if let Some((_, true)) = frames.pop() {
-                    regenerated -= 1;
-                }
-            },
-            _ if regenerated != 0 && cp > u64::from(start) => return true,
-            _ => {},
-        }
-    }
-    false
-}
-
-fn resolve_character_target(editor: &RevisionEditor, target: TextTarget) -> Result<SourceSpan> {
-    let span = resolve_target(editor, target)?;
-    if span.start_cp == span.end_cp {
-        return Err(Error::Refused(Refusal::EmptyParagraph));
-    }
-    if editor
-        .has_unrecoverable_character_revision(span.start_cp, span.end_cp)
-        .map_err(Error::Invalid)?
-    {
-        return Err(Error::Refused(Refusal::TrackedText));
-    }
-    let (origin, text) = editor
-        .story_text(target_story(target))
-        .map_err(Error::Invalid)?;
-    if field_controls_character_format(&text, span.start_cp - origin, span.end_cp - origin) {
-        return Err(Error::Refused(Refusal::FieldResultFormatting));
-    }
-    Ok(span)
-}
-
 fn resolve_target(editor: &RevisionEditor, target: TextTarget) -> Result<SourceSpan> {
     if let TextTarget::BodySpan {
         paragraph,
@@ -5990,7 +5907,7 @@ fn items_from_spans(spans: Vec<SourceSpan>) -> Vec<TextItem> {
 }
 
 fn story_paragraph_spans(editor: &RevisionEditor, story: Story) -> Result<Vec<SourceSpan>> {
-    let (origin, text) = editor.story_text(story).map_err(Error::Invalid)?;
+    let (origin, text) = editor.story_text(story.index()).map_err(Error::Invalid)?;
     let mut output = Vec::new();
     let mut start_cp = origin;
     let mut start_byte = 0usize;

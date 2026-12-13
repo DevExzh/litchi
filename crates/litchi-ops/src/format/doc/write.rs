@@ -314,7 +314,7 @@ impl Run {
                     .unwrap_or(*holds);
                 if !holds {
                     self.edit.set_character_property(
-                        TextTarget::body_paragraph(self.base.edit_position(plan.position)?),
+                        TextTarget::body_paragraph(plan.position),
                         *property,
                         *enabled,
                     )?;

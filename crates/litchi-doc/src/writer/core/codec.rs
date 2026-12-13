@@ -185,7 +185,7 @@ fn append_extended_character_sprms(
         byte(grp, SPRM_C_KUL, style.wire_code());
     }
     if let Some(highlight) = fmt.highlight {
-        byte(grp, op::SPRM_C_ICO_HIGHLIGHT, highlight.wire_code());
+        byte(grp, op::SPRM_C_ICO_HIGHLIGHT, highlight_code(highlight));
     }
     if let Some(name) = &fmt.font_name {
         let index = font_builder.get_or_add(name);
@@ -247,6 +247,30 @@ fn append_extended_character_sprms(
         grp.extend_from_slice(&op::SPRM_C_SYMBOL.to_le_bytes());
         grp.extend_from_slice(&index.to_le_bytes());
         grp.extend_from_slice(&character.to_le_bytes());
+    }
+}
+
+/// The `ico` code of a highlight colour ([MS-DOC] 2.9.119).
+const fn highlight_code(color: crate::parts::chp::HighlightColor) -> u8 {
+    use crate::parts::chp::HighlightColor as H;
+    match color {
+        H::None => 0,
+        H::Black => 1,
+        H::Blue => 2,
+        H::Cyan => 3,
+        H::Green => 4,
+        H::Magenta => 5,
+        H::Red => 6,
+        H::Yellow => 7,
+        H::White => 8,
+        H::DarkBlue => 9,
+        H::DarkCyan => 10,
+        H::DarkGreen => 11,
+        H::DarkMagenta => 12,
+        H::DarkRed => 13,
+        H::DarkYellow => 14,
+        H::DarkGray => 15,
+        H::LightGray => 16,
     }
 }
 

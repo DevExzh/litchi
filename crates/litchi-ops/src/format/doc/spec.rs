@@ -233,7 +233,7 @@ pub(crate) static ALIGNMENT: Tokens = Tokens::new(
 );
 
 /// Every DOC underline style the native reader distinguishes, under the
-/// OOXML `ST_Underline` spelling. The same tokens are accepted for writes.
+/// OOXML `ST_Underline` spelling. Writes accept `none` and `single`.
 pub(crate) static UNDERLINE: Tokens = Tokens::new(
     "underline",
     &[
@@ -356,14 +356,6 @@ pub(crate) const PARAGRAPH_PROPS: &[PropSpec] = &[
     read("shading.foreground", ValueType::Color(ColorContext::Word)),
     read("shading.pattern", ValueType::Int),
     prop("outlineLvl", ValueType::Int, READ_SET),
-    prop("highlight", ValueType::Token(&HIGHLIGHT), SET_ONLY),
-    prop("charSpacing", ValueType::Length(SIGNED_POINTS), SET_ONLY),
-    prop("lang.latin", ValueType::Text, SET_ONLY),
-    prop("lang.ea", ValueType::Text, SET_ONLY),
-    prop("lang.cs", ValueType::Text, SET_ONLY),
-    prop("hidden", ValueType::Bool, SET_ONLY),
-    prop("vanish", ValueType::Bool, SET_ONLY),
-    prop("dstrike", ValueType::Bool, SET_ONLY),
 ];
 
 /// A paragraph's list kind, as DOCX reports it.
@@ -386,14 +378,10 @@ pub(crate) const RUN_PROPS: &[PropSpec] = &[
     prop("subscript", ValueType::Bool, Access::READ),
     // The run's character style (`sprmCIstd`).
     prop("rStyle", ValueType::Text, READ_SET),
-    prop("highlight", ValueType::Token(&HIGHLIGHT), READ_SET),
-    prop("vanish", ValueType::Bool, READ_SET),
-    prop("hidden", ValueType::Bool, READ_SET),
-    prop("dstrike", ValueType::Bool, READ_SET),
-    prop("charSpacing", ValueType::Length(SIGNED_POINTS), READ_SET),
-    prop("lang.latin", ValueType::Text, READ_SET),
-    prop("lang.ea", ValueType::Text, READ_SET),
-    prop("lang.cs", ValueType::Text, READ_SET),
+    read("highlight", ValueType::Token(&HIGHLIGHT)),
+    read("vanish", ValueType::Bool),
+    read("hidden", ValueType::Bool),
+    read("dstrike", ValueType::Bool),
 ];
 
 /// Table properties, in [`super::node::NodeProps`] index order.

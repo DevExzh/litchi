@@ -820,21 +820,6 @@ fn a_section_before_a_table_preserves_the_body_paragraph_identity() {
         let edited = file
             .set(tail, props! {Key::wire("text")=>"changed"})
             .unwrap();
-        let run = format!("{tail}/r[1]");
-        let formatted = edited
-            .edit(|tx| {
-                tx.set(tail, props! {Key::wire("bold")=>true})?;
-                tx.set(run.as_str(), props! {Key::wire("highlight")=>"yellow"})?;
-                Ok::<_, crate::Error>(())
-            })
-            .unwrap()
-            .into_file();
-        let reopened = open_bytes(formatted.to_bytes().unwrap()).unwrap();
-        assert_eq!(prop(&reopened, &run, "bold").as_deref(), Some("true"));
-        assert_eq!(
-            prop(&reopened, &run, "highlight").as_deref(),
-            Some("yellow")
-        );
         let reopened = open_bytes(edited.to_bytes().unwrap()).unwrap();
         assert_eq!(
             reopened
@@ -1041,22 +1026,4 @@ fn separate_changes_in_one_paragraph_are_written_once() {
         eight <= one + 8 * 1024,
         "one change: {one} bytes, eight changes: {eight} bytes"
     );
-}
-
-#[test]
-fn every_advertised_doc_underline_token_is_writable() {
-    let file = open_bytes(fixture("ole/doc/HeaderFooterUnicode.doc")).unwrap();
-    let path = "/body/p[1]/r[1]";
-    for &token in super::spec::UNDERLINE.values() {
-        let set = file
-            .set(path, props! { Key::wire("underline") => token })
-            .unwrap();
-        let reopened = open_bytes(set.to_bytes().unwrap()).unwrap();
-        assert_eq!(
-            prop(&reopened, path, "underline")
-                .as_deref()
-                .unwrap_or("none"),
-            token
-        );
-    }
 }

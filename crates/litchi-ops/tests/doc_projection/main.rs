@@ -13,7 +13,7 @@ fn record(hash: &mut Sha256, text: &str) {
     hash.update(text);
 }
 
-fn projection(bytes: Vec<u8>, include_format: bool) -> String {
+fn projection(bytes: Vec<u8>) -> String {
     let mut hash = Sha256::new();
     if let Ok(package) = litchi_doc::Package::from_bytes(&bytes)
         && let Ok(paragraphs) = package.document().paragraphs()
@@ -37,16 +37,9 @@ fn projection(bytes: Vec<u8>, include_format: bool) -> String {
             let node = item?;
             let path = node.positional_path().to_string();
             record(&mut hash, &path);
-            if include_format || path.contains("/tc[") {
-                // Include the properties common to the original DOC view.
-                // Named proofing languages and spacing are separate extensions.
-                for property in node.view().format()? {
-                    let key = property.key();
-                    if !key.starts_with("lang.") && key != "charSpacing" {
-                        record(&mut hash, key);
-                        record(&mut hash, &property.to_string());
-                    }
-                }
+            for property in node.view().format()? {
+                record(&mut hash, property.key());
+                record(&mut hash, &property.to_string());
             }
             record(&mut hash, &node.view().text()?.unwrap_or_default());
         }
@@ -68,15 +61,12 @@ fn golden() -> String {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     for path in include_str!("tracked.cases").lines() {
         let bytes = std::fs::read(root.join(path)).unwrap();
-        output.push_str(&format!("{path}\t{}\n", projection(bytes, false)));
+        output.push_str(&format!("{path}\t{}\n", projection(bytes)));
     }
     for (group, rows) in fixtures::MATRICES {
         for row in rows.lines() {
             let (name, bytes) = fixtures::case(row);
-            output.push_str(&format!(
-                "{group}/{name}\t{}\n",
-                projection(bytes, *group == "resets")
-            ));
+            output.push_str(&format!("{group}/{name}\t{}\n", projection(bytes)));
         }
     }
     output
@@ -116,15 +106,4 @@ fn run_addresses_text_and_markdown() {
     );
 }
 
-mod edits;
-mod scope;
-
-#[path = "../support/doc_operands.rs"]
-mod operands;
-
-mod verification;
-
-mod writer;
-
-mod boolean;
-mod boundaries;
+mod compatibility;

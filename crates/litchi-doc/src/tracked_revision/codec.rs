@@ -332,8 +332,7 @@ pub(super) fn restore_before_wall(
     let sprms = strict_sprms(grp)?;
     if let Some(marker) = sprms
         .iter()
-        .rfind(|sprm| sprm.opcode == wall)
-        .filter(|sprm| sprm.operand_byte() == Some(1))
+        .rfind(|sprm| sprm.opcode == wall && sprm.operand_byte() == Some(1))
     {
         Ok(grp[..marker.offset].to_vec())
     } else {
@@ -460,7 +459,7 @@ pub(super) fn papx_grpprl(body: &[u8]) -> Result<Grpprl<'_>> {
 pub(super) fn split_transform_chpx(
     runs: &mut Vec<FcRun>,
     intervals: &[(u32, u32)],
-    mut transform: impl FnMut(&[u8]) -> Result<Vec<u8>>,
+    transform: impl Fn(&[u8]) -> Result<Vec<u8>>,
 ) -> Result<()> {
     let mut output = Vec::new();
     for run in runs.iter() {

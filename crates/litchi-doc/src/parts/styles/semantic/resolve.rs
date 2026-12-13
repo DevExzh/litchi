@@ -235,10 +235,7 @@ impl StyleSheet {
         Ok((Some(requested_index), character))
     }
 
-    pub(crate) fn style_chain<'a>(
-        &'a self,
-        style: &'a StyleDefinition,
-    ) -> Vec<&'a StyleDefinition> {
+    fn style_chain<'a>(&'a self, style: &'a StyleDefinition) -> Vec<&'a StyleDefinition> {
         let mut chain = Vec::new();
         let mut current = Some(style);
         while let Some(style) = current {

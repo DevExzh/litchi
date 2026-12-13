@@ -195,12 +195,7 @@ fn run_and_paragraph_formatting_round_trip() {
             props! {
                 litchi_ops::Key::wire("text") => "BOLDER",
                 litchi_ops::Key::wire("italic") => true,
-                litchi_ops::Key::wire("underline") => "double",
-                litchi_ops::Key::wire("highlight") => "yellow",
-                litchi_ops::Key::wire("charSpacing") => "-1.25pt",
-                litchi_ops::Key::wire("lang.latin") => "fr-FR",
-                litchi_ops::Key::wire("lang.ea") => "ja-JP",
-                litchi_ops::Key::wire("lang.cs") => "ar-SA",
+                litchi_ops::Key::wire("underline") => "single",
                 litchi_ops::Key::wire("size") => "18pt",
                 litchi_ops::Key::wire("color") => "FF0000",
                 litchi_ops::Key::wire("font") => "Arial",
@@ -213,30 +208,10 @@ fn run_and_paragraph_formatting_round_trip() {
         assert_eq!(text(&file, run), "BOLDER");
         assert_eq!(prop(&file, run, "bold").as_deref(), Some("true"));
         assert_eq!(prop(&file, run, "italic").as_deref(), Some("true"));
-        assert_eq!(prop(&file, run, "underline").as_deref(), Some("double"));
-        for (key, expected) in [
-            ("highlight", "yellow"),
-            ("charSpacing", "-1.25pt"),
-            ("lang.latin", "fr-FR"),
-            ("lang.ea", "ja-JP"),
-            ("lang.cs", "ar-SA"),
-        ] {
-            assert_eq!(prop(&file, run, key).as_deref(), Some(expected), "{key}");
-        }
+        assert_eq!(prop(&file, run, "underline").as_deref(), Some("single"));
         assert_eq!(prop(&file, run, "size").as_deref(), Some("18pt"));
         assert_eq!(prop(&file, run, "font").as_deref(), Some("Arial"));
         assert_eq!(prop(&file, run, "color").as_deref(), Some("#FF0000"));
-        let single = file
-            .set(run, props! {litchi_ops::Key::wire("underline")=>"single"})
-            .unwrap();
-        assert_eq!(
-            prop(&reopen(&single), run, "underline").as_deref(),
-            Some("single")
-        );
-        let clear = file
-            .set(run, props! {litchi_ops::Key::wire("underline")=>"none"})
-            .unwrap();
-        assert!(prop(&reopen(&clear), run, "underline").is_none());
         // Neighbours are untouched.
         assert_eq!(prop(&file, "/body/p[2]/r[3]", "size"), None);
         assert_eq!(text(&file, "/body/p[2]/r[3]"), " tail");
@@ -381,70 +356,43 @@ fn paragraphs_add_remove_move_and_swap() {
 }
 
 #[test]
-fn direct_outline_and_character_properties_are_atomic_and_keep_sibling_runs() {
+fn paragraph_outline_round_trips_through_batches_and_transactions() {
     use litchi_ops::{BatchItem, BatchMode, Key, Props};
     let file = open_bytes(rich_doc()).unwrap();
     let paragraph = "/body/p[2]";
-    let run = "/body/p[2]/r[2]";
-    let props = Props::new()
-        .with(Key::wire("hidden"), true)
-        .with(Key::wire("dstrike"), true)
-        .with(Key::wire("charSpacing"), "1.5pt")
-        .with(Key::wire("highlight"), "darkBlue")
-        .with(Key::wire("lang.latin"), "de-DE");
+    let level = Props::new().with(Key::wire("outlineLvl"), 2);
     let mut item = BatchItem::new("set");
-    item.path = Some(run.into());
-    item.props = Some(props.clone());
+    item.path = Some(paragraph.into());
+    item.props = Some(level.clone());
     let batch = file.batch(&[item], BatchMode::Atomic).unwrap().into_file();
     let tx = file
         .edit(|tx| {
-            tx.set(paragraph, props! { Key::wire("outlineLvl") => 2 })?;
-            tx.set(run, props.clone())?;
+            tx.set(paragraph, level.clone())?;
             Ok::<_, litchi_ops::Error>(())
         })
         .unwrap()
         .into_file();
-    assert_eq!(
-        prop(&reopen(&tx), paragraph, "outlineLvl").as_deref(),
-        Some("2")
-    );
     for visible in [reopen(&batch), reopen(&tx)] {
-        for (k, v) in [
-            ("hidden", "true"),
-            ("dstrike", "true"),
-            ("charSpacing", "1.5pt"),
-            ("highlight", "darkBlue"),
-            ("lang.latin", "de-DE"),
-        ] {
-            assert_eq!(prop(&visible, run, k).as_deref(), Some(v), "{k}");
-        }
-        assert_ne!(
-            prop(&visible, "/body/p[2]/r[1]", "highlight").as_deref(),
-            Some("darkBlue")
+        assert_eq!(
+            prop(&visible, paragraph, "outlineLvl").as_deref(),
+            Some("2")
         );
+        assert_eq!(body_texts(&file), body_texts(&visible));
         assert_eq!(
             visible.to_bytes().unwrap(),
-            visible.set(run, props.clone()).unwrap().to_bytes().unwrap()
+            visible
+                .set(paragraph, level.clone())
+                .unwrap()
+                .to_bytes()
+                .unwrap()
         );
     }
-    assert_eq!(
-        file.set(
-            run,
-            props! {Key::wire("hidden")=>true,Key::wire("vanish")=>false}
-        )
-        .unwrap_err()
-        .code(),
-        Code::InvalidValue
-    );
     let before = file.to_bytes().unwrap();
-    for bad in [
-        file.set(paragraph, props! {Key::wire("outlineLvl")=>10}),
-        file.set(run, props! {Key::wire("charSpacing")=>"0.001pt"}),
-        file.set(run, props! {Key::wire("highlight")=>"unknown"}),
-        file.set(run, props! {Key::wire("lang.ea")=>"ja-XX"}),
-    ] {
-        assert!(bad.is_err());
-    }
+    assert!(
+        file.set(paragraph, props! { Key::wire("outlineLvl") => 10 })
+            .is_err()
+    );
+    assert!(file.set("/body/p[2]/r[2]", level).is_err());
     assert_eq!(file.to_bytes().unwrap(), before);
 }
 
@@ -538,7 +486,7 @@ fn refusals_are_typed() {
     let cases = [
         file.set(
             "/body/p[2]/r[2]",
-            props! { litchi_ops::Key::wire("lang.latin") => "de-imaginary" },
+            props! { litchi_ops::Key::wire("underline") => "double" },
         )
         .unwrap_err(),
         file.set(
@@ -576,7 +524,7 @@ fn refusals_are_typed() {
     assert_eq!(
         codes,
         [
-            Code::InvalidValue,
+            Code::UnsupportedCapability,
             Code::NotFound,
             Code::UnsupportedCapability,
             Code::UnsupportedCapability,
@@ -808,197 +756,4 @@ fn corpus_reads_agree_between_paragraphs_and_runs() {
         paragraphs > 200,
         "too few paragraphs compared: {paragraphs}"
     );
-}
-
-#[test]
-fn relative_size_keeps_unrelated_effective_values_byte_identical() {
-    // A style-relative bold toggle, 16pt size, then a one-point increment.
-    let bytes = doc_with_run_modifiers([0x35, 8, 0x81, 0x43, 0x4a, 32, 0, 0x44, 0x2a, 1]);
-    let file = open_bytes(bytes.clone()).unwrap();
-    for path in ["/body/p[1]/r[1]", "/body/p[1]"] {
-        let edited = file
-            .set(
-                path,
-                props! {
-                    litchi_ops::Key::wire("italic") => false,
-                    litchi_ops::Key::wire("hidden") => false,
-                    litchi_ops::Key::wire("highlight") => "none",
-                    litchi_ops::Key::wire("charSpacing") => "0pt",
-                    litchi_ops::Key::wire("underline") => "none",
-                    litchi_ops::Key::wire("dstrike") => false
-                },
-            )
-            .unwrap();
-        assert!(edited.to_bytes().unwrap() == bytes);
-        // The relative bold operand needs a direct literal on first set.
-        let literal = props! {litchi_ops::Key::wire("bold")=>true};
-        let bold = file.set(path, literal.clone()).unwrap().to_bytes().unwrap();
-        assert!(bold != bytes);
-        assert!(
-            open_bytes(bold.clone())
-                .unwrap()
-                .set(path, literal)
-                .unwrap()
-                .to_bytes()
-                .unwrap()
-                == bold
-        );
-    }
-    let path = "/body/p[1]/r[1]";
-    let size = props! { litchi_ops::Key::wire("size") => "16pt" };
-    let changed = file.set(path, size.clone()).unwrap();
-    let read = reopen(&changed);
-    assert_eq!(prop(&read, path, "size").as_deref(), Some("16pt"));
-    assert_eq!(
-        read.set(path, size).unwrap().to_bytes().unwrap(),
-        changed.to_bytes().unwrap()
-    );
-}
-
-// Substitute an equal-length group in the builder's sole formatted run.
-fn doc_with_run_modifiers(group: [u8; 10]) -> Vec<u8> {
-    let mut builder = litchi_doc::Builder::new();
-    let format = CharacterFormatting {
-        bold: Some(true),
-        italic: Some(true),
-        font_size: Some(32),
-        ..Default::default()
-    };
-    builder
-        .add_paragraph_runs(vec![("text".into(), format)], Default::default())
-        .unwrap();
-    let mut bytes = builder.build().unwrap().to_bytes().unwrap();
-    let marker = [0x35, 8, 1, 0x36, 8, 1, 0x43, 0x4a, 32, 0];
-    let mut positions = bytes
-        .windows(marker.len())
-        .enumerate()
-        .filter_map(|(pos, value)| (value == marker).then_some(pos));
-    let offset = positions.next().unwrap();
-    assert_eq!(positions.next(), None);
-    bytes[offset..offset + group.len()].copy_from_slice(&group);
-    bytes
-}
-
-#[test]
-fn formatting_no_ops_require_a_literal_after_a_reset() {
-    let run = "/body/p[1]/r[1]";
-    // Plain, a style-relative bold toggle, then a font size multiplier.
-    let bytes = doc_with_run_modifiers([0x33, 0x2a, 0, 0x35, 8, 0x81, 0x4d, 0x4a, 100, 0]);
-    let file = open_bytes(bytes.clone()).unwrap();
-    for path in [run, "/body/p[1]"] {
-        for (key, value) in [("bold", true), ("italic", false), ("hidden", false)] {
-            let edited = file
-                .set(path, props! { litchi_ops::Key::wire(key) => value })
-                .unwrap();
-            let output = edited.to_bytes().unwrap();
-            assert!(output != bytes);
-            let repeat = open_bytes(output.clone())
-                .unwrap()
-                .set(path, props! {litchi_ops::Key::wire(key)=>value})
-                .unwrap();
-            assert!(repeat.to_bytes().unwrap() == output);
-        }
-    }
-
-    // The same toggle before Plain no longer supplies the requested bold.
-    let reset = doc_with_run_modifiers([0x35, 8, 0x81, 0x43, 0x4a, 32, 0, 0x33, 0x2a, 0]);
-    let props = props! { litchi_ops::Key::wire("bold") => true };
-    let changed = open_bytes(reset.clone())
-        .unwrap()
-        .set(run, props.clone())
-        .unwrap();
-    let after = reopen(&changed);
-    assert_ne!(changed.to_bytes().unwrap(), reset);
-    assert_eq!(prop(&after, run, "bold").as_deref(), Some("true"));
-    assert_eq!(
-        after.set(run, props).unwrap().to_bytes().unwrap(),
-        changed.to_bytes().unwrap()
-    );
-}
-
-#[test]
-fn explicit_underline_replaces_an_approximate_pattern() {
-    for (kul, style) in [(43, "single"), (20, "single"), (5, "thick")] {
-        let bytes = doc_with_run_modifiers([0x35, 8, 1, 0x3e, 0x2a, kul, 0x43, 0x4a, 32, 0]);
-        let file = open_bytes(bytes.clone()).unwrap();
-        let path = "/body/p[1]/r[1]";
-        let props = props! { litchi_ops::Key::wire("underline") => style };
-        let changed = file.set(path, props.clone()).unwrap().to_bytes().unwrap();
-        assert_ne!(changed, bytes, "KUL {kul}");
-        let after = open_bytes(changed.clone()).unwrap();
-        assert_eq!(prop(&after, path, "underline").as_deref(), Some(style));
-        assert_eq!(after.set(path, props).unwrap().to_bytes().unwrap(), changed);
-    }
-}
-
-#[test]
-fn assigning_an_equal_bidi_language_repairs_the_old_opcode() {
-    let mut builder = litchi_doc::Builder::new();
-    builder
-        .add_paragraph_runs(
-            vec![(
-                "Hebrew".into(),
-                CharacterFormatting {
-                    complex_script_language: Some(0x040d),
-                    ..Default::default()
-                },
-            )],
-            Default::default(),
-        )
-        .unwrap();
-    let mut bytes = builder.build().unwrap().to_bytes().unwrap();
-    let matches: Vec<_> = bytes
-        .windows(4)
-        .enumerate()
-        .filter_map(|(index, bytes)| (bytes == [0x5f, 0x48, 0x0d, 0x04]).then_some(index))
-        .collect();
-    assert_eq!(matches.len(), 1);
-    bytes[matches[0] + 1] = 0x4a;
-    let file = open_bytes(bytes.clone()).unwrap();
-    let path = "/body/p[1]";
-    let props = props! { litchi_ops::Key::wire("lang.cs") => "he-IL" };
-    let edited = file.set(path, props.clone()).unwrap().to_bytes().unwrap();
-    assert_ne!(edited, bytes);
-    assert!(
-        edited
-            .windows(4)
-            .any(|bytes| bytes == [0x5f, 0x48, 0x0d, 0x04])
-    );
-    assert_eq!(
-        open_bytes(edited.clone())
-            .unwrap()
-            .set(path, props)
-            .unwrap()
-            .to_bytes()
-            .unwrap(),
-        edited
-    );
-}
-
-#[test]
-fn merge_field_result_refuses_character_formatting_without_publication() {
-    let bytes =
-        include_bytes!("../../../test-data/microsoft-office/word/word-mailmerge-fields.doc")
-            .to_vec();
-    let file = open_bytes(bytes.clone()).unwrap();
-    let path = "/body/p[3]/r[5]";
-    for color in ["yellow", "none"] {
-        let result = file.set(path, props! { litchi_ops::Key::wire("highlight") => color });
-        assert_eq!(result.unwrap_err().code(), Code::UnsupportedCapability);
-    }
-    assert_eq!(file.to_bytes().unwrap(), bytes);
-}
-
-#[test]
-fn merge_field_instruction_refuses_formatting_that_readers_rebuild() {
-    let bytes =
-        include_bytes!("../../../test-data/microsoft-office/word/word-mailmerge-fields.doc");
-    let file = open_bytes(bytes.to_vec()).unwrap();
-    let path = "/body/p[3]/r[3]";
-    let result = file.set(
-        path,
-        props! { litchi_ops::Key::wire("highlight") => "yellow" },
-    );
-    assert_eq!(result.unwrap_err().code(), Code::UnsupportedCapability);
-    assert_eq!(file.to_bytes().unwrap(), bytes);
 }

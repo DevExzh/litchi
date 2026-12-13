@@ -302,39 +302,6 @@ impl Document {
 }
 
 impl Document {
-    /// Stored groups clipped to a logical interval, including every
-    /// physical span of a coalesced neighbour.
-    pub(crate) fn formatting_intervals(
-        &self,
-        start: u32,
-        end: u32,
-    ) -> impl Iterator<Item = (crate::CpRange, &[u8])> {
-        self.0
-            .chp_bin_table
-            .as_ref()
-            .map_or(&[][..], |table| table.stored_runs_in_range(start, end))
-            .iter()
-            .filter_map(move |r| {
-                let range = crate::CpRange::new(start.max(r.start_cp), end.min(r.end_cp))?;
-                (!range.is_empty()).then_some((range, r.direct_grpprl.as_slice()))
-            })
-    }
-
-    /// A physical interval containing one logical character. Used only
-    /// for comparing a staged edit with its source.
-    pub(crate) fn formatting_group_at(&self, cp: u32) -> Option<(crate::CpRange, &[u8])> {
-        let runs = self
-            .0
-            .chp_bin_table
-            .as_ref()?
-            .stored_runs_in_range(cp, cp.checked_add(1)?);
-        let record = runs.iter().find(|r| r.start_cp <= cp && cp < r.end_cp)?;
-        Some((
-            crate::CpRange::new(record.start_cp, record.end_cp)?,
-            &record.direct_grpprl,
-        ))
-    }
-
     /// Stored CHPX and piece modifiers overlapping a run selected by the
     /// ordinary reader. Keep the lookup off the run construction path.
     pub(crate) fn character_groups(

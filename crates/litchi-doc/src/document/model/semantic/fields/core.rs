@@ -1,17 +1,6 @@
 use super::super::prelude::*;
 
 impl Document {
-    /// Whether a main-story field controls the character formatting of the
-    /// supplied global range, including the instruction of a mail-merge field.
-    #[must_use]
-    pub fn main_field_controls_character_format(&self, range: crate::CpRange) -> bool {
-        crate::body_text::field_controls_character_format(
-            self.0.text_extractor.text(),
-            range.start(),
-            range.end(),
-        )
-    }
-
     /// Get access to the fields table (if parsed).
     ///
     /// Contains information about all fields in the main document,

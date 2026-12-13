@@ -15,14 +15,9 @@
 //! unchanged. Signed handles refuse before staging, and the native editor
 //! refuses encrypted sources.
 
-mod verify;
-
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
 use litchi_doc::body_text::{CharacterProperty, CharacterValue, TextTarget};
-use litchi_doc::formatting::{Assignment as NativeFormatting, RunValue};
-use litchi_doc::formatting::{FormatChecks, RunFormatting};
-use litchi_doc::parts::chp::{HighlightColor, UnderlineStyle};
 
 use super::{Doc, Nav, Node, StepPatch, WriteCommit};
 use crate::error::{Code, Error, Result};
@@ -39,6 +34,7 @@ use crate::value::{Base, ColorContext, LengthSpec, Scalar, ValueType};
 enum Format {
     Bold(bool),
     Italic(bool),
+    Underline(bool),
     Size(u16),
     Color(Option<[u8; 3]>),
     Font(String),
@@ -48,31 +44,23 @@ enum Format {
 
 impl Format {
     /// Whether `run` already reads as this value.
-    fn holds(&self, run: &RunFormatting, font: Option<&str>) -> bool {
-        let (check, matches) = match self {
-            Self::Bold(value) => return run.has_toggle_value(FormatChecks::BOLD, *value),
-            Self::Italic(value) => return run.has_toggle_value(FormatChecks::ITALIC, *value),
-            Self::Size(value) => (
-                FormatChecks::SIZE,
-                run.properties().font_size == Some(*value),
-            ),
-            Self::Color(value) => (
-                FormatChecks::COLOR,
-                run.properties()
-                    .color
-                    .map(|(red, green, blue)| [red, green, blue])
-                    == *value,
-            ),
-            Self::Font(value) => (FormatChecks::FONT, font == Some(value.as_str())),
-            Self::Style(istd) => (
-                FormatChecks::STYLE,
+    fn holds(&self, run: &litchi_doc::Run, font: Option<&str>) -> bool {
+        match self {
+            Self::Bold(value) => run.bold().unwrap_or(false) == *value,
+            Self::Italic(value) => run.italic().unwrap_or(false) == *value,
+            Self::Underline(value) => run.underline().is_some() == *value,
+            Self::Size(value) => run.font_size() == Some(*value),
+            Self::Color(value) => {
+                run.color().map(|(red, green, blue)| [red, green, blue]) == *value
+            },
+            Self::Font(value) => font == Some(value.as_str()),
+            Self::Style(istd) => {
                 run.properties()
                     .style_index
                     .unwrap_or(super::parts::DEFAULT_CHARACTER_STYLE)
-                    == *istd,
-            ),
-        };
-        matches && !run.ordered_format_checks().contains(check)
+                    == *istd
+            },
+        }
     }
 
     fn stage(&self, edit: &mut litchi_doc::Edit<'static>, target: TextTarget) -> Result<()> {
@@ -82,6 +70,9 @@ impl Format {
             },
             Self::Italic(value) => {
                 edit.set_character_property(target, CharacterProperty::Italic, *value)
+            },
+            Self::Underline(value) => {
+                edit.set_character_property(target, CharacterProperty::Underline, *value)
             },
             Self::Size(value) => edit.set_character_value(target, CharacterValue::Size(*value)),
             Self::Color(value) => edit.set_character_value(target, CharacterValue::Color(*value)),
@@ -97,8 +88,6 @@ impl Format {
 struct Assignment {
     text: Option<String>,
     formats: Vec<Format>,
-    run_values: Vec<RunValue>,
-    outline_level: Option<u8>,
     /// `style`, `styleId` or `styleName`: a paragraph style, by id or name.
     style: Option<String>,
     /// `rStyle`: a character style, by id or name.
@@ -125,35 +114,10 @@ impl Assignment {
                 assignment
                     .formats
                     .push(Format::Italic(boolean(value, "italic")?));
-            } else if let Some(run_value) = run_formatting(name, value)? {
-                // Synonyms such as hidden and vanish address one native flag.
-                // Contradictory assignments must fail before any write.
-                if let Some(previous) = assignment
-                    .run_values
-                    .iter()
-                    .find(|v| std::mem::discriminant(*v) == std::mem::discriminant(&run_value))
-                {
-                    if *previous != run_value {
-                        return Err(Error::new(
-                            Code::InvalidValue,
-                            "conflicting assignments to one DOC run property",
-                        )
-                        .with_format(FileFormat::Doc)
-                        .with_property_wire(name.to_owned()));
-                    }
-                } else {
-                    assignment.run_values.push(run_value);
-                }
-            } else if name.eq_ignore_ascii_case("outlineLvl") {
-                let level = super::marks_write::int(value, "outlineLvl")?;
-                assignment.outline_level = Some(
-                    u8::try_from(level)
-                        .ok()
-                        .filter(|n| *n <= 9)
-                        .ok_or_else(|| {
-                            invalid("DOC outline level must be 0 through 9", "outlineLvl")
-                        })?,
-                );
+            } else if name.eq_ignore_ascii_case("underline") {
+                assignment
+                    .formats
+                    .push(Format::Underline(underline(value)?));
             } else if name.eq_ignore_ascii_case("size") {
                 assignment.formats.push(Format::Size(size(value)?));
             } else if name.eq_ignore_ascii_case("color") {
@@ -183,10 +147,8 @@ impl Assignment {
         Ok(assignment)
     }
 
-    fn len(&self) -> usize {
+    const fn len(&self) -> usize {
         self.formats.len()
-            + self.run_values.len()
-            + usize::from(self.outline_level.is_some())
             + if self.text.is_some() { 1 } else { 0 }
             + if self.style.is_some() { 1 } else { 0 }
             + if self.run_style.is_some() { 1 } else { 0 }
@@ -271,12 +233,7 @@ pub(super) fn paragraph_toggle(
     let Target::Paragraph { .. } = Target::of(node, false)? else {
         return Ok(None);
     };
-    let target = Target::of(node, true)?;
-    // Coalesced Boolean edits can undo literal values only.
-    if target.byte_patch_toggle(&format).is_some() {
-        return Ok(None);
-    }
-    let holds = target.holds(&format);
+    let holds = Target::of(node, true)?.holds(&format);
     Ok(Some((property, enabled, holds)))
 }
 
@@ -289,161 +246,30 @@ fn boolean(value: &PropValue<'_>, key: &'static str) -> Result<bool> {
         .map_err(|error| error.with_property_wire(key).with_format(FileFormat::Doc))
 }
 
-fn run_formatting(key: &str, value: &PropValue<'_>) -> Result<Option<RunValue>> {
-    use super::marks_write::token;
-    let v = if key.eq_ignore_ascii_case("underline") {
-        let style = token(
-            value,
+fn underline(value: &PropValue<'_>) -> Result<bool> {
+    value
+        .with_coerced(
             ValueType::Token(&super::spec::UNDERLINE),
-            "underline",
-        )?;
-        use UnderlineStyle as U;
-        let choices = [
-            U::None,
-            U::Single,
-            U::Double,
-            U::Dotted,
-            U::Dashed,
-            U::Wavy,
-            U::Thick,
-            U::WordsOnly,
-            U::DashDot,
-            U::DashDotDot,
-        ];
-        RunValue::Underline(
-            choices
-                .into_iter()
-                .find(|s| super::spec::underline_name(*s) == style)
-                .ok_or_else(|| invalid("unknown DOC underline style", "underline"))?,
+            |value| match value {
+                Some(Scalar::Token("none")) => Ok(false),
+                Some(Scalar::Token("single")) => Ok(true),
+                Some(Scalar::Token(_)) => Err(Error::new(
+                    Code::UnsupportedCapability,
+                    "DOC run writes accept the `none` and `single` underline styles",
+                )
+                .with_property_wire("underline")
+                .with_format(FileFormat::Doc)),
+                _ => Err(invalid(
+                    "DOC underline requires an underline token",
+                    "underline",
+                )),
+            },
         )
-    } else if key.eq_ignore_ascii_case("highlight") {
-        let color = token(
-            value,
-            ValueType::Token(&super::spec::HIGHLIGHT),
-            "highlight",
-        )?;
-        use HighlightColor as H;
-        let choices = [
-            H::None,
-            H::Black,
-            H::Blue,
-            H::Cyan,
-            H::Green,
-            H::Magenta,
-            H::Red,
-            H::Yellow,
-            H::White,
-            H::DarkBlue,
-            H::DarkCyan,
-            H::DarkGreen,
-            H::DarkMagenta,
-            H::DarkRed,
-            H::DarkYellow,
-            H::DarkGray,
-            H::LightGray,
-        ];
-        RunValue::Highlight(
-            choices
-                .into_iter()
-                .find(|c| super::parts::highlight(*c) == color)
-                .ok_or_else(|| invalid("unknown DOC highlight colour", "highlight"))?,
-        )
-    } else if key.eq_ignore_ascii_case("charSpacing") {
-        let twips = value
-            .with_coerced(ValueType::Length(super::spec::SIGNED_POINTS), |scalar| {
-                let Some(Scalar::Length(length)) = scalar else {
-                    return Err(invalid(
-                        "DOC character spacing requires a length",
-                        "charSpacing",
-                    ));
-                };
-                let emu = length.emu();
-                if emu % 635 != 0 {
-                    return Err(invalid(
-                        "DOC character spacing requires whole twips",
-                        "charSpacing",
-                    ));
-                }
-                i16::try_from(emu / 635)
-                    .ok()
-                    .filter(|n| (-31680..=31680).contains(n))
-                    .ok_or_else(|| {
-                        invalid(
-                            "DOC character spacing exceeds the signed twip range",
-                            "charSpacing",
-                        )
-                    })
-            })
-            .map_err(|e| {
-                e.with_property_wire("charSpacing")
-                    .with_format(FileFormat::Doc)
-            })?;
-        RunValue::Spacing(twips)
-    } else if key.eq_ignore_ascii_case("vanish") || key.eq_ignore_ascii_case("hidden") {
-        RunValue::Hidden(boolean(value, "hidden")?)
-    } else if key.eq_ignore_ascii_case("dstrike") {
-        RunValue::DoubleStrike(boolean(value, "dstrike")?)
-    } else if let Some(name) = ["lang.latin", "lang.ea", "lang.cs"]
-        .into_iter()
-        .find(|n| key.eq_ignore_ascii_case(n))
-    {
-        let id = value
-            .as_text()
-            .and_then(|tag| {
-                litchi_doc::formatting::language_id(tag).or_else(|| {
-                    let hex = tag.strip_prefix("0x")?;
-                    (hex.len() == 4 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
-                        .then(|| u16::from_str_radix(hex, 16).ok())
-                        .flatten()
-                })
-            })
-            .ok_or_else(|| invalid("the language needs an exact Windows locale name", name))?;
-        match name {
-            "lang.latin" => RunValue::LatinLanguage(id),
-            "lang.ea" => RunValue::EastAsianLanguage(id),
-            _ => RunValue::ComplexScriptLanguage(id),
-        }
-    } else {
-        return Ok(None);
-    };
-    Ok(Some(v))
-}
-
-fn run_check(value: RunValue) -> FormatChecks {
-    match value {
-        RunValue::Underline(_) => FormatChecks::UNDERLINE,
-        RunValue::Spacing(_) => FormatChecks::SPACING,
-        RunValue::Highlight(_) => FormatChecks::HIGHLIGHT,
-        RunValue::LatinLanguage(_) => FormatChecks::LATIN_LANGUAGE,
-        RunValue::EastAsianLanguage(_) => FormatChecks::EAST_ASIAN_LANGUAGE,
-        RunValue::ComplexScriptLanguage(_) => FormatChecks::COMPLEX_SCRIPT_LANGUAGE,
-        RunValue::Hidden(_) => FormatChecks::HIDDEN,
-        RunValue::DoubleStrike(_) => FormatChecks::DOUBLE_STRIKE,
-    }
-}
-
-fn holds_run_value(run: &RunFormatting, value: RunValue) -> bool {
-    let p = run.properties();
-    let (check, matches) = match value {
-        RunValue::Underline(v) => (FormatChecks::UNDERLINE, run.has_underline_style(v)),
-        RunValue::Highlight(v) => (
-            FormatChecks::HIGHLIGHT,
-            p.highlight.unwrap_or(HighlightColor::None) == v,
-        ),
-        RunValue::Spacing(v) => (FormatChecks::SPACING, p.char_spacing.unwrap_or(0) == v),
-        RunValue::LatinLanguage(id) => (FormatChecks::LATIN_LANGUAGE, p.language_id == Some(id)),
-        RunValue::EastAsianLanguage(id) => (
-            FormatChecks::EAST_ASIAN_LANGUAGE,
-            p.language_id_fe == Some(id),
-        ),
-        RunValue::ComplexScriptLanguage(id) => (
-            FormatChecks::COMPLEX_SCRIPT_LANGUAGE,
-            p.language_id_bidi == Some(id) && !run.has_legacy_complex_script_language(),
-        ),
-        RunValue::Hidden(v) => return run.has_toggle_value(FormatChecks::HIDDEN, v),
-        RunValue::DoubleStrike(v) => return run.has_toggle_value(FormatChecks::DOUBLE_STRIKE, v),
-    };
-    matches && !run.ordered_format_checks().contains(check)
+        .map_err(|error| {
+            error
+                .with_property_wire("underline")
+                .with_format(FileFormat::Doc)
+        })
 }
 
 fn size(value: &PropValue<'_>) -> Result<u16> {
@@ -510,61 +336,35 @@ enum Target {
     Paragraph {
         position: Position,
         /// The formatting of each run, read when the assignment formats.
-        runs: Vec<(RunFormatting, Option<String>)>,
+        runs: Vec<(litchi_doc::Run, Option<String>)>,
     },
     Run {
         paragraph: Position,
         start: u32,
         end: u32,
-        ordinal: Position,
         run: Box<litchi_doc::Run>,
-        spans: Vec<(RunFormatting, Option<String>)>,
+        font: Option<String>,
     },
 }
 
 impl Target {
     fn of(node: &Node<'_>, read_runs: bool) -> Result<Self> {
-        let check_field = |range: Option<litchi_doc::CpRange>| -> Result<()> {
-            if read_runs && let Some(r) = range {
-                node.doc
-                    .0
-                    .reader
-                    .check_character_field_boundaries(r)
-                    .map_err(verify::package_error)?;
-            }
-            if read_runs
-                && range.is_some_and(|r| node.doc.0.reader.main_field_controls_character_format(r))
-            {
-                return Err(Error::new(
-                    Code::UnsupportedCapability,
-                    litchi_doc::body_text::Refusal::FieldResultFormatting.to_string(),
-                )
-                .with_format(FileFormat::Doc));
-            }
-            Ok(())
-        };
         if let Some(position) = node.paragraph_position() {
             let mut runs = Vec::new();
             if read_runs && let Some(paragraph) = node.native_paragraph()? {
-                check_field(paragraph.cp_range())?;
                 for run in paragraph.runs()? {
-                    runs.extend(formatting_spans(node.doc, &run)?);
+                    let font = font_name(node.doc, &run)?;
+                    runs.push((run, font));
                 }
             }
             return Ok(Self::Paragraph { position, runs });
         }
         if let (Some((paragraph, start, end)), Some(run)) = (node.body_run(), node.run()) {
-            check_field(run.cp_range())?;
             return Ok(Self::Run {
                 paragraph,
                 start,
                 end,
-                ordinal: node.own_position().ok_or_else(scope_error)?,
-                spans: if read_runs {
-                    formatting_spans(node.doc, run)?
-                } else {
-                    Vec::new()
-                },
+                font: font_name(node.doc, run)?,
                 run: Box::new(run.clone()),
             });
         }
@@ -585,155 +385,41 @@ impl Target {
         }
     }
 
-    fn leaf(&self, doc: &Doc) -> Result<TextTarget> {
-        Ok(match self {
-            Self::Paragraph { position, .. } => {
-                TextTarget::body_paragraph(doc.edit_position(*position)?)
-            },
+    const fn leaf(&self) -> TextTarget {
+        match self {
+            Self::Paragraph { position, .. } => TextTarget::body_paragraph(*position),
             Self::Run {
                 paragraph,
                 start,
                 end,
                 ..
             } => TextTarget::BodySpan {
-                paragraph: doc.edit_position(*paragraph)?,
+                paragraph: *paragraph,
                 start: *start,
                 end: *end,
             },
-        })
-    }
-
-    fn byte_patch_toggle(&self, format: &Format) -> Option<(CharacterProperty, bool)> {
-        let (flag, property, value) = match format {
-            Format::Bold(v) => (FormatChecks::BOLD, CharacterProperty::Bold, *v),
-            Format::Italic(v) => (FormatChecks::ITALIC, CharacterProperty::Italic, *v),
-            _ => return None,
-        };
-        // The Boolean patch compares only the previous literal. The native
-        // byte-patch path also verifies the rest of the modifier sequence.
-        let needs_patch = |run: &RunFormatting| run.requires_ordered_toggle(flag);
-        let required = match self {
-            Self::Paragraph { runs, .. } => {
-                !uniform_source(runs, flag) || runs.iter().any(|(r, _)| needs_patch(r))
-            },
-            Self::Run { spans, run, .. } => {
-                run.text().is_ok_and(|t| t.starts_with('\x0c'))
-                    || spans.len() > 1
-                    || spans.iter().any(|(r, _)| needs_patch(r))
-            },
-        };
-        required.then_some((property, value))
-    }
-
-    fn spans(&self) -> &[(RunFormatting, Option<String>)] {
-        match self {
-            Self::Paragraph { runs, .. } => runs,
-            Self::Run { spans, .. } => spans,
         }
     }
 
+    /// Whether every run of the target already reads as `format`.
     fn holds(&self, format: &Format) -> bool {
-        holds_format(self.spans(), format)
-    }
-}
-
-// Check the private candidate before it can leave the atomic step. Equal
-// inline properties can merge spans whose effective formatting differs.
-fn check_boundaries(after: &Doc, targets: &[Target], assignment: &Assignment) -> Result<()> {
-    for target in targets {
-        let Target::Run {
-            paragraph,
-            ordinal,
-            start,
-            end,
-            ..
-        } = target
-        else {
-            continue;
-        };
-        let p = after
-            .reader()?
-            .body_paragraph(*paragraph)?
-            .ok_or_else(scope_error)?;
-        let selected = p.iter_runs().nth(ordinal.get()).ok_or_else(scope_error)?;
-        let range = selected.cp_range().ok_or_else(scope_error)?;
-        let origin = p.content_cp_range().ok_or_else(scope_error)?.start();
-        if range.start() == origin.saturating_add(*start)
-            && range.end() == origin.saturating_add(*end)
-            && assignment.text.is_none()
-        {
-            continue;
-        }
-        let spans = formatting_spans(after, selected)?;
-        if assignment
-            .text
-            .as_ref()
-            .is_some_and(|text| selected.text().ok() != Some(text.as_str()))
-            || !assignment.formats.iter().all(|f| holds_format(&spans, f))
-            || !assignment
-                .run_values
-                .iter()
-                .all(|v| holds_value(&spans, *v))
-        {
-            return Err(scope_error());
+        match self {
+            Self::Paragraph { runs, .. } => {
+                !runs.is_empty()
+                    && runs
+                        .iter()
+                        .all(|(run, font)| format.holds(run, font.as_deref()))
+            },
+            Self::Run { run, font, .. } => format.holds(run, font.as_deref()),
         }
     }
-    Ok(())
 }
 
-fn scope_error() -> Error {
-    Error::new(
-        Code::UnsupportedCapability,
-        "the DOC formatting edit would change the addressed run and affect neighboring text on repetition",
-    ).with_format(FileFormat::Doc)
-}
-
-fn uniform_source(spans: &[(RunFormatting, Option<String>)], key: FormatChecks) -> bool {
-    let Some((first, _)) = spans.first() else {
-        return false;
-    };
-    let literal = first.has_literal(key);
-    spans
-        .iter()
-        .all(|(span, _)| span.has_literal(key) == literal)
-}
-
-fn holds_format(spans: &[(RunFormatting, Option<String>)], format: &Format) -> bool {
-    let property = match format {
-        Format::Bold(_) => FormatChecks::BOLD,
-        Format::Italic(_) => FormatChecks::ITALIC,
-        Format::Size(_) => FormatChecks::SIZE,
-        Format::Color(_) => FormatChecks::COLOR,
-        Format::Font(_) => FormatChecks::FONT,
-        Format::Style(_) => FormatChecks::STYLE,
-    };
-    uniform_source(spans, property)
-        && spans
-            .iter()
-            .all(|(run, font)| format.holds(run, font.as_deref()))
-}
-
-fn holds_value(spans: &[(RunFormatting, Option<String>)], value: RunValue) -> bool {
-    uniform_source(spans, run_check(value))
-        && spans.iter().all(|(span, _)| holds_run_value(span, value))
-}
-
-fn formatting_spans(
-    doc: &Doc,
-    run: &litchi_doc::Run,
-) -> Result<Vec<(RunFormatting, Option<String>)>> {
-    let reader = doc.reader()?;
-    reader
-        .formatting_spans(run)?
-        .into_iter()
-        .map(|span| {
-            let font = match span.properties().font_index {
-                Some(ftc) => reader.font_name(ftc)?.map(str::to_owned),
-                None => None,
-            };
-            Ok((span, font))
-        })
-        .collect()
+fn font_name(doc: &Doc, run: &litchi_doc::Run) -> Result<Option<String>> {
+    Ok(match run.font_index() {
+        Some(ftc) => doc.reader()?.font_name(ftc)?.map(str::to_owned),
+        None => None,
+    })
 }
 
 /// Resolve a path or scoped query to write targets, deduplicated.
@@ -831,13 +517,23 @@ impl Doc {
     }
 
     pub(super) fn native_edit(&self, limits: &SemanticLimits) -> Result<litchi_doc::Edit<'static>> {
-        self.formatted_edit(limits, &[])
+        self.preflight_snapshot_bytes(limits.max_snapshot_bytes(), 0)?;
+        let source_bytes = self
+            .retained_source_len()
+            .map_or(0, |bytes| usize::try_from(bytes).unwrap_or(usize::MAX));
+        Ok(self.edit_source()?.edit_with_options(super::edit_options(
+            super::body_transaction_limits_with_source(
+                *limits,
+                source_bytes,
+                limits.max_snapshot_bytes(),
+            ),
+        ))?)
     }
 
     pub(super) fn formatted_edit(
         &self,
         limits: &SemanticLimits,
-        changes: &[NativeFormatting],
+        changes: &[litchi_doc::formatting::Assignment],
     ) -> Result<litchi_doc::Edit<'static>> {
         self.preflight_snapshot_bytes(limits.max_snapshot_bytes(), 0)?;
         let source_bytes = self
@@ -848,9 +544,7 @@ impl Doc {
             source_bytes,
             limits.max_snapshot_bytes(),
         ));
-        self.edit_source()?
-            .edit_with_formatting(options, changes)
-            .map_err(verify::edit_error)
+        Ok(self.edit_source()?.edit_with_formatting(options, changes)?)
     }
 
     /// Commit a staged native edit into a write step. An edit that changed
@@ -923,6 +617,41 @@ impl Doc {
             if let Some(commit) = self.set_mark(&target, &props, limits)? {
                 return Ok(commit);
             }
+            if props.len() == 1
+                && let Some((key, value)) = props.iter().next()
+                && key.eq_ignore_ascii_case("outlineLvl")
+            {
+                let level = u8::try_from(super::marks_write::int(value, "outlineLvl")?)
+                    .ok()
+                    .filter(|level| *level <= 9)
+                    .ok_or_else(|| {
+                        invalid("DOC outline level must be 0 through 9", "outlineLvl")
+                    })?;
+                let targets = resolve_targets(self, &target, limits.max_expanded_targets(), false)?;
+                limit(
+                    LimitKind::Operations,
+                    targets.len(),
+                    limits.max_operations(),
+                )?;
+                let mut changes = Vec::with_capacity(targets.len());
+                for selected in targets {
+                    let Target::Paragraph { position, .. } = selected else {
+                        return Err(invalid(
+                            "DOC outline level applies to a paragraph",
+                            "outlineLvl",
+                        ));
+                    };
+                    changes.push(litchi_doc::formatting::Assignment::OutlineLevel(
+                        self.edit_position(position)?,
+                        level,
+                    ));
+                }
+                return self.publish(
+                    self.formatted_edit(limits, &changes)?,
+                    changes.len(),
+                    limits,
+                );
+            }
             let mut assignment = Assignment::parse(&props)?;
             if assignment.len() == 0 {
                 return Err(Error::new(
@@ -936,7 +665,7 @@ impl Doc {
                 self,
                 &target,
                 limits.max_expanded_targets(),
-                !assignment.formats.is_empty() || !assignment.run_values.is_empty(),
+                !assignment.formats.is_empty(),
             )?;
             if paragraph_style.is_some()
                 && targets
@@ -962,75 +691,19 @@ impl Doc {
                     limits.max_staged_bytes(),
                 )?;
             }
-            let mut changes = Vec::new();
+            let mut edit = self.native_edit(limits)?;
+            let mut operations = 0usize;
             for target in &targets {
-                if let (Some(style), Target::Paragraph { position, .. }) = (paragraph_style, target)
-                {
-                    changes.push(NativeFormatting::ParagraphStyle(
-                        self.edit_position(*position)?,
-                        style,
-                    ));
-                }
-                let mut changed_style = paragraph_style.is_some();
                 for format in &assignment.formats {
-                    if let Format::Style(style) = format
-                        && (changed_style || !target.holds(format))
-                    {
-                        changes.push(NativeFormatting::CharacterStyle(target.leaf(self)?, *style));
-                        changed_style = true;
-                    }
-                }
-                if let Some(level) = assignment.outline_level {
-                    let Target::Paragraph { position, .. } = target else {
-                        return Err(invalid(
-                            "DOC outline level applies to a paragraph",
-                            "outlineLvl",
-                        ));
-                    };
-                    changes.push(NativeFormatting::OutlineLevel(
-                        self.edit_position(*position)?,
-                        level,
-                    ));
-                }
-                for format in &assignment.formats {
-                    if matches!(format, Format::Color(None))
-                        && (changed_style || !target.holds(format))
-                    {
-                        changes.push(NativeFormatting::AutomaticColor(target.leaf(self)?));
-                    }
-                    if let Some((property, enabled)) = target.byte_patch_toggle(format)
-                        && (changed_style || !target.holds(format))
-                    {
-                        changes.push(NativeFormatting::Toggle(
-                            target.leaf(self)?,
-                            property,
-                            enabled,
-                        ));
-                    }
-                }
-                for &value in &assignment.run_values {
-                    let holds = holds_value(target.spans(), value);
-                    if changed_style || !holds {
-                        changes.push(NativeFormatting::Run(target.leaf(self)?, value));
-                    }
-                }
-            }
-            let mut edit = self.formatted_edit(limits, &changes)?;
-            let mut operations = changes.len();
-            for target in &targets {
-                let style_changes_formatting = paragraph_style.is_some()
-                    || assignment
-                        .formats
-                        .iter()
-                        .any(|f| matches!(f, Format::Style(_)) && !target.holds(f));
-                for format in &assignment.formats {
-                    if matches!(format, Format::Style(_) | Format::Color(None))
-                        || target.byte_patch_toggle(format).is_some()
-                        || !style_changes_formatting && target.holds(format)
-                    {
+                    if target.holds(format) {
                         continue;
                     }
-                    format.stage(&mut edit, target.leaf(self)?)?;
+                    format.stage(&mut edit, target.leaf())?;
+                    operations += 1;
+                }
+                if let (Some(istd), Target::Paragraph { position, .. }) = (paragraph_style, target)
+                {
+                    edit.set_paragraph_style(*position, istd)?;
                     operations += 1;
                 }
                 if let Some(text) = &assignment.text {
@@ -1041,25 +714,14 @@ impl Doc {
                         },
                         Target::Run { run, .. } => {
                             if run.text()? != text {
-                                edit.replace_text(target.leaf(self)?, text)?;
+                                edit.replace_text(target.leaf(), text)?;
                                 operations += 1;
                             }
                         },
                     }
                 }
             }
-            let candidate = self.publish(edit, operations, limits)?;
-            if !assignment.formats.is_empty() || !assignment.run_values.is_empty() {
-                verify::staged(
-                    self,
-                    &candidate.after,
-                    &targets,
-                    &assignment,
-                    paragraph_style,
-                )?;
-                check_boundaries(&candidate.after, &targets, &assignment)?;
-            }
-            Ok(candidate)
+            self.publish(edit, operations, limits)
         })();
         self.check_source_for_write()?;
         result
@@ -1170,7 +832,7 @@ impl Doc {
             for target in &targets {
                 match target {
                     Target::Paragraph { position, .. } => edit.remove_paragraph(*position)?,
-                    Target::Run { .. } => edit.replace_text(target.leaf(self)?, "")?,
+                    Target::Run { .. } => edit.replace_text(target.leaf(), "")?,
                 }
             }
             self.publish(edit, targets.len(), limits)
