@@ -104,6 +104,7 @@ def export(cli, source, output):
 
 def compare(cli, baseline, office, work, files, ods_reference=None):
     tasks = []
+    counts = collections.Counter()
     for i, path in enumerate(files):
         targets = ("xlsb",) if path.suffix.lower() == ".xlsx" else ("xlsx", "xls", "xlsb")
         for fmt in targets:
@@ -112,16 +113,27 @@ def compare(cli, baseline, office, work, files, ods_reference=None):
             call = export(baseline, path, previous)
             fallback = False
             if (call.returncode and path.suffix.lower() == ".ods" and ods_reference
-                    and re.search("NotImplemented|not implemented|unsupported_capability",
+                    and re.search("NotImplemented|not implemented|unsupported_capability|"
+                                  "unsupported_format|not a recognized document",
                                   call.stderr, re.IGNORECASE)):
                 call = export(ods_reference, path, previous)
                 fallback = True
-            assert call.returncode == 0, (path, fmt, call.stderr)
-            call = export(cli, path, current)
-            assert call.returncode == 0, (path, fmt, call.stderr)
+            candidate = export(cli, path, current)
+            if call.returncode:
+                # Protected and malformed controls may have no workbook
+                # to reopen. Track identical ingress errors separately.
+                rejected = re.match(r"error\[(document_protected|corrupt_file|unsupported_format)\]",
+                                    call.stderr)
+                assert rejected and candidate.returncode == call.returncode, (path, fmt, call.stderr)
+                assert candidate.stderr == call.stderr, (path, fmt, candidate.stderr)
+                assert not current.exists() and not previous.exists(), (path, fmt)
+                counts["rejected"] += 1
+                print(json.dumps(dict(source=str(path), target=fmt, rejection=rejected[1],
+                                      fallback=fallback)), flush=True)
+                continue
+            assert candidate.returncode == 0, (path, fmt, candidate.stderr)
             tasks.append((path, previous, current, fallback))
 
-    counts = collections.Counter()
     for start in range(0, len(tasks), 8):
         batch = tasks[start:start + 8]
         manifest = work / "differential.json"
@@ -136,7 +148,7 @@ def compare(cli, baseline, office, work, files, ods_reference=None):
             counts["fallback"] += row["fallback"]
             counts["regressions"] += row["regressions"]
     print(json.dumps({"group": "differential", **counts}), flush=True)
-    assert counts["checked"] and not counts["regressions"], counts
+    assert counts["checked"] + counts["rejected"] > 0 and not counts["regressions"], counts
 
 
 def compare_controls(cli, baseline, office, work, base):
