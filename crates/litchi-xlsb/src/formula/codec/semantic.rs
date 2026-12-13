@@ -15,6 +15,12 @@ use super::validation::builtin_function_by_index;
 /// The owner codec never discovers package parts or workbook relationships;
 /// it only asks the host for already-resolved formula names and prefixes.
 pub trait Resolution {
+    /// Whether unavailable name bindings in worksheet rules should retain
+    /// their binary operand with no publishable text.
+    fn projecting_names(&self) -> bool {
+        false
+    }
+
     fn sheet_prefix(&self, index: u16) -> Result<String>;
     fn defined_name(&self, index: u32) -> Result<String>;
     fn external_name(&self, sheet_index: u16, name_index: u32) -> Result<String>;

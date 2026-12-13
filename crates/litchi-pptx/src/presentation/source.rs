@@ -11,7 +11,7 @@ use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use std::io::{Read, Write};
 #[cfg(any(unix, windows))]
 use std::path::Path;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 #[cfg(test)]
 use std::cell::Cell;
@@ -154,8 +154,6 @@ pub(super) struct SourceInner {
 
 struct SourceCatalog {
     presentation: SourcePart,
-    package_relationships: Box<[RelationshipBinding]>,
-    presentation_binding: PartBinding,
     slides: Box<[Arc<SourceSlideData>]>,
 }
 
@@ -405,6 +403,14 @@ impl SourcePayload {
         match self {
             Self::Original(_) => None,
             Self::Edited(data) | Self::ReservedEdit { bytes: data, .. } => Some(Arc::clone(data)),
+        }
+    }
+
+    fn unmanaged_bytes(&self) -> Option<Arc<Vec<u8>>> {
+        match self {
+            Self::Original(data) => data.into_arc().ok(),
+            Self::Edited(bytes) => Some(Arc::clone(bytes)),
+            Self::ReservedEdit { .. } => None,
         }
     }
 
@@ -1271,6 +1277,11 @@ enum PictureQueryResult {
 /// and their owning slide relationship targets as one checked closure.
 #[derive(Clone)]
 pub(crate) struct SourceBackedPresentationEditor {
+    // A weak payload key lets the OPC cache evict the last edited slide.
+    admission: Arc<Mutex<Option<SlideAdmission>>>,
+    text_boxes: Arc<crate::opened::TextBoxCache>,
+    single_text: Arc<crate::opened::SingleTextCache>,
+    signature_infrastructure: OnceLock<bool>,
     pub(super) package: SourceBackedPackage,
     // Retain the catalog validated at open so each selected slide does not
     // reparse the immutable presentation root and rebuild the complete slide
@@ -1285,6 +1296,12 @@ pub(crate) struct SourceBackedPresentationEditor {
     /// deferred owner.  Source limits alone cannot recover content-family
     /// ceilings when a snapshot is projected or replayed.
     pub(super) semantic_limits: Option<crate::open_options::SemanticLimitsRef>,
+}
+
+struct SlideAdmission {
+    position: usize,
+    bytes: Weak<Vec<u8>>,
+    mce: crate::presentation::transition::SlideMce,
 }
 
 /// An immutable exact-source snapshot of one slide XML part.
@@ -1313,6 +1330,7 @@ pub(crate) struct SourceBackedSlideSnapshot {
 
 /// An isolated focused edit of one exact-source slide snapshot.
 pub(crate) struct SourceBackedSlideEdit {
+    single_text: Option<Arc<crate::opened::SingleTextCache>>,
     source: SourceBackedSlideSnapshot,
     working: SourcePayload,
     operation_used: bool,
@@ -1697,6 +1715,10 @@ impl SourceBackedPresentation {
             None => (_presentation, slides),
         };
         Ok(SourceBackedPresentationEditor {
+            admission: Arc::default(),
+            text_boxes: Arc::default(),
+            single_text: Arc::default(),
+            signature_infrastructure: OnceLock::new(),
             package,
             _presentation: presentation,
             slides,
@@ -1713,20 +1735,16 @@ impl SourceBackedPresentation {
         let package = &self.inner.package;
         package.check_execution()?;
         package.source_version()?;
-        if !self.inner.strict_slide_list {
+        let strict_catalog = if !self.inner.strict_slide_list {
             // The lenient open repaired the slide list; the editor refuses
             // such a list. Rebuild the strict catalog over the same indexed
             // package so the refusal (or, defensively, the strict graph) is
             // exactly the editor's own.
             let catalog = source_catalog(package, None)?;
-            package.check_execution()?;
-            package.source_version()?;
-            return Ok(EditorSeed {
-                package_relationships: Arc::from(catalog.package_relationships),
-                presentation_binding: Arc::new(catalog.presentation_binding),
-                strict_catalog: Some((catalog.presentation, catalog.slides)),
-            });
-        }
+            Some((catalog.presentation, catalog.slides))
+        } else {
+            None
+        };
         let package_relationships = Arc::from(relationship_bindings(package, package.rels())?);
         let view = package.main_document_part()?;
         let presentation_binding = Arc::new(part_binding(package, &view)?);
@@ -1735,7 +1753,7 @@ impl SourceBackedPresentation {
         Ok(EditorSeed {
             package_relationships,
             presentation_binding,
-            strict_catalog: None,
+            strict_catalog,
         })
     }
 
@@ -2012,6 +2030,12 @@ impl std::error::Error for SourceBackedIntoEditorError {
 }
 
 impl SourceBackedPresentationEditor {
+    fn has_signature_infrastructure(&self) -> bool {
+        *self
+            .signature_infrastructure
+            .get_or_init(|| self.package.has_signature_infrastructure())
+    }
+
     /// Open a positional PPTX file under the default finite policies.
     ///
     /// # Errors
@@ -2080,9 +2104,14 @@ impl SourceBackedPresentationEditor {
         // The lossless editor keeps the strict slide-list contract.
         let catalog = source_catalog(&package, None)?;
         package.check_execution()?;
-        let package_relationships = Arc::from(catalog.package_relationships);
-        let presentation_binding = Arc::new(catalog.presentation_binding);
+        let package_relationships = Arc::from(relationship_bindings(&package, package.rels())?);
+        let presentation_binding =
+            Arc::new(part_binding(&package, &package.main_document_part()?)?);
         Ok(Self {
+            admission: Arc::default(),
+            text_boxes: Arc::default(),
+            single_text: Arc::default(),
+            signature_infrastructure: OnceLock::new(),
             package,
             _presentation: catalog.presentation,
             slides: catalog.slides,
@@ -2658,28 +2687,44 @@ impl SourceBackedPresentationEditor {
         self.package.check_execution()?;
         let lineage = self.package.source_lineage();
         let context = self.package.execution_context();
-        #[cfg(test)]
-        record_test_semantic_scene_read();
-        crate::source_limits::validate_xml_limits(raw.as_bytes(), self.limits)?;
+        let key = raw.into_arc().ok().map(|bytes| Arc::downgrade(&bytes));
+        let cached = self.admission.lock().ok().and_then(|entry| {
+            let entry = entry.as_ref()?;
+            (entry.position == position && key.as_ref()?.ptr_eq(&entry.bytes)).then_some(entry.mce)
+        });
         let semantic = crate::open_options::selected(self.semantic_limits.as_ref());
-        let mce = crate::presentation::transition::admit_source_with_limits(
-            raw.as_bytes(),
-            operation,
-            semantic.shape(),
-            semantic.transition(),
-        )?;
-        let part = SourcePart::from_view(&view, raw)?;
-        #[cfg(test)]
-        record_test_semantic_slide_part_read();
-        if let Err(error) = SlidePart::from_part(&part) {
-            // The SVG owner scanner preserves legal opaque extension markup
-            // that the general SlidePart/MCE projection deliberately refuses
-            // to interpret. Other malformed slide errors remain fatal.
-            if !matches!(error, Error::MarkupCompatibility(_)) {
-                return Err(error);
+        let mce = if let Some(mce) = cached {
+            mce
+        } else {
+            #[cfg(test)]
+            record_test_semantic_scene_read();
+            crate::source_limits::validate_xml_limits(raw.as_bytes(), self.limits)?;
+            let mce = crate::presentation::transition::admit_source_with_limits(
+                raw.as_bytes(),
+                operation,
+                semantic.shape(),
+                semantic.transition(),
+            )?;
+            let part = SourcePart::from_view(&view, raw.clone())?;
+            #[cfg(test)]
+            record_test_semantic_slide_part_read();
+            if let Err(error) = SlidePart::from_part(&part) {
+                // The SVG scanner preserves opaque extension markup.
+                if !matches!(error, Error::MarkupCompatibility(_)) {
+                    return Err(error);
+                }
             }
-        }
-        let SourcePart { data: raw, .. } = part;
+            if let Some(bytes) = key
+                && let Ok(mut entry) = self.admission.lock()
+            {
+                *entry = Some(SlideAdmission {
+                    position,
+                    bytes,
+                    mce,
+                });
+            }
+            mce
+        };
         self.package.check_execution()?;
         let source_version = self.package.source_version()?;
         let laser_limits = semantic.laser().constrained_by_source(self.limits);
@@ -2746,6 +2791,7 @@ impl SourceBackedSlideSnapshot {
     #[must_use]
     pub(crate) fn edit(&self) -> SourceBackedSlideEdit {
         SourceBackedSlideEdit {
+            single_text: None,
             source: self.clone(),
             working: self.xml.clone(),
             operation_used: false,
@@ -3071,6 +3117,11 @@ impl SourceBackedSlideEdit {
                 "source-backed slide edits support one atomic shape text operation",
             ));
         }
+        if let [replacement] = replacements
+            && let Some(changed) = self.set_single_text(*replacement)?
+        {
+            return Ok(changed);
+        }
         let (xml, changed) = crate::opened::stage_shape_texts_with_limits(
             self.working.as_bytes(),
             replacements,
@@ -3135,6 +3186,12 @@ impl SourceBackedSlideEdit {
             admission,
             self.source.max_output_bytes,
         )?;
+        if let [chunk] = chunks
+            && let [replacement] = **chunk
+            && let Some(changed) = self.set_single_text(replacement)?
+        {
+            return Ok(changed);
+        }
         let (xml, changed) = crate::opened::stage_shape_text_chunks_admitted_with_limits(
             self.working.as_bytes(),
             chunks,
@@ -3153,6 +3210,31 @@ impl SourceBackedSlideEdit {
         }
         self.operation_used = true;
         Ok(changed)
+    }
+
+    fn set_single_text(
+        &mut self,
+        replacement: crate::opened::ShapeTextReplacement<'_>,
+    ) -> Result<Option<usize>> {
+        let Some(cache) = &self.single_text else {
+            return Ok(None);
+        };
+        let Some(bytes) = self.working.unmanaged_bytes() else {
+            return Ok(None);
+        };
+        let (candidate, changed) = cache.replace(
+            &bytes,
+            replacement,
+            crate::opened::Limits::default().max_text_bytes(),
+            self.source.max_output_bytes,
+            crate::open_options::selected(self.source.semantic_limits.as_ref()).shape(),
+        )?;
+        self.check_execution()?;
+        if let Some(bytes) = candidate {
+            self.working = SourcePayload::Edited(bytes);
+        }
+        self.operation_used = true;
+        Ok(Some(changed))
     }
 
     /// Atomically update text and bounds on selected shapes of this slide.
@@ -3392,6 +3474,8 @@ impl SourceBackedSlideEdit {
     /// XML remains eligible for the source-backed durable proof path.
     pub(crate) fn add_text_shape(
         &mut self,
+        cache: &crate::opened::TextBoxCache,
+        physical: SourceLimits,
         preset: Option<litchi_drawingml::geom::Preset>,
         text: impl AsRef<str>,
         bounds: (i64, i64, i64, i64),
@@ -3414,16 +3498,22 @@ impl SourceBackedSlideEdit {
             self.source.max_output_bytes,
         )?;
         self.check_execution()?;
-        let (xml, shape_id) = crate::opened::stage_text_box(
+        let key = self
+            .context
+            .is_none()
+            .then(|| self.working.unmanaged_bytes())
+            .flatten();
+        let (bytes, shape_id) = cache.append(
             self.working.as_bytes(),
+            key,
             preset,
             text,
             bounds,
             self.source.max_output_bytes,
             crate::open_options::selected(self.source.semantic_limits.as_ref()).shape(),
+            physical,
         )?;
         self.check_execution()?;
-        let bytes = Arc::new(xml);
         self.working = match reservation {
             Some(reservation) => SourcePayload::ReservedEdit { bytes, reservation },
             None => SourcePayload::Edited(bytes),
@@ -4420,11 +4510,15 @@ impl SourceSlide {
     pub fn text_and_name(&self) -> Result<(String, String)> {
         self.owner.package.check_execution()?;
         let part = self.part()?;
-        let slide = SlidePart::from_part(&part)?;
-        let (text, name) = slide.text_and_name()?;
+        let text = SlidePart::read_text_projection(
+            &part,
+            true,
+            false,
+            &mut crate::leniency::ToleranceReport::default(),
+        )?;
         self.owner.package.check_execution()?;
         self.owner.package.source_version()?;
-        Ok((text, name))
+        Ok((text.text, text.name))
     }
 
     /// Read the selected slide's text, name and explicit line breaks in one part load.
@@ -4435,7 +4529,12 @@ impl SourceSlide {
     pub fn text_with_line_breaks(&self) -> Result<crate::parts::SlideText> {
         self.owner.package.check_execution()?;
         let part = self.part()?;
-        let text = SlidePart::from_part(&part)?.text_with_line_breaks()?;
+        let text = SlidePart::read_text_projection(
+            &part,
+            true,
+            true,
+            &mut crate::leniency::ToleranceReport::default(),
+        )?;
         self.owner.package.check_execution()?;
         self.owner.package.source_version()?;
         Ok(text)
@@ -4487,7 +4586,7 @@ impl SourceSlide {
         self.owner.package.check_execution()?;
         let part = self.part()?;
         let mut repairs = crate::leniency::ToleranceReport::default();
-        let text = SlidePart::from_part(&part)?.text_with_tolerance(&mut repairs)?;
+        let text = SlidePart::read_text_projection(&part, false, false, &mut repairs)?.text;
         self.owner.package.check_execution()?;
         self.owner.package.source_version()?;
         tolerance.append(&repairs);
@@ -6223,7 +6322,7 @@ fn validate_slide_graph(
         slides.push(Arc::new(SourceSlideData {
             position,
             slide_id: reference.id(),
-            part_uri: part_uri.clone(),
+            part_uri,
             binding: Arc::new(SlideBinding {
                 slide_reference_id: clone_relationship_text(
                     reference.relationship_id(),
@@ -6261,7 +6360,6 @@ fn source_catalog(
     let view = package.main_document_part()?;
     let presentation = SourcePart::from_view(&view, view.data()?)?;
     package.check_execution()?;
-    let presentation_binding = part_binding(package, &view)?;
     let main = PresentationPart::from_part(&presentation)?;
     let references = match tolerance {
         Some(tolerance) => main.slide_references_with_tolerance(tolerance)?,
@@ -6272,8 +6370,6 @@ fn source_catalog(
     package.check_execution()?;
     Ok(SourceCatalog {
         presentation,
-        package_relationships: relationship_bindings(package, package.rels())?,
-        presentation_binding,
         slides,
     })
 }
@@ -7569,6 +7665,20 @@ mod tests {
             .unwrap();
         assert_eq!(source_catalog_builds(), 1);
         assert_eq!(output, archive);
+    }
+
+    #[test]
+    fn repeated_capture_reuses_admission_of_the_same_original_slide() {
+        let editor = SourceBackedPresentationEditor::from_read_at(Arc::new(CountingSource::new(
+            source_backed_pptx(),
+        )))
+        .unwrap();
+        reset_test_semantic_scene_reads();
+        let first = editor.slide_snapshot(0).unwrap();
+        assert!(first.same_source(&editor.slide_snapshot(0).unwrap()));
+        assert_eq!(test_semantic_scene_reads(), 1);
+        assert!(!first.same_source(&editor.slide_snapshot(1).unwrap()));
+        assert_eq!(test_semantic_scene_reads(), 2);
     }
 
     #[test]

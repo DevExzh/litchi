@@ -90,6 +90,7 @@ pub struct Worksheet {
     pub(crate) page_setup: Option<PageSetup>,
     /// Data validation rules.
     pub(crate) data_validations: Vec<Validation>,
+    pub(crate) validation_payloads: Vec<Vec<u8>>,
     pub(crate) data_validation_settings: Settings,
     pub(crate) data_validation14_settings: Settings,
     /// Conditional formatting rules.
@@ -177,6 +178,7 @@ impl Worksheet {
             view: None,
             page_setup: None,
             data_validations: Vec::new(),
+            validation_payloads: Vec::new(),
             data_validation_settings: Settings::default(),
             data_validation14_settings: Settings::default(),
             conditional_formattings: Vec::new(),
@@ -556,6 +558,7 @@ impl Worksheet {
         self.auto_filter = None;
         self.sheet_protection = None;
         self.data_validations.clear();
+        self.validation_payloads.clear();
         self.data_validation_settings = Settings::default();
         self.data_validation14_settings = Settings::default();
         self.conditional_formattings.clear();
@@ -1387,7 +1390,24 @@ impl Worksheet {
     /// sheet.add_data_validation(dv);
     /// ```
     pub fn add_data_validation(&mut self, dv: Validation) {
+        self.validation_payloads.clear();
         self.data_validations.push(dv);
+    }
+
+    /// Validate and stage one classic validation with compiled operands or
+    /// an inline list. On failure the worksheet retains its previous rules.
+    pub fn try_add_compiled_validation(&mut self, rule: Validation) -> Result<()> {
+        if self.data_validations.len() >= 65_534 {
+            return Err(Error::InvalidFormula(
+                "validation collection exceeds 65,534 rules",
+            ));
+        }
+        let payload = crate::writer::data_validation::prepare_classic(&rule)?;
+        if self.data_validations.len() == self.validation_payloads.len() {
+            self.validation_payloads.push(payload);
+        }
+        self.data_validations.push(rule);
+        Ok(())
     }
 
     /// Get all data validations.

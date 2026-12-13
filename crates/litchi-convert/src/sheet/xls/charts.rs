@@ -596,7 +596,11 @@ pub(super) fn read(
     if entries.is_empty() {
         rec.dropped(Category::Charts, loc, Reason::UnreadableSource)?;
     }
-    for (entry, details) in entries {
+    for (ordinal, (entry, details)) in entries.into_iter().enumerate() {
+        let loc = Location::SheetObject {
+            sheet: index,
+            index: ordinal,
+        };
         let omissions = [
             (!entry.chart.formatting.is_empty(), ChartFeature::Formatting),
             (!entry.chart.data_labels.is_empty(), ChartFeature::Labels),

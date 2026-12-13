@@ -154,6 +154,8 @@ pub(crate) fn stage_enclosed_shape_removal_with_limits(
             reference,
         );
     }
+    // The removed source span may itself contain a malformed binding.
+    crate::namespace::reader::referenced_declarations(xml)?;
     let processed = scene.owner_xml();
     let (processed_span, removed, shape_count) = shape_removal_plan_in(&scene, processed, key)?;
     let nested = !scene.roots().any(|root| {

@@ -1422,7 +1422,7 @@ pub const VARY_COLORS: PropKey<bool> = PropKey::new("varyColors");
 /// `view3d` (string): chart in docx, pptx, xlsx.
 pub const VIEW3D: PropKey<Text> = PropKey::new("view3d");
 
-/// `volatile` (bool): namedrange in xls, xlsx.
+/// `volatile` (bool, read only): namedrange in xls, xlsx.
 pub const VOLATILE: PropKey<bool> = PropKey::new("volatile");
 
 /// `wAfter` (string, read only): row in docx.
@@ -4641,7 +4641,7 @@ pub mod namedrange {
     /// Declared by ods, xls, xlsb, xlsx.
     pub const SCOPE: PropKey<Text> = PropKey::new("scope");
 
-    /// `volatile` (bool), scoped to the `namedrange` element.
+    /// `volatile` (bool, read only), scoped to the `namedrange` element.
     /// Declared by xls, xlsx.
     pub const VOLATILE: PropKey<bool> = PropKey::new("volatile");
 }

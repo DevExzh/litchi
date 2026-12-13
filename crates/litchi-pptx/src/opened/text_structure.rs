@@ -78,12 +78,14 @@ pub(crate) enum Change<'a> {
     RemoveRun { paragraph: usize, run: usize },
 }
 
-fn operation(change: &Change<'_>) -> &'static str {
-    match change {
-        Change::InsertParagraph { .. } => "insert_paragraph",
-        Change::RemoveParagraph { .. } => "remove_paragraph",
-        Change::InsertRun { .. } => "insert_run",
-        Change::RemoveRun { .. } => "remove_run",
+impl Change<'_> {
+    pub(crate) fn operation(&self) -> &'static str {
+        match self {
+            Change::InsertParagraph { .. } => "insert_paragraph",
+            Change::RemoveParagraph { .. } => "remove_paragraph",
+            Change::InsertRun { .. } => "insert_run",
+            Change::RemoveRun { .. } => "remove_run",
+        }
     }
 }
 
@@ -336,7 +338,7 @@ pub(crate) fn stage_text_structure_with_limits(
     } else {
         change
     };
-    let operation = operation(change);
+    let operation = change.operation();
     validate(change, max_text_bytes)?;
     let original = crate::shape::Scene::read(xml, shape_limits)?;
     if original.is_rewritten() {

@@ -380,12 +380,12 @@ fn missing(key: &'static str, message: &'static str) -> Error {
 }
 
 /// The BIFF8 tokens of a formula (text without a leading `=`).
-fn formula_tokens(key: &'static str, formula: &str) -> Result<Vec<u8>> {
+fn formula_tokens(key: &'static str, formula: &str, origin: sf::Area) -> Result<Vec<u8>> {
     let formula = formula.trim();
     if formula.is_empty() {
         return Err(invalid(key, "the formula is empty"));
     }
-    sf::edit::compile_formula(formula).map_err(|_| {
+    sf::edit::compile_rule_formula(formula, origin).map_err(|_| {
         invalid(key, "the formula cannot be encoded as BIFF8 tokens").with_suggestion(
             "use same-sheet references, numbers, text, operators and built-in functions",
         )
@@ -1595,12 +1595,12 @@ fn cf_threshold(
 }
 
 /// The leaf threshold of `(cfvoType, value)`.
-fn cfvo(key: &'static str, (kind, value): &(u8, Option<String>)) -> Result<Cfvo> {
+fn cfvo(key: &'static str, (kind, value): &(u8, Option<String>), origin: sf::Area) -> Result<Cfvo> {
     Ok(match (kind, value) {
         (7, Some(formula)) => Cfvo {
             kind: 7,
             number: None,
-            formula: Some(formula_tokens(key, formula)?),
+            formula: Some(formula_tokens(key, formula, origin)?),
         },
         (2 | 3, _) | (_, None) => Cfvo {
             kind: *kind,
@@ -2159,8 +2159,11 @@ impl CfState {
 
     /// The leaf format.
     fn format(&self, ranges: Vec<sf::Area>, palette: &litchi_xls::Palette) -> Result<Format> {
+        let origin = *ranges
+            .first()
+            .ok_or_else(|| invalid("ref", "a conditional format needs a target range"))?;
         let first = |key: &'static str, formula: Option<&String>| -> Result<Vec<u8>> {
-            formula_tokens(key, formula.map_or("", String::as_str))
+            formula_tokens(key, formula.map_or("", String::as_str), origin)
         };
         let template_formula = |template: u16, formula: Option<&String>| -> Result<FormatRule> {
             Ok(FormatRule::Template {
@@ -2175,7 +2178,7 @@ impl CfState {
                 formulas: [
                     first("value", self.formulas.first())?,
                     match self.formulas.get(1) {
-                        Some(formula) => formula_tokens("value2", formula)?,
+                        Some(formula) => formula_tokens("value2", formula, origin)?,
                         None => Vec::new(),
                     },
                 ],
@@ -2201,7 +2204,7 @@ impl CfState {
                 FormatRule::Template {
                     template,
                     params,
-                    formula: formula_tokens("aboveAverage", "TRUE")?,
+                    formula: formula_tokens("aboveAverage", "TRUE", origin)?,
                 }
             },
             CfKind::DuplicateValues => template_formula(0x1b, Some(&"TRUE".to_owned()))?,
@@ -2246,8 +2249,8 @@ impl CfState {
                 }
                 FormatRule::DataBar {
                     color: bar.2,
-                    min: cfvo("min", &bar.0)?,
-                    max: cfvo("max", &bar.1)?,
+                    min: cfvo("min", &bar.0, origin)?,
+                    max: cfvo("max", &bar.1, origin)?,
                     min_length: bar.3,
                     max_length: bar.4,
                     show_value: bar.5,
@@ -2258,7 +2261,7 @@ impl CfState {
                     .as_ref()
                     .ok_or_else(|| error(Code::InternalError, "no color scale"))?
                     .iter()
-                    .map(|(threshold, color)| Ok((cfvo("midpoint", threshold)?, *color)))
+                    .map(|(threshold, color)| Ok((cfvo("midpoint", threshold, origin)?, *color)))
                     .collect::<Result<_>>()?,
             ),
             CfKind::IconSet => {
@@ -2271,7 +2274,7 @@ impl CfState {
                     thresholds: icons
                         .1
                         .iter()
-                        .map(|threshold| cfvo("iconset", threshold))
+                        .map(|threshold| cfvo("iconset", threshold, origin))
                         .collect::<Result<_>>()?,
                     reverse: icons.2,
                     show_value: icons.3,
@@ -2402,7 +2405,12 @@ impl Xls {
 
 /// A validation formula's tokens: a list's literal options (`a,b`) become a
 /// string list, anything else (a leading `=` dropped) a formula.
-fn validation_formula(key: &'static str, value: &str, list: bool) -> Result<(Vec<u8>, bool)> {
+fn validation_formula(
+    key: &'static str,
+    value: &str,
+    list: bool,
+    origin: sf::Area,
+) -> Result<(Vec<u8>, bool)> {
     let value = value.trim();
     if value.encode_utf16().count() > 255 {
         return Err(invalid(
@@ -2411,7 +2419,7 @@ fn validation_formula(key: &'static str, value: &str, list: bool) -> Result<(Vec
         ));
     }
     if let Some(rest) = value.strip_prefix('=') {
-        return Ok((formula_tokens(key, rest)?, false));
+        return Ok((formula_tokens(key, rest, origin)?, false));
     }
     if list {
         let literal = value
@@ -2423,7 +2431,7 @@ fn validation_formula(key: &'static str, value: &str, list: bool) -> Result<(Vec
         }
         let looks_like_reference = parse_area(literal).is_some() && !literal.contains(',');
         if looks_like_reference && !value.starts_with('"') {
-            return Ok((formula_tokens(key, literal)?, false));
+            return Ok((formula_tokens(key, literal, origin)?, false));
         }
         let units: Vec<u16> = literal.replace(',', "\0").encode_utf16().collect();
         let count = u8::try_from(units.len())
@@ -2440,7 +2448,7 @@ fn validation_formula(key: &'static str, value: &str, list: bool) -> Result<(Vec
         }
         return Ok((tokens, true));
     }
-    Ok((formula_tokens(key, value)?, false))
+    Ok((formula_tokens(key, value, origin)?, false))
 }
 
 /// The state of a validation as the adapter edits it.
@@ -2450,6 +2458,7 @@ struct DvState {
     kind: u8,
     operator: u8,
     error_style: u8,
+    supplied_operands: [bool; 2],
     formula1: Option<String>,
     formula2: Option<String>,
     allow_blank: bool,
@@ -2469,6 +2478,7 @@ impl DvState {
             kind: validation.kind,
             operator: validation.operator,
             error_style: validation.error_style,
+            supplied_operands: [false; 2],
             formula1: validation.formula1.clone(),
             formula2: validation.formula2.clone(),
             allow_blank: validation.allow_blank,
@@ -2511,8 +2521,14 @@ impl DvState {
                             invalid(name, "the operator is not a validation comparison")
                         })?;
                 },
-                ValidationKey::Formula1 => self.formula1 = arg.text(),
-                ValidationKey::Formula2 => self.formula2 = arg.text(),
+                ValidationKey::Formula1 => {
+                    self.supplied_operands[0] = true;
+                    self.formula1 = arg.text();
+                },
+                ValidationKey::Formula2 => {
+                    self.supplied_operands[1] = true;
+                    self.formula2 = arg.text();
+                },
                 ValidationKey::AllowBlank => self.allow_blank = arg.flag(),
                 ValidationKey::ShowError => self.show_error = arg.flag(),
                 ValidationKey::ShowInput => self.show_input = arg.flag(),
@@ -2562,18 +2578,40 @@ impl DvState {
         Ok(())
     }
 
-    fn leaf(&self) -> Result<ValidationSpec> {
+    fn leaf(
+        &self,
+        source: Option<(&sf::Validation, &litchi_xls::DataValidationRule)>,
+    ) -> Result<ValidationSpec> {
+        let origin = *self
+            .ranges
+            .first()
+            .ok_or_else(|| invalid("ref", "a validation needs a target range"))?;
         let list = self.kind == 3;
-        let (formula1, string_list) = match &self.formula1 {
-            Some(formula) => validation_formula("formula1", formula, list)?,
-            None if self.kind == 0 => (Vec::new(), false),
-            None => return Err(missing("formula1", "a typed validation needs formula1")),
-        };
-        let formula2 = match &self.formula2 {
-            Some(formula) if !matches!(self.kind, 3 | 7) => {
-                validation_formula("formula2", formula, false)?.0
-            },
-            _ => Vec::new(),
+        let source = source.filter(|(old, _)| old.kind == self.kind);
+        let (formula1, string_list) =
+            if let Some((_, rule)) = source.filter(|_| !self.supplied_operands[0]) {
+                (
+                    rule.formula1()
+                        .map_or_else(Vec::new, |f| f.tokens().to_vec()),
+                    rule.explicit_list(),
+                )
+            } else {
+                match &self.formula1 {
+                    Some(formula) => validation_formula("formula1", formula, list, origin)?,
+                    None if self.kind == 0 => (Vec::new(), false),
+                    None => return Err(missing("formula1", "a typed validation needs formula1")),
+                }
+            };
+        let formula2 = if let Some((_, rule)) = source.filter(|_| !self.supplied_operands[1]) {
+            rule.formula2()
+                .map_or_else(Vec::new, |f| f.tokens().to_vec())
+        } else {
+            match &self.formula2 {
+                Some(formula) if !matches!(self.kind, 3 | 7) => {
+                    validation_formula("formula2", formula, false, origin)?.0
+                },
+                _ => Vec::new(),
+            }
         };
         Ok(ValidationSpec {
             ranges: self.ranges.clone(),
@@ -2621,6 +2659,7 @@ impl Xls {
             kind: 0,
             operator: 0,
             error_style: 0,
+            supplied_operands: [false; 2],
             formula1: None,
             formula2: None,
             allow_blank: true,
@@ -2644,7 +2683,7 @@ impl Xls {
             )
             .with_property_wire("ref"));
         }
-        let spec = state.leaf()?;
+        let spec = state.leaf(None)?;
         let (commit, index) = publish!(self, limits, |edit| edit
             .add_validation(parent.sheet, &spec)
             .map_err(native)?);
@@ -2684,7 +2723,14 @@ impl Xls {
             )
             .with_property_wire("ref"));
         }
-        let spec = state.leaf()?;
+        let handle = super::owner::SheetHandle::at(self, sheet)?
+            .ok_or_else(|| error(Code::PathNotFound, "the worksheet is missing"))?;
+        let rule = handle
+            .eager_worksheet()?
+            .data_validations()
+            .get(index)
+            .ok_or_else(|| error(Code::PathNotFound, "the validation is missing"))?;
+        let spec = state.leaf(Some((current, rule)))?;
         let (commit, ()) = publish!(self, limits, |edit| edit
             .set_validation(sheet, index, &spec)
             .map_err(native)?);

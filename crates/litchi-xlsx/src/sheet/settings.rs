@@ -50,6 +50,19 @@ impl crate::Package {
 impl Edit {
     /// Change the selected worksheet, preserving unselected views and properties.
     pub fn set(&mut self, sheet: usize, change: &Change) -> Result<()> {
+        if change.print_area.is_some() {
+            let mut candidate = Self {
+                staged: self.staged.clone(),
+            };
+            candidate.apply(sheet, change)?;
+            *self = candidate;
+            Ok(())
+        } else {
+            self.apply(sheet, change)
+        }
+    }
+
+    fn apply(&mut self, sheet: usize, change: &Change) -> Result<()> {
         let uri = self.staged.worksheet(sheet)?;
         if change.zoom.is_some()
             || change.freeze.is_some()
@@ -78,9 +91,10 @@ impl Edit {
             .name;
         let scope = u32::try_from(sheet).map_err(malformed)?;
         let mut names = catalog.defined_names;
-        let index = names.iter().position(|n| {
-            n.local_sheet_id == Some(scope) && n.name.eq_ignore_ascii_case("_xlnm.Print_Area")
-        });
+        use litchi_sheet::names::{BuiltinName, NameScope};
+        let index = crate::workbook::name_use::table(&names)
+            .builtin(BuiltinName::PrintArea, NameScope::Sheet(sheet))
+            .map(|entry| entry.ordinal);
         match (index, areas.is_empty()) {
             (Some(i), true) => {
                 names.remove(i);
@@ -275,6 +289,9 @@ impl Edit {
         let book = self.staged.opc().main_document_part()?;
         let uri = book.partname().clone();
         let bytes = crate::raw::catalog_edit::replace_defined_names(book.blob(), names)?;
+        let catalog = crate::raw::parse_catalog(book.blob(), &self.staged.opc().read_limits())?;
+        crate::workbook::name_use::CatalogChange::new(&catalog.defined_names, names)
+            .guard(self.staged.opc())?;
         self.staged.replace_blob(&uri, bytes)
     }
 

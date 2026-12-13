@@ -18,9 +18,11 @@ use crate::error::{Error, Result};
 use crate::options::Options;
 use crate::report::{Converted, Recorder};
 
-struct Model {
+pub(super) struct Model {
+    pub(super) external_links: Vec<Option<litchi_xls::writer::book::ExternalLink>>,
+    pub(super) indexed_operands: Vec<(usize, String)>,
     objects: litchi_xlsx::authoring::ObjectParts,
-    workbook: Workbook,
+    pub(super) workbook: Workbook,
     // SpreadsheetML ISO dates occupy string slots in the authoring model.
     #[cfg(feature = "ods")]
     iso_dates: std::collections::HashSet<u32>,
@@ -29,6 +31,8 @@ struct Model {
 impl From<Workbook> for Model {
     fn from(workbook: Workbook) -> Self {
         Self {
+            external_links: Vec::new(),
+            indexed_operands: Vec::new(),
             objects: Default::default(),
             workbook,
             #[cfg(feature = "ods")]
@@ -94,10 +98,11 @@ fn read(
             if target == FileFormat::Ods {
                 super::ods::source::xls(&package, recorder)?;
             }
-            let (workbook, objects) = xls::read::read(&package, target, recorder)?;
+            let input = xls::read::read(&package, target, recorder)?;
             Ok(Model {
-                objects,
-                ..Model::from(workbook)
+                indexed_operands: input.indexed_operands,
+                objects: input.objects,
+                ..Model::from(input.workbook)
             })
         },
         FileFormat::Xlsx => {
@@ -114,12 +119,14 @@ fn read(
                 })?;
                 super::ods::source::opc(&package.into_plain_opc(), source, &workbook, recorder)?;
                 return Ok(Model {
+                    external_links: Vec::new(),
+                    indexed_operands: Vec::new(),
                     objects: Default::default(),
                     workbook,
                     iso_dates,
                 });
             }
-            xlsx::read::read(&package, recorder).map(Model::from)
+            xlsx::read::read(&package, target, recorder)
         },
         FileFormat::Xlsb => {
             let package = litchi_xlsb::Package::from_bytes_with_options(
@@ -127,12 +134,12 @@ fn read(
                 xlsb_open_options(recorder.options())?,
             )
             .map_err(|error| Error::read(source, error))?;
-            let workbook = xlsb::read::read(&package, target, recorder)?;
+            let model = xlsb::read::read(&package, target, recorder)?;
             #[cfg(feature = "ods")]
             if target == FileFormat::Ods {
-                super::ods::source::opc(package.opc_package(), source, &workbook, recorder)?;
+                super::ods::source::opc(package.opc_package(), source, &model.workbook, recorder)?;
             }
-            Ok(Model::from(workbook))
+            Ok(model)
         },
         _ => Err(Error::not_implemented(source, target)),
     }
@@ -151,6 +158,22 @@ fn write(
     match target {
         #[cfg(feature = "ods")]
         FileFormat::Ods => {
+            let mut workbook = workbook;
+            if source != FileFormat::Xlsx {
+                // The binary readers have already projected their original
+                // ordinals onto the emitted catalog, including any aliases.
+                // XLSX uses the original table during its own read.
+                let mut bindings = litchi_sheet::names::NameTable::default();
+                for (i, name) in workbook.names.iter().enumerate() {
+                    bindings.push_binding(name.binding(i));
+                }
+                super::names::check_consumers(
+                    &mut workbook,
+                    &bindings,
+                    super::names::Target::OpenFormula,
+                    &mut recorder,
+                )?;
+            }
             let bytes = super::ods::write(&workbook, &model.iso_dates, &mut recorder)?;
             Ok(recorder.finish(bytes))
         },
@@ -164,7 +187,13 @@ fn write(
                 )
             })
         },
-        FileFormat::Xls => finish_xls(workbook, recorder)?.try_map(|output| {
+        FileFormat::Xls => finish_xls(
+            workbook,
+            &model.indexed_operands,
+            &model.external_links,
+            recorder,
+        )?
+        .try_map(|output| {
             write_limited(
                 options,
                 |sink| output.write_to(sink),
@@ -172,7 +201,7 @@ fn write(
             )
         }),
         FileFormat::Xlsb => {
-            let package = xlsb::write::write(&workbook, &mut recorder)?;
+            let package = xlsb::write::write(&workbook, &model.indexed_operands, &mut recorder)?;
             recorder.finish(package).try_map(|output| {
                 write_limited(
                     options,

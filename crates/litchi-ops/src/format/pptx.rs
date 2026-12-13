@@ -857,46 +857,42 @@ impl Pptx {
     /// rejects.
     pub fn text(&self) -> Result<String> {
         self.finish(|| {
+            let mut output = String::new();
+            let mut append = |text: String| {
+                if output.is_empty() {
+                    output = text;
+                } else if !text.is_empty() {
+                    output.push_str("\n\n");
+                    output.push_str(&text);
+                }
+            };
             if let Some(revision) = &self.0.revision {
-                return self.finish(|| {
-                    let presentation = revision.presentation()?;
-                    let mut texts = Vec::new();
-                    for position in 0..presentation.slide_count()? {
-                        let text = presentation.slide(position)?.text()?;
-                        if !text.is_empty() {
-                            texts.push(text);
+                let presentation = revision.presentation()?;
+                for position in 0..presentation.slide_count()? {
+                    append(presentation.slide(position)?.text()?);
+                }
+            } else {
+                match &self.0.owner {
+                    PptxOwner::Source(presentation) => {
+                        self.check_owner()?;
+                        for slide in presentation.slides() {
+                            append(slide.text()?);
                         }
-                    }
-                    Ok(texts.join("\n\n"))
-                });
+                    },
+                    PptxOwner::Eager(package) => {
+                        let count = self.eager_catalog(package)?.len();
+                        for position in 0..count {
+                            let slide = eager_slide(self, package, position)?.ok_or_else(|| {
+                                Error::from(pptx::Error::Invalid(
+                                    "validated eager slide catalog lost its selected part".into(),
+                                ))
+                            })?;
+                            append(slide.text()?);
+                        }
+                    },
+                }
             }
-            let mut texts = Vec::new();
-            match &self.0.owner {
-                PptxOwner::Source(presentation) => {
-                    self.check_owner()?;
-                    for slide in presentation.slides() {
-                        let text = slide.text()?;
-                        if !text.is_empty() {
-                            texts.push(text);
-                        }
-                    }
-                },
-                PptxOwner::Eager(package) => {
-                    let count = self.eager_catalog(package)?.len();
-                    for position in 0..count {
-                        let slide = eager_slide(self, package, position)?.ok_or_else(|| {
-                            Error::from(pptx::Error::Invalid(
-                                "validated eager slide catalog lost its selected part".into(),
-                            ))
-                        })?;
-                        let text = slide.text()?;
-                        if !text.is_empty() {
-                            texts.push(text);
-                        }
-                    }
-                },
-            }
-            Ok(texts.join("\n\n"))
+            Ok(output)
         })
     }
 

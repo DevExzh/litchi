@@ -1479,7 +1479,8 @@ impl Edit {
     /// connectors pull in the complete top-level owner of each endpoint,
     /// including grouped children and their dependency relationships. Unknown
     /// shape kinds and unresolved endpoint identities remain explicit refusal
-    /// boundaries.
+    /// boundaries. Plain shape transfers retain inherited namespace bindings.
+    /// Transfers involving compatibility markup use the original raw XML path.
     ///
     /// # Errors
     ///
@@ -1495,13 +1496,7 @@ impl Edit {
         let source_slide = resolve_snapshot_slide(source, source_slide.into())?;
         let destination = self.resolve_slide(destination_slide.into())?;
         let source_owner = source.package.get_part(&source_slide.part_name)?;
-        let source_shape_limits = source
-            .owner_state
-            .semantic_limits
-            .as_deref()
-            .copied()
-            .unwrap_or_default()
-            .shape();
+        let source_shape_limits = source.semantic_limits().shape();
         let source_scene = crate::shape::Scene::read(source_owner.blob(), source_shape_limits)?;
         let key = source_shape.into();
         let shape = source_scene.shape(key)?;
@@ -1548,10 +1543,12 @@ impl Edit {
                 .copied()
                 .ok_or_else(|| invalid("opened-presentation transferred shape root disappeared"))?;
             collect_transfer_shape_ids(root, &mut source_shape_ids)?;
-            let span = crate::tag::shape::selected_raw_span_with_limits(
+            // Discover the complete root set from the original fragments
+            // before choosing a single transfer route for all of them.
+            let span = crate::tag::shape::selected_raw_span_for_shape(
                 source_owner.blob(),
-                crate::shape::Key::Index(root.common().index()),
-                source_shape_limits,
+                &source_scene,
+                root,
             )?;
             let fragment = super::xml::span_bytes(source_owner.blob(), span.clone())?;
             relationship_ids.extend(shape_relationship_ids(fragment, source_owner.rels())?);
@@ -1601,11 +1598,46 @@ impl Edit {
         )?;
         let mut candidate = self.working.clone();
         publish_transfer(source.package.as_ref(), &mut candidate, &mapping)?;
-        let destination_scene = crate::shape::Scene::read(
-            candidate.get_part(&destination.part_name)?.blob(),
-            self.semantic_limits().shape(),
-        )?;
-        let shape_id_mapping = plan_shape_identity_transfer(&destination_scene, &source_shape_ids)?;
+        let destination_xml = candidate.get_part(&destination.part_name)?.blob();
+        let destination_scene =
+            crate::shape::Scene::read(destination_xml, self.semantic_limits().shape())?;
+        let destination_len = destination_scene.len();
+        let plain = super::xml::plain_transfer(
+            source_owner.blob(),
+            planned_roots.iter().map(|(_, _, span)| span.clone()),
+            destination_xml,
+        );
+        let floor = if plain {
+            let source_conformance = crate::media_parts::document_conformance_with_limits(
+                source_owner.blob(),
+                source
+                    .semantic_limits()
+                    .media_parts()
+                    .constrained_by_source(source.package.read_limits()),
+            )?;
+            if source_conformance
+                != crate::media_parts::document_conformance_with_limits(
+                    destination_xml,
+                    self.semantic_limits()
+                        .media_parts()
+                        .constrained_by_source(candidate.read_limits()),
+                )?
+            {
+                return Err(Error::refused(
+                    litchi_core::edit::RefusalKind::UnsupportedContent,
+                    "transfer_shape",
+                    "shape transfer requires matching source and destination slide namespaces",
+                ));
+            }
+            shape_id_floor(&destination_scene, destination_xml)?
+        } else {
+            destination_scene
+                .iter()
+                .filter_map(crate::shape::Shape::id)
+                .max()
+                .unwrap_or(1)
+        };
+        let shape_id_mapping = plan_shape_identity_transfer(floor, &source_shape_ids)?;
         let shape_id = *shape_id_mapping.get(&source_shape_id).ok_or_else(|| {
             invalid("opened-presentation transferred root identity mapping disappeared")
         })?;
@@ -1637,25 +1669,63 @@ impl Edit {
                 "{} Copy {root_destination_id}",
                 root.name().unwrap_or("Shape")
             );
+            let fragment = if plain {
+                litchi_ooxml_common::mce::self_contained_fragment(
+                    source_owner.blob(),
+                    span.start,
+                    span.len(),
+                    &litchi_ooxml_common::mce::Limits {
+                        max_input_bytes: source_shape_limits.input_bytes(),
+                        max_depth: source_shape_limits.depth(),
+                        max_output_bytes: self.semantic_limits().shape().output_bytes(),
+                        ..Default::default()
+                    },
+                )?
+            } else {
+                std::borrow::Cow::Borrowed(super::xml::span_bytes(source_owner.blob(), span)?)
+            };
             let fragment = super::xml::remap_shape_fragment(
-                super::xml::span_bytes(source_owner.blob(), span)?,
+                &fragment,
+                plain,
                 root_source_id,
                 &name,
                 &shape_id_mapping,
                 &relationship_mapping,
             )?;
-            xml = super::xml::append_shape_with_limit(
+            xml = super::xml::append_with_placement(
                 &xml,
                 &fragment,
                 self.semantic_limits().shape().output_bytes(),
+                plain,
             )?;
         }
-        ensure_shape_id(
-            &xml,
-            shape_id,
-            "transferred shape",
-            self.semantic_limits().shape(),
-        )?;
+        if plain {
+            // Check every copied root and descendant in source order. An ID
+            // alone cannot prove the destination still recognizes the text body.
+            let published = crate::shape::Scene::read(&xml, self.semantic_limits().shape())?;
+            let expected = source_scene.iter().filter_map(|shape| {
+                let id = *shape_id_mapping.get(&shape.id()?)?;
+                Some((Some(id), shape.text()))
+            });
+            let actual = published
+                .iter()
+                .skip(destination_len)
+                .map(|shape| (shape.id(), shape.text()));
+            if published.len().checked_sub(destination_len) != Some(shape_id_mapping.len())
+                || !expected.eq(actual)
+            {
+                return Err(invalid(
+                    "transferred shapes did not retain their identities and text",
+                ));
+            }
+        } else {
+            ensure_shape_id(
+                &xml,
+                shape_id,
+                "transferred shape",
+                self.semantic_limits().shape(),
+            )?;
+        }
         candidate
             .get_part_mut(&destination.part_name)?
             .set_blob(xml);
@@ -3359,31 +3429,62 @@ pub(crate) fn next_shape_id(scene: &crate::shape::Scene<'_>, label: &str) -> Res
             "opened-presentation shape authoring refuses an MCE-rewritten scene",
         ));
     }
-    let maximum_shape_id = scene
-        .iter()
-        .filter_map(crate::shape::Shape::id)
-        .max()
-        .unwrap_or(1);
-    let maximum_reference_id = max_shape_reference_id(scene.xml())?;
-    maximum_shape_id
-        .max(maximum_reference_id.unwrap_or(1))
+    shape_id_floor(scene, scene.xml())?
         .checked_add(1)
         .ok_or_else(|| invalid(format!("opened-presentation {label} shape ID overflow")))
 }
 
-/// Find shape identities that are referenced outside the scene's ordinary
-/// `cNvPr/@id` records.  Office uses these values for timing targets and
-/// connector endpoints, so allocating only above visible shape IDs can still
-/// activate a dangling reference or retarget an existing animation.
+fn shape_id_floor(scene: &crate::shape::Scene<'_>, xml: &[u8]) -> Result<u32> {
+    let model_max = scene
+        .iter()
+        .filter_map(crate::shape::Shape::id)
+        .max()
+        .unwrap_or(1);
+    Ok(model_max.max(max_shape_reference_id(xml)?.unwrap_or(1)))
+}
+
+/// Reserve non-visual identities throughout the part, including the shape
+/// tree's own group, which has no scene entry. Timing targets and connector
+/// endpoints also reserve IDs even when their shapes are absent.
 fn max_shape_reference_id(xml: &[u8]) -> Result<Option<u32>> {
+    let mut maximum = None;
+    let reference = visit_shape_ids(xml, |id| maximum = maximum.max(Some(id)), |_| {})?;
+    Ok(maximum.max(reference))
+}
+
+/// Include decoded identities and references without changing the lexical
+/// shape scene. Every literal OOXML namespace remains unchanged by decoding.
+pub(super) fn visit_shape_ids(
+    xml: &[u8],
+    non_visual: impl FnMut(u32),
+    reference: impl FnMut(u32),
+) -> Result<Option<u32>> {
+    scan_shape_ids(xml, true, non_visual, reference)
+}
+
+/// Earlier patches used the lexical scene plus only lexical references
+/// when choosing the next ID. The proof checks additional identities
+/// separately for collisions.
+pub(super) fn lexical_reference_max(xml: &[u8]) -> Result<Option<u32>> {
+    scan_shape_ids(xml, false, |_| {}, |_| {})
+}
+
+fn scan_shape_ids(
+    xml: &[u8],
+    decoded: bool,
+    mut non_visual: impl FnMut(u32),
+    mut reference: impl FnMut(u32),
+) -> Result<Option<u32>> {
     const P14: &[u8] = b"http://schemas.microsoft.com/office/powerpoint/2010/main";
-    let mut reader = NsReader::strict(xml);
+    let mut reader = if decoded {
+        NsReader::strict(xml)
+    } else {
+        NsReader::from_reader(xml)
+    };
     reader.config_mut().trim_text(false);
     let mut maximum = None;
     loop {
-        let (namespace, event) = reader
-            .read_resolved_event()
-            .map_err(|error| Error::Xml(error.to_string()))?;
+        let (namespace, event) = reader.read_resolved_event()?;
         let (Event::Start(element) | Event::Empty(element)) = event else {
             if matches!(event, Event::Eof) {
                 break;
@@ -3395,40 +3496,30 @@ fn max_shape_reference_id(xml: &[u8]) -> Result<Option<u32>> {
             ResolveResult::Bound(Namespace(value)) => value,
             _ => continue,
         };
-        let (accepted_namespace, attribute_name) = if (namespace
-            == crate::namespace::PRESENTATIONML_NAMESPACE
-            || namespace == crate::namespace::STRICT_PRESENTATIONML_NAMESPACE)
-            && matches!(
-                local.as_ref(),
-                b"spTgt" | b"bldP" | b"bldDgm" | b"bldOleChart" | b"bldGraphic" | b"control"
-            ) {
-            (true, b"spid".as_slice())
-        } else if namespace == P14 && local.as_ref() == b"bmkTgt" {
-            (true, b"spid".as_slice())
-        } else if namespace == P14
-            && matches!(
-                local.as_ref(),
-                b"triggerEvt"
-                    | b"playEvt"
-                    | b"stopEvt"
-                    | b"pauseEvt"
-                    | b"resumeEvt"
-                    | b"seekEvt"
-                    | b"nullEvt"
+        let attribute_name = match (namespace, local.as_ref()) {
+            (
+                crate::namespace::PRESENTATIONML_NAMESPACE
+                | crate::namespace::STRICT_PRESENTATIONML_NAMESPACE,
+                b"cNvPr",
+            ) => b"id".as_slice(),
+            (
+                crate::namespace::PRESENTATIONML_NAMESPACE
+                | crate::namespace::STRICT_PRESENTATIONML_NAMESPACE,
+                b"spTgt" | b"bldP" | b"bldDgm" | b"bldOleChart" | b"bldGraphic" | b"control",
             )
-        {
-            (true, b"objId".as_slice())
-        } else if (namespace == litchi_ooxml_common::xml::DRAWINGML_NAMESPACE
-            || namespace == litchi_ooxml_common::xml::STRICT_DRAWINGML_NAMESPACE)
-            && matches!(local.as_ref(), b"stCxn" | b"endCxn")
-        {
-            (true, b"id".as_slice())
-        } else {
-            (false, &[][..])
+            | (P14, b"bmkTgt") => b"spid".as_slice(),
+            (
+                P14,
+                b"triggerEvt" | b"playEvt" | b"stopEvt" | b"pauseEvt" | b"resumeEvt" | b"seekEvt"
+                | b"nullEvt",
+            ) => b"objId".as_slice(),
+            (
+                litchi_ooxml_common::xml::DRAWINGML_NAMESPACE
+                | litchi_ooxml_common::xml::STRICT_DRAWINGML_NAMESPACE,
+                b"stCxn" | b"endCxn",
+            ) => b"id".as_slice(),
+            _ => continue,
         };
-        if !accepted_namespace {
-            continue;
-        }
         for attribute in element.checked_attributes() {
             let attribute = attribute.map_err(|error| Error::Xml(error.to_string()))?;
             if attribute.key.as_ref() != attribute_name {
@@ -3437,9 +3528,17 @@ fn max_shape_reference_id(xml: &[u8]) -> Result<Option<u32>> {
             let value = attribute
                 .decoded_and_normalized_value(quick_xml::XmlVersion::Implicit1_0, reader.decoder())
                 .map_err(|error| Error::Xml(error.to_string()))?;
-            let value = litchi_drawingml::lexical::integer::<u32>(&value)
-                .map_err(|_| invalid("opened-presentation shape reference identity is invalid"))?;
-            maximum = Some(maximum.map_or(value, |current: u32| current.max(value)));
+            // ST_ShapeID also admits VML tokens such as _x0000_s1031.
+            // Only a complete decimal value reserves a DrawingML identity.
+            let Ok(value) = litchi_drawingml::lexical::integer::<u32>(&value) else {
+                continue;
+            };
+            if local.as_ref() == b"cNvPr" {
+                non_visual(value);
+            } else {
+                reference(value);
+                maximum = maximum.max(Some(value));
+            }
         }
     }
     Ok(maximum)
@@ -3478,61 +3577,6 @@ pub(crate) fn text_box_output_bound(
         });
     }
     Ok(output)
-}
-
-/// Stage one plain text-box fragment against an already selected slide.
-///
-/// The source-backed primary editor uses this small native path instead of
-/// constructing an eager package.  It shares the eager editor's identity
-/// allocation, conformance-aware authoring, lexical shape-tree splice, and
-/// scene readback checks.
-pub(crate) fn stage_text_box(
-    xml: &[u8],
-    preset: Option<litchi_drawingml::geom::Preset>,
-    text: &str,
-    bounds: (i64, i64, i64, i64),
-    max_output_bytes: usize,
-    shape_limits: crate::shape::Limits,
-) -> Result<(Vec<u8>, u32)> {
-    // Reject cheap caller errors before scene indexing or any fragment
-    // allocation. The fragment builder repeats these checks at its own
-    // boundary so future callers cannot bypass them.
-    validate_text_box_input(text, bounds)?;
-    // Admit the worst-case escaped fragment before parsing the scene or
-    // allocating the exact fragment. The exact post-escape length is checked
-    // again below before the lexical append.
-    let _output_bound = text_box_output_bound(xml.len(), text.len(), max_output_bytes)?;
-    let scene = crate::shape::Scene::read(xml, shape_limits)?;
-    let shape_id = next_shape_id(&scene, "text box")?;
-    let conformance = crate::media_parts::document_conformance(xml)?;
-    let fragment = text_shape_fragment(
-        preset,
-        text,
-        bounds,
-        shape_id,
-        conformance,
-        super::Limits::default(),
-    )?;
-    let output_len = xml.len().checked_add(fragment.len()).ok_or(Error::Limit {
-        kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::OutputBytes),
-        observed: usize::MAX,
-        maximum: max_output_bytes,
-    })?;
-    if output_len > max_output_bytes {
-        return Err(Error::Limit {
-            kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::OutputBytes),
-            observed: output_len,
-            maximum: max_output_bytes,
-        });
-    }
-    let output = super::xml::append_shape_with_limit(xml, fragment.as_bytes(), max_output_bytes)?;
-    if output.len() != output_len {
-        return Err(Error::Invalid(
-            "native text-box append changed the preflighted output size".into(),
-        ));
-    }
-    ensure_shape_id(&output, shape_id, "text box", shape_limits)?;
-    Ok((output, shape_id))
 }
 
 fn collect_transfer_shape_ids(
@@ -3606,7 +3650,7 @@ fn shape_transfer_refusal(kind: crate::ShapeTransferRefusal, _detail: impl Into<
 }
 
 fn plan_shape_identity_transfer(
-    destination: &crate::shape::Scene<'_>,
+    mut next: u32,
     source_ids: &BTreeSet<u32>,
 ) -> Result<HashMap<u32, u32>> {
     if source_ids.is_empty() {
@@ -3614,11 +3658,6 @@ fn plan_shape_identity_transfer(
             "opened-presentation transferred shape has no non-visual identities",
         ));
     }
-    let mut next = destination
-        .iter()
-        .filter_map(crate::shape::Shape::id)
-        .max()
-        .unwrap_or(1);
     let mut mapping = HashMap::new();
     mapping
         .try_reserve(source_ids.len())
@@ -3639,7 +3678,7 @@ fn resolve_snapshot_slide(source: &Snapshot, key: crate::slide::Selector<'_>) ->
     source.resolve_slide(key)
 }
 
-fn ensure_shape_id(
+pub(super) fn ensure_shape_id(
     xml: &[u8],
     shape_id: u32,
     label: &str,
@@ -3689,7 +3728,7 @@ fn validate_shape_text(text: &str, limits: super::Limits, label: &str) -> Result
     Ok(())
 }
 
-fn conformance_namespaces(
+pub(super) fn conformance_namespaces(
     conformance: crate::media_parts::Conformance,
 ) -> (&'static str, &'static str, &'static str) {
     match conformance {

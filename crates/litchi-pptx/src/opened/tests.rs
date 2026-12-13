@@ -4125,6 +4125,22 @@ fn general_shapes_picture_parts_and_modern_extensions_are_atomic_and_reversible(
 }
 
 #[test]
+fn shape_transfer_reserves_the_destination_tree_identity() -> Result<()> {
+    let source = opened_plain_slide_package()?.opened_presentation()?;
+    let mut destination = opened_plain_slide_package()?;
+    rewrite_slide_xml(&mut destination, 0, |xml| {
+        xml.replacen(r#"<p:cNvPr id="1""#, r#"<p:cNvPr id="50""#, 1)
+    })?;
+    let snapshot = destination.opened_presentation()?;
+    let mut transfer = snapshot.edit();
+    assert_eq!(
+        transfer.transfer_shape(&source, 0usize, 0usize, 0usize)?,
+        51
+    );
+    Ok(())
+}
+
+#[test]
 fn picture_shape_transfer_copies_relationship_closure_and_remaps_identity() -> Result<()> {
     let mut source_package = opened_two_slide_package()?;
     let source_root = source_package.opened_presentation()?;
@@ -6050,5 +6066,194 @@ fn extended_charts_are_chartex_parts_with_their_companions() -> Result<()> {
             .any(|part| part.partname().as_str().starts_with("/ppt/charts/")
                 || part.partname().as_str().starts_with("/ppt/embeddings/"))
     );
+    Ok(())
+}
+
+#[test]
+fn shape_transfer_preserves_inherited_drawing_namespace_and_text() -> Result<()> {
+    let mut source = opened_plain_slide_package()?;
+    rewrite_slide_xml(&mut source, 0, |xml| {
+        xml.replace("xmlns:a=", "xmlns=")
+            .replace("<a:", "<")
+            .replace("</a:", "</")
+    })?;
+    let source = source.opened_presentation()?;
+    let destination = opened_plain_slide_package()?;
+    let mut edit = destination.edit()?;
+    let id = edit.transfer_shape(&source, 0usize, 0usize, 0usize)?;
+    let changed = edit.commit()?.into_package();
+    let reopened = Package::from_bytes(&changed.to_bytes()?)?;
+    let xml = reopened
+        .opc
+        .get_part(&PackURI::new("/ppt/slides/slide1.xml").map_err(Error::Uri)?)?
+        .blob();
+    let scene = crate::shape::Scene::read(xml, crate::shape::Limits::DEFAULT)?;
+    let copied = scene.iter().find(|shape| shape.id() == Some(id)).unwrap();
+    assert_eq!(copied.text(), Some("Copy source"));
+    Ok(())
+}
+
+#[test]
+fn shape_transfer_refuses_mixed_conformance_without_publication() -> Result<()> {
+    let mut source = opened_plain_slide_package()?;
+    make_package_strict(&mut source)?;
+    let source = source.opened_presentation()?;
+    let destination = opened_plain_slide_package()?;
+    let mut edit = destination.edit()?;
+    assert_refused_kind!(
+        edit.transfer_shape(&source, 0usize, 0usize, 0usize),
+        litchi_core::edit::RefusalKind::UnsupportedContent
+    );
+    assert!(edit.commit()?.patch().is_noop());
+    Ok(())
+}
+
+#[test]
+fn shape_transfer_keeps_original_refusals_for_ignored_and_extension_payloads() -> Result<()> {
+    let endpoint = r#"<q:wrapper><a:stCxn id="3" idx="0"/></q:wrapper>"#;
+    let sibling = r#"<p:sp><p:nvSpPr><p:cNvPr id="3" name="Sibling"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/></p:sp>"#;
+    for local in [true, false] {
+        let mut source = opened_plain_slide_package()?;
+        rewrite_slide_xml(&mut source, 0, |xml| {
+            let xml = xml.replace("<p:spTree>", r#"<p:spTree xmlns:q="urn:vendor" xmlns:m="http://schemas.openxmlformats.org/markup-compatibility/2006">"#)
+                .replace("</p:spTree>", &format!("{sibling}</p:spTree>"));
+            if local {
+                xml.replacen("<p:sp>", r#"<p:sp xmlns:m="http://schemas.openxmlformats.org/markup-compatibility/2006" m:Ignorable="q">"#, 1)
+                    .replacen("<p:spPr>", &format!("{endpoint}<p:spPr>"), 1)
+            } else {
+                xml.replacen(
+                    "</p:sp>",
+                    &format!(
+                        r#"<p:extLst><p:ext uri="urn:test">{endpoint}</p:ext></p:extLst></p:sp>"#
+                    ),
+                    1,
+                )
+            }
+        })?;
+        let source = source.opened_presentation()?;
+        let destination = opened_plain_slide_package()?;
+        let original = destination.to_bytes()?;
+        let mut edit = destination.edit()?;
+        let result = edit
+            .transfer_shape(&source, 0usize, 0usize, 0usize)
+            .and_then(|_| edit.commit());
+        assert!(
+            result.is_err(),
+            "unexpected publication with local directive {local}"
+        );
+        assert_eq!(destination.to_bytes()?, original);
+    }
+    Ok(())
+}
+
+#[test]
+fn shape_transfer_uses_original_bytes_for_compatibility_destinations() -> Result<()> {
+    let source = opened_plain_slide_package()?.opened_presentation()?;
+    for (directives, payload) in [
+        (
+            r#" m:Ignorable="v""#,
+            "<v:other><p:extLst/></v:other><!--ProcessContent-->",
+        ),
+        (
+            "",
+            r#"<m:AlternateContent><m:Choice Requires="v"><p:extLst/></m:Choice><m:Fallback><p:extLst/></m:Fallback></m:AlternateContent>"#,
+        ),
+        (
+            r#" m:Ignorable="v" m:ProcessContent="v:wrapper""#,
+            "<v:wrapper><p:extLst/></v:wrapper>",
+        ),
+        (r#" m:MustUnderstand="a""#, ""),
+    ] {
+        let mut destination = opened_plain_slide_package()?;
+        rewrite_slide_xml(&mut destination, 0, |xml| {
+            let tree = format!(
+                r#"<p:spTree xmlns:v="urn:vendor" xmlns:m="http://schemas.openxmlformats.org/markup-compatibility/2006"{directives}>"#
+            );
+            xml.replace("<p:spTree>", &tree)
+                .replacen(r#"<p:cNvPr id="1""#, r#"<p:cNvPr id="40""#, 1)
+                .replace("</p:spTree>", &format!("{payload}</p:spTree>"))
+        })?;
+        let name = source.slides()[0].part_name();
+        let original = std::str::from_utf8(destination.opc.get_part(name)?.blob()).unwrap();
+        let src = std::str::from_utf8(source.package.get_part(name)?.blob()).unwrap();
+        let shape =
+            &src[src.find("<p:sp>").unwrap()..src.find("</p:sp>").unwrap() + "</p:sp>".len()];
+        let copied = shape.replace(
+            r#"id="2" name="TextBox""#,
+            r#"id="3" name="TextBox Copy 3""#,
+        );
+        let expected = original.replace("</p:spTree>", &format!("{copied}</p:spTree>"));
+        let mut edit = destination.edit()?;
+        assert_eq!(edit.transfer_shape(&source, 0usize, 0usize, 0usize)?, 3);
+        let result = edit.commit()?.into_package();
+        assert_eq!(
+            std::str::from_utf8(result.opc.get_part(name)?.blob()).unwrap(),
+            expected
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn shape_transfer_uses_original_closure_when_an_endpoint_has_compatibility_markup() -> Result<()> {
+    let mut source = opened_plain_slide_package()?;
+    rewrite_slide_xml(&mut source, 0, |xml| {
+        xml.replace("<p:sp>", r#"<p:sp xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:v="urn:vendor" mc:Ignorable="v">"#)
+            .replace("</p:spTree>", r#"<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="8" name="Link"/><p:cNvCxnSpPr><a:stCxn id="2" idx="0"/></p:cNvCxnSpPr><p:nvPr/></p:nvCxnSpPr><p:spPr/></p:cxnSp></p:spTree>"#)
+    })?;
+    let source = source.opened_presentation()?;
+    let mut destination = opened_plain_slide_package()?;
+    rewrite_slide_xml(&mut destination, 0, |xml| {
+        xml.replacen(r#"<p:cNvPr id="1""#, r#"<p:cNvPr id="40""#, 1)
+    })?;
+    let mut edit = destination.edit()?;
+    assert_eq!(edit.transfer_shape(&source, 0usize, 1usize, 0usize)?, 4);
+    Ok(())
+}
+
+#[test]
+fn plain_transfer_ignores_directive_names_in_text_comments_and_unused_bindings() -> Result<()> {
+    let mut source = opened_plain_slide_package()?;
+    rewrite_slide_xml(&mut source, 0, |xml| {
+        xml.replace("Copy source", "ProcessContent mc:Ignorable")
+            .replace("<p:spTree>", r#"<p:spTree xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><!--mc:MustUnderstand-->"#)
+    })?;
+    let mut destination = opened_plain_slide_package()?;
+    rewrite_slide_xml(&mut destination, 0, |xml| {
+        xml.replace("Copy source", "AlternateContent").replacen(
+            r#"<p:cNvPr id="1""#,
+            r#"<p:cNvPr id="40""#,
+            1,
+        )
+    })?;
+    let mut edit = destination.edit()?;
+    assert_eq!(
+        edit.transfer_shape(&source.opened_presentation()?, 0usize, 0usize, 0usize)?,
+        41
+    );
+    Ok(())
+}
+
+#[test]
+fn transferred_namespace_references_select_original_route_even_on_unselected_siblings() -> Result<()>
+{
+    for referenced_source in [true, false] {
+        let mut source = opened_plain_slide_package()?;
+        let mut destination = opened_plain_slide_package()?;
+        rewrite_slide_xml(&mut destination, 0, |xml| {
+            xml.replacen(r#"<p:cNvPr id="1""#, r#"<p:cNvPr id="40""#, 1)
+        })?;
+        let owner = if referenced_source {
+            &mut source
+        } else {
+            &mut destination
+        };
+        rewrite_slide_xml(owner, 0, |xml| {
+            xml.replace("</p:spTree>", r#"<p:sp xmlns:q="urn:&#97;"><p:nvSpPr><p:cNvPr id="3" name="Sibling"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/></p:sp></p:spTree>"#)
+        })?;
+        let mut edit = destination.edit()?;
+        let id = edit.transfer_shape(&source.opened_presentation()?, 0usize, 0usize, 0usize)?;
+        assert_eq!(id, if referenced_source { 3 } else { 4 });
+    }
     Ok(())
 }

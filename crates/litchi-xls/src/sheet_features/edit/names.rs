@@ -345,6 +345,11 @@ impl Edit {
         }
         let encoded = name.map(name_bytes).transpose()?;
         if let Some(name) = name {
+            // Existing binary references keep selecting their ordinal. Only a
+            // collision in the user-name directory can make a new label ambiguous.
+            use litchi_sheet::names::{NameBinding, NameScope};
+            let scope = NameScope::from_sheet(itab.checked_sub(1).map(usize::from));
+            let proposed = NameBinding::new(0, scope, None, name.to_owned());
             for &(i, r) in &labels {
                 if selected.is_some_and(|(index, _)| i == index) {
                     continue;
@@ -356,7 +361,7 @@ impl Edit {
                 if stream::u16_at(p, 8) != itab || p[0] & 0x20 != 0 {
                     continue;
                 }
-                if crate::defined_names::unicode_name_eq(&user_name(p)?, name) {
+                if proposed.same_identity(&NameBinding::new(i, scope, None, user_name(p)?)) {
                     return Err(invalid("a defined name already exists in this scope"));
                 }
             }

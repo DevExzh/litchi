@@ -117,6 +117,39 @@ fn run(c: &mut Criterion) {
             group.bench_function(BenchmarkId::new("set_100", count), |b| {
                 b.iter(|| black_box(file.batch(&sets, BatchMode::Atomic).unwrap()));
             });
+            if format == FileFormat::Pptx {
+                group.throughput(Throughput::Elements(count as u64));
+                group.bench_function(BenchmarkId::new("text", count), |b| {
+                    b.iter(|| black_box(file.text().unwrap()));
+                });
+                let shape = NewNode::wire("shape")
+                    .prop(Key::wire("width"), "2in")
+                    .prop(Key::wire("height"), "1in")
+                    .prop(Key::wire("text"), "Added text box");
+                let parent = "/slide[1]";
+                group.throughput(Throughput::Elements(1));
+                group.bench_function(BenchmarkId::new("add", count), |b| {
+                    b.iter(|| black_box(file.add(parent, shape.clone()).unwrap()));
+                });
+                group.throughput(Throughput::Elements(100));
+                group.bench_function(BenchmarkId::new("add_100_separate", count), |b| {
+                    b.iter(|| {
+                        let mut edited = file.clone();
+                        for _ in 0..100 {
+                            edited = edited.add(parent, shape.clone()).unwrap().file;
+                        }
+                        black_box(edited)
+                    });
+                });
+                let mut add = BatchItem::new("add");
+                add.parent = Some(parent.into());
+                add.kind = Some("shape".into());
+                add.props = Some(shape.props().clone());
+                let adds = vec![add; 100];
+                group.bench_function(BenchmarkId::new("add_100_atomic", count), |b| {
+                    b.iter(|| black_box(file.batch(&adds, BatchMode::Atomic).unwrap()));
+                });
+            }
             if format == FileFormat::Docx {
                 group.bench_function(BenchmarkId::new("append_100_separate", count), |b| {
                     b.iter(|| {
@@ -142,6 +175,11 @@ fn run(c: &mut Criterion) {
             group.bench_function(BenchmarkId::new("save", count), |b| {
                 b.iter(|| black_box(edited.to_bytes().unwrap()));
             });
+            if format == FileFormat::Pptx {
+                group.bench_function(BenchmarkId::new("save_reopen", count), |b| {
+                    b.iter(|| black_box(litchi::open_bytes(edited.to_bytes().unwrap()).unwrap()));
+                });
+            }
         }
         group.finish();
     }

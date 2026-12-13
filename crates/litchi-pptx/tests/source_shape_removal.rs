@@ -80,6 +80,10 @@ fn member(bytes: &[u8], name: &str) -> Vec<u8> {
 }
 
 fn rewrite_slide(bytes: &[u8], transform: impl FnOnce(Vec<u8>) -> Vec<u8>) -> Vec<u8> {
+    rewrite_member(bytes, SLIDE, transform)
+}
+
+fn rewrite_member(bytes: &[u8], part: &str, transform: impl FnOnce(Vec<u8>) -> Vec<u8>) -> Vec<u8> {
     let archive =
         ArchiveReader::new(bytes, soapberry_zip::office::ArchiveLimits::default()).unwrap();
     let names = archive.file_names().map(str::to_owned).collect::<Vec<_>>();
@@ -88,7 +92,7 @@ fn rewrite_slide(bytes: &[u8], transform: impl FnOnce(Vec<u8>) -> Vec<u8>) -> Ve
         StreamingArchiveWriter::new(soapberry_zip::office::StreamingArchiveLimits::default());
     for name in names {
         let payload = archive.read(&name).unwrap();
-        if name == SLIDE {
+        if name == part {
             writer
                 .write_stored(&name, &transform.take().unwrap()(payload))
                 .unwrap();
@@ -762,4 +766,586 @@ fn repeated_group_removals_round_once_and_replay_from_the_original_coordinates()
             33
         );
     }
+}
+
+mod namespace_declarations {
+    use super::*;
+
+    const SAMPLE: &[u8] = include_bytes!("../../../test-data/ooxml/pptx/sample.pptx");
+    const CONNECTORS: &[u8] =
+        include_bytes!("../../../test-data/ooxml/pptx/connectorConnection.pptx");
+    const PML: &str = "http://schemas.openxmlformats.org/presentationml/2006/main";
+    const DML: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
+
+    // Vary declarations without changing character data, relationship IDs or
+    // embedded payloads. Default namespaces qualify elements only.
+    fn spelling(xml: &str, prefix: &str, uri: &str, alias: &str) -> String {
+        let ns = if alias.is_empty() {
+            String::new()
+        } else {
+            format!(":{alias}")
+        };
+        let name = if alias.is_empty() {
+            String::new()
+        } else {
+            format!("{alias}:")
+        };
+        xml.replace(
+            &format!(r#"xmlns:{prefix}="{uri}""#),
+            &format!(r#"xmlns{ns}="{uri}""#),
+        )
+        .replace(&format!("<{prefix}:"), &format!("<{name}"))
+        .replace(&format!("</{prefix}:"), &format!("</{name}"))
+    }
+
+    fn add_twice(bytes: &[u8], next: u32) -> Vec<u8> {
+        let mut package = open_source(bytes);
+        for id in [next, next + 1] {
+            let mut edit = package.edit().unwrap();
+            assert_eq!(edit.add_text_box(0, "New", (0, 0, 100, 100)).unwrap(), id);
+            let (updated, patch) = edit.commit().unwrap().into_parts();
+            let patch = transported(&patch);
+            assert_eq!(
+                package
+                    .apply(&patch)
+                    .unwrap()
+                    .into_package()
+                    .to_bytes()
+                    .unwrap(),
+                updated.to_bytes().unwrap()
+            );
+            assert_eq!(
+                updated
+                    .apply(&transported(&patch.inverse()))
+                    .unwrap()
+                    .into_package()
+                    .to_bytes()
+                    .unwrap(),
+                package.to_bytes().unwrap()
+            );
+            package = updated;
+        }
+        member(&package.to_bytes().unwrap(), SLIDE)
+    }
+
+    #[test]
+    fn tracked_slides_keep_identity_and_text_under_literal_prefix_rewrites() {
+        for (bytes, next) in [(SAMPLE, 2051), (CONNECTORS, 10)] {
+            let ids = shape_ids(bytes);
+            let texts = source_texts(&open_source(bytes));
+            for (prefix, uri) in [("p", PML), ("a", DML)] {
+                for alias in [prefix, "other", ""] {
+                    let rewritten = rewrite_slide(bytes, |xml| {
+                        spelling(std::str::from_utf8(&xml).unwrap(), prefix, uri, alias)
+                            .into_bytes()
+                    });
+                    assert_eq!(shape_ids(&rewritten), ids);
+                    assert_eq!(source_texts(&open_source(&rewritten)), texts);
+                    add_twice(&rewritten, next);
+                }
+            }
+        }
+    }
+
+    const OFFICE: &[u8] =
+        include_bytes!("../../../test-data/microsoft-office/powerpoint/powerpoint-text-table.pptx");
+
+    fn redeclare(part: &str, tag: &str, uri: &str) -> Vec<u8> {
+        rewrite_member(OFFICE, part, |data| {
+            let xml = std::str::from_utf8(&data).unwrap();
+            assert!(xml.contains(&format!("<{tag}>")));
+            xml.replace(&format!("<{tag}>"), &format!(r#"<{tag} xmlns:a="{uri}">"#))
+                .into_bytes()
+        })
+    }
+
+    #[test]
+    fn local_declarations_keep_notes_and_scene_text_lexical() {
+        for (uri, visible) in [
+            (DML.to_owned(), true),
+            (DML.replace("/main", "/ma&#x69;n"), false),
+        ] {
+            let bytes = redeclare("ppt/notesSlides/notesSlide1.xml", "p:txBody", &uri);
+            let source = open_source(&bytes);
+            let page = source
+                .presentation()
+                .unwrap()
+                .slide(Position::new(0))
+                .unwrap()
+                .notes()
+                .unwrap()
+                .unwrap();
+            let marker = |text: &str| text.contains("PPT_NOTES_001");
+            assert_eq!(page.text().is_some_and(marker), visible);
+            assert_eq!(
+                page.scene()
+                    .views()
+                    .any(|shape| shape.text().is_some_and(marker)),
+                visible
+            );
+            let package = Package::from_bytes(&bytes).unwrap();
+            let eager = package.presentation().unwrap();
+            let slide = eager.slide(0).unwrap().unwrap();
+            assert_eq!(
+                slide.notes().unwrap().unwrap().text().is_some_and(marker),
+                visible
+            );
+        }
+    }
+
+    #[test]
+    fn local_declarations_keep_shape_and_cell_text_lexical() {
+        for (uri, visible) in [
+            (DML.to_owned(), true),
+            (DML.replace("/main", "/ma&#105;n"), false),
+        ] {
+            let bytes = redeclare("ppt/slides/slide3.xml", "a:t", &uri);
+            let source = open_source(&bytes);
+            let scene = source
+                .presentation()
+                .unwrap()
+                .slide(Position::new(2))
+                .unwrap()
+                .scene()
+                .unwrap();
+            let title = scene
+                .iter()
+                .find(|h| h.view().text_body().unwrap().is_some())
+                .unwrap();
+            assert_eq!(
+                title
+                    .view()
+                    .text()
+                    .unwrap_or_default()
+                    .contains("Native table"),
+                visible
+            );
+            assert_eq!(
+                title
+                    .view()
+                    .text_body()
+                    .unwrap()
+                    .unwrap()
+                    .text()
+                    .contains("Native table"),
+                visible
+            );
+            let frame = scene
+                .iter()
+                .find(|h| matches!(h.view(), litchi_pptx::shape::Shape::Table(_)))
+                .unwrap();
+            let table = frame.table().unwrap();
+            let row = table.rows().unwrap()[0];
+            let cell = row.cells().unwrap()[0];
+            assert_eq!(cell.text().unwrap(), if visible { "Item" } else { "" });
+            assert_eq!(
+                cell.text_body().unwrap().unwrap().text(),
+                if visible { "Item" } else { "" }
+            );
+        }
+    }
+
+    #[test]
+    fn unused_undefined_binding_is_readable_but_refuses_id_allocation() {
+        let bytes = rewrite_slide(SAMPLE, |data| {
+            String::from_utf8(data)
+                .unwrap()
+                .replace(
+                    "<p:spTree>",
+                    r#"<p:spTree xmlns:unused="urn:&unresolved;">"#,
+                )
+                .into_bytes()
+        });
+        let source = open_source(&bytes);
+        assert_eq!(source_texts(&source), source_texts(&open_source(SAMPLE)));
+        let mut edit = source.edit().unwrap();
+        assert!(matches!(
+            edit.add_text_box(0, "New", (0, 0, 100, 100)),
+            Err(litchi_pptx::Error::Xml(_))
+        ));
+        assert_eq!(source.to_bytes().unwrap(), bytes);
+    }
+
+    #[test]
+    fn malformed_declarations_preserve_read_results_and_error_kinds() {
+        for value in ["urn:&unresolved;", "urn:&#x110000;", ""] {
+            for prefix in ["unused", "default", "p", "a", "r"] {
+                for part in [
+                    "ppt/presentation.xml",
+                    SLIDE,
+                    "ppt/notesSlides/notesSlide1.xml",
+                    "ppt/slideLayouts/slideLayout1.xml",
+                    "ppt/slideMasters/slideMaster1.xml",
+                ] {
+                    let bytes = rewrite_member(OFFICE, part, |data| {
+                        let mut xml = String::from_utf8(data).unwrap();
+                        let start = xml.find("<p:").unwrap();
+                        let end = start + xml[start..].find('>').unwrap();
+                        let attr = if prefix == "default" {
+                            "xmlns".to_string()
+                        } else {
+                            format!("xmlns:{prefix}")
+                        };
+                        let needle = format!(" {attr}=\"");
+                        if let Some(offset) = xml[start..end].find(&needle) {
+                            let begin = start + offset + needle.len();
+                            let finish = begin + xml[begin..].find('"').unwrap();
+                            xml.replace_range(begin..finish, value);
+                        } else {
+                            let pos = start + xml[start..].find(' ').unwrap();
+                            xml.insert_str(pos, &format!(r#" {attr}="{value}""#));
+                        }
+                        xml.into_bytes()
+                    });
+                    let result = SourcePackage::from_read_at(Arc::new(OwnedSource::new(bytes)))
+                        .and_then(|s| s.presentation());
+                    if part == "ppt/presentation.xml"
+                        && matches!(prefix, "p" | "r")
+                        && !value.is_empty()
+                    {
+                        assert!(matches!(
+                            result.and_then(|p| p.slide_count()),
+                            Err(litchi_pptx::Error::Invalid(_))
+                        ));
+                        continue;
+                    }
+                    let presentation = result.unwrap();
+                    assert_eq!(presentation.slide_count().unwrap(), 3);
+                    let slide = presentation.slide(Position::new(0)).unwrap();
+                    let scene = slide.scene();
+                    let notes = slide.notes();
+                    if part == SLIDE && !(prefix == "default" && value.is_empty()) {
+                        if prefix == "p" && !value.is_empty() {
+                            assert!(matches!(scene, Err(litchi_pptx::Error::Invalid(_))));
+                        } else {
+                            assert!(matches!(
+                                scene,
+                                Err(litchi_pptx::Error::MarkupCompatibility(_))
+                            ));
+                        }
+                        assert!(matches!(
+                            notes,
+                            Err(litchi_pptx::Error::MarkupCompatibility(_))
+                        ));
+                        continue;
+                    }
+                    assert_eq!(scene.unwrap().len(), 2);
+                    match (part, prefix, value) {
+                        ("ppt/notesSlides/notesSlide1.xml", "p", _)
+                        | ("ppt/notesSlides/notesSlide1.xml", "a", "")
+                        | ("ppt/presentation.xml", "p" | "a" | "r", "") => {
+                            assert!(matches!(notes, Err(litchi_pptx::Error::Invalid(_))));
+                        },
+                        ("ppt/notesSlides/notesSlide1.xml", "a", _) => {
+                            assert!(notes.unwrap().unwrap().text().is_none());
+                        },
+                        _ => assert!(
+                            notes
+                                .unwrap()
+                                .unwrap()
+                                .text()
+                                .unwrap()
+                                .contains("PPT_NOTES_001")
+                        ),
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn assert_published_source_patch(
+    source: &SourcePackage,
+    after: &SourcePackage,
+    patch: &SourcePatch,
+) {
+    let before = source.to_bytes().unwrap();
+    let published = after.to_bytes().unwrap();
+    let forward = transported(patch);
+    let inverse = transported(&patch.inverse());
+    let applied = source.apply(&forward).unwrap().into_package();
+    assert_eq!(applied.to_bytes().unwrap(), published);
+    assert_eq!(
+        applied
+            .apply(&inverse)
+            .unwrap()
+            .into_package()
+            .to_bytes()
+            .unwrap(),
+        before
+    );
+    assert_eq!(
+        members(
+            &open_source(&published)
+                .apply(&inverse)
+                .unwrap()
+                .into_package()
+                .to_bytes()
+                .unwrap()
+        ),
+        members(&before)
+    );
+}
+
+fn connector_deck(tag: &str, main: &str) -> Vec<u8> {
+    let before = fixture(1, 2);
+    let target = shape_ids(&before)[0];
+    let connector = format!(
+        r#"<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="8" name="Connector"/><p:cNvCxnSpPr><d:{tag} xmlns:d="http://schemas.openxmlformats.org/drawingml/2006/{main}" id="{target}" idx="0"/></p:cNvCxnSpPr><p:nvPr/></p:nvCxnSpPr><p:spPr/></p:cxnSp>"#
+    );
+    inject(&before, "</p:spTree>", &connector)
+}
+
+#[test]
+fn connector_targets_are_protected_at_staging_in_both_editors() {
+    for tag in ["stCxn", "endCxn"] {
+        for spelling in ["main", "m&#97;in", "ma&#x69;n"] {
+            let bytes = connector_deck(tag, spelling);
+            let source = open_source(&bytes);
+            let mut edit = source.edit().unwrap();
+            edit.set_shape_text(0, 1usize, "kept").unwrap();
+            let error = edit.remove_shape(0, 0usize).unwrap_err();
+            assert_eq!(
+                error.refusal().unwrap().kind(),
+                litchi_core::edit::RefusalKind::UnsupportedTarget
+            );
+            let (after, patch) = edit.commit().unwrap().into_parts();
+            assert_eq!(source_texts(&after)[1], "kept");
+            assert_published_source_patch(&source, &after, &patch);
+            assert_eq!(source.to_bytes().unwrap(), bytes);
+
+            let eager = Package::from_reader(std::io::Cursor::new(bytes)).unwrap();
+            let mut edit = eager.edit().unwrap();
+            let error = edit.remove_shape(0usize, 0usize).unwrap_err();
+            assert_eq!(
+                error.refusal().unwrap().kind(),
+                litchi_core::edit::RefusalKind::UnsupportedTarget
+            );
+            assert!(edit.commit().unwrap().patch().is_noop());
+        }
+    }
+}
+
+#[test]
+fn removal_staging_checks_the_restored_tree_before_publication() {
+    let bytes = fixture(1, 2);
+    let id = shape_ids(&bytes)[0];
+    let duplicate = rewrite_slide(&bytes, |xml| {
+        String::from_utf8(xml)
+            .unwrap()
+            .replacen(r#"<p:cNvPr id="1""#, &format!(r#"<p:cNvPr id="{id}""#), 1)
+            .into_bytes()
+    });
+    assert_ne!(duplicate, bytes);
+    assert_source_remove_refused(&duplicate);
+    let misplaced = rewrite_slide(&bytes, |xml| {
+        String::from_utf8(xml)
+            .unwrap()
+            .replacen("<p:sp>", "<p:extLst/><p:sp>", 1)
+            .into_bytes()
+    });
+    assert_source_remove_refused(&misplaced);
+    let source = open_source(&misplaced);
+    let mut edit = source.edit().unwrap();
+    assert!(edit.add_text_box(0, "new", (0, 0, 100, 100)).is_err());
+    assert!(edit.commit().unwrap().patch().is_noop());
+}
+
+#[test]
+fn published_shape_edits_and_transfers_replay_in_both_directions() {
+    let mut decks = vec![
+        fixture(1, 3),
+        with_grouped_first_shape_and_internal_connector(&fixture(1, 2)),
+    ];
+    for tag in ["stCxn", "endCxn"] {
+        for spelling in ["main", "m&#97;in", "ma&#x69;n"] {
+            decks.push(connector_deck(tag, spelling));
+        }
+    }
+    decks.push(inject(&fixture(1, 2), "</p:spTree>", "<p:extLst/>"));
+    decks.push(rewrite_slide(&fixture(1, 2), |xml| {
+        let marker =
+            r#"<p:spTree xmlns:m="http://schemas.openxmlformats.org/markup-compatibility/2006">"#;
+        String::from_utf8(xml)
+            .unwrap()
+            .replace("<p:spTree>", marker)
+            .into_bytes()
+    }));
+    decks.push(rewrite_slide(&fixture(1, 2), |xml| {
+        String::from_utf8(xml)
+            .unwrap()
+            .replace(
+                "slide 0 shape 0",
+                "http://schemas.openxmlformats.org/markup-compatibility/2006",
+            )
+            .into_bytes()
+    }));
+    let destination = Package::from_reader(std::io::Cursor::new(fixture(1, 1))).unwrap();
+    let original = destination.to_bytes().unwrap();
+    let mut published = 0;
+    let mut transfers = 0;
+    for bytes in decks {
+        let source = open_source(&bytes);
+        let other = Package::from_reader(std::io::Cursor::new(bytes.clone()))
+            .unwrap()
+            .opened_presentation()
+            .unwrap();
+        for index in 0..shape_ids(&bytes).len() {
+            for op in 0..5 {
+                let mut edit = source.edit().unwrap();
+                let staged = match op {
+                    0 => edit.remove_shape(0, index).map(|_| ()),
+                    1 => edit.set_shape_text(0, index, "new").map(|_| ()),
+                    2 => edit.add_text_box(0, "added", (0, 0, 100, 100)).map(|_| ()),
+                    3 => edit
+                        .remove_shape(0, index)
+                        .and_then(|_| edit.add_text_box(0, "new", (0, 0, 100, 100)))
+                        .map(|_| ()),
+                    _ => edit
+                        .add_text_box(0, "new", (0, 0, 100, 100))
+                        .and_then(|_| edit.remove_shape(0, index))
+                        .map(|_| ()),
+                };
+                if staged.is_err() {
+                    continue;
+                }
+                let (after, patch) = edit.commit().unwrap().into_parts();
+                if op == 1
+                    && source
+                        .presentation()
+                        .unwrap()
+                        .slide(0)
+                        .unwrap()
+                        .scene()
+                        .unwrap()
+                        .is_rewritten()
+                {
+                    for direction in [&patch, &patch.inverse()] {
+                        let error = direction.to_bytes().unwrap_err();
+                        let refusal = error.refusal().unwrap();
+                        assert_eq!(
+                            refusal.kind(),
+                            litchi_core::edit::RefusalKind::UnsupportedOperation
+                        );
+                        assert_eq!(refusal.operation(), "set_shape_text");
+                    }
+                    let undo = after.apply(&patch.inverse()).unwrap().into_package();
+                    assert!(undo.to_bytes().unwrap() == bytes);
+                } else {
+                    assert_published_source_patch(&source, &after, &patch);
+                    published += 1;
+                }
+            }
+            let mut edit = destination.edit().unwrap();
+            if edit.transfer_shape(&other, 0usize, index, 0usize).is_err() {
+                continue;
+            }
+            let (after, patch) = edit.commit().unwrap().into_parts();
+            let decode = |patch: &litchi_pptx::opened::Patch| {
+                litchi_pptx::opened::Patch::from_bytes(
+                    &patch.to_bytes().unwrap(),
+                    litchi_pptx::opened::Limits::default(),
+                )
+                .unwrap()
+            };
+            let applied = destination.apply(&decode(&patch)).unwrap().into_package();
+            assert_eq!(applied.to_bytes().unwrap(), after.to_bytes().unwrap());
+            assert_eq!(
+                applied
+                    .apply(&decode(&patch.inverse()))
+                    .unwrap()
+                    .into_package()
+                    .to_bytes()
+                    .unwrap(),
+                original
+            );
+            transfers += 1;
+        }
+        assert_eq!(source.to_bytes().unwrap(), bytes);
+    }
+    assert!(
+        published >= 106 && transfers >= 29,
+        "{published} edits, {transfers} transfers"
+    );
+}
+
+#[test]
+fn drawing_ids_skip_tokens_but_reserve_decimal_references() {
+    let initial = fixture(1, 2);
+    let next = shape_ids(&initial).into_iter().max().unwrap() + 1;
+    for (value, expected) in [
+        ("_x0000_s1031", next),
+        ("CheckBox1", next),
+        ("name", next),
+        (" +01031 ", 1032),
+        ("&#x31;031", 1032),
+    ] {
+        for prefix in ["main", "ma&#x69;n"] {
+            let controls = format!(
+                r#"<p:controls><q:control xmlns:q="http://schemas.openxmlformats.org/presentationml/2006/{prefix}" spid="{value}" name="Option"/></p:controls>"#
+            );
+            let bytes = inject(&initial, "</p:cSld>", &controls);
+            let source = open_source(&bytes);
+            let mut edit = source.edit().unwrap();
+            assert_eq!(
+                edit.add_text_box(0, "new", (0, 0, 100, 100)).unwrap(),
+                expected
+            );
+            let (after, patch) = edit.commit().unwrap().into_parts();
+            assert_published_source_patch(&source, &after, &patch);
+        }
+    }
+}
+
+#[test]
+fn undecodable_bindings_never_enter_the_text_slot_cache() {
+    let bytes = rewrite_slide(&fixture(1, 2), |xml| {
+        String::from_utf8(xml)
+            .unwrap()
+            .replace(
+                "<p:spTree>",
+                r#"<p:spTree xmlns:unused="urn:&unresolved;">"#,
+            )
+            .into_bytes()
+    });
+    let source = open_source(&bytes);
+    for text in ["plain", "again", "A & B"] {
+        let mut edit = source.edit().unwrap();
+        assert!(matches!(
+            edit.set_shape_text(0, 0usize, text),
+            Err(litchi_pptx::Error::Xml(_))
+        ));
+        assert!(edit.commit().unwrap().patch().is_noop());
+    }
+    assert_eq!(source.to_bytes().unwrap(), bytes);
+}
+
+#[test]
+fn a_noncanonical_text_box_can_be_saved_but_never_encoded_as_a_canonical_append() {
+    let source = open_source(&fixture(1, 2));
+    let original = source.to_bytes().unwrap();
+    let mut edit = source.edit().unwrap();
+    edit.add_text_box(0, "added", (0, 0, 100, 100)).unwrap();
+    edit.set_shape_text(0, 2usize, "two\nlines").unwrap();
+    let (after, patch) = edit.commit().unwrap().into_parts();
+    assert_eq!(
+        source_texts(&open_source(&after.to_bytes().unwrap()))[2],
+        "two\nlines"
+    );
+    for direction in [&patch, &patch.inverse()] {
+        let error = direction.to_bytes().unwrap_err();
+        assert_eq!(
+            error.refusal().unwrap().kind(),
+            litchi_core::edit::RefusalKind::UnsupportedOperation
+        );
+    }
+    assert!(
+        after
+            .apply(&patch.inverse())
+            .unwrap()
+            .into_package()
+            .to_bytes()
+            .unwrap()
+            == original
+    );
 }

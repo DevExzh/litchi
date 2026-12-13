@@ -10,7 +10,9 @@
 
 use litchi_core::selector::{CellRange, Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
+use litchi_sheet::names::{BuiltinName, NameBinding, NameScope, NameTable};
 use litchi_xlsb::formula::Range;
+use litchi_xlsb::named_ranges::Entry as NameEntry;
 use litchi_xlsb::sheet::Selector as NativeSelector;
 
 use super::Nav;
@@ -157,6 +159,28 @@ fn named_range_path(index: usize) -> Path<'static> {
     Path::from_steps([Step::new("namedrange").with(Predicate::Index(Position::new(index)))])
 }
 
+fn binding(entry: &NameEntry, ordinal: usize) -> Result<NameBinding> {
+    let scope = NameScope::from_sheet(entry.scope);
+    let builtin = entry
+        .built_in
+        .then(|| BuiltinName::from_name(&entry.name))
+        .flatten();
+    let identity = NameBinding::new(ordinal, scope, builtin, entry.name.clone());
+    if (entry.built_in && builtin.is_none())
+        || (!entry.built_in
+            && NameBinding::from_xml(ordinal, scope, &entry.name)
+                .builtin
+                .is_some())
+    {
+        return Err(Error::new(
+            Code::UnsupportedCapability,
+            "this defined name has no unambiguous editable spelling",
+        )
+        .with_format(FileFormat::Xlsb));
+    }
+    Ok(identity)
+}
+
 /// `add` of a `namedrange` under the workbook.
 pub(super) fn add_named_range(
     file: &Xlsb,
@@ -181,10 +205,14 @@ pub(super) fn add_named_range(
         .map(|scope| sheet_position(file, &scope, "scope"))
         .transpose()?;
     let entries = file.defined_name_entries()?;
-    let index = entries
-        .iter()
-        .position(|entry| entry.scope == scope && entry.name.to_uppercase() == name.to_uppercase())
-        .unwrap_or(entries.len());
+    let mut table = NameTable::default();
+    for (i, entry) in entries.iter().enumerate() {
+        table.push_binding(binding(entry, i)?);
+    }
+    let identity = NameBinding::from_xml(0, NameScope::from_sheet(scope), &name);
+    let index = table
+        .declaration(&identity)
+        .map_or(entries.len(), |entry| entry.ordinal);
     let mut edit = edit(file, limits)?;
     edit.set_defined_name(
         &name,
@@ -202,10 +230,7 @@ fn internal_missing_tab() -> Error {
 }
 
 /// The defined name a target path selects, if it selects one.
-fn selected_name(
-    file: &Xlsb,
-    target: &TargetArg<'_>,
-) -> Result<Option<litchi_xlsb::named_ranges::Entry>> {
+fn selected_name(file: &Xlsb, target: &TargetArg<'_>) -> Result<Option<NameBinding>> {
     let Some(path) = target.path() else {
         return Ok(None);
     };
@@ -224,7 +249,17 @@ fn selected_name(
     let Item::NamedRange(index) = node.item() else {
         return Ok(None);
     };
-    Ok(file.defined_name_entries()?.get(*index).cloned())
+    file.defined_name_entries()?
+        .get(*index)
+        .map(|entry| binding(entry, *index))
+        .transpose()
+}
+
+fn selector(scope: NameScope) -> Option<NativeSelector<'static>> {
+    match scope {
+        NameScope::Workbook => None,
+        NameScope::Sheet(i) => Some(i.into()),
+    }
 }
 
 /// `set` of a defined name's `ref`; `None` for targets that are not names.
@@ -248,8 +283,8 @@ pub(super) fn try_set_named_range(
     let (sheet, range) = parse_reference(file, &reference)?;
     let mut edit = edit(file, limits)?;
     edit.set_defined_name(
-        &entry.name,
-        entry.scope.map(NativeSelector::from),
+        &entry.formula_spelling(),
+        selector(entry.scope),
         NativeSelector::from(sheet),
         range,
     )
@@ -268,7 +303,7 @@ pub(super) fn try_remove_named_range(
         return Ok(None);
     };
     let mut edit = edit(file, limits)?;
-    edit.remove_defined_name(&entry.name, entry.scope.map(NativeSelector::from))
+    edit.remove_defined_name(&entry.formula_spelling(), selector(entry.scope))
         .map_err(name_error)?
         .ok_or_else(internal_missing_tab)?;
     commit(file, edit, limits).map(Some)

@@ -257,11 +257,17 @@ impl DefinedNameSlot {
     }
 
     /// Symbol table entry. Macro slots intentionally remain `None`.
-    pub(crate) fn formula_symbol(&self) -> Option<(String, Option<usize>)> {
+    pub(crate) fn formula_symbol(&self) -> Option<litchi_sheet::names::NameBinding> {
+        use litchi_sheet::names::{BuiltinName, NameBinding, NameScope};
         (!(self.function || self.vba_procedure || self.procedure)).then(|| {
-            (
+            NameBinding::new(
+                self.record_index.saturating_sub(1) as usize,
+                NameScope::from_sheet(self.itab.checked_sub(1).map(usize::from)),
+                match self.kind {
+                    DefinedNameKind::BuiltIn(b) => BuiltinName::from_name(b.canonical_name()),
+                    _ => None,
+                },
                 self.name.clone(),
-                (self.itab != 0).then(|| usize::from(self.itab - 1)),
             )
         })
     }

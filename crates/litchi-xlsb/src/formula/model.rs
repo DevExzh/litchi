@@ -491,3 +491,14 @@ mod tests {
         }
     }
 }
+
+impl Token {
+    /// Zero-based workbook name ordinal selected by this PtgName.
+    pub fn name_ordinal(&self) -> Option<usize> {
+        if let Self::Name(index) = self {
+            index.checked_sub(1).and_then(|i| usize::try_from(i).ok())
+        } else {
+            None
+        }
+    }
+}

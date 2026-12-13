@@ -115,7 +115,7 @@ fn test_add_named_range() {
     ]);
     workbook.add_named_range(named_range);
     assert_eq!(workbook.named_ranges.len(), 1);
-    assert_eq!(workbook.named_ranges[0].name, "TestRange");
+    assert_eq!(workbook.named_ranges[0].definition.name, "TestRange");
 }
 
 #[test]

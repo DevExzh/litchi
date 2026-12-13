@@ -2,11 +2,9 @@
 //!
 //! A cell's appearance is the workbook-global extended format (XF) its
 //! record names (`[MS-XLS]` 2.4.353).  A format change reads the cell's
-//! effective 20-byte XF payload, rewrites the alignment, border-style and
-//! fill fields it names, and reuses an identical effective XF or authors a
-//! new one.  The XF's six-byte font, number-format and protection prefix is
-//! kept, so the existing resource-dependency rule admits the new XF; font,
-//! number-format and protection changes are therefore outside this edit.
+//! effective 20-byte XF payload, updates the requested fields, and
+//! reuses an identical XF or authors a new one with the same font, number
+//! format and parent style.
 //! A changed XF drops its `fHasXFExt` flag: the authored resource carries no
 //! `XFExt` extension, so its palette fields are authoritative.
 
@@ -28,6 +26,10 @@ use litchi_core::binary;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct FormatChange {
+    /// Whether the cell is locked when its worksheet is protected.
+    pub locked: Option<bool>,
+    /// Whether the cell's formula is hidden when its worksheet is protected.
+    pub formula_hidden: Option<bool>,
     /// Horizontal alignment (`alc`).
     pub horizontal: Option<HorizontalAlignment>,
     /// Vertical alignment (`alcV`).
@@ -72,6 +74,7 @@ const HAS_XF_EXT: u32 = 1 << 25;
 const ATTRIBUTE_ALIGNMENT: u8 = 1 << 4;
 const ATTRIBUTE_BORDER: u8 = 1 << 5;
 const ATTRIBUTE_PATTERN: u8 = 1 << 6;
+const ATTRIBUTE_PROTECTION: u8 = 1 << 7;
 
 /// The workbook palette from the globals' `Palette` record, or the BIFF8
 /// default palette.
@@ -108,7 +111,12 @@ fn set_bits(value: u32, shift: u32, width: u32, field: u32) -> u32 {
 }
 
 /// Apply `change` to a 20-byte XF payload.
-pub(super) fn apply(payload: &[u8], change: &FormatChange, palette: &Palette) -> Result<Vec<u8>> {
+pub(super) fn apply(
+    payload: &[u8],
+    change: &FormatChange,
+    palette: &Palette,
+    parent_flags: impl FnOnce(u16) -> Option<u8>,
+) -> Result<Vec<u8>> {
     if payload.len() != 20 {
         return Err(Error::InvalidData(
             "BIFF8 XF payload must be exactly 20 bytes".into(),
@@ -121,6 +129,39 @@ pub(super) fn apply(payload: &[u8], change: &FormatChange, palette: &Palette) ->
     }
     let mut output = payload.to_vec();
     let mut attributes = output[9];
+    if change.locked.is_some() || change.formula_hidden.is_some() {
+        let flags = binary::read_u16_le_at(payload, 4)?;
+        if flags & 4 != 0 {
+            return Err(Error::UnsupportedFeature(
+                "cell protection requires a cell XF".into(),
+            ));
+        }
+        let local = attributes & ATTRIBUTE_PROTECTION != 0;
+        let parent = parent_flags(flags >> 4).ok_or_else(|| {
+            Error::UnsupportedFeature(
+                "cell protection refers to a missing or invalid parent style XF".into(),
+            )
+        })?;
+        let effective = crate::number_format::protection_source(
+            payload[4],
+            local,
+            || Some(parent),
+            |bits| (bits & 1 != 0, bits & 2 != 0),
+        );
+        let locked = change.locked.unwrap_or(effective & 1 != 0);
+        let hidden = change.formula_hidden.unwrap_or(effective & 2 != 0);
+        let protection = u8::from(locked) | (u8::from(hidden) << 1);
+        if protection != effective & 3 {
+            if binary::read_u32_le_at(payload, 14)? & HAS_XF_EXT != 0 {
+                return Err(Error::UnsupportedFeature(
+                    "changing protection on an extended XF requires its formatting extension"
+                        .into(),
+                ));
+            }
+            output[4] = (payload[4] & !3) | protection;
+            attributes |= ATTRIBUTE_PROTECTION;
+        }
+    }
     let mut alignment = output[6];
     if let Some(horizontal) = change.horizontal {
         alignment = (alignment & !0x07) | horizontal.code();

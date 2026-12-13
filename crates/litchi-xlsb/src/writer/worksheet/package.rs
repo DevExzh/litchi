@@ -82,7 +82,13 @@ impl Worksheet {
         self.write_page_setup(writer)?;
 
         // Write data validations if present
-        if !self.data_validations.is_empty() {
+        if !self.validation_payloads.is_empty() && writer.limits() == crate::raw::Limits::DEFAULT {
+            crate::writer::data_validation::write_prepared(
+                writer,
+                &self.validation_payloads,
+                self.data_validation_settings,
+            )?;
+        } else if !self.data_validations.is_empty() {
             crate::writer::data_validation::write_data_validations(
                 writer,
                 &self.data_validations,

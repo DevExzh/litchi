@@ -462,6 +462,19 @@ fn write_office_extension(output: &mut BoundedXml, value: &Extension) -> Result<
 
 /// Loads media pictures and validates their complete internal OPC resource graph.
 fn parse_document(xml: &[u8], limits: Limits) -> Result<Node> {
+    Ok(read_document::<true>(xml, limits)?.0)
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct XmlUsage {
+    pub(crate) events: usize,
+    pub(crate) nodes: usize,
+    pub(crate) strings: usize,
+}
+
+/// Conformance uses the same validation as the media tree reader. Only the
+/// root's expanded name survives that traversal.
+fn read_document<const TREE: bool>(xml: &[u8], limits: Limits) -> Result<(Node, XmlUsage)> {
     if xml.len() > limits.max_input_bytes {
         return Err(limit(
             crate::error::CodecLimitKind::XmlBytes,
@@ -489,14 +502,14 @@ fn parse_document(xml: &[u8], limits: Limits) -> Result<Node> {
     let processed = process_markup_compatibility(xml, &caps, &mce_limits)?.xml;
     let mut reader = NsReader::from_reader(processed.as_ref());
     reader.config_mut().trim_text(false);
-    let mut buffer = Vec::new();
     let mut stack: Vec<Node> = Vec::new();
     let mut root = None;
+    let mut events = 0usize;
     let mut nodes = 0usize;
     let mut strings = 0usize;
     let base_namespace_context = Arc::new(NamespaceContext::default());
     loop {
-        let event = reader.read_event_into(&mut buffer).map_err(xml_error)?;
+        let event = reader.read_event().map_err(xml_error)?;
         match event {
             Event::Start(ref element) | Event::Empty(ref element) => {
                 nodes = nodes.checked_add(1).ok_or_else(|| {
@@ -524,16 +537,17 @@ fn parse_document(xml: &[u8], limits: Limits) -> Result<Node> {
                 let parent_namespace_context = stack
                     .last()
                     .map_or(&base_namespace_context, |node| &node.namespace_context);
-                let node = make_node(
+                let node = make_node::<TREE>(
                     &reader,
                     element,
                     reader.decoder(),
                     &mut strings,
                     limits.max_string_bytes,
                     parent_namespace_context,
+                    stack.is_empty(),
                 )?;
                 if empty {
-                    attach(node, &mut stack, &mut root)?;
+                    attach::<TREE>(node, &mut stack, &mut root)?;
                 } else {
                     stack.push(node);
                 }
@@ -542,14 +556,16 @@ fn parse_document(xml: &[u8], limits: Limits) -> Result<Node> {
                 let node = stack
                     .pop()
                     .ok_or_else(|| invalid("unexpected XML closing element"))?;
-                attach(node, &mut stack, &mut root)?;
+                attach::<TREE>(node, &mut stack, &mut root)?;
             },
             Event::Text(text) => {
                 let decoded = text.decode().map_err(xml_error)?;
                 let decoded = quick_xml::escape::unescape(&decoded).map_err(xml_error)?;
                 add_strings(&mut strings, decoded.len(), limits.max_string_bytes)?;
                 if let Some(node) = stack.last_mut() {
-                    node.text.push_str(&decoded);
+                    if TREE {
+                        node.text.push_str(&decoded);
+                    }
                 } else if !decoded.trim().is_empty() {
                     return Err(invalid("text outside slide root"));
                 }
@@ -571,7 +587,9 @@ fn parse_document(xml: &[u8], limits: Limits) -> Result<Node> {
                     .ok_or_else(|| invalid("custom XML entity is rejected"))?;
                 add_strings(&mut strings, value.len(), limits.max_string_bytes)?;
                 if let Some(node) = stack.last_mut() {
-                    node.text.push_str(&value);
+                    if TREE {
+                        node.text.push_str(&value);
+                    }
                 } else {
                     return Err(invalid("entity outside slide root"));
                 }
@@ -580,7 +598,9 @@ fn parse_document(xml: &[u8], limits: Limits) -> Result<Node> {
                 let decoded = text.decode().map_err(xml_error)?;
                 add_strings(&mut strings, decoded.len(), limits.max_string_bytes)?;
                 if let Some(node) = stack.last_mut() {
-                    node.text.push_str(&decoded);
+                    if TREE {
+                        node.text.push_str(&decoded);
+                    }
                 } else if !decoded.trim().is_empty() {
                     return Err(invalid("CDATA outside slide root"));
                 }
@@ -591,33 +611,39 @@ fn parse_document(xml: &[u8], limits: Limits) -> Result<Node> {
             Event::Decl(_) | Event::Comment(_) => {},
             Event::Eof => break,
         }
-        buffer.clear();
+        events += 1;
     }
     if !stack.is_empty() {
         return Err(invalid("unterminated slide XML"));
     }
-    root.ok_or_else(|| invalid("missing slide root"))
+    Ok((
+        root.ok_or_else(|| invalid("missing slide root"))?,
+        XmlUsage {
+            events,
+            nodes,
+            strings,
+        },
+    ))
 }
 
-fn make_node(
+fn make_node<const TREE: bool>(
     reader: &NsReader<&[u8]>,
     element: &BytesStart<'_>,
     decoder: quick_xml::encoding::Decoder,
     strings: &mut usize,
     max_string_bytes: usize,
     parent_namespace_context: &Arc<NamespaceContext>,
+    root: bool,
 ) -> Result<Node> {
     let namespace = resolved(reader.resolver().resolve_element(element.name()).0)?;
     let prefix = element
         .name()
         .prefix()
-        .map(|prefix| std::str::from_utf8(prefix.as_ref()).map(str::to_owned))
+        .map(|prefix| std::str::from_utf8(prefix.into_inner()))
         .transpose()
         .map_err(xml_error)?
         .unwrap_or_default();
-    let name = std::str::from_utf8(element.local_name().as_ref())
-        .map_err(xml_error)?
-        .to_owned();
+    let name = std::str::from_utf8(element.local_name().into_inner()).map_err(xml_error)?;
     add_strings(
         strings,
         namespace.len() + prefix.len() + name.len(),
@@ -632,17 +658,18 @@ fn make_node(
         let item = item.map_err(xml_error)?;
         let value = item
             .decoded_and_normalized_value(XmlVersion::Implicit1_0, decoder)
-            .map_err(xml_error)?
-            .into_owned();
+            .map_err(xml_error)?;
         if let Some(declaration) = item.key.as_namespace_binding() {
             let prefix = match declaration {
-                PrefixDeclaration::Default => String::new(),
+                PrefixDeclaration::Default => "",
                 PrefixDeclaration::Named(prefix) => {
-                    std::str::from_utf8(prefix).map_err(xml_error)?.to_owned()
+                    std::str::from_utf8(prefix).map_err(xml_error)?
                 },
             };
             add_strings(strings, prefix.len() + value.len(), max_string_bytes)?;
-            namespace_declarations.push((prefix, value));
+            if TREE {
+                namespace_declarations.push((prefix.to_owned(), value.into_owned()));
+            }
             continue;
         }
         let (namespace, local) = reader.resolver().resolve_attribute(item.key);
@@ -656,13 +683,11 @@ fn make_node(
         let prefix = item
             .key
             .prefix()
-            .map(|prefix| std::str::from_utf8(prefix.as_ref()).map(str::to_owned))
+            .map(|prefix| std::str::from_utf8(prefix.into_inner()))
             .transpose()
             .map_err(xml_error)?
             .unwrap_or_default();
-        let name = std::str::from_utf8(local.as_ref())
-            .map_err(xml_error)?
-            .to_owned();
+        let name = std::str::from_utf8(local.into_inner()).map_err(xml_error)?;
         add_strings(
             strings,
             namespace.len() + prefix.len() + name.len() + value.len(),
@@ -671,12 +696,14 @@ fn make_node(
         if !expanded_names.insert((namespace_key, local.into_inner())) {
             return Err(invalid("duplicate expanded XML attribute"));
         }
-        attributes.push(Attribute {
-            namespace,
-            prefix,
-            name,
-            value,
-        });
+        if TREE {
+            attributes.push(Attribute {
+                namespace: namespace.to_owned(),
+                prefix: prefix.to_owned(),
+                name: name.to_owned(),
+                value: value.into_owned(),
+            });
+        }
     }
     let declares_namespaces = !namespace_declarations.is_empty();
     let namespace_context = if declares_namespaces {
@@ -688,9 +715,21 @@ fn make_node(
         Arc::clone(parent_namespace_context)
     };
     Ok(Node {
-        namespace,
-        prefix,
-        name,
+        namespace: if TREE || root {
+            namespace.to_owned()
+        } else {
+            String::new()
+        },
+        prefix: if TREE {
+            prefix.to_owned()
+        } else {
+            String::new()
+        },
+        name: if TREE || root {
+            name.to_owned()
+        } else {
+            String::new()
+        },
         attributes,
         children: Vec::new(),
         text: String::new(),
@@ -700,10 +739,12 @@ fn make_node(
     })
 }
 
-fn attach(node: Node, stack: &mut [Node], root: &mut Option<Node>) -> Result<()> {
+fn attach<const TREE: bool>(node: Node, stack: &mut [Node], root: &mut Option<Node>) -> Result<()> {
     if let Some(parent) = stack.last_mut() {
-        parent.text_ends.push(parent.text.len());
-        parent.children.push(node);
+        if TREE {
+            parent.text_ends.push(parent.text.len());
+            parent.children.push(node);
+        }
     } else if root.replace(node).is_some() {
         return Err(invalid("multiple XML roots"));
     }
@@ -714,8 +755,20 @@ pub(crate) fn document_conformance(xml: &[u8]) -> Result<Conformance> {
 }
 
 pub(crate) fn document_conformance_with_limits(xml: &[u8], limits: Limits) -> Result<Conformance> {
-    let root = parse_document(xml, limits)?;
-    conformance(&root)
+    Ok(slide_conformance_usage(xml, limits)?.0)
+}
+
+pub(crate) fn slide_conformance_usage(
+    xml: &[u8],
+    limits: Limits,
+) -> Result<(Conformance, XmlUsage)> {
+    let (root, usage) = read_document::<false>(xml, limits)?;
+    Ok((conformance(&root)?, usage))
+}
+
+/// Resource charges of a self-contained, generated shape subtree.
+pub(crate) fn fragment_usage(xml: &[u8]) -> Result<XmlUsage> {
+    Ok(read_document::<false>(xml, Limits::DEFAULT)?.1)
 }
 
 fn conformance(root: &Node) -> Result<Conformance> {
@@ -834,12 +887,10 @@ fn add_strings(total: &mut usize, size: usize, maximum: usize) -> Result<()> {
         Ok(())
     }
 }
-fn resolved(value: ResolveResult<'_>) -> Result<String> {
+fn resolved(value: ResolveResult<'_>) -> Result<&str> {
     match value {
-        ResolveResult::Bound(Namespace(value)) => {
-            Ok(std::str::from_utf8(value).map_err(xml_error)?.to_owned())
-        },
-        ResolveResult::Unbound => Ok(String::new()),
+        ResolveResult::Bound(Namespace(value)) => std::str::from_utf8(value).map_err(xml_error),
+        ResolveResult::Unbound => Ok(""),
         ResolveResult::Unknown(prefix) => Err(invalid(format!(
             "unbound XML prefix '{}'",
             String::from_utf8_lossy(prefix.as_ref())

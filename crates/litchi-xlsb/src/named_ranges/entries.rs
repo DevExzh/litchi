@@ -49,6 +49,7 @@ pub struct Entry {
     /// The formula as text without a leading `=`, when the name has one that
     /// renders against the workbook's sheet and name tables.
     pub formula: Option<String>,
+    pub(crate) dependencies: Vec<usize>,
 }
 
 /// Read every `BrtName` record of a workbook stream in record order.
@@ -92,8 +93,14 @@ pub(crate) fn read(stream: &[u8], context: &Context, limits: Limits) -> Result<V
                 },
                 _ => false,
             };
+        let mut dependencies = Vec::new();
         let formula = definition.formula.as_deref().and_then(|rgce| {
             let tokens = Parser::new(rgce, limits).parse().ok()?;
+            dependencies.extend(
+                tokens
+                    .iter()
+                    .filter_map(crate::formula::Token::name_ordinal),
+            );
             let context = match scope {
                 Some(sheet) => context.for_sheet(sheet),
                 None => context.clone(),
@@ -105,6 +112,7 @@ pub(crate) fn read(stream: &[u8], context: &Context, limits: Limits) -> Result<V
             source,
         })?;
         entries.push(Entry {
+            dependencies,
             comment,
             built_in: flags & 0x20 != 0,
             formula_binding,
