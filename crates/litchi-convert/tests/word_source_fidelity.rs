@@ -2053,3 +2053,70 @@ fn a_strong_letter_must_occur_in_each_visible_paragraph() {
         );
     }
 }
+
+#[test]
+fn odt_uses_the_original_lexical_form_for_strict_layout_admission() {
+    let src = odt_with_declared_defaults("Words on the page");
+    let sides = src.replace(
+        r#"f:margin="56.7pt""#,
+        r#"f:margin-top="1in" f:margin-bottom="1in" f:margin-left="1in" f:margin-right="1in""#,
+    );
+    for target in [F::Doc, F::Docx] {
+        for (original, key) in [
+            (&src, "margin"),
+            (&src, "page-width"),
+            (&src, "page-height"),
+            (&sides, "margin-left"),
+            (&sides, "margin-right"),
+            (&sides, "margin-top"),
+            (&sides, "margin-bottom"),
+            (&src, "font-size"),
+        ] {
+            let attr = format!("f:{key}=\"");
+            let malformed = original.replace(&attr, &format!("{attr}+"));
+            assert_ne!(&malformed, original);
+            let normal = mapped(malformed.as_bytes(), target);
+            assert_eq!(
+                normal.output,
+                convert(original.as_bytes(), target, &Options::new())
+                    .unwrap()
+                    .output,
+                "permissive layout changed for {key}"
+            );
+        }
+        for value in [
+            "1.in",
+            ".5in",
+            "01.0000in",
+            "-0in",
+            "72pt",
+            "2.54cm",
+            "25.4mm",
+        ] {
+            let input = src.replace("56.7pt", value);
+            convert(
+                input.as_bytes(),
+                target,
+                &Options::new().on_loss(OnLoss::Fail),
+            )
+            .unwrap();
+        }
+    }
+}
+
+#[test]
+fn overlong_rtf_arguments_cannot_masquerade_as_verified_values() {
+    let digits = "0".repeat(100);
+    for arg in [
+        format!(r"\fs{digits}24 Text"),
+        format!(r"\margl{digits}1440 Text"),
+        format!(r"\u{digits}233? Text"),
+        format!(r"{{\colortbl;\red{digits}255\green0\blue0;}}\cf1 Red\cf0 Text"),
+        format!(r"\trowd\cellx{digits}2400\cellx4800\pard\intbl One\cell Two\cell\row"),
+    ] {
+        let src = format!(r"{{\rtf1\ansi {arg}}}");
+        for target in [F::Docx, F::Doc] {
+            mapped(src.as_bytes(), target);
+        }
+    }
+}

@@ -1,6 +1,7 @@
 //! The ODT paragraph, run and inline picture cases in word_contexts.py.
 //! The owning XML part and parent are part of every rule.
 use litchi_odf_common::namespace::*;
+use litchi_odf_common::value::{LengthUnit, parse_color, parse_length};
 use roxmltree::{Attribute, Node};
 
 fn flat_or_packaged(n: Node<'_, '_>) -> bool {
@@ -26,13 +27,40 @@ fn layout_part(n: Node<'_, '_>) -> bool {
             || (n.has_tag_name((OFFICENS, "document")) && flat_or_packaged(n)))
 }
 
+// The general converter tolerates a sign, whitespace and unit aliases.
+// Check the original attribute against the ODF grammar before treating
+// its converted value as evidence. Limit the spelling before constructing
+// a parse error, and stay within the converter's decimal precision.
 fn absolute(value: &str) -> bool {
-    ["pt", "in", "cm", "mm"].iter().any(|unit| {
-        value
-            .strip_suffix(unit)
-            .and_then(|v| v.parse::<f64>().ok())
-            .is_some_and(|v| v.is_finite() && v >= 0.0)
+    const DIGITS: usize = 9;
+    if value.len() > DIGITS + 4 || value.bytes().filter(u8::is_ascii_digit).count() > DIGITS {
+        return false;
+    }
+    parse_length(value).is_ok_and(|length| {
+        // Use the common representable range for Word page geometry.
+        const TWIPS_PER_INCH: f64 = 1440.0;
+        matches!(
+            length.unit(),
+            LengthUnit::Point | LengthUnit::Inch | LengthUnit::Centimeter | LengthUnit::Millimeter
+        ) && length.to_inches().is_ok_and(|inches| {
+            (0.0..=f64::from(u16::MAX)).contains(&(inches.value() * TWIPS_PER_INCH))
+        })
     })
+}
+
+fn font_size(value: &str) -> bool {
+    // Only whole-point sizes in the tested range. A leading plus is
+    // accepted by Rust's unsigned parser, but is not an ODF length.
+    value.strip_suffix("pt").is_some_and(|digits| {
+        digits.len() <= 2
+            && digits.bytes().all(|b| b.is_ascii_digit())
+            && digits.parse::<u8>().is_ok_and(|v| (8..=24).contains(&v))
+    })
+}
+
+fn family(value: &str) -> bool {
+    let unquoted = value.strip_prefix('\'').and_then(|s| s.strip_suffix('\''));
+    super::face(unquoted.unwrap_or(value))
 }
 
 pub(super) fn allowed(n: Node<'_, '_>, a: Option<Attribute<'_, '_>>, binary: bool) -> bool {
@@ -90,7 +118,11 @@ pub(super) fn allowed(n: Node<'_, '_>, a: Option<Attribute<'_, '_>>, binary: boo
         (TEXTNS, "line-break" | "tab") => text && a.is_none(),
         (STYLENS, "font-face") => {
             parent.has_tag_name((OFFICENS, "font-face-decls"))
-                && matches!(key, None | Some((STYLENS, "name") | (SVGNS, "font-family")))
+                && match key {
+                    None | Some((STYLENS, "name")) => true,
+                    Some((SVGNS, "font-family")) => family(value),
+                    _ => false,
+                }
         },
         // The list samples use one level and an explicit hanging indent
         // with a matching tab. Omitted geometry has different defaults.
@@ -172,15 +204,11 @@ pub(super) fn allowed(n: Node<'_, '_>, a: Option<Attribute<'_, '_>>, binary: boo
             },
             Some((FONS, "font-style")) => matches!(value, "normal" | "italic"),
             Some((FONS, "font-weight")) => matches!(value, "normal" | "bold" | "400" | "700"),
-            Some((FONS, "font-size")) => value
-                .strip_suffix("pt")
-                .and_then(|v| v.parse::<u8>().ok())
-                .is_some_and(|v| (8..=24).contains(&v)),
-            Some((FONS, "color")) => value.len() == 7 && value.starts_with('#'),
+            Some((FONS, "font-size")) => font_size(value),
+            Some((FONS, "color")) => value.len() == 7 && parse_color(value).is_ok(),
             Some((STYLENS, "text-underline-style")) => matches!(value, "solid" | "none"),
-            Some((FONS, "font-family") | (STYLENS, "font-name")) => {
-                super::face(value.trim_matches('\''))
-            },
+            Some((FONS, "font-family")) => family(value),
+            Some((STYLENS, "font-name")) => super::face(value),
             _ => false,
         },
         (STYLENS, "paragraph-properties") if parent.has_tag_name((STYLENS, "style")) => match key {
@@ -222,5 +250,56 @@ pub(super) fn allowed(n: Node<'_, '_>, a: Option<Attribute<'_, '_>>, binary: boo
             !binary && a.is_none() && parent.has_tag_name((TABLENS, "table-row"))
         },
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn length_grammar_precedes_numeric_conversion() {
+        for value in [
+            "1.in",
+            ".5in",
+            "01.0000in",
+            "-0in",
+            "72pt",
+            "2.54cm",
+            "25.4mm",
+        ] {
+            assert!(absolute(value), "{value}");
+        }
+        for value in [
+            "+1in",
+            "+.5in",
+            " 1in",
+            "1in ",
+            "1 in",
+            "1e0in",
+            "1IN",
+            "in",
+            ".in",
+            "1",
+            "-1in",
+            "infpt",
+            "NaNpt",
+            "6pc",
+            "96px",
+            "1inch",
+            "50%",
+            "00000000000001in",
+            "999999in",
+            "1.0000000001in",
+        ] {
+            assert!(!absolute(value), "{value}");
+        }
+        for value in [
+            "+8pt", "+12pt", "12PT", "12pt ", "1e1pt", "12.pt", "12%", "0012pt",
+        ] {
+            assert!(!font_size(value), "{value}");
+        }
+        assert!(font_size("8pt") && font_size("24pt"));
+        assert!(!family("'Arial") && !family("Arial'") && family("'Arial'"));
     }
 }

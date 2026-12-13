@@ -37,7 +37,7 @@ pub(super) fn irrelevant_attribute(n: Raw<'_, '_>, a: Attribute<'_, '_>) -> bool
             ),
             Some(OFFICENS),
             "version",
-            _,
+            "1.0" | "1.1" | "1.2" | "1.3" | "1.4",
         ) | (
             (OFFICENS, "document"),
             Some(OFFICENS),

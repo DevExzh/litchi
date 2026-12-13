@@ -5,6 +5,18 @@ use crate::report::Category;
 use crate::word::rtf::coverage::{Destination as D, Frame, Story, paragraph_control};
 use litchi_rtf::read::SourceToken as Token;
 
+// SourceToken delimits the integer from the following text. In particular,
+// a period after a size or a plus after a toggle starts ordinary RTF text.
+// Reject non-decimal spellings, oversized digit sequences and values that
+// only fit after the native importer's overflow repair.
+fn parameter(argument: &str) -> Option<i32> {
+    let digits = argument.strip_prefix('-').unwrap_or(argument);
+    if !(1..=10).contains(&digits.len()) || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    argument.parse().ok()
+}
+
 // Paragraph marks do not necessarily have a run in the native projection.
 // Keep their source character state on the same stack as RTF groups.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -60,6 +72,7 @@ pub(in crate::word) struct Rtf {
     pub(super) counter: bool,
     fonts: bool,
     selected: bool,
+    default_language: Option<u16>,
     pending_fallback: bool,
     last_text: Mark,
     marks: Vec<Mark>,
@@ -110,7 +123,7 @@ impl Rendering {
         if name == "fonttbl" {
             self.rtf.fonts = true;
         }
-        let v = arg.and_then(|s| s.parse::<i32>().ok());
+        let v = arg.and_then(parameter);
         let root = depth == 1;
         if self.capture_source && root {
             match name {
@@ -173,22 +186,33 @@ impl Rendering {
             }
         }
         let verified = match (scope.story, scope.dest) {
-            (Story::Body, D::Text) if scope.cell => {
-                matches!(name, "intbl" | "cellx" | "cell" | "trowd")
+            (Story::Body, D::Text) if scope.cell => match name {
+                "cellx" => matches!(v, Some(1..=31_680)),
+                "intbl" => matches!(arg, None | Some("1")),
+                "cell" | "trowd" => arg.is_none(),
+                _ => false,
             },
             (Story::Body, D::Text) => match name {
                 "rtf" => root && arg == Some("1"),
                 "ansi" | "nouicompat" => root && !self.rtf.body && arg.is_none(),
                 "ansicpg" => root && !self.rtf.body && matches!(v, Some(1250..=1253)),
                 "viewkind" => root && !self.rtf.body && v == Some(4),
-                "deflang" => root && !self.rtf.body && matches!(v, Some(1..=32767)),
+                "deflang" => {
+                    self.rtf.default_language = v.and_then(|id| u16::try_from(id).ok());
+                    root && !self.rtf.body
+                        && self
+                            .rtf
+                            .default_language
+                            .and_then(litchi_docx::compose::language_tag)
+                            .is_some()
+                },
                 "deff" => {
                     self.rtf.fonts = true;
-                    root && !self.rtf.body && v.is_some()
+                    root && !self.rtf.body && matches!(v, Some(0..=32767))
                 },
                 // An explicit selection is inherited by formatting
                 // groups and invalidated by a character reset.
-                "f" => scope.mark.font.is_some(),
+                "f" => matches!(v, Some(0..=32767)),
                 "plain" => arg.is_none(),
                 "ls" => {
                     self.rtf.assigned_list = true;
@@ -197,7 +221,12 @@ impl Rendering {
                 "ilvl" => root && v == Some(0),
                 "fs" => matches!(v, Some(16..=48)),
                 "cf" => matches!(v, Some(0..=255)),
-                "lang" => matches!(v, Some(1..=32767)),
+                // Resolve primary IDs just like the run and mark readers.
+                "lang" => v.and_then(|id| u16::try_from(id).ok()).is_some_and(|id| {
+                    let language =
+                        crate::word::rtf::format::language(id, self.rtf.default_language);
+                    litchi_docx::compose::language_tag(language).is_some()
+                }),
                 "b" | "i" | "ul" => matches!(arg, None | Some("0" | "1")),
                 "ulnone" => arg.is_none(),
                 "uc" => matches!(arg, Some("0" | "1")),
@@ -232,7 +261,10 @@ impl Rendering {
                         && ((name == "column" && arg.is_none()) || (name == "cols" && v == Some(2)))
                 },
                 "deleted" | "revised" => depth == 2 && !self.binary && arg.is_none(),
-                "revauth" | "revauthdel" | "revdttm" | "revdttmdel" => depth == 2 && !self.binary,
+                "revauth" | "revauthdel" => {
+                    depth == 2 && !self.binary && matches!(v, Some(0..=32767))
+                },
+                "revdttm" | "revdttmdel" => depth == 2 && !self.binary && v.is_some(),
                 "cbpat" => root && v == Some(0),
                 _ => false,
             },
@@ -268,7 +300,9 @@ impl Rendering {
                     _ => false,
                 }
             },
-            (Story::Body, D::Generator) => depth == 2 && name == "generator" && !self.rtf.body,
+            (Story::Body, D::Generator) => {
+                depth == 2 && name == "generator" && !self.rtf.body && arg.is_none()
+            },
             (Story::Body, D::Picture) => match name {
                 "pict" | "pngblip" => arg.is_none(),
                 "picw" | "pich" | "picwgoal" | "pichgoal" => v.is_some_and(|x| x > 0),
@@ -278,10 +312,10 @@ impl Rendering {
                 matches!(name, "field" | "fldinst" | "fldrslt") && arg.is_none()
             },
             (Story::Body, D::Bookmark) => matches!(name, "bkmkstart" | "bkmkend") && arg.is_none(),
-            (Story::Body, D::Authors) => name == "revtbl" && !self.rtf.body,
+            (Story::Body, D::Authors) => name == "revtbl" && !self.rtf.body && arg.is_none(),
             _ => false,
         };
-        if !verified {
+        if !verified || (arg.is_some() && v.is_none()) {
             let feature = match scope.story {
                 Story::Header | Story::Footer => Category::HeadersFooters,
                 Story::Note => Category::FootnotesEndnotes,
@@ -292,6 +326,7 @@ impl Rendering {
                         Category::Numbering
                     },
                     D::Fonts | D::FontDetail => Category::Fonts,
+                    D::Colors => Category::CharacterFormatting,
                     D::Styles | D::LatentStyles | D::LatentException => Category::Styles,
                     D::Field | D::Instruction | D::Result => Category::Fields,
                     _ if scope.cell => Category::Tables,
@@ -305,6 +340,7 @@ impl Rendering {
                             | "fs"
                             | "cf"
                             | "lang"
+                            | "deflang"
                             | "super"
                             | "sub"
                     ) =>
@@ -468,5 +504,43 @@ impl Rendering {
             )?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parameter;
+
+    #[test]
+    fn parameters_are_bounded_decimal_integers() {
+        for (arg, value) in [
+            ("00", 0),
+            ("-180", -180),
+            ("2147483647", i32::MAX),
+            ("-2147483648", i32::MIN),
+        ] {
+            assert_eq!(parameter(arg), Some(value));
+        }
+        for arg in [
+            "",
+            "-",
+            "+1",
+            " 1",
+            "1 ",
+            "1e2",
+            "1.",
+            ".5",
+            "1pt",
+            "1%",
+            "NaN",
+            "inf",
+            "--1",
+            "00000000001",
+            "2147483648",
+            "-2147483649",
+            "１",
+        ] {
+            assert_eq!(parameter(arg), None, "{arg}");
+        }
     }
 }
