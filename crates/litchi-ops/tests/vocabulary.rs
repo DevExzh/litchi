@@ -363,6 +363,11 @@ fn base(ty: &str) -> &str {
 /// strings stay scalars; a type that is free text elsewhere becomes
 /// `OrText`; every other mixture is `AnyValue`.
 fn key_type(name: &str, property: &Property, enum_name: Option<&String>) -> KeyType {
+    // Binary PowerPoint published integer image adjustments. Fractional
+    // PPTX inputs are available through the format-qualified picture keys.
+    if matches!(name, "brightness" | "contrast") && property.types.contains("int") {
+        return KeyType::Plain("i64");
+    }
     // Keep the published text key when a numeric picture opacity joins
     // formats that still accept free text. The format-scoped key is numeric.
     if name == "opacity" && property.types.contains("string") {
@@ -397,8 +402,13 @@ fn scoped_key_type(
     property: &Property,
     enum_name: Option<&String>,
 ) -> KeyType {
-    // The shared shape key accepts the free-text alignment of spreadsheet drawings.
-    if element == "shape" && name == "valign" && property.types.contains("string") {
+    // Keep existing text keys for spreadsheet and binary PowerPoint
+    // drawings. The narrower PPTX types are exported under keys::pptx.
+    if matches!(
+        (element, name),
+        ("shape" | "placeholder", "valign") | ("tc", "spaceBefore" | "spaceAfter")
+    ) && property.types.contains("string")
+    {
         return KeyType::Plain("Text");
     }
     let terminal = name.rsplit('.').next().unwrap_or(name);
@@ -858,4 +868,26 @@ fn cell_padding_keys_keep_their_published_meanings() {
     ] {
         assert_eq!(key.name(), wire);
     }
+}
+
+#[test]
+fn presentation_keys_keep_their_existing_types() {
+    use litchi_ops::{PropKey, keys, value::Length, vocab::Text};
+    let _: [PropKey<i64>; 4] = [
+        keys::BRIGHTNESS,
+        keys::CONTRAST,
+        keys::picture::BRIGHTNESS,
+        keys::picture::CONTRAST,
+    ];
+    let _: [PropKey<Text>; 3] = [
+        keys::placeholder::VALIGN,
+        keys::tc::SPACE_AFTER,
+        keys::tc::SPACE_BEFORE,
+    ];
+    let _: [PropKey<f64>; 2] = [
+        keys::pptx::picture::BRIGHTNESS,
+        keys::pptx::picture::CONTRAST,
+    ];
+    let _: [PropKey<Length>; 2] = [keys::pptx::tc::SPACE_AFTER, keys::pptx::tc::SPACE_BEFORE];
+    assert_eq!(keys::pptx::placeholder::VALIGN.name(), "valign");
 }

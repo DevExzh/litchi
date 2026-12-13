@@ -139,7 +139,7 @@ pub const BOOKMARK_NAME: PropKey<Text> = PropKey::new("bookmarkName");
 pub const BOTTOM: PropKey<bool> = PropKey::new("bottom");
 
 /// `brightness` (int | number): picture in ppt, pptx.
-pub const BRIGHTNESS: PropKey<f64> = PropKey::new("brightness");
+pub const BRIGHTNESS: PropKey<i64> = PropKey::new("brightness");
 
 /// `c1` (string): tr in ppt, pptx.
 pub const C1: PropKey<Text> = PropKey::new("c1");
@@ -310,7 +310,7 @@ pub const CONTEXTUAL_SPACING: PropKey<bool> = PropKey::new("contextualSpacing");
 pub const CONTINUE: PropKey<bool> = PropKey::new("continue");
 
 /// `contrast` (int | number): picture in ppt, pptx.
-pub const CONTRAST: PropKey<f64> = PropKey::new("contrast");
+pub const CONTRAST: PropKey<i64> = PropKey::new("contrast");
 
 /// `count` (int, read only): endnotes, footnotes, styles in doc, docx, pages.
 pub const COUNT: PropKey<i64> = PropKey::new("count");
@@ -5328,7 +5328,7 @@ pub mod picture {
 
     /// `brightness` (int | number), scoped to the `picture` element.
     /// Declared by ppt, pptx.
-    pub const BRIGHTNESS: PropKey<f64> = PropKey::new("brightness");
+    pub const BRIGHTNESS: PropKey<i64> = PropKey::new("brightness");
 
     /// `compressionState` (enum), scoped to the `picture` element.
     /// Declared by pptx.
@@ -5340,7 +5340,7 @@ pub mod picture {
 
     /// `contrast` (int | number), scoped to the `picture` element.
     /// Declared by ppt, pptx.
-    pub const CONTRAST: PropKey<f64> = PropKey::new("contrast");
+    pub const CONTRAST: PropKey<i64> = PropKey::new("contrast");
 
     /// `crop` (string), scoped to the `picture` element.
     /// Declared by docx, ods, ppt, pptx, xls, xlsb, xlsx.
@@ -5778,7 +5778,7 @@ pub mod placeholder {
 
     /// `valign` (enum | string), scoped to the `placeholder` element.
     /// Declared by ppt, pptx.
-    pub const VALIGN: PropKey<tokens::placeholder::VAlign> = PropKey::new("valign");
+    pub const VALIGN: PropKey<Text> = PropKey::new("valign");
 
     /// `width` (length), scoped to the `placeholder` element.
     /// Declared by keynote, odp, ppt, pptx.
@@ -8344,11 +8344,11 @@ pub mod tc {
 
     /// `spaceAfter` (length | string), scoped to the `tc` element.
     /// Declared by ppt, pptx.
-    pub const SPACE_AFTER: PropKey<Length> = PropKey::new("spaceAfter");
+    pub const SPACE_AFTER: PropKey<Text> = PropKey::new("spaceAfter");
 
     /// `spaceBefore` (length | string), scoped to the `tc` element.
     /// Declared by ppt, pptx.
-    pub const SPACE_BEFORE: PropKey<Length> = PropKey::new("spaceBefore");
+    pub const SPACE_BEFORE: PropKey<Text> = PropKey::new("spaceBefore");
 
     /// `strike` (enum), scoped to the `tc` element.
     /// Declared by pptx.
@@ -9330,15 +9330,6 @@ pub mod ppt {
         /// Declared by the format-qualified schema domain.
         pub const SPACE_BEFORE: PropKey<Text> = PropKey::new("spaceBefore");
     }
-    pub mod picture {
-        use super::super::*;
-        /// `brightness` in `ppt`'s `picture` element.
-        /// Declared by the format-qualified schema domain.
-        pub const BRIGHTNESS: PropKey<i64> = PropKey::new("brightness");
-        /// `contrast` in `ppt`'s `picture` element.
-        /// Declared by the format-qualified schema domain.
-        pub const CONTRAST: PropKey<i64> = PropKey::new("contrast");
-    }
     pub mod placeholder {
         use super::super::*;
         /// `spaceAfter` in `ppt`'s `placeholder` element.
@@ -9347,9 +9338,6 @@ pub mod ppt {
         /// `spaceBefore` in `ppt`'s `placeholder` element.
         /// Declared by the format-qualified schema domain.
         pub const SPACE_BEFORE: PropKey<Text> = PropKey::new("spaceBefore");
-        /// `valign` in `ppt`'s `placeholder` element.
-        /// Declared by the format-qualified schema domain.
-        pub const VALIGN: PropKey<Text> = PropKey::new("valign");
     }
     pub mod presentation {
         use super::super::*;
@@ -9377,12 +9365,6 @@ pub mod ppt {
         /// `fill` in `ppt`'s `tc` element.
         /// Declared by the format-qualified schema domain.
         pub const FILL: PropKey<Text> = PropKey::new("fill");
-        /// `spaceAfter` in `ppt`'s `tc` element.
-        /// Declared by the format-qualified schema domain.
-        pub const SPACE_AFTER: PropKey<Text> = PropKey::new("spaceAfter");
-        /// `spaceBefore` in `ppt`'s `tc` element.
-        /// Declared by the format-qualified schema domain.
-        pub const SPACE_BEFORE: PropKey<Text> = PropKey::new("spaceBefore");
     }
 }
 
@@ -9413,9 +9395,21 @@ pub mod pptx {
     }
     pub mod picture {
         use super::super::*;
+        /// `brightness` in `pptx`'s `picture` element.
+        /// Declared by the format-qualified schema domain.
+        pub const BRIGHTNESS: PropKey<f64> = PropKey::new("brightness");
+        /// `contrast` in `pptx`'s `picture` element.
+        /// Declared by the format-qualified schema domain.
+        pub const CONTRAST: PropKey<f64> = PropKey::new("contrast");
         /// `opacity` in `pptx`'s `picture` element.
         /// Declared by the format-qualified schema domain.
         pub const OPACITY: PropKey<f64> = PropKey::new("opacity");
+    }
+    pub mod placeholder {
+        use super::super::*;
+        /// `valign` in `pptx`'s `placeholder` element.
+        /// Declared by the format-qualified schema domain.
+        pub const VALIGN: PropKey<tokens::placeholder::VAlign> = PropKey::new("valign");
     }
     pub mod run {
         use super::super::*;
@@ -9440,6 +9434,15 @@ pub mod pptx {
         /// `wrap` in `pptx`'s `shape` element.
         /// Declared by the format-qualified schema domain.
         pub const WRAP: PropKey<bool> = PropKey::new("wrap");
+    }
+    pub mod tc {
+        use super::super::*;
+        /// `spaceAfter` in `pptx`'s `tc` element.
+        /// Declared by the format-qualified schema domain.
+        pub const SPACE_AFTER: PropKey<Length> = PropKey::new("spaceAfter");
+        /// `spaceBefore` in `pptx`'s `tc` element.
+        /// Declared by the format-qualified schema domain.
+        pub const SPACE_BEFORE: PropKey<Length> = PropKey::new("spaceBefore");
     }
 }
 
