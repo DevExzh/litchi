@@ -3027,7 +3027,7 @@ impl Transaction {
             },
         };
         require_master(&self.document, master_id)?;
-        let allocation = blank::allocate(self.working.document.bytes(), &self.inserted_records)?;
+        let allocation = blank::allocate(&self.working, &self.inserted_records)?;
         let record = blank::slide_record(master_id, color_scheme, allocation)?;
         let payload = SlidePayload {
             group: blank::slide_list_group(),
@@ -3232,6 +3232,9 @@ impl Transaction {
             )
             .into());
         }
+        if !self.inserted_records.is_empty() {
+            blank::validate(&snapshot)?;
+        }
         validate_transferred_pictures(&snapshot, &self.inserted_pictures)?;
         let structural_before = StructuralArtifact::structural_source(&source, &working);
         let patch = Patch {
@@ -3407,6 +3410,9 @@ impl Transaction {
                 "PPT slide-order publication changed a slide payload record".into(),
             )
             .into());
+        }
+        if !self.inserted_records.is_empty() {
+            blank::validate(&snapshot)?;
         }
         validate_transferred_pictures(&snapshot, &self.inserted_pictures)?;
         let structural_before = if StructuralArtifact::retains_structural_source(&source, &working)

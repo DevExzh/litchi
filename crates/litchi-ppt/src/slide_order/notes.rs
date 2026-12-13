@@ -189,7 +189,7 @@ impl Transaction {
         }
         let mut updated = update_list(document, id, persist, text.is_some())?;
         if let Some(value) = text {
-            let allocation = blank::allocate(document, &self.inserted_records)?;
+            let allocation = blank::allocate(&self.working, &self.inserted_records)?;
             let record = page_record(projected.slide_id(), value, allocation)?;
             let inserted = BTreeMap::from([(persist, record)]);
             updated = blank::register_inserted_drawings(&updated, &inserted)?;
@@ -213,6 +213,9 @@ impl Transaction {
             after: updated.into(),
         });
         self.working = records::publish(&self.working, &changes)?;
+        if text.is_some() {
+            blank::validate(&self.working)?;
+        }
         let reopened = self.working_presentation()?;
         let selected = reopened.slide_at(index)?.ok_or_else(unsupported)?;
         if selected.slide_id() != projected.slide_id()

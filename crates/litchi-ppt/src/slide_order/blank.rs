@@ -126,43 +126,8 @@ pub(super) struct Allocation {
     pub(super) spid_base: u32,
 }
 
-/// Allocates a drawing identifier and a shape-identifier cluster after every
-/// registered drawing and every drawing already inserted by this edit.
-pub(super) fn allocate(document: &[u8], inserted: &BTreeMap<u32, Vec<u8>>) -> Result<Allocation> {
-    let group = drawing_group(document)?;
-    let mut drawing_id = group
-        .clusters
-        .iter()
-        .map(|(dgid, _)| *dgid)
-        .max()
-        .unwrap_or(0);
-    let mut cluster = group.next_cluster();
-    for record in inserted.values() {
-        let Some(drawing) = inserted_drawing(record)? else {
-            continue;
-        };
-        drawing_id = drawing_id.max(drawing.drawing_id);
-        for shape_id in drawing.shape_ids {
-            cluster = cluster.max((shape_id / CLUSTER_SIZE).saturating_add(1));
-        }
-    }
-    let drawing_id = drawing_id
-        .checked_add(1)
-        .filter(|identifier| *identifier <= MAX_DRAWING_ID)
-        .ok_or_else(|| {
-            PackageError::ResourceLimit("PPT drawing identifiers are exhausted".into())
-        })?;
-    let spid_base = cluster
-        .checked_mul(CLUSTER_SIZE)
-        .filter(|base| base.saturating_add(CLUSTER_SIZE) <= MAX_SPID)
-        .ok_or_else(|| {
-            PackageError::ResourceLimit("PPT shape-identifier clusters are exhausted".into())
-        })?;
-    Ok(Allocation {
-        drawing_id,
-        spid_base,
-    })
-}
+mod inventory;
+pub(super) use inventory::{allocate, validate};
 
 /// Encodes a blank `SlideContainer` following `master_id`, with the given
 /// color scheme record (or the builder's default scheme).
@@ -348,10 +313,18 @@ fn collect_drawing(
     for child in children(record)? {
         let child = child?;
         match record_type(child)? {
-            FDG if depth == 0 => {
+            FDG => {
+                if depth != 0 || drawing_id.is_some() || child.len() != 16 {
+                    return Err(inventory::conflict());
+                }
                 *drawing_id = Some(u32::from(u16::from_le_bytes([child[0], child[1]]) >> 4));
             },
-            FSP => shape_ids.push(super::read_payload_u32(payload(child)?, 0)?),
+            FSP => {
+                if child.len() != 16 {
+                    return Err(inventory::conflict());
+                }
+                shape_ids.push(super::read_payload_u32(payload(child)?, 0)?);
+            },
             _ if child[0] & 0x0F == 0x0F => {
                 collect_drawing(child, depth + 1, drawing_id, shape_ids)?;
             },
@@ -563,9 +536,15 @@ mod tests {
 
     #[test]
     fn allocation_follows_registered_and_inserted_drawings() {
-        let document = fdgg(3074, &[(1, 3), (2, 3)]);
+        // A high-water mark in the proposed new cluster is a conflict.
+        let stale = fdgg(3074, &[(1, 3), (2, 3)]);
+        assert!(matches!(
+            inventory::allocate_fixture(&stale, &BTreeMap::new()),
+            Err(Error::Refused(_))
+        ));
+        let document = fdgg(2051, &[(1, 3), (2, 3)]);
         let mut inserted = BTreeMap::new();
-        let first = allocate(&document, &inserted).unwrap();
+        let first = inventory::allocate_fixture(&document, &inserted).unwrap();
         assert_eq!(
             first,
             Allocation {
@@ -574,7 +553,7 @@ mod tests {
             }
         );
         inserted.insert(9, slide_record(0x8000_0000, None, first).unwrap());
-        let second = allocate(&document, &inserted).unwrap();
+        let second = inventory::allocate_fixture(&document, &inserted).unwrap();
         assert_eq!(
             second,
             Allocation {

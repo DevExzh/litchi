@@ -107,7 +107,7 @@ impl Transaction {
         {
             return Err(unsupported());
         }
-        let allocation = blank::allocate(self.working.document.bytes(), &self.inserted_records)?;
+        let allocation = blank::allocate(&self.working, &self.inserted_records)?;
         let ids = refs
             .shape_ids
             .into_iter()

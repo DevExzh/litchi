@@ -323,6 +323,13 @@ impl Transaction {
                 }
             }
         }
+        let grows = matches!(
+            change,
+            TableChange::InsertRow(_) | TableChange::InsertColumn(_)
+        );
+        if grows {
+            blank::validate(&self.working)?;
+        }
         let mut drawings = slide
             .record()
             .children
@@ -346,8 +353,11 @@ impl Transaction {
             let record = view.slide.ok_or_else(unsupported)?.bytes;
             let document = view.document.ok_or_else(unsupported)?;
             rewrite(record, document, table, &refs.shape_ids, change)
-        })
-        .map(drop)
+        })?;
+        if grows {
+            blank::validate(&self.working)?;
+        }
+        Ok(())
     }
 }
 
