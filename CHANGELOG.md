@@ -11,8 +11,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - Binary PowerPoint edits now support shape fills, outlines and rotation, picture cropping, brightness and contrast, text and table cell formatting, paragraph margins and indents, row values, hyperlinks, notes, slide timing, metadata and print settings.
-  Paragraph and run queries reuse decoded shape text. Paragraph addresses count leading blanks and remain readable when damaged character formatting prevents edits.
-  You can fill an empty shape or comment, format text saved by LibreOffice and replace separate paragraphs without changing the text or formatting between them. Some selections with blank paragraphs or mixed formatting require separate edits. Changing a paragraph level keeps explicitly requested formatting.
+  In `litchi-ppt`, `Presentation::shared_shape_text_runs` shares decoded runs across queries and `ShapeEnum::paragraph_text` preserves leading blank paragraphs for addressing. Damaged character formatting blocks text edits but still allows paragraph navigation and changes to a shape’s appearance, name and position.
+  You can replace several paragraphs at once, including blanks and paragraphs with mixed formatting. Unselected paragraphs keep their text and formatting. You can also fill an empty shape or comment and format text saved by LibreOffice. Changing a paragraph level keeps explicitly requested formatting.
   Reapplying a uniform value preserves the original bytes. The staging limit covers the complete selection and counts keyword lists like joined text. Attached connectors accept line formatting but reject changes to their position, size, rotation and flips.
   Links over dynamic fields are rejected. Group links and tooltips, table cell text direction, placeholder and media names, and table names and descriptions are read-only because LibreOffice discards those edits.
 - XLSB worksheets expose `SourceBackedWorksheet::visit_cached_values` for sequential reads of stored cells and cached formula results. DOCX indexed blocks expose their owning container through `IndexedBlock::into_container`.
