@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- XLSX and XLSB sheets now support editing `header`, `footer` and `orientation`. Conversion between them carries repeating page text and reports landscape print-size differences.
 - `litchi_pptx::source::Slide::strict_shape_counts` returns the number of direct auto shapes and the total number of shapes, including group descendants.
 - Binary PowerPoint edits now support shape fills, outlines and rotation, picture cropping, brightness and contrast, text and table cell formatting, paragraph margins and indents, row values, hyperlinks, notes, slide timing, metadata and print settings.
   In `litchi-ppt`, `Presentation::shared_shape_text_runs` shares decoded runs across queries and `ShapeEnum::paragraph_text` preserves leading blank paragraphs for addressing. Damaged character formatting blocks text edits but still allows paragraph navigation and changes to a shape’s appearance, name and position.
@@ -611,6 +612,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- XLSX to XLSB conversion preserves the scroll position of frozen panes and reports dropped split panes. XLSB named-range queries exclude internal formula bindings.
 - Removing a locally formatted PPTX shape restores patch serialization when the remaining changes can be replayed. A refusal now names the text setter the caller used.
 - PPTX text and bounds edits can follow local formatting, run, paragraph and transition changes. Valid text changes outside the durable patch format, including those on compatibility-processed slides, can still be saved and undone locally.
 - PPTX edits validate combined changes against the original slide after removing embedded content. Serializing a source patch now identifies edits that cannot be replayed, while the edited presentation can still be saved.
