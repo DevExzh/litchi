@@ -1,5 +1,8 @@
 //! Workbook/container hosting and transactional chart edits.
 
+mod title;
+pub(crate) use title::title_replacement;
+
 use litchi_core::edit::RefusalKind;
 #[cfg(test)]
 use std::collections::HashMap;

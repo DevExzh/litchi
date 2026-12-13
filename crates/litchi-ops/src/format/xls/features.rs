@@ -17,7 +17,7 @@
 
 #[path = "summaries.rs"]
 mod summaries;
-pub(super) use summaries::{AXIS, CHART, MERGE, PIVOT, SERIES, TABLE};
+pub(super) use summaries::{AXIS, MERGE, PIVOT, SERIES, TABLE};
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -627,6 +627,16 @@ macro_rules! keyed {
         const $keys: &[$key] = &[$($key::$variant),+];
     };
 }
+
+pub(crate) const CHART_TABLE: Table<(), 3, 0> = Table::new(
+    [
+        entry(read("chartType", TEXT), Access::ReadOnly),
+        entry(read("title", TEXT), Access::Set(())),
+        entry(read("seriesCount", INT), Access::ReadOnly),
+    ],
+    [],
+);
+pub(super) const CHART: &[PropSpec] = &CHART_TABLE.readable();
 
 /// Note keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

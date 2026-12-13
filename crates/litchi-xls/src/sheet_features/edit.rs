@@ -359,6 +359,36 @@ impl Edit {
         )?)
     }
 
+    /// Change an existing plain, literal title on a chart sheet or an
+    /// embedded chart. Use the location from [`Package::sheet_charts`].
+    /// Other chart records, including series data, stay byte-identical.
+    ///
+    /// # Errors
+    ///
+    /// Refuses missing or ambiguous charts, linked, rich or automatic titles,
+    /// empty titles, control characters and titles longer than 255 UTF-16
+    /// code units. Returns an error on malformed input or a resource limit.
+    pub fn set_chart_title(
+        &mut self,
+        location: &crate::chart::Location,
+        title: &str,
+    ) -> Result<()> {
+        self.ensure_ready()?;
+        let replacement = crate::chart::title_replacement(&self.stream, location, title)?;
+        if self.operations >= MAX_OPERATIONS {
+            return Err(Error::Limit {
+                kind: LimitKind::Operations,
+                observed: self.operations + 1,
+                maximum: MAX_OPERATIONS,
+            });
+        }
+        if let Some((range, bytes)) = replacement {
+            stream::splice(&mut self.stream, range.start, range.end, &bytes)?;
+        }
+        self.operations += 1;
+        Ok(())
+    }
+
     /// Replace records `[first, end)` of the current sheet layout with
     /// `bytes`.
     fn replace(&mut self, layout: &Sheet, first: usize, end: usize, bytes: &[u8]) -> Result<()> {

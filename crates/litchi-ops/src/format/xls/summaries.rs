@@ -1,4 +1,4 @@
-//! Read-only worksheet features and chart children in workbook order.
+//! Worksheet summaries and chart children in workbook order.
 
 use super::{
     Data, Feature, Kind, PropSpec, Result, SheetHandle, Value, ValueType, Xls, int, owned,
@@ -8,8 +8,6 @@ use litchi_xls::chart::{self, AxisKind, CacheKind, GroupKind};
 macro_rules! props {
     ($($name:literal => $ty:ident),+ $(,)?) => { &[$(PropSpec::new($name, ValueType::$ty)),+] };
 }
-pub(in super::super) const CHART: &[PropSpec] =
-    props!("chartType"=>Text, "title"=>Text, "seriesCount"=>Int);
 pub(in super::super) const SERIES: &[PropSpec] =
     props!("name"=>Text, "values"=>Text, "categories"=>Text);
 pub(in super::super) const AXIS: &[PropSpec] = props!("role"=>Text, "min"=>Number, "max"=>Number);
@@ -21,6 +19,7 @@ pub(in super::super) const PIVOT: &[PropSpec] =
 
 #[derive(Clone)]
 pub(crate) struct Summary {
+    pub(in super::super) chart_location: Option<chart::Location>,
     pub(super) text: Option<String>,
     pub(super) values: Vec<Option<Value<'static>>>,
     pub(super) parent: Option<u32>,
@@ -39,6 +38,7 @@ fn feature(
         kind,
         index: index as u32,
         data: Data::Summary(Box::new(Summary {
+            chart_location: None,
             text,
             values,
             parent,
@@ -239,7 +239,7 @@ fn chart(index: usize, entry: chart::Entry) -> Feature {
             vec![],
         ));
     }
-    feature(
+    let mut result = feature(
         Kind::Chart,
         index,
         c.title.clone(),
@@ -250,5 +250,9 @@ fn chart(index: usize, entry: chart::Entry) -> Feature {
         ],
         None,
         children,
-    )
+    );
+    if let Data::Summary(summary) = &mut result.data {
+        summary.chart_location = Some(entry.location);
+    }
+    result
 }

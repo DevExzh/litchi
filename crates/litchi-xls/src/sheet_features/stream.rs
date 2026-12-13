@@ -468,13 +468,13 @@ pub(super) fn splice(
             }
         }
     }
-    for (at, value) in patches {
-        stream[at..at + 4].copy_from_slice(&value.to_le_bytes());
-    }
     let mut rebuilt = Vec::new();
     rebuilt
         .try_reserve_exact(stream.len() - (end - start) + replacement.len())
         .map_err(|_| Error::Allocation("splicing an XLS Workbook stream"))?;
+    for (at, value) in patches {
+        stream[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    }
     rebuilt.extend_from_slice(&stream[..start]);
     rebuilt.extend_from_slice(replacement);
     rebuilt.extend_from_slice(&stream[end..]);

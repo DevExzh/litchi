@@ -1098,3 +1098,34 @@ fn xlsb_inline_choices_reach_the_classic_validation_operand() {
         assert!(worksheet.contains(list), "{worksheet}");
     }
 }
+
+#[test]
+fn edited_xls_chart_titles_reach_xlsx_and_xlsb_reports_the_chart_loss() {
+    use litchi_convert::{Error, OnLoss};
+    let bytes = std::fs::read(fixture("poi/test-data/spreadsheet/50939.xls")).unwrap();
+    let source = litchi_xls::Package::from_bytes(&bytes).unwrap();
+    let mut edit = source.edit_sheet_features().unwrap();
+    let location = &source.sheet_charts(1).unwrap()[0].location;
+    edit.set_chart_title(location, "Weekly totals").unwrap();
+    let commit = edit.commit().unwrap();
+    let input = commit.patch().after();
+    let xlsx = convert(input, FileFormat::Xlsx, &Options::new()).unwrap();
+    let package = open(&xlsx.output);
+    assert!(xml(&package, "/xl/charts/chart1.xml").contains("<a:t>Weekly totals</a:t>"));
+    let xlsb = convert(input, FileFormat::Xlsb, &Options::new()).unwrap();
+    assert!(
+        xlsb.report
+            .findings()
+            .iter()
+            .any(|f| f.category == Category::Charts)
+    );
+    litchi_xlsb::workbook::Workbook::new(Cursor::new(xlsb.output)).unwrap();
+    assert!(matches!(
+        convert(
+            input,
+            FileFormat::Xlsb,
+            &Options::new().on_loss(OnLoss::Fail)
+        ),
+        Err(Error::LossRefused { .. })
+    ));
+}

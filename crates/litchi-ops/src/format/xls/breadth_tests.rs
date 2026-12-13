@@ -349,3 +349,42 @@ fn cell_protection_round_trips_through_the_facade() {
     assert!(invalid.is_err());
     assert_eq!(reopened.to_bytes().unwrap(), saved);
 }
+
+#[test]
+fn chart_title_sets_use_the_selected_object_on_both_owners() {
+    let path = fixture("poi/test-data/spreadsheet/external_name.xls");
+    let bytes = std::fs::read(&path).unwrap();
+    for file in [
+        crate::open(&path).unwrap(),
+        open_bytes(bytes.clone()).unwrap(),
+    ] {
+        let first = "/sheet[2]/chart[1]";
+        let second = "/sheet[2]/chart[2]";
+        let title = property(&file, second, "title").unwrap();
+        let noop = file
+            .set(second, props! {Key::wire("title") => title.clone()})
+            .unwrap();
+        assert_eq!(noop.to_bytes().unwrap(), bytes);
+        assert!(
+            file.set(
+                second,
+                props! {Key::wire("title") => "New", Key::wire("seriesCount") => 4}
+            )
+            .is_err()
+        );
+        assert_eq!(file.to_bytes().unwrap(), bytes);
+        let edited = file
+            .set(second, props! {Key::wire("title") => "Growth"})
+            .unwrap();
+        let reopened = open_bytes(edited.to_bytes().unwrap()).unwrap();
+        assert_eq!(
+            property(&reopened, second, "title").as_deref(),
+            Some("Growth")
+        );
+        assert_eq!(
+            property(&reopened, first, "title"),
+            property(&file, first, "title")
+        );
+        assert_eq!(property(&file, second, "title"), Some(title));
+    }
+}

@@ -483,6 +483,22 @@ impl Xls {
         };
         let sheet = node.sheet_position();
         Ok(Some(match feature.kind {
+            Kind::Chart => {
+                let Data::Summary(summary) = &feature.data else {
+                    return Err(error(Code::InternalError, "the chart has no summary"));
+                };
+                let location = summary.chart_location.as_ref().ok_or_else(|| {
+                    error(Code::InternalError, "the chart has no workbook location")
+                })?;
+                let admitted = admit(&features::CHART_TABLE, Operation::Set, props)?;
+                let [((), _, Arg::Text(title))] = admitted.as_slice() else {
+                    return Err(invalid("title", "a chart needs a text title"));
+                };
+                let (commit, ()) = publish!(self, limits, |edit| {
+                    edit.set_chart_title(location, title).map_err(native)?;
+                });
+                commit
+            },
             Kind::Comment => self.set_comment(sheet, feature, props, limits)?,
             Kind::Hyperlink => self.set_hyperlink(sheet, feature, props, limits)?,
             Kind::Picture | Kind::Shape => self.set_drawing(sheet, feature, props, limits)?,

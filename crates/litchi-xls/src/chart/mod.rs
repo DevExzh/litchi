@@ -30,4 +30,5 @@ pub use model::{
     Limits, LineFormat, Location, Raw, Role, Scale, Selector, Series, Source, Tick, Value,
 };
 pub use package::build_workbook;
+pub(crate) use package::title_replacement;
 pub use package::{Commit, Diagnostics, Edit, EditOptions, Entry, LimitKind, Patch};

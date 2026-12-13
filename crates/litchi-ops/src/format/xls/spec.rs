@@ -675,6 +675,7 @@ check_format_spec!(SPEC);
 /// Elements whose properties the unified XLS writer sets (the worksheet
 /// features included).
 pub(crate) const SETTABLE: &[&str] = &[
+    "chart",
     "namedrange",
     "cell",
     "sheet",
