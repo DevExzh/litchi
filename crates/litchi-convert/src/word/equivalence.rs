@@ -44,10 +44,14 @@ impl SourceDefaults {
             FileFormat::Odt => self.odt_issue(doc),
             _ => None,
         };
-        #[cfg(not(feature = "odt"))]
-        let _ = doc;
         if let Some((category, reason)) = issue {
             rec.degraded(category, Location::Document, reason)?;
+        } else if doc.body.iter().any(implicit_script) {
+            rec.degraded(
+                Category::CharacterFormatting,
+                Location::Document,
+                Reason::ImplicitLanguage,
+            )?;
         }
         Ok(())
     }
@@ -102,6 +106,38 @@ impl SourceDefaults {
 }
 
 type Check<T> = std::result::Result<T, Category>;
+
+// A paragraph without a strong letter can select the UI locale's Asian
+// or complex-script formatting. Neither source profile currently admits a
+// complete set of explicit font, size and language for both scripts.
+fn implicit_script(block: &Block) -> bool {
+    match block {
+        Block::Paragraph(p) => !p.inlines.iter().any(|item| {
+            // Field instructions, deleted text and other invisible content
+            // cannot determine the script of the rendered paragraph.
+            matches!(item, Inline::Text { text, props }
+                if props.hidden != Some(true)
+                && !props.revision.as_ref().is_some_and(|r| r.kind == RevisionKind::Deleted)
+                && text.chars().any(strong_letter))
+        }),
+        Block::Table(table) => table.rows.iter().any(|row| {
+            row.cells
+                .iter()
+                .any(|cell| cell.blocks.iter().any(implicit_script))
+        }),
+    }
+}
+
+// Latin, Greek and Cyrillic letters within verified::supported_text.
+// The Greek block also contains Coptic letters and a common numeral
+// sign. Combining marks, numbers and symbols do not establish a script.
+fn strong_letter(c: char) -> bool {
+    c.is_ascii_alphabetic()
+        || (matches!(c, '\u{aa}' | '\u{ba}' | '\u{c0}'..='\u{24f}'
+            | '\u{370}'..='\u{373}' | '\u{376}'..='\u{3e1}'
+            | '\u{3f0}'..='\u{481}' | '\u{48a}'..='\u{52f}')
+            && c.is_alphabetic())
+}
 
 pub(super) fn verify(
     source: FileFormat,
@@ -556,6 +592,14 @@ fn resolve(doc: &mut Document, format: FileFormat) -> Check<Option<u16>> {
 mod tests {
     use super::*;
     use crate::{OnLoss, Options, convert};
+
+    #[test]
+    fn only_letters_in_the_verified_scripts_establish_the_paragraph_script() {
+        assert!("AÉŁΩЖԯ".chars().all(strong_letter));
+        // Common signs, Coptic in the Greek block and combining Cyrillic
+        // marks are not strong letters in one of the supported scripts.
+        assert!(!"€–—“”•†123µʹϢ\u{0483}".chars().any(strong_letter));
+    }
 
     #[test]
     fn altered_target_bytes_are_rejected_even_if_the_visible_text_is_equal() {

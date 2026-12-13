@@ -64,7 +64,9 @@ through `style:master-page-name`. Otherwise the body uses `Standard`.
 An unrelated master cannot establish the page size. The selected layout
 must specify both dimensions, the margins and the writing direction.
 Missing values can produce `ImplicitPageSize`, `ImplicitPageMargins`
-or `ImplicitWritingDirection`.
+or `ImplicitWritingDirection`. Specify either `fo:margin` alone or all four
+individual side margins. Mixing these forms can change the page layout
+in different readers and produces `ImplicitPageMargins`.
 
 Declare paragraph direction and alignment separately because a reader's
 locale can override the page direction. An omitted alignment produces
@@ -78,6 +80,13 @@ exporting. A collapsed space can shift the visible line.
 
 For RTF, `ImplicitEastAsianSize` means an East Asian run lacks an explicit
 font size. Set the size again after a plain formatting reset.
+
+For both ODT and RTF, the verified text profile requires a visible Latin,
+Greek or Cyrillic letter in each paragraph, including each table-cell
+paragraph. A paragraph containing only punctuation, numbers or symbols
+can use the reader's Asian or complex-script defaults. Even a Western
+language declaration may leave that choice open. Strict mode reports
+`ImplicitLanguage` when it cannot establish the paragraph's script.
 
 The RTF profile uses left-to-right text by default. Applications configured
 for a right-to-left locale may override the alignment of both ODT and RTF

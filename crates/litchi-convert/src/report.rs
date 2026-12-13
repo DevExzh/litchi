@@ -521,7 +521,7 @@ pub enum Reason {
     ImplicitFontFamily,
     /// The source leaves the text size to the application.
     ImplicitFontSize,
-    /// The source leaves the language or regional variant to the application.
+    /// The source leaves the text script, language or regional variant to the application.
     ImplicitLanguage,
     /// The source leaves paragraph alignment to the application.
     ImplicitParagraphAlignment,

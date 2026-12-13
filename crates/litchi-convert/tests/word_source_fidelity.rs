@@ -1844,8 +1844,13 @@ fn require_default_refusal(input: &[u8], target: F, reason: litchi_convert::Reas
 fn strict_readback_resolves_tabs_gutters_and_item_spaces() {
     for target in [F::Doc, F::Docx] {
         require_readback_refusal(br"{\rtf1\ansi \gutter720\sectd Invoice}", target);
-        require_readback_refusal(
+        require_default_refusal(
             br"{\rtf1\ansi \trowd\cellx2400\cellx4800\pard\intbl 0          1\cell Next\cell\row}",
+            target,
+            litchi_convert::Reason::ImplicitLanguage,
+        );
+        require_readback_refusal(
+            br"{\rtf1\ansi \trowd\cellx2400\cellx4800\pard\intbl X          1\cell Next\cell\row}",
             target,
         );
         require_readback_refusal(
@@ -1921,8 +1926,9 @@ fn strict_odt_defaults_must_come_from_the_selected_layout_and_paragraph() {
 fn asian_type_size_is_scoped_even_when_the_value_equals_the_western_default() {
     use litchi_convert::Reason;
     let control = r"{\rtf1\ansi{\fonttbl{\f0\fnil\fcharset128 Arial Unicode MS;}}{\f0\fs24\lang1033 \u26085?\u26412?}\par}";
-    let options = Options::new().on_loss(OnLoss::Fail);
-    convert(control.as_bytes(), F::Docx, &options).unwrap();
+    // The explicit size resolves this property, but the Japanese-only
+    // paragraph still lacks a complete declaration for both scripts.
+    require_default_refusal(control.as_bytes(), F::Docx, Reason::ImplicitLanguage);
     for replacement in ["", r"{\fs24}", r"\fs24\plain\f0"] {
         let source = control.replace(r"\fs24", replacement);
         require_default_refusal(source.as_bytes(), F::Docx, Reason::ImplicitEastAsianSize);
@@ -1975,5 +1981,75 @@ fn end_spaces_affect_the_position_of_right_and_centered_paragraphs() {
                 require_readback_refusal(input.as_bytes(), target);
             }
         }
+    }
+}
+
+#[test]
+fn page_margins_require_shorthand_alone_or_a_complete_set_of_sides() {
+    use litchi_convert::Reason;
+    let input = odt_with_declared_defaults("Line of text");
+    let shorthand = r#"f:margin="56.7pt""#;
+    let all =
+        r#"f:margin-left="2in" f:margin-right="1in" f:margin-top="1in" f:margin-bottom="1in""#;
+    for target in [F::Docx, F::Doc] {
+        let options = Options::new().on_loss(OnLoss::Fail);
+        for valid in [shorthand, all] {
+            let src = input.replace(shorthand, valid);
+            convert(src.as_bytes(), target, &options).unwrap();
+        }
+        for side in ["left", "right", "top", "bottom"] {
+            let item = format!(r#"f:margin-{side}="2in""#);
+            for attrs in [
+                item.clone(),
+                format!("{item} {shorthand}"),
+                format!("{shorthand} {item}"),
+            ] {
+                let src = input.replace(shorthand, &attrs);
+                require_default_refusal(src.as_bytes(), target, Reason::ImplicitPageMargins);
+            }
+        }
+        let mixed = input.replace(shorthand, &format!("{all} {shorthand}"));
+        require_default_refusal(mixed.as_bytes(), target, Reason::ImplicitPageMargins);
+    }
+}
+
+#[test]
+fn a_strong_letter_must_occur_in_each_visible_paragraph() {
+    use litchi_convert::Reason;
+    for target in [F::Docx, F::Doc] {
+        for (xml, rtf) in [
+            ("€", r"\u8364?"),
+            ("———", r"\emdash\emdash\emdash"),
+            ("• • •", r"\bullet  \bullet  \bullet"),
+            ("123.00", "123.00"),
+            ("---", "---"),
+        ] {
+            let source = odt_with_declared_defaults(&format!(
+                r#"Heading</t:p><t:p t:style-name="Body">{xml}</t:p><t:p t:style-name="Body">End"#
+            ));
+            require_default_refusal(source.as_bytes(), target, Reason::ImplicitLanguage);
+            let source = format!(r"{{\rtf1\ansi Heading\par {rtf}\par End}}");
+            require_default_refusal(source.as_bytes(), target, Reason::ImplicitLanguage);
+        }
+        let options = Options::new().on_loss(OnLoss::Fail);
+        for source in [
+            r"{\rtf1\ansi \u8364?A}",
+            r"{\rtf1\ansi \u937?}",
+            r"{\rtf1\ansi \u1046?}",
+        ] {
+            convert(source.as_bytes(), target, &options).unwrap();
+        }
+        // PAGE's instruction is not visible text. Nor does a strong
+        // letter in one cell supply a script for the adjacent cell.
+        require_default_refusal(
+            br"{\rtf1\ansi {\field{\*\fldinst PAGE}{\fldrslt 1}}}",
+            target,
+            Reason::ImplicitLanguage,
+        );
+        require_default_refusal(
+            br"{\rtf1\ansi \trowd\cellx2400\cellx4800\pard\intbl One\cell 123\cell\row}",
+            target,
+            Reason::ImplicitLanguage,
+        );
     }
 }

@@ -351,10 +351,15 @@ impl<'a> Reader<'a, '_, '_> {
                     }
                 }
                 let margin = len(FONS, "margin");
-                self.rendering.defaults.margins = margin.is_some()
-                    || ["margin-left", "margin-right", "margin-top", "margin-bottom"]
-                        .into_iter()
-                        .all(|name| len(FONS, name).is_some());
+                // Consumers resolve mixed shorthand and side margins
+                // differently. Keep the existing permissive precedence,
+                // but only an unambiguous set establishes the source box.
+                let sides = ["margin-left", "margin-right", "margin-top", "margin-bottom"];
+                self.rendering.defaults.margins = if p.raw.has_attribute((FONS, "margin")) {
+                    margin.is_some() && sides.iter().all(|&name| !p.raw.has_attribute((FONS, name)))
+                } else {
+                    sides.iter().all(|&name| len(FONS, name).is_some())
+                };
                 if let Some(v) = len(FONS, "margin-left").or(margin) {
                     props.margin_left = v.max(0) as u32;
                 }
