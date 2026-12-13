@@ -506,6 +506,51 @@ mod tests {
     use crate::slide_show_settings::ColorIndexKind;
     use crate::text_run::ParagraphAlignment;
 
+    #[test]
+    fn impress_body_keeps_the_producer_paragraph_fields_when_styled() {
+        use crate::text_edit::{ParagraphFormat, RunFormat, TextStyle, runs::style_body};
+        // Impress writes a local left margin in its title-and-content
+        // layout, followed by the wrap flags and a character color.
+        let data = [
+            5, 0, 0, 0, 0, 0, 1, 0x71, 10, 0, 0, 0, 93, 0, 142, 255, 255, 255, 0, 0, 1, 0, 5, 0, 0,
+            0, 0, 0, 4, 0, 0, 0, 0, 254,
+        ];
+        assert!(StyleTextPropAtom::parse(&data, 4).is_err());
+        let text =
+            crate::record_wire::encode(RecordType::TextBytesAtom as u16, 0, 0, b"Body").unwrap();
+        let atom = crate::record_wire::encode(STYLE_TEXT_PROP_TYPE, 0, 0, &data).unwrap();
+        let encode = |style| {
+            style_body(
+                &[&text, &atom],
+                0..5,
+                &style,
+                Default::default(),
+                &Default::default(),
+            )
+            .unwrap()
+            .unwrap()
+        };
+        let aligned = encode(TextStyle {
+            paragraph: ParagraphFormat {
+                alignment: Some(ParagraphAlignment::Right),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        let mut expected = data.to_vec();
+        expected[7] |= 0x08;
+        expected.splice(12..12, 2u16.to_le_bytes());
+        assert_eq!(&aligned[text.len() + 8..], expected);
+        let bold = encode(TextStyle {
+            character: RunFormat {
+                bold: Some(true),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        assert_eq!(&bold[text.len() + 8..text.len() + 30], &data[..22]);
+    }
+
     fn record(data: &[u8]) -> Record {
         Record {
             record_type: RecordType::StyleTextPropAtom,

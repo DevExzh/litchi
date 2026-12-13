@@ -203,3 +203,24 @@ fn rejects_malformed_comment_authors() {
         assert!(Authors::parse(&document, &SourceLimits::default()).is_err());
     }
 }
+
+#[test]
+fn text_of_an_empty_comment_is_inserted_before_its_initials() {
+    let mut children = record_bytes(0, 0, 4026, &utf16("Ada Lovelace"));
+    children.extend(record_bytes(0, 2, 4026, &utf16("AL")));
+    children.extend(comment_atom(7));
+    let tag = prog_tags_record(10, &record_bytes(15, 0, 12000, &children));
+    let slide = record_bytes(15, 0, 1006, &record_bytes(15, 0, 0x1388, &tag.data));
+    let change = super::CommentChange {
+        text: Some("New Review".into()),
+        x: None,
+        y: None,
+    };
+    let edited = super::edit::set(&slide, 0, &change).unwrap().unwrap();
+    let (record, _) = Record::parse_strict(&edited, 0).unwrap();
+    let comments = parse_slide_comments(&record, &SourceLimits::default()).unwrap();
+    assert_eq!(comments[0].text, "New Review");
+    assert_eq!(comments[0].initials, "AL");
+    assert_eq!(comments[0].index, 7);
+    assert!(super::edit::set(&edited, 0, &change).unwrap().is_none());
+}

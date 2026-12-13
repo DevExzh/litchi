@@ -884,3 +884,122 @@ fn an_empty_title_cannot_publish_invisible_ruler_changes() {
         assert_eq!(file.to_bytes().unwrap(), bytes);
     }
 }
+
+#[test]
+fn level_change_keeps_explicit_destination_values_on_the_first_edit() {
+    let source = open(BASIC);
+    let path = "/slide[2]/shape[2]/paragraph[1]";
+    for change in [
+        [
+            "level=1",
+            "marginLeft=27pt",
+            "indent=-27pt",
+            "size=32pt",
+            "list=bullet",
+        ],
+        [
+            "size=32pt",
+            "list=bullet",
+            "marginLeft=27pt",
+            "indent=-27pt",
+            "level=1",
+        ],
+    ] {
+        let file = set(&source, path, &change);
+        let actual = props(&file, path);
+        for assignment in change {
+            let (key, value) = assignment.split_once('=').unwrap();
+            assert_eq!(actual[key], value, "{key}");
+        }
+        same(&file, path, &change);
+    }
+    let body = set(&open(SHAPES), RECT, &["text=First\rSecond"]);
+    let body = set(&body, RECT, &["marginLeft=18pt", "indent=7pt"]);
+    let path = "/slide[1]/shape[3]/paragraph[1]";
+    let next = "/slide[1]/shape[3]/paragraph[2]";
+    let change = ["level=1", "marginLeft=19pt", "indent=7pt"];
+    let file = set(&body, path, &change);
+    assert_eq!(props(&file, path)["indent"], "7pt");
+    assert_eq!(props(&file, next), props(&body, next));
+    same(&file, path, &change);
+}
+
+#[test]
+fn link_removal_cannot_keep_a_nonempty_tooltip_even_when_unchanged() {
+    for (name, path) in [
+        (SHAPES, RECT),
+        (SHAPES, RUN),
+        (PNG, "/slide[1]/picture[1]"),
+        (BASIC, "/slide[1]/shape[1]"),
+    ] {
+        let file = set(
+            &open(name),
+            path,
+            &["link=https://example.org/one", "tooltip=Note"],
+        );
+        let before = file.to_bytes().unwrap();
+        for cmd in [
+            ["link=none", "tooltip=Note"],
+            ["tooltip=Note", "link=none"],
+            ["link=none", "tooltip=Other"],
+        ] {
+            assert_eq!(
+                file.set(path, wire_entries(&cmd[..])).unwrap_err().code(),
+                Code::InvalidValue
+            );
+            assert_eq!(file.to_bytes().unwrap(), before);
+        }
+        let changed = set(
+            &file,
+            path,
+            &["link=https://example.org/two", "tooltip=Note"],
+        );
+        assert_eq!(props(&changed, path)["tooltip"], "Note");
+        same(
+            &changed,
+            path,
+            &["link=https://example.org/two", "tooltip=Note"],
+        );
+    }
+}
+
+#[test]
+fn a_text_link_cannot_replace_a_dynamic_date_field() {
+    let file = open("poi/test-data/slideshow/datetime.ppt");
+    let original = file.to_bytes().unwrap();
+    for n in 1..=13 {
+        let shape = format!("/slide[1]/shape[{n}]");
+        let run = format!("{shape}/paragraph[1]/run[1]");
+        let assignment = ["link=https://example.org/link", "tooltip=Fields"];
+        let err = file
+            .set(run.as_str(), wire_entries(&assignment[..]))
+            .unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedCapability, "{run}");
+        assert_eq!(file.to_bytes().unwrap(), original);
+        let control = set(&file, &shape, &assignment);
+        assert_eq!(props(&control, &shape)["link"], "https://example.org/link");
+    }
+}
+
+#[test]
+fn an_unknown_paragraph_level_cannot_select_a_ruler_slot() {
+    let source = open(SHAPES).to_bytes().unwrap();
+    // The rectangle covers nine characters plus the final paragraph mark.
+    let style = [10, 0, 0, 0, 0, 0, 0, 8, 0, 0, 1, 0, 10, 0, 0, 0, 0, 0, 0, 0];
+    let matches = source
+        .windows(style.len())
+        .enumerate()
+        .filter_map(|(i, w)| (w == style).then_some(i))
+        .collect::<Vec<_>>();
+    assert_eq!(matches.len(), 1);
+    let offset = matches[0] + 4;
+    for level in [5u16, 6, 255, 32768, 65535] {
+        let mut bytes = source.clone();
+        bytes[offset..offset + 2].copy_from_slice(&level.to_le_bytes());
+        let file = litchi_ops::open_bytes(bytes.clone()).unwrap();
+        let change = ["marginLeft=23pt", "indent=3pt"];
+        let error = file.set(RECT, wire_entries(&change[..])).unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedCapability);
+        assert_eq!(file.to_bytes().unwrap(), bytes);
+    }
+}
