@@ -319,15 +319,17 @@ The format is based on [Keep a Changelog], and this project adheres to
   `litchi_numbers_wire::cell_value::ValueSource` and
   `litchi_numbers_wire::ScalarValue` now need a `Decimal(amount)` arm.
   Preserve `amount` or use its `Display` implementation for exact text.
-  Replace `Value::as_number()` and `Decimal::as_f64()` with `exact_f64()`.
-  It returns `None` when conversion would change the mathematical value.
-  Use `Decimal::roundtrip_f64()` to check formula compatibility or
-  `Decimal::to_f64_lossy()` when rounding is acceptable.
-- **Breaking** In `litchi_numbers_wire`, `read_decimal128_le_lossy` and
-  `matches_decimal_encoding` name the rounding reader and encoding check.
-  Use `formula_decimal_number` for formula operands. Dependency plans now
-  include `ExecutionRequirements::max_depth` and can report `LimitKind::Depth`
-  in `formula_dependencies`.
+  Replace `Value::as_number()` with `Value::exact_f64()`, which returns
+  `None` if conversion would change the mathematical value. The new
+  `Decimal` accessors are `exact_f64()` for exact conversion,
+  `roundtrip_f64()` for formula compatibility and `to_f64_lossy()` for
+  explicit rounding. The new `Decimal::from_shortest_f64()` returns the
+  decimal spelling used for float writes.
+- **Breaking** Replace `litchi_numbers_wire::read_decimal128_le()` with
+  `litchi_numbers_wire::read_decimal128_le_lossy()` to request a rounded
+  binary64 result. Use `formula_decimal_number` for formula operands.
+  In `formula_dependencies`, plans now include `ExecutionRequirements::max_depth`
+  and can report `LimitKind::Depth`.
 - Rasterizing an SVG that contains only shapes now skips system font loading.
 - PPT opens and text reads reuse parsed records. Presentations can borrow a contiguous document stream from sealed input when the retained buffer capacity is at most twice the document size. Retained in-memory PPT files share one deferred picture load across concurrent image queries. Native callers can opt in with `litchi_ppt::OpenOptions::defer_pictures`.
 - Separate source-backed DOCX paragraph appends share unchanged XML and paragraph indexes. Atomic edits group consecutive appends, removals and moves. Native DOC edits reuse paragraph positions across text changes and appends.
@@ -920,10 +922,13 @@ The format is based on [Keep a Changelog], and this project adheres to
   exact decimals for both queries and edits. Formulas accept ordinary decimal
   operands and literals such as `0.1` whenever the nearest binary64 value's
   shortest display spelling preserves the decimal amount. Calculated caches
-  preserve the engine result even when decimal formatters disagree. Imports
-  refuse formulas that need a new storage tile. Dependency rewrites preserve
-  cell and range link order and account for formula entries, tile headers and
-  nesting. Imports reject duplicate formula prefixes and report the resource
+  preserve the engine result even when decimal formatters disagree.
+  Float writes and conditional highlights use the same decimal spelling.
+  Text, date and duration cells keep their original selector behavior.
+  Tiled range dependencies no longer need the extra depth of inline mirrors.
+  Imports refuse formulas that need a new storage tile. Dependency rewrites
+  preserve cell and range link order and account for formula entries, tile
+  headers and nesting. Imports reject duplicate formula prefixes and report the resource
   limits reached during calculation and reopening.
 - Pages rejects unsupported note placements, reports unknown note placement
   on note reads and counts retained formatter changes toward the edit budget.
