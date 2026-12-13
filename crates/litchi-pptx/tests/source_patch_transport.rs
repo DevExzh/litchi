@@ -490,7 +490,25 @@ fn formatting_and_appending_a_multiline_box_work_in_either_order() {
             stage(&mut edit, "set_text_properties").unwrap();
         }
         let (after, patch) = edit.commit().unwrap().into_parts();
-        assert_refused(&patch, "set_shape_text");
+        // The first shape has no text run. Formatting its paragraph mark
+        // is itself a local edit and the earlier local operation wins.
+        assert_refused(
+            &patch,
+            if local_first {
+                "set_text_properties"
+            } else {
+                "set_shape_text"
+            },
+        );
+        assert!(
+            source
+                .apply(&patch)
+                .unwrap()
+                .into_package()
+                .to_bytes()
+                .unwrap()
+                == after.to_bytes().unwrap()
+        );
         assert!(
             after
                 .apply(&patch.inverse())

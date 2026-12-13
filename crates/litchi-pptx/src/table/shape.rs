@@ -2668,6 +2668,15 @@ fn cell_reads_ignore_foreign_properties_colors_and_text_bodies() {
 fn cell_text_and_table_switches_follow_their_owning_nodes() {
     let xml = br#"<a:tbl xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:v="urn:vendor"><a:tblPr firstRow=" &#49; "/><a:tr><a:tc><v:txBody><a:p><a:r><a:t>foreign</a:t></a:r></a:p></v:txBody><a:txBody><a:p><a:r><a:t>shown</a:t></a:r></a:p></a:txBody><a:extLst><a:ext uri="ext"><a:t>hidden</a:t></a:ext></a:extLst></a:tc></a:tr></a:tbl>"#;
     let table = Table::from_xml(xml).unwrap();
-    assert!(table.properties().unwrap().unwrap().first_row);
+    // Public properties keep their existing switch grammar. The edit
+    // layout can still recognize the padded value and preserve its bytes.
+    assert!(table.properties().is_err());
+    assert!(table.display_layout().is_err());
+    assert_eq!(table.layout().unwrap().switches[0], Some(true));
+    let unpadded = std::str::from_utf8(xml)
+        .unwrap()
+        .replace(" &#49; ", "&#49;");
+    let valid = Table::from_xml(unpadded.as_bytes()).unwrap();
+    assert!(valid.properties().unwrap().unwrap().first_row);
     assert_eq!(table.cell(0, 0).unwrap().unwrap().text().unwrap(), "shown");
 }
