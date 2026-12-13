@@ -121,7 +121,17 @@ fn generated_source_edits_replay_both_ways_or_refuse_serialization() {
                 stage(&mut edit, first).unwrap();
             }
             stage(&mut edit, operation).unwrap();
-            let (after, patch) = edit.commit().unwrap().into_parts();
+            let (after, patch) = match edit.commit() {
+                Ok(commit) => commit.into_parts(),
+                Err(error) if prefix == Some("insert") && operation != "plain" => {
+                    let refusal = error.refusal().unwrap();
+                    assert_eq!(refusal.kind(), RefusalKind::UnsupportedOperation);
+                    assert_eq!(refusal.operation(), operation);
+                    refused += 1;
+                    continue;
+                },
+                Err(error) => panic!("{prefix:?} {operation}: {error}"),
+            };
             let output = after.to_bytes().unwrap();
             if let Ok(encoded) = patch.to_bytes() {
                 let forward = Patch::from_bytes(&encoded).unwrap();
@@ -661,5 +671,30 @@ fn formatting_empty_paragraphs_preserves_durable_sequences() {
                     == bytes
             );
         }
+    }
+}
+
+#[test]
+fn local_transition_and_structural_change_must_be_replayable_before_commit() {
+    let bytes = include_bytes!("../../../test-data/ooxml/pptx/smartart-dir.pptx");
+    let source = Package::from_read_at(Arc::new(OwnedSource::new(bytes.to_vec()))).unwrap();
+    for remove_first in [true, false] {
+        let mut edit = source.edit().unwrap();
+        if remove_first {
+            edit.remove_shape(0, 0usize).unwrap();
+        }
+        stage(&mut edit, "set_slide_transition").unwrap();
+        if !remove_first {
+            edit.remove_shape(0, 0usize).unwrap();
+        }
+        let error = edit
+            .commit()
+            .err()
+            .expect("the topology proof excludes the local transition");
+        assert_eq!(
+            error.refusal().unwrap().kind(),
+            RefusalKind::UnsupportedOperation
+        );
+        assert!(source.to_bytes().unwrap() == bytes);
     }
 }

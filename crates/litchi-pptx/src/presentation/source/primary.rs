@@ -2832,6 +2832,22 @@ impl Edit {
                     max_patch_bytes,
                 ));
             }
+            if let Some(operation) = local_only {
+                // A structural change uses the topology replay path even
+                // for in-memory patches. Check both endpoints before a
+                // local-only composite can escape with an unusable undo.
+                let verify = |result: Result<Commit>| match result {
+                    Ok(_) => Ok(()),
+                    Err(Error::Invalid(_) | Error::Refused(_)) => Err(Error::refused(
+                        litchi_core::edit::RefusalKind::UnsupportedOperation,
+                        operation,
+                        "the combined slide and formatting changes cannot be replayed together",
+                    )),
+                    Err(error) => Err(error),
+                };
+                verify(source.apply(&patch))?;
+                verify(self.working.apply(&patch.inverse()))?;
+            }
             return Ok(commit_of(self.working, patch));
         }
         self.changes
