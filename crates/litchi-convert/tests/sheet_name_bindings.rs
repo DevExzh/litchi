@@ -1906,3 +1906,103 @@ fn ods_names_keep_each_local_operand_in_a_forward_workbook_alias() {
     let xml = odf_content(&book).replace("&apos;", "'");
     assert!(xml.contains("$'Third'.Cost+$'Other'.Cost"), "{xml}");
 }
+
+#[cfg(feature = "ods")]
+fn ods_name_loss(book: &xml::Workbook, consumers: &[(usize, f64)], alias: Option<usize>) {
+    let mut bytes = xlsx_bytes(book);
+    for i in 1..=book.sheets.len() {
+        bytes = edit_part(&bytes, &format!("/xl/worksheets/sheet{i}.xml"), |part| {
+            let mut xml = String::from_utf8(std::mem::take(part)).unwrap();
+            if let Some(start) = xml.find("<pageMargins") {
+                let end = start + xml[start..].find("/>").unwrap() + 2;
+                xml.replace_range(start..end, "");
+            }
+            *part = xml.into_bytes();
+        });
+    }
+    let expected = alias.map_or(
+        Location::Cell {
+            sheet: consumers[0].0,
+            row: 0,
+            column: 0,
+        },
+        |index| Location::DefinedName { index },
+    );
+    let strict = convert(
+        &bytes,
+        FileFormat::Ods,
+        &Options::new().on_loss(OnLoss::Fail),
+    );
+    assert!(matches!(strict,Err(Error::LossRefused{finding}) if finding.location==expected));
+    let permissive = convert(&bytes, FileFormat::Ods, &Options::new()).unwrap();
+    let findings = permissive.report.findings();
+    let ods = litchi_ods::Package::from_bytes(&permissive.output)
+        .unwrap()
+        .workbook()
+        .unwrap();
+    for &(sheet, value) in consumers {
+        let cell = ods.sheets()[sheet].cell(0, 0).unwrap();
+        assert_eq!(cell.value, litchi_ods::CellValue::Number(value));
+        assert!(cell.formula.is_none());
+        assert!(
+            findings.iter().any(|f| f.category == Category::Formulas
+                && f.location
+                    == Location::Cell {
+                        sheet,
+                        row: 0,
+                        column: 0
+                    }
+                && f.reason == litchi_convert::Reason::CachedValueOnly),
+            "{findings:?}"
+        );
+    }
+}
+
+#[cfg(feature = "ods")]
+#[test]
+fn ods_names_report_first_sheet_capture_of_workbook_aliases() {
+    let mut book = xml::Workbook::default();
+    book.names
+        .push(declaration("Rate", xml::NameScope::Workbook, "13"));
+    book.names
+        .push(declaration("Rate", xml::NameScope::Sheet(0), "7"));
+    book.names
+        .push(declaration("Twice", xml::NameScope::Workbook, "Rate*2"));
+    book.names
+        .push(declaration("Alias", xml::NameScope::Workbook, "Twice"));
+    for (i, n) in ["Data", "Other"].into_iter().enumerate() {
+        let mut sheet = xml::Sheet::new(n);
+        sheet
+            .cells
+            .push(operand_cell(0, ["Twice", "Alias"][i], 14.));
+        book.sheets.push(sheet);
+    }
+    ods_name_loss(&book, &[(0, 14.), (1, 14.)], Some(2));
+}
+
+#[cfg(feature = "ods")]
+#[test]
+fn ods_names_report_builtins_in_cells_and_aliases() {
+    for alias in [false, true] {
+        let mut book = xml::Workbook::default();
+        let mut area = declaration("Print_Area", xml::NameScope::Sheet(0), "Data!$A$1:$B$12");
+        area.builtin = Some(xml::BuiltinName::PrintArea);
+        book.names.push(area);
+        book.sheets
+            .extend([xml::Sheet::new("Data"), xml::Sheet::new("Other")]);
+        if alias {
+            book.names.push(declaration(
+                "Twice",
+                xml::NameScope::Workbook,
+                "ROWS(Data!_xlnm.Print_Area)*2",
+            ));
+            book.sheets[0].cells.push(operand_cell(0, "Twice", 24.));
+            ods_name_loss(&book, &[(0, 24.)], Some(1));
+        } else {
+            book.sheets[1]
+                .cells
+                .push(operand_cell(0, "ROWS(Data!_xlnm.Print_Area)", 12.));
+            ods_name_loss(&book, &[(1, 12.)], None);
+        }
+    }
+}

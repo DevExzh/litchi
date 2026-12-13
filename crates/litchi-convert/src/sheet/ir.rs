@@ -158,6 +158,22 @@ fn write(
     match target {
         #[cfg(feature = "ods")]
         FileFormat::Ods => {
+            let mut workbook = workbook;
+            if source != FileFormat::Xlsx {
+                // The binary readers have already projected their original
+                // ordinals onto the emitted catalog, including any aliases.
+                // XLSX uses the original table during its own read.
+                let mut bindings = litchi_sheet::names::NameTable::default();
+                for (i, name) in workbook.names.iter().enumerate() {
+                    bindings.push_binding(name.binding(i));
+                }
+                super::names::check_consumers(
+                    &mut workbook,
+                    &bindings,
+                    super::names::Target::OpenFormula,
+                    &mut recorder,
+                )?;
+            }
             let bytes = super::ods::write(&workbook, &model.iso_dates, &mut recorder)?;
             Ok(recorder.finish(bytes))
         },

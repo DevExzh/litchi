@@ -3,7 +3,7 @@ use crate::error::Result;
 use crate::report::{Category, Location, Reason, Recorder};
 use crate::sheet::model::{DefinedName, NameScope, Workbook};
 use litchi_sheet::formula::{Expr, NameRef, SheetScope};
-use litchi_sheet::names::{NameBinding, ProjectedName};
+use litchi_sheet::names::{NameBinding, NameTable, ProjectedName};
 
 pub(super) fn publish(
     workbook: &mut Workbook,
@@ -57,13 +57,48 @@ pub(super) fn filter_alias(alias: &str, filter: &DefinedName) -> DefinedName {
     }
 }
 
+pub(super) enum Target<'a> {
+    Excel(&'a [Option<litchi_xls::writer::book::ExternalLink>]),
+    OpenFormula,
+}
+
+impl Target<'_> {
+    fn unavailable(&self, node: &Expr, owner: NameScope, binding: Option<&NameBinding>) -> bool {
+        match self {
+            Self::Excel(links) => missing_external(node, links),
+            Self::OpenFormula => {
+                // Excel evaluates a global definition from the first tab.
+                // OpenFormula resolves its unqualified names globally. A
+                // sheet-qualified operand already pins the intended scope.
+                if owner == NameScope::Workbook
+                    && binding.is_some_and(|b| b.scope != NameScope::Workbook)
+                    && matches!(
+                        node,
+                        Expr::Name(NameRef {
+                            scope: SheetScope::Local,
+                            ..
+                        }) | Expr::Call(litchi_sheet::formula::Function::Named(_), _)
+                    )
+                {
+                    return true;
+                }
+                // The ODS writer publishes a bare name for a print area,
+                // but the Excel operand selects a reserved built-in. A bare
+                // spelling can itself select a different user declaration.
+                matches!(node,Expr::Name(name) if name.name.split_once('.').is_some_and(|(prefix,_)|prefix.eq_ignore_ascii_case("_xlnm")))
+                    || binding.is_some_and(|b| b.builtin.is_some())
+            },
+        }
+    }
+}
+
 /// Follow name references before removing unavailable definitions. All
 /// consumers see the original scope table even when a local shadows a
 /// surviving workbook name.
 pub(super) fn check_consumers(
     workbook: &mut Workbook,
-    bindings: &litchi_sheet::names::NameTable,
-    external: &[Option<litchi_xls::writer::book::ExternalLink>],
+    bindings: &NameTable,
+    target: Target<'_>,
     recorder: &mut Recorder<'_>,
 ) -> Result<()> {
     use crate::sheet::model::CfRule;
@@ -82,10 +117,11 @@ pub(super) fn check_consumers(
         };
         let scope = NameScope::Sheet(name.scope.formula_sheet());
         formula.walk(&mut |node| {
-            if let Some(binding) = bindings.node_binding(node, scope, sheet_index) {
+            let binding = bindings.node_binding(node, scope, sheet_index);
+            if let Some(binding) = binding {
                 dependencies[i].push(binding.ordinal);
             }
-            if missing_external(node, external) {
+            if target.unavailable(node, name.scope, binding) {
                 missing.push(i);
             }
         });
@@ -110,11 +146,14 @@ pub(super) fn check_consumers(
         let affected = |expr: &Expr| {
             let mut lost = false;
             expr.walk(&mut |node| {
-                lost |= missing_external(node, external)
-                    || (!unavailable.is_empty()
-                        && bindings
-                            .node_binding(node, NameScope::Sheet(sheet), sheet_index)
-                            .is_some_and(|binding| unavailable.contains(&binding.ordinal)));
+                let scope = NameScope::Sheet(sheet);
+                let binding = if unavailable.is_empty() && matches!(target, Target::Excel(_)) {
+                    None
+                } else {
+                    bindings.node_binding(node, scope, sheet_index)
+                };
+                lost |= target.unavailable(node, scope, binding)
+                    || binding.is_some_and(|b| unavailable.contains(&b.ordinal));
             });
             lost
         };

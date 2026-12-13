@@ -338,9 +338,13 @@ fn read_workbook(
             workbook.external_books.push(book);
         }
     }
-    if target != FileFormat::Ods || bindings.entries().iter().any(|b| b.kind.is_procedure()) {
-        super::super::names::check_consumers(&mut workbook, &bindings, &external_links, recorder)?;
-    }
+    use crate::sheet::names::{Target, check_consumers};
+    let destination = if target == FileFormat::Ods {
+        Target::OpenFormula
+    } else {
+        Target::Excel(&external_links)
+    };
+    check_consumers(&mut workbook, &bindings, destination, recorder)?;
     let mut model = crate::sheet::ir::Model::from(workbook);
     model.external_links = external_links;
     Ok(model)
