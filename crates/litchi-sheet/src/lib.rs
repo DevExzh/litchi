@@ -7,6 +7,8 @@
 //! token streams into.
 
 #![forbid(unsafe_code)]
+/// Edits to worksheet drawing properties.
+pub mod drawing;
 
 /// Format-neutral formula expression tree.
 pub mod formula;
