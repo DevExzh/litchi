@@ -33,7 +33,7 @@ use crate::error::Result;
 ///
 /// It bounds retention only and never refuses a read. On a 64-bit target a
 /// `cellXfs` record weighs 56 bytes, so the format's maximum of 65,430
-/// records weighs 3,664,168 bytes with the table header; font, fill and
+/// records weighs 3,664,176 bytes with the table header. Font, fill and
 /// border records add 88, 64 and 304 bytes each, plus their strings and
 /// gradient stops (figures from the crate's weight test).
 pub(crate) const MAX_RETAINED_WEIGHT: usize = 8 * 1024 * 1024;

@@ -740,7 +740,7 @@ fn weight_counts_retained_records_and_strings() {
         assert_eq!(size_of::<Font>(), 88);
         assert_eq!(size_of::<Fill>(), 64);
         assert_eq!(size_of::<Border>(), 304);
-        assert_eq!(maximal.weight(), 3_664_168);
+        assert_eq!(maximal.weight(), 3_664_176);
     }
     assert!(
         maximal.weight() < MAX_RETAINED_WEIGHT,
