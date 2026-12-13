@@ -120,6 +120,14 @@ class RenderingTests(unittest.TestCase):
                 self.assertIn("visibility", gate.numeric_difference(
                     image, changed, page, page, glyphs, glyphs))
 
+    def test_image_trace_keeps_page_numbers_across_empty_pages(self):
+        with tempfile.TemporaryFile() as trace:
+            trace.write(b'<document xmlns="urn:trace"><page/><page><group>'
+                        b'<fill_image transform="1 0 0 2 3 4"/></group></page>'
+                        b'<page><fill_image transform="1 0 0 2 5 6"/></page></document>')
+            trace.seek(0)
+            self.assertEqual(gate.image_extents(trace), [(2, 1, 2, 3, 4), (3, 1, 2, 5, 6)])
+
     def test_image_extent_uses_placed_transform(self):
         data = b'<document><page><fill_image transform="72 0 0 144 30 40"/></page></document>'
         original = gate.image_extents(data)

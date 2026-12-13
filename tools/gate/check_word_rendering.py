@@ -79,10 +79,16 @@ def image_extents(data):
     # A PDF image maps the unit square through the placement matrix.
     # Its two basis vectors give the dimensions even after rotation.
     images = []
-    for number, page in enumerate(ElementTree.fromstring(data).findall(".//{*}page"), 1):
-        for item in page.findall(".//{*}fill_image"):
+    number = 1
+    stream = BytesIO(data) if isinstance(data, bytes) else data
+    for _, item in ElementTree.iterparse(stream):
+        tag = item.tag.rsplit("}", 1)[-1]
+        if tag == "page":
+            number += 1
+        elif tag == "fill_image":
             a, b, c, d, x, y = map(float, item.attrib["transform"].split())
             images.append((number, math.hypot(a, b), math.hypot(c, d), x, y))
+        item.clear()
     return images
 
 
@@ -92,7 +98,12 @@ def extract(pdf):
         text.pop()
     pages = ["".join(page.split()) for page in text]
     boxes = word_boxes(run("pdftotext", "-bbox", pdf, "-"), pages)
-    images = image_extents(run("mutool", "draw", "-q", "-F", "trace", "-o", "-", pdf))
+    # The graphics trace can be orders of magnitude larger than the PDF.
+    with tempfile.TemporaryFile() as trace:
+        subprocess.run(["mutool", "draw", "-q", "-F", "trace", "-o", "-", pdf],
+                       stdout=trace, stderr=subprocess.PIPE, check=True, timeout=120)
+        trace.seek(0)
+        images = image_extents(trace)
     return pdf, pages, boxes, images
 
 
