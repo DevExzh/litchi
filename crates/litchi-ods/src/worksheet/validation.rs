@@ -106,20 +106,20 @@ pub(crate) fn validate_sheet(sheet: &Sheet) -> Result<()> {
             )));
         }
         let columns = row.logical_cell_count();
-        check_limit(
-            columns,
-            MAX_LOGICAL_COLUMNS,
-            "ODS logical columns",
-            litchi_core::Resource::Objects,
-        )?;
+        if columns > MAX_LOGICAL_COLUMNS {
+            return Err(Error::InvalidFormat(format!(
+                "sheet '{}' exceeds the {MAX_LOGICAL_COLUMNS} logical-column safety limit",
+                sheet.name
+            )));
+        }
         let semantic_columns = semantic_cell_footprint(row);
         logical_cells = logical_cells.saturating_add(semantic_columns.saturating_mul(row.repeat()));
-        check_limit(
-            logical_cells,
-            MAX_LOGICAL_CELLS,
-            "ODS logical cells",
-            litchi_core::Resource::Objects,
-        )?;
+        if logical_cells > MAX_LOGICAL_CELLS {
+            return Err(Error::InvalidFormat(format!(
+                "sheet '{}' exceeds the {MAX_LOGICAL_CELLS} logical-cell safety limit",
+                sheet.name
+            )));
+        }
     }
     Ok(())
 }
@@ -174,12 +174,11 @@ pub(crate) fn validate_cell_runs(cells: &[Cell]) -> Result<()> {
     for cell in cells {
         validate_cell(cell)?;
         columns = columns.saturating_add(cell.repeat());
-        check_limit(
-            columns,
-            MAX_LOGICAL_COLUMNS,
-            "ODS logical columns",
-            litchi_core::Resource::Objects,
-        )?;
+        if columns > MAX_LOGICAL_COLUMNS {
+            return Err(Error::InvalidFormat(format!(
+                "row exceeds the {MAX_LOGICAL_COLUMNS} logical-column safety limit"
+            )));
+        }
     }
     Ok(())
 }
@@ -335,7 +334,7 @@ mod sparse_accounting_tests {
 
         let one_more = row(Cell::new(CellValue::Text("x".to_string()), "x"), 1);
         assert!(
-            matches!(validate_sheet(&sheet(vec![exact, one_more])), Err(litchi_core::Error::ResourceLimit(l)) if l.limit == MAX_LOGICAL_CELLS as u64 && l.observed == l.limit + 1)
+            matches!(validate_sheet(&sheet(vec![exact, one_more])), Err(litchi_core::Error::InvalidFormat(reason)) if reason.contains("logical-cell safety limit"))
         );
     }
 

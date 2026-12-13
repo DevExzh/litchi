@@ -99,6 +99,22 @@ fn excessive_row_count_is_an_invalid_sheet() {
 }
 
 #[test]
+fn excessive_columns_and_populated_grid_are_invalid_sheets() {
+    for (rows, columns, limit) in [
+        (1, 1_048_577, "logical-column"),
+        (513, 8192, "logical-cell"),
+    ] {
+        let xml = format!(
+            r#"<table:table-row table:number-rows-repeated="{rows}"><table:table-cell table:number-columns-repeated="{columns}" office:value-type="float" office:value="1"/></table:table-row>"#
+        );
+        let error = exercise(table(&xml)).expect("invalid grid must be refused");
+        assert!(
+            matches!(error, litchi_core::Error::InvalidFormat(reason) if reason.contains(limit))
+        );
+    }
+}
+
+#[test]
 fn misplaced_well_formed_and_encoding_inputs_never_panic() {
     exercise(table(
         "<table:table-row><table:table-cell><calcext:sparkline-groups/></table:table-cell></table:table-row>",
