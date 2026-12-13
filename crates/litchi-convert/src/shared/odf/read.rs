@@ -141,12 +141,12 @@ impl<'a> Definition<'a> {
 
 impl<'a> Styles<'a> {
     pub(crate) fn new(docs: impl IntoIterator<Item = &'a Document<'a>>) -> Self {
+        use litchi_odf_common::namespace::{DRAWNS, NUMBERNS, OFFICENS, TEXTNS};
         let mut named = HashMap::new();
         let mut defaults: Vec<(&str, Definition<'_>)> = Vec::new();
         let docs: Vec<_> = docs.into_iter().collect();
         let mut automatic = Vec::new();
         for doc in &docs {
-            use litchi_odf_common::namespace::{DRAWNS, NUMBERNS, OFFICENS, TEXTNS};
             for group in doc.root().children().filter(|n| {
                 n.tag_name().namespace() == Some(OFFICENS)
                     && matches!(
@@ -238,20 +238,56 @@ impl<'a> Styles<'a> {
             .iter()
             .map(|(name, _)| *name)
             .collect::<std::collections::HashSet<_>>();
+        // An unused automatic style may itself refer to a data style.
+        // Start at uses outside those definitions, then follow references
+        // from reachable definitions only, including across package parts.
+        let mut indirect = HashMap::<&str, Vec<&str>>::new();
         'parts: for doc in docs {
+            let mut owner = None;
+            let mut end = 0;
             for n in doc.xml.descendants().filter(roxmltree::Node::is_element) {
                 if unreferenced.is_empty() {
                     break 'parts;
                 }
+                if n.id().get() > end {
+                    owner = None;
+                    if n.parent_element()
+                        .is_some_and(|g| g.has_tag_name((OFFICENS, "automatic-styles")))
+                        && let Some(name) = n.attribute((STYLENS, "name"))
+                        && unreferenced.contains(name)
+                    {
+                        owner = Some(name);
+                        end = n.descendants().next_back().unwrap_or(n).id().get();
+                    }
+                }
+                let mut reference = |name: &'a str| {
+                    if let Some(source) = owner {
+                        if unreferenced.contains(name) {
+                            indirect.entry(source).or_default().push(name);
+                        }
+                    } else {
+                        unreferenced.remove(name);
+                    }
+                };
                 for a in n.attributes() {
                     if a.name().ends_with("-name") {
-                        unreferenced.remove(a.value());
+                        reference(a.value());
                     } else if a.name().ends_with("-names") {
-                        for value in a.value().split_whitespace() {
-                            unreferenced.remove(value);
+                        for name in a.value().split_whitespace() {
+                            reference(name);
                         }
                     }
                 }
+            }
+        }
+        let mut pending = indirect
+            .keys()
+            .copied()
+            .filter(|name| !unreferenced.contains(name))
+            .collect::<Vec<_>>();
+        while let Some(source) = pending.pop() {
+            if let Some(edges) = indirect.remove(source) {
+                pending.extend(edges.into_iter().filter(|n| unreferenced.remove(n)));
             }
         }
         for (name, node) in automatic {

@@ -2115,6 +2115,27 @@ fn strict_fixed_grid_checks_styles_direct_references_and_covered_cells() {
         <table:table-cell table:style-name="X" office:value-type="float" office:value="50" table:formula="of:=[.C1]+[.C1]"/>
         </table:table-row></table:table>"#;
     let strict = Options::new().on_loss(crate::OnLoss::Fail);
+    let mut extra = styles.clone();
+    extra.automatic_styles.push_str(r#"<number:number-style style:name="Spare"><number:text>unused</number:text></number:number-style><style:style style:name="Extra" style:family="table-cell" style:data-style-name="Spare"/>"#);
+    let repeated = table
+        .replace(
+            r#"table:style-name="H""#,
+            r#"table:style-name="H" table:number-rows-repeated="1""#,
+        )
+        .replace(
+            r#"table:style-name="X""#,
+            r#"table:style-name="X" table:number-columns-repeated="1""#,
+        );
+    let normalized = sample_with_styles(Kind::Spreadsheet, auto, &repeated, &extra);
+    let original = sample_with_styles(Kind::Spreadsheet, auto, table, &styles);
+    assert_eq!(
+        convert(&normalized, FileFormat::Xlsx, &strict)
+            .unwrap()
+            .output,
+        convert(&original, FileFormat::Xlsx, &strict)
+            .unwrap()
+            .output
+    );
     for (a, b, ok) in [
         ("Budget", "Budget", true),
         ("[.C1]+[.C1]", "INDIRECT(&quot;C1&quot;)", false),

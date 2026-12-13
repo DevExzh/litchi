@@ -35,7 +35,8 @@ fn root(n: Element<'_>, tag: &str) -> bool {
         && n.attribute((OFFICENS, "version")) == Some("1.3")
 }
 
-fn master<'a>(n: Element<'a>, target: FileFormat) -> Option<&'a str> {
+fn master<'a>(doc: &'a Document<'a>, target: FileFormat) -> Option<&'a str> {
+    let n = doc.root().raw;
     if !root(n, "document-styles") {
         return None;
     }
@@ -48,7 +49,11 @@ fn master<'a>(n: Element<'a>, target: FileFormat) -> Option<&'a str> {
             (Some(OFFICENS), "font-face-decls") if leaf(node, &[]) => {},
             (Some(OFFICENS), "styles") => {},
             (Some(OFFICENS), "automatic-styles") if page.is_none() => {
-                let layout = single(node, (STYLENS, "page-layout"))?;
+                let mut used = children(node).filter(|n| !doc.unused(*n));
+                let layout = used.next()?;
+                if !layout.has_tag_name((STYLENS, "page-layout")) || used.next().is_some() {
+                    return None;
+                }
                 if !fields(layout, &[NAME]) {
                     return None;
                 }
@@ -548,7 +553,7 @@ pub(super) fn verified(
     target: FileFormat,
     uncertain: &mut BTreeSet<Category>,
 ) -> Option<usize> {
-    let master = master(common.root().raw, target)?;
+    let master = master(common, target)?;
     let n = doc.root().raw;
     if !root(n, "document-content") {
         return None;
