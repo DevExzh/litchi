@@ -1182,3 +1182,49 @@ fn edited_xls_picture_anchor_preserves_markers_in_xlsx_and_reports_xlsb_loss() {
         Err(Error::LossRefused { finding }) if finding.category == Category::Shapes)
     );
 }
+
+#[test]
+fn moved_xls_notes_keep_their_text_and_address_in_both_exports() {
+    use litchi_xls::{Package, sheet_features::FeatureSet};
+    let input = std::fs::read(fixture("ole/xls/SimpleWithComments.xls")).unwrap();
+    let source = Package::from_bytes(&input).unwrap();
+    let comments = source.sheet_features(0, FeatureSet::NOTES).unwrap().notes;
+    let old = comments
+        .iter()
+        .find(|note| (note.row, note.column) == (1, 1))
+        .unwrap();
+    let mut edit = source.edit_sheet_features().unwrap();
+    assert!(
+        edit.set_note_anchor(0, old.object_id, (0, 1), (7, 2))
+            .is_err()
+    );
+    edit.set_note_anchor(0, old.object_id, (1, 1), (7, 2))
+        .unwrap();
+    let commit = edit.commit().unwrap();
+    assert_eq!(commit.diagnostics().operation_count(), 1);
+    let source = commit.patch().after();
+    let xlsx = convert(source, FileFormat::Xlsx, &Options::new()).unwrap();
+    let package = open(&xlsx.output);
+    let comments = xml(&package, "/xl/comments1.xml");
+    assert!(
+        comments
+            .split_once("ref=\"C8\"")
+            .unwrap()
+            .1
+            .split_once("</comment>")
+            .unwrap()
+            .0
+            .contains("second cell")
+    );
+    let xlsb = convert(source, FileFormat::Xlsb, &Options::new()).unwrap();
+    let book = litchi_xlsb::workbook::Workbook::new(Cursor::new(xlsb.output)).unwrap();
+    let grid = book.grid(0).unwrap().unwrap();
+    let note = grid
+        .worksheet()
+        .comments()
+        .iter()
+        .find(|note| (note.row, note.col) == (7, 2))
+        .unwrap();
+    assert_eq!(note.text, old.text);
+    assert_eq!(Some(&note.author), old.author.as_ref());
+}

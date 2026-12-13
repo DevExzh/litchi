@@ -446,3 +446,45 @@ fn picture_anchor_mode_does_not_snap_the_picture_to_the_grid() {
         assert_eq!(file.to_bytes().unwrap(), bytes);
     }
 }
+
+#[test]
+fn note_anchor_uses_the_original_object_even_when_the_cell_order_changes() {
+    let path = fixture("ole/xls/SimpleWithComments.xls");
+    let bytes = std::fs::read(&path).unwrap();
+    for file in [
+        crate::open(&path).unwrap(),
+        open_bytes(bytes.clone()).unwrap(),
+    ] {
+        let source = "/sheet[1]/comment[2]";
+        let set = |value: &str| file.set(source, props! {Key::wire("anchoredTo") => value});
+        assert_eq!(set("/Sheet1/B2").unwrap().to_bytes().unwrap(), bytes);
+        for invalid in [
+            "/Sheet1/B1",
+            "/Sheet2/A1",
+            "/Sheet1/AAA3",
+            "/Sheet1/A1:A2",
+            "/Sheet1/C$8",
+        ] {
+            assert!(set(invalid).is_err());
+        }
+        assert!(
+            file.set(
+                source,
+                props! {Key::wire("anchoredTo") => "/Sheet1/C8", Key::wire("text") => "Other"}
+            )
+            .is_err()
+        );
+        let moved = open_bytes(set("/Sheet1/C8").unwrap().to_bytes().unwrap()).unwrap();
+        let third = "/sheet[1]/comment[3]";
+        assert_eq!(
+            property(&moved, third, "anchoredTo").as_deref(),
+            Some("/Sheet1/C8")
+        );
+        assert_eq!(property(&moved, source, "ref").as_deref(), Some("B3"));
+        for key in ["author", "text"] {
+            assert_eq!(property(&file, source, key), property(&moved, third, key));
+            assert_eq!(property(&file, third, key), property(&moved, source, key));
+        }
+        assert_eq!(file.to_bytes().unwrap(), bytes);
+    }
+}

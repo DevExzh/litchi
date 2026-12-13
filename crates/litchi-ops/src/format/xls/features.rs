@@ -88,6 +88,7 @@ pub(crate) enum Data {
 /// A legacy note.
 #[derive(Clone)]
 pub(crate) struct Note {
+    pub(super) object_id: u16,
     pub(super) row: u32,
     pub(super) col: u32,
     /// The note's A1 cell, inline.
@@ -316,6 +317,7 @@ pub(super) fn notes(records: Vec<sf::Note>) -> Vec<Note> {
     let mut notes: Vec<Note> = records
         .into_iter()
         .map(|record| Note {
+            object_id: record.object_id,
             row: u32::from(record.row),
             col: u32::from(record.column),
             reference: crate::format::workbook::Label::cell(
@@ -651,7 +653,7 @@ keyed!(CommentKey, CommentKey, COMMENT_TABLE, COMMENT_PROPS, COMMENT_KEYS, [
     entry(read("ref", TEXT), Access::SetAndAdd(CommentKey::Ref)) => Ref,
     entry(read("author", TEXT), Access::SetAndAdd(CommentKey::Author)) => Author,
     entry(read("text", TEXT), Access::SetAndAdd(CommentKey::Text)) => Text,
-    entry(read("anchoredTo", TEXT), Access::ReadOnly) => AnchoredTo,
+    entry(read("anchoredTo", TEXT), Access::Set(CommentKey::AnchoredTo)) => AnchoredTo,
 ], []);
 
 fn comment_value(note: &Note, key: CommentKey) -> Option<Value<'_>> {

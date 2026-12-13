@@ -659,7 +659,38 @@ impl Xls {
         let mut target = cell;
         let mut author = note.author.clone();
         let mut text = note.text.clone();
-        for (key, name, arg) in admit(&features::COMMENT_TABLE, Operation::Set, props)? {
+        let admitted = admit(&features::COMMENT_TABLE, Operation::Set, props)?;
+        if let Some((_, name, arg)) = admitted
+            .iter()
+            .find(|(key, _, _)| *key == CommentKey::AnchoredTo)
+        {
+            if admitted.len() != 1 {
+                return Err(error(
+                    Code::InvalidArgument,
+                    "set anchoredTo separately from other note properties",
+                ));
+            }
+            let handle = super::owner::SheetHandle::at(self, sheet)?
+                .ok_or_else(|| error(Code::PathNotFound, "the worksheet is missing"))?;
+            let text = arg.text().unwrap_or_default();
+            let address = text
+                .strip_prefix('/')
+                .and_then(|s| s.strip_prefix(handle.name()))
+                .and_then(|s| s.strip_prefix('/'))
+                .ok_or_else(|| invalid(name, "use a cell path on this sheet such as /Sheet1/C5"))?;
+            let target = check_cell(name, address)?;
+            if crate::format::workbook::Label::cell(target.1.into(), target.0.into()).as_str()
+                != address
+            {
+                return Err(invalid(name, "the note target needs an A1 cell address"));
+            }
+            let (commit, ()) = publish!(self, limits, |edit| {
+                edit.set_note_anchor(sheet, note.object_id, cell, target)
+                    .map_err(native)?;
+            });
+            return Ok(commit);
+        }
+        for (key, name, arg) in admitted {
             match key {
                 CommentKey::Ref => target = check_cell(name, &arg.text().unwrap_or_default())?,
                 CommentKey::Author => author = Some(arg.text().unwrap_or_default()),

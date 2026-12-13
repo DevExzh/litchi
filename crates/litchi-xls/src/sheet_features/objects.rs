@@ -1046,6 +1046,92 @@ impl Edit {
         Ok(())
     }
 
+    /// Reassign a note to another cell of its worksheet, leaving its text
+    /// runs, author, and floating box unchanged. The sheet, source cell
+    /// and target cell are zero-based. Pass the object identifier returned
+    /// by [`crate::sheet_features::Note`].
+    ///
+    /// # Errors
+    ///
+    /// Refuses an absent or ambiguous source, an occupied target, and an
+    /// invalid cell. The note and its matching Obj must both be present.
+    pub fn set_note_anchor(
+        &mut self,
+        sheet: usize,
+        object_id: u16,
+        cell: (u16, u16),
+        target: (u16, u16),
+    ) -> Result<()> {
+        let column = u8::try_from(target.1).map_err(|_| {
+            refused(
+                RefusalKind::InvalidValue,
+                "the target cell is outside the BIFF8 grid",
+            )
+        })?;
+        self.ensure_ready()?;
+        let (_, layout) = self.sheet(sheet)?;
+        let unsupported = || {
+            refused(
+                RefusalKind::UnsupportedTarget,
+                "the note needs an unambiguous cell and matching comment object",
+            )
+        };
+        let mut source = None;
+        let mut objects = 0;
+        for (_, record) in layout.tail() {
+            let payload = record.payload(&self.stream);
+            if record.kind == OBJ && u16_at(payload, 6) == object_id {
+                if u16_at(payload, 0) != 0x15 || u16_at(payload, 4) != 0x19 {
+                    return Err(unsupported());
+                }
+                objects += 1;
+            }
+            if record.kind != NOTE {
+                continue;
+            }
+            let position = (u16_at(payload, 0), u16_at(payload, 2));
+            let id = u16_at(payload, 6);
+            if position == cell || id == object_id {
+                if source.is_some() || position != cell || id != object_id || payload.len() < 12 {
+                    return Err(unsupported());
+                }
+                source = Some(record.start + 4);
+            } else if position == target {
+                return Err(refused(
+                    RefusalKind::InvalidValue,
+                    "the target cell already has a note",
+                ));
+            }
+        }
+        let start = source
+            .filter(|_| object_id != 0 && objects == 1)
+            .ok_or_else(unsupported)?;
+        let operations = self.next_operation()?;
+        if cell != target {
+            // Feature edits cannot change row or column visibility. Use the
+            // original sheet's effective layout for NoteSh ([MS-XLS] 2.5.186).
+            let reader = self.base.reader_ref()?;
+            let index = reader
+                .sheets()
+                .get(sheet)
+                .and_then(crate::SheetMetadata::parsed_worksheet_index)
+                .ok_or_else(unsupported)?;
+            let ws = reader.xls_worksheet(index)?;
+            let row_hidden = ws
+                .row_layout(target.0)
+                .map_or(ws.layout().empty_rows_hidden(), |row| row.is_hidden());
+            let column_hidden = ws.column_layout(column).is_some_and(|col| col.is_hidden());
+            let flags = (u16_at(&self.stream, start + 4) & !0x0180)
+                | (u16::from(row_hidden) << 7)
+                | (u16::from(column_hidden) << 8);
+            self.stream[start..start + 2].copy_from_slice(&target.0.to_le_bytes());
+            self.stream[start + 2..start + 4].copy_from_slice(&target.1.to_le_bytes());
+            self.stream[start + 4..start + 6].copy_from_slice(&flags.to_le_bytes());
+        }
+        self.operations = operations;
+        Ok(())
+    }
+
     /// Overwrite drawing-stream bytes in place (same length).
     fn patch_drawing(&mut self, sheet: usize, at: usize, bytes: &[u8]) -> Result<()> {
         let (_, layout, block, _) = self.drawing(sheet)?;
