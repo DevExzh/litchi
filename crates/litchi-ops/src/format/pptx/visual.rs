@@ -11,7 +11,15 @@ fn malformed(message: impl std::fmt::Display) -> Error {
 }
 
 fn attr(tag: &BytesStart<'_>, key: &[u8]) -> Result<Option<String>> {
-    litchi_drawingml::lexical::attribute(tag, key, tag.decoder()).map_err(malformed)
+    tag.try_get_attribute(key)
+        .map_err(malformed)?
+        .map(|value| {
+            value
+                .decoded_and_normalized_value(quick_xml::XmlVersion::Implicit1_0, tag.decoder())
+                .map(Cow::into_owned)
+                .map_err(malformed)
+        })
+        .transpose()
 }
 
 use litchi_pptx::shape::appearance::{Appearance, Attribute};
@@ -117,11 +125,11 @@ impl Visual {
                     let mut edges = [Some(0.0); 4];
                     for (edge, key) in edges.iter_mut().zip([b"l", b"t", b"r", b"b"]) {
                         if let Some(value) = attr(&tag, key)? {
-                            *edge = litchi_drawingml::lexical::percent_value_in(
-                                &value,
-                                i32::MIN,
-                                i32::MAX,
-                            );
+                            *edge = if let Some(percent) = value.strip_suffix('%') {
+                                percent.parse::<f64>().ok().filter(|v| v.is_finite())
+                            } else {
+                                value.parse::<i32>().ok().map(|v| f64::from(v) / 1000.0)
+                            };
                         }
                     }
                     result.crop = Some(edges);
@@ -172,12 +180,8 @@ impl Visual {
             "lineWidth" => self.width.map(|v| Value::Length(Length::from_emu(v))),
             "crop" => {
                 let [left, top, right, bottom] = self.crop?;
-                let crop = [left?, top?, right?, bottom?]
-                    .map(|edge| Value::number(edge).map(|value| value.to_string()));
-                let [Some(left), Some(top), Some(right), Some(bottom)] = crop else {
-                    return None;
-                };
-                let crop = [left, top, right, bottom];
+                let crop =
+                    [left?, top?, right?, bottom?].map(|v| super::super::text::decimal(v, 3));
                 Some(Value::Text(Cow::Owned(crop.join(","))))
             },
             "cropLeft" => Value::number(self.crop?[0]?),
@@ -260,16 +264,12 @@ pub(super) fn cell_merge(xml: &[u8]) -> Result<[Option<i64>; 4]> {
     };
     let span = |key| -> Result<Option<i64>> {
         Ok(attr(&tag, key)?
-            .and_then(|v| litchi_drawingml::lexical::integer::<u32>(&v).ok())
+            .and_then(|v| v.parse::<u32>().ok())
             .filter(|v| *v > 1)
             .map(i64::from))
     };
     let merged = |key| -> Result<Option<i64>> {
-        Ok(attr(&tag, key)?
-            .as_deref()
-            .and_then(litchi_drawingml::lexical::boolean)
-            .filter(|v| *v)
-            .map(|_| 1))
+        Ok(matches!(attr(&tag, key)?.as_deref(), Some("1" | "true")).then_some(1))
     };
     Ok([
         span(b"gridSpan")?,

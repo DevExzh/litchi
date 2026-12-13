@@ -321,7 +321,7 @@ fn paragraph_character_and_frame_properties_survive_reopen() {
                 ("spacing", "-0.25"),
                 ("kern", "1200"),
                 ("lang", "ar-SA"),
-                ("baseline", "-12.345%"),
+                ("baseline", "-12.35%"),
             ] {
                 assert_eq!(prop(f, RUN, key).as_deref(), Some(expected), "{key}");
             }

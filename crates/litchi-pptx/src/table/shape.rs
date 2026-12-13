@@ -1289,11 +1289,12 @@ impl<'a> Row<'a> {
     }
 
     /// The row's height (`a:tr@h`) in EMU; `None` when the attribute is
-    /// absent or unusable.
+    /// absent.
     ///
     /// # Errors
     ///
-    /// Returns an error for malformed row XML.
+    /// Returns an error for malformed row XML or a height that is not a
+    /// non-negative integer.
     pub fn height(self) -> Result<Option<i64>> {
         let xml = self.xml()?;
         let mut reader = quick_xml::Reader::from_reader(xml);
@@ -1303,12 +1304,21 @@ impl<'a> Row<'a> {
                 .map_err(|_| invalid("malformed table row XML"))?
             {
                 Event::Start(start) | Event::Empty(start) => {
-                    return Ok(litchi_drawingml::lexical::attribute(
-                        &start,
-                        b"h",
-                        reader.decoder(),
-                    )?
-                    .and_then(|s| grid_coordinate(&s).ok()));
+                    for attribute in start.checked_attributes() {
+                        let attribute =
+                            attribute.map_err(|_| invalid("malformed table row XML"))?;
+                        if attribute.key.as_ref() == b"h" {
+                            return std::str::from_utf8(&attribute.value)
+                                .ok()
+                                .and_then(|value| value.trim().parse::<i64>().ok())
+                                .filter(|value| *value >= 0)
+                                .map(Some)
+                                .ok_or_else(|| {
+                                    invalid("a table row height is not a non-negative integer")
+                                });
+                        }
+                    }
+                    return Ok(None);
                 },
                 Event::Eof => return Ok(None),
                 _ => {},
@@ -2550,11 +2560,11 @@ fn embedded_table_layout_inherits_multiple_drawing_prefixes() {
 
 #[cfg(test)]
 #[test]
-fn signed_grid_dimensions_remain_readable() {
+fn layout_retains_signed_coordinates_outside_the_public_integer_projection() {
     let xml = br#"<a:tbl xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:tblGrid><a:gridCol w="-1"/></a:tblGrid><a:tr h="-1pt"><a:tc/></a:tr></a:tbl>"#;
     let table = Table::from_xml(xml).unwrap();
-    assert_eq!(table.grid_columns().unwrap(), [-1]);
-    assert_eq!(table.rows().unwrap()[0].height().unwrap(), Some(-12700));
+    assert!(table.grid_columns().is_err());
+    assert!(table.rows().unwrap()[0].height().is_err());
     let layout = table.layout().unwrap();
     assert_eq!(layout.widths, [-1]);
     assert_eq!(layout.uniform_height, Some(-12700));

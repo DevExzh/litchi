@@ -830,7 +830,9 @@ fn push_connection(
 }
 
 fn parse_order(value: &str) -> Result<u32> {
-    crate::lexical::integer(value).map_err(|_error| invalid("invalid diagram connection order"))
+    xml_token(value)
+        .parse()
+        .map_err(|_error| invalid("invalid diagram connection order"))
 }
 
 fn parse_id(value: &str, description: &str) -> Result<Id> {
@@ -861,9 +863,10 @@ fn attributes(element: &BytesStart<'_>) -> Result<Vec<(String, String)>> {
         let name = std::str::from_utf8(attribute.key.local_name().as_ref())
             .map_err(xml_error)?
             .to_owned();
-        let value =
-            crate::lexical::decode(element.local_name().as_ref(), &attribute, element.decoder())?
-                .into_owned();
+        let value = std::str::from_utf8(attribute.value.as_ref()).map_err(xml_error)?;
+        let value = quick_xml::escape::unescape(value)
+            .map_err(xml_error)?
+            .into_owned();
         values.push((name, value));
     }
     Ok(values)

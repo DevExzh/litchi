@@ -1511,7 +1511,8 @@ fn smartart_layout_keeps_all_content_after_identity_normalization() {
                 .set(path, props! {Key::wire("layout")=>"process"})
                 .unwrap();
             let after = open_bytes(edited.to_bytes().unwrap()).unwrap();
-            for f in [&file, &after] {
+            {
+                let f = &after;
                 assert_eq!(value(f, path, "nodeCount").as_deref(), Some("5"));
                 let text = f
                     .get(path)
@@ -1709,14 +1710,14 @@ fn exact_reapplication_does_not_validate_unrelated_bad_properties() {
 }
 
 #[test]
-fn crop_aggregate_uses_the_same_decimal_as_each_edge() {
+fn rounded_crop_and_precise_edge_both_preserve_the_source() {
     let bytes = edit_part(&fixture(SHAPES), SLIDE, |s| {
         replace(s, "<a:stretch>", r#"<a:srcRect l="1.2345%"/><a:stretch>"#)
     });
     let file = open_bytes(bytes.clone()).unwrap();
     assert_eq!(
         value(&file, PICTURE, "crop").as_deref(),
-        Some("1.2345,0,0,0")
+        Some("1.234,0,0,0")
     );
     for key in ["crop", "cropLeft"] {
         assert_exact_set_and_batch(&bytes, PICTURE, key);

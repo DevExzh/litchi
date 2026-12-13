@@ -74,3 +74,145 @@ fn local_property_namespaces_keep_cell_padding_readable() {
         }
     }
 }
+
+fn unchanged_display(bytes: &[u8], path: &str, key: &str, expected: &str) {
+    for file in owners(bytes) {
+        assert_eq!(
+            display(&file, path, key).as_deref(),
+            Some(expected),
+            "{path} {key}"
+        );
+        let out = file
+            .set(
+                path,
+                litchi_ops::props! { litchi_ops::Key::wire(key)=>expected },
+            )
+            .unwrap();
+        assert!(out.to_bytes().unwrap() == bytes);
+    }
+}
+
+#[test]
+fn scalar_display_and_reapplication_preserve_producer_precision() {
+    let run = "/slide[1]/shape[1]/paragraph[1]/run[1]";
+    for (raw, expected) in [
+        ("-1", "0%"),
+        ("2", "0%"),
+        ("30123", "30.12%"),
+        ("11111", "11.11%"),
+        ("12345", "12.35%"),
+        ("10005", "10.01%"),
+        ("-5555", "-5.55%"),
+        ("-2", "0%"),
+        ("1", "0%"),
+        ("12344", "12.34%"),
+        ("50001", "50%"),
+        ("-22222", "-22.22%"),
+        ("80212", "80.21%"),
+        ("10", "0.01%"),
+        ("20000", "20%"),
+    ] {
+        let bytes = variant(SHAPES, SLIDE, |s| {
+            s.replacen("<a:rPr ", &format!(r#"<a:rPr baseline="{raw}" "#), 1)
+        });
+        unchanged_display(&bytes, run, "baseline", expected);
+    }
+    let picture = "/slide[1]/picture[1]";
+    for (raw, aggregate, edge) in [
+        ("0.0001", "0", "0.0001"),
+        ("1.2345", "1.234", "1.2345"),
+        ("15.55555", "15.556", "15.55555"),
+        ("-0.00002", "0", "-2E-05"),
+        ("9.0001", "9", "9.0001"),
+        ("2.888888", "2.889", "2.888888"),
+        ("0.1", "0.1", "0.1"),
+        ("0.12", "0.12", "0.12"),
+        ("2.55", "2.55", "2.55"),
+        ("7.003", "7.003", "7.003"),
+    ] {
+        let bytes = variant(SHAPES, SLIDE, |s| {
+            s.replacen(
+                "<a:stretch>",
+                &format!(r#"<a:srcRect r="{raw}%"/><a:stretch>"#),
+                1,
+            )
+        });
+        unchanged_display(&bytes, picture, "crop", &format!("0,0,{aggregate},0"));
+        unchanged_display(&bytes, picture, "cropRight", edge);
+    }
+    for raw in ["  rect ", " rect", "rect ", "rect", "\trect\t"] {
+        let bytes = variant(SHAPES, SLIDE, |s| {
+            s.replacen(
+                r#"prst="rect""#,
+                &format!(r#"prst="{}""#, raw.replace('r', "&#114;")),
+                1,
+            )
+        });
+        unchanged_display(
+            &bytes,
+            "/slide[1]/shape[1]",
+            "geometry",
+            &raw.replace('\t', " "),
+        );
+    }
+}
+
+#[test]
+fn public_column_projection_retains_integer_admission() {
+    for raw in ["1in", "1.234cm", "1.5pt", "2.5pt", "1.45mm"] {
+        let bytes = variant(SHAPES, SLIDE, |s| {
+            s.replacen(
+                r#"<a:gridCol w="1574800""#,
+                &format!(r#"<a:gridCol w="{raw}""#),
+                1,
+            )
+        });
+        for file in owners(&bytes) {
+            let read = file
+                .get("/slide[1]/table[1]/col[1]")
+                .and_then(|node| node.view().format().map(|_| ()));
+            assert_eq!(
+                read.err().map(|e| e.code()),
+                Some(litchi_ops::Code::CorruptFile)
+            );
+            assert!(display(&file, "/slide[1]/table[1]", "colWidths").is_some());
+        }
+    }
+}
+
+#[test]
+fn smartart_navigation_uses_authored_model_identifiers() {
+    let guid = "{A7EA3B7F-5B3F-4C63-9F69-E81A4AD882F8}";
+    for (id, source, count) in [
+        (" 0 ", "0", "0"),
+        ("0", "0", "5"),
+        ("-0", "0", "0"),
+        ("+000", "0", "0"),
+        ("&#48;", "0", "5"),
+        ("0", " 0 ", "4"),
+        ("0", "&#48;", "5"),
+        (&format!(" {guid} "), guid, "0"),
+        (guid, &format!(" {guid} "), "4"),
+    ] {
+        let bytes = variant("ooxml/pptx/SmartArt.pptx", "ppt/diagrams/data1.xml", |s| {
+            s.replace(guid, if id.contains('{') { guid } else { "0" })
+                .replacen(
+                    &format!(r#"modelId="{}""#, if id.contains('{') { guid } else { "0" }),
+                    &format!(r#"modelId="{id}""#),
+                    1,
+                )
+                .replacen(
+                    &format!(r#"srcId="{}""#, if id.contains('{') { guid } else { "0" }),
+                    &format!(r#"srcId="{source}""#),
+                    1,
+                )
+        });
+        for file in owners(&bytes) {
+            assert_eq!(
+                display(&file, "/slide[1]/smartart[1]", "nodeCount").as_deref(),
+                Some(count),
+                "{id} {source}"
+            );
+        }
+    }
+}

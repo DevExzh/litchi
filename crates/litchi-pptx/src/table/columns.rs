@@ -1291,7 +1291,19 @@ pub(crate) fn widths(
     )?;
     grid.columns
         .iter()
-        .map(|(_, width)| parse_width(width))
+        .map(|(_, width)| {
+            // Preserve the original integer-only column projection. Layout
+            // and edit measurements can additionally resolve physical units.
+            let span = &width
+                .as_ref()
+                .ok_or_else(|| invalid("a grid column has no width"))?
+                .span;
+            std::str::from_utf8(&xml[span.clone()])
+                .ok()
+                .and_then(|value| value.trim().parse::<i64>().ok())
+                .filter(|v| *v >= 0)
+                .ok_or_else(|| invalid("a grid column width is not a non-negative integer"))
+        })
         .collect()
 }
 
@@ -1317,8 +1329,10 @@ mod tests {
             .replace(r#"w="100""#, r#"w="1in""#)
             .replace(r#"h="50""#, r#"h="48pt""#);
         let table = crate::table::Table::from_graphic_frame(xml.as_bytes()).unwrap();
-        assert_eq!(table.grid_columns().unwrap(), [914_400, 914_400]);
-        assert_eq!(table.rows().unwrap()[0].height().unwrap(), Some(609_600));
+        assert!(table.grid_columns().is_err());
+        assert_eq!(table.layout().unwrap().widths, [914_400, 914_400]);
+        assert!(table.rows().unwrap()[0].height().is_err());
+        assert_eq!(table.layout().unwrap().uniform_height, Some(609_600));
         let wide = apply(&xml, Change::Widths(&[360_000, 914_400])).unwrap();
         assert!(wide.contains(r#"w="914400""#));
         let one = apply(

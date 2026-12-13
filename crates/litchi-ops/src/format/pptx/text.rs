@@ -425,7 +425,7 @@ pub(crate) fn run_value(properties: &RunProperties, key: RunKey) -> Option<Value
         RunKey::Baseline => properties.baseline.filter(|v| *v != 0).map(|baseline| {
             Value::Text(Cow::Owned(format!(
                 "{}%",
-                decimal(f64::from(baseline) / 1_000.0, 3)
+                decimal(f64::from(baseline) / 1_000.0, 2)
             )))
         }),
         RunKey::Color => properties.color().and_then(drawing_color).map(Value::Color),
