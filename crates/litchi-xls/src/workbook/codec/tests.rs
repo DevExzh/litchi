@@ -7,7 +7,7 @@ use crate::records::CellRecord;
 #[test]
 fn shared_formula_wire_parser_preserves_range_shape() {
     let data = [0, 0, 2, 0, 1, 3, 0, 0, 1, 0, 0x01];
-    let template = parse_shared_formula_template(0x04bc, &data).expect("valid ShrFmla");
+    let template = parse_shared_formula_template(0x04bc, &data, None).expect("valid ShrFmla");
     assert_eq!(template.first_row, 0);
     assert_eq!(template.last_row, 2);
     assert_eq!(template.first_col, 1);
@@ -19,7 +19,7 @@ fn shared_formula_wire_parser_preserves_range_shape() {
 #[test]
 fn shared_formula_wire_parser_rejects_empty_tokens() {
     let data = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-    let error = parse_shared_formula_template(0x04bc, &data).expect_err("empty token stream");
+    let error = parse_shared_formula_template(0x04bc, &data, None).expect_err("empty token stream");
     assert!(error.to_string().contains("token stream is empty"));
 }
 

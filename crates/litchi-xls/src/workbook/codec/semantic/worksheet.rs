@@ -129,7 +129,7 @@ fn decode_cell(
     shared_strings: &[String],
     formula_context: Option<&FormulaContext>,
     formatting: &Formatting,
-    shared_formulas: &mut HashMap<(u16, u16), SharedFormulaTemplate>,
+    shared_formulas: &HashMap<(u16, u16), SharedFormulaTemplate>,
 ) -> Cell {
     let mut cell = Cell::from_record_with_formula_context(
         record,
@@ -141,11 +141,10 @@ fn decode_cell(
         row, col, formula, ..
     } = record
         && let Some(anchor) = ptg_exp_anchor(formula)
-        && let Some(rendered) = shared_formulas
-            .get_mut(&anchor)
-            .and_then(|template| template.render(formula_context, *row, *col))
+        && let Some(template) = shared_formulas.get(&anchor)
+        && template.contains(*row, *col)
     {
-        cell.set_rendered_formula(Some(rendered));
+        cell.set_shared_formula(&template.rendering);
     }
     cell
 }
@@ -322,7 +321,7 @@ impl<R: Read + Seek> Reader<R> {
         name: &str,
         shared_strings: Arc<Vec<String>>,
         shared_string_properties: Arc<Vec<Option<Box<SharedStringProperties>>>>,
-        formula_context: Option<&FormulaContext>,
+        context: Option<&Arc<FormulaContext>>,
         formatting: Arc<Formatting>,
     ) -> Result<Worksheet> {
         let mut tolerance = ToleranceReport::default();
@@ -337,7 +336,7 @@ impl<R: Read + Seek> Reader<R> {
             name,
             shared_strings,
             shared_string_properties,
-            formula_context,
+            context,
             formatting,
             SourceLimits::default(),
             CompatibilityProfile::Strict,
@@ -353,7 +352,7 @@ impl<R: Read + Seek> Reader<R> {
         name: &str,
         shared_strings: Arc<Vec<String>>,
         shared_string_properties: Arc<Vec<Option<Box<SharedStringProperties>>>>,
-        formula_context: Option<&FormulaContext>,
+        context: Option<&Arc<FormulaContext>>,
         formatting: Arc<Formatting>,
         source_limits: SourceLimits,
         compatibility_profile: CompatibilityProfile,
@@ -363,6 +362,7 @@ impl<R: Read + Seek> Reader<R> {
         // The decoded cells read the same shared-string table the worksheet
         // holds; the handle is kept here so decoding never borrows the
         // worksheet the store is writing to.
+        let formula_context = context.map(Arc::as_ref);
         let decode_strings = Arc::clone(&shared_strings);
         let mut worksheet = Worksheet::with_shared_string_properties(
             name.to_string(),
@@ -553,7 +553,7 @@ impl<R: Read + Seek> Reader<R> {
                                 &decode_strings,
                                 formula_context,
                                 &formatting,
-                                &mut shared_formulas,
+                                &shared_formulas,
                             )
                         },
                         &mut duplicate_cells,
@@ -898,7 +898,7 @@ impl<R: Read + Seek> Reader<R> {
                                     &decode_strings,
                                     formula_context,
                                     &formatting,
-                                    &mut shared_formulas,
+                                    &shared_formulas,
                                 )
                             },
                             &mut duplicate_cells,
@@ -915,9 +915,10 @@ impl<R: Read + Seek> Reader<R> {
                         &mut companion_claims,
                         tracking_limit,
                     )?;
-                    let mut template = parse_shared_formula_template(
+                    let template = parse_shared_formula_template(
                         record.kind().get(),
                         record.payload(),
+                        context,
                     )?;
                     // MS-XLS 2.4.260: the predecessor is the first cell using
                     // this formula, not necessarily the range's top-left.
@@ -950,15 +951,12 @@ impl<R: Read + Seek> Reader<R> {
                     shared_formulas
                         .try_reserve(1)
                         .map_err(|_error| Error::Allocation("tracking ShrFmla owners"))?;
-                    // The anchor cell, when one is kept, takes the template's
-                    // rendering at its own position. Rendering is pure, so a
-                    // store that keeps no cell there skips it unobservably.
+                    // Bind the predecessor to this exact template. Like its
+                    // followers it renders only when formula text is needed.
                     if let CellSlot::Occupied { cell: Some(cell), .. } =
                         store.slot(&mut worksheet, anchor)
                     {
-                        cell.set_rendered_formula(
-                            template.render(formula_context, anchor.0, anchor.1),
-                        );
+                        cell.set_shared_formula(&template.rendering);
                     }
                     shared_formulas.insert(anchor, template);
                 }
@@ -1039,7 +1037,7 @@ impl<R: Read + Seek> Reader<R> {
                                     &decode_strings,
                                     formula_context,
                                     &formatting,
-                                    &mut shared_formulas,
+                                    &shared_formulas,
                                 )
                             },
                             &mut duplicate_cells,
@@ -1072,7 +1070,7 @@ impl<R: Read + Seek> Reader<R> {
                                     &decode_strings,
                                     formula_context,
                                     &formatting,
-                                    &mut shared_formulas,
+                                    &shared_formulas,
                                 )
                             },
                             &mut duplicate_cells,
