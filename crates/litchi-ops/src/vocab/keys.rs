@@ -516,6 +516,9 @@ pub const FOLLOWEDHYPERLINK: PropKey<Color> = PropKey::new("followedhyperlink");
 /// `font` (string): endnote, footer, footnote, header, heading, hyperlink, level, notes, paragraph, placeholder, run, shape, style, tc, watermark in doc, docx, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const FONT: PropKey<Text> = PropKey::new("font");
 
+/// `footer` (string): sheet in xlsb, xlsx.
+pub const FOOTER: PropKey<Text> = PropKey::new("footer");
+
 /// `format` (string): abstractNum, field, level, num, picture in doc, docx, odm, odt, oth.
 pub const FORMAT: PropKey<Text> = PropKey::new("format");
 
@@ -579,7 +582,7 @@ pub const HANGING_INDENT: PropKey<Length> = PropKey::new("hangingIndent");
 /// `hasFormFieldData` (bool, read only): formfield in doc.
 pub const HAS_FORM_FIELD_DATA: PropKey<bool> = PropKey::new("hasFormFieldData");
 
-/// `header` (bool): row in doc, docx, rtf.
+/// `header` (bool | string): row, sheet in doc, docx, rtf, xlsb, xlsx.
 pub const HEADER: PropKey<bool> = PropKey::new("header");
 
 /// `headerRow` (bool): table in xls, xlsb, xlsx.
@@ -7291,9 +7294,17 @@ pub mod sheet {
     /// Declared by xlsb, xlsx.
     pub const AUTO_FILTER: PropKey<Text> = PropKey::new("autoFilter");
 
+    /// `footer` (string), scoped to the `sheet` element.
+    /// Declared by xlsb, xlsx.
+    pub const FOOTER: PropKey<Text> = PropKey::new("footer");
+
     /// `freeze` (string), scoped to the `sheet` element.
     /// Declared by xls, xlsb, xlsx.
     pub const FREEZE: PropKey<Text> = PropKey::new("freeze");
+
+    /// `header` (string), scoped to the `sheet` element.
+    /// Declared by xlsb, xlsx.
+    pub const HEADER: PropKey<Text> = PropKey::new("header");
 
     /// `hidden` (bool), scoped to the `sheet` element.
     /// Declared by xls, xlsb, xlsx.
@@ -7306,6 +7317,10 @@ pub mod sheet {
     /// `name` (string), scoped to the `sheet` element.
     /// Declared by numbers, ods, xls, xlsb, xlsx.
     pub const NAME: PropKey<Text> = PropKey::new("name");
+
+    /// `orientation` (enum), scoped to the `sheet` element.
+    /// Declared by xlsb, xlsx.
+    pub const ORIENTATION: PropKey<tokens::sheet::Orientation> = PropKey::new("orientation");
 
     /// `printArea` (string), scoped to the `sheet` element.
     /// Declared by xlsb, xlsx.
