@@ -1694,3 +1694,38 @@ fn govdocs_multi_paragraph_selections() {
     }
     assert_eq!((applied, grouped), (275, 14));
 }
+
+#[test]
+fn a_thousand_selected_paragraphs_stage_only_the_final_text() {
+    use litchi_core::selector::{Path, Scope};
+    use litchi_ops::{EditOptions, query::Query, transaction::SemanticLimits};
+
+    let paragraph = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwx";
+    let seed = [paragraph; 1_000].join("\r");
+    let file = set(&open(SHAPES), RECT, &[&format!("text={seed}")]);
+    let source = file.to_bytes().unwrap();
+    let bytes = replace_paragraphs(&file, RECT, "X").unwrap();
+    let edited = litchi_ops::open_bytes(bytes.clone()).unwrap();
+    assert_eq!(text(&edited, RECT), ["X"; 1_000].join("\r"));
+    assert_eq!(replace_paragraphs(&edited, RECT, "X").unwrap(), bytes);
+    assert!(bytes.len() < source.len() * 2);
+
+    // The final text and selection fit in a fraction of the original body.
+    let query = Query::parse("paragraph")
+        .unwrap()
+        .with_scope(Scope::Path(Box::new(Path::parse(RECT).unwrap())));
+    let apply = |budget| {
+        let limits = SemanticLimits::builder()
+            .max_staged_bytes(budget)
+            .unwrap()
+            .build()
+            .unwrap();
+        file.edit_with_options(EditOptions::new().semantic_limits(limits), |edit| {
+            edit.set(query.clone(), wire_entries(&["text=X"][..]))
+        })
+        .and_then(|commit| commit.into_file().to_bytes())
+    };
+    assert_eq!(apply(1_999).unwrap_err().code(), Code::LimitExceeded);
+    assert_eq!(apply(32 * 1024).unwrap(), bytes);
+    assert_eq!(file.to_bytes().unwrap(), source);
+}
