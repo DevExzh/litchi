@@ -338,6 +338,17 @@ impl Package {
         self.inner.model.text_provenance().formatted_cell_text
     }
 
+    /// Whether the body character at a UTF-8 byte offset explicitly selects
+    /// the first color-table entry with \cf0. A reset or a group boundary
+    /// can restore automatic text color without changing the numeric index.
+    #[must_use]
+    pub fn body_selects_color_zero(&self, offset: usize) -> bool {
+        let changes = &self.inner.model.text_provenance().zero_color_transitions;
+        !changes.is_empty()
+            && offset < self.body().len()
+            && changes.partition_point(|&at| at <= offset) % 2 != 0
+    }
+
     /// Whether a Unicode fallback in a text story consumed a control.
     /// Some readers apply formatting controls such as visibility even
     /// though they count as a skipped character under "\ucN".

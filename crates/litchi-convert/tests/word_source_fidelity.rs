@@ -1759,3 +1759,31 @@ fn literal_family_is_independent_of_font_face_ids() {
         loss(&make(r#"s:font-name="Unknown""#), target, Category::Fonts);
     }
 }
+
+#[test]
+fn implicit_color_is_independent_of_concrete_entry_zero() {
+    let input=br"{\rtf1\ansi {\colortbl\red255\green255\blue255;\red0\green0\blue0;}{\cf1 USD }-{\cf1 7400.00}{\cf0 White{\plain Black}White}End}";
+    let data = xml(input, "/word/document.xml");
+    let doc = roxmltree::Document::parse(&data).unwrap();
+    let styles = xml(input, "/word/styles.xml");
+    let defaults = roxmltree::Document::parse(&styles).unwrap();
+    let color = |node: roxmltree::Node<'_, '_>| {
+        node.descendants()
+            .find(|n| n.tag_name().name() == "color")
+            .and_then(|c| c.attributes().find(|a| a.name() == "val"))
+            .map(|a| a.value().to_ascii_uppercase())
+    };
+    let default = color(defaults.root_element()).unwrap();
+    for node in doc.descendants().filter(|n| n.tag_name().name() == "t") {
+        let value = color(node.parent().unwrap()).unwrap_or_else(|| default.clone());
+        assert_eq!(
+            value,
+            if node.text() == Some("White") {
+                "FFFFFF"
+            } else {
+                "000000"
+            },
+            "{data}"
+        );
+    }
+}

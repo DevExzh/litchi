@@ -815,6 +815,8 @@ enum ParsedBodyStoryEvent {
 struct State {
     /// Current character formatting
     formatting: Formatting,
+    /// A zero foreground index can mean either automatic or explicit cf0.
+    explicit_zero: bool,
     /// Whether generic border controls currently belong to `chbrdr`.
     character_border_active: bool,
     /// Components already supplied for the current character border.
@@ -1648,6 +1650,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             formatting: Formatting::default(),
+            explicit_zero: false,
             character_border_active: false,
             character_border_seen: 0,
             paragraph: Paragraph::default(),

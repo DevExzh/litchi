@@ -188,3 +188,19 @@ fn color_table_indices_cannot_wrap() {
         })
     ));
 }
+
+#[test]
+fn zero_foreground_selection_is_scoped_and_plain_resets_it() {
+    let source = r"{\rtf1\ansi{\colortbl\red255\green255\blue255;\red0\green0\blue0;}A{\cf0 B{\cf1 C}D{\plain E}F}\u233?\cf0 X\plain Y}";
+    let doc = litchi_rtf::Package::parse(source).unwrap();
+    let text = doc.body().to_text();
+    assert_eq!(text, "ABCDEFéXY");
+    for (index, ch) in text.char_indices() {
+        assert_eq!(
+            doc.body_selects_color_zero(index),
+            matches!(ch, 'B' | 'D' | 'F' | 'X'),
+            "{ch}"
+        );
+    }
+    assert!(!doc.body_selects_color_zero(text.len()));
+}

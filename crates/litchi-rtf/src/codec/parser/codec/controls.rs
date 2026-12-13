@@ -2140,6 +2140,7 @@ impl Parser<'_> {
             },
             ControlWord::ColorForeground(c) => {
                 state.formatting.color_ref = *c as ColorRef;
+                state.explicit_zero = *c == 0;
             },
             ControlWord::ColorBackground(value) => {
                 state.formatting.background_color =
@@ -2271,6 +2272,7 @@ impl Parser<'_> {
             ControlWord::Plain => {
                 // Reset to default formatting
                 state.formatting = Formatting::default();
+                state.explicit_zero = false;
                 state.formatting.language = language_defaults.primary;
                 state.formatting.east_asian_language = language_defaults.east_asian;
                 state.formatting.language_no_proof = language_defaults.primary;

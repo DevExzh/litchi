@@ -26,7 +26,7 @@ impl Mark {
             "f" => self.font = value.and_then(|n| n.try_into().ok()),
             "fs" => self.size = value.filter(|&v| v != 24),
             "lang" => self.language = value,
-            "cf" => self.color = value.filter(|&v| v != 0),
+            "cf" => self.color = value,
             "b" => self.bold = value != Some(0),
             "i" => self.italic = value != Some(0),
             "ul" => self.underline = value != Some(0),

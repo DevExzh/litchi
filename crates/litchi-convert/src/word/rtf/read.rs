@@ -963,10 +963,17 @@ pub(super) fn lower(
             let (s, mut props) = run.map_or_else(
                 || ("", RunProps::default()),
                 |r| {
-                    (
-                        r.text(),
-                        styles.run(&r.formatting, raw).minus(&doc.defaults.run),
-                    )
+                    let mut resolved = styles.run(&r.formatting, raw);
+                    // Without a foreground selector RTF body text uses
+                    // automatic black, even when entry zero is concrete.
+                    // Keep the ordinary automatic-table representation.
+                    if r.formatting.color_ref == 0
+                        && resolved.color.flatten().is_some()
+                        && !source.body_selects_color_zero(position)
+                    {
+                        resolved.color = Some(Some(litchi_core::RGBColor::new(0, 0, 0)));
+                    }
+                    (r.text(), resolved.minus(&doc.defaults.run))
                 },
             );
             let end = position + s.len();

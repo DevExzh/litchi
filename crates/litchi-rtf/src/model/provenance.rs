@@ -57,6 +57,9 @@ pub(crate) struct TextProvenance {
     pub(crate) formatted_cell_text: bool,
     pub(crate) mixed_story_formatting: bool,
     pub(crate) unicode_fallback_control: bool,
+    /// UTF-8 offsets alternating between entering and leaving an explicit
+    /// reference to color slot zero. Usually empty.
+    pub(crate) zero_color_transitions: Vec<usize>,
     pub(crate) flattened_story_paragraphs: bool,
     pub(crate) discarded_field_result_controls: bool,
 }

@@ -569,7 +569,7 @@ impl<'a> Parser<'a> {
             .checked_add(text.len())
             .ok_or_else(|| ceiling::BODY_SIZE.exceeded(usize::MAX))?;
         self.prepare_body_block_push()?;
-        self.push_body_block(block);
+        self.push_body_block(block)?;
         if !decoded_str.trim().is_empty() {
             self.current_state_mut()?.paragraph_content_started = true;
         }
@@ -752,7 +752,7 @@ impl<'a> Parser<'a> {
             Cow::Borrowed(arena_text),
             state.formatting,
             state.paragraph,
-        ));
+        ))?;
         self.current_state_mut()?.paragraph_content_started = true;
         self.append_revision_text(&state, arena_text, start, self.body_text_len)
     }
@@ -778,11 +778,21 @@ impl<'a> Parser<'a> {
     /// Append a flushed body block, the only way `blocks` grows, and note
     /// whether flushed body text is now non-blank.
     #[inline]
-    pub(super) fn push_body_block(&mut self, block: StyleBlock<'a>) {
+    pub(super) fn push_body_block(&mut self, block: StyleBlock<'a>) -> crate::Result<()> {
+        // The group stack restores the selection on exit. Capture transitions
+        // at flush time so adjacent runs with identical numeric indices can
+        // still differ in the meaning of zero.
+        let explicit = self.states.last().is_some_and(|state| state.explicit_zero);
+        let changes = &mut self.text_provenance.zero_color_transitions;
+        if !block.text.is_empty() && explicit != (changes.len() % 2 != 0) {
+            crate::codec::error::try_reserve_one(changes, "body color transitions")?;
+            changes.push(self.body_text_len.saturating_sub(block.text.len()));
+        }
         if !self.flushed_body_text && !block.text.trim().is_empty() {
             self.flushed_body_text = true;
         }
         self.blocks.push(block);
+        Ok(())
     }
 
     /// Record a nonrequired (soft) break marker in the body story.
