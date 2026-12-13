@@ -769,66 +769,72 @@ impl Compiled {
     }
 }
 
-/// Numbers cell predicates retain an exact decimal literal for both
-/// the value and text routes. Keep this type separate from binary64 Facts.
+/// An additional comparison for Numbers cells when either side exceeds
+/// the binary64 round-trip domain. Never interpret a text cell as a typed
+/// decimal, even if a property projects both amounts and strings as text.
 #[cfg(feature = "numbers")]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct NumbersDecimal {
     op: CompareOp,
-    expected: litchi_numbers::cell::Decimal,
+    expected: Option<litchi_numbers::cell::Decimal>,
+    ordinary: bool,
 }
 
 #[cfg(feature = "numbers")]
 impl NumbersDecimal {
-    fn unsupported() -> Error {
-        Error::new(
-            Code::UnsupportedCapability,
-            "Numbers cannot compare this value exactly",
-        )
-        .with_format(litchi_core::FileFormat::Numbers)
-    }
-
-    pub(crate) fn compile(op: Option<CompareOp>, literal: &str) -> Result<Option<Self>> {
-        let Some(op) = op else { return Ok(None) };
+    pub(crate) fn compile(op: Option<CompareOp>, literal: &str) -> Option<Self> {
+        let op = op?;
         if op == CompareOp::Contains {
-            return Ok(None);
+            return None;
         }
-        match literal.trim().parse() {
-            Ok(expected) => Ok(Some(Self { op, expected })),
-            Err(litchi_numbers::cell::DecimalError::Syntax)
-                if number_and_unit(literal).0.is_none() =>
-            {
-                Ok(None)
-            },
-            Err(_) => Err(Self::unsupported()),
-        }
+        let expected = match literal.trim().parse::<litchi_numbers::cell::Decimal>() {
+            Ok(decimal) => Some(decimal),
+            Err(litchi_numbers::cell::DecimalError::Syntax) => return None,
+            // Out-of-range text can still equal another text cell.
+            Err(litchi_numbers::cell::DecimalError::Range) => None,
+        };
+        Some(Self {
+            op,
+            expected,
+            ordinary: expected.is_some_and(|d| d.roundtrip_f64().is_some()),
+        })
     }
 
-    pub(crate) fn eval(self, actual: Option<Scalar<'_>>) -> Result<bool> {
-        use litchi_numbers::cell::{Decimal, DecimalError, exact_decimal};
-        let actual = match actual {
-            Some(Scalar::Int(value)) => {
-                Decimal::new(value.is_negative(), u128::from(value.unsigned_abs()), 0)
-                    .map_err(|_| Self::unsupported())?
-            },
-            Some(Scalar::Number(value)) => exact_decimal(value).ok_or_else(Self::unsupported)?,
-            Some(Scalar::Text(text)) => match text.trim().parse::<Decimal>() {
-                Ok(value) => value,
-                Err(DecimalError::Syntax) => return Ok(self.op == CompareOp::Ne),
-                Err(DecimalError::Range) => return Err(Self::unsupported()),
-            },
-            _ => return Ok(self.op == CompareOp::Ne),
+    /// None delegates to the original compiled property or text comparison.
+    pub(crate) fn eval(self, actual: &litchi_numbers::cell::Value) -> Result<Option<bool>> {
+        use litchi_numbers::cell::{Decimal, Value as CellValue};
+        let unsupported = || {
+            Error::new(
+                Code::UnsupportedCapability,
+                "Numbers cannot compare this value exactly",
+            )
+            .with_format(litchi_core::FileFormat::Numbers)
         };
-        let order = actual.numeric_cmp(self.expected);
-        Ok(match self.op {
+        let actual = match actual {
+            CellValue::Decimal(decimal) => *decimal,
+            CellValue::Number(value) if !self.ordinary => {
+                Decimal::from_shortest_f64(value.get()).ok_or_else(unsupported)?
+            },
+            _ => return Ok(None),
+        };
+        let Some(expected) = self.expected else {
+            // No decimal128 cell can equal an out-of-range literal.
+            return match self.op {
+                CompareOp::Eq => Ok(Some(false)),
+                CompareOp::Ne => Ok(Some(true)),
+                _ => Err(unsupported()),
+            };
+        };
+        let order = actual.numeric_cmp(expected);
+        Ok(Some(match self.op {
             CompareOp::Eq => order.is_eq(),
             CompareOp::Ne => !order.is_eq(),
             CompareOp::Gt => order.is_gt(),
             CompareOp::Ge => order.is_ge(),
             CompareOp::Lt => order.is_lt(),
             CompareOp::Le => order.is_le(),
-            _ => return Err(Self::unsupported()),
-        })
+            _ => return Ok(None),
+        }))
     }
 }
 

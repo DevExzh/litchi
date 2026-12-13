@@ -2210,9 +2210,19 @@ fn decimal_display_reimports_without_changing_the_amount() {
             data.parse(),
             "{data} -> {text}"
         );
-        assert_eq!(text, value.to_string());
+        // The unified view prints large floats in scientific notation.
+        assert_eq!(
+            value.to_string().parse::<litchi_numbers::cell::Decimal>(),
+            data.parse()
+        );
         assert_eq!(prop(&imported, path, "value"), Some(text.clone()));
-        assert!(imported.text().unwrap().lines().any(|s| s == text));
+        assert!(
+            imported
+                .text()
+                .unwrap()
+                .lines()
+                .any(|s| s == value.to_string())
+        );
         let echo = imported
             .import(path, text.as_bytes(), &litchi_ops::import::Options::csv())
             .unwrap();

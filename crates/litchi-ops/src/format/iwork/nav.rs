@@ -187,6 +187,21 @@ impl<'f, F: Flavor> Inspect<'f> for Nav<'f, F> {
         Ok(node.item().text().map(Cow::Borrowed))
     }
 
+    #[cfg(feature = "numbers")]
+    fn numbers_cell(&self, node: &Node<'f>) -> Option<&litchi_numbers::cell::Value> {
+        if F::FORMAT != FileFormat::Numbers || node.kind() != "cell" {
+            return None;
+        }
+        let [sheet, table, row, column] = node.item().leaf();
+        self.file
+            .numbers()?
+            .sheets()
+            .get(sheet as usize)?
+            .tables()
+            .nth(table as usize)?
+            .get(litchi_numbers::At::new(row, column))
+    }
+
     fn format<'n>(&'n self, node: &'n Node<'f>) -> Result<Format<'n>> {
         let item = node.item();
         Ok(Format::new(item.props(), Source::Tree(item.values())))

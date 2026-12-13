@@ -1484,14 +1484,16 @@ where
             .or_else(|| cond.targets.first())
             .copied()
             .ok_or_else(|| Error::new(Code::InternalError, "a query condition has no target"))?;
+        #[cfg(feature = "numbers")]
+        if let Some(test) = cond.decimal
+            && let Some(cell) = nav.numbers_cell(candidate.node)
+            && let Some(result) = test.eval(cell)?
+        {
+            return Ok(result);
+        }
         let literal = cond.literal.as_ref();
         Ok(match target {
             Target::Absent(test) => test.eval(literal, None),
-            #[cfg(feature = "numbers")]
-            Target::NumbersDecimal { index, test } => {
-                let value = nav.prop(candidate.node, usize::from(index))?;
-                test.eval(value.as_ref().map(Value::as_scalar))?
-            },
             Target::Prop { index, test } => {
                 let value = if cond.direct || N::INDIVIDUAL_PROPERTIES {
                     nav.prop(candidate.node, usize::from(index))?

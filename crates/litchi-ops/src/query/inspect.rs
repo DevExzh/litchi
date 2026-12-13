@@ -50,6 +50,13 @@ pub(crate) trait Inspect<'f>: Navigate<'f> {
     /// when the element has no text.
     fn text<'n>(&'n self, node: &'n Self::Node) -> Result<Option<Cow<'n, str>>>;
 
+    /// The stored Numbers cell, before formatting a number, text or
+    /// Apple-epoch timestamp into the same generic scalar vocabulary.
+    #[cfg(feature = "numbers")]
+    fn numbers_cell(&self, _node: &Self::Node) -> Option<&litchi_numbers::cell::Value> {
+        None
+    }
+
     /// The node's `style` member (Word paragraphs), the fallback of the
     /// `style` key when the kind declares no `style` property.
     fn style<'n>(&'n self, node: &'n Self::Node) -> Result<Option<Cow<'n, str>>> {
