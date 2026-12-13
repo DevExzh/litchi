@@ -777,6 +777,15 @@ impl Reader<'_, '_, '_> {
             } else {
                 layout_role(atom.geometry)
             };
+            // The legacy mapping for SL_TwoColumnsRow cannot express
+            // its three content slots in the generated blank layout.
+            if role == LayoutRole::Blank && atom.geometry == 0x0D {
+                self.recorder.degraded(
+                    Category::MastersLayouts,
+                    Location::Slide { slide: index },
+                    Reason::Approximated,
+                )?;
+            }
             let title_pair = if title.is_none()
                 && native.is_some_and(|l| {
                     l.geometry == litchi_ppt::writer::spec::SlideLayoutType::TitleSlide
@@ -2333,7 +2342,7 @@ impl Reader<'_, '_, '_> {
         };
         if matches!(
             info.transition_type,
-            TransitionType::Comb | TransitionType::Box
+            TransitionType::Comb | TransitionType::Box | TransitionType::Cover
         ) {
             exact = false;
         }

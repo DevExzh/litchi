@@ -757,3 +757,42 @@ fn a_new_notes_page_converts_on_the_selected_slide_only() {
     );
     assert!(model.slides[1].notes.is_none());
 }
+
+#[test]
+fn strict_conversion_reports_unmatched_layout_slots_and_cover_direction() {
+    use litchi_ppt::slide_order::{Position, SlideAdvance, SlideTransitionVisual};
+    use litchi_ppt::{
+        TransitionDirection, TransitionSpeed, TransitionType, writer::spec::SlideLayoutType,
+    };
+    let bytes = include_bytes!("../../../test-data/ole/ppt/text_shapes.ppt");
+    for category in [Category::MastersLayouts, Category::Transitions] {
+        let source = litchi_ppt::Package::from_bytes(bytes).unwrap();
+        let mut edit = source.edit().unwrap();
+        let pos = Position::new(0);
+        if category == Category::MastersLayouts {
+            edit.set_slide_layout(pos, Some(SlideLayoutType::TwoColumnsRow), None)
+                .unwrap();
+        } else {
+            let cover = SlideTransitionVisual::new(
+                TransitionType::Cover,
+                TransitionDirection::FromLeft,
+                TransitionSpeed::Medium,
+            )
+            .unwrap();
+            edit.insert_slide_timing(pos, SlideAdvance::on_click(), Some(cover), false)
+                .unwrap();
+        }
+        let data = edit.commit().unwrap().into_package().to_bytes().unwrap();
+        let output = convert(&data, FileFormat::Pptx, &Options::new()).unwrap();
+        assert!(
+            output
+                .report
+                .findings_in(category)
+                .any(|f| f.reason == litchi_convert::Reason::Approximated)
+        );
+        let strict = Options::new().on_loss(litchi_convert::OnLoss::Fail);
+        assert!(
+            matches!(convert(&data,FileFormat::Pptx,&strict),Err(litchi_convert::Error::LossRefused{finding}) if finding.category==category)
+        );
+    }
+}
