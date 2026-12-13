@@ -658,9 +658,8 @@ fn parse_bool(value: &str, name: &str) -> Result<bool> {
 }
 
 fn parse_u32(value: &str, name: &str) -> Result<u32> {
-    if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Err(invalid(format!("invalid calcPr {name} value '{value}'")));
-    }
+    // XML whitespace has already been collapsed. u32 accepts a single
+    // leading plus and checks both the remaining digits and their range.
     value
         .parse::<u32>()
         .map_err(|_source| invalid(format!("invalid calcPr {name} value '{value}'")))

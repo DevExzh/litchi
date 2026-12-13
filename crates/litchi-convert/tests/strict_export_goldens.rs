@@ -3,7 +3,7 @@
 //! the same convention as the native route goldens.
 #![cfg(all(feature = "ods", feature = "odt"))]
 
-use litchi_convert::{Error, FileFormat, OnLoss, Options, convert};
+use litchi_convert::{Category, Error, FileFormat, OnLoss, Options, convert};
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 use litchi_opc::{BlobPart, OpcPackage, PackURI, PackageWriter};
 
@@ -43,6 +43,7 @@ fn document(language: &str) -> Vec<u8> {
 
 fn workbook(case: &str, value: &str, parameter: &str) -> Vec<u8> {
     let mut pkg = OpcPackage::new();
+    let before = if case == "protection" { parameter } else { "" };
     let name = if matches!(case, "name" | "local_name") {
         let scope = if case == "local_name" {
             r#" localSheetId="0""#
@@ -52,6 +53,8 @@ fn workbook(case: &str, value: &str, parameter: &str) -> Vec<u8> {
         format!(
             r#"<definedNames><definedName name="MyRange"{scope}>{parameter}</definedName></definedNames>"#
         )
+    } else if case == "calculation" {
+        parameter.to_owned()
     } else {
         String::new()
     };
@@ -60,7 +63,7 @@ fn workbook(case: &str, value: &str, parameter: &str) -> Vec<u8> {
         "/xl/workbook.xml",
         ct::SML_SHEET_MAIN,
         format!(
-            r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="April" sheetId="1" r:id="rId1"/></sheets>{name}</workbook>"#
+            r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">{before}<sheets><sheet name="April" sheetId="1" r:id="rId1"/></sheets>{name}</workbook>"#
         ),
     );
     pkg.relate_to("xl/workbook.xml", rt::OFFICE_DOCUMENT);
@@ -129,6 +132,58 @@ fn workbook(case: &str, value: &str, parameter: &str) -> Vec<u8> {
     book.relate_to("styles.xml", rt::STYLES);
     properties(&mut pkg, (case == "language").then_some(parameter));
     PackageWriter::to_bytes(&pkg).unwrap()
+}
+
+#[test]
+fn supplemental_metadata_does_not_reject_readable_workbooks() {
+    let options = Options::new();
+    let plain = workbook("number", "12.25", "");
+    let reference = convert(&plain, FileFormat::Ods, &options).unwrap().output;
+    for (case, xml, loss) in [
+        ("calculation", r#"<calcPr calcId="+12345"/>"#, None),
+        (
+            "calculation",
+            r#"<calcPr concurrentManualCount="+1"/>"#,
+            None,
+        ),
+        (
+            "calculation",
+            r#"<calcPr iterateCount=" &#x9;+100&#xA;"/>"#,
+            None,
+        ),
+        (
+            "calculation",
+            r#"<calcPr fullCalcOnLoad="on"/>"#,
+            Some(Category::Calculation),
+        ),
+        (
+            "calculation",
+            r#"<calcPr calcId="4294967296"/>"#,
+            Some(Category::Calculation),
+        ),
+        (
+            "protection",
+            r#"<workbookProtection lockStructure="0" workbookAlgorithmName="SHA-512"/>"#,
+            Some(Category::Protection),
+        ),
+    ] {
+        let input = workbook(case, "12.25", xml);
+        let converted = convert(&input, FileFormat::Ods, &options).unwrap();
+        assert_eq!(converted.output, reference, "{xml}");
+        let category = loss.unwrap_or(Category::Calculation);
+        assert_eq!(
+            converted.report.findings_in(category).next().is_some(),
+            loss.is_some(),
+            "{xml}"
+        );
+        for verify in [true, false] {
+            assert_eq!(
+                outcome(&input, FileFormat::Ods, verify),
+                outcome(&plain, FileFormat::Ods, verify),
+                "{xml}"
+            );
+        }
+    }
 }
 
 fn outcome(bytes: &[u8], target: FileFormat, verify: bool) -> String {

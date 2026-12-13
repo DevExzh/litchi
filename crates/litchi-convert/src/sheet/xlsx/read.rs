@@ -143,15 +143,19 @@ pub(in crate::sheet) fn read_for_ods(
 ) -> Result<Workbook> {
     if crate::sheet::ods::extended_export(recorder) {
         let source = package.workbook();
-        if source
-            .workbook_protection_metadata()
-            .map_err(|e| Error::read(FileFormat::Xlsx, e))?
-            .is_some_and(|p| {
+        // These optional, stricter metadata inspections describe what ODS
+        // cannot preserve. Only the workbook reader determines whether the
+        // source itself is readable.
+        let protection_loss = match source.workbook_protection_metadata() {
+            Ok(Some(p)) => {
                 p.workbook_verifier().is_some()
                     || p.revisions_verifier().is_some()
                     || p.revision_locked()
-            })
-        {
+            },
+            Ok(None) => false,
+            Err(_) => true,
+        };
+        if protection_loss {
             recorder.degraded(
                 Category::Protection,
                 Location::Document,
@@ -159,14 +163,15 @@ pub(in crate::sheet) fn read_for_ods(
             )?;
         }
 
-        let policy = source
-            .calculation_metadata()
-            .map_err(|e| Error::read(FileFormat::Xlsx, e))?;
-        if policy.properties().is_some_and(|p| {
-            p.iterative_calculation()
-                || !p.full_precision()
-                || p.calculation_mode() != litchi_xlsx::calculation_properties::Mode::Automatic
-        }) {
+        let calculation_loss = match source.calculation_metadata() {
+            Ok(policy) => policy.properties().is_some_and(|p| {
+                p.iterative_calculation()
+                    || !p.full_precision()
+                    || p.calculation_mode() != litchi_xlsx::calculation_properties::Mode::Automatic
+            }),
+            Err(_) => true,
+        };
+        if calculation_loss {
             recorder.degraded(
                 Category::Calculation,
                 Location::Document,

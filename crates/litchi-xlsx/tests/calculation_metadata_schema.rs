@@ -226,13 +226,13 @@ fn existing_calc_pr_rewrite_removes_each_authored_attribute_and_then_the_tag() {
 }
 
 #[test]
-fn xsd_atomic_whitespace_and_leading_zero_unsigned_are_canonicalized_and_plus_rejected() {
+fn xsd_whitespace_plus_and_leading_zeros_are_canonicalized_for_unsigned_values() {
     let xml = workbook_xml(concat!(
-        r#"<calcPr calcId=" &#x9;00042&#xD; " calcMode="  manual  " "#,
+        r#"<calcPr calcId=" &#x9;+00042&#xD; " calcMode="  manual  " "#,
         r#"fullCalcOnLoad=" true " refMode=" R1C1 " iterate=" 1 " "#,
-        r#"iterateCount=" 0007 " iterateDelta=" +1.25E+2 " fullPrecision=" false " "#,
+        r#"iterateCount=" +0007 " iterateDelta=" +1.25E+2 " fullPrecision=" false " "#,
         r#"calcCompleted=" 0 " calcOnSave=" true " concurrentCalc=" false " "#,
-        r#"concurrentManualCount=" &#xA;0009 " forceFullCalc=" 1 "/>"#,
+        r#"concurrentManualCount=" &#xA;+0009 " forceFullCalc=" 1 "/>"#,
     ));
     let parsed = parse(
         &xml,
@@ -268,12 +268,12 @@ fn xsd_atomic_whitespace_and_leading_zero_unsigned_are_canonicalized_and_plus_re
     assert!(!canonical.contains("+9"));
 
     for attribute in ["calcId", "iterateCount", "concurrentManualCount"] {
-        let invalid = workbook_xml(&format!(r#"<calcPr {attribute}=" &#x9;+1&#xD; "/>"#));
+        let invalid = workbook_xml(&format!(r#"<calcPr {attribute}=" &#x9;++1&#xD; "/>"#));
         let error = parse(
             &invalid,
             &litchi_xlsx::calculation_properties::Limits::default(),
         )
-        .expect_err("leading plus is not an unsignedInt lexical form");
+        .expect_err("multiple signs are invalid");
         assert!(
             matches!(error, Error::Invalid(_)),
             "{attribute} returned the wrong error class: {error}"
