@@ -169,6 +169,8 @@ def contexts(directory: Path):
             for target in ("docx", "doc"):
                 if path.stem.endswith("-docx") and target == "doc":
                     yield path, target, "refuse"
+                elif expected == "required" and name in {"picture", "explicit-japanese-docx"}:
+                    yield path, target, "ImplicitLanguage"
                 elif expected == "required" and name.endswith(".fodt"):
                     yield path, target, "ImplicitPageSize"
                 elif expected == "required" and (
@@ -209,6 +211,12 @@ def contexts(directory: Path):
          "ImplicitWritingDirection"),
         ("no-alignment", style.replace('fo:text-align="left"', ''), "ImplicitParagraphAlignment"),
         ("no-margins", style.replace('fo:margin="56.7pt"', ''), "ImplicitPageMargins"),
+        ("side-margins", style.replace('fo:margin="56.7pt"', (
+            'fo:margin-top="1in" fo:margin-bottom="1in" fo:margin-left="2in" fo:margin-right="1in"'
+        )), "required"),
+        ("mixed-margins", style.replace('fo:margin="56.7pt"', (
+            'fo:margin-left="2in" fo:margin="1in"'
+        )), "ImplicitPageMargins"),
         ("no-font", style.replace('fo:font-family="Times New Roman"', ''), "ImplicitFontFamily"),
         ("no-size", style.replace('fo:font-size="12pt"', ''), "ImplicitFontSize"),
         ("no-language", style.replace('fo:language="en" fo:country="US"', ''), "ImplicitLanguage"),
@@ -231,6 +239,19 @@ def contexts(directory: Path):
             path.write_text(flat(body, aligned), encoding="utf-8")
             for target in ("docx", "doc"):
                 yield path, target, "readback" if tail else "required"
+
+    # Each paragraph must establish its own script. A letter in a
+    # different run of the same paragraph still supplies context.
+    for family in ("rtf", "fodt"):
+        for letter in ("", "A"):
+            path = directory / f"script-{len(letter)}.{family}"
+            if family == "rtf":
+                body = r"{\rtf1\ansi Heading\par \u8364?" + letter + r"\par End}"
+            else:
+                body = flat(text.replace("AVAV To Wo 11", "€" + letter), style)
+            path.write_text(body, encoding="utf-8")
+            for target in ("docx", "doc"):
+                yield path, target, "required" if letter else "ImplicitLanguage"
 
     # A package must select the page from styles.xml. Its body can
     # declare the paragraph style in the content part.

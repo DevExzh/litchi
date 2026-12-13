@@ -40,11 +40,11 @@ class RenderingTests(unittest.TestCase):
                 self.assertEqual(inputs["locale-widows2.fodt", target], "ImplicitPageSize")
                 self.assertEqual(inputs["packaged-kerning.odt", target], "ImplicitKerning")
             self.assertEqual(inputs["japanese-implicit-size.rtf", "docx"], "ImplicitEastAsianSize")
-            self.assertEqual(inputs["japanese-explicit-size-control.rtf", "docx"], "required")
+            self.assertEqual(inputs["japanese-explicit-size-control.rtf", "docx"], "ImplicitLanguage")
 
     def test_renderer_locale_is_independent_of_parent(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(gate, "extract"):
-            for i, locale in enumerate(("C.UTF-8", "en_US.UTF-8")):
+            for i, locale in enumerate(gate.LOCALES):
                 with patch.dict(gate.os.environ, LANG=locale, LC_ALL=locale):
                     for renderer in (None, "wrapper"):
                         with patch.object(gate, "run") as run:
@@ -56,10 +56,33 @@ class RenderingTests(unittest.TestCase):
 
     def test_locale_decisions_must_agree_even_if_each_is_valid_alone(self):
         case = ("input.fodt", "docx", "valid")
-        with patch.object(gate, "check", side_effect=["rendered", "ImplicitPageSize"]) as check:
+        with patch.object(gate, "check", side_effect=["rendered", "rendered", "ImplicitLanguage"]) as check:
             with self.assertRaisesRegex(ValueError, "locale decisions differ"):
                 gate.check_locales(case, None)
             self.assertEqual([call.args[2] for call in check.call_args_list], list(gate.LOCALES))
+
+    def test_all_neutral_paragraph_and_margin_repros_require_refusal(self):
+        with tempfile.TemporaryDirectory() as temp:
+            items = {(p.name, target): expected
+                     for p, target, expected in gate.context_cases(Path(temp))
+                     if "layout-and-script" in p.parts}
+        self.assertEqual(len(items), 12)
+        for target in ("docx", "doc"):
+            for name in ("margin-shorthand-left.fodt", "margin-shorthand-left-pkg.odt",
+                         "margin-shorthand-top.fodt"):
+                self.assertEqual(items[name, target], "ImplicitPageMargins")
+            for name in ("w-bullets.fodt", "w-emdash.fodt", "w-euro.fodt"):
+                self.assertEqual(items[name, target], "ImplicitLanguage")
+
+    def test_reject_renderer_that_ignores_the_cjk_profile(self):
+        self.assertEqual(gate.LOCALES, ("en_US.UTF-8", "C.UTF-8", "zh_TW.UTF-8"))
+        letter = (None, [], [gate.Page(612, 792, [])], [])
+        a4 = (None, [], [gate.Page(595, 842, [])], [])
+        xml = '<font name="Serif" size="12"><char c="€"/></font>'
+        with patch.object(gate, "render", side_effect=[letter, a4, a4] * 2), \
+                patch.object(gate, "run", return_value=xml), patch("builtins.print"):
+            with self.assertRaisesRegex(ValueError, "C and CJK"):
+                gate.verify_render_locales(Path("."), "wrapper")
 
     def test_reject_renderer_that_forces_one_paper_locale(self):
         letter = (None, [], [gate.Page(612, 792, [])], [])

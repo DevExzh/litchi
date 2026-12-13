@@ -5,7 +5,8 @@ The TSV needs source and ext columns. The optional permissive_code column
 records the result of an earlier export without strict loss refusal.
 Source paths are relative to one of
 --root's directories, or the last three path components of tracked fixtures.
-Requires Poppler, MuPDF tools, en_US.UTF-8 and C.UTF-8 locales and Pillow. A
+Requires Poppler, MuPDF tools, Pillow and the en_US.UTF-8, C.UTF-8 and
+zh_TW.UTF-8 locales. A
 --renderer command takes an absolute input path and a PDF output path
 and must honor LC_ALL and use a fresh profile in the output directory.
 """
@@ -140,7 +141,7 @@ def extract(pdf):
     return pdf, pages, boxes, images
 
 
-LOCALES = ("en_US.UTF-8", "C.UTF-8")
+LOCALES = ("en_US.UTF-8", "C.UTF-8", "zh_TW.UTF-8")
 
 
 def locale_environment(locale):
@@ -441,6 +442,13 @@ def context_cases(directory):
 
 
 def application_expectation(name, target):
+    if name.startswith("layout-and-script/margin-shorthand-"):
+        return "ImplicitPageMargins"
+    if (name.startswith("layout-and-script/w-")
+            or (name.startswith("symbol-paragraphs/") and not name.endswith("/w-mixed-sep.fodt"))
+            or name.startswith("rtf-script/rw-")
+            or name in {"rtf-script/r-punct.rtf", "rtf-script/r-sym.rtf"}):
+        return "ImplicitLanguage"
     if (name.startswith(("font-examples/", "run-examples/"))
             and name.endswith(("/r-fs0.rtf", "/r-jp-fs0.rtf"))):
         return "corrupt_file"
@@ -460,7 +468,7 @@ def application_expectation(name, target):
     if name == "application-defaults/japanese-implicit-size.rtf" and target == "docx":
         return "ImplicitEastAsianSize"
     if name == "application-defaults/japanese-explicit-size-control.rtf" and target == "docx":
-        return "required"
+        return "ImplicitLanguage"
     return "valid"
 
 
@@ -472,9 +480,23 @@ def verify_render_locales(directory, renderer):
     for locale in LOCALES:
         _, _, pages, _ = render(source, directory / f"paper-{locale}", renderer, locale)
         sizes.append((round(pages[0].width), round(pages[0].height)))
-    if sizes != [(612, 792), (595, 842)]:
+    if sizes != [(612, 792), (595, 842), (595, 842)]:
         raise ValueError(f"expected Letter and A4 from the renderer, got {sizes}")
     print(f"Implicit paper control {dict(zip(LOCALES, sizes))}", flush=True)
+
+    # C and zh_TW use the same paper. Verify that an isolated neutral
+    # character actually selects a different script in the CJK profile.
+    source = directory / "application" / "layout-and-script" / "w-euro.fodt"
+    styles = {}
+    for locale in LOCALES:
+        pdf, *_ = render(source, directory / f"script-{locale}", renderer, locale)
+        trace = ElementTree.fromstring(run("mutool", "draw", "-q", "-F", "stext", "-o", "-", pdf))
+        styles[locale] = [(font.attrib["name"], float(font.attrib["size"]))
+                          for font in trace.iter("font")
+                          if any(c.get("c") == "€" for c in font.iter("char"))]
+    if not all(styles.values()) or styles["C.UTF-8"] == styles["zh_TW.UTF-8"]:
+        raise ValueError(f"renderer did not distinguish C and CJK script defaults {styles}")
+    print(f"Implicit script control {styles}", flush=True)
 
 
 def seed_checks(directory, renderer, locale):
@@ -619,6 +641,8 @@ def main():
                 mark = target == "docx" and path.stem.startswith(("body-b-", "body-i-"))
                 expected = {".fodt": "ImplicitPageSize", ".odt": "ImplicitKerning"}.get(
                     path.suffix, "readback" if mark else "required")
+                if path.stem in {"PAGE", "NUMPAGES"}:
+                    expected = "ImplicitLanguage"
                 core.append((path, target, expected))
         verified = Counter(workers.map(attempt, core))
         print("Rendering contracts", dict(verified), flush=True)
