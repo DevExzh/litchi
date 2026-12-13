@@ -718,8 +718,11 @@ fn broadcast_values_cover_fields_breaks_and_empty_marks() {
                 &litchi_ops::OpenOptions::new().source_mode(mode),
             )
             .unwrap();
-            for key in ["lang", "bold", "highlight"] {
-                assert_eq!(value(&file, SHAPE, key), None, "{key} with {sibling}");
+            assert_eq!(value(&file, SHAPE, "lang"), None, "lang with {sibling}");
+            // Established shape fields display the first text run. A
+            // matching assignment must not overwrite the other targets.
+            for key in ["bold", "highlight"] {
+                assert_exact_set_and_batch(&bytes, SHAPE, key);
             }
             if !sibling.starts_with("</a:p>") {
                 assert_eq!(

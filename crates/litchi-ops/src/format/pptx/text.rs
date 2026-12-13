@@ -191,8 +191,17 @@ pub(crate) fn table_cells(handle: &ShapeHandle) -> Result<Vec<String>> {
 // Shape-level text facts
 // ---------------------------------------------------------------------------
 
-/// A shape reports only values shared by every target of the corresponding edit.
-pub(crate) struct Facts<'a>(pub(super) &'a Body);
+/// Display the first text run and first paragraph using the established
+/// PowerPoint projection. This is independent of the wider set of fields,
+/// breaks and paragraph marks targeted by a formatting write.
+pub(crate) struct Facts<'a> {
+    paragraphs: &'a [Paragraph],
+    first: Option<&'a RunProperties>,
+    mixed_size: bool,
+    mixed_color: bool,
+    mixed_bold: bool,
+    mixed_italic: bool,
+}
 
 /// A broadcast edits every run, break and field. A paragraph without any
 /// runs targets its paragraph mark, even if the edit would create that mark.
@@ -223,10 +232,42 @@ pub(super) fn uniform_character<'a>(
 }
 
 impl<'a> Facts<'a> {
+    pub(crate) fn of(body: &'a Body) -> Self {
+        let mut runs = body
+            .paragraphs
+            .iter()
+            .flat_map(|paragraph| paragraph.runs.iter())
+            .filter(|run| run.is_text())
+            .map(|run| &run.properties);
+        let first = runs.next();
+        let (mut mixed_size, mut mixed_color, mut mixed_bold, mut mixed_italic) =
+            (false, false, false, false);
+        if let Some(first) = first {
+            for run in runs {
+                mixed_size |= run.size != first.size;
+                mixed_color |= run.color() != first.color();
+                mixed_bold |= run.bold != first.bold;
+                mixed_italic |= run.italic != first.italic;
+            }
+        }
+        Self {
+            paragraphs: &body.paragraphs,
+            first,
+            mixed_size,
+            mixed_color,
+            mixed_bold,
+            mixed_italic,
+        }
+    }
+
     pub(crate) fn value(&self, key: ShapeKey) -> Option<Value<'a>> {
-        let paragraphs = &self.0.paragraphs;
-        let character = |key| uniform_character(paragraphs, key);
-        let paragraph = |key| uniform_paragraph(paragraphs, key);
+        let paragraph = |key| paragraph_properties_value(&self.paragraphs.first()?.properties, key);
+        let character = |key| {
+            let props = self
+                .first
+                .or_else(|| self.paragraphs.first()?.end_properties.as_deref())?;
+            run_value(props, key)
+        };
         match key {
             ShapeKey::List => paragraph(ParagraphKey::List),
             ShapeKey::Align => paragraph(ParagraphKey::Align),
@@ -237,25 +278,20 @@ impl<'a> Facts<'a> {
             ShapeKey::MarginLeft => paragraph(ParagraphKey::MarginLeft),
             ShapeKey::MarginRight => paragraph(ParagraphKey::MarginRight),
             ShapeKey::Direction => paragraph(ParagraphKey::Direction),
-            ShapeKey::Font => {
-                let latin = character(RunKey::FontLatin)?;
-                (character(RunKey::FontEa)? == latin && character(RunKey::FontCs)? == latin)
-                    .then_some(latin)
-            },
-            ShapeKey::FontLatin => character(RunKey::FontLatin),
-            ShapeKey::Lang => character(RunKey::Lang),
-            ShapeKey::Kern => character(RunKey::Kern),
+            ShapeKey::Font | ShapeKey::FontLatin => character(RunKey::FontLatin),
             ShapeKey::FontEa => character(RunKey::FontEa),
             ShapeKey::FontCs => character(RunKey::FontCs),
-            ShapeKey::Size => character(RunKey::Size),
-            ShapeKey::Bold => character(RunKey::Bold),
-            ShapeKey::Italic => character(RunKey::Italic),
+            ShapeKey::Size if !self.mixed_size => character(RunKey::Size),
+            ShapeKey::Bold if !self.mixed_bold => character(RunKey::Bold),
+            ShapeKey::Italic if !self.mixed_italic => character(RunKey::Italic),
             ShapeKey::Cap => character(RunKey::Cap),
             ShapeKey::Underline => character(RunKey::Underline),
             ShapeKey::Strike => character(RunKey::Strike),
-            ShapeKey::Highlight => character(RunKey::Highlight),
-            ShapeKey::Spacing => character(RunKey::Spacing),
-            ShapeKey::Color => character(RunKey::Color),
+            ShapeKey::Highlight => run_value(self.first?, RunKey::Highlight),
+            ShapeKey::Spacing => run_value(self.first?, RunKey::Spacing),
+            ShapeKey::Color if !self.mixed_color => character(RunKey::Color),
+            ShapeKey::Lang => uniform_character(self.paragraphs, RunKey::Lang),
+            ShapeKey::Kern => uniform_character(self.paragraphs, RunKey::Kern),
             _ => None,
         }
     }
@@ -265,8 +301,8 @@ impl<'a> Facts<'a> {
 pub(crate) fn paragraph_value(paragraph: &Paragraph, key: ParagraphKey) -> Option<Value<'_>> {
     match key {
         ParagraphKey::Lang => uniform_character([paragraph], RunKey::Lang),
-        ParagraphKey::Size if paragraph.runs.is_empty() => {
-            uniform_character([paragraph], RunKey::Size)
+        ParagraphKey::Size if !paragraph.runs.iter().any(Run::is_text) => {
+            run_value(paragraph.end_properties.as_deref()?, RunKey::Size)
         },
         _ => paragraph_properties_value(&paragraph.properties, key),
     }
@@ -282,19 +318,21 @@ pub(super) fn paragraph_properties_value(
             let value = match properties.bullet.as_ref()? {
                 Bullet::None => "none",
                 Bullet::Character(c) => match c.as_str() {
-                    "•" => "bullet",
-                    "–" => "dash",
-                    "►" => "arrow",
-                    "✓" => "check",
-                    "★" => "star",
+                    "•" | "●" | "○" => "bullet",
+                    "-" | "–" | "—" => "dash",
+                    "►" | "▶" | "▸" | "➤" => "arrow",
+                    "✓" | "✔" => "check",
+                    "★" | "☆" | "⭐" => "star",
                     other => other,
                 },
                 Bullet::AutoNumber { scheme, .. } => match scheme.token() {
-                    "arabicPeriod" => "numbered",
-                    "romanLcPeriod" => "romanLc",
-                    "romanUcPeriod" => "romanUc",
-                    "alphaLcPeriod" => "alphaLc",
-                    "alphaUcPeriod" => "alphaUc",
+                    "arabicPeriod" | "arabicParenR" | "arabicParenBoth" | "arabicPlain" => {
+                        "numbered"
+                    },
+                    "romanLcPeriod" | "romanLcParenR" | "romanLcParenBoth" => "romanLc",
+                    "romanUcPeriod" | "romanUcParenR" | "romanUcParenBoth" => "romanUc",
+                    "alphaLcPeriod" | "alphaLcParenR" | "alphaLcParenBoth" => "alphaLc",
+                    "alphaUcPeriod" | "alphaUcParenR" | "alphaUcParenBoth" => "alphaUc",
                     other => other,
                 },
                 _ => return None,

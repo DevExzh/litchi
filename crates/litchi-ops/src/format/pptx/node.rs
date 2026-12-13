@@ -1922,7 +1922,7 @@ impl<'a> TreeProps<'a> {
             None
         };
         let text = if needs.text {
-            tree.body()?.map(|body| text::Facts(body.as_ref()))
+            tree.body()?.map(|body| text::Facts::of(body.as_ref()))
         } else {
             None
         };

@@ -575,8 +575,13 @@ fn invalid_frame_coordinates_name_the_offending_axis() {
 }
 
 #[test]
-fn list_readback_preserves_numbering_punctuation_and_character_glyphs() {
-    for scheme in ["arabicParenR", "romanLcParenBoth", "○", "➤"] {
+fn list_categories_preserve_numbering_punctuation_and_character_glyphs_on_reapplication() {
+    for (scheme, category) in [
+        ("arabicParenR", "numbered"),
+        ("romanLcParenBoth", "romanLc"),
+        ("○", "bullet"),
+        ("➤", "arrow"),
+    ] {
         let source = open(&fixture(), false);
         let edited = source
             .set(
@@ -586,7 +591,21 @@ fn list_readback_preserves_numbering_punctuation_and_character_glyphs() {
             .unwrap();
         let reopened = reopen(&edited, false);
         let value = prop(&reopened, PARAGRAPH, "list").unwrap();
-        assert_eq!(value, scheme);
+        assert_eq!(value, category);
+        let bytes = reopened.to_bytes().unwrap();
+        let package = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+        let xml = package
+            .get_part(&litchi_opc::PackURI::new("/ppt/slides/slide1.xml").unwrap())
+            .unwrap()
+            .blob();
+        assert!(std::str::from_utf8(xml).unwrap().contains(scheme));
+        let again = reopened
+            .set(
+                PARAGRAPH,
+                props! {litchi_ops::Key::wire("list") => category},
+            )
+            .unwrap();
+        assert!(again.to_bytes().unwrap() == bytes);
     }
 }
 

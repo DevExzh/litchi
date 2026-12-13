@@ -497,12 +497,13 @@ pub(crate) static SLIDE_SIZE: Tokens = Tokens::new(
 
 /// Slide sizes: printed points first (`FormatEmuPaired`).
 const SLIDE_LENGTH: LengthSpec = LengthSpec::new(LengthContext::Extent, LengthStyle::PointsFirst);
-/// Table and SmartArt extents: `FormatEmuLossy`.
-const LOSSY_EXTENT: LengthSpec = LengthSpec::new(LengthContext::Emu, LengthStyle::Lossy);
+/// The display spelling of a table or SmartArt coordinate is rounded.
+/// The length value and transform used for editing retain all native EMUs.
+const FRAME_DISPLAY: LengthSpec = LengthSpec::new(LengthContext::Emu, LengthStyle::Lossy);
 /// Paragraph spacing in points (`FormatPptSpacing`).
 const SPACING: LengthSpec = LengthSpec::new(LengthContext::Extent, LengthStyle::Points);
 /// Paragraph indents and margins in points (`FormatPptIndentPoints`).
-const INDENT: LengthSpec = LengthSpec::new(LengthContext::Emu, LengthStyle::PointsFirst);
+const INDENT: LengthSpec = LengthSpec::new(LengthContext::Emu, LengthStyle::Points);
 
 const POSITION: ValueType = ValueType::Length(LengthSpec::POSITION);
 const EXTENT: ValueType = ValueType::Length(LengthSpec::EXTENT);
@@ -785,10 +786,10 @@ props! {
         LastCol = "lastCol": ValueType::Bool,
         BandedRows = "bandedRows": ValueType::Bool,
         BandedCols = "bandedCols": ValueType::Bool,
-        X = "x": POSITION,
-        Y = "y": POSITION,
-        Width = "width": ValueType::Length(LOSSY_EXTENT),
-        Height = "height": ValueType::Length(LOSSY_EXTENT),
+        X = "x": ValueType::Length(FRAME_DISPLAY),
+        Y = "y": ValueType::Length(FRAME_DISPLAY),
+        Width = "width": ValueType::Length(FRAME_DISPLAY),
+        Height = "height": ValueType::Length(FRAME_DISPLAY),
         Zorder = "zorder": ValueType::Int,
         Alt = "alt": ValueType::Text,
         ColWidths = "colWidths": ValueType::Text,
@@ -806,10 +807,10 @@ props! {
     SMARTART_PROPS, SmartArtKey {
         Name = "name": ValueType::Text,
         Id = "id": ValueType::Int; raw,
-        X = "x": POSITION,
-        Y = "y": POSITION,
-        Width = "width": ValueType::Length(LOSSY_EXTENT),
-        Height = "height": ValueType::Length(LOSSY_EXTENT),
+        X = "x": ValueType::Length(FRAME_DISPLAY),
+        Y = "y": ValueType::Length(FRAME_DISPLAY),
+        Width = "width": ValueType::Length(FRAME_DISPLAY),
+        Height = "height": ValueType::Length(FRAME_DISPLAY),
         Zorder = "zorder": ValueType::Int,
         Layout = "layout": ValueType::Text,
         LayoutId = "layoutId": ValueType::Text,
