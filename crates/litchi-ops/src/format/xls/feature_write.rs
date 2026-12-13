@@ -461,7 +461,7 @@ impl Xls {
         else {
             return Ok(None);
         };
-        if !features::is_feature(kind) {
+        if !features::is_feature(kind) && kind != Kind::Axis {
             return Ok(None);
         }
         let node = crate::path::resolve::get(&Nav::new(self), path)?;
@@ -483,6 +483,31 @@ impl Xls {
         };
         let sheet = node.sheet_position();
         Ok(Some(match feature.kind {
+            Kind::Axis => {
+                use features::AxisKey;
+                let Data::Summary(summary) = &feature.data else {
+                    return Err(error(Code::InternalError, "the axis has no summary"));
+                };
+                let location = summary
+                    .chart_location
+                    .as_ref()
+                    .ok_or_else(|| error(Code::UnsupportedType, "select a linear value axis"))?;
+                let mut change = litchi_xls::chart::ValueAxisChange::default();
+                for (key, name, arg) in admit(&features::AXIS_TABLE, Operation::Set, props)? {
+                    let value = Some(arg.number(name)?);
+                    match key {
+                        AxisKey::Minimum => change.minimum = value,
+                        AxisKey::Maximum => change.maximum = value,
+                        AxisKey::Major => change.major_unit = value,
+                        AxisKey::Minor => change.minor_unit = value,
+                    }
+                }
+                let (commit, ()) = publish!(self, limits, |edit| {
+                    edit.set_chart_value_axis(location, change)
+                        .map_err(native)?;
+                });
+                commit
+            },
             Kind::Chart => {
                 let Data::Summary(summary) = &feature.data else {
                     return Err(error(Code::InternalError, "the chart has no summary"));

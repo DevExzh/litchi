@@ -10,7 +10,6 @@ macro_rules! props {
 }
 pub(in super::super) const SERIES: &[PropSpec] =
     props!("name"=>Text, "values"=>Text, "categories"=>Text);
-pub(in super::super) const AXIS: &[PropSpec] = props!("role"=>Text, "min"=>Number, "max"=>Number);
 pub(in super::super) const MERGE: &[PropSpec] = props!("ref"=>Text);
 pub(in super::super) const TABLE: &[PropSpec] = props!("name"=>Text, "displayName"=>Text, "ref"=>Text, "style"=>Text,
     "bandedRows"=>Bool,"bandedCols"=>Bool,"firstCol"=>Bool,"lastCol"=>Bool,"headerRow"=>Bool,"totalRow"=>Bool,"columns"=>Text);
@@ -222,7 +221,7 @@ fn chart(index: usize, entry: chart::Entry) -> Feature {
             AxisKind::Series => "series",
         };
         let scale = axis.scale.as_ref();
-        children.push(feature(
+        let mut child = feature(
             Kind::Axis,
             i,
             Some(role.into()),
@@ -234,10 +233,22 @@ fn chart(index: usize, entry: chart::Entry) -> Feature {
                 scale
                     .filter(|s| s.flags & 2 == 0)
                     .and_then(|s| Value::number(s.maximum)),
+                scale
+                    .filter(|s| s.flags & 4 == 0)
+                    .and_then(|s| Value::number(s.major)),
+                scale
+                    .filter(|s| s.flags & 8 == 0)
+                    .and_then(|s| Value::number(s.minor)),
             ],
             parent,
             vec![],
-        ));
+        );
+        if let Data::Summary(summary) = &mut child.data
+            && axis.kind == AxisKind::ValueOrVertical
+        {
+            summary.chart_location = Some(entry.location.clone());
+        }
+        children.push(child);
     }
     let mut result = feature(
         Kind::Chart,

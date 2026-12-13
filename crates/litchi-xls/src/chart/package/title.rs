@@ -1,6 +1,6 @@
 //! Admission of a literal title at its existing SeriesText record.
 
-use super::{Limits, Location, Range, parse_workbook_charts, ranges_with};
+use super::{Limits, Location, Range, ranges_with, selected_chart};
 use crate::chart::wire::{
     BEGIN, BRAI, END, FONT_X, OBJECT_LINK, SERIES_TEXT, TEXT, parse_short_text, record, short_text,
 };
@@ -70,24 +70,7 @@ pub(crate) fn title_replacement(
         }
         Ok(())
     };
-    check_size(stream.len())?;
-    let mut matches = parse_workbook_charts(stream, limits, Some(location.sheet_index()), false)?
-        .into_iter()
-        .filter(|chart| chart.entry.location == *location);
-    let chart = matches.next().ok_or_else(|| {
-        Error::refused(
-            RefusalKind::NotFound,
-            "set chart title",
-            "the chart location is absent from this workbook",
-        )
-    })?;
-    if matches.next().is_some() {
-        return Err(Error::refused(
-            RefusalKind::UnsupportedTarget,
-            "set chart title",
-            "the worksheet has more than one chart with this object identifier",
-        ));
-    }
+    let chart = selected_chart(stream, location, limits)?;
     let current = chart.entry.chart.title.as_deref().ok_or_else(unsupported)?;
     if current == title {
         return Ok(None);

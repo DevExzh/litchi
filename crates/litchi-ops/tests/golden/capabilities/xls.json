@@ -1184,7 +1184,7 @@
       "parent": "chart",
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -1204,13 +1204,25 @@
         "min": {
           "type": "number",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "max": {
           "type": "number",
           "add": false,
-          "set": false,
+          "set": true,
+          "get": true
+        },
+        "majorUnit": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "minorUnit": {
+          "type": "number",
+          "add": false,
+          "set": true,
           "get": true
         }
       },

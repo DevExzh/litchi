@@ -667,7 +667,7 @@ pub(super) fn read(
             draw::Drawing::new(placement, name, draw::Object::Chart(xml.into())),
         ));
     }
-    if sheet.kind == SheetKind::Chart && !drawings.is_empty() {
+    if !binary && sheet.kind == SheetKind::Chart && !drawings.is_empty() {
         rec.converted(Category::SheetKinds, 1);
     }
     Ok(drawings)

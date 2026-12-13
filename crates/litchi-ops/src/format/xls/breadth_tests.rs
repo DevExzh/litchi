@@ -670,3 +670,63 @@ fn cell_links_and_tooltips_preserve_values_and_refuse_ambiguous_edits() {
         assert_eq!(file.to_bytes().unwrap(), original);
     }
 }
+
+#[test]
+fn numeric_chart_scale_preserves_other_objects_and_checks_all_limits_together() {
+    for (name, sheet) in [
+        ("ole/xls/WithThreeCharts.xls", 2),
+        ("microsoft-office/excel/excel-values-formulas-chart.xls", 1),
+    ] {
+        let path = fixture(name);
+        let bytes = std::fs::read(&path).unwrap();
+        for file in [
+            crate::open(&path).unwrap(),
+            open_bytes(bytes.clone()).unwrap(),
+        ] {
+            let axis = format!("/sheet[{sheet}]/chart[1]/axis[@role=value]");
+            let category = format!("/sheet[{sheet}]/chart[1]/axis[@role=category]");
+            let props = props! {Key::wire("min") => -20,Key::wire("max") => 140,Key::wire("majorUnit") => 20,Key::wire("minorUnit")=>5};
+            assert!(file.set(&category, props.clone()).is_err());
+            assert!(
+                file.set(&axis, props! {Key::wire("min")=>12,Key::wire("max")=>10})
+                    .is_err()
+            );
+            assert!(
+                file.set(&axis, props! {Key::wire("majorUnit")=> -1})
+                    .is_err()
+            );
+            assert!(
+                file.set(
+                    &axis,
+                    props! {Key::wire("majorUnit")=>4,Key::wire("minorUnit")=>8}
+                )
+                .is_err()
+            );
+            assert_eq!(file.to_bytes().unwrap(), bytes);
+            let after = file.set(&axis, props.clone()).unwrap().to_bytes().unwrap();
+            let reopened = open_bytes(after.clone()).unwrap();
+            for (key, value) in [
+                ("min", "-20"),
+                ("max", "140"),
+                ("majorUnit", "20"),
+                ("minorUnit", "5"),
+            ] {
+                assert_eq!(property(&reopened, &axis, key).as_deref(), Some(value));
+            }
+            assert_eq!(
+                reopened.set(&axis, props).unwrap().to_bytes().unwrap(),
+                after
+            );
+            let read = |b: &[u8]| {
+                litchi_xls::Package::from_bytes(b)
+                    .unwrap()
+                    .sheet_charts(sheet - 1)
+                    .unwrap()
+            };
+            let mut expected = read(&bytes);
+            let actual = read(&after);
+            expected[0].chart.axes = actual[0].chart.axes.clone();
+            assert_eq!(expected, actual);
+        }
+    }
+}

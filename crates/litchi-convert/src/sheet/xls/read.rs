@@ -283,7 +283,7 @@ pub(in crate::sheet) fn read_with_drawings(
             features, formats, target, index, sheet, &mut parts, recorder,
         )?;
         if has_chart {
-            if target == FileFormat::Xlsx || (binary_drawings && !chart_sheet) {
+            if target == FileFormat::Xlsx || binary_drawings {
                 let chart_names = OperandContext {
                     book: &context,
                     surface: litchi_sheet::names::NameUse::Chart,

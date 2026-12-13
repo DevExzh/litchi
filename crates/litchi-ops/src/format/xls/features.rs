@@ -17,7 +17,7 @@
 
 #[path = "summaries.rs"]
 mod summaries;
-pub(super) use summaries::{AXIS, MERGE, PIVOT, SERIES, TABLE};
+pub(super) use summaries::{MERGE, PIVOT, SERIES, TABLE};
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -629,6 +629,26 @@ macro_rules! keyed {
         const $keys: &[$key] = &[$($key::$variant),+];
     };
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum AxisKey {
+    Minimum,
+    Maximum,
+    Major,
+    Minor,
+}
+
+pub(super) const AXIS_TABLE: Table<AxisKey, 5, 0> = Table::new(
+    [
+        entry(read("role", TEXT), Access::ReadOnly),
+        entry(read("min", NUMBER), Access::Set(AxisKey::Minimum)),
+        entry(read("max", NUMBER), Access::Set(AxisKey::Maximum)),
+        entry(read("majorUnit", NUMBER), Access::Set(AxisKey::Major)),
+        entry(read("minorUnit", NUMBER), Access::Set(AxisKey::Minor)),
+    ],
+    [],
+);
+pub(super) const AXIS: &[PropSpec] = &AXIS_TABLE.readable();
 
 pub(crate) const CHART_TABLE: Table<(), 3, 0> = Table::new(
     [

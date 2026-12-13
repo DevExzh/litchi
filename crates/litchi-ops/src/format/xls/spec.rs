@@ -708,6 +708,7 @@ check_format_spec!(SPEC);
 /// features included).
 pub(crate) const SETTABLE: &[&str] = &[
     "chart",
+    "axis",
     "namedrange",
     "cell",
     "sheet",

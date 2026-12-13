@@ -1366,3 +1366,59 @@ fn ordinary_drawing_and_legacy_notes_keep_independent_sheet_relationships() {
     let grid = book.grid(0).unwrap().unwrap();
     assert_eq!(grid.worksheet().comments()[0].text, "Caption");
 }
+
+#[test]
+fn xls_value_scales_reach_binary_and_xml_drawings() {
+    for (name, index) in [
+        ("poi/test-data/spreadsheet/50939.xls", 1),
+        ("microsoft-office/excel/excel-values-formulas-chart.xls", 0),
+    ] {
+        let source =
+            litchi_xls::Package::from_bytes(&std::fs::read(fixture(name)).unwrap()).unwrap();
+        let location = source.sheet_charts(index).unwrap().remove(0).location;
+        let mut edit = source.edit_sheet_features().unwrap();
+        edit.set_chart_value_axis(
+            &location,
+            litchi_xls::chart::ValueAxisChange {
+                minimum: Some(-20.0),
+                maximum: Some(140.0),
+                major_unit: Some(20.0),
+                minor_unit: Some(5.0),
+            },
+        )
+        .unwrap();
+        let commit = edit.commit().unwrap();
+        let input = commit.patch().after();
+        let xlsx = open(
+            &convert(input, FileFormat::Xlsx, &Options::new())
+                .unwrap()
+                .output,
+        );
+        let result = convert(input, FileFormat::Xlsb, &Options::new()).unwrap();
+        let binary = litchi_xlsb::Package::from_bytes(&result.output).unwrap();
+        let charts = binary.workbook().unwrap().drawing_charts(index).unwrap();
+        assert_eq!(charts.len(), 1);
+        assert_eq!(charts[0].xml, part(&xlsx, "/xl/charts/chart1.xml"));
+        let xml = std::str::from_utf8(&charts[0].xml).unwrap();
+        for (attr, value) in [
+            ("min", "-20"),
+            ("max", "140"),
+            ("majorUnit", "20"),
+            ("minorUnit", "5"),
+        ] {
+            assert!(
+                xml.contains(&format!("<c:{attr} val=\"{value}\"")),
+                "{attr}"
+            );
+        }
+        if index == 0 {
+            assert!(
+                result
+                    .report
+                    .findings()
+                    .iter()
+                    .any(|f| f.category == Category::SheetKinds)
+            );
+        }
+    }
+}
