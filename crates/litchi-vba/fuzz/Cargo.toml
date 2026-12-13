@@ -1,0 +1,28 @@
+[package]
+name = "litchi-vba-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[[bin]]
+name = "project_metadata"
+path = "fuzz_targets/project_metadata.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "parse_vba_project"
+path = "fuzz_targets/parse_vba_project.rs"
+test = false
+doc = false
+bench = false
+
+[dependencies]
+libfuzzer-sys = "0.4.13"
+litchi-vba = { path = ".." }

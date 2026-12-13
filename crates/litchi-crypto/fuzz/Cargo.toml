@@ -1,0 +1,28 @@
+[package]
+name = "litchi-crypto-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[[bin]]
+name = "encrypted_package"
+path = "fuzz_targets/encrypted_package.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "parse_encrypted_package"
+path = "fuzz_targets/parse_encrypted_package.rs"
+test = false
+doc = false
+bench = false
+
+[dependencies]
+libfuzzer-sys = "0.4.13"
+litchi-crypto = { path = "..", features = ["ooxml"] }

@@ -245,23 +245,44 @@ struct ActiveNote {
 
 pub(crate) fn parse_notes(xml: &str) -> Result<Vec<Note>> {
     let mut reader = NsReader::from_str(xml);
-    let mut buffer = Vec::new();
-    let mut document_depth = 0usize;
-    let mut active = Vec::<ActiveNote>::new();
-    let mut notes = Vec::new();
-    let mut next_order = 0usize;
+    let mut scan = Notes::default();
     loop {
-        let (namespace, event) = reader
-            .read_resolved_event_into(&mut buffer)
+        let event = reader
+            .read_event()
             .map_err(|e| Error::InvalidFormat(format!("invalid note XML: {e}")))?;
+        let (namespace, event) = reader.resolver().resolve_event(event);
         let text_element = is_bound(&namespace, TEXT_NAMESPACE);
+        if matches!(event, Event::Eof) {
+            break;
+        }
+        scan.event(&reader, text_element, &event)?;
+    }
+    scan.finish(|| crate::elements::field::parse_note_body_contents(xml))
+}
+
+#[derive(Default)]
+pub(crate) struct Notes {
+    document_depth: usize,
+    active: Vec<ActiveNote>,
+    notes: Vec<(usize, Note)>,
+    next_order: usize,
+}
+
+impl Notes {
+    pub(crate) fn event(
+        &mut self,
+        reader: &NsReader<&[u8]>,
+        text_element: bool,
+        event: &Event<'_>,
+    ) -> Result<()> {
         match event {
-            Event::Start(ref element) => {
-                document_depth = checked_depth(document_depth)?;
-                for note in &mut active {
+            Event::Start(element) => {
+                self.document_depth = checked_depth(self.document_depth)?;
+                for note in &mut self.active {
                     note.depth = checked_depth(note.depth)?;
                 }
-                if active
+                if self
+                    .active
                     .last()
                     .is_some_and(|note| note.citation_depth.is_some())
                 {
@@ -270,13 +291,13 @@ pub(crate) fn parse_notes(xml: &str) -> Result<Vec<Note>> {
                     ));
                 }
                 if text_element && element.local_name().as_ref() == b"note" {
-                    if next_order >= MAX_NOTES {
+                    if self.next_order >= MAX_NOTES {
                         return Err(Error::InvalidFormat(format!(
                             "document exceeds {MAX_NOTES} notes"
                         )));
                     }
                     let class = match namespaced_attribute(
-                        &reader,
+                        reader,
                         element,
                         TEXT_NAMESPACE,
                         b"note-class",
@@ -297,12 +318,12 @@ pub(crate) fn parse_notes(xml: &str) -> Result<Vec<Note>> {
                             ));
                         },
                     };
-                    let id = namespaced_attribute(&reader, element, TEXT_NAMESPACE, b"id", "note")?;
+                    let id = namespaced_attribute(reader, element, TEXT_NAMESPACE, b"id", "note")?;
                     if let Some(id) = id.as_deref() {
                         validate_note_text(id, "note ID")?;
                     }
                     try_push(
-                        &mut active,
+                        &mut self.active,
                         ActiveNote {
                             note: Note {
                                 class,
@@ -320,52 +341,52 @@ pub(crate) fn parse_notes(xml: &str) -> Result<Vec<Note>> {
                             paragraph_depth: None,
                             seen_paragraph: false,
                             skip_body_depth: None,
-                            order: next_order,
+                            order: self.next_order,
                         },
                         "ODT active-note parser stack",
                     )?;
-                    next_order += 1;
-                } else if !active.is_empty() {
-                    let last = active.len() - 1;
+                    self.next_order += 1;
+                } else if !self.active.is_empty() {
+                    let last = self.active.len() - 1;
                     if text_element && element.local_name().as_ref() == b"note-citation" {
-                        if active[last].depth != 2
-                            || active[last].citation_seen
-                            || active[last].body_seen
+                        if self.active[last].depth != 2
+                            || self.active[last].citation_seen
+                            || self.active[last].body_seen
                         {
                             return Err(Error::InvalidFormat(
                                 "invalid text:note-citation placement".to_string(),
                             ));
                         }
-                        active[last].citation_seen = true;
-                        active[last].citation_depth = Some(active[last].depth);
-                        active[last].note.label = namespaced_attribute(
-                            &reader,
+                        self.active[last].citation_seen = true;
+                        self.active[last].citation_depth = Some(self.active[last].depth);
+                        self.active[last].note.label = namespaced_attribute(
+                            reader,
                             element,
                             TEXT_NAMESPACE,
                             b"label",
                             "note citation",
                         )?;
-                        if let Some(label) = active[last].note.label.as_deref() {
+                        if let Some(label) = self.active[last].note.label.as_deref() {
                             validate_note_text(label, "note citation label")?;
                         }
                     } else if text_element && element.local_name().as_ref() == b"note-body" {
-                        if active[last].depth != 2
-                            || !active[last].citation_seen
-                            || active[last].body_seen
+                        if self.active[last].depth != 2
+                            || !self.active[last].citation_seen
+                            || self.active[last].body_seen
                         {
                             return Err(Error::InvalidFormat(
                                 "invalid text:note-body placement".to_string(),
                             ));
                         }
-                        for note in &mut active[..last] {
+                        for note in &mut self.active[..last] {
                             if note.body_depth.is_some() {
                                 note.skip_body_depth = Some(note.depth);
                             }
                         }
-                        active[last].body_seen = true;
-                        active[last].body_depth = Some(active[last].depth);
+                        self.active[last].body_seen = true;
+                        self.active[last].body_depth = Some(self.active[last].depth);
                     } else {
-                        for note in &mut active {
+                        for note in &mut self.active {
                             if note.body_depth.is_some()
                                 && note.skip_body_depth.is_none()
                                 && note.paragraph_depth.is_none()
@@ -386,51 +407,51 @@ pub(crate) fn parse_notes(xml: &str) -> Result<Vec<Note>> {
                                 && note.paragraph_depth.is_some()
                                 && note.skip_body_depth.is_none()
                             {
-                                append_text_control(&reader, element, &mut note.note.body)?;
+                                append_text_control(reader, element, &mut note.note.body)?;
                                 validate_note_text(&note.note.body, "note body")?;
                             }
                         }
                     }
                 }
             },
-            Event::Empty(ref element) if !active.is_empty() => {
-                let last = active.len() - 1;
+            Event::Empty(element) if !self.active.is_empty() => {
+                let last = self.active.len() - 1;
                 if text_element && element.local_name().as_ref() == b"note" {
                     return Err(Error::InvalidFormat(
                         "text:note requires citation and body".to_string(),
                     ));
                 } else if text_element && element.local_name().as_ref() == b"note-citation" {
-                    if active[last].depth != 1
-                        || active[last].citation_seen
-                        || active[last].body_seen
+                    if self.active[last].depth != 1
+                        || self.active[last].citation_seen
+                        || self.active[last].body_seen
                     {
                         return Err(Error::InvalidFormat(
                             "invalid text:note-citation placement".to_string(),
                         ));
                     }
-                    active[last].citation_seen = true;
-                    active[last].note.label = namespaced_attribute(
-                        &reader,
+                    self.active[last].citation_seen = true;
+                    self.active[last].note.label = namespaced_attribute(
+                        reader,
                         element,
                         TEXT_NAMESPACE,
                         b"label",
                         "note citation",
                     )?;
-                    if let Some(label) = active[last].note.label.as_deref() {
+                    if let Some(label) = self.active[last].note.label.as_deref() {
                         validate_note_text(label, "note citation label")?;
                     }
                 } else if text_element && element.local_name().as_ref() == b"note-body" {
-                    if active[last].depth != 1
-                        || !active[last].citation_seen
-                        || active[last].body_seen
+                    if self.active[last].depth != 1
+                        || !self.active[last].citation_seen
+                        || self.active[last].body_seen
                     {
                         return Err(Error::InvalidFormat(
                             "invalid text:note-body placement".to_string(),
                         ));
                     }
-                    active[last].body_seen = true;
+                    self.active[last].body_seen = true;
                 } else {
-                    for note in &mut active {
+                    for note in &mut self.active {
                         if note.body_depth.is_some()
                             && note.skip_body_depth.is_none()
                             && text_element
@@ -444,39 +465,38 @@ pub(crate) fn parse_notes(xml: &str) -> Result<Vec<Note>> {
                             && note.paragraph_depth.is_some()
                             && note.skip_body_depth.is_none()
                         {
-                            append_text_control(&reader, element, &mut note.note.body)?;
+                            append_text_control(reader, element, &mut note.note.body)?;
                             validate_note_text(&note.note.body, "note body")?;
                         }
                     }
                 }
             },
-            Event::Empty(ref element)
-                if text_element && element.local_name().as_ref() == b"note" =>
-            {
+            Event::Empty(element) if text_element && element.local_name().as_ref() == b"note" => {
                 return Err(Error::InvalidFormat(
                     "text:note requires citation and body".to_string(),
                 ));
             },
-            Event::Text(ref value) if !active.is_empty() => {
+            Event::Text(value) if !self.active.is_empty() => {
                 let value = value
                     .xml_content(XmlVersion::Explicit1_0)
                     .map_err(|e| Error::InvalidFormat(format!("invalid note text: {e}")))?;
-                append_note_text(&mut active, &value)?;
+                append_note_text(&mut self.active, &value)?;
             },
-            Event::CData(ref value) if !active.is_empty() => {
+            Event::CData(value) if !self.active.is_empty() => {
                 let value = value
                     .xml_content(XmlVersion::Explicit1_0)
                     .map_err(|e| Error::InvalidFormat(format!("invalid note CDATA: {e}")))?;
-                append_note_text(&mut active, &value)?;
+                append_note_text(&mut self.active, &value)?;
             },
-            Event::GeneralRef(ref reference) if !active.is_empty() => {
-                append_note_text(&mut active, &decode_reference(reference, "note")?)?;
+            Event::GeneralRef(reference) if !self.active.is_empty() => {
+                append_note_text(&mut self.active, &decode_reference(reference, "note")?)?;
             },
             Event::End(_) => {
-                document_depth = document_depth
+                self.document_depth = self
+                    .document_depth
                     .checked_sub(1)
                     .ok_or_else(|| Error::InvalidFormat("note XML stack underflow".to_string()))?;
-                for note in &mut active {
+                for note in &mut self.active {
                     if note.citation_depth == Some(note.depth) {
                         note.citation_depth = None;
                     }
@@ -494,7 +514,7 @@ pub(crate) fn parse_notes(xml: &str) -> Result<Vec<Note>> {
                         .checked_sub(1)
                         .ok_or_else(|| Error::InvalidFormat("note stack underflow".to_string()))?;
                 }
-                if let Some(finished) = active.pop_if(|note| note.depth == 0) {
+                if let Some(finished) = self.active.pop_if(|note| note.depth == 0) {
                     if !finished.citation_seen || !finished.body_seen {
                         return Err(Error::InvalidFormat(
                             "text:note requires citation and body".to_string(),
@@ -502,53 +522,57 @@ pub(crate) fn parse_notes(xml: &str) -> Result<Vec<Note>> {
                     }
                     finished.note.validate()?;
                     try_push(
-                        &mut notes,
+                        &mut self.notes,
                         (finished.order, finished.note),
                         "ODT note projection",
                     )?;
                 }
             },
-            Event::Eof => break,
             _ => {},
         }
-        buffer.clear();
+        Ok(())
     }
-    if document_depth != 0 || !active.is_empty() {
-        return Err(Error::InvalidFormat(
-            "incomplete note XML structure".to_string(),
-        ));
-    }
-    notes.sort_by_key(|(order, _)| *order);
-    let mut projected = Vec::new();
-    projected
-        .try_reserve_exact(notes.len())
-        .map_err(|source| Error::Allocation {
-            resource: "ODT sorted note projection",
-            source,
-        })?;
-    for (_, note) in notes {
-        projected.push(note);
-    }
-    let mut notes = projected;
-    if notes.is_empty() {
-        return Ok(notes);
-    }
-    let rich_bodies = crate::elements::field::parse_note_body_contents(xml)?;
-    if notes.len() != rich_bodies.len() {
-        return Err(Error::InvalidFormat(
-            "semantic note and structured note-body scans disagree".to_string(),
-        ));
-    }
-    for (note, rich_body) in notes.iter_mut().zip(rich_bodies) {
-        if note.body != rich_body.display_text() {
+    pub(crate) fn finish(
+        mut self,
+        rich: impl FnOnce() -> Result<Vec<NoteBodyContent>>,
+    ) -> Result<Vec<Note>> {
+        if self.document_depth != 0 || !self.active.is_empty() {
             return Err(Error::InvalidFormat(
-                "semantic note text disagrees with structured note-body content".to_string(),
+                "incomplete note XML structure".to_string(),
             ));
         }
-        note.rich_body = Some(rich_body);
-        note.validate()?;
+        self.notes.sort_by_key(|(order, _)| *order);
+        let mut projected = Vec::new();
+        projected
+            .try_reserve_exact(self.notes.len())
+            .map_err(|source| Error::Allocation {
+                resource: "ODT sorted note projection",
+                source,
+            })?;
+        for (_, note) in self.notes {
+            projected.push(note);
+        }
+        let mut notes = projected;
+        if notes.is_empty() {
+            return Ok(notes);
+        }
+        let rich_bodies = rich()?;
+        if notes.len() != rich_bodies.len() {
+            return Err(Error::InvalidFormat(
+                "semantic note and structured note-body scans disagree".to_string(),
+            ));
+        }
+        for (note, rich_body) in notes.iter_mut().zip(rich_bodies) {
+            if note.body != rich_body.display_text() {
+                return Err(Error::InvalidFormat(
+                    "semantic note text disagrees with structured note-body content".to_string(),
+                ));
+            }
+            note.rich_body = Some(rich_body);
+            note.validate()?;
+        }
+        Ok(notes)
     }
-    Ok(notes)
 }
 
 fn append_note_text(active: &mut [ActiveNote], value: &str) -> Result<()> {

@@ -1,12 +1,9 @@
-# litchi-rtf fuzzing
-
-This fuzz package feeds arbitrary bytes to the RTF reader and the compressed-RTF decoder.
+# litchi-rtf fuzz targets
 
 | Target | Purpose |
 | --- | --- |
+| `write_rtf_text` | Write escaped text and reopen the resulting RTF document. |
 | `parse_rtf` | Decode and parse arbitrary bytes as RTF, then read its text. |
-
-Run from this directory:
 
 ```sh
 cargo +nightly fuzz run <target>

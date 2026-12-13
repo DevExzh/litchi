@@ -40,6 +40,12 @@ pub(crate) fn validate_read_count(read: usize, requested: usize) -> io::Result<u
 /// [`io.ReaderAt`](https://pkg.go.dev/io#ReaderAt) interface, which is used by
 /// their own [Zip implementation](https://pkg.go.dev/archive/zip#NewReader).
 pub trait ReaderAt {
+    /// Borrow the underlying immutable bytes when they are contiguous and
+    /// need no I/O accounting. They must be exactly the view of `read_at`.
+    fn contiguous_bytes(&self) -> Option<&[u8]> {
+        None
+    }
+
     /// Read bytes from the reader at a specific offset
     fn read_at(&self, buf: &mut [u8], offset: u64) -> std::io::Result<usize>;
 

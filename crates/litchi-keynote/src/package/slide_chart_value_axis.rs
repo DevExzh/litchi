@@ -27,6 +27,7 @@ use litchi_iwa_protos::keynote_chart_axis_value_settings_codec::{
 use litchi_iwa_style::value_axis;
 use thiserror::Error as ThisError;
 
+use super::chart_axis_support::PatchDirection;
 use super::{Package, PhysicalSource, ReadError, SemanticLimitKind};
 use crate::chart::axis::{Bounds, Scale, Steps, ValueAxisSettings};
 use crate::{ChartSelector, SlideSelector};
@@ -1236,7 +1237,7 @@ impl<'a> Edit<'a> {
                     after: self.after,
                     before_message: None,
                     after_message: None,
-                    deleted_previews: 0,
+                    preview_count: 0,
                     target_requires_invalidated_previews: false,
                 },
                 diagnostics: Diagnostics::unchanged(),
@@ -1271,6 +1272,7 @@ impl<'a> Edit<'a> {
             self.source,
             &package,
             &source_selection,
+            PatchDirection::Forward,
             true,
             Some(after_message.as_ref()),
             &mut budget,
@@ -1291,7 +1293,7 @@ impl<'a> Edit<'a> {
                 after: self.after,
                 before_message: Some(before_message),
                 after_message: Some(after_message),
-                deleted_previews,
+                preview_count: deleted_previews,
                 target_requires_invalidated_previews: true,
             },
             diagnostics: Diagnostics::published(deleted_previews),
@@ -1317,7 +1319,7 @@ pub struct Patch {
     // authorize only the deterministic selected message it was built for.
     before_message: Option<Arc<[u8]>>,
     after_message: Option<Arc<[u8]>>,
-    deleted_previews: usize,
+    preview_count: usize,
     target_requires_invalidated_previews: bool,
 }
 
@@ -1392,9 +1394,19 @@ impl Patch {
             after: self.before,
             before_message: self.after_message.clone(),
             after_message: self.before_message.clone(),
-            deleted_previews: 0,
+            preview_count: self.preview_count,
             target_requires_invalidated_previews: !self.artifacts.is_byte_noop()
                 && !self.target_requires_invalidated_previews,
+        }
+    }
+
+    /// Return whether this patch publishes the edit or undoes it. Only a
+    /// step that publishes the edit must invalidate the rendering previews.
+    const fn direction(&self) -> PatchDirection {
+        if self.target_requires_invalidated_previews {
+            PatchDirection::Forward
+        } else {
+            PatchDirection::Inverse
         }
     }
 }
@@ -1582,17 +1594,18 @@ impl Package {
         )?;
         let candidate_settings =
             read_value_axis_settings(&candidate, &candidate_selection, &mut budget)?;
-        let expected_selected_message =
-            patch.after_message.as_deref().ok_or(Error::InvalidSource)?;
         if !selection_matches_patch(&candidate_selection, patch)
             || !value_axis::equal_exact(candidate_settings, patch.after)
         {
             return Err(Error::Verification);
         }
+        let expected_selected_message =
+            patch.after_message.as_deref().ok_or(Error::InvalidSource)?;
         super::chart_axis_support::verify_package_locality_with_expected_message(
             self,
             &candidate,
             &selection,
+            patch.direction(),
             patch.target_requires_invalidated_previews,
             Some(expected_selected_message),
             &mut budget,
@@ -1601,7 +1614,11 @@ impl Package {
         Ok(Commit {
             package: candidate,
             patch: patch.clone(),
-            diagnostics: Diagnostics::published(patch.deleted_previews),
+            diagnostics: Diagnostics::published(if patch.target_requires_invalidated_previews {
+                patch.preview_count
+            } else {
+                0
+            }),
         })
     }
 }

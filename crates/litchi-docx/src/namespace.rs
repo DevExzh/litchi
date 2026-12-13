@@ -74,6 +74,16 @@ impl Default for NamespaceCapture {
 }
 
 impl NamespaceCapture {
+    /// Seed a run scan with the enclosing paragraph's validated snapshot.
+    /// A local declaration changes the resolver, so `capture` will compare
+    /// the bindings and take a new snapshot only when they differ.
+    pub(crate) fn with_inherited(inherited: &NamespaceBindings) -> Self {
+        Self {
+            last: Some(Arc::clone(inherited)),
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn capture(&mut self, resolver: &NamespaceResolver) -> Result<NamespaceBindings> {
         if let Some(last) = &self.last {
             let mut saved = last.iter();

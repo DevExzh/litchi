@@ -19,10 +19,11 @@ pub fn parse_text_chars_atom(data: &[u8]) -> Result<String> {
 pub(crate) fn text_chars_atom_text(data: &[u8]) -> String {
     // TextCharsAtom contains UTF-16LE encoded text (little-endian)
     // Use the same logic as POI's StringUtil.getFromUnicodeLE
-    let text = from_utf16le_lossy(data);
+    let mut text = from_utf16le_lossy(data);
 
     // POI strips the trailing return character and null terminator if present
-    text.trim_end_matches(['\r', '\u{0}']).to_string()
+    text.truncate(text.trim_end_matches(['\r', '\u{0}']).len());
+    text
 }
 
 /// Convert UTF-16LE bytes to String (lossy conversion).
@@ -39,13 +40,17 @@ pub fn from_utf16le_lossy(bytes: &[u8]) -> String {
         .0
         .iter()
         .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
-        .take_while(|&code_unit| code_unit != 0)
-        .collect::<Vec<_>>();
-    String::from_utf16_lossy(&code_units)
+        .take_while(|&code_unit| code_unit != 0);
+    let mut text = String::with_capacity(bytes.len() / 2);
+    text.extend(char::decode_utf16(code_units).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)));
+    text
 }
 
 /// Decode the low bytes of UTF-16 characters stored by `TextBytesAtom`.
 pub(crate) fn decode_text_bytes(data: &[u8]) -> String {
+    if data.is_ascii() {
+        return str::from_utf8(data).expect("ASCII is UTF-8").to_owned();
+    }
     data.iter().map(|&byte| char::from(byte)).collect()
 }
 
@@ -62,10 +67,11 @@ pub fn parse_text_bytes_atom(data: &[u8]) -> Result<String> {
 /// The text of a `TextBytesAtom` payload; every payload decodes.
 pub(crate) fn text_bytes_atom_text(data: &[u8]) -> String {
     // Each byte is the low byte of a UTF-16 character whose high byte is zero.
-    let text = decode_text_bytes(data);
+    let mut text = decode_text_bytes(data);
 
     // POI strips the trailing return character and null terminator if present
-    text.trim_end_matches(['\r', '\u{0}']).to_string()
+    text.truncate(text.trim_end_matches(['\r', '\u{0}']).len());
+    text
 }
 
 /// Parse a `CString` record containing a UTF-16LE string.
@@ -79,15 +85,25 @@ pub fn parse_cstring(data: &[u8]) -> Result<String> {
 
 /// The text of a `CString` payload; every payload decodes.
 pub(crate) fn cstring_text(data: &[u8]) -> String {
-    let text = from_utf16le_lossy(data);
+    let mut text = from_utf16le_lossy(data);
 
     // Strip a non-conforming trailing return for compatibility with old producers.
-    text.trim_end_matches('\r').to_string()
+    text.truncate(text.trim_end_matches('\r').len());
+    text
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn utf16_text_stops_at_nul_and_preserves_replacement_characters() {
+        assert_eq!(
+            from_utf16le_lossy(&[0, 0xd8, b'A', 0, 0, 0, b'B', 0, 255]),
+            "�A"
+        );
+        assert_eq!(text_bytes_atom_text(b"A\rB\r\0"), "A\rB");
+    }
 
     #[test]
     fn test_text_chars_atom_parsing() {

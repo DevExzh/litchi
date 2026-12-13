@@ -9,6 +9,11 @@ use litchi_keynote::{
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
+#[path = "support/archive_framing.rs"]
+mod archive_framing;
+
+const CHART_MESSAGE_TYPE: u32 = 5_021;
+
 const ROWS: [&str; 2] = ["Region 1", "Region 2"];
 const COLUMNS: [&str; 4] = ["April", "May", "June", "July"];
 const VALUES: [[f64; 4]; 2] = [[17.0, 26.0, 53.0, 96.0], [55.0, 43.0, 70.0, 58.0]];
@@ -143,6 +148,7 @@ fn native_chart_data_transaction_rewrites_values_and_restores_exact_source() -> 
     assert!(format!("{edit:?}").contains("has_selection: false"));
     let noop = edit.set(before.clone()).commit()?;
     assert!(noop.patch().is_noop());
+    assert_eq!(&noop.patch().inverse(), noop.patch());
     assert!(!noop.diagnostics().changed());
     assert_eq!(exact_bytes(noop.package())?, source);
 
@@ -220,5 +226,109 @@ fn chart_data_transaction_refuses_label_and_shape_changes() -> TestResult {
             litchi_keynote::chart::data::Refusal::LabelsChanged
         ))
     ));
+    Ok(())
+}
+
+/// Commit `target` on the first chart of `source`, then check that the patch
+/// applies to a fresh copy of the source and that its inverse restores the
+/// exact source from the reopened edited package.
+fn assert_data_round_trips(source: &[u8], target: &ChartData) -> TestResult<Vec<u8>> {
+    let commit = Package::from_bytes(source)?
+        .edit_slide_chart_data(SlideSelector::index(0), ChartSelector::index(0))?
+        .set(target.clone())
+        .commit()?;
+    let edited = exact_bytes(commit.package())?;
+    let applied = Package::from_bytes(source)?.apply_slide_chart_data(commit.patch())?;
+    assert_eq!(exact_bytes(applied.package())?, edited);
+    let reopened = Package::from_bytes(&edited)?;
+    assert_eq!(
+        &reopened.slide_chart_data(SlideSelector::index(0), ChartSelector::index(0))?,
+        target
+    );
+    let restored = reopened.apply_slide_chart_data(&commit.patch().inverse())?;
+    assert_eq!(exact_bytes(restored.package())?, source);
+    let redone =
+        Package::from_bytes(source)?.apply_slide_chart_data(&commit.patch().inverse().inverse())?;
+    assert_eq!(exact_bytes(redone.package())?, edited);
+    Ok(edited)
+}
+
+fn with_value(
+    data: &ChartData,
+    row: usize,
+    column: usize,
+    value: Option<f64>,
+) -> TestResult<ChartData> {
+    let mut values = data.values().to_owned();
+    values[row][column] = value;
+    Ok(ChartData::new(
+        data.row_names().to_owned(),
+        data.column_names().to_owned(),
+        values,
+    )?)
+}
+
+#[test]
+fn chart_data_edits_cross_length_prefix_widths_in_both_directions() -> TestResult {
+    let base = std::fs::read(data_fixture_path())?;
+    let chart = archive_framing::unique_object_with_message(&base, CHART_MESSAGE_TYPE)?;
+    let member = archive_framing::member_with_object(&base, chart)?;
+    let framing = |package: &[u8]| {
+        archive_framing::message_length_framing(package, &member, chart, CHART_MESSAGE_TYPE)
+    };
+    let source_with = |length: usize, width: usize| -> TestResult<Vec<u8>> {
+        let padded = archive_framing::with_message_length(
+            &base,
+            &member,
+            chart,
+            CHART_MESSAGE_TYPE,
+            length,
+        )?;
+        let source = archive_framing::with_message_length_width(
+            &padded,
+            &member,
+            chart,
+            CHART_MESSAGE_TYPE,
+            width,
+        )?;
+        exact_bytes(&Package::from_bytes(&source)?)
+    };
+    let before = Package::from_bytes(&base)?
+        .slide_chart_data(SlideSelector::index(0), ChartSelector::index(0))?;
+    // The native fixture's second cell is missing: filling it lengthens the
+    // chart message and clearing the first cell shortens it.
+    let filled = with_value(&before, 0, 1, Some(12.75))?;
+    let cleared = with_value(&before, 0, 0, None)?;
+    let (natural, natural_width) = framing(&base)?;
+    assert_eq!(natural_width, 2);
+    // A native chart message with a data grid never fits a one-byte length,
+    // so its narrowest boundary is between two and three bytes.
+    let boundary = archive_framing::VARINT_BOUNDARIES[1];
+    let mut cases = vec![
+        // No boundary is crossed; only the source width is noncanonical.
+        (natural, 3, filled.clone(), None),
+        (natural, 3, cleared.clone(), None),
+    ];
+    for extra_width in [0, 1] {
+        cases.push((boundary - 1, 2 + extra_width, filled.clone(), Some(true)));
+        cases.push((boundary + 1, 3 + extra_width, cleared.clone(), Some(false)));
+    }
+    for (length, width, target, lengthens) in cases {
+        let source = source_with(length, width)?;
+        let edited = assert_data_round_trips(&source, &target)?;
+        let (edited_length, edited_width) = framing(&edited)?;
+        if let Some(lengthens) = lengthens {
+            assert_eq!(edited_length > boundary, lengthens, "{edited_length}");
+        }
+        let retained = if width == archive_framing::canonical_width(length) {
+            0
+        } else {
+            width
+        };
+        assert_eq!(
+            edited_width,
+            archive_framing::canonical_width(edited_length).max(retained)
+        );
+    }
     Ok(())
 }

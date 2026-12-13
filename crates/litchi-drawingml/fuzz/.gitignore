@@ -1,0 +1,9 @@
+/target/
+/artifacts/
+/coverage/
+/corpus/**
+!/corpus/**/
+!/corpus/parse_theme/poi-saut-page-theme.seed
+!/corpus/parse_theme/poi-66365-theme.seed
+!/corpus/parse_theme/poi-structured-refs-override.seed
+!/corpus/parse_theme/family.seed

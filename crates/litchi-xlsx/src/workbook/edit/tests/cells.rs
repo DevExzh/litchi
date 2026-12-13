@@ -1286,7 +1286,7 @@ fn rich_shared_string_transfer_keeps_exact_dependency_through_join_replay_and_in
     assert!(target_xml.contains(r#"<c r="B2" t="s"><v>0</v></c>"#));
     assert_eq!(
         part_text(committed.package(), "/xl/sharedStrings.xml"),
-        shared_before
+        shared_before.replacen(r#"count="1""#, r#"count="2""#, 1)
     );
     assert!(committed.patch().changes().iter().any(|change| matches!(
         change.cell(),

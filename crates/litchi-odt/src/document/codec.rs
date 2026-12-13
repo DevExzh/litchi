@@ -29,20 +29,39 @@ fn try_push_link(links: &mut Vec<(String, String)>, value: (String, String)) -> 
 
 pub(super) fn parse_hyperlinks(xml: &str) -> Result<Vec<(String, String)>> {
     let mut reader = NsReader::from_str(xml);
-    let mut buffer = Vec::new();
-    let mut document_depth = 0usize;
-    let mut active: Option<ActiveHyperlink> = None;
-    let mut links = Vec::new();
-
+    let mut scan = Hyperlinks::default();
     loop {
-        let (namespace, event) = reader
-            .read_resolved_event_into(&mut buffer)
+        let event = reader
+            .read_event()
             .map_err(|error| Error::InvalidFormat(format!("invalid hyperlink XML: {error}")))?;
+        let (namespace, event) = reader.resolver().resolve_event(event);
         let text_element = is_bound(&namespace, TEXT_NAMESPACE);
+        if matches!(event, Event::Eof) {
+            break;
+        }
+        scan.event(&reader, text_element, &event)?;
+    }
+    scan.finish()
+}
+
+#[derive(Default)]
+pub(crate) struct Hyperlinks {
+    document_depth: usize,
+    active: Option<ActiveHyperlink>,
+    links: Vec<(String, String)>,
+}
+
+impl Hyperlinks {
+    pub(crate) fn event(
+        &mut self,
+        reader: &NsReader<&[u8]>,
+        text_element: bool,
+        event: &Event<'_>,
+    ) -> Result<()> {
         match event {
-            Event::Start(ref element) => {
-                document_depth = validation::checked_reference_depth(document_depth)?;
-                if let Some(link) = active.as_mut() {
+            Event::Start(element) => {
+                self.document_depth = validation::checked_reference_depth(self.document_depth)?;
+                if let Some(link) = self.active.as_mut() {
                     if text_element && element.local_name().as_ref() == b"a" {
                         return Err(Error::InvalidFormat(
                             "nested text:a hyperlinks are not allowed".to_string(),
@@ -50,12 +69,12 @@ pub(super) fn parse_hyperlinks(xml: &str) -> Result<Vec<(String, String)>> {
                     }
                     link.depth += 1;
                     if text_element {
-                        append_text_control(&reader, element, &mut link.text)?;
+                        append_text_control(reader, element, &mut link.text)?;
                     }
                 } else if text_element && element.local_name().as_ref() == b"a" {
-                    active = Some(ActiveHyperlink {
+                    self.active = Some(ActiveHyperlink {
                         href: namespaced_attribute(
-                            &reader,
+                            reader,
                             element,
                             XLINK_NAMESPACE,
                             b"href",
@@ -66,33 +85,34 @@ pub(super) fn parse_hyperlinks(xml: &str) -> Result<Vec<(String, String)>> {
                     });
                 }
             },
-            Event::Empty(ref element) => {
-                if let Some(link) = active.as_mut() {
+            Event::Empty(element) => {
+                if let Some(link) = self.active.as_mut() {
                     if text_element && element.local_name().as_ref() == b"a" {
                         return Err(Error::InvalidFormat(
                             "nested text:a hyperlinks are not allowed".to_string(),
                         ));
                     }
                     if text_element {
-                        append_text_control(&reader, element, &mut link.text)?;
+                        append_text_control(reader, element, &mut link.text)?;
                     }
                 } else if text_element
                     && element.local_name().as_ref() == b"a"
                     && let Some(href) =
-                        namespaced_attribute(&reader, element, XLINK_NAMESPACE, b"href", "text:a")?
+                        namespaced_attribute(reader, element, XLINK_NAMESPACE, b"href", "text:a")?
                 {
-                    validation::ensure_reference_capacity(links.len(), "hyperlinks")?;
-                    try_push_link(&mut links, (String::new(), href))?;
+                    validation::ensure_reference_capacity(self.links.len(), "hyperlinks")?;
+                    try_push_link(&mut self.links, (String::new(), href))?;
                 }
             },
-            Event::Text(ref value) if active.is_some() => {
+            Event::Text(value) if self.active.is_some() => {
                 let value = value
                     .xml_content(XmlVersion::Explicit1_0)
                     .map_err(|error| {
                         Error::InvalidFormat(format!("invalid hyperlink text: {error}"))
                     })?;
                 append_checked(
-                    &mut active
+                    &mut self
+                        .active
                         .as_mut()
                         .ok_or_else(|| {
                             Error::InvalidFormat("missing active hyperlink".to_string())
@@ -101,14 +121,15 @@ pub(super) fn parse_hyperlinks(xml: &str) -> Result<Vec<(String, String)>> {
                     &value,
                 )?;
             },
-            Event::CData(ref value) if active.is_some() => {
+            Event::CData(value) if self.active.is_some() => {
                 let value = value
                     .xml_content(XmlVersion::Explicit1_0)
                     .map_err(|error| {
                         Error::InvalidFormat(format!("invalid hyperlink CDATA: {error}"))
                     })?;
                 append_checked(
-                    &mut active
+                    &mut self
+                        .active
                         .as_mut()
                         .ok_or_else(|| {
                             Error::InvalidFormat("missing active hyperlink".to_string())
@@ -117,10 +138,11 @@ pub(super) fn parse_hyperlinks(xml: &str) -> Result<Vec<(String, String)>> {
                     &value,
                 )?;
             },
-            Event::GeneralRef(ref reference) if active.is_some() => {
+            Event::GeneralRef(reference) if self.active.is_some() => {
                 let value = decode_reference(reference, "hyperlink")?;
                 append_checked(
-                    &mut active
+                    &mut self
+                        .active
                         .as_mut()
                         .ok_or_else(|| {
                             Error::InvalidFormat("missing active hyperlink".to_string())
@@ -130,36 +152,36 @@ pub(super) fn parse_hyperlinks(xml: &str) -> Result<Vec<(String, String)>> {
                 )?;
             },
             Event::End(_) => {
-                document_depth = document_depth.checked_sub(1).ok_or_else(|| {
+                self.document_depth = self.document_depth.checked_sub(1).ok_or_else(|| {
                     Error::InvalidFormat("hyperlink XML stack underflow".to_string())
                 })?;
-                if let Some(link) = active.as_mut() {
+                if let Some(link) = self.active.as_mut() {
                     link.depth = link.depth.checked_sub(1).ok_or_else(|| {
                         Error::InvalidFormat("hyperlink element stack underflow".to_string())
                     })?;
                     if link.depth == 0 {
-                        let link = active.take().ok_or_else(|| {
+                        let link = self.active.take().ok_or_else(|| {
                             Error::InvalidFormat("missing completed hyperlink".to_string())
                         })?;
                         if let Some(href) = link.href {
-                            validation::ensure_reference_capacity(links.len(), "hyperlinks")?;
-                            try_push_link(&mut links, (link.text, href))?;
+                            validation::ensure_reference_capacity(self.links.len(), "hyperlinks")?;
+                            try_push_link(&mut self.links, (link.text, href))?;
                         }
                     }
                 }
             },
-            Event::Eof => break,
             _ => {},
         }
-        buffer.clear();
+        Ok(())
     }
-
-    if document_depth != 0 || active.is_some() {
-        return Err(Error::InvalidFormat(
-            "incomplete hyperlink XML structure".to_string(),
-        ));
+    pub(crate) fn finish(self) -> Result<Vec<(String, String)>> {
+        if self.document_depth != 0 || self.active.is_some() {
+            return Err(Error::InvalidFormat(
+                "incomplete hyperlink XML structure".to_string(),
+            ));
+        }
+        Ok(self.links)
     }
-    Ok(links)
 }
 
 pub(super) fn parse_bookmark_names(xml: &str) -> Result<Vec<String>> {

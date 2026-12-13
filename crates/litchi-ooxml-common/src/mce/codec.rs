@@ -795,7 +795,23 @@ impl<'a> BoundedOutput<'a> {
     fn new(xml: &'a [u8], max: usize, retain: bool) -> R<Self> {
         let mut bytes = Vec::new();
         if retain {
-            reserve_exact(&mut bytes, xml.len().min(max), "MCE output")?;
+            let minimum = xml.len().min(max);
+            // Empty elements expand to paired tags. Reserve geometric headroom
+            // for a dense sample, up to one MiB of spare capacity. Sparse
+            // empty tags use the usual first-spill estimate.
+            let capacity = minimum
+                .checked_next_power_of_two()
+                .unwrap_or(minimum)
+                .min(max);
+            let dense = minimum > 64 * 1024
+                && capacity > minimum
+                && capacity - minimum <= 1024 * 1024
+                && memchr::memmem::find_iter(&xml[..16 * 1024], b"/>")
+                    .nth(127)
+                    .is_some();
+            if !dense || bytes.try_reserve_exact(capacity).is_err() {
+                reserve_exact(&mut bytes, minimum, "MCE output")?;
+            }
         }
         let origin = litchi_core::xml::ReaderOrigin::of(xml);
         Ok(Self {
@@ -1121,7 +1137,8 @@ fn process_bound_xml<'a, const COPY_ORDINARY: bool>(
         let event_start = usize::try_from(r.buffer_position())
             .map_err(|_| bad("MCE source event offset overflowed"))?;
         let d = r.decoder();
-        let event = r.read_event().map_err(xerr)?;
+        let next = r.read_event();
+        let event = next.as_ref().map_err(xerr)?;
         let empty = matches!(event, Event::Empty(_));
         match event {
             Event::Start(e) | Event::Empty(e) => {
@@ -1140,7 +1157,7 @@ fn process_bound_xml<'a, const COPY_ORDINARY: bool>(
                         .get(event_start..)
                         .and_then(|tail| tail.get(1..)?.get(..e.len()))
                         .filter(|&tag| std::ptr::eq(tag, e.as_ref()))
-                    && ordinary.can_copy(&e, tag, parent, &scope, lim)
+                    && ordinary.can_copy(e, tag, parent, &scope, lim)
                 {
                     if empty {
                         out.empty_tag(e.as_ref(), e.name().as_ref())?;
@@ -1150,7 +1167,7 @@ fn process_bound_xml<'a, const COPY_ORDINARY: bool>(
                     true
                 } else {
                     let active = start(
-                        &e,
+                        e,
                         d,
                         empty,
                         caps,

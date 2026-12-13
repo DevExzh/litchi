@@ -130,6 +130,7 @@ struct XlsxState {
     base_number_format: OnceLock<String>,
     /// Core properties, read at open as the facade does.
     metadata: Metadata,
+    extended_metadata: Option<Box<OnceLock<Metadata>>>,
     /// Repairs of that core-properties read, folded into
     /// [`Xlsx::tolerance_report`].
     metadata_repairs: MetadataRepairs,
@@ -322,8 +323,23 @@ impl Xlsx {
         origin: Option<Arc<Path>>,
     ) -> Result<Self> {
         let ooxml_limits = package.read_limits();
-        let (metadata, metadata_repairs) =
-            read_source_backed_metadata(&package).map_err(metadata_error)?;
+        // Core properties can refuse the open. Extended properties are a
+        // best-effort projection; immutable, unmanaged input can supply it
+        // on first access with the same source and error policy.
+        let defer_extended =
+            options.source_mode != SourceMode::Eager && package.is_unmanaged_owned_source();
+        let (metadata, metadata_repairs) = if defer_extended {
+            let mut repairs = MetadataRepairs::default();
+            let core = litchi_ooxml_common::properties::read_source_backed_with_report(
+                &package,
+                &mut repairs,
+            )
+            .map_err(metadata_error)?
+            .unwrap_or_default();
+            (core, repairs)
+        } else {
+            read_source_backed_metadata(&package).map_err(metadata_error)?
+        };
         let owner = if options.source_mode == SourceMode::Eager {
             XlsxOwner::Eager(materialize(&package)?)
         } else {
@@ -331,10 +347,9 @@ impl Xlsx {
                 package,
             )?)
         };
-        Ok(
-            Self::with_owner(owner, metadata, metadata_repairs, options, ooxml_limits)
-                .with_origin(origin),
-        )
+        let mut state = Self::state(owner, metadata, metadata_repairs, options, ooxml_limits);
+        state.extended_metadata = defer_extended.then(Box::default);
+        Ok(Self(Opened::new(state)).with_origin(origin))
     }
 
     /// Build the owning snapshot from the OPC package the byte detector
@@ -457,6 +472,7 @@ impl Xlsx {
             names: OnceLock::new(),
             base_number_format: OnceLock::new(),
             metadata,
+            extended_metadata: None,
             metadata_repairs,
             retain_source: options.retain_source,
             ooxml_limits,
@@ -496,7 +512,7 @@ impl Xlsx {
         let options = OpenOptions::new().retain_source(self.0.retain_source);
         Self(self.0.committed(Self::state(
             XlsxOwner::Eager(workbook),
-            self.0.metadata.clone(),
+            self.projected_metadata().clone(),
             self.0.metadata_repairs.clone(),
             &options,
             self.0.ooxml_limits,
@@ -587,7 +603,22 @@ impl Xlsx {
     /// Returns [`Code::IoError`] when a source-backed workbook's file changed.
     pub fn metadata(&self) -> Result<Option<Metadata>> {
         self.0.owner.ensure_current()?;
-        Ok(Some(self.0.metadata.clone()))
+        Ok(Some(self.projected_metadata().clone()))
+    }
+
+    fn projected_metadata(&self) -> &Metadata {
+        if let (Some(extended), XlsxOwner::Source(book)) =
+            (&self.0.extended_metadata, &self.0.owner)
+        {
+            return extended.get_or_init(|| {
+                let core = self.0.metadata.clone();
+                match book.source_backed_package() {
+                    Ok(package) => super::metadata::with_source_app_props(core, package),
+                    Err(_) => core,
+                }
+            });
+        }
+        &self.0.metadata
     }
 
     /// Everything the reader repaired so far: the open (package, workbook

@@ -369,13 +369,7 @@ impl<'f> Children<'f> {
                     if !self.kinds.contains(kind) {
                         continue;
                     }
-                    return Some(block_node(
-                        self.docx,
-                        kind,
-                        container,
-                        &block,
-                        &self.address,
-                    ));
+                    return Some(block_node(self.docx, kind, block, &self.address));
                 },
                 Source::Rows { rows, next } => {
                     let row = rows.next()?;

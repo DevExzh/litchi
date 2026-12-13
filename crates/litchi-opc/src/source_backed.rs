@@ -4249,6 +4249,8 @@ impl CacheCounters {
 
 #[derive(Clone)]
 struct SourceReader {
+    /// The exact reader for immutable input without execution accounting.
+    owned: Option<Arc<OwnedSource>>,
     snapshot: SourceSnapshot,
     /// The package owns the strong read-ahead handle. Keeping only a weak link
     /// here lets an exact [`SourceArtifact`] share the immutable archive index
@@ -4323,7 +4325,14 @@ impl Drop for MonitoredReads {
 }
 
 impl ZipReaderAt for SourceReader {
+    fn contiguous_bytes(&self) -> Option<&[u8]> {
+        self.owned.as_ref().map(|source| source.as_slice())
+    }
+
     fn read_at(&self, output: &mut [u8], offset: u64) -> std::io::Result<usize> {
+        if let Some(source) = &self.owned {
+            return source.read_at(offset, output);
+        }
         // A read the structural prefetch holds in full is answered from bytes
         // this package already fetched from the source. Everything else —
         // every partly covered read, every zero-length read, and every read at
@@ -7480,6 +7489,7 @@ impl SourceBackedPackage {
         let prefetch = Arc::new(StructuralPrefetch::new());
         let archive = match indexed_archive_with_limits(
             SourceReader {
+                owned: None,
                 snapshot: snapshot.clone(),
                 read_ahead: None,
                 prefetch: Some(Arc::clone(&prefetch)),
@@ -7693,6 +7703,28 @@ impl SourceBackedPackage {
         )
     }
 
+    /// Open shared immutable archive bytes with the same catalog and payload
+    /// checks as an owned-vector open, retaining the caller's allocation.
+    pub fn from_shared_vec(
+        data: Arc<Vec<u8>>,
+        limits: SourceLimits,
+        cache_limits: SourceCacheLimits,
+    ) -> Result<Self> {
+        Self::from_read_at_inner(
+            SourceInput::Owned(Arc::new(OwnedSource::from_arc(data))),
+            limits,
+            cache_limits,
+            None,
+            SourceReadPolicy::exact(),
+        )
+    }
+
+    /// Whether deferred optional projections can read immutable in-memory
+    /// bytes without consuming a caller's execution budget.
+    pub fn is_unmanaged_owned_source(&self) -> bool {
+        self.fingerprint_memo.is_some() && !self.cache.is_managed()
+    }
+
     /// Open a source-backed package with explicit source, cache, read-ahead,
     /// and execution policies. `execution_context` is `None` for an
     /// unmanaged package and `Some` for the managed reservation path.
@@ -7770,13 +7802,22 @@ impl SourceBackedPackage {
         // window's grammar and counters undisturbed, and a managed open keeps
         // the exact grammar so no `Resource::InputBytes` reservation, no
         // cancellation observation and no refusal moves.
-        let prefetch = if context.is_none() && read_ahead.is_none() {
+        // Direct member slices avoid per-read setup for small immutable packages.
+        // Larger packages keep the bounded positional windows and reusable stream
+        // decoder; their usually sparse reads need not change ownership or fences.
+        let direct = owned_source.clone().filter(|source| {
+            context.is_none()
+                && read_ahead.is_none()
+                && source.as_slice().len() <= read_ahead::MAX_STRUCTURAL_PREFETCH_BYTES
+        });
+        let prefetch = if direct.is_none() && context.is_none() && read_ahead.is_none() {
             Some(Arc::new(StructuralPrefetch::new()))
         } else {
             None
         };
         let archive = match indexed_archive_with_limits(
             SourceReader {
+                owned: direct,
                 snapshot: snapshot.clone(),
                 read_ahead: read_ahead.as_ref().map(Arc::downgrade),
                 prefetch: prefetch.clone(),
@@ -17255,6 +17296,36 @@ mod callback_scoped_verified_reader_tests {
 
         fn flush(&mut self) -> io::Result<()> {
             Ok(())
+        }
+    }
+
+    #[test]
+    fn owned_packages_keep_identity_with_size_appropriate_archive_reads() {
+        use super::{ZipReaderAt as _, read_ahead::MAX_STRUCTURAL_PREFETCH_BYTES};
+        // A stored member makes the package length independent of compression.
+        let overhead = archive_bytes(b"").len();
+        for (size, direct) in [
+            (MAX_STRUCTURAL_PREFETCH_BYTES, true),
+            (MAX_STRUCTURAL_PREFETCH_BYTES + 1, false),
+        ] {
+            let mut xml = vec![b' '; size - overhead];
+            xml[..4].copy_from_slice(b"<w/>");
+            let bytes = archive_bytes(&xml);
+            assert_eq!(bytes.len(), size);
+            let package = SourceBackedPackage::from_shared_vec(
+                Arc::new(bytes),
+                SourceLimits::default(),
+                SourceCacheLimits::default(),
+            )
+            .unwrap();
+            assert!(package.is_unmanaged_owned_source());
+            let part = package.main_document_part().unwrap();
+            assert_eq!(part.data().unwrap().as_bytes(), xml);
+            let archive = Arc::try_unwrap(package.archive)
+                .ok()
+                .unwrap()
+                .into_zip_archive();
+            assert_eq!(archive.get_ref().contiguous_bytes().is_some(), direct);
         }
     }
 

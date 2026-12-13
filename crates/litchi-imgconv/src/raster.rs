@@ -90,26 +90,7 @@ pub(crate) fn rasterize_svg(
 ) -> Result<Vec<u8>> {
     validate_request(svg, width, height, format, limits)?;
 
-    let fonts = system_fonts();
-    let fallback_faces = Arc::clone(&fonts.fallback);
-    let options = usvg::Options {
-        image_href_resolver: bounded_image_resolver(*limits),
-        fontdb: Arc::clone(&fonts.database),
-        font_resolver: usvg::FontResolver {
-            select_font: stand_in_font_selector(),
-            // Offer each resident face once; shaping skips faces that still
-            // lack the character, so the search stays bounded.
-            select_fallback: Box::new(move |_, used, _| {
-                fallback_faces
-                    .iter()
-                    .copied()
-                    .find(|face| !used.contains(face))
-            }),
-        },
-        ..usvg::Options::default()
-    };
-    let tree = usvg::Tree::from_str(svg, &options)
-        .map_err(|error| parse(format!("failed to parse SVG: {error}")))?;
+    let tree = svg_tree(svg, *limits)?;
 
     let byte_len = pixel_buffer_len(width, height)?;
     let mut pixels = Vec::new();
@@ -376,15 +357,34 @@ fn query_families<'a>(families: &'a [usvg::FontFamily]) -> Vec<usvg::fontdb::Fam
 /// stand-in before falling back to the generic families; usvg's default
 /// selector falls back to the serif default directly, so a picture that
 /// names Arial alone would be drawn with a serif face.
-fn stand_in_font_selector() -> usvg::FontSelectionFn<'static> {
-    Box::new(|font, database| {
-        database.query(&usvg::fontdb::Query {
-            families: &query_families(font.families()),
-            weight: usvg::fontdb::Weight(font.weight()),
-            stretch: font.stretch().into(),
-            style: font.style().into(),
-        })
-    })
+fn svg_tree(svg: &str, limits: RasterLimits) -> Result<usvg::Tree> {
+    let options = usvg::Options {
+        image_href_resolver: bounded_image_resolver(limits),
+        font_resolver: usvg::FontResolver {
+            select_font: Box::new(|font, database| {
+                if database.is_empty() {
+                    *database = Arc::clone(&system_fonts().database);
+                }
+                database.query(&usvg::fontdb::Query {
+                    families: &query_families(font.families()),
+                    weight: usvg::fontdb::Weight(font.weight()),
+                    stretch: font.stretch().into(),
+                    style: font.style().into(),
+                })
+            }),
+            // Offer each resident face once when shaping needs a fallback.
+            select_fallback: Box::new(|_, used, _| {
+                system_fonts()
+                    .fallback
+                    .iter()
+                    .copied()
+                    .find(|face| !used.contains(face))
+            }),
+        },
+        ..usvg::Options::default()
+    };
+    usvg::Tree::from_str(svg, &options)
+        .map_err(|error| parse(format!("failed to parse SVG: {error}")))
 }
 
 fn bounded_image_resolver(limits: RasterLimits) -> usvg::ImageHrefResolver<'static> {
@@ -470,7 +470,7 @@ fn encode_pixels(
 struct SystemFonts {
     database: Arc<usvg::fontdb::Database>,
     /// Memory-resident faces consulted for characters the requested font lacks.
-    fallback: Arc<[usvg::fontdb::ID]>,
+    fallback: Vec<usvg::fontdb::ID>,
 }
 
 const SANS_SERIF_FAMILIES: &[&str] = &[
@@ -551,7 +551,7 @@ fn build_system_fonts() -> SystemFonts {
     fallback.extend(make_resident(&mut database, &symbols, true));
     SystemFonts {
         database: Arc::new(database),
-        fallback: fallback.into(),
+        fallback,
     }
 }
 
@@ -757,6 +757,12 @@ mod tests {
         assert!(render(1, RasterLimits::default().max_pixels).is_ok());
         let error = render(100, 1 << 20).unwrap_err().to_string();
         assert!(error.contains("layer pixels"), "{error}");
+    }
+
+    #[test]
+    fn shapes_without_text_use_an_empty_font_database() {
+        let tree = svg_tree(RECT, RasterLimits::default()).unwrap();
+        assert!(tree.fontdb().is_empty());
     }
 
     #[test]

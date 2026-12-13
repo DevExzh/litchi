@@ -167,6 +167,32 @@ fn rich_deck() -> Deck {
 }
 
 #[test]
+fn external_click_targets_preserve_control_octets_and_existing_escapes() {
+    let mut deck = rich_deck();
+    let link = Link::Url(
+        "https://example.com/slides%20and\u{b}notes\u{85}x\u{80}y\u{9f}?a=1&b=2".to_owned(),
+    );
+    let shape = &mut deck.slides[0].shapes[0];
+    shape.click = Some(link.clone());
+    shape.text.as_mut().unwrap().paragraphs[0].runs[0]
+        .props
+        .link = Some(link);
+    let package = write(&deck).unwrap();
+    let reopened = read(&package).unwrap();
+    let first = &reopened.slides[0].shapes[0];
+    let expected = Some(Link::Url(
+        "https://example.com/slides%20and%0Bnotes%C2%85x%C2%80y%C2%9F?a=1&b=2".to_owned(),
+    ));
+    assert_eq!(first.click, expected);
+    assert_eq!(
+        first.text.as_ref().unwrap().paragraphs[0].runs[0]
+            .props
+            .link,
+        expected
+    );
+}
+
+#[test]
 fn a_written_deck_reads_back_typed() {
     let package = write(&rich_deck()).expect("writes");
     assert!(package.tolerance_report().is_clean());

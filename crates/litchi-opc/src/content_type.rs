@@ -250,13 +250,12 @@ impl ContentTypeMap {
     /// source manifest may be reused after a package edit; the caller can
     /// compare the source declaration to the current part directly.
     pub(crate) fn lookup(&self, pack_uri: &PackURI) -> Option<&ContentType> {
-        if let Some((_, content_type)) = self.overrides.get(&pack_uri.as_str().to_ascii_lowercase())
-        {
+        if let Some((_, content_type)) = self.overrides.get(fold_name(pack_uri.as_str()).as_ref()) {
             return Some(content_type);
         }
 
-        let extension = pack_uri.ext().to_ascii_lowercase();
-        self.defaults.get(&extension)
+        let extension = fold_name(pack_uri.ext());
+        self.defaults.get(extension.as_ref())
     }
 
     /// Return all explicit source overrides, including their original URI
@@ -275,7 +274,7 @@ impl ContentTypeMap {
     /// allowing a new override to supersede a default mapping.
     pub(crate) fn override_for(&self, pack_uri: &PackURI) -> Option<&ContentType> {
         self.overrides
-            .get(&pack_uri.as_str().to_ascii_lowercase())
+            .get(fold_name(pack_uri.as_str()).as_ref())
             .map(|(_, content_type)| content_type)
     }
 
@@ -329,6 +328,14 @@ impl ContentTypeMap {
             .map_err(|source| allocation("OPC content type overrides", source))?;
         self.overrides.insert(key, (partname, content_type));
         Ok(())
+    }
+}
+
+fn fold_name(value: &str) -> std::borrow::Cow<'_, str> {
+    if value.bytes().any(|b| b.is_ascii_uppercase()) {
+        value.to_ascii_lowercase().into()
+    } else {
+        value.into()
     }
 }
 

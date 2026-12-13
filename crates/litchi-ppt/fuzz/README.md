@@ -1,7 +1,9 @@
 # litchi-ppt fuzz targets
 
-`parse_ppt` exercises PowerPoint binary package parsing.
+| Target | Purpose |
+| --- | --- |
+| `parse_ppt` | Open a legacy PowerPoint file and read its slides. |
 
 ```sh
-cargo +nightly fuzz run parse_ppt
+cargo +nightly fuzz run <target>
 ```

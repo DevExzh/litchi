@@ -375,7 +375,18 @@ impl From<ErrorKind> for Error {
 }
 
 impl From<std::io::Error> for Error {
+    /// Wraps a transport failure. A verification failure that a member reader
+    /// carried through `std::io::Read` is unwrapped, so a size or checksum
+    /// mismatch keeps its own kind on every read path.
     fn from(err: std::io::Error) -> Error {
+        if err.get_ref().is_some_and(|inner| inner.is::<Error>()) {
+            if let Some(inner) = err.into_inner() {
+                if let Ok(error) = inner.downcast::<Error>() {
+                    return *error;
+                }
+            }
+            unreachable!("an I/O error holding a ZIP error yields it back");
+        }
         Error::from(ErrorKind::IO(err))
     }
 }

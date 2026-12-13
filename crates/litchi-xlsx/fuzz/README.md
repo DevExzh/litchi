@@ -1,7 +1,9 @@
 # litchi-xlsx fuzz targets
 
-`parse_xlsx` exercises SpreadsheetML workbook parsing.
+| Target | Purpose |
+| --- | --- |
+| `parse_xlsx` | Read sheets in an Excel XML workbook. |
 
 ```sh
-cargo +nightly fuzz run parse_xlsx
+cargo +nightly fuzz run <target>
 ```
