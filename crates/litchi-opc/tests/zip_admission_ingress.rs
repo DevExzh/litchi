@@ -317,3 +317,31 @@ fn payload_crc_mismatch_with_consistent_headers_moves_to_first_decode() {
         );
     }
 }
+
+#[test]
+fn descriptor_sizes_are_checked_at_indexing_or_first_positional_read() {
+    let original = package(true);
+    // The blob is written last. Its two 32-bit descriptor sizes immediately
+    // precede the first central record with either descriptor signature form.
+    let end = central(&original, "[Content_Types].xml");
+    let blob = central(&original, BLOB_MEMBER);
+    assert_eq!(&original[end - 8..end], &original[blob + 20..blob + 28]);
+    first_positional_read(original.clone()).unwrap();
+    for size_offset in [end - 8, end - 4] {
+        let mut bytes = original.clone();
+        bytes[size_offset] ^= 1;
+        assert!(matches!(
+            OpcPackage::from_vec(bytes.clone(), SourceLimits::default()),
+            Err(OpcError::ZipError(_))
+        ));
+        let package = SourceBackedPackage::from_vec(
+            bytes,
+            SourceLimits::default(),
+            SourceCacheLimits::default(),
+            None,
+        )
+        .unwrap();
+        let part = package.part(&PackURI::new(BLOB_URI).unwrap()).unwrap();
+        assert!(matches!(part.data(), Err(OpcError::ZipError(_))));
+    }
+}

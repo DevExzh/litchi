@@ -1218,7 +1218,10 @@ impl PackageReader {
                             report,
                         )? {
                             InspectedRelationship::Root => {},
-                            InspectedRelationship::Relationship(id) => open_relationship = Some(id),
+                            InspectedRelationship::Stored => {
+                                open_relationship = srels.last().map(|rel| rel.r_id.clone());
+                            },
+                            InspectedRelationship::Discarded(id) => open_relationship = Some(id),
                             InspectedRelationship::Skipped => skip_from = Some(depth),
                         }
                     }
@@ -2319,8 +2322,10 @@ impl RelationshipLedger {
 enum InspectedRelationship {
     /// The `Relationships` document element.
     Root,
-    /// A `Relationship` element, with its `Id`.
-    Relationship(String),
+    /// A relationship appended to the catalog.
+    Stored,
+    /// A relationship skipped after a recorded defect, with its source ID.
+    Discarded(String),
     /// An unknown element, recorded; its subtree must be skipped.
     Skipped,
 }
@@ -2409,7 +2414,7 @@ fn inspect_relationship_element(
         )?;
         let value = attribute
             .decoded_and_normalized_value(XmlVersion::Implicit1_0, decoder)
-            .map(|value| value.to_string())
+            .map(|value| value.into_owned())
             .map_err(|error| {
                 OpcError::InvalidRelationshipsManifest(format!(
                     "invalid Relationship attribute value: {error}"
@@ -2456,7 +2461,6 @@ fn inspect_relationship_element(
             Some(bounded_name(name)),
         );
     }
-    let opened = InspectedRelationship::Relationship(id.clone());
     // CT_Relationship marks Type and Target required, a schema rule with no
     // consumer directive: LibreOffice requires only Id, and Word keeps such a
     // relationship as a dead link. A relationship that names no type or no
@@ -2475,7 +2479,7 @@ fn inspect_relationship_element(
                 Some(&id),
                 target.as_deref(),
             );
-            return Ok(opened);
+            return Ok(InspectedRelationship::Discarded(id));
         },
         (Some(relationship_type), None) => {
             ledger.add_relationship(limits)?;
@@ -2485,10 +2489,24 @@ fn inspect_relationship_element(
                 Some(&id),
                 Some(&relationship_type),
             );
-            return Ok(opened);
+            return Ok(InspectedRelationship::Discarded(id));
         },
     };
-    if ids.contains(&id) {
+    // The small catalogs kept inline already own every accepted ID.
+    // Build the lookup set only once the catalog grows beyond that bound.
+    let duplicate = if relationships.len() < relationships.inline_size() {
+        relationships.iter().any(|rel| rel.r_id == id)
+    } else {
+        if ids.is_empty() {
+            ids.try_reserve(relationships.len())
+                .map_err(|source| allocation("OPC relationship IDs", source))?;
+            ids.extend(relationships.iter().map(|rel| rel.r_id.clone()));
+        }
+        ids.try_reserve(1)
+            .map_err(|source| allocation("OPC relationship IDs", source))?;
+        !ids.insert(id.clone())
+    };
+    if duplicate {
         // ECMA-376 Part 2 §6.5.3.4 makes Id uniqueness a producer rule with no
         // consumer directive. Keep the first relationship — LibreOffice
         // resolves by first match — and record the dropped duplicate. It is
@@ -2500,11 +2518,8 @@ fn inspect_relationship_element(
             Some(&id),
             Some(&target),
         );
-        return Ok(opened);
+        return Ok(InspectedRelationship::Discarded(id));
     }
-    ids.try_reserve(1)
-        .map_err(|source| allocation("OPC relationship IDs", source))?;
-    ids.insert(id.clone());
     let target_mode = match target_mode_attribute {
         None => TargetMode::Internal,
         Some(value) => {
@@ -2515,8 +2530,9 @@ fn inspect_relationship_element(
             mode
         },
     };
-    if relationship_type.chars().any(char::is_whitespace)
-        || relationship_type.chars().any(char::is_control)
+    if relationship_type
+        .chars()
+        .any(|c| c.is_whitespace() || c.is_control())
         || target.chars().any(char::is_control)
     {
         return Err(OpcError::InvalidRelationshipsManifest(
@@ -2538,7 +2554,7 @@ fn inspect_relationship_element(
         target_ref: target,
         target_mode,
     });
-    Ok(opened)
+    Ok(InspectedRelationship::Stored)
 }
 
 fn required_relationship_attribute(value: Option<String>, name: &str) -> Result<String> {
@@ -3236,6 +3252,21 @@ mod tests {
         format!(
             r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{children}</Relationships>"#
         )
+    }
+
+    #[test]
+    fn duplicate_relationship_ids_keep_the_first_target_across_inline_storage() {
+        let mut children = String::new();
+        for i in 0..12 {
+            let id = format!("rId{i}");
+            children.push_str(&relationship(&id, "urn:original", "first.xml"));
+            children.push_str(&relationship(&id, "urn:duplicate", "dropped.xml"));
+        }
+        children.push_str(&relationship("rId0", "urn:duplicate", "dropped.xml"));
+        let xml = relationships_xml(&children);
+        let parsed = PackageReader::parse_rels_xml(xml.as_bytes(), "/word").unwrap();
+        assert_eq!(parsed.len(), 12);
+        assert!(parsed.iter().all(|rel| rel.target_ref == "first.xml"));
     }
 
     #[test]

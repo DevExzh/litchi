@@ -2986,57 +2986,60 @@ fn displayed_paragraph_text(paragraph: &Paragraph) -> Result<String> {
 /// A remaining field mark, note reference or object anchor has no text.
 #[cfg(feature = "doc")]
 pub(super) fn without_controls(markdown: String) -> String {
-    const BLOCK: usize = 32;
-
     fn forbidden(byte: u8) -> bool {
         byte.is_ascii_control() && !matches!(byte, b'\t' | b'\n')
     }
-
-    fn first_dirty_block(bytes: &[u8]) -> Option<usize> {
-        let (blocks, tail) = bytes.as_chunks::<BLOCK>();
-        blocks
-            .iter()
-            .position(|block| block.iter().fold(false, |found, &b| found | forbidden(b)))
-            .map(|index| index * BLOCK)
-            .or_else(|| {
-                tail.iter()
-                    .copied()
-                    .any(forbidden)
-                    .then_some(bytes.len() - tail.len())
-            })
+    // Return the start of the first block that needs compaction. Long image
+    // data and other clean runs can stay in place or move in one copy.
+    fn first_control_block(bytes: &[u8]) -> Option<usize> {
+        let (blocks, tail) = bytes.as_chunks::<32>();
+        if let Some(i) = blocks.iter().position(|block| {
+            block
+                .iter()
+                .fold(false, |found, &byte| found | forbidden(byte))
+        }) {
+            Some(i * 32)
+        } else {
+            tail.iter()
+                .any(|&byte| forbidden(byte))
+                .then_some(blocks.len() * 32)
+        }
     }
-
-    let Some(mut dirty) = first_dirty_block(markdown.as_bytes()) else {
+    let Some(mut block) = first_control_block(markdown.as_bytes()) else {
         return markdown;
     };
     let mut bytes = markdown.into_bytes();
-    let mut write = dirty;
+    let mut written = block;
     loop {
-        let end = (dirty + BLOCK).min(bytes.len());
-        for read in dirty..end {
+        let end = (block + 32).min(bytes.len());
+        for read in block..end {
             let byte = bytes[read];
             if !forbidden(byte) {
-                bytes[write] = byte;
-                write += 1;
+                bytes[written] = byte;
+                written += 1;
             }
         }
-        // A control in the text can precede megabytes of image data.
-        // Move each following span of clean blocks in one overlapping copy.
-        let clean = first_dirty_block(&bytes[end..]).unwrap_or(bytes.len() - end);
-        dirty = end + clean;
-        bytes.copy_within(end..dirty, write);
-        write += clean;
-        if dirty == bytes.len() {
+        let next = first_control_block(&bytes[end..]).map_or(bytes.len(), |offset| end + offset);
+        bytes.copy_within(end..next, written);
+        written += next - end;
+        if next == bytes.len() {
             break;
         }
+        block = next;
     }
-    bytes.truncate(write);
-    String::from_utf8(bytes).expect("removing single-byte ASCII controls preserves UTF-8")
+    bytes.truncate(written);
+    String::from_utf8(bytes).expect("removing ASCII controls preserves UTF-8")
 }
 
 #[cfg(all(test, feature = "doc"))]
 #[test]
 fn markdown_control_filter_preserves_utf8_across_block_boundaries() {
+    let image = "aZ+/7".repeat(100_000);
+    let source = format!("前\x01{image}🐉\x7f{image}\n\t完");
+    assert_eq!(
+        without_controls(source),
+        format!("前{image}🐉{image}\n\t完")
+    );
     for prefix in 0..65 {
         let mut source = "é".repeat(prefix);
         source.extend((0..=127).map(char::from));

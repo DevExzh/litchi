@@ -12,6 +12,11 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 - Binary Word sections support editing page-number starts and formats, reading direction, right-side gutters and column separators. DOCX-to-DOC conversion stores restarts from 0 through 32766 and defaults an omitted format to decimal. LibreOffice can render some stored page formats differently on DOC import, including `decimalZero` (`07` in DOCX, `7` in DOC). Word conversion preserves hyperlink bases and custom timestamps and reports unsupported custom properties.
 - Binary Word edits support run highlighting, hidden text, double strikethrough, underline patterns, character spacing and proofing languages. Paragraphs support outline levels, and tables support default borders on each side.
+- XLSB worksheets expose `SourceBackedWorksheet::visit_cached_values` for sequential reads of stored cells and cached formula results. DOCX indexed blocks expose their owning container through `IndexedBlock::into_container`.
+- Generated-input fuzz targets exercise OPC packages, compound workbooks, OpenDocument spreadsheet grids, and RTF groups from open through publication.
+- Fuzz targets build ZIP packages and compound files whose headers, sector chains, directory links and stream sizes disagree, and generate package XML, OpenDocument XML, RTF groups, spreadsheet repeat counts and BIFF cell ranges at and just above their limits.
+- Added fuzz coverage for Office editing and conversion, encrypted packages, spreadsheet formulas, OpenDocument round trips, iWork framing, and embedded equations.
+- Raw-input fuzz targets read arbitrary bytes as encrypted OOXML packages, VBA projects, OpenDocument spreadsheets and presentations, IWA snappy streams, DrawingML themes, OLE equation objects and facade documents under tight limits. Signature-checked parse targets start from small seed documents.
 - Binary PowerPoint edits can resize the slide canvas, mirror shapes and pictures, and flip text placeholders vertically. PPT-to-PPTX conversion preserves the original embedded Microsoft Graph object and its picture preview when a plot cannot be written as a native chart.
 - DOCX section nodes expose page setup. Floating shapes, picture placement and crop, embedded OLE descriptors, and content-control type and lock are available through the unified API.
 - DOCX revision nodes expose IDs and can accept or reject main-story text, paragraph marks, rows, cells, numbering with recoverable history, previous formatting and paired inline moves. Review works with Track Changes enabled and honors enforced document protection.
@@ -312,6 +317,14 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 - DOC readers decode single text pieces directly, build compact character-position indexes on demand and share repeated paragraph formatting.
 - DOC Markdown compacts stray control characters in place across embedded images. DOC-to-DOCX conversion reuses source paragraphs already decoded for tables and copies ordinary text runs directly when they contain no anchors or control characters.
+- DOCX text, paragraph queries and Markdown export reuse XML and namespace data. XLSB worksheets store ordinary cells more compactly. OOXML readers resolve ordinary relative paths with a single allocation.
+- Rasterizing an SVG that contains only shapes now skips system font loading.
+- XLSX opens and reads small workbooks faster and applies sparse cell edits across rows with Excel view and layout metadata. XLSB cell edits copy less data.
+- XLSX sparse edits preserve validated cell styles. Text stays inline when appending a shared string could resolve a dangling reference. Effective shared-string edits correct stale counts using resolved cell values.
+- In-memory XLSX patches support replay and out-of-order undo of independent edits on different sheets, including edits that add new shared strings. Restoring a worksheet keeps unresolved cells empty. Replay and undo return `PatchConflict` if a required input string differs or an append would resolve a dangling reference.
+- Repeated DOCX text extraction uses bounded ZIP reads for larger in-memory documents.
+- ODT Markdown checks hyperlink, footnote and image placement together. XLSX-to-XLS conversion uses less peak memory.
+- Improved DOC Markdown extraction, PPT slide text extraction, RTF control-word parsing, XLS formula reads with repeated numeric operands and ODF manifest and worksheet parsing.
 - PPT opens and text reads reuse parsed records. Presentations can borrow a contiguous document stream from sealed input when the retained buffer capacity is at most twice the document size. Retained in-memory PPT files share one deferred picture load across concurrent image queries. Native callers can opt in with `litchi_ppt::OpenOptions::defer_pictures`.
 - Separate source-backed DOCX paragraph appends share unchanged XML and paragraph indexes. Atomic edits group consecutive appends, removals and moves. Native DOC edits reuse paragraph positions across text changes and appends.
 - Format detection and opening skip the flat OpenDocument XML probe on inputs with ZIP, compound-file or RTF signatures.
@@ -561,6 +574,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Removed
 
+- Removed obsolete document probes, duplicate examples, and benchmark examples superseded by maintained benchmarks.
 - **Breaking:** the Rust `Document`, `Presentation` and `Workbook` openers and
   `sheet::open_*_workbook`; use `litchi::open` and the family views.
 - **Breaking:** the `litchi::document`, `presentation`, `ooxml`, `odf`, `iwa`
@@ -580,6 +594,16 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Binary Word stores header and footer flags separately from the section’s page-number format. Formatting targets the selected text story, including body and header text boxes. DOC run addresses and Markdown retain their original grouping across formatting revisions, underline patterns and relative sizes. Format queries retain table styles and use the owning paragraph for runs that start with a section break. Run edits check each stored span and skip redundant writes only for matching direct values or unambiguous style inheritance. The editor refuses language changes that a character style would hide in LibreOffice and edits that would extend to neighboring text on repeat. Repeated relative toggles in a style use the value inherited from its base style. Explicit underline assignments replace richer source patterns. DOCX conversion preserves distinct underline patterns within a single addressable DOC run. DOC-to-DOCX conversion reports unresolved legacy size increments and multipliers, including those inherited from a style, and retains the last known size until a later absolute setting overrides it. The public `CharacterProperties` field set supports existing exhaustive matches.
 - DOC-to-DOCX conversion verifies embedded pictures directly in the output package, avoiding a second copy of their image data.
 - Binary Word edits preserve tracked formatting history, apply properties after resets and keep character spacing independent of font size. Underline patterns, proofing languages and text with split surrogate pairs round-trip. The writer reports unsupported page starts and formatting on regenerated field results or mail-merge instructions before saving.
+- Size and checksum mismatches found while reading a ZIP member through a positional reader keep their own error kind instead of surfacing as I/O errors, so callers report them as corrupt input.
+- XLSB `visit_cached_values` delivers cells only from completed rows. A limit reached mid-row now returns an error before any callback can see a provisional value.
+- Sequential XLSB reads validate tables and external links even on formula-free worksheets. A single worksheet can now hold a million cells under the default scan limits. Explicit binary-index limits still apply.
+- Sequential XLSB reads now check worksheet features, scenarios, comments and formula references like grid reads. They report worksheet repairs once and return the same error when PivotTable formula context is unavailable.
+- XLSB grids and sequential reads reject truncated cells, inconsistent row or formula lengths and misplaced shared or array formula definitions. Both report ignored trailing cell bytes and keep the last value at a repeated coordinate, including cells before the first row header.
+- PPTX publication preserves C0 and C1 control characters in external hyperlink targets using URI percent escapes.
+- The public RTF document header ends with a delimiting space, so body text that starts with a digit or a space survives a round trip. Callers that wrote their own space after `write_document_header` should remove it; it now becomes a leading space in the body.
+- VBA projects can publish designer and name-map identifiers whose ASCII capitalization differs from the module directory.
+- DOC rejects subdocument character counts that exceed the supported position range.
+- Keynote media reads and edits accept small per-entry byte limits. Undo of chart title, axis title, value-axis, arrangement and data edits accepts the original length framing, including a source written with a wider length prefix than needed and edits that change a length-prefix width, and retains the preview count for chart axis edits. Chart title and axis edits that shorten a message publish canonical length framing instead of failing verification.
 - Source-backed DOCX appends check XML publication limits at each item. A malformed later command preserves the first pending edit error.
 - RTF pictures decode mixed-case hexadecimal payloads in chunks, including byte pairs split across whitespace and token boundaries.
 

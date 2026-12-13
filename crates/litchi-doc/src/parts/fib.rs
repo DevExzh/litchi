@@ -1,3 +1,4 @@
+use super::super::package::{Error as PackageError, Result};
 /// File Information Block (FIB) parser for DOC files.
 ///
 /// The FIB is located at the beginning of the `WordDocument` stream and contains
@@ -6,7 +7,7 @@
 /// - Which table stream to use (0Table or 1Table)
 /// - Pointers to various data structures
 /// - Document flags and properties
-use super::super::package::{Error as PackageError, Result};
+use crate::body_text::Story;
 use std::sync::Arc;
 use zerocopy::{FromBytes, LE, U16, U32};
 
@@ -137,7 +138,7 @@ impl FileInformationBlock {
         // This is the fWhichTblStm flag
         let which_table_stream = (flags & 0x0200) != 0;
 
-        Ok(Self {
+        let fib = Self {
             nfib,
             flags,
             l_key,
@@ -146,7 +147,15 @@ impl FileInformationBlock {
             table_pointer_count: Self::validated_pointer_count(nfib, data),
             stream: word_document,
             offset,
-        })
+        };
+        // Encrypted streams expose only the clear base, and earlier Word
+        // versions use a different layout for the story counts.
+        if nfib >= WORD_97_NFIB && !fib.is_encrypted() && fib.get_document_parts_end().is_none() {
+            return Err(PackageError::Corrupted(
+                "Combined subdocument character counts exceed the character-position range".into(),
+            ));
+        }
+        Ok(fib)
     }
 
     /// The FIB's own bytes: the shared stream from this FIB's offset onwards.
@@ -407,12 +416,24 @@ impl FileInformationBlock {
         std::array::from_fn(|index| Self::character_count_at(data, index))
     }
 
+    fn subdocument_range(counts: &[u32; 8], index: usize) -> Option<(u32, u32)> {
+        let length = counts[index];
+        if length == 0 {
+            return None;
+        }
+        let start = counts[..index]
+            .iter()
+            .copied()
+            .try_fold(0u32, u32::checked_add)?;
+        Some((start, start.checked_add(length)?))
+    }
+
     /// End CP of the concatenated set of all document parts.
     #[must_use]
     pub fn get_document_parts_end(&self) -> Option<u32> {
-        (0..8).try_fold(0u32, |total, index| {
-            total.checked_add(self.get_character_count(index))
-        })
+        self.character_counts()
+            .into_iter()
+            .try_fold(0u32, u32::checked_add)
     }
 
     /// Get the main document character position range.
@@ -429,13 +450,10 @@ impl FileInformationBlock {
     /// Returns `Some((start_cp`, `end_cp`)) if footnotes exist, None otherwise.
     #[must_use]
     pub fn get_footnote_range(&self) -> Option<(u32, u32)> {
-        let base = self.get_character_count(0);
-        let ccp_ftn = self.get_character_count(1);
-        if ccp_ftn > 0 {
-            Some((base, base + ccp_ftn))
-        } else {
-            None
-        }
+        Self::subdocument_range(
+            &self.character_counts(),
+            Story::Footnote.character_count_slot(),
+        )
     }
 
     /// Get the header/footer subdocument character position range.
@@ -443,13 +461,10 @@ impl FileInformationBlock {
     /// Returns `Some((start_cp`, `end_cp`)) if headers/footers exist, None otherwise.
     #[must_use]
     pub fn get_header_range(&self) -> Option<(u32, u32)> {
-        let base = self.get_character_count(0) + self.get_character_count(1);
-        let ccp_hdd = self.get_character_count(2);
-        if ccp_hdd > 0 {
-            Some((base, base + ccp_hdd))
-        } else {
-            None
-        }
+        Self::subdocument_range(
+            &self.character_counts(),
+            Story::Header.character_count_slot(),
+        )
     }
 
     /// Get the annotations/comments subdocument character position range.
@@ -457,17 +472,10 @@ impl FileInformationBlock {
     /// Returns `Some((start_cp`, `end_cp`)) if comments exist, None otherwise.
     #[must_use]
     pub fn get_comment_range(&self) -> Option<(u32, u32)> {
-        let data = self.data();
-        let slot = crate::body_text::Story::Comment.character_count_slot();
-        let length = Self::character_count_at(data, slot);
-        if length == 0 {
-            return None;
-        }
-        // The retired macro slot still contributes to the story origin.
-        let start = (0..slot)
-            .map(|i| Self::character_count_at(data, i))
-            .sum::<u32>();
-        Some((start, start + length))
+        Self::subdocument_range(
+            &self.character_counts(),
+            Story::Comment.character_count_slot(),
+        )
     }
 
     /// Get the endnotes subdocument character position range.
@@ -475,17 +483,10 @@ impl FileInformationBlock {
     /// Returns `Some((start_cp`, `end_cp`)) if endnotes exist, None otherwise.
     #[must_use]
     pub fn get_endnote_range(&self) -> Option<(u32, u32)> {
-        let base = self.get_character_count(0)
-            + self.get_character_count(1)
-            + self.get_character_count(2)
-            + self.get_character_count(3)
-            + self.get_character_count(4);
-        let ccp_edn = self.get_character_count(5);
-        if ccp_edn > 0 {
-            Some((base, base + ccp_edn))
-        } else {
-            None
-        }
+        Self::subdocument_range(
+            &self.character_counts(),
+            Story::Endnote.character_count_slot(),
+        )
     }
 
     /// Get the text box subdocument character position range.
@@ -493,18 +494,10 @@ impl FileInformationBlock {
     /// Returns `Some((start_cp`, `end_cp`)) if text boxes exist, None otherwise.
     #[must_use]
     pub fn get_textbox_range(&self) -> Option<(u32, u32)> {
-        let base = self.get_character_count(0)
-            + self.get_character_count(1)
-            + self.get_character_count(2)
-            + self.get_character_count(3)
-            + self.get_character_count(4)
-            + self.get_character_count(5);
-        let ccp_txbx = self.get_character_count(6);
-        if ccp_txbx > 0 {
-            Some((base, base + ccp_txbx))
-        } else {
-            None
-        }
+        Self::subdocument_range(
+            &self.character_counts(),
+            Story::Textbox.character_count_slot(),
+        )
     }
 
     /// Get the header text box subdocument character position range.
@@ -512,28 +505,17 @@ impl FileInformationBlock {
     /// Returns `Some((start_cp`, `end_cp`)) if header text boxes exist, None otherwise.
     #[must_use]
     pub fn get_header_textbox_range(&self) -> Option<(u32, u32)> {
-        let base = self.get_character_count(0)
-            + self.get_character_count(1)
-            + self.get_character_count(2)
-            + self.get_character_count(3)
-            + self.get_character_count(4)
-            + self.get_character_count(5)
-            + self.get_character_count(6);
-        let ccp_hdr_txbx = self.get_character_count(7);
-        if ccp_hdr_txbx > 0 {
-            Some((base, base + ccp_hdr_txbx))
-        } else {
-            None
-        }
+        Self::subdocument_range(
+            &self.character_counts(),
+            Story::HeaderTextbox.character_count_slot(),
+        )
     }
 
     /// Get all subdocument ranges that exist in this document.
     ///
     /// Returns a vector of (name, `start_cp`, `end_cp`) tuples for all non-empty subdocuments.
     ///
-    /// Every range is derived from one read of the eight `FibRgLw97` counts,
-    /// rather than resolving the FIB bytes once per count as the individual
-    /// range accessors do.
+    /// All ranges share one read of the eight `FibRgLw97` counts.
     #[must_use]
     pub fn get_all_subdoc_ranges(&self) -> Vec<(&'static str, u32, u32)> {
         let counts = self.character_counts();
@@ -547,18 +529,18 @@ impl FileInformationBlock {
         // Each subdocument follows the concatenation of the ones before it.
         // Macros (index 3) are skipped as a range but still shift the base.
         for (index, name) in [
-            (1usize, "Footnotes"),
-            (2, "Headers/Footers"),
-            (4, "Comments"),
-            (5, "Endnotes"),
-            (6, "Text Boxes"),
-            (7, "Header Text Boxes"),
+            (Story::Footnote.character_count_slot(), "Footnotes"),
+            (Story::Header.character_count_slot(), "Headers/Footers"),
+            (Story::Comment.character_count_slot(), "Comments"),
+            (Story::Endnote.character_count_slot(), "Endnotes"),
+            (Story::Textbox.character_count_slot(), "Text Boxes"),
+            (
+                Story::HeaderTextbox.character_count_slot(),
+                "Header Text Boxes",
+            ),
         ] {
-            // `Sum for u32` is the same left-to-right `+` chain the individual
-            // range accessors spell out, so overflow behaves identically.
-            let base = counts[..index].iter().sum::<u32>();
-            if counts[index] > 0 {
-                ranges.push((name, base, base + counts[index]));
+            if let Some((start, end)) = Self::subdocument_range(&counts, index) {
+                ranges.push((name, start, end));
             }
         }
 
@@ -605,6 +587,58 @@ mod tests {
 
         let result = FileInformationBlock::parse(&data);
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn subdocument_character_positions_stay_representable() {
+        let mut counts = [0; 8];
+        counts[0] = u32::MAX - 2;
+        counts[1] = 2;
+        assert_eq!(
+            FileInformationBlock::subdocument_range(&counts, 1),
+            Some((u32::MAX - 2, u32::MAX))
+        );
+        counts[2] = 1;
+        assert_eq!(FileInformationBlock::subdocument_range(&counts, 2), None);
+        counts[4] = 1;
+        assert_eq!(FileInformationBlock::subdocument_range(&counts, 4), None);
+    }
+
+    fn fib_with_counts(nfib: u16, flags: u16, counts: [u32; 3]) -> Vec<u8> {
+        let mut data = vec![0u8; 512];
+        data[0..2].copy_from_slice(&0xA5ECu16.to_le_bytes());
+        data[2..4].copy_from_slice(&nfib.to_le_bytes());
+        data[10..12].copy_from_slice(&flags.to_le_bytes());
+        for (index, count) in counts.into_iter().enumerate() {
+            let offset = 64 + 0xC + index * 4;
+            data[offset..offset + 4].copy_from_slice(&count.to_le_bytes());
+        }
+        data
+    }
+
+    #[test]
+    fn parser_rejects_unrepresentable_subdocument_counts() {
+        let overflowing = fib_with_counts(WORD_97_NFIB, 0, [u32::MAX - 2, 2, 1]);
+        assert!(matches!(
+            FileInformationBlock::parse(&overflowing),
+            Err(PackageError::Corrupted(_))
+        ));
+
+        let boundary = fib_with_counts(WORD_97_NFIB, 0, [u32::MAX - 2, 2, 0]);
+        let fib = FileInformationBlock::parse(&boundary).unwrap();
+        assert_eq!(fib.get_document_parts_end(), Some(u32::MAX));
+        assert_eq!(fib.get_footnote_range(), Some((u32::MAX - 2, u32::MAX)));
+
+        // An encrypted FIB keeps only its clear base readable, and earlier
+        // Word versions lay the counts out differently.
+        let encrypted = fib_with_counts(WORD_97_NFIB, 0x0100, [u32::MAX - 2, 2, 1]);
+        assert!(
+            FileInformationBlock::parse(&encrypted)
+                .unwrap()
+                .is_encrypted()
+        );
+        let legacy = fib_with_counts(WORD_97_NFIB - 1, 0, [u32::MAX - 2, 2, 1]);
+        assert!(FileInformationBlock::parse(&legacy).is_ok());
     }
 
     #[test]

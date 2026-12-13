@@ -645,6 +645,12 @@ mod tests {
                 .collect(),
             "plain ASCII".encode_utf16().collect(),
             "mixed é € 😀 text".encode_utf16().collect(),
+            [
+                vec![0x41; 65],
+                vec![0xD800, 0x41, 0xD83D, 0xDE00],
+                vec![0x42; 67],
+            ]
+            .concat(),
             vec![0x0041, 0xD800, 0x0042],
             vec![0xDC00, 0x0041],
             vec![0xD83D, 0xDE00],

@@ -21,6 +21,7 @@ pub(crate) fn parse_defaults_element(
     mut tolerance: Option<&mut ToleranceReport>,
 ) -> Result<Defaults> {
     validate_defaults_attributes(element, resolver)?;
+    let fields = crate::raw::attributes::Attributes::new(element, decoder);
     // Out-of-domain defaults are dropped and recorded
     // when `tolerance` is supplied; without it they keep their errors.
     let mut repair = |error: crate::Error| match tolerance.as_deref_mut() {
@@ -33,12 +34,7 @@ pub(crate) fn parse_defaults_element(
         },
         None => Err(error),
     };
-    let base_width = match optional_u32(
-        element,
-        b"baseColWidth",
-        decoder,
-        "worksheet base column width",
-    )? {
+    let base_width = match fields.parsed::<u32>(b"baseColWidth", "worksheet base column width")? {
         None => None,
         Some(value) => match u8::try_from(value) {
             Ok(value) => Some(value),
@@ -50,12 +46,7 @@ pub(crate) fn parse_defaults_element(
             },
         },
     };
-    let width = match optional_f64(
-        element,
-        b"defaultColWidth",
-        decoder,
-        "worksheet default column width",
-    )? {
+    let width = match fields.parsed::<f64>(b"defaultColWidth", "worksheet default column width")? {
         None => None,
         Some(value) => match layout::Width::new(value) {
             Ok(width) => Some(width),
@@ -65,13 +56,9 @@ pub(crate) fn parse_defaults_element(
             },
         },
     };
-    let height = optional_f64(
-        element,
-        b"defaultRowHeight",
-        decoder,
-        "worksheet default row height",
-    )?
-    .ok_or_else(|| invalid("worksheet sheetFormatPr is missing defaultRowHeight"))?;
+    let height = fields
+        .parsed::<f64>(b"defaultRowHeight", "worksheet default row height")?
+        .ok_or_else(|| invalid("worksheet sheetFormatPr is missing defaultRowHeight"))?;
     let height = match layout::Height::new(height) {
         Ok(height) => height,
         Err(error) => {
@@ -80,24 +67,16 @@ pub(crate) fn parse_defaults_element(
                 .map_err(|_| invalid("default row height constant is out of domain"))?
         },
     };
-    let row_outline = optional_u32(
-        element,
-        b"outlineLevelRow",
-        decoder,
-        "worksheet row outline summary",
-    )?
-    .map(row::OutlineAt::from)
-    .map(row::OutlineAt::resolve)
-    .transpose()?;
-    let column_outline = optional_u32(
-        element,
-        b"outlineLevelCol",
-        decoder,
-        "worksheet column outline summary",
-    )?
-    .map(row::OutlineAt::from)
-    .map(row::OutlineAt::resolve)
-    .transpose()?;
+    let row_outline = fields
+        .parsed::<u32>(b"outlineLevelRow", "worksheet row outline summary")?
+        .map(row::OutlineAt::from)
+        .map(row::OutlineAt::resolve)
+        .transpose()?;
+    let column_outline = fields
+        .parsed::<u32>(b"outlineLevelCol", "worksheet column outline summary")?
+        .map(row::OutlineAt::from)
+        .map(row::OutlineAt::resolve)
+        .transpose()?;
     let mut flags = layout::Flags::empty();
     let mut present = layout::Flags::empty();
     for (attribute, flag, field) in [
@@ -118,7 +97,7 @@ pub(crate) fn parse_defaults_element(
             "thickBottom",
         ),
     ] {
-        if let Some(value) = optional_bool(element, attribute, decoder, field)? {
+        if let Some(value) = fields.boolean(attribute, field)? {
             present.insert(flag);
             flags.set(flag, value);
         }
@@ -239,21 +218,6 @@ pub(crate) fn required_u32(
 ) -> Result<u32> {
     optional_u32(element, name, decoder, description)?
         .ok_or_else(|| invalid(format!("missing {description}")))
-}
-
-pub(crate) fn optional_f64(
-    element: &BytesStart<'_>,
-    name: &[u8],
-    decoder: Decoder,
-    description: &str,
-) -> Result<Option<f64>> {
-    unqualified_attribute_value(element, name, decoder)?
-        .map(|value| {
-            value
-                .parse::<f64>()
-                .map_err(|_source| invalid(format!("invalid {description} '{value}'")))
-        })
-        .transpose()
 }
 
 pub(crate) fn optional_bool(

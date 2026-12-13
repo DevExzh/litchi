@@ -3,13 +3,15 @@
 use std::borrow::Cow;
 
 use litchi_core::{Error, Result};
-use quick_xml::{NsReader, events::Event};
+use quick_xml::{NsReader, events::Event, name::QName};
 
-use super::codec::parse_hyperlinks;
+use super::codec::{Hyperlinks, parse_hyperlinks};
 use super::{Document, SourceBackedDocument};
+use crate::elements::field::NoteBodies;
 use crate::elements::parser::{OrderElement, Parser};
-use crate::elements::xml::{OFFICE_NAMESPACE, is_bound};
+use crate::elements::xml::{OFFICE_NAMESPACE, TEXT_NAMESPACE, XLINK_NAMESPACE, is_bound};
 use crate::note::Note;
+use crate::note::{NoteClass, Notes};
 
 /// The text content outside `office:annotation` elements. Text selected by a
 /// ranged annotation belongs to the document and stays in this projection.
@@ -70,16 +72,139 @@ impl<'a> TextContent<'a> {
 
     /// Whether the content or its styles contain an image.
     pub fn has_images(&self) -> Result<bool> {
-        let images = match self.owner {
+        Ok(!self.images(None)?.is_empty())
+    }
+
+    fn images(
+        &self,
+        observer: Option<&mut litchi_odf_common::media::ContentObserver<'_>>,
+    ) -> Result<Vec<crate::Image>> {
+        match self.owner {
             Owner::Eager(document) => {
-                document.images_in_parts(&self.content, self.styles.as_deref())
+                document.images_in_parts(&self.content, self.styles.as_deref(), observer)
             },
             Owner::Source(document) => {
-                document.images_in_parts(&self.content, self.styles.as_deref())
+                document.images_in_parts(&self.content, self.styles.as_deref(), observer)
             },
-        }?;
-        Ok(!images.is_empty())
+        }
     }
+
+    /// The first kind of content whose source placement is required for Markdown.
+    /// Hyperlink diagnostics precede footnote diagnostics, which precede images.
+    pub fn placement_feature(&self) -> Result<Option<PlacementFeature>> {
+        // A proven link takes precedence even over errors in lower-priority
+        // features. Validate all hyperlinks, including those after this link.
+        if has_unambiguous_link(&self.content) && !self.hyperlinks()?.is_empty() {
+            return Ok(Some(PlacementFeature::Hyperlinks));
+        }
+        let mut links = Ok(Hyperlinks::default());
+        let mut notes = Ok(Notes::default());
+        let mut bodies = Ok(NoteBodies::default());
+        let possible_note = self.content.contains(":note") || self.content.contains("<note");
+        let mut complete = false;
+        let images = self.images(Some(&mut |reader, ns, event| {
+            if matches!(event, Event::Eof) {
+                complete = true;
+                return;
+            }
+            let text = is_bound(ns, TEXT_NAMESPACE);
+            if let Ok(scan) = &mut links
+                && let Err(error) = scan.event(reader, text, event)
+            {
+                links = Err(error);
+            }
+            if let Ok(scan) = &mut notes
+                && let Err(error) = scan.event(reader, text, event)
+            {
+                notes = Err(error);
+            }
+            if possible_note
+                && let Ok(scan) = &mut bodies
+                && let Err(error) = scan.event(reader, ns, event)
+            {
+                bodies = Err(error);
+            }
+        }));
+        // An image or package error can interrupt the shared traversal. Complete the
+        // higher-priority projections before reporting that error.
+        let hyperlinks = if complete {
+            links?.finish()?
+        } else {
+            self.hyperlinks()?
+        };
+        if !hyperlinks.is_empty() {
+            return Ok(Some(PlacementFeature::Hyperlinks));
+        }
+        let notes = if complete {
+            notes?.finish(|| bodies?.finish())?
+        } else {
+            self.notes()?
+        };
+        if notes.iter().any(|note| note.class() == NoteClass::Footnote) {
+            return Ok(Some(PlacementFeature::Footnotes));
+        }
+        Ok((!images?.is_empty()).then_some(PlacementFeature::Images))
+    }
+}
+
+/// Document content that needs its source placement to be exported faithfully.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlacementFeature {
+    /// An inline hyperlink.
+    Hyperlinks,
+    /// A footnote reference and its body.
+    Footnotes,
+    /// An image in the content or its styles.
+    Images,
+}
+
+/// Recognize a link in ordinary producer XML without walking its ancestors.
+/// The document element binds both names. No intervening declaration can
+/// rebind them, and no comment, CDATA, DTD or PI can enclose the candidate.
+/// Other spellings and scopes use the shared namespace-aware scanner.
+fn has_unambiguous_link(xml: &str) -> bool {
+    use memchr::memmem::find;
+    let bytes = xml.as_bytes();
+    let Some(at) = find(bytes, b"<text:a ") else {
+        return false;
+    };
+    let mut root = NsReader::from_reader(bytes);
+    loop {
+        match root.read_event() {
+            Ok(Event::Decl(_)) => {},
+            Ok(Event::Text(text)) if text.as_ref().iter().all(u8::is_ascii_whitespace) => {},
+            Ok(Event::Start(_)) => break,
+            _ => return false,
+        }
+    }
+    if !is_bound(
+        &root.resolver().resolve_element(QName(b"text:a")).0,
+        TEXT_NAMESPACE,
+    ) || !is_bound(
+        &root.resolver().resolve_attribute(QName(b"xlink:href")).0,
+        XLINK_NAMESPACE,
+    ) {
+        return false;
+    }
+    let mut candidate = quick_xml::Reader::from_reader(&bytes[at..]);
+    let Ok(Event::Start(tag) | Event::Empty(tag)) = candidate.read_event() else {
+        return false;
+    };
+    let end = bytes.len() - candidate.get_ref().len();
+    let root_end = bytes.len() - root.get_ref().len();
+    let Some(prefix) = bytes.get(root_end..end) else {
+        return false;
+    };
+    if at < root_end
+        || [b"<!".as_slice(), b"<?", b"xmlns:text", b"xmlns:xlink"]
+            .iter()
+            .any(|marker| find(prefix, marker).is_some())
+    {
+        return false;
+    }
+    tag.attributes()
+        .with_checks(false)
+        .any(|attr| attr.is_ok_and(|attr| attr.key.as_ref() == b"xlink:href"))
 }
 
 fn without_annotations(content: &str) -> Result<Cow<'_, str>> {
@@ -121,5 +246,42 @@ fn without_annotations(content: &str) -> Result<Cow<'_, str>> {
     } else {
         output.push_str(&content[copied..]);
         Ok(Cow::Owned(output))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hyperlink_shortcut_requires_a_bound_element_and_attribute() {
+        let root = r#"<r xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:xlink="http://www.w3.org/1999/xlink">"#;
+        let link = r#"<text:a xlink:href="target"/>"#;
+        assert!(has_unambiguous_link(&format!("{root}<p>{link}</p></r>")));
+        for fragment in [
+            format!("<![CDATA[{link}]]>"),
+            format!("<!--{link}-->"),
+            format!(r#"<p xmlns:text="urn:foreign">{link}</p>"#),
+            link.replace(" xlink:href", r#" xmlns:xlink="urn:foreign" xlink:href"#),
+            r#"<text:a title="xlink:href"/>"#.to_owned(),
+        ] {
+            assert!(!has_unambiguous_link(&format!("{root}{fragment}</r>")));
+        }
+    }
+    #[test]
+    fn a_proven_link_still_validates_later_links() {
+        let flat = r#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:xlink="http://www.w3.org/1999/xlink" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.text"><office:body><office:text><text:p><text:a xlink:href="first"/><text:a xlink:href="second"><text:a xlink:href="nested"/></text:a></text:p></office:text></office:body></office:document>"#;
+        let package = crate::flat::Document::from_bytes(flat.as_bytes())
+            .unwrap()
+            .to_package()
+            .unwrap();
+        let document = package.document().unwrap();
+        let content = document.text_content().unwrap();
+        let ordinary = content.hyperlinks().unwrap_err().to_string();
+        assert!(ordinary.contains("nested text:a"));
+        assert_eq!(
+            content.placement_feature().unwrap_err().to_string(),
+            ordinary
+        );
     }
 }

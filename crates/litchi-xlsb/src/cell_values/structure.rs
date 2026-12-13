@@ -2657,7 +2657,7 @@ fn insert_candidate_cell(
     let worksheet_limits = worksheet_limits_with_raw(workbook);
     let mut edit =
         super::workbook::read_with_limits_and_leniency(&package, &uri, worksheet_limits, leniency)?
-            .draft();
+            .into_draft();
     if let Some(formula) = formula {
         edit.insert_formula(reference, style, value, formula)?;
     } else {
@@ -3055,7 +3055,7 @@ fn transfer_cell(
     let leniency = target.leniency();
     let mut edit =
         super::workbook::read_with_limits_and_leniency(&package, &uri, worksheet_limits, leniency)?
-            .draft();
+            .into_draft();
     if let Some(formula) = source_cell.formula() {
         let formula =
             super::formula_transfer::remap(&source, target, source_sheet, target_sheet, formula)?;
@@ -6832,7 +6832,7 @@ pub(crate) fn validate_all_worksheets(workbook: &Workbook) -> Result<()> {
         let uri = workbook.worksheet_uri(index)?;
         if workbook.package.get_part(&uri)?.content_type() == WORKSHEET_CONTENT_TYPE {
             let _cell_snapshot = workbook.cell_values(index)?;
-            let _worksheet = workbook.worksheet(index)?;
+            workbook.cached_worksheet(index)?;
         }
     }
     Ok(())

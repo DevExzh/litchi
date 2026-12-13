@@ -9,13 +9,27 @@ license = "Apache-2.0"
 [package.metadata]
 cargo-fuzz = true
 
+[[bin]]
+name = "cfb_streams"
+path = "fuzz_targets/cfb_streams.rs"
+test = false
+doc = false
+bench = false
+
 [dependencies]
 libfuzzer-sys = "0.4.13"
-litchi-cfb = { path = ".." }
+litchi-cfb = { path = "..", features = ["write"] }
 
 [[bin]]
 name = "parse_cfb"
 path = "fuzz_targets/parse_cfb.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cfb_tables"
+path = "fuzz_targets/cfb_tables.rs"
 test = false
 doc = false
 bench = false

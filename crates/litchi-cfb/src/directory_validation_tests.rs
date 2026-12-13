@@ -95,3 +95,33 @@ fn accepts_black_height_mismatch_and_records_stream_children() {
     // A stream's child link is ignored and recorded.
     assert!(report(&stream_child).contains(crate::DirectoryDefect::StreamChildLink));
 }
+
+#[test]
+fn child_and_sibling_indices_must_address_an_existing_entry() {
+    let directory = valid_directory(1);
+    let child = read_sid(&directory, 0, 76);
+    let past_end = u32::try_from(directory.len() / DIRENTRY_SIZE).unwrap();
+    for (entry, field) in [(0, 76), (child, 68), (child, 72)] {
+        let mut data = directory.clone();
+        let start = entry as usize * DIRENTRY_SIZE + field;
+        data[start..start + 4].copy_from_slice(&past_end.to_le_bytes());
+        assert!(
+            matches!(validate(&data), Err(crate::OleError::CorruptedFile(message))
+            if message == format!("invalid or empty CFB directory SID {past_end}"))
+        );
+    }
+}
+
+#[test]
+fn sibling_branches_cannot_share_a_directory_entry() {
+    let mut directory = valid_directory(3);
+    let root = read_sid(&directory, 0, 76);
+    let left = read_sid(&directory, root, 68);
+    assert_ne!(left, NOSTREAM);
+    let right_field = root as usize * DIRENTRY_SIZE + 72;
+    directory[right_field..right_field + 4].copy_from_slice(&left.to_le_bytes());
+    assert!(
+        matches!(validate(&directory), Err(crate::OleError::CorruptedFile(message))
+        if message.contains(&format!("repeated SID {left}")))
+    );
+}

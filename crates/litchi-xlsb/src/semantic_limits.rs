@@ -30,7 +30,9 @@ pub struct SemanticLimits {
     theme: crate::theme::Limits,
     sparklines: crate::sparkline::Limits,
     cell_values: crate::cell_values::Limits,
-    binary_index: crate::binary_index::Limits,
+    // An explicit index profile also bounds sequential scans, even when
+    // the caller specifies the standard index limits verbatim.
+    binary_index: Option<crate::binary_index::Limits>,
     embedded: embedded::Limits,
     xml_parts: litchi_core::Limits,
 }
@@ -54,7 +56,7 @@ impl SemanticLimits {
             theme: crate::theme::Limits::DEFAULT,
             sparklines: crate::sparkline::Limits::DEFAULT,
             cell_values: crate::cell_values::Limits::DEFAULT,
-            binary_index: crate::binary_index::Limits::DEFAULT,
+            binary_index: None,
             embedded: embedded::Limits::default(),
             xml_parts: litchi_core::Limits::for_profile(litchi_core::Profile::Server),
         }
@@ -172,16 +174,24 @@ impl SemanticLimits {
         self.cell_values
     }
 
-    /// Select the Worksheet Binary Index budget.
+    /// Select the Worksheet Binary Index budget. Explicit limits also
+    /// apply to [`crate::SourceBackedWorksheet::visit_cached_values`].
     #[must_use]
     pub const fn binary_index(mut self, limits: crate::binary_index::Limits) -> Self {
-        self.binary_index = limits;
+        self.binary_index = Some(limits);
         self
     }
 
     /// The Worksheet Binary Index budget.
     #[must_use]
     pub const fn binary_index_value(&self) -> crate::binary_index::Limits {
+        match self.binary_index {
+            Some(limits) => limits,
+            None => crate::binary_index::Limits::DEFAULT,
+        }
+    }
+
+    pub(crate) const fn sequential_override(&self) -> Option<crate::binary_index::Limits> {
         self.binary_index
     }
 

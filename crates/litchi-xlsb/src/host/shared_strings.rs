@@ -317,10 +317,14 @@ impl SharedString {
             None
         };
         if offset != data.len() {
-            return Err(Error::Unrecognized {
+            let error = || Error::Unrecognized {
                 typ: "RichStr",
                 val: "trailing bytes",
-            });
+            };
+            if record_type != crate::raw::kind::CELL_R_STRING {
+                return Err(error());
+            }
+            tolerance.tolerate_trailing(record_type, location, data.len() - offset, error)?;
         }
         Ok(Self {
             text,

@@ -43,7 +43,8 @@ impl Paragraph {
         let source = self.xml_data.xml_ref()?;
         let _parser_admission = source.parser_admission()?;
         let mut reader = NsReader::from_reader(xml_bytes);
-        for (prefix, namespace) in self.xml_data.inherited_namespaces()?.iter() {
+        let inherited = self.xml_data.inherited_namespaces()?;
+        for (prefix, namespace) in inherited.iter() {
             let prefix = prefix.as_deref().map_or(
                 quick_xml::name::PrefixDeclaration::Default,
                 quick_xml::name::PrefixDeclaration::Named,
@@ -53,7 +54,7 @@ impl Paragraph {
                 .add(prefix, quick_xml::name::Namespace(namespace))
                 .map_err(|_| Error::Xml("invalid inherited run namespace".into()))?;
         }
-        let mut namespaces = crate::namespace::NamespaceCapture::default();
+        let mut namespaces = crate::namespace::NamespaceCapture::with_inherited(&inherited);
         let origin = ReaderOrigin::of(xml_bytes);
         let mut runs = SmallVec::new();
         let mut run_start = None;

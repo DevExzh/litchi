@@ -27,7 +27,7 @@ use litchi_docx::{BlockKind, Blocks, IndexedBlock, Inline, InlineHyperlink, Para
 use super::Docx;
 use super::DocxOwner;
 use super::children::Children;
-use super::node::{Address, Block, Node, Step, Value, first_control_with_id};
+use super::node::{Address, Node, Step, Value, first_control_with_id};
 use super::props;
 use super::spec::{Kind, SPEC};
 use crate::error::{Error, Result};
@@ -279,19 +279,14 @@ fn sdt_by_identity<'s>(
         .map_or(Pick::Missing, Pick::Found))
 }
 
-/// The block node of `kind` for `indexed`, a block of `container`.
+/// The block node of `kind` for the selected index entry.
 pub(super) fn block_node<'f>(
     docx: &'f Docx,
     kind: Kind,
-    container: &Blocks,
-    indexed: &IndexedBlock,
+    indexed: IndexedBlock,
     parent: &Address,
 ) -> Result<Node<'f>> {
     let ordinal = u32::try_from(indexed.ordinal().get()).unwrap_or(u32::MAX);
-    let block = Block {
-        container: container.clone(),
-        position: indexed.position(),
-    };
     let value = match kind {
         Kind::Paragraph => Value::Paragraph {
             paragraph: indexed.paragraph().ok_or_else(|| {
@@ -300,12 +295,12 @@ pub(super) fn block_node<'f>(
                     "a DOCX paragraph block holds no paragraph",
                 )
             })?,
-            block,
+            block: indexed.into(),
         },
-        Kind::Table => Value::Table(block),
-        Kind::Sdt => Value::Sdt(block),
-        Kind::Equation => Value::Equation(block),
-        _ => Value::Section(block),
+        Kind::Table => Value::Table(indexed.into()),
+        Kind::Sdt => Value::Sdt(indexed.into()),
+        Kind::Equation => Value::Equation(indexed.into()),
+        _ => Value::Section(indexed.into()),
     };
     Ok(Node::new(
         docx,
@@ -401,7 +396,7 @@ impl<'f> Navigate<'f> for Nav<'f> {
                 };
                 Ok(match pick_block(&container, kind, &step.select)? {
                     Pick::Found(indexed) => {
-                        Lookup::Found(block_node(self.docx, kind, &container, &indexed, &address)?)
+                        Lookup::Found(block_node(self.docx, kind, indexed, &address)?)
                     },
                     Pick::Missing => Lookup::Missing,
                     Pick::NotApplicable => Lookup::NotApplicable,

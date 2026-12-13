@@ -1,7 +1,8 @@
 //! Semantic conversion between the scenario record sequence and its model.
 
 use super::super::model::{
-    Child, Entry, MAX_UNKNOWN_PAYLOAD, MAX_UNKNOWN_RECORDS, Manager, Scenario, UnknownRecord,
+    ChangedCell, Child, Entry, MAX_CHANGED_CELLS, MAX_SCENARIOS, MAX_UNKNOWN_PAYLOAD,
+    MAX_UNKNOWN_RECORDS, Manager, Scenario, UnknownRecord,
 };
 use super::wire;
 use crate::package::error::{Error, Result};
@@ -40,130 +41,126 @@ fn retain_unknown(record: &Record<'_>, budget: &mut OpaqueBudget) -> Result<Unkn
     UnknownRecord::new(record.kind().get(), record.payload())
 }
 
-pub(crate) fn parse_manager<'a>(
-    header: &[u8],
-    records: &[Record<'a>],
-    limits: crate::raw::Limits,
-) -> Result<Manager> {
-    let header = wire::parse_manager_header(header, limits)?;
-    let current = if header.current == u16::MAX {
-        None
-    } else {
-        Some(usize::from(header.current))
-    };
-    let shown = if header.shown == u16::MAX {
-        None
-    } else {
-        Some(usize::from(header.shown))
-    };
-
-    let mut scenarios = Vec::new();
-    let mut unknown = Vec::new();
-    let mut order = Vec::new();
-    let mut budget = OpaqueBudget::default();
-    let mut index = 0usize;
-    while let Some(record) = records.get(index) {
-        match record.kind() {
-            kind if kind == wire::begin_scenario() => {
-                let end = records[index + 1..]
-                    .iter()
-                    .position(|candidate| candidate.kind() == wire::end_scenario())
-                    .map(|offset| index + offset + 1)
-                    .ok_or(Error::UnexpectedEndOfStream("BrtEndSct"))?;
-                let scenario = parse_scenario(
-                    record.payload(),
-                    &records[index + 1..end],
-                    &mut budget,
-                    limits,
-                )?;
-                let scenario_index = scenarios.len();
-                scenarios.push(scenario);
-                order.push(Entry::Scenario(scenario_index));
-                index = end + 1;
-            },
-            kind if kind == wire::end_scenario() => {
-                return Err(Error::UnexpectedRecord {
-                    expected: wire::begin_scenario().get(),
-                    found: kind.get(),
-                });
-            },
-            kind if kind == wire::begin_manager() || kind == wire::end_manager() => {
-                return Err(Error::Unrecognized {
-                    typ: "Scenario Manager collection",
-                    val: "unexpected record",
-                });
-            },
-            _ => {
-                let opaque = retain_unknown(record, &mut budget)?;
-                let opaque_index = unknown.len();
-                unknown.push(opaque);
-                order.push(Entry::Unknown(opaque_index));
-                index += 1;
-            },
-        }
-    }
-
-    Manager::from_wire(
-        current,
-        shown,
-        header.result_ranges,
-        scenarios,
-        unknown,
-        order,
-    )
+/// Decode one scenario at a time. The changing cells, presence of an open
+/// child, and cumulative opaque-record budget survive input window changes.
+pub(crate) struct ManagerReader {
+    header: wire::Header,
+    scenarios: Vec<Scenario>,
+    unknown: Vec<UnknownRecord>,
+    order: Vec<Entry>,
+    budget: OpaqueBudget,
+    child: Option<ScenarioReader>,
 }
 
-fn parse_scenario<'a>(
-    header: &[u8],
-    records: &[Record<'a>],
-    budget: &mut OpaqueBudget,
-    limits: crate::raw::Limits,
-) -> Result<Scenario> {
-    let header = wire::parse_scenario_header(header, limits)?;
-    let mut changed_cells = Vec::new();
-    let mut unknown = Vec::new();
-    let mut order = Vec::new();
-    for record in records {
-        match record.kind() {
-            kind if kind == wire::scenario_cell() => {
-                let index = changed_cells.len();
-                changed_cells.push(wire::parse_changed_cell(record.payload(), limits)?);
-                order.push(Child::Changed(index));
-            },
-            kind if kind == wire::begin_scenario()
-                || kind == wire::end_scenario()
-                || kind == wire::begin_manager()
-                || kind == wire::end_manager() =>
-            {
+struct ScenarioReader {
+    header: wire::ChildHeader,
+    changed: Vec<ChangedCell>,
+    unknown: Vec<UnknownRecord>,
+    order: Vec<Child>,
+}
+
+impl ManagerReader {
+    pub(crate) fn new(data: &[u8], limits: crate::raw::Limits) -> Result<Self> {
+        Ok(Self {
+            header: wire::parse_manager_header(data, limits)?,
+            scenarios: Vec::new(),
+            unknown: Vec::new(),
+            order: Vec::new(),
+            budget: OpaqueBudget::default(),
+            child: None,
+        })
+    }
+
+    pub(crate) fn feed(&mut self, record: Record<'_>, limits: crate::raw::Limits) -> Result<()> {
+        let kind = record.kind();
+        if kind == wire::begin_scenario() {
+            if self.child.is_some() {
                 return Err(Error::Unrecognized {
                     typ: "Scenario collection",
                     val: "unexpected record",
                 });
-            },
-            _ => {
-                let opaque = retain_unknown(record, budget)?;
-                let index = unknown.len();
-                unknown.push(opaque);
-                order.push(Child::Unknown(index));
-            },
+            }
+            if self.scenarios.len() >= MAX_SCENARIOS {
+                return Err(Error::Unrecognized {
+                    typ: "BrtBeginScenMan",
+                    val: "scenario count exceeds safety limit",
+                });
+            }
+            self.child = Some(ScenarioReader {
+                header: wire::parse_scenario_header(record.payload(), limits)?,
+                changed: Vec::new(),
+                unknown: Vec::new(),
+                order: Vec::new(),
+            });
+        } else if kind == wire::end_scenario() {
+            let child = self.child.take().ok_or(Error::UnexpectedRecord {
+                expected: wire::begin_scenario().get(),
+                found: kind.get(),
+            })?;
+            self.order.push(Entry::Scenario(self.scenarios.len()));
+            self.scenarios.push(child.finish()?);
+        } else if let Some(child) = &mut self.child {
+            if kind == wire::scenario_cell() {
+                if child.changed.len() >= MAX_CHANGED_CELLS {
+                    return Err(Error::Unrecognized {
+                        typ: "BrtBeginSct cref",
+                        val: "declared, found BrtSlc records",
+                    });
+                }
+                child.order.push(Child::Changed(child.changed.len()));
+                child
+                    .changed
+                    .push(wire::parse_changed_cell(record.payload(), limits)?);
+            } else {
+                child.order.push(Child::Unknown(child.unknown.len()));
+                child
+                    .unknown
+                    .push(retain_unknown(&record, &mut self.budget)?);
+            }
+        } else {
+            self.order.push(Entry::Unknown(self.unknown.len()));
+            self.unknown
+                .push(retain_unknown(&record, &mut self.budget)?);
         }
+        Ok(())
     }
-    if usize::from(header.count) != changed_cells.len() {
-        return Err(Error::Unrecognized {
-            typ: "BrtBeginSct cref",
-            val: "declared, found BrtSlc records",
-        });
+
+    pub(crate) fn finish(self) -> Result<Manager> {
+        if self.child.is_some() {
+            return Err(Error::UnexpectedEndOfStream("BrtEndSct"));
+        }
+        let index = |v| (v != u16::MAX).then_some(usize::from(v));
+        Manager::from_wire(
+            index(self.header.current),
+            index(self.header.shown),
+            self.header.result_ranges,
+            self.scenarios,
+            self.unknown,
+            self.order,
+        )
     }
-    Scenario::from_wire(
-        header.name,
-        header.locked,
-        header.hidden,
-        header.comment,
-        header.user_name,
-        changed_cells,
-        unknown,
-        order,
-    )
+}
+
+impl ScenarioReader {
+    fn finish(self) -> Result<Scenario> {
+        let header = self.header;
+        if usize::from(header.count) != self.changed.len() {
+            return Err(Error::Unrecognized {
+                typ: "BrtBeginSct cref",
+                val: "declared, found BrtSlc records",
+            });
+        }
+        Scenario::from_wire(
+            header.name,
+            header.locked,
+            header.hidden,
+            header.comment,
+            header.user_name,
+            self.changed,
+            self.unknown,
+            self.order,
+        )
+    }
 }
 
 pub(crate) fn write_manager(manager: &Manager, limits: crate::raw::Limits) -> Result<Vec<u8>> {
