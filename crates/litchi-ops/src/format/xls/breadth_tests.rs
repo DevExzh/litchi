@@ -507,3 +507,66 @@ fn a_note_with_only_an_author_caption_cannot_be_reanchored() {
     );
     assert_eq!(empty.to_bytes().unwrap(), before);
 }
+
+#[test]
+fn feature_sets_are_reversible_and_fail_atomically_in_batches() {
+    use crate::{BatchItem, BatchMode};
+
+    for (name, path, key, value) in [
+        (
+            "poi/test-data/spreadsheet/50939.xls",
+            "/sheet[2]/chart[1]",
+            "title",
+            "Forecast",
+        ),
+        (
+            "ole/xls/SimpleWithImages.xls",
+            "/sheet[1]/picture[2]",
+            "anchorMode",
+            "absolute",
+        ),
+        (
+            "ole/xls/SimpleWithComments.xls",
+            "/sheet[1]/comment[2]",
+            "anchoredTo",
+            "/Sheet1/C2",
+        ),
+    ] {
+        let original = crate::open(fixture(name)).unwrap();
+        let before = original.to_bytes().unwrap();
+        let props = crate::Props::new().with(Key::wire(key), value);
+        let commit = original
+            .edit(|transaction| {
+                transaction.set(path, props.clone())?;
+                Ok::<_, crate::Error>(())
+            })
+            .unwrap();
+        assert_eq!(commit.diagnostics().operations(), 1);
+        assert_eq!(property(commit.file(), path, key).as_deref(), Some(value));
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            before
+        );
+
+        let mut item = BatchItem::new("set");
+        item.path = Some(path.into());
+        item.props = Some(props);
+        let result = original.batch([item.clone()], BatchMode::Atomic).unwrap();
+        assert_eq!(
+            result.file().to_bytes().unwrap(),
+            commit.file().to_bytes().unwrap()
+        );
+
+        let mut bad = item.clone();
+        bad.props = Some(crate::Props::new().with(Key::wire("unknown"), "bad"));
+        let error = original.batch([item, bad], BatchMode::Atomic).unwrap_err();
+        assert_eq!(error.item(), Some(1));
+        assert_eq!(original.to_bytes().unwrap(), before);
+    }
+}
