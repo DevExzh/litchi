@@ -1,7 +1,8 @@
 //! Time whole-deck legacy PowerPoint queries. Supply the PPT path, workload
-//! (paragraph-list, paragraph-text, run-list or run-text) and pass count.
+//! (paragraph-list, paragraph-text, run-list, run-per-shape or run-text) and pass count.
 //! Each pass visits the deck in native shape order on the same open handle.
 
+use litchi_core::selector::{Path, Query, Scope};
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -14,6 +15,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "paragraph-list" => ("paragraph", false),
         "paragraph-text" => ("paragraph", true),
         "run-list" => ("run", false),
+        "run-per-shape" => ("shape", false),
         "run-text" => ("run", true),
         _ => return Err("unrecognized query workload".into()),
     };
@@ -25,6 +27,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut bytes = 0usize;
         for node in file.query(kind)? {
             let node = node?;
+            if workload == "run-per-shape" {
+                let path = node.path().to_string();
+                let query =
+                    Query::parse("run")?.with_scope(Scope::Path(Box::new(Path::parse(&path)?)));
+                for run in file.query(query)? {
+                    black_box(run?.path());
+                    count += 1;
+                }
+                continue;
+            }
             count += 1;
             if text {
                 if let Some(value) = node.view().text()? {
